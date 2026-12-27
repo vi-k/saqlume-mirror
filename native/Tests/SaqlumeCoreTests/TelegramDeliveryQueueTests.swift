@@ -1258,7 +1258,7 @@ private actor RecoveringTelegramBackend: PersistentPersistenceBackend {
         sessions[record.id] = record
     }
 
-    func runRetention(now _: Date, batchSize _: Int) async throws -> RetentionResult {
+    func runRetention(now _: Date, keeping _: RetentionTerms, batchSize _: Int) async throws -> RetentionResult {
         RetentionResult(
             hostSamplesDeleted: 0,
             agentSamplesDeleted: 0,

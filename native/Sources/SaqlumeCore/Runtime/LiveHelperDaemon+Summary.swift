@@ -14,7 +14,8 @@ extension LiveHelperDaemon {
     /// always: «Беседу хранить всегда на диске» (the owner's task 296,
     /// 2026-12-13).
     nonisolated static func conversationBook(in baseDirectory: URL) -> SessionConversationBook {
-        SessionConversationBook(folder: baseDirectory.appendingPathComponent("conversations", isDirectory: true))
+        SessionConversationBook(
+            folder: baseDirectory.appendingPathComponent("conversations", isDirectory: true), keptFor: nil)
     }
 
     func setSummary(

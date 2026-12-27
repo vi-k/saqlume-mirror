@@ -19,7 +19,8 @@ extension LiveHelperDaemon {
         let keeper = foundation?.hookManager.keeperURLs.map(\.path) ?? []
         let runner = dependencies.reviewCommands ?? RoutineCommandRunner(
             root: Self.reviewRuns(baseDirectory: base), path: trackerState.terminalPath,
-            keeper: { keeper.first(where: FileManager.default.isExecutableFile) }, families: ReviewDesk.families)
+            keeper: { keeper.first(where: FileManager.default.isExecutableFile) }, families: ReviewDesk.families,
+            tuned: inForce)
         let runBinary = foundation?.hookManager.runURL.path
         let codexHome = Self.codexHome(environment: ProcessInfo.processInfo.environment)
         let desk = ReviewDesk(
@@ -50,7 +51,8 @@ extension LiveHelperDaemon {
                 },
                 runBinary: { runBinary },
                 tell: { [weak self] project, telling in await self?.tellReview(project: project, telling) ?? false }),
-            clock: dependencies.clock, monotonic: dependencies.monotonicClock, zone: dependencies.timeZone)
+            clock: dependencies.clock, monotonic: dependencies.monotonicClock, zone: dependencies.timeZone,
+            tuned: inForce)
         trackerState.review = desk
         return desk
     }

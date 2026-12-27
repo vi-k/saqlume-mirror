@@ -99,7 +99,7 @@ struct LandingWork {
             try repository.spareUntracked(
                 repository.changed(from: base, to: ready.target, filter: "A"), in: ready.copy, from: ready.target)
             step = [
-                "-c", "merge.autoStash=false", "merge", "--no-ff", "--no-edit", "-m",
+                "-c", "merge.autoStash=false", "merge", "--no-ff", "--commit", "--no-squash", "--no-edit", "-m",
                 "Merge branch '\(order.into)' into \(order.branch)", ready.target,
             ]
         }
@@ -110,7 +110,13 @@ struct LandingWork {
             try putBack(ready)
             throw stopped
         }
-        if run.code == 0 { return try repository.tip(of: order.branch) }
+        if run.code == 0 {
+            let to = try repository.tip(of: order.branch)
+            if try repository.isAncestor(ready.target, of: to) { return to }
+            // Moved to it, the target would lose its own commits.
+            try putBack(ready)
+            throw LandingEnd.refused("git did not \(order.by.rawValue) \(order.branch), though it says so:\n\(run.said)")
+        }
 
         let files = try shell.git(["diff", "--name-only", "-z", "--diff-filter=U"], in: ready.copy, cleans: true).paths
         let at = try shell.git(["log", "-1", "--format=%h %s", "REBASE_HEAD", "--"], in: ready.copy, cleans: true)
@@ -180,8 +186,10 @@ struct LandingWork {
             try repository.spareUntracked(
                 repository.changed(from: ready.target, to: to, filter: "A"), in: copy.path, from: to)
             run = try shell.gitToTheEnd(
-                ["-c", "merge.autoStash=false", "merge", "--ff-only", "-q", to], in: copy.path)
+                ["-c", "merge.autoStash=false", "merge", "--ff-only", "--no-squash", "-q", to], in: copy.path)
         } else {
+            // The owner may have begun a rebase of it while the check ran.
+            try repository.notInTheMiddle(of: order.into)
             run = try shell.gitToTheEnd(
                 ["update-ref", "-m", "saqlume: land \(order.branch)", "refs/heads/\(order.into)", to, ready.target],
                 in: repository.folder)

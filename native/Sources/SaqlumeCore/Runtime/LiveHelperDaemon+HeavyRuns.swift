@@ -71,8 +71,8 @@ extension LiveHelperDaemon {
                 started: Date(timeIntervalSince1970: TimeInterval(run.root.identity.startTime) / 1_000_000))
         }
         do {
-            try ledger.record(.light, of: ended, at: now)
-            try ledger.record(.heavy, of: heavy, at: now)
+            try ledger.record(.light, of: ended, at: now, keeping: tuned[.heavyMemory])
+            try ledger.record(.heavy, of: heavy, at: now, keeping: tuned[.heavyMemory])
         } catch {
             logFailure(component: "load_desk", operation: "heavy_runs", error: error)
         }

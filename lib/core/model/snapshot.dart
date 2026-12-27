@@ -1,6 +1,7 @@
 import '../ipc/protocol_codec.dart';
 import 'agent_session.dart';
 import 'device_lease.dart';
+import 'helper_numbers.dart';
 import 'host_sample.dart';
 import 'incident.dart';
 import 'limit_call.dart';
@@ -360,6 +361,7 @@ class Snapshot {
     this.limitCalls = const [],
     this.settingsProblems,
     this.windowSettings,
+    this.helperNumbers,
     this.settingAsks = const [],
     this.settingAsksMore = 0,
     this.loadDesk,
@@ -524,6 +526,10 @@ class Snapshot {
   /// null from a helper that predates them.
   final Map<String, Object?>? windowSettings;
 
+  /// The helper's numbers the window says ([HelperNumber]); null from a helper
+  /// that predates them.
+  final Map<String, int>? helperNumbers;
+
   /// The changes of the settings under the owner's lock that wait for their
   /// press, the oldest first, and how many more there are.
   final List<SettingAsk> settingAsks;
@@ -615,6 +621,7 @@ class Snapshot {
       limitCalls: limitCalls,
       settingsProblems: settingsProblems,
       windowSettings: windowSettings,
+      helperNumbers: helperNumbers,
       settingAsks: settingAsks,
       settingAsksMore: settingAsksMore,
       loadDesk: loadDesk,
@@ -792,6 +799,7 @@ class Snapshot {
       final Map<String, Object?> values => values,
       _ => null,
     },
+    helperNumbers: HelperNumber.fromJson(json['helper_values']),
     settingAsks: List.unmodifiable([
       if (json['setting_asks'] case final List<Object?> asks)
         for (final ask in asks) ?SettingAsk.tryFromJson(ask),

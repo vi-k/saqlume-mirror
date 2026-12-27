@@ -103,6 +103,9 @@ actor RoutineDesk {
     /// Returns once this build's `saqlume-run` is published: the one before
     /// may keep no command (task 357).
     private let ready: @Sendable () async -> Void
+    private let tuned: SettingsInForce
+    /// The limit of a run whose routine names none.
+    private var runLimit: Int { tuned()[.routineLimit] * 60 }
     /// What the window last heard of the summary.
     private var told: [RoutineSummary] = []
 
@@ -110,8 +113,10 @@ actor RoutineDesk {
         trackers: @escaping @Sendable (String) async throws -> TrackerDesk,
         commands: any RoutineCommandPort, window: RoutineWindowPort, prints: RoutinePrints,
         clock: @escaping @Sendable () -> Date, monotonic: @escaping @Sendable () -> TimeInterval,
-        zone: @escaping @Sendable () -> TimeZone, ready: @escaping @Sendable () async -> Void = {}
+        zone: @escaping @Sendable () -> TimeZone, ready: @escaping @Sendable () async -> Void = {},
+        tuned: @escaping SettingsInForce = { .untouched }
     ) {
+        self.tuned = tuned
         self.trackers = trackers
         self.commands = commands
         self.window = window
@@ -459,7 +464,7 @@ actor RoutineDesk {
 
     private func decide(project: String, routineKey: RoutineKey, facts: RoutineTickFacts) async {
         guard let entry = pointer[project]?[routineKey], let doc = header(project, entry),
-            let task = RoutineTask(doc, key: routineKey)
+            let task = RoutineTask(doc, key: routineKey, limit: runLimit)
         else { return }
         let world = world(
             project: project, routineKey: routineKey, folder: entry.folder, doc: doc, task: task, facts: facts)
@@ -474,6 +479,7 @@ actor RoutineDesk {
         var world = RoutineWorld(
             now: clock(), zone: zone(), windowOpen: facts.windowOpen, wokeAt: woke.map(wall),
             printMatches: printMatches(project: project, routineKey: routineKey, folder: folder, doc: doc))
+        world.missedAfter = tuned().seconds(.routineMissed)
         world.awaitsAllow = prints.awaitsAllow(project: project, routineKey: routineKey)
         world.allowedAfterWaiting = allowedAfterWaiting.contains(TaskKey(project: project, routineKey: routineKey))
         world.away = away.hold
@@ -823,7 +829,7 @@ actor RoutineDesk {
         // end of its patience.
         refresh(project: project)
         guard let entry = pointer[project]?[routineKey], let now = header(project, entry),
-            let task = RoutineTask(now, key: routineKey), task.run?.id == run.id, task.run?.phase == .launching
+            let task = RoutineTask(now, key: routineKey, limit: runLimit), task.run?.id == run.id, task.run?.phase == .launching
         else { return }
         let end = RoutineEnd(
             outcome: .failed, report: now.routineRunReport?.report ?? "", why: why.rawValue,
@@ -862,7 +868,7 @@ actor RoutineDesk {
         let interruption = interrupting.removeValue(forKey: key)
         refresh(project: key.project)
         guard headerWord(key, routineKey: routineKey) == .command, let entry = pointer[key.project]?[routineKey],
-            let doc = header(key.project, entry), let task = RoutineTask(doc, key: routineKey)
+            let doc = header(key.project, entry), let task = RoutineTask(doc, key: routineKey, limit: runLimit)
         else {
             if headerWord(key, routineKey: routineKey) == .other {
                 commands.forget(project: key.project, owner: routineKey.value, id: key.run)
@@ -923,7 +929,7 @@ actor RoutineDesk {
     ) async throws -> Bool {
         refresh(project: project)
         guard let entry = pointer[project]?[routineKey], let doc = header(project, entry),
-            let task = RoutineTask(doc, key: routineKey), let going = task.run, going.id == run,
+            let task = RoutineTask(doc, key: routineKey, limit: runLimit), let going = task.run, going.id == run,
             going.phase == .agent,
             let finish = RoutineBook.finish(task, end, zone: zone())
         else { throw TrackerRefusal.routineNotRunning(routineKey) }
@@ -946,7 +952,7 @@ actor RoutineDesk {
     private func fail(
         _ failure: RoutineFailure, project: String, routineKey: RoutineKey, doc: TrackerDocument, world: RoutineWorld
     ) async {
-        guard let task = RoutineTask(doc, key: routineKey) else { return }
+        guard let task = RoutineTask(doc, key: routineKey, limit: runLimit) else { return }
         let key = RunKey(project: project, run: failure.begin.run.id)
         // The command ends of the stop below while its end is being written
         // here: that end is not another.
@@ -1009,7 +1015,7 @@ actor RoutineDesk {
     private func failAtOnce(
         _ begin: RoutineBegin, why: String, project: String, routineKey: RoutineKey, doc: TrackerDocument
     ) async {
-        guard var task = RoutineTask(doc, key: routineKey) else { return }
+        guard var task = RoutineTask(doc, key: routineKey, limit: runLimit) else { return }
         task.run = begin.run
         task.runs = begin.runs
         let end = RoutineEnd(outcome: .failed, report: "", why: why, at: clock())
@@ -1391,7 +1397,7 @@ actor RoutineDesk {
     func startNow(project: String, routineKey: RoutineKey, by: RoutineTrigger, windowOpen: Bool) async -> Bool {
         refresh(project: project)
         guard let entry = pointer[project]?[routineKey], let doc = header(project, entry),
-            let task = RoutineTask(doc, key: routineKey)
+            let task = RoutineTask(doc, key: routineKey, limit: runLimit)
         else { return false }
         var world = RoutineWorld(now: clock(), zone: zone(), windowOpen: windowOpen)
         world.printMatches = printMatches(project: project, routineKey: routineKey, folder: entry.folder, doc: doc)

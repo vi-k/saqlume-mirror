@@ -86,9 +86,12 @@ final class TrackerStageLimitDeskTests: XCTestCase {
     }
 
     /// A desk with task 1 laid by hand with [keys].
-    private func taskDesk(_ keys: KeyValuePairs<String, String>) async throws -> TrackerDesk {
+    private func taskDesk(
+        _ keys: KeyValuePairs<String, String>, tuned: SettingValues = .untouched
+    ) async throws -> TrackerDesk {
         let clock = self.clock
-        let desk = TrackerDesk(project: project, clock: { clock.now }, zone: zone, isLive: { _ in true })
+        let desk = TrackerDesk(
+            project: project, clock: { clock.now }, zone: zone, isLive: { _ in true }, tuned: { tuned })
         _ = try await desk.apply(.create)
         _ = try await desk.apply(.addTask(epic: nil, title: "Задача", body: nil, after: nil))
         let text = "---\n" + keys.map { "\($0.key): \($0.value)\n" }.joined() + "---\nBody.\n"
@@ -1041,6 +1044,21 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         XCTAssertEqual(value("extra"), "review 0 1800")
         XCTAssertEqual(value("status"), "working")
         XCTAssertEqual(notes().last, "stage review half an hour more by owner")
+    }
+
+    /// The owner's own time to add (`tracker.more_time`, task 562).
+    func testOneMoreGivesTheTimeTheOwnerSet() async throws {
+        let tuned = SettingValues(
+            catalog: SettingCatalog(host: SettingHost(cores: 8, memoryBytes: 16 << 30)),
+            changed: ["tracker.more_time": .integer(45)])
+        let desk = try await taskDesk([
+            "status": "review", "session": a.holder, "mode": "interactive", "workflow": "1",
+            "stage": "review", "entered": "build, review", "wait": "1", "over": "review time",
+            "rounds": "review 1", "worked": "review 3600",
+        ], tuned: tuned)
+        _ = try await desk.apply(answer(.oneMore))
+        XCTAssertEqual(value("extra"), "review 0 2700")
+        XCTAssertEqual(notes().last, "stage review 45 minutes more by owner")
     }
 
     // The codex review of task 170, finding 2: words typed into the

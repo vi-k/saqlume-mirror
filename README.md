@@ -193,8 +193,8 @@ comment field and do not send, a comment, a reply or an edit, never goes by
 itself: it waits when you leave the tab, close it or quit, and comes back with
 the tab. A new task, epic or routine you have not created yet waits over a quit
 too: after the start its tab stands where it was, with all you typed. Where a
-project has no tracker, the Backlog block and the project's page offer **Start
-a tracker**, and where it has a file of tasks such as `TODO.md`, **Move to a
+project has no tracker, the Tracker tab and the project's page offer **Start a
+tracker**, and where it has a file of tasks such as `TODO.md`, **Move to a
 tracker** copies the file's open tasks into a new tracker, its sections
 becoming epics. The file stays as it is. The tracker stands in blocks of its
 own, and a task opens on its page (**Five blocks**, below). A click on a task's
@@ -412,50 +412,52 @@ session takes it or you open its tab. **Lift the wait** in its card opens it
 sooner, and **Waits on…** there changes what it waits on.
 
 **Five blocks.** The Tracker tab of a project with a tracker holds five blocks,
-in this order and each moved and folded as any other. **Releases** lists the
-open releases, the next one first, and the ring in its heading adds the closed
-ones under them; its + makes a new release. **In Progress** lists the tasks at
-work, waiting for you or returned, the tasks you may go on with after a wait,
-the epics and releases waiting at a gate, and the epics with a question you
-have to answer, those waiting for you first; its heading counts them and how
-many wait, and the person in it keeps only those waiting. **Backlog** lists the
-open and the waiting tasks, **Deferred** the deferred ones and **Archive** the
-closed ones, each with the epics among the tasks by number, a task of an epic
-under its epic. In the Backlog and In Progress an epic's section stands its
-tasks in groups, **In progress** (under way or waiting for you), **Pending**
-(open and waiting, the deferred ones last) and **Done** (done and dropped,
-archived too), each under a row with its count that folds it. All three are
-folded at first, and the window remembers each fold in each block; a search, a
-tag ticked in the funnel or the person of In Progress shows the tasks it finds
-whatever is folded. A task or an epic wears its state only where the heading
-over it does not say it already. The Archive has no groups. While a task's tab
-or page is shown, a fold over it, its group's or its epic's, keeps that task in
-sight in its frame; the fold stays as it was. A row under the title shows the
-stages as small cells, as **Compact** does, the current one's name after them,
-and **on its own** after that; a release shows its count of tasks after its
-cells. The session holding a task or leading an epic is named in its card, not
-on its row. The + of the Backlog makes an open task, the + of the Deferred a
-deferred one; the Archive has none. The funnel in the heading of these three
-ticks which tasks it shows: by tag, each with its count, and by kind. The
-magnifier opens a line that finds a task by its number or the words of its
-title. While the filter hides tasks the heading says how many, and an × in the
-heading shows them all again. A tag pressed on a row, in a card or in a tab
-keeps only that tag's tasks. The tasks are not dragged: the **Epic** line in a
-task's card and tab moves it into another epic or out of any. A task you create
-scrolls into view; if the filter hides it, a line under the heading says so and
-**Show** brings the usual filter back. Every block wears the band and the
-ground of a section of the Agents panel in the same colour. An epic stands in
-its block as a section inside another there: in the block's colour a step on,
-its ground a step stronger, no line round it; its tasks are rows on that
-ground, one right under another, as sessions in a section. A release stands in
-the **Releases** block the same way. A line round anything in the tracker's
-blocks is the blue frame of where you are. The words of a row lean toward the
-colour of what it stands on, as a row's in a section of the Agents panel: its
-block's colour, its epic's, or, in a release's section, that of the
-**Releases** block. Nothing quiet on a coloured plate keeps the grey: the pills
-**OPEN**, **WAITS**, **DEFERRED** and **CANCELLED**, the cards and their
-buttons lean to the plate's colour too, here, in a task's tab and at the top of
-the Conversation.
+in this order and each moved and folded as any other. In a project with no
+tracker the tab holds no blocks and takes none: it says so, with the button
+that starts one, and a block you carried there from another tab shows on its
+own tab until there is a tracker. **Releases** lists the open releases, the
+next one first, and the ring in its heading adds the closed ones under them;
+its + makes a new release. **In Progress** lists the tasks at work, waiting for
+you or returned, the tasks you may go on with after a wait, the epics and
+releases waiting at a gate, and the epics with a question you have to answer,
+those waiting for you first; its heading counts them and how many wait, and the
+person in it keeps only those waiting. **Backlog** lists the open and the
+waiting tasks, **Deferred** the deferred ones and **Archive** the closed ones,
+each with the epics among the tasks by number, a task of an epic under its
+epic. In the Backlog and In Progress an epic's section stands its tasks in
+groups, **In progress** (under way or waiting for you), **Pending** (open and
+waiting, the deferred ones last) and **Done** (done and dropped, archived too),
+each under a row with its count that folds it. All three are folded at first,
+and the window remembers each fold in each block; a search, a tag ticked in the
+funnel or the person of In Progress shows the tasks it finds whatever is
+folded. A task or an epic wears its state only where the heading over it does
+not say it already. The Archive has no groups. While a task's tab or page is
+shown, a fold over it, its group's or its epic's, keeps that task in sight in
+its frame; the fold stays as it was. A row under the title shows the stages as
+small cells, as **Compact** does, the current one's name after them, and **on
+its own** after that; a release shows its count of tasks after its cells. The
+session holding a task or leading an epic is named in its card, not on its row.
+The + of the Backlog makes an open task, the + of the Deferred a deferred one;
+the Archive has none. The funnel in the heading of these three ticks which
+tasks it shows: by tag, each with its count, and by kind. The magnifier opens a
+line that finds a task by its number or the words of its title. While the
+filter hides tasks the heading says how many, and an × in the heading shows
+them all again. A tag pressed on a row, in a card or in a tab keeps only that
+tag's tasks. The tasks are not dragged: the **Epic** line in a task's card and
+tab moves it into another epic or out of any. A task you create scrolls into
+view; if the filter hides it, a line under the heading says so and **Show**
+brings the usual filter back. Every block wears the band and the ground of a
+section of the Agents panel in the same colour. An epic stands in its block as
+a section inside another there: in the block's colour a step on, its ground a
+step stronger, no line round it; its tasks are rows on that ground, one right
+under another, as sessions in a section. A release stands in the **Releases**
+block the same way. A line round anything in the tracker's blocks is the blue
+frame of where you are. The words of a row lean toward the colour of what it
+stands on, as a row's in a section of the Agents panel: its block's colour, its
+epic's, or, in a release's section, that of the **Releases** block. Nothing
+quiet on a coloured plate keeps the grey: the pills **OPEN**, **WAITS**,
+**DEFERRED** and **CANCELLED**, the cards and their buttons lean to the plate's
+colour too, here, in a task's tab and at the top of the Conversation.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
 its banner, opens it at its one place in the centre. One a session in
@@ -579,7 +581,7 @@ critical or important defect fixed in the task: a round after the fix has to
 come out clean of such defects, and only a minor one is closed by its test.
 With no round left the session calls you with a table of the rounds, and your
 **Continue** gives one past the limit. If the stage's time ran out too, the
-first **Continue** gives half an hour, the second the round. To let the task go
+first **Continue** gives more time, the second the round. To let the task go
 with the fix unchecked, write the words that accept the stage, such as "#12
 accept review": the session does not advise it. An acceptance you gave before
 the defect was found, of the stage or of the whole task, does not cover it, nor
@@ -2414,6 +2416,31 @@ this computer does not have is refused, with the names of those it has. What
 you press in the window goes to the same file, and with the helper stopped the
 window works by your settings all the same and writes them down once it is
 back.
+
+The times and shares saqlume itself goes by, and this text names, are settings
+too: what is written here is what they are until you ask for another. Among
+them are:
+
+- heavy runs: how much of the memory they share, from what load and after how
+  long a command counts as heavy, when a place is held for nothing;
+- phones: how long a lease lasts, at most and when none is said, and the time
+  to finish when a phone is asked for;
+- routines: the shortest interval, the limit of a run, how many runs and logs
+  are kept;
+- the tracker: how much time **Continue** adds, how long a review may be
+  silent;
+- sessions: how long a silent one is remembered, when it is reminded of its
+  line;
+- sleep: the charge the lid is let go at and the one it is held at again;
+- how often the machine is looked at, and how long the measurements and the
+  incidents are kept.
+
+Two of them can go together: the longest lease is never shorter than the usual
+one. The session is told which other setting is in the way, and changes both if
+that is what you want. A shorter time to keep something deletes what is older
+for good, so the session first tells you what will go. When you raise the
+charge the lid is let go at above what the battery has now, a shut Mac goes to
+sleep two minutes later, and the notification comes first.
 
 Four settings change only at your press: whether agents may run commands,
 whether they may take pictures, monitoring, and how long the buttons of a

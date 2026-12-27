@@ -19,6 +19,7 @@ final class LimitCallBookTests: XCTestCase {
         var now: Date
         var band: LimitBand?
         var last = LimitStandings()
+        var slack = LimitCallBook.slack
         private var seen: Set<String> = []
 
         init(at now: Date, band: LimitBand?) {
@@ -35,7 +36,7 @@ final class LimitCallBookTests: XCTestCase {
                     account: reading.account, kind: reading.kind, login: reading.login, used: reading.used,
                     resetsAt: reading.resetsAt, at: now)
             }
-            last = book.step(readings, band: band, now: now)
+            last = book.step(readings, band: band, slack: slack, now: now)
             let fresh = book.calls.filter { !$0.announced && !seen.contains($0.id) }
             seen.formUnion(fresh.map(\.id))
             return fresh
@@ -125,6 +126,19 @@ final class LimitCallBookTests: XCTestCase {
         XCTAssertEqual(desk.last.standing, [])
         XCTAssertEqual(desk.last.closed.map(\.fact.reason.code), [.limitEased])
         XCTAssertEqual(desk.hear([week(91, until: term)]).count, 1)
+    }
+
+    /// How far back a percent has to go is the owner's (`limits.step_back`,
+    /// task 562).
+    func testAPercentIsSaidAgainOnceItWentAsFarBackAsTheOwnerSet() {
+        func said(stepBack: Int) -> Int {
+            var desk = desk()
+            desk.slack = stepBack
+            let term = start + 5 * Self.day
+            return [91, 88, 91].map { desk.hear([week($0, until: term)]).count }.reduce(0, +)
+        }
+        XCTAssertEqual(said(stepBack: 5), 1)
+        XCTAssertEqual(said(stepBack: 2), 2)
     }
 
     func testDownFromTheSecondMarkTheFirstOneStandsWithoutAWord() {

@@ -25,8 +25,9 @@ final class RuleEngine {
     ///
     /// Read rather than rebuilt from `DefaultRules`, so a catalogue cannot describe
     /// a set of rules different from the one being evaluated.
-    func descriptions(settings: Settings) -> [RuleDescription] {
-        rules.filter(\.isEnabled).map { rule in
+    func descriptions(settings asked: RuleSettings) -> [RuleDescription] {
+        let settings = asked.settings
+        return rules.filter(\.isEnabled).map { rule in
             let chosen = settings.sensitivity(for: rule.id)
             return RuleDescription(
                 id: rule.id,
@@ -38,7 +39,7 @@ final class RuleEngine {
                 // a rule's own cooldown stopped deciding that when the setting
                 // arrived. A rule that announces nothing repeats nothing.
                 cooldownSeconds: rule.announces == .nothing ? 0 : settings.telegramUpdateSeconds,
-                thresholds: chosen.active.map { rule.thresholds($0, settings) } ?? []
+                thresholds: chosen.active.map { rule.thresholds($0, asked) } ?? []
             )
         }
     }

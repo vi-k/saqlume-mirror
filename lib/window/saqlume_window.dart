@@ -63,6 +63,7 @@ import '../panel/block_arrangement.dart';
 import '../panel/block_carry.dart';
 import '../panel/block_colour.dart';
 import '../panel/block_menu.dart';
+import '../panel/block_state.dart';
 import '../panel/blocks/agent_marks.dart' show AgentMark, AgentSign;
 import '../panel/blocks/agents_block.dart'
     show
@@ -77,7 +78,7 @@ import '../panel/blocks/queues_block.dart' show commandsWaitingIn;
 import '../panel/blocks/session_sections.dart';
 import '../panel/blocks/tracker_routine_block.dart'
     show routinesWaitingForOwner;
-import '../panel/compact_block.dart' show quietedFurther;
+import '../panel/compact_block.dart' show panelSidePadding, quietedFurther;
 import '../panel/compact_panel.dart';
 import '../panel/panel_host.dart';
 import '../project/git_ignore_offers.dart';
@@ -97,6 +98,8 @@ import '../tracker/tracker_model.dart'
         trackerPageOf,
         trackerTabOf;
 import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
+import '../tracker/tracker_offers.dart'
+    show TrackerImportRefused, trackerRefusalSaid;
 import '../tracker/tracker_remove.dart';
 import '../tracker/tracker_row_parts.dart' show trackerItemMark;
 import '../tracker/tracker_saving.dart';
@@ -126,6 +129,7 @@ import 'status_bar.dart';
 import 'stop_switcher.dart';
 import 'tab_rail.dart';
 import 'tracker_held_tabs.dart';
+import 'tracker_tab_offer.dart';
 import 'window_controller.dart';
 import 'window_layout.dart';
 import 'window_routine_sessions.dart';
@@ -656,6 +660,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _showSaving();
     _tracker
       ..addListener(_tellTrackerMenu)
+      // A tracker made or removed: its tab holds blocks, or none.
+      ..addListener(_followPlace)
       ..addListener(_announceStageStops)
       ..addListener(_keepStops)
       ..addListener(_ender.follow);
@@ -744,6 +750,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.shownProject.removeListener(_showSaving);
     _tracker
       ..removeListener(_tellTrackerMenu)
+      ..removeListener(_followPlace)
       ..removeListener(_announceStageStops)
       ..removeListener(_keepStops)
       ..removeListener(_ender.follow);
@@ -996,6 +1003,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.window.showPlace(
       place,
       blocks: _blocksPlaceOf(place),
+      trackerAway:
+          widget.shownProject.project == null || !_tracker.hasFolder(place),
       changes: _shownChanges(),
     );
   }
@@ -3061,6 +3070,56 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
+  /// Over the blocks of the Tracker tab, that not every task of the file came
+  /// over into the tracker just made, when the Backlog does not say it: it
+  /// was carried off the tab, or stands folded, and a folded block has no
+  /// lines (the review of task 588's design). Under the button that made the
+  /// tracker the words would be gone with it ([TrackerTabOffer]).
+  Widget _importRefused() => ListenableBuilder(
+    listenable: Listenable.merge([
+      _tracker,
+      widget.shownProject,
+      widget.controller,
+    ]),
+    builder: (context, _) {
+      final project = widget.shownProject.project;
+      final layout = widget.window.layout;
+      final refused = project == null || layout.trackerAway
+          ? null
+          : _tracker.problem(project);
+      if (refused is! TrackerImportRefused || _backlogOpen(layout)) {
+        return const SizedBox.shrink();
+      }
+      final theme = Theme.of(context);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(
+          panelSidePadding,
+          10,
+          panelSidePadding,
+          0,
+        ),
+        child: Text(
+          trackerRefusalSaid(AppLocalizations.of(context), refused),
+          key: const Key('tracker-tab-import-refused'),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.error,
+          ),
+        ),
+      );
+    },
+  );
+
+  /// Whether the Backlog shows its rows on the Tracker tab.
+  bool _backlogOpen(WindowLayout layout) {
+    const backlog = CompactBlockKind.trackerBacklog;
+    final blocks = layout.blocksOf(PanelTab.tracker);
+    if (!blocks.contains(backlog)) return false;
+    final tall = layout.tallOn(PanelTab.tracker);
+    return tall != null && blocks.length > 1 && blocks.contains(tall)
+        ? tall == backlog
+        : !blockLeftFolded(widget.controller, widget.window, backlog);
+  }
+
   final _fileTabsWatch = FileTabsWatch();
 
   /// The files open beside the consoles of rows that are gone go with them,
@@ -4304,9 +4363,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (memory.tab == PanelTab.health) ?_oldVersions(),
+                      if (memory.tab == PanelTab.tracker) _importRefused(),
                       Expanded(
                         child: switch (memory.tab) {
                           PanelTab.changes => _changesList(),
+                          PanelTab.tracker when layout.trackerAway =>
+                            TrackerTabOffer(
+                              shown: widget.shownProject,
+                              window: widget.window,
+                              tracker: _tracker,
+                            ),
                           final tab => _blocks(
                             WindowSide.right,
                             layout,
@@ -4345,6 +4411,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                       final now = widget.window.layout;
                       return now.tabOf(kind) != tab &&
                           !identical(now.carriedToTab(kind, tab), now);
+                    },
+                    shut: {
+                      for (final tab in PanelTab.values)
+                        if (!layout.takesBlocks(tab)) tab,
                     },
                     // Opened, never folded: folding the panel under the hand
                     // would leave the block nowhere to go.

@@ -75,6 +75,9 @@ struct SummaryStopGuard: Sendable {
     /// wait; nil asks nothing.
     var waits: (any DeviceGuardLine)? = nil
 
+    /// The owner's settings, read only for an answer that is judged.
+    var tuned: SettingsInForce = { .untouched }
+
     /// The fewest letters of prose an answer must have to be held to the
     /// owner's writing system: a word or two in another is no drift.
     static let fewestAnswerLetters = 40
@@ -181,7 +184,8 @@ struct SummaryStopGuard: Sendable {
               !script.isEmpty
         else { return false }
         let (share, letters) = WritingScript.share(of: script, in: said)
-        return letters >= Self.fewestAnswerLetters && share < Self.leastShare
+        let values = tuned()
+        return letters >= values[.languageLetters] && share < values.share(.languageShare)
     }
 
     /// Whether [message] tells the owner nothing a turn the owner did not

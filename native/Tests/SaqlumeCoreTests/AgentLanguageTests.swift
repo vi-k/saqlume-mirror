@@ -45,7 +45,7 @@ final class AgentLanguageTests: XCTestCase {
             object["last_assistant_message"] = said
             let input = try JSONSerialization.data(withJSONObject: object)
             guard let output = HookBridgeRunner().guardAnswer(
-                arguments: ["--guard", "--vendor", vendor.rawValue], input: input, socketURL: socket
+                arguments: ["--guard", "--vendor", vendor.rawValue], input: input, socketURL: socket, data: folder
             ) else { return nil }
             let printed = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
             XCTAssertEqual(printed["decision"] as? String, "block")
@@ -95,6 +95,22 @@ final class AgentLanguageTests: XCTestCase {
         try run.owners.put("Latin", vendor: .claude, sessionID: "session-1")
         XCTAssertNil(try run.stop(Self.english), "the owner writes in Latin")
         XCTAssertNotNil(try run.stop(Self.russian), "and the answer is in Cyrillic")
+    }
+
+    /// How long an answer is judged and how much of it may be in another
+    /// alphabet are the owner's (task 562): the bridge reads the file itself.
+    func testTheAnswerIsJudgedByTheOwnersNumbers() throws {
+        let run = scratch()
+        try run.owners.put("Cyrillic", vendor: .claude, sessionID: "session-1")
+        let file = run.folder.appendingPathComponent(SettingsFile.name)
+        XCTAssertNotNil(try run.stop(Self.english))
+        try Data("sessions.language_letters = 1000\n".utf8).write(to: file)
+        XCTAssertNil(try run.stop(Self.english), "shorter than the owner has it judged")
+        let mixed = "Все шесть правок в окне, сборка новая. " + Self.english
+        try Data("sessions.language_share = 5\n".utf8).write(to: file)
+        XCTAssertNil(try run.stop(mixed))
+        try Data("sessions.language_share = 90\n".utf8).write(to: file)
+        XCTAssertNotNil(try run.stop(mixed))
     }
 
     /// Both reasons at once go back in one word: the second round, which

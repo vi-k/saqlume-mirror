@@ -1254,7 +1254,7 @@ final class LoadDeskTests: XCTestCase {
     func testARunOverInTheQueueInLessThanTwoMinutesIsLight() async {
         let desk = await readyDesk()
         _ = await holding(desk)
-        clock.advance(HeavyRunMemory.lightLimit - 1)
+        clock.advance(LoadTerms().lightLimit - 1)
         await desk.leave(one)
         let ended = await desk.endedLight(running: [])
         XCTAssertEqual(ended, [run])
@@ -1262,7 +1262,7 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertEqual(again, [])
 
         _ = await holding(desk)
-        clock.advance(HeavyRunMemory.lightLimit)
+        clock.advance(LoadTerms().lightLimit)
         await desk.leave(one)
         let long = await desk.endedLight(running: [])
         XCTAssertEqual(long, [], "as long as a heavy one is watched")

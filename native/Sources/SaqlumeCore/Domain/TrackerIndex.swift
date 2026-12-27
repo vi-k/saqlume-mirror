@@ -210,7 +210,7 @@ struct TrackerItemRoutine: Equatable, Sendable, Codable {
     var agent: String?
     var login: String?
     var model: String?
-    /// The limit of a run, seconds.
+    /// The limit of a run, seconds; 0 when the header names none.
     var limit: Int
     /// The run going on: its id, phase, start and the start of its phase.
     var run: String?
@@ -256,7 +256,7 @@ struct TrackerItemRoutine: Equatable, Sendable, Codable {
         agent = doc.routineAgent
         login = doc.routineLogin
         model = doc.routineModel
-        limit = doc.routineLimit
+        limit = doc.routineLimit ?? 0
         let going = doc.routineRun
         run = going?.id
         phase = going?.phase

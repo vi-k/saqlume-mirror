@@ -162,8 +162,27 @@ final class LandingDaemonTests: QueueDaemonCase {
         // Nor is the queue of nobody taken away till then.
         fixture.clock.advance(by: LoadBook.grace + 1)
         await cycle()
-        let epic = try await shown(["@epic", "@main"])[0]
-        XCTAssertEqual(epic.desk.holders.map(\.sessionName), ["second"])
+        try await shown(["@epic", "@main"]) { $0[0].desk.holders.map(\.sessionName) == ["second"] }
+    }
+
+    /// A branch's queue is made long after the start: it goes by what the
+    /// owner has set by then, as those made before it do (task 562).
+    func testABranchsQueueGoesByTheOwnersSettings() async throws {
+        try await allow()
+        let url = fixture.root.appendingPathComponent(SettingsFile.name)
+        let own = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        fixture.clock.advance(by: 60)
+        try Data((own + "runs.memory_share = 75\n").utf8).write(to: url)
+        await cycle()
+        _ = try await stand("@epic", connected(700))
+        let host = ProcessInfo.processInfo
+        let share = LoadShare.of(
+            ncpu: host.processorCount, memsize: host.physicalMemory, places: 1, memoryPercent: 75)
+        for name in ["@main", "@epic"] {
+            let desk = await running.daemon.loadDeskWiring.hall?.desk(.project(root: key, name: name))
+            let has = await desk?.share
+            XCTAssertEqual(has, share, name)
+        }
     }
 
     /// `epic` on its way into `main`: it is seen in `main`'s queue, and has a
@@ -277,11 +296,14 @@ final class LandingDaemonTests: QueueDaemonCase {
         return try XCTUnwrap(all.first, line: line)
     }
 
-    /// The snapshot once it shows these queues.
+    /// The snapshot once it shows these queues, and them as `are` says: the
+    /// one before a change may have the same names.
     @discardableResult
-    private func shown(_ names: [String], line: UInt = #line) async throws -> [ProjectQueueState] {
+    private func shown(
+        _ names: [String], line: UInt = #line, are: ([ProjectQueueState]) -> Bool = { _ in true }
+    ) async throws -> [ProjectQueueState] {
         for _ in 0..<300 {
-            if let all = await running.daemon.shared.snapshot()?.queues, all.map(\.name) == names { return all }
+            if let all = await running.daemon.shared.snapshot()?.queues, all.map(\.name) == names, are(all) { return all }
             try await Task.sleep(for: .milliseconds(10))
         }
         let last = await running.daemon.shared.snapshot()?.queues

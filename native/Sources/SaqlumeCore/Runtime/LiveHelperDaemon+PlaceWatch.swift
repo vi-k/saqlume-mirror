@@ -33,7 +33,7 @@ extension LiveHelperDaemon {
         // Nothing below waits for anybody: the book is this actor's alone.
         guard let file = placeWatchFile else { return }
         var book = placeWatch.book ?? readPlaces(from: file)
-        let idle = book.look(at: PlaceWatch.places(in: queues, wanted: wanted), now: now)
+        let idle = book.look(at: PlaceWatch.places(in: queues, wanted: wanted), now: now, patience: tuned.seconds(.idleAfter))
         let box = placeNoticeBox
 
         let tokens = Set(idle.map(\.token))

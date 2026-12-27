@@ -178,7 +178,7 @@ actor DeviceLeaseDesk {
         for (device, row) in read where !mine.contains(device) {
             written[device] = row
             book.adopt(
-                handedOn(row), now: now, unfoundUntil: startedAt.addingTimeInterval(DeviceLeaseBook.goneGrace))
+                handedOn(row), now: now, unfoundUntil: startedAt.addingTimeInterval(book.terms.gone))
         }
         for device in mine where (read[device] ?? DeviceLeaseRecord(device: device)) != book.record(of: device) {
             unwritten.insert(device)
@@ -206,6 +206,16 @@ actor DeviceLeaseDesk {
         return row
     }
 
+    /// The owner's times (task 562): the holders already gone are judged by the
+    /// new one at once.
+    func setTerms(_ terms: DeviceLeaseTerms) async throws {
+        guard book.terms != terms else { return }
+        let before = book
+        book.terms = terms
+        settle(now: clock())
+        try await commit(from: before)
+    }
+
     /// The sampling cycle's turn at the desk: finds the waiters a start left
     /// unfound, says which holders are gone, once the helper has run for
     /// `goneGrace`, settles the book as the timer would and writes again what
@@ -214,7 +224,7 @@ actor DeviceLeaseDesk {
         let before = book
         let now = clock()
         book.look(isLive: isLive, sleepers: sleepers)
-        if now.timeIntervalSince(startedAt) >= DeviceLeaseBook.goneGrace {
+        if now.timeIntervalSince(startedAt) >= book.terms.gone {
             book.notice(now: now, isLive: isLive, running: isRunning)
         }
         settle(now: now)
@@ -340,7 +350,7 @@ actor DeviceLeaseDesk {
         let before = book
         let now = clock()
         let outcome = book.handOver(
-            device, to: target, grace: DeviceLeaseBook.handoverGrace, now: now, isLive: isLive, running: isRunning)
+            device, to: target, grace: book.terms.handover, now: now, isLive: isLive, running: isRunning)
         settle(now: now)
         return try await commit(answering: outcome, from: before, own: device)
     }

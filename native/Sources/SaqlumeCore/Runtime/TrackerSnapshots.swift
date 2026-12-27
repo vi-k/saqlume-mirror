@@ -95,7 +95,7 @@ actor TrackerSnapshots {
 
     /// Removes what an unpacking cut short left and every snapshot not
     /// used for `kept` before `now`. An unpacking under way is left alone.
-    func sweep(now: Date) {
+    func sweep(now: Date, kept: TimeInterval = TrackerSnapshots.kept) {
         let fm = FileManager.default
         for project in (try? fm.contentsOfDirectory(atPath: cache)) ?? [] {
             let folder = cache + "/" + project
@@ -110,7 +110,7 @@ actor TrackerSnapshots {
                 var info = stat()
                 guard lstat(path, &info) == 0 else { continue }
                 let used = Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec))
-                if now.timeIntervalSince(used) > Self.kept { Self.remove(path) }
+                if now.timeIntervalSince(used) > kept { Self.remove(path) }
             }
         }
     }

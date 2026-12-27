@@ -1013,9 +1013,8 @@ String _goneFilesPlain(
 /// that is a number whole would link: its words stand without the backticks.
 String _linkingNothing(String label) => label.splitMapJoin(
   _codeSpan,
-  onMatch: (match) => _itemMark.hasMatch(match[1]!)
-      ? _marked(_plain(match[1]!))
-      : match[0]!,
+  onMatch: (match) =>
+      _itemMark.hasMatch(match[1]!) ? _marked(_plain(match[1]!)) : match[0]!,
   onNonMatch: _marked,
 );
 
@@ -1330,11 +1329,7 @@ String trackerNoted(
     };
   }
   if (_doneOnTheOwnersWord.firstMatch(said) case final done?) {
-    return words.trackerNoteDoneQuoting(
-      kind,
-      done.group(1)!,
-      done.group(2)!,
-    );
+    return words.trackerNoteDoneQuoting(kind, done.group(1)!, done.group(2)!);
   }
   // The owner's decision on an offer, and the task made of one (task 167).
   if (trackerOfferDecidedOf(said) case final decided?) {
@@ -1384,10 +1379,7 @@ String trackerNoted(
         _folderName(from),
         added.group(3)!,
       ),
-      null => words.trackerNoteAddedQuoting(
-        added.group(2)!,
-        added.group(3)!,
-      ),
+      null => words.trackerNoteAddedQuoting(added.group(2)!, added.group(3)!),
     };
   }
   if (_addedFrom.firstMatch(said) case final added?) {
@@ -1806,8 +1798,10 @@ final _timeReached = RegExp(
   '^stage $_stageKey time limit ($_length) reached\$',
 );
 final _pastItsTime = RegExp('^stage $_stageKey ended past its time\$');
+// Half an hour by its words, any other time in minutes (task 562).
+const _moreTime = r'half an hour more|\d+ minutes more';
 final _goesOnByOwner = RegExp(
-  '^stage $_stageKey (goes on|half an hour more|one more round|limits anew) '
+  '^stage $_stageKey (goes on|$_moreTime|one more round|limits anew) '
   'by owner(?: \\(was ($_counted)\\))?\$',
 );
 // On the owner's words, which the session quoted: the name runs to the
@@ -1815,7 +1809,7 @@ final _goesOnByOwner = RegExp(
 // 288, and no helper writes it now.
 final _goesOnQuoting = RegExp(
   '^stage $_stageKey '
-  '(goes on|half an hour more|one more round|limits anew|counted anew) '
+  '(goes on|$_moreTime|one more round|limits anew|counted anew) '
   "by (.+?) on the owner's word(?: \\(was ($_counted)\\))?: (.+)\$",
   dotAll: true,
 );
@@ -1859,10 +1853,11 @@ String? _limitNoted(
           ].join(', '),
         );
   String more(String given) => switch (given) {
-    'half an hour more' => 'minutes',
     'one more round' => 'round',
+    _ when given.endsWith(' more') => 'minutes',
     _ => 'other',
   };
+  int minutes(String given) => int.tryParse(given.split(' ').first) ?? 30;
 
   if (said == 'stopped at the stage limit by owner') {
     return words.trackerNoteStoppedByOwner;
@@ -1881,7 +1876,7 @@ String? _limitNoted(
     return before(
       m[2] == 'limits anew'
           ? words.trackerNoteLimitsAnew(stage)
-          : words.trackerNoteStageMore(more(m[2]!), stage),
+          : words.trackerNoteStageMore(more(m[2]!), minutes(m[2]!), stage),
       m[3],
     );
   }
@@ -1890,7 +1885,13 @@ String? _limitNoted(
     return before(
       m[2]!.endsWith(' anew')
           ? words.trackerNoteLimitsAnewQuoting(m[3]!, stage, m[5]!)
-          : words.trackerNoteStageMoreQuoting(m[3]!, more(m[2]!), stage, m[5]!),
+          : words.trackerNoteStageMoreQuoting(
+              m[3]!,
+              more(m[2]!),
+              minutes(m[2]!),
+              stage,
+              m[5]!,
+            ),
       m[4],
     );
   }

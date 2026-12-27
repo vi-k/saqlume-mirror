@@ -736,7 +736,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                       if (_keyRefusal case final code?
                           when _routineKey.isNotEmpty)
                         Text(
-                          words.trackerRoutineRefused(code),
+                          words.trackerRoutineRefused(code, 5),
                           key: const ValueKey('tracker-new-key-problem'),
                           style: grid.text.copyWith(
                             color: Theme.of(context).colorScheme.error,

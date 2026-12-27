@@ -19,6 +19,7 @@ import 'package:saqlume/tracker/todo_file.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
 import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_offers.dart' show trackerRefusalSaid;
 import 'package:saqlume/tracker/tracker_short_name.dart';
 import 'package:saqlume/tracker/tracker_workflow_view.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -31,6 +32,7 @@ import '../support/real_io.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/tracker_workflow_fixture.dart';
 import '../support/window_consoles.dart';
+import '../support/worktree_on_disk.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
@@ -112,6 +114,7 @@ void main() {
     bool Function(String path, {int? line, String? at})? tab,
     void Function(FakeHelper helper)? before,
     TodoImportFinder? find,
+    String? page,
   }) async {
     if (tracked) Directory('$project/.tracker').createSync();
     final helper = FakeHelper()
@@ -172,7 +175,7 @@ void main() {
                   home: links.home,
                 ),
                 ProjectTrackerCards(
-                  project: project,
+                  project: page ?? project,
                   tracker: tracker,
                   window: window,
                   links: links,
@@ -349,6 +352,62 @@ void main() {
       await turns(tester);
       expect(_create, findsOneWidget);
       expect(find.textContaining('not every task came over'), findsOneWidget);
+    });
+
+    // The page says it no more, the blocks of the tracker's tab do.
+    cardTest('tasks that did not come over once the page was left are told '
+        'the tracker', (tester) async {
+      File('$project/TODO.md').writeAsStringSync('- [ ] a\n');
+      final (helper, tracker, _, _) = await pumpCards(
+        tester,
+        tracked: false,
+        before: (helper) => helper
+          ..refuseIf(
+            'tracker_change',
+            (payload) => (payload['change']! as Map)['kind'] == 'import_todo',
+            code: 'tracker_write_failed',
+            message: 'The disk is full.',
+          )
+          ..hold('tracker_change'),
+      );
+      await tester.tap(_start);
+      await settleIo(tester, () => changes(helper).isNotEmpty);
+      await tester.pumpWidget(const SizedBox());
+      helper.letGo('tracker_change');
+      await settleIo(tester, () => tracker.problem(project) != null);
+      expect(changes(helper), ['create', 'import_todo']);
+      expect(
+        trackerRefusalSaid(
+          lookupAppLocalizations(const Locale('en')),
+          tracker.problem(project)!,
+        ),
+        startsWith(
+          'The tracker was made, but not every task came over: '
+          'nothing could be written to the disk.',
+        ),
+      );
+    });
+
+    cardTest("a worktree's page goes by its project's choice of a file", (
+      tester,
+    ) async {
+      final worktree = worktreeOf(project);
+      File('$worktree/todo.md').writeAsStringSync('- [ ] its copy\n');
+      File('$project/todo.md').writeAsStringSync('- [ ] beside\n');
+      File('$project/plan.md').writeAsStringSync("- [ ] the project's\n");
+      chose({project: '$project/plan.md'});
+      await pumpCards(tester, tracked: false, page: worktree);
+      expect(find.textContaining('of plan.md move'), findsOneWidget);
+    });
+
+    cardTest("a worktree's page is offered no file where its project has no "
+        'tasks by choice', (tester) async {
+      final worktree = worktreeOf(project);
+      File('$project/todo.md').writeAsStringSync('- [ ] a\n');
+      chose({project: null});
+      await pumpCards(tester, tracked: false, page: worktree);
+      expect(find.text('Start a tracker'), findsOneWidget);
+      expect(pressable(tester, _start), isTrue);
     });
 
     cardTest('needs the helper', (tester) async {

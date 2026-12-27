@@ -101,7 +101,7 @@ actor IncidentCoordinator {
         durablePersistenceTask?.cancel()
     }
 
-    func ruleDescriptions(settings: Settings) -> [RuleDescription] {
+    func ruleDescriptions(settings: RuleSettings) -> [RuleDescription] {
         engine.descriptions(settings: settings)
     }
 

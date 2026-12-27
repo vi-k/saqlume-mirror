@@ -104,7 +104,9 @@ struct PlaceWatch: Equatable, Sendable {
 
     /// One look at every place held now: those held for nothing, told of or
     /// not.
-    mutating func look(at places: [WatchedPlace], now: Date) -> [WatchedPlace] {
+    mutating func look(
+        at places: [WatchedPlace], now: Date, patience: TimeInterval = PlaceWatch.patience
+    ) -> [WatchedPlace] {
         let gap = lastLook.map { max(0, now.timeIntervalSince($0)) } ?? 0
         lastLook = now
         var idle: [WatchedPlace] = []
@@ -124,7 +126,7 @@ struct PlaceWatch: Equatable, Sendable {
             let asksLittle = record.quiet.look(wanted: place.isGoing ? place.wanted : nil, at: now)
             records[place.token] = record
             guard place.isGoing, place.waiting > 0, !place.waitsInside,
-                  now.timeIntervalSince(record.heldSince) - record.excluded >= Self.patience,
+                  now.timeIntervalSince(record.heldSince) - record.excluded >= patience,
                   place.queue != .runs || asksLittle
             else { continue }
             idle.append(place)

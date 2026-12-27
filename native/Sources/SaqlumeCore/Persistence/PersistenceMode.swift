@@ -591,11 +591,13 @@ actor PersistenceMode {
         )
     }
 
-    func runRetention(now: Date, batchSize: Int = 500) async throws -> RetentionResult {
+    func runRetention(
+        now: Date, keeping terms: RetentionTerms = .standard, batchSize: Int = 500
+    ) async throws -> RetentionResult {
         switch backend {
         case let .persistent(store):
             do {
-                return try await store.runRetention(now: now, batchSize: batchSize)
+                return try await store.runRetention(now: now, keeping: terms, batchSize: batchSize)
             } catch {
                 let disposition = beginFailoverIfUnavailable(error, from: store)
                 guard disposition != .none else { throw error }
@@ -606,7 +608,7 @@ actor PersistenceMode {
             return Self.emptyRetentionResult
         case let .installing(_, task):
             _ = await task.value
-            return try await runRetention(now: now, batchSize: batchSize)
+            return try await runRetention(now: now, keeping: terms, batchSize: batchSize)
         }
     }
 

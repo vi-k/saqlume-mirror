@@ -370,7 +370,8 @@ struct SessionSummary: Codable, Equatable, Sendable {
 ///
 /// A session is its vendor and the id its agent gave it — the conversation
 /// for Claude Code, the thread for Codex — as the phone lease names a holder.
-/// A summary nobody renewed for `keptFor` is forgotten on the next load.
+/// A summary nobody renewed for `keptFor`, or what the owner made of it
+/// (`sessions.summary_kept`), is forgotten when the book is told so ([keep]).
 ///
 /// A lock of its own: the route writes and the sampling cycle reads, and
 /// neither waits on the other's actor.
@@ -410,21 +411,30 @@ final class SessionSummaryBook: @unchecked Sendable {
     /// for one the owner has seen.
     private var waits: [String: SessionWaitState] = [:]
 
-    /// The book kept at `url`, read from it now; none, in memory only.
-    init(url: URL?, now: Date = Date()) {
+    /// The book kept at `url`, read from it now; none, in memory only. With
+    /// no `keptFor` nothing is forgotten before `keep(for:)`: the helper reads
+    /// the book before it knows the owner's settings.
+    init(url: URL?, now: Date = Date(), keptFor: TimeInterval? = SessionSummaryBook.keptFor) {
         self.url = url
         guard let url, let data = try? Data(contentsOf: url),
               let file = try? Self.decoder.decode(File.self, from: data),
               file.version == File.currentVersion else { return }
-        entries = file.summaries
-            .filter {
-                now.timeIntervalSince($0.value.at) < ($0.value.ending == nil ? Self.keptFor : Self.endingKeptFor)
-            }
-            .mapValues(Self.withoutForeignWords)
+        entries = file.summaries.mapValues(Self.withoutForeignWords)
         armedWords = (file.armed ?? [:])
             .mapValues { $0.filter { now.timeIntervalSince($0.at) < Self.armedKeptFor } }
             .filter { !$0.value.isEmpty }
-        waits = (file.waits ?? [:]).filter { now.timeIntervalSince($0.value.touchedAt.date) < Self.keptFor }
+        waits = file.waits ?? [:]
+        if let keptFor { keep(for: keptFor, now: now) }
+    }
+
+    /// Forgets the summaries and the waits nobody renewed for `span`.
+    func keep(for span: TimeInterval, now: Date) {
+        lock.withLock {
+            entries = entries.filter {
+                now.timeIntervalSince($0.value.at) < ($0.value.ending == nil ? span : Self.endingKeptFor)
+            }
+            waits = waits.filter { now.timeIntervalSince($0.value.touchedAt.date) < span }
+        }
     }
 
     /// The wait of a session, by any of the ids it may go by.
@@ -773,7 +783,10 @@ final class SessionSummaryBook: @unchecked Sendable {
     /// nothing in [stepGrace], or its line is [staleAfter] older than the
     /// latest of the line, the owner's message and the last reminder. A
     /// reminder answers both until the session takes another step.
-    func staleStep(vendor: AgentVendor, sessionID: String, tookStep: Bool, at moment: Date) -> StaleStep? {
+    func staleStep(
+        vendor: AgentVendor, sessionID: String, tookStep: Bool, at moment: Date,
+        staleAfter: TimeInterval = SessionSummaryBook.staleAfter
+    ) -> StaleStep? {
         lock.withLock {
             let key = Self.key(vendor, sessionID)
             guard let summary = entries[key], let nowAt = summary.nowAt else { return nil }
@@ -783,7 +796,7 @@ final class SessionSummaryBook: @unchecked Sendable {
             let stale: StaleStep? = if let step = stepsTaken[key], step > last,
                                        moment.timeIntervalSince(step) >= Self.stepGrace {
                 .stepTaken
-            } else if moment.timeIntervalSince(last) >= Self.staleAfter {
+            } else if moment.timeIntervalSince(last) >= staleAfter {
                 .unchanged(since: nowAt)
             } else {
                 nil

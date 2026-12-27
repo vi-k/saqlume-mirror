@@ -596,6 +596,11 @@ struct TrackedViewer: Equatable, Sendable {
 typealias OpenQuestion = (at: Date, words: String?)
 
 final class SessionTracker: @unchecked Sendable {
+    /// How often it is asked; under the lock.
+    private var pace = WatchPace()
+
+    func set(pace: WatchPace) { lock.withLock { self.pace = pace } }
+
     private struct HookBinding {
         var sessionID: String
         var lastAcceptedAt: Date
@@ -3420,7 +3425,7 @@ final class SessionTracker: @unchecked Sendable {
                 continue
             }
             entry.consecutiveMissingScans += 1
-            if entry.consecutiveMissingScans >= 2 {
+            if entry.consecutiveMissingScans >= pace.looksToBeGone {
                 if entry.hookBinding?.reportedState != .ended {
                     ended.append(TrackedAgentSession(
                         id: entry.session.id,

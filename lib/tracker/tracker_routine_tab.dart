@@ -6,6 +6,7 @@ import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../app/formatting.dart';
 import '../console/console_palette.dart' show consoleTextStyle;
+import '../core/model/helper_numbers.dart';
 import '../core/model/load_pause.dart';
 import '../core/model/routine_task.dart';
 import '../l10n/app_localizations.dart';
@@ -46,6 +47,11 @@ String routineRunnerLine(TrackerRoutine routine) {
     RoutineRunner.commandThenAgent => '$command → $agent',
   };
 }
+
+/// The limit of a routine that names none.
+Duration routineLimitByDefault(BuildContext context) => Duration(
+  minutes: HelperNumbers.of(context, HelperNumber.routineLimitMinutes),
+);
 
 /// The bar along the bottom of a periodic task's plate: its rule, who runs
 /// it, its limit and, while it is open, its next time, each a sign and its
@@ -144,7 +150,7 @@ class TrackerRoutineBar extends StatelessWidget {
     ].join(': ');
     final limit = formatDuration(
       words,
-      Duration(seconds: p.limit > 0 ? p.limit : 2 * 3600),
+      p.limit > 0 ? Duration(seconds: p.limit) : routineLimitByDefault(context),
     );
     final next = p.next;
     final reason = p.nextReason;
@@ -1398,7 +1404,11 @@ class RoutineSettingsFields extends StatelessWidget {
                     DropdownMenuItem<int?>(
                       key: const ValueKey('periodic-settings-limit-default'),
                       value: null,
-                      child: Text(words.trackerRoutineLimitDefault),
+                      child: Text(
+                        words.trackerRoutineLimitDefault(
+                          formatDuration(words, routineLimitByDefault(context)),
+                        ),
+                      ),
                     ),
                     for (final minutes in limits)
                       DropdownMenuItem<int?>(

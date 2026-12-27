@@ -95,12 +95,12 @@ final class LandingStand {
     /// Lands `branch` in this process, with no queue around; its code.
     func land(
         _ branch: String, into: String = "main", by: LandingRule.Way = .rebase, check: String? = nil,
-        defaultBranch: String = "main"
+        defaultBranch: String = "main", from folder: URL? = nil
     ) throws -> Int32 {
         said = []
         return LandingWork(
             order: LandingOrder(branch: branch, into: into, by: by),
-            rule: try rule(into: defaultBranch, by: by, check: check), folder: main.path,
+            rule: try rule(into: defaultBranch, by: by, check: check), folder: (folder ?? main).path,
             shell: LandingShell(environment: Self.environment), say: { self.said.append($0) }
         ).run()
     }

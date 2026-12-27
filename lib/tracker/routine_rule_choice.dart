@@ -270,7 +270,7 @@ final class RoutineRuleChoice {
   );
 }
 
-/// The limits the form offers, in minutes; none is the default, 2 hours.
+/// The limits the form offers, in minutes; none is the default.
 const routineLimitChoices = [15, 30, 60, 120, 240, 480, 1440];
 
 /// The models the form offers Claude Code by their aliases, which its CLI

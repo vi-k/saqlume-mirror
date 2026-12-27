@@ -4,7 +4,7 @@ import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../window/panel_tab.dart';
 import '../window/window_controller.dart';
-import '../window/window_layout.dart' show WindowSide;
+import '../window/window_layout.dart' show WindowLayout, WindowSide;
 import 'block_arrangement.dart';
 import 'block_colour.dart';
 import 'blocks/agent_marks.dart';
@@ -99,16 +99,20 @@ Widget panelMenuDivider(ThemeData theme) =>
 
 /// The places a block standing in the tab [from] can go to — on the left
 /// with none — each with the words that send it there: the agents' panel,
-/// a null tab, and every tab that holds blocks, by name and in the order of
-/// the column, all but its own. The design of 2026-11-06, «Во вкладку
-/// …». The changes hold no blocks and are never one.
-List<(PanelTab?, String)> otherPanels(PanelTab? from, AppLocalizations words) =>
-    [
-      if (from != null) (null, words.blockMenuToAgents),
-      for (final tab in PanelTab.values)
-        if (tab.holdsBlocks && tab != from)
-          (tab, words.blockMenuToTab(tabName(words, tab))),
-    ];
+/// a null tab, and every tab that [takes] blocks, by name and in the order
+/// of the column, all but its own. The design of 2026-11-06, «Во вкладку
+/// …». The changes take none and are never one; nor is the Tracker while
+/// the project has no tracker ([WindowLayout.takesBlocks]).
+List<(PanelTab?, String)> otherPanels(
+  PanelTab? from,
+  AppLocalizations words, {
+  required bool Function(PanelTab tab) takes,
+}) => [
+  if (from != null) (null, words.blockMenuToAgents),
+  for (final tab in PanelTab.values)
+    if (takes(tab) && tab != from)
+      (tab, words.blockMenuToTab(tabName(words, tab))),
+];
 
 /// The lengths of the list of processes, for the ⋯ of their block: a line
 /// that says what is chosen, and under it a switch of [processRowChoices],
@@ -217,7 +221,11 @@ class BlockMenuButton extends StatelessWidget {
         ...extra,
         panelMenuDivider(theme),
       ],
-      for (final (tab, says) in otherPanels(window.layout.tabOf(kind), words))
+      for (final (tab, says) in otherPanels(
+        window.layout.tabOf(kind),
+        words,
+        takes: window.layout.takesBlocks,
+      ))
         MenuItemButton(
           key: Key('block-menu-${kind.name}-to-${_target(tab)}'),
           style: item,

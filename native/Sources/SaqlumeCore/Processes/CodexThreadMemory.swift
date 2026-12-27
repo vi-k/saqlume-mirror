@@ -76,7 +76,8 @@ struct CodexThreadMemory: Sendable {
     static let touchAfter: TimeInterval = 86_400
 
     private(set) var threads: [Remembered]
-    private var uncarriedBefore: Set<String> = []
+    var pace = WatchPace()
+    private var uncarriedFor: [String: Int] = [:]
     private var lastFacts: [String: CodexThreadTable.Facts] = [:]
 
     init(threads: [Remembered] = []) {
@@ -127,8 +128,8 @@ struct CodexThreadMemory: Sendable {
         }
 
         let uncarried = Set(threads.map(\.id)).subtracting(carried).subtracting(conversations)
-        defer { uncarriedBefore = uncarried }
-        return (threads.map(\.id).filter { uncarried.contains($0) && uncarriedBefore.contains($0) }, changed)
+        let left = pace.gone(uncarried, counted: &uncarriedFor)
+        return (threads.map(\.id).filter(left.contains), changed)
     }
 
     /// The second half: what the table said of [candidates], `nil` when it

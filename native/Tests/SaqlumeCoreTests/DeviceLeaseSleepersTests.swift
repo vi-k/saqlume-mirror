@@ -224,13 +224,13 @@ final class DeviceLeaseSleepersTests: XCTestCase {
         var watch = LeaseSleeperWatch()
         let one: Set<String> = ["claude one"]
         XCTAssertEqual(watch.unsure(known: one, asleep: [], live: one), [])
-        for _ in 0..<LeaseSleeperWatch.patience {
+        for _ in 0..<watch.pace.looks(in: LeaseSleeperWatch.patience) {
             XCTAssertEqual(watch.unsure(known: one, asleep: [], live: []), one)
         }
         XCTAssertEqual(watch.unsure(known: one, asleep: [], live: []), [])
 
         XCTAssertEqual(watch.unsure(known: one, asleep: one, live: []), [])
-        for _ in 0..<LeaseSleeperWatch.memory {
+        for _ in 0..<watch.pace.looksToBeGone {
             XCTAssertEqual(watch.unsure(known: [], asleep: [], live: []), one)
         }
         XCTAssertEqual(watch.unsure(known: [], asleep: [], live: []), [])

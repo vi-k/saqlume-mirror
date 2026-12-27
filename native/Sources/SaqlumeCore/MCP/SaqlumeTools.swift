@@ -495,12 +495,13 @@ enum SaqlumeTools {
     private static let settingTools: [JSONValue] = [
         tool(
             "describe_settings",
-            "saqlume's own settings, all of them, for the owner's whole computer. Each has its key, what it does, the "
-                + "value in force, the default, what is allowed and, where the number alone does not say it, its "
-                + "effect. changed: true stands by one that is not at its default, applies by one that does not apply "
-                + "at once, no_effect says why one does nothing now. owner_confirms: true is one that limits the agents: "
+            "saqlume's own settings, all of them, for the owner's whole computer, in groups: a line each with its key, "
+                + "the value in force, the default where that is another, and what it is. Name keys to be told of these "
+                + "in full: what each does and allows, its effect, when a change applies, no_effect for why it does "
+                + "nothing now, and its last changes. owner_confirms: true is one that limits the agents: "
                 + "you ask with set_setting and the owner's press decides, or they change it themselves in where; "
-                + "asked is your ask that waits, refused what they chose not to change for you. Look here when the owner asks for saqlume to behave "
+                + "asked is your ask that waits, refused what they chose not to change for you. "
+                + "Look here when the owner asks for saqlume to behave "
                 + "otherwise: find the setting by what it does; they need not know its key. With console.font, its weights or "
                 + "code.editor in keys, installed is what this computer has. problems are lines of the "
                 + "settings file that are wrong; other, keys this version does not know.",
@@ -527,8 +528,8 @@ enum SaqlumeTools {
                 + "owner what it was, what it is, what that does (effect_now) and, if in_effect is false, what it "
                 + "waits for or why it does nothing (no_effect). One marked owner_confirms needs why instead of quote: "
                 + "the owner is shown both and presses, and you go on meanwhile; their answer comes by itself. "
-                + "preview: true changes nothing, needs neither and says the same, for when the owner may not expect "
-                + "the effect.",
+                + "preview: true changes nothing, needs neither and says the same, and in loses what the change would "
+                + "delete for good, for when the owner may not expect it.",
             properties: [
                 "key": .object([
                     "type": .string("string"), "description": .string("As describe_settings names it: runs.at_once."),
@@ -547,6 +548,12 @@ enum SaqlumeTools {
                 ]),
                 "preview": .object([
                     "type": .string("boolean"), "description": .string("true to be told and change nothing."),
+                ]),
+                "loss_told": .object([
+                    "type": .string("boolean"),
+                    "description": .string(
+                        "true once the owner was told what a shorter term deletes for good and said to go on; without "
+                            + "it such a change is refused, setting_loses."),
                 ]),
                 "quote": .object([
                     "type": .string("string"),
@@ -1064,7 +1071,7 @@ enum SaqlumeTools {
     /// A routine's rule as a session writes it, for the tools that
     /// take one.
     private static let routineRuleForms =
-        "every 30m, every 2h, every 1d (at least 5 minutes apart), at 09:00 daily, at 10:00 mon,wed (days "
+        "every 30m, every 2h, every 1d (no closer than the setting routines.min_interval, 5 minutes unless changed), at 09:00 daily, at 10:00 mon,wed (days "
         + "mon…sun), once a month at 09:00 monthly 15 (one day, 1 to 31; a month without it has its last "
         + "day instead, so 31 is the last day of every month), one run at once 2026-12-20 09:00 (a moment "
         + "after now, routine_rule_past otherwise), or manual (no moment: it runs only when the owner presses "
@@ -1351,7 +1358,7 @@ enum SaqlumeTools {
             + "The owner's last words since the stop go on as the "
             + "first press of their Continue does when a line of them ends with \"continue\" or its word "
             + "in the user's language («продолжай», «продолжи»): the tracker reads them itself, and they "
-            + "give one more round past a limit of rounds, half an hour more past one of time; at your "
+            + "give one more round past a limit of rounds, more time past one of time (tracker.more_time); at your "
             + "call they let you go on, and the step back onto the stage you stand on begins no round, but "
             + "where a fix waits for a round and none is left, they give that round. "
             + "Counting a stage anew is the owner's press alone. The owner's acceptance "
@@ -1888,7 +1895,8 @@ enum SaqlumeTools {
                         "type": .string("integer"),
                         "minimum": .number(60),
                         "maximum": .number(86_400),
-                        "description": .string("The longest a run may take, in seconds; 2 hours when left out."),
+                        "description": .string("The longest a run may take, in seconds; when left out, the setting routines.run_limit, 2 "
+                                + "hours unless changed."),
                     ]),
                     "when": .object([
                         "type": .string("string"),
@@ -2508,7 +2516,7 @@ enum SaqlumeTools {
                 + "with) to let other sessions install and uninstall other apps beside you. With wait, a session "
                 + "that finds the phone held joins the queue, and its place lasts at least until the "
                 + "lease ahead of it ends, however long that is; when the phone frees, the first in the "
-                + "queue gets a 10-minute claim, so ask again (take_device or describe_devices) and "
+                + "queue gets a short claim, so ask again (take_device or describe_devices) and "
                 + "start your term with a plain take_device call once you start, even with others "
                 + "waiting behind you. An answer with handover "
                 + "means the owner wants the phone back: stop what you started on it, start nothing "
@@ -2529,7 +2537,8 @@ enum SaqlumeTools {
                     "type": .string("string"),
                     "pattern": .string(durationPattern),
                     "description": .string(
-                        "How long to keep it, like 30m or 4h; not zero, at most 24h. 4h when left out."
+                        "How long to keep it, like 30m or 4h. At most the setting devices.longest_term, 24h unless "
+                            + "changed; when left out, devices.default_term, 4h."
                     ),
                 ]),
                 "apps": .object([

@@ -27,7 +27,9 @@ import 'panel_tab.dart';
 /// there for [springDelay] it opens the tab ([onSpring]), so that it can be
 /// put down where it goes among the tab's blocks. The design of 2026-11-06,
 /// «Перенос блоков», and the owner's word of 23:48, «открывает, если
-/// подождать». The changes' button takes none: their tab holds no blocks.
+/// подождать». The changes' button takes none, their tab holding no blocks,
+/// nor does that of a tab that is [shut] to them: it neither lights nor
+/// opens.
 class TabRail extends StatelessWidget {
   const TabRail({
     super.key,
@@ -36,6 +38,7 @@ class TabRail extends StatelessWidget {
     required this.onPress,
     this.counts = const {},
     required this.panelColour,
+    this.shut = const {},
     this.onDropBlock,
     this.takesBlock,
     this.onSpring,
@@ -65,6 +68,10 @@ class TabRail extends StatelessWidget {
 
   /// The right panel's ground, which the open tab is filled with.
   final Color panelColour;
+
+  /// The tabs that take no blocks now, though they hold them otherwise: the
+  /// Tracker, for a project with no tracker (task 588).
+  final Set<PanelTab> shut;
 
   /// A carried block of [kind] let go over [tab]'s button, which [takesBlock].
   final void Function(CompactBlockKind kind, PanelTab tab)? onDropBlock;
@@ -121,7 +128,9 @@ class TabRail extends StatelessWidget {
       count: counts[tab] ?? 0,
       onPress: () => onPress(tab),
     );
-    if (!tab.holdsBlocks || (onDropBlock == null && onSpring == null)) {
+    if (!tab.holdsBlocks ||
+        shut.contains(tab) ||
+        (onDropBlock == null && onSpring == null)) {
       return button;
     }
     return _TabDrop(

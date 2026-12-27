@@ -52,7 +52,7 @@ enum RoutineBook {
         var late = world.now.timeIntervalSince(next)
         // The wait for the Mac to stay awake is no lateness of its own.
         if task.runner == .agent { late -= world.heldBySleep(since: next) }
-        if late > missedAfter {
+        if late > world.missedAfter {
             // A moment of one run passed while its command waited for the
             // owner's Allow: late, and no run was missed.
             if !(rule.isOnce && world.allowedAfterWaiting) {
@@ -266,7 +266,7 @@ enum RoutineBook {
             // started when it left it. A manual one was due at no moment:
             // nothing is missed or caught up.
             if task.runner == .agent, task.rule?.isManual != true, run.by != .catchUp,
-                world.now.timeIntervalSince(run.started) - world.heldBySleep(since: run.started) > missedAfter
+                world.now.timeIntervalSince(run.started) - world.heldBySleep(since: run.started) > world.missedAfter
             {
                 runs += 1
                 missed = missedLine(task, counter: runs, from: run.due, world, why: .windowClosed)
@@ -408,12 +408,12 @@ struct RoutineTask: Equatable, Sendable {
     }
 
     /// [doc]'s header as routine [key]; nil without a status or a runner
-    /// it can read.
-    init?(_ doc: TrackerDocument, key: RoutineKey) {
+    /// it can read; [limit] is for a header that says none.
+    init?(_ doc: TrackerDocument, key: RoutineKey, limit: Int = RoutineFormat.defaultLimit) {
         guard let status = doc.routineStatus, let runner = doc.routineRunner else { return nil }
         self.init(
             key: key, status: status, rule: doc.routineRule, next: doc.routineNext,
-            runner: runner, limit: doc.routineLimit, run: doc.routineRun,
+            runner: runner, limit: doc.routineLimit ?? limit, run: doc.routineRun,
             runReport: doc.routineRunReport, runs: doc.routineRuns)
         whenAway = doc.routineWhen == .away
     }
@@ -424,6 +424,8 @@ struct RoutineWorld: Equatable, Sendable {
     var now: Date
     /// The zone moments are written in.
     var zone: TimeZone
+    /// How late a run is missed (`routines.missed_after`).
+    var missedAfter = RoutineBook.missedAfter
     /// The app runs and takes snapshots: a session can be started.
     var windowOpen: Bool
     /// When the helper last saw the Mac back from sleep, however short; nil

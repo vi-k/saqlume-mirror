@@ -37,6 +37,7 @@ import '../support/real_io.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/tracker_workflow_fixture.dart';
 import '../support/window_consoles.dart';
+import '../support/worktree_on_disk.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
@@ -379,13 +380,8 @@ void main() {
   blockTest('a console in a worktree shows the main copy\'s tracker', (
     tester,
   ) async {
-    Directory('$project/.git/worktrees/x').createSync(recursive: true);
-    File('$project/.git/worktrees/x/commondir').writeAsStringSync('../..\n');
+    final worktree = worktreeOf(project);
     Directory('$project/.tracker').createSync();
-    final worktree = '$project/.claude/worktrees/x';
-    Directory(worktree).createSync(recursive: true);
-    File('$worktree/.git')
-        .writeAsStringSync('gitdir: $project/.git/worktrees/x\n');
     final (_, tracker, helper) = await trackerOf(
       tester,
       project,
@@ -410,6 +406,17 @@ void main() {
   });
 
   /// The kinds of the changes the helper was asked for, in order.
+  /// The items of the open ⋯ that are the block's own, not those every
+  /// block has: where it goes, and that it hides.
+  List<String> ownMenuItems(WidgetTester tester) => [
+    for (final item in tester.widgetList<MenuItemButton>(
+      find.byType(MenuItemButton),
+    ))
+      if (item.key case ValueKey(:final String value)
+          when !value.startsWith('block-menu-'))
+        value,
+  ];
+
   List<String> changesAsked(FakeHelper helper) => [
     for (final request in helper.requests)
       if (request.type == 'tracker_change')
@@ -655,7 +662,7 @@ void main() {
     expect(find.text(words.trackerNewEpic), findsOneWidget);
     expect(words.trackerNewEpic, 'New epic');
     expect(_ru.trackerNewEpic, 'Новый эпик');
-    expect(find.byKey(const Key('todo-keep-history')), findsNothing);
+    expect(ownMenuItems(tester), ['backlog-new-epic']);
     await tester.tap(find.byKey(const Key('backlog-new-epic')));
     await tester.pumpAndSettle();
     expect(tabs, ['tracker-new:$project#d1@epic']);
@@ -710,8 +717,7 @@ void main() {
     await tester.tap(find.byKey(const Key('block-menu-trackerBacklog')));
     await tester.pumpAndSettle();
     expect(find.text(words.trackerRemove), findsNothing);
-    expect(find.byKey(const Key('backlog-new-epic')), findsNothing);
-    expect(find.byKey(const Key('todo-archive')), findsNothing);
+    expect(ownMenuItems(tester), isEmpty);
   });
 
   blockTest('missing git shows how to install it', (tester) async {
@@ -1071,12 +1077,7 @@ void main() {
     blockTest("a worktree's console is offered its project's file", (
       tester,
     ) async {
-      Directory('$project/.git/worktrees/x').createSync(recursive: true);
-      File('$project/.git/worktrees/x/commondir').writeAsStringSync('../..\n');
-      final worktree = '$project/.claude/worktrees/x';
-      Directory(worktree).createSync(recursive: true);
-      File('$worktree/.git')
-          .writeAsStringSync('gitdir: $project/.git/worktrees/x\n');
+      final worktree = worktreeOf(project);
       File('$worktree/todo.md').writeAsStringSync('- [ ] its copy\n');
       File('$project/plan.md').writeAsStringSync("- [ ] the project's\n");
       chose({project: '$project/plan.md'});
@@ -1090,6 +1091,18 @@ void main() {
       expect(imported(helper)['tasks'], [
         {'title': "the project's"},
       ]);
+    });
+
+    blockTest("a worktree's console is offered no file where its project "
+        'has no tasks by choice', (tester) async {
+      final worktree = worktreeOf(project);
+      File('$project/todo.md').writeAsStringSync("- [ ] the project's\n");
+      chose({project: null});
+      final (_, tracker, _) = await trackerOf(tester, project);
+      shown.show(worktree);
+      await pumpBlock(tester, tracker: tracker);
+      await tester.pumpAndSettle();
+      expect(find.text('Start a tracker'), findsOneWidget);
     });
 
     blockTest('a file that is not UTF-8 makes no tracker, and is told', (
@@ -1190,6 +1203,57 @@ void main() {
         findsOneWidget,
       );
     });
+
+    // The block goes with its tab, and one that stays may show another
+    // project by the time the helper answers.
+    for (final leaves in ['the tab', 'the project']) {
+      blockTest('an import refused once the owner left $leaves is said when '
+          'they are back', (tester) async {
+        Directory('$project/.git').createSync();
+        final (_, tracker, helper) = await trackerOf(
+          tester,
+          project,
+          items: [task(1, 'Half there')],
+        );
+        helper
+          ..refuseIf(
+            'tracker_change',
+            (payload) => (payload['change']! as Map)['kind'] == 'import_todo',
+            code: 'tracker_write_failed',
+            message: 'The disk is full.',
+          )
+          ..hold('tracker_change');
+        File(file).writeAsStringSync('- [ ] Half there\n- [ ] Not there\n');
+        shown.show(project);
+        await pumpBlock(tester, tracker: tracker);
+        await tester.pumpAndSettle();
+        await tester.tap(_start);
+        await settleIo(tester, () => changesAsked(helper).isNotEmpty);
+
+        if (leaves == 'the tab') {
+          await tester.pumpWidget(const SizedBox());
+        } else {
+          shown.show(null);
+          await tester.pump();
+        }
+        helper.letGo('tracker_change');
+        await settleIo(tester, () => tracker.problem(project) != null);
+        expect(changesAsked(helper), ['create', 'import_todo']);
+
+        await tester.pumpWidget(const SizedBox());
+        shown.show(project);
+        await pumpBlock(tester, tracker: tracker);
+        await tester.pumpAndSettle();
+        expect(find.byType(TrackerRows), findsOneWidget);
+        expect(
+          find.textContaining(
+            'The tracker was made, but not every task came over: '
+            'nothing could be written to the disk.',
+          ),
+          findsOneWidget,
+        );
+      });
+    }
   });
 
   blockTest('an unignored tracker offers .gitignore', (tester) async {
@@ -1289,8 +1353,7 @@ void main() {
     await tester.tap(find.byKey(const Key('block-menu-trackerWorking')));
     await tester.pumpAndSettle();
     // The project's order of work (task 533) and its types (task 534).
-    expect(find.byKey(const Key('todo-tracker-workflow')), findsNothing);
-    expect(find.textContaining('New type'), findsNothing);
+    expect(ownMenuItems(tester), isEmpty);
   });
 
   // «Блок «Трекер»» of `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`:
@@ -2210,9 +2273,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('block-menu-trackerBacklog')));
       await tester.pumpAndSettle();
-      expect(key('backlog-new-epic'), findsOneWidget);
-      expect(key('todo-archive'), findsNothing);
-      expect(key('todo-deferred'), findsNothing);
+      expect(ownMenuItems(tester), ['backlog-new-epic']);
     });
 
     blockTest('every task hidden says the filter hides every task', (

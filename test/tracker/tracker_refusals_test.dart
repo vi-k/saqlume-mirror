@@ -27,7 +27,7 @@ void main() {
 
   test('a press is refused in the owner\'s words, each code in its own', () {
     for (final words in [ru, en]) {
-      final unknown = words.trackerRoutineRefused('no such code');
+      final unknown = words.trackerRoutineRefused('no such code', 5);
       final missed = <String>[
         for (final code in of('window'))
           if ([raw, unknown, _fallback(words)].contains(said(words, code)) ||

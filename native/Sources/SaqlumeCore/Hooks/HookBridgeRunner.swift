@@ -201,7 +201,8 @@ public struct HookBridgeRunner {
                 reader: noticeReader,
                 language: AgentNotices.read(boxes: boxes),
                 answer: MidTurnAnswerGuard(language: AgentNotices.read(boxes: boxes)),
-                waits: UnixSocketDeviceGuardLine(socketURL: socketURL, route: "check_turn_end")
+                waits: UnixSocketDeviceGuardLine(socketURL: socketURL, route: "check_turn_end"),
+                tuned: { data.map { SettingsReading.effective(data: $0) } ?? .untouched }
             ),
             pickerGuard: PickerGuard(line: UnixSocketPickerGuardLine(socketURL: socketURL)),
             permissionGuard: PermissionGuard(line: UnixSocketPickerGuardLine(

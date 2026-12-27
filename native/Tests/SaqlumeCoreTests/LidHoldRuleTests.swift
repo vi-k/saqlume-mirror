@@ -283,7 +283,7 @@ final class LidHoldRuleTests: XCTestCase {
     func testTheThresholdsNameBothTheWarningAndTheSleep() {
         let thresholds = DefaultRules.lidHoldEnding.thresholds(
             .medium,
-            Settings(sleepMode: .always, lidHoldEnabled: true, lidHoldTimeLimitSeconds: 8 * 3_600)
+            RuleSettings(Settings(sleepMode: .always, lidHoldEnabled: true, lidHoldTimeLimitSeconds: 8 * 3_600))
         )
 
         XCTAssertEqual(

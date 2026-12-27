@@ -376,10 +376,10 @@ enum TrackerNote: Equatable, Sendable {
         case let .review(result): TrackerFormat.reviewNote(result)
         case let .timeReached(stage, limit): "stage \(stage) time limit \(TrackerStageLimit.duration(limit)) reached"
         case .stoppedByOwner: TrackerDesk.ownersStopNote
-        case let .goesOn(stage, more): "stage \(stage) \(more.rawValue) by owner"
+        case let .goesOn(stage, more): "stage \(stage) \(more.words) by owner"
         case let .limitsAnew(stage, was): "stage \(stage) limits anew by owner" + Self.before(was)
         case let .goesOnOnWord(stage, more, by, was, said):
-            "stage \(stage) \(more.rawValue) by \(by) on the owner's word\(Self.before(was)): \(said)"
+            "stage \(stage) \(more.words) by \(by) on the owner's word\(Self.before(was)): \(said)"
         case let .pastItsTime(stage): "stage \(stage) ended past its time"
         case let .briefGiven(number, stage, by): "brief \(number) of stage \(stage) given to \(by)"
         case let .gateFiles(stage, files, by):
@@ -465,10 +465,25 @@ enum TrackerWaitedEnd: String, CaseIterable, Sendable {
 }
 
 /// What the owner's go on gives at a stop (task 288).
-enum TrackerGoOn: String, CaseIterable, Sendable {
-    case goesOn = "goes on"
-    case halfHour = "half an hour more"
-    case oneRound = "one more round"
+enum TrackerGoOn: Equatable, Sendable {
+    case goesOn
+    /// As much as `tracker.more_time` said when it was given.
+    case moreTime(minutes: Int)
+    case oneRound
+
+    /// Its words in the feed: half an hour as it was written before the time
+    /// could be another.
+    var words: String {
+        switch self {
+        case .goesOn: "goes on"
+        case .moreTime(30): "half an hour more"
+        case let .moreTime(minutes): "\(minutes) minutes more"
+        case .oneRound: "one more round"
+        }
+    }
+
+    /// Any of the words, for a regular expression.
+    static let pattern = "goes on|half an hour more|[0-9]+ minutes more|one more round"
 }
 
 /// What the feed says of a run's end: the run's line when it found, stopped

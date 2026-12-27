@@ -17,6 +17,8 @@ actor DeviceLeaseJournal {
     static let keptPerPhone = 20
     static let keptFor: TimeInterval = 7 * 24 * 3_600
 
+    private var keptFor: TimeInterval
+
     private let store: any DeviceLeaseJournalStore
     private let clock: @Sendable () -> Date
 
@@ -26,7 +28,11 @@ actor DeviceLeaseJournal {
     /// The last queued batch of store writes; each waits for the one before.
     private var writeTail: Task<Void, Error>?
 
-    init(store: any DeviceLeaseJournalStore, clock: @escaping @Sendable () -> Date) {
+    init(
+        store: any DeviceLeaseJournalStore, keptFor: TimeInterval = DeviceLeaseJournal.keptFor,
+        clock: @escaping @Sendable () -> Date
+    ) {
+        self.keptFor = keptFor
         self.store = store
         self.clock = clock
     }
@@ -38,7 +44,7 @@ actor DeviceLeaseJournal {
     /// Reads what the last run left, pruned, and prunes the store to match.
     /// Called once, before the guard can record anything.
     func load() async throws {
-        let since = clock().addingTimeInterval(-Self.keptFor)
+        let since = clock().addingTimeInterval(-keptFor)
         records = DeviceLeaseJournalRecord.pruned(
             try await store.journal(), keep: Self.keptPerPhone, since: since
         )
@@ -46,6 +52,14 @@ actor DeviceLeaseJournal {
         try await chain { store in
             try await store.prune(keep: Self.keptPerPhone, since: since)
         }
+    }
+
+    /// How long the owner has the records kept (task 562): what is older goes
+    /// from the store at the next write.
+    func keep(for span: TimeInterval) {
+        guard keptFor != span else { return }
+        keptFor = span
+        changeContinuation?.yield()
     }
 
     /// Adds `new`, in the order given, so the last of them is the newest.
@@ -65,7 +79,7 @@ actor DeviceLeaseJournal {
     /// store delays when they reach the snapshot, never the guard's answer.
     func record(_ new: [DeviceLeaseJournalRecord]) async throws {
         guard !new.isEmpty else { return }
-        let since = clock().addingTimeInterval(-Self.keptFor)
+        let since = clock().addingTimeInterval(-keptFor)
         records = DeviceLeaseJournalRecord.pruned(
             Self.newestFirst(new.reversed() + records), keep: Self.keptPerPhone, since: since
         )
@@ -79,7 +93,7 @@ actor DeviceLeaseJournal {
     /// The records as they stand, newest first; one that aged past
     /// `keptFor` since the last write is not shown.
     func snapshot() -> [DeviceLeaseJournalRecord] {
-        let since = clock().addingTimeInterval(-Self.keptFor)
+        let since = clock().addingTimeInterval(-keptFor)
         return records.filter { $0.at >= since }
     }
 

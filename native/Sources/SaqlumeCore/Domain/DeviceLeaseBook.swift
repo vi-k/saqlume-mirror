@@ -29,6 +29,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// owner's word of 2026-11-28, «Отпускать через 5 минут».
     static let goneGrace: TimeInterval = 300
 
+    var terms = DeviceLeaseTerms.standard
     private(set) var leases: [String: DeviceLease]
     private(set) var queues: [String: [LeaseWaiter]]
     /// The owner's requests to let a phone go, by phone. Kept in memory only:
@@ -88,7 +89,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
     mutating func adopt(_ record: DeviceLeaseRecord, now: Date, unfoundUntil: Date) {
         leases[record.device] = record.lease
         guard let platform = record.queuePlatform, !record.queue.isEmpty else { return }
-        let end = now.addingTimeInterval(Self.claim)
+        let end = now.addingTimeInterval(terms.claim)
         queues[record.device] = record.queue.map {
             LeaseWaiter(holder: $0.holder, until: max($0.until, end), since: $0.since, process: $0.process)
         }
@@ -154,7 +155,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
     ) -> TakeOutcome {
         comeBack(holder, in: process, now: now, running: running)
         tidy(device, now: now, isLive: isLive, running: running, sleepers: sleepers)
-        let until = now.addingTimeInterval(term ?? Self.defaultTerm)
+        let until = now.addingTimeInterval(term ?? terms.term)
 
         if let current = leases[device] {
             if current.holder == holder {
@@ -291,7 +292,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
         endHandover(device)
         let lease = DeviceLease(
             device: device, platform: current?.platform ?? platform, holder: .owner,
-            until: now.addingTimeInterval(Self.defaultTerm), apps: [], takenAt: now)
+            until: now.addingTimeInterval(terms.term), apps: [], takenAt: now)
         leases[device] = lease
         return lease
     }
@@ -365,7 +366,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
             }
             leases[device] = DeviceLease(
                 device: device, platform: platform, holder: first.holder,
-                until: now.addingTimeInterval(Self.claim), apps: [], takenAt: now, claim: true,
+                until: now.addingTimeInterval(terms.claim), apps: [], takenAt: now, claim: true,
                 process: first.process)
             removeWaiter(first.holder, process: first.process, from: device)
             granted.append(leases[device]!)
@@ -623,7 +624,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
     ) {
         guard let lease = leases[device], lease.claim else { return }
         let waiter = LeaseWaiter(
-            holder: lease.holder, until: now.addingTimeInterval(Self.claim), since: lease.takenAt,
+            holder: lease.holder, until: now.addingTimeInterval(terms.claim), since: lease.takenAt,
             process: lease.process)
         guard turn(of: waiter, now: now, isLive: isLive, running: running, sleepers: sleepers) == .skip
         else { return }
@@ -648,7 +649,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
         guard handover.to == .owner, let platform else { return nil }
         let lease = DeviceLease(
             device: device, platform: platform, holder: .owner,
-            until: now.addingTimeInterval(Self.defaultTerm), apps: [], takenAt: now)
+            until: now.addingTimeInterval(terms.term), apps: [], takenAt: now)
         leases[device] = lease
         return lease
     }
@@ -672,7 +673,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
         guard lease.holder != .owner, let since = gone[LeaseParty(lease)],
             !Self.live(lease.holder, lease.process, isLive, running)
         else { return lease.until }
-        return min(lease.until, max(since, lease.takenAt).addingTimeInterval(Self.goneGrace))
+        return min(lease.until, max(since, lease.takenAt).addingTimeInterval(terms.gone))
     }
 
     /// The queue of a lease that came due before `now` waits on from where it
@@ -699,7 +700,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// their places on too.
     private mutating func holdPlaces(_ device: String, now: Date) {
         guard let lease = lease(of: device, now: now), let queue = queues[device] else { return }
-        let end = lease.until.addingTimeInterval(Self.claim)
+        let end = lease.until.addingTimeInterval(terms.claim)
         queues[device] = queue.map {
             $0.until >= end ? $0 : LeaseWaiter(holder: $0.holder, until: end, since: $0.since, process: $0.process)
         }
@@ -732,7 +733,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
             let asleep = !Self.live(waiter.holder, waiter.process, isLive, running)
             guard awaited.contains(device) || turn != .ready || asleep else { return nil }
             return LeaseWaiter(
-                holder: waiter.holder, until: now.addingTimeInterval(Self.claim), since: waiter.since,
+                holder: waiter.holder, until: now.addingTimeInterval(terms.claim), since: waiter.since,
                 process: waiter.process)
         }
     }
@@ -801,7 +802,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
         if !waiting.contains(where: { LeaseParty.kin($0.holder, $0.process, holder, process) }) {
             waiting.append(
                 LeaseWaiter(
-                    holder: holder, until: now.addingTimeInterval(Self.claim), since: now, process: process))
+                    holder: holder, until: now.addingTimeInterval(terms.claim), since: now, process: process))
         }
         queues[device] = waiting
         platforms[device] = platform

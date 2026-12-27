@@ -1845,8 +1845,10 @@
   "settingsSleepAlways": "Keep awake",
   "settingsSleepNever": "Sleep allowed",
   "settingsLidHold": "Hold a closed lid too",
-  "settingsLidHoldExplanation": "Off unless you ask for it. A Mac held awake with its lid shut warms up in a bag and drains the battery, so saqlume lets the lid go on its own when the Mac gets hot, when the charge falls below 20%, or when the time below runs out.",
-  "settingsLidHoldExplanationLinux": "Off unless you ask for it. A laptop held awake with its lid shut warms up in a bag and drains the battery, so saqlume lets the lid go on its own when the laptop gets hot, when the charge falls below 20%, or when the time below runs out, and puts the laptop to sleep as Plasma's power settings for a closed lid say. While the lid is held, the laptop will not sleep from the sleep key or from the menu.",
+  "settingsLidHoldExplanation": "Off unless you ask for it. A Mac held awake with its lid shut warms up in a bag and drains the battery, so saqlume lets the lid go on its own when the Mac gets hot, when the charge falls below {percent}%, or when the time below runs out.",
+  "@settingsLidHoldExplanation": {"placeholders": {"percent": {"type": "int"}}},
+  "settingsLidHoldExplanationLinux": "Off unless you ask for it. A laptop held awake with its lid shut warms up in a bag and drains the battery, so saqlume lets the lid go on its own when the laptop gets hot, when the charge falls below {percent}%, or when the time below runs out, and puts the laptop to sleep as Plasma's power settings for a closed lid say. While the lid is held, the laptop will not sleep from the sleep key or from the menu.",
+  "@settingsLidHoldExplanationLinux": {"placeholders": {"percent": {"type": "int"}}},
   "settingsLidHoldLimit": "Let the lid go after",
   "settingsLidHoldLimitNever": "No limit",
   "settingsMonitoringTitle": "Monitoring",
@@ -3059,8 +3061,8 @@
   "@trackerRoutineDefault": {"description": "A routine's model left to the agent's default."},
   "trackerRoutineModelOther": "another model",
   "@trackerRoutineModelOther": {"description": "The field of a model typed by hand for a routine's session."},
-  "trackerRoutineLimitDefault": "default, 2 h",
-  "@trackerRoutineLimitDefault": {"description": "A routine's limit left to its default of two hours."},
+  "trackerRoutineLimitDefault": "default, {limit}",
+  "@trackerRoutineLimitDefault": {"description": "A routine's limit left to the default, {limit} as a length of time.", "placeholders": {"limit": {"type": "String"}}},
   "trackerRoutineLoginLabel": "Login",
   "@trackerRoutineLoginLabel": {"description": "The label of the field of the login folder a routine's session starts with."},
   "trackerRoutineLoginProject": "as a new session here",
@@ -3121,7 +3123,7 @@
   "@trackerReviewRunAt": {"description": "On the review bar: when the owner stopped it.", "placeholders": {"time": {"type": "String"}}},
   "trackerReviewRunAgent": "{vendor} {model}",
   "@trackerReviewRunAgent": {"description": "On the review bar: who goes, the vendor and the model with its effort.", "placeholders": {"vendor": {"type": "String"}, "model": {"type": "String"}}},
-  "trackerReviewRunOut": "{vendor}: {why, select, not_installed{not installed} limit{limit spent} login{not logged in} silent{no answer in 90 minutes} crashed{crashed} bad_report{report unreadable} other{out}}",
+  "trackerReviewRunOut": "{vendor}: {why, select, not_installed{not installed} limit{limit spent} login{not logged in} silent{no answer in time} crashed{crashed} bad_report{report unreadable} other{out}}",
   "@trackerReviewRunOut": {"description": "On the review bar: an agent out of this step, and why.", "placeholders": {"vendor": {"type": "String"}, "why": {"type": "String"}}},
   "trackerReviewRunLog": "Log",
   "@trackerReviewRunLog": {"description": "The review bar's button opening the log of its programs."},
@@ -3153,8 +3155,8 @@
   "@trackerReviewNobodyBanner": {"description": "The body of the banner telling the owner nobody is left to run a task's review and it does not begin again by itself.", "placeholders": {"reasons": {"type": "String"}}},
   "trackerBarQuestionByButton": "Answer with a button: it corrects the review's result itself.",
   "@trackerBarQuestionByButton": {"description": "Under a question the app asks of a class of cases the bar of findings is silent about, in place of the field for the owner's words."},
-  "trackerRoutineRefused": "{code, select, cannot_pause{The run can't be paused, or it is over.} tracker_routine_bad_key{That key does not do: 2 to 40 small Latin letters, digits and dashes, a letter first, with no dash at either end and no two in a row.} tracker_routine_key_reserved{saqlume keeps that word for itself (claude, codex, task, epic, release and a few more). Choose another key.} tracker_routine_key_taken{That key is taken: a routine has it, open or closed, or the tasks of one forgotten still name it. Choose another key.} routine_rule_too_often{Runs are at least 5 minutes apart.} routine_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily, at 10:00 mon,wed, at 10:00 monthly 15 or once 2026-12-20 09:00.} routine_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} routine_rule_bad_month_day{The day of the month is one number from 1 to 31.} routine_rule_no_zone{A rule by a time of day needs a time zone.} routine_rule_unknown_zone{The time zone is not known.} routine_limit_out_of_range{The limit is from 1 minute to 24 hours.} routine_no_command{Write the command.} routine_no_agent{Choose the agent.} routine_bad_value{A field holds a line break.} routine_shift_out_of_range{The next run is moved at most 90 days ahead, and not into the past.} tracker_routine_running{A run is going on already.} tracker_routine_not_open{The routine is paused, stopped or closed.} tracker_routine_closed{The routine is closed.} tracker_routine_edit_stale{The routine changed after this edit: it can only be rejected.} tracker_routine_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} tracker_routine_not_running{That run is over already.} routine_bad_status{A routine has no such status: it is paused, resumed or closed.} routine_script_needs_command{A script is run by a command: choose a run with a command.} routine_script_too_long{The script is too long: the limit is 64 KB.} routine_rule_past{That moment has passed: choose a later time.} routine_once_is_rule{A one-time routine runs at its rule: give it a new time.} routine_once_needs_time{This one-time routine has run: give it a new time.} routine_not_once{Only a one-time routine takes a new time.} routine_manual{The routine runs only by hand: it has no time and no pause.} routine_place_needs_manual_command{Only a command run by hand goes in a terminal.} tracker_routine_needs_window{The command runs in a terminal of the window, and the window is closed: open it.} other{The routine does not take that.}}",
-  "@trackerRoutineRefused": {"description": "Said in a routine's tab when the helper refused a change: what it did not take.", "placeholders": {"code": {"type": "String"}}},
+  "trackerRoutineRefused": "{code, select, cannot_pause{The run can't be paused, or it is over.} tracker_routine_bad_key{That key does not do: 2 to 40 small Latin letters, digits and dashes, a letter first, with no dash at either end and no two in a row.} tracker_routine_key_reserved{saqlume keeps that word for itself (claude, codex, task, epic, release and a few more). Choose another key.} tracker_routine_key_taken{That key is taken: a routine has it, open or closed, or the tasks of one forgotten still name it. Choose another key.} routine_rule_too_often{Runs are at least {minutes, plural, one{{minutes} minute} other{{minutes} minutes}} apart.} routine_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily, at 10:00 mon,wed, at 10:00 monthly 15 or once 2026-12-20 09:00.} routine_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} routine_rule_bad_month_day{The day of the month is one number from 1 to 31.} routine_rule_no_zone{A rule by a time of day needs a time zone.} routine_rule_unknown_zone{The time zone is not known.} routine_limit_out_of_range{The limit is from 1 minute to 24 hours.} routine_no_command{Write the command.} routine_no_agent{Choose the agent.} routine_bad_value{A field holds a line break.} routine_shift_out_of_range{The next run is moved at most 90 days ahead, and not into the past.} tracker_routine_running{A run is going on already.} tracker_routine_not_open{The routine is paused, stopped or closed.} tracker_routine_closed{The routine is closed.} tracker_routine_edit_stale{The routine changed after this edit: it can only be rejected.} tracker_routine_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} tracker_routine_not_running{That run is over already.} routine_bad_status{A routine has no such status: it is paused, resumed or closed.} routine_script_needs_command{A script is run by a command: choose a run with a command.} routine_script_too_long{The script is too long: the limit is 64 KB.} routine_rule_past{That moment has passed: choose a later time.} routine_once_is_rule{A one-time routine runs at its rule: give it a new time.} routine_once_needs_time{This one-time routine has run: give it a new time.} routine_not_once{Only a one-time routine takes a new time.} routine_manual{The routine runs only by hand: it has no time and no pause.} routine_place_needs_manual_command{Only a command run by hand goes in a terminal.} tracker_routine_needs_window{The command runs in a terminal of the window, and the window is closed: open it.} other{The routine does not take that.}}",
+  "@trackerRoutineRefused": {"description": "Said in a routine's tab when the helper refused a change: what it did not take. {minutes}: how close runs may be, for the rule that is closer.", "placeholders": {"code": {"type": "String"}, "minutes": {"type": "int"}}},
   "trackerReleasesOffNote": "Releases are off in this workflow",
   "@trackerReleasesOffNote": {"description": "The Releases block's line while the project's workflow keeps no releases: no new one can be made."},
   "trackerBlockHidden": "· {count} hidden",
@@ -4611,6 +4613,8 @@
       }
     }
   },
+  "settingsProblemAgainst": "settings.conf, line {line}: {key} is {found}, and it has to be {side, select, below{below} above{above} at_most{at most} other{at least}} {other}, which is {otherFound}. In force as before: {kept} and {otherKept}.",
+  "@settingsProblemAgainst": {"description": "Two settings that bound each other do not agree: the line of the one named first; {side} is below, above, at_most or at_least.", "placeholders": {"line": {"type": "int"}, "key": {"type": "String"}, "found": {"type": "String"}, "side": {"type": "String"}, "other": {"type": "String"}, "otherFound": {"type": "String"}, "kept": {"type": "String"}, "otherKept": {"type": "String"}}},
   "settingsProblemUnknown": "settings.conf, line {line}: {key}. It changes nothing.",
   "@settingsProblemUnknown": {
     "description": "A key that is no setting.",
@@ -5209,13 +5213,15 @@
   "@rowActionSeizeLease": {
     "description": "Tooltip of the solid padlock on the card of a phone a live agent session holds: the phone is the owner's at once, for four hours, past the queue; the session is told and its commands to the phone are refused."
   },
-  "rowActionHandOverLease": "Ask to hand it over, take it in 5 min",
+  "rowActionHandOverLease": "Ask to hand it over, take it in {minutes} min",
   "@rowActionHandOverLease": {
-    "description": "Tooltip of the hourglass on the card of a phone a live agent session holds: the session is asked to finish calmly within five minutes, and then the phone is the owner's."
+    "description": "Tooltip of the hourglass on the card of a phone a live agent session holds: the session is asked to finish calmly within {minutes} minutes, and then the phone is the owner's.",
+    "placeholders": {"minutes": {"type": "int"}}
   },
-  "rowActionHandOverToQueue": "Ask to hand it over, next in line in 5 min",
+  "rowActionHandOverToQueue": "Ask to hand it over, next in line in {minutes} min",
   "@rowActionHandOverToQueue": {
-    "description": "Tooltip of the crossed-out padlock on the card of a phone a live agent session holds: the session is asked to finish calmly within five minutes, and then the phone goes to the next in the queue, or is free when nobody waits."
+    "description": "Tooltip of the crossed-out padlock on the card of a phone a live agent session holds: the session is asked to finish calmly within {minutes} minutes, and then the phone goes to the next in the queue, or is free when nobody waits.",
+    "placeholders": {"minutes": {"type": "int"}}
   },
   "leaseHandingOverToYou": "Handing it to you by {time}",
   "@leaseHandingOverToYou": {
@@ -8927,12 +8933,15 @@
       }
     }
   },
-  "trackerLimitByWordGives": "{gives, select, round{ — one more round} minutes{ — 30 more minutes} other{}}",
+  "trackerLimitByWordGives": "{gives, select, round{ — one more round} minutes{ — {minutes, plural, one{{minutes} more minute} other{{minutes} more minutes}}} other{}}",
   "@trackerLimitByWordGives": {
     "description": "The tail of the quiet line «or write “continue”» (and of «or write “{phrase}” or “continue”») under «Continue ▾» of a tracker task stopped at a stage's limit, task 288: what the owner's «continue» gives, as the first item of the menu does. {gives}: round for a stop for rounds, minutes for a stop for time, other for the session's call (no tail). It starts with a space and a dash.",
     "placeholders": {
       "gives": {
         "type": "String"
+      },
+      "minutes": {
+        "type": "int"
       }
     }
   },
@@ -8956,9 +8965,10 @@
   "@trackerLimitOneMore": {
     "description": "An item of the «Continue ▾» menu of a tracker task stopped at its stage's limit of rounds, task 72: one round more, and half an hour more when the stage has a time limit."
   },
-  "trackerLimitMoreTime": "30 more minutes",
+  "trackerLimitMoreTime": "{minutes, plural, one{{minutes} more minute} other{{minutes} more minutes}}",
   "@trackerLimitMoreTime": {
-    "description": "An item of the «Continue ▾» menu of a tracker task whose stage's time ran out, task 72: half an hour more for the stage."
+    "description": "An item of the «Continue ▾» menu of a tracker task whose stage's time ran out, task 72: so much more for the stage (half an hour unless the owner changed it).",
+    "placeholders": {"minutes": {"type": "int"}}
   },
   "trackerLimitAnew": "Anew",
   "@trackerLimitAnew": {
@@ -10471,20 +10481,22 @@
   "@trackerNoteStoppedByOwner": {
     "description": "A service entry of a tracker item's feed (note stopped at the stage limit by owner in the file, task 361): the owner pressed Stop once the time of the stage ran out."
   },
-  "trackerNoteStageMore": "the owner {more, select, minutes{gave stage “{stage}” another 30 minutes} round{gave stage “{stage}” one more round} other{let stage “{stage}” go on}}",
+  "trackerNoteStageMore": "the owner {more, select, minutes{gave stage “{stage}” another {minutes, plural, one{minute} other{{minutes} minutes}}} round{gave stage “{stage}” one more round} other{let stage “{stage}” go on}}",
   "@trackerNoteStageMore": {
     "description": "A service entry of a tracker item's feed (note stage <key> goes on, half an hour more or one more round by owner in the file, task 361): the owner's answer at a limit of the stage {stage}; {more} is what it gave: minutes, round, or no more than to go on.",
     "placeholders": {
       "more": {"type": "String"},
+      "minutes": {"type": "int"},
       "stage": {"type": "String"}
     }
   },
-  "trackerNoteStageMoreQuoting": "session {name} {more, select, minutes{took another 30 minutes of stage “{stage}”} round{took one more round of stage “{stage}”} other{went on with stage “{stage}”}} on the owner's words: “{quote}”",
+  "trackerNoteStageMoreQuoting": "session {name} {more, select, minutes{took another {minutes, plural, one{minute} other{{minutes} minutes}} of stage “{stage}”} round{took one more round of stage “{stage}”} other{went on with stage “{stage}”}} on the owner's words: “{quote}”",
   "@trackerNoteStageMoreQuoting": {
     "description": "The same, taken by the session named {name} on the owner's words {quote}, which it quoted (task 361).",
     "placeholders": {
       "name": {"type": "String"},
       "more": {"type": "String"},
+      "minutes": {"type": "int"},
       "stage": {"type": "String"},
       "quote": {"type": "String"}
     }
@@ -12950,9 +12962,10 @@
       }
     }
   },
-  "lineCommentsLostBody": "The changes they were on are no longer kept: the sessions were cleared or have been silent for three days. The comments go by themselves 30 days after they were last touched.",
+  "lineCommentsLostBody": "The changes they were on are no longer kept: the sessions were cleared or have been silent for {days, plural, =1{a day} other{{days} days}}. The comments go by themselves 30 days after they were last touched.",
   "@lineCommentsLostBody": {
-    "description": "Under the title of the list lineCommentsLost opens."
+    "description": "Under the title of the list lineCommentsLost opens.",
+    "placeholders": {"days": {"type": "int"}}
   },
   "lineCommentsLostTip": "The changes they were on are gone; press to copy or delete them",
   "@lineCommentsLostTip": {

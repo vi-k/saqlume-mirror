@@ -75,7 +75,12 @@ final class LiveHelperSharedState: @unchecked Sendable {
     private var storedIntegrity = DiagnosticIntegrityResult(status: .boundedMemory)
     private var storedTelegramChannel = TelegramChannelState()
     private var storedSleepState = SleepState.notHolding
+    private var storedTuned = SettingValues.untouched
 
+    /// The settings file's values in force, where nobody can wait for the
+    /// settings desk (task 562).
+    func tuned() -> SettingValues { lock.withLock { storedTuned } }
+    func set(tuned: SettingValues) { lock.withLock { storedTuned = tuned } }
     func settings() -> Settings { lock.withLock { storedSettings } }
     func set(settings: Settings) { lock.withLock { storedSettings = settings } }
     func snapshot() -> Snapshot? { lock.withLock { storedSnapshot } }

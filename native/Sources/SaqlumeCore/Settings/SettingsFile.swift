@@ -32,6 +32,9 @@ enum SettingsFile {
             case ownerOnly
             /// The line is right, and what the setting needs is not there yet.
             case needs(SettingNeed)
+            /// The value does not go with that of `other`, which it has to be
+            /// on that side of.
+            case against(other: String, value: SettingValue, side: SettingPair.Side)
         }
 
         /// From 1, as an editor counts.
@@ -40,6 +43,12 @@ enum SettingsFile {
         /// The value as it stands in the file.
         let found: String?
         let kind: Kind
+
+        /// Whether the mistake is of `key`, by itself or with its other half.
+        func concerns(_ key: String) -> Bool {
+            if case let .against(other, _, _) = kind, other == key { return true }
+            return self.key == key
+        }
     }
 
     struct Reading: Equatable, Sendable {

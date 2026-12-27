@@ -1,0 +1,10 @@
+{
+  "devices.handover_time": 5,
+  "history.days": 30,
+  "history.samples_hours": 24,
+  "routines.min_interval": 5,
+  "routines.run_limit": 120,
+  "sessions.summary_kept": 3,
+  "sleep.lid_release_charge": 20,
+  "tracker.more_time": 30
+}

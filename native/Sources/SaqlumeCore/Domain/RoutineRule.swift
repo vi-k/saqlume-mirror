@@ -24,9 +24,18 @@ enum RoutineRule: Equatable, Sendable {
     /// of its own.
     case manual
 
-    /// The shortest interval: a check more often than this is no cheaper,
+    /// The shortest interval a rule can be read with: the schedule is looked
+    /// at once a minute.
+    static let minimumInterval = 60
+    /// The shortest a new rule may have unless the owner sets another
+    /// (`routines.min_interval`): a check more often than this is no cheaper,
     /// and mail every minute is watching.
-    static let minimumInterval = 5 * 60
+    static let leastInterval = 5 * 60
+
+    /// Whether the rule runs more often than every `least` seconds.
+    func isMoreOften(than least: Int) -> Bool {
+        if case let .every(seconds) = self { seconds < least } else { false }
+    }
 
     /// The nearest a run may put the next run off to, from now.
     static let shortestShift: TimeInterval = 60

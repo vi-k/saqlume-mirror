@@ -3233,6 +3233,62 @@ void main() {
     );
   });
 
+  test('neither the chart nor the incidents go past what is kept', () async {
+    var now = DateTime.parse('2026-08-24T09:00:00.000Z');
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => now,
+      chartSpan: const Duration(hours: 6),
+    );
+    addTearDown(controller.dispose);
+    helper.reply(
+      'query_host_series',
+      hostSeriesJson(
+        bucketSeconds: 600,
+        buckets: [
+          for (var tens = 36; tens > 0; tens -= 1)
+            hostSeriesBucketJson(
+              start: now
+                  .subtract(Duration(minutes: tens * 10))
+                  .toIso8601String(),
+            ),
+        ],
+      ),
+    );
+    await controller.start();
+    await pumpEventQueue();
+    helper.publish(snapshotJson(capturedAt: now.toIso8601String()));
+    await pumpEventQueue();
+    expect(
+      controller.processorSeries.buckets.first.start,
+      DateTime.parse('2026-08-24T03:00:00.000Z'),
+    );
+
+    // The owner keeps two hours of measurements and a week of incidents:
+    // what was drawn of the rest is gone from the disk.
+    helper.publish(
+      snapshotJson(
+        capturedAt: now.toIso8601String(),
+        helperValues: {'history.samples_hours': 2, 'history.days': 7},
+      ),
+    );
+    await pumpEventQueue();
+    expect(
+      controller.processorSeries.buckets.first.start,
+      DateTime.parse('2026-08-24T07:00:00.000Z'),
+    );
+    await controller.refreshIncidents();
+    expect(
+      helper.requests
+          .lastWhere((request) => request.type == 'query_incidents')
+          .payload['from'],
+      '2026-08-17T09:00:00.000Z',
+    );
+  });
+
   test('asks the incidents again when one recovers', () async {
     await connected();
     helper.publish(snapshotJson(incidents: [incidentJson()]));

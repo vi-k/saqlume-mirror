@@ -246,6 +246,20 @@ void main() {
   /// with the lid up is a screen left burning, and not sleeping with it shut is a
   /// Mac warming up in a bag. A switch flipped under the first promise never
   /// agreed to the second.
+  testWidgets('the lid says the charge it is let go at, as it changes', (
+    tester,
+  ) async {
+    await openSettings(tester);
+    await reveal(tester, find.byKey(const Key('setting-lid-hold')));
+    expect(find.textContaining('20%'), findsOneWidget);
+    helper.publish(
+      snapshotJson(helperValues: {'sleep.lid_release_charge': 35}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('35%'), findsOneWidget);
+    expect(find.textContaining('20%'), findsNothing);
+  });
+
   testWidgets('carries the closed-lid choice to the helper', (tester) async {
     await openSettings(tester);
     await reveal(tester, find.byKey(const Key('setting-lid-hold')));

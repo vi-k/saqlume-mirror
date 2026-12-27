@@ -35,6 +35,13 @@ and this project uses
   Code and Codex cannot edit that file: such an edit or command is refused, and
   the session is told to change the setting on your words. Codex asks you to
   look at the new hook in `/hooks` once.
+- **The times saqlume goes by can be asked for too.** How long a phone's lease
+  lasts, how much time **Continue** adds to a stage, the shortest interval of a
+  routine, from what charge a shut lid is let go, how long incidents and
+  sessions are remembered, how often the machine is looked at, and some thirty
+  more were fixed until now. Before a change that deletes what is older, the
+  session tells you what will go; two settings that would contradict each other
+  are not taken apart.
 
 - **A session says what it waits for.** A session whose build, check or
   subagent still runs tells saqlume whether it waits for that or for you.
@@ -726,6 +733,10 @@ and this project uses
 
 ### Changed
 
+- **With no tracker the Tracker tab holds no blocks.** It says that the project
+  has no tracker and has the button that starts one, and no block can be moved
+  there. A block you moved there from another tab shows on its own tab in such
+  a project, and is back on the Tracker tab where there is a tracker.
 - **Files keep a tab each and go past the edge.** The files no longer go into
   one tab, **Files N**, where they do not fit: the tasks and the files stand in
   one strip that scrolls sideways, with a trackpad or the mouse wheel. The tab

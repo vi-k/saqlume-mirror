@@ -159,17 +159,24 @@ while (1) {
 }
 '
 
-# A place's share when the desk names none: the cores (at least one) and half
-# the memory, divided by the places, as the desk divides them.
+# A place's share when the desk names none: the cores (at least one) and a part
+# of the memory, divided by the places, as the desk divides them. The part, in
+# percent, into CHECK_MEMORY_SHARE: what the owner set (runs.memory_share), or
+# half with nobody to ask or a wrapper older than the question.
 _check_slot_share() {
-  local cores memory
+  local cores memory share=""
+  CHECK_MEMORY_SHARE=50
+  if _check_queue_run_bin; then
+    share="$("${CHECK_QUEUE_RUN_BIN}" --memory-share </dev/null 2>/dev/null)" || share=""
+    [[ "${share}" =~ ^[1-9][0-9]?$ ]] && CHECK_MEMORY_SHARE="${share}"
+  fi
   cores="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)"
   if [[ "${cores}" =~ ^[1-9][0-9]*$ ]]; then
     CHECK_SLOT_CPUS=$((cores / CHECK_SLOTS_IN_USE))
     ((CHECK_SLOT_CPUS < 1)) && CHECK_SLOT_CPUS=1
   fi
   memory="$(sysctl -n hw.memsize 2>/dev/null)"
-  [[ "${memory}" =~ ^[1-9][0-9]*$ ]] && CHECK_SLOT_MEMORY_MB=$((memory / 2 / CHECK_SLOTS_IN_USE / 1048576))
+  [[ "${memory}" =~ ^[1-9][0-9]*$ ]] && CHECK_SLOT_MEMORY_MB=$((memory * CHECK_MEMORY_SHARE / 100 / CHECK_SLOTS_IN_USE / 1048576))
   return 0
 }
 

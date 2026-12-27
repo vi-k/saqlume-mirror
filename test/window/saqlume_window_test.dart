@@ -85,6 +85,7 @@ import 'package:saqlume/window/saqlume_window.dart';
 import 'package:saqlume/window/status_bar.dart';
 import 'package:saqlume/window/stop_switcher.dart';
 import 'package:saqlume/window/tab_rail.dart';
+import 'package:saqlume/window/tracker_tab_offer.dart';
 import 'package:saqlume/window/window_layout.dart';
 import 'package:xterm2/xterm.dart' show TerminalStyle, TerminalView;
 
@@ -295,10 +296,13 @@ void main() {
 
     await tester.tap(find.byKey(const Key('tab-tracker')));
     await tester.pumpAndSettle();
+    // With no session's console in the centre there is no tracker, and the
+    // tab holds no blocks (task 588).
     expect(
       blockOn('window-right', CompactBlockKind.trackerBacklog),
-      findsOneWidget,
+      findsNothing,
     );
+    expect(find.byType(TrackerTabOffer), findsOneWidget);
     expect(blockOn('window-right', CompactBlockKind.git), findsNothing);
   });
 
@@ -1949,28 +1953,26 @@ void main() {
       final mouse = await carry(
         tester,
         processes,
-        button(tester, PanelTab.tracker),
+        button(tester, PanelTab.source),
       );
       await mouse.up();
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('window-right')), findsOneWidget);
-      expect(openTab(tester), PanelTab.tracker);
+      expect(openTab(tester), PanelTab.source);
       expect(blockOn('window-right', processes), findsOneWidget);
       final layout = opened.window.layout;
       expect(layout.left, isEmpty);
-      expect(layout.blocksOf(PanelTab.tracker), [
-        CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerWorking,
-        CompactBlockKind.trackerBacklog,
-        CompactBlockKind.trackerDeferred,
-        CompactBlockKind.trackerArchive,
+      expect(layout.blocksOf(PanelTab.source), [
+        CompactBlockKind.worktrees,
+        CompactBlockKind.changes,
+        CompactBlockKind.git,
         processes,
       ]);
       expect(
         WindowLayout.decode(opened.memory.writes.last)!
             .tabMemory[noProjectPlace],
-        (tab: PanelTab.tracker, folded: false),
+        (tab: PanelTab.source, folded: false),
       );
     });
 
@@ -1981,42 +1983,38 @@ void main() {
       final mouse = await carry(
         tester,
         devices,
-        button(tester, PanelTab.tracker),
+        button(tester, PanelTab.source),
       );
       await tester.pump(TabRail.springDelay);
       await tester.pump();
-      expect(openTab(tester), PanelTab.tracker);
+      expect(openTab(tester), PanelTab.source);
       expect(
-        blockOn('window-right', CompactBlockKind.trackerBacklog),
+        blockOn('window-right', CompactBlockKind.worktrees),
         findsOneWidget,
       );
       expect(blockOn('window-right', devices), findsNothing);
 
-      // Over the upper half of the Backlog, in the tab it opened.
+      // Over the upper half of the worktrees, in the tab it opened.
       await mouse.moveTo(
         tester
-                .getRect(
-                  blockOn('window-right', CompactBlockKind.trackerBacklog),
-                )
+                .getRect(blockOn('window-right', CompactBlockKind.worktrees))
                 .topCenter +
             const Offset(0, 6),
       );
       await tester.pump();
       expect(
-        find.byKey(const ValueKey('block-copy-trackerBacklog')),
+        find.byKey(const ValueKey('block-copy-worktrees')),
         findsOneWidget,
       );
       await mouse.up();
       await tester.pumpAndSettle();
 
       final layout = opened.window.layout;
-      expect(layout.blocksOf(PanelTab.tracker), [
-        CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerWorking,
+      expect(layout.blocksOf(PanelTab.source), [
         devices,
-        CompactBlockKind.trackerBacklog,
-        CompactBlockKind.trackerDeferred,
-        CompactBlockKind.trackerArchive,
+        CompactBlockKind.worktrees,
+        CompactBlockKind.changes,
+        CompactBlockKind.git,
       ]);
       expect(layout.blocksOf(PanelTab.health), [
         CompactBlockKind.alerts,
@@ -2025,7 +2023,7 @@ void main() {
         CompactBlockKind.loadDesk,
       ]);
       expect(blockOn('window-right', devices), findsOneWidget);
-      expect(openTab(tester), PanelTab.tracker);
+      expect(openTab(tester), PanelTab.source);
     });
 
     testWidgets('a block passing over a button quicker does not open it', (
@@ -5930,7 +5928,7 @@ void main() {
     expect(opened.shownProject.project, project);
     String? keys() => FocusManager.instance.primaryFocus?.debugLabel;
     expect(keys(), 'console');
-    final offer = find.byKey(const Key('tracker-start'));
+    final offer = find.byKey(const Key('tracker-tab-start'));
 
     await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
     expect(openTab(tester), PanelTab.tracker);
@@ -5952,6 +5950,192 @@ void main() {
     );
 
     await opened.consoles.conductor.releaseAll();
+  });
+
+  /// «сейчас, если трекера нет, на вкладе трекера блоки всё равно стоят.
+  /// убери […] на вкладку трекера, если трекера нет, переносить блоки
+  /// нельзя» (the owner, 2026-12-27, task 588).
+  group('the Tracker tab of a project with no tracker', () {
+    const git = CompactBlockKind.git;
+    const processes = CompactBlockKind.processes;
+    final words = lookupAppLocalizations(const Locale('en'));
+    late String project;
+
+    setUp(() {
+      final root = Directory.systemTemp.createTempSync('window_tracker_tab');
+      addTearDown(() => root.deleteSync(recursive: true));
+      project = root.resolveSymbolicLinksSync();
+    });
+
+    Map<String, Object?> made() => {
+      'project': project,
+      'exists': true,
+      'revision': 1,
+      'git': 'ok',
+      'items': <Object?>[],
+      'aliases': <String, Object?>{},
+      'notes': null,
+    };
+
+    void listed() => helper.reply('tracker_list', made());
+
+    Future<WindowCase> open(WidgetTester tester, {WindowLayout? layout}) async {
+      final opened = await openWindow(
+        tester,
+        helper,
+        size: const Size(1400, 1600),
+        layout: (layout ?? WindowLayout.initial).showing(
+          DashboardSection.overview,
+          job: '975e0f1b',
+        ),
+        snapshot: snapshotJson(),
+        world: FakeConsoleWorld()
+          ..folders['975e0f1b'] = project
+          ..leavesOnWrite = {'\x1a'},
+      );
+      await tester.pumpAndSettle();
+      expect(opened.shownProject.project, project);
+      return opened;
+    }
+
+    Finder refusal() => find.byKey(const Key('tracker-tab-import-refused'));
+
+    testWidgets('holds its words and the button, not a block, till the '
+        'tracker is made, and again once it is deleted', (tester) async {
+      final opened = await open(tester);
+      await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+      final start = find.byKey(const Key('tracker-tab-start'));
+      void bare() {
+        expect(find.text(words.trackerWorkingNoTracker), findsOneWidget);
+        expect(start, findsOneWidget);
+        expect(find.text(words.compactTabEmpty), findsNothing);
+        for (final kind in WindowLayout.initial.blocksOf(PanelTab.tracker)) {
+          expect(blockOn('window-right', kind), findsNothing, reason: '$kind');
+        }
+      }
+
+      await settleIo(
+        tester,
+        () => tester.widget<ButtonStyleButton>(start).enabled,
+      );
+      bare();
+
+      Directory('$project/.tracker').createSync();
+      listed();
+      helper.reply('tracker_change', made());
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(find.byType(TrackerTabOffer), findsNothing);
+      expect(
+        blockOn('window-right', CompactBlockKind.trackerBacklog),
+        findsOneWidget,
+      );
+      expect(refusal(), findsNothing);
+
+      Directory('$project/.tracker').deleteSync();
+      await hostSays(tester, 'removeTracker', {});
+      await tester.tap(find.byKey(const Key('remove-tracker-confirm')));
+      await tester.pumpAndSettle();
+      bare();
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('shows a block carried to it on its home tab', (tester) async {
+      final opened = await open(
+        tester,
+        layout: WindowLayout.initial.carriedToTab(git, PanelTab.tracker),
+      );
+      await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+      expect(blockOn('window-right', git), findsNothing);
+      await hostSays(tester, 'toggleTab', {'tab': 'source'});
+      expect(blockOn('window-right', git), findsOneWidget);
+      expect(
+        WindowLayout.decode(opened.memory.writes.last)!
+            .blocksOf(PanelTab.tracker),
+        contains(git),
+        reason: 'it is written where the owner put it',
+      );
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('its button takes no block and opens under none', (
+      tester,
+    ) async {
+      final opened = await open(tester);
+      final before = opened.window.layout.toJson();
+      final mouse = await tester.startGesture(
+        tester.getCenter(find.byKey(ValueKey('block-carry-${processes.name}'))),
+        kind: PointerDeviceKind.mouse,
+      );
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      await mouse.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await mouse.moveTo(
+        tester.getCenter(find.byKey(const Key('tab-tracker'))),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('tab-tracker-aimed')), findsNothing);
+      await tester.pump(TabRail.springDelay * 2);
+      expect(openTab(tester), PanelTab.health);
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(opened.window.layout.toJson(), before);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    // The tracker made, its blocks take the place of the button, and only
+    // the Backlog tells why the tasks did not come over (the review of the
+    // design, finding 2).
+    for (final (says, left, tall, line) in [
+      ('the Backlog says it, and the tab does not', false, false, false),
+      ('with the Backlog on the left the tab says it', true, false, true),
+      ('under a block taking the whole tab the tab says it', false, true, true),
+    ]) {
+      testWidgets('the tasks refused after the tracker is made: $says', (
+        tester,
+      ) async {
+        File('$project/todo.md').writeAsStringSync('- [ ] a\n');
+        final opened = await open(
+          tester,
+          layout: left
+              ? WindowLayout.initial.carriedToLeft(
+                  CompactBlockKind.trackerBacklog,
+                )
+              : null,
+        );
+        if (tall) {
+          opened.window.setTall(
+            PanelTab.tracker,
+            CompactBlockKind.trackerArchive,
+          );
+        }
+        await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+        final start = find.byKey(const Key('tracker-tab-start'));
+        await settleIo(
+          tester,
+          () => find.textContaining('todo.md').evaluate().isNotEmpty,
+        );
+        Directory('$project/.tracker').createSync();
+        listed();
+        helper
+          ..reply('tracker_change', made())
+          ..refuseIf(
+            'tracker_change',
+            (payload) => (payload['change']! as Map)['kind'] == 'import_todo',
+            code: 'tracker_write_failed',
+            message: 'The disk is full.',
+          );
+        await tester.tap(start);
+        await settleIo(
+          tester,
+          () => find.byType(TrackerTabOffer).evaluate().isEmpty,
+        );
+        await tester.pumpAndSettle();
+        expect(refusal(), line ? findsOneWidget : findsNothing);
+        await opened.consoles.conductor.releaseAll();
+      });
+    }
   });
 
   // «"Удалить трекер" перенеси в Инструменты» (the owner, task 125): the

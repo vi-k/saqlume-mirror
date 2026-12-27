@@ -5,6 +5,7 @@ import '../app/app_dialog.dart';
 import '../app/helper_absence_said.dart';
 import '../console/session_words.dart' show recommendedSign;
 import '../core/ipc/helper_client.dart';
+import '../core/model/helper_numbers.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_text.dart' show mdColumns;
@@ -423,9 +424,9 @@ String trackerRefusalSaid(
       when words != null && answering =>
     words.trackerQuestionEndedRefused,
   // What a periodic task does not take (task 84).
-  HelperProtocolException(:final code)
+  HelperProtocolException(:final code, :final message)
       when words != null && trackerRoutineRefusals.contains(code) =>
-    words.trackerRoutineRefused(code),
+    words.trackerRoutineRefused(code, _apart(message)),
   // A field of a task's type (task 425).
   HelperProtocolException(code: 'tracker_bad_field') when words != null =>
     words.trackerRefusedBadField,
@@ -488,8 +489,19 @@ String trackerRefusalSaid(
   TypeError() when words != null => words.trackerRefused('invalid_response'),
   TrackerSeveralRefusals(:final errors) =>
     errors.map((error) => trackerRefusalSaid(words, error)).join('\n'),
+  TrackerImportRefused(:final error) when words != null =>
+    words.trackerImportFailed(trackerRefusalReason(words, error)),
+  TrackerImportRefused(:final error) => trackerRefusalSaid(null, error),
   _ => '$error',
 };
+
+/// How close runs of a routine may be, in minutes, as the helper's refusal of a
+/// closer rule says it.
+int _apart(String message) =>
+    int.tryParse(
+      RegExp(r'at least (\d+) minutes').firstMatch(message)?[1] ?? '',
+    ) ??
+    HelperNumber.routineIntervalMinutes.byDefault;
 
 /// [trackerRefusalSaid] as it stands after «…: » in a sentence of the
 /// window's; a text that is not the window's stays as it came.
@@ -505,6 +517,14 @@ final class TrackerSeveralRefusals implements Exception {
   const TrackerSeveralRefusals(this.errors);
 
   final List<Object> errors;
+}
+
+/// The tasks of a file refused, all or a part of them, after the tracker
+/// they go into was made (`startTracker`).
+final class TrackerImportRefused implements Exception {
+  const TrackerImportRefused(this.error);
+
+  final Object error;
 }
 
 /// The window's sentence for the refusal [code]. On Linux git comes from the

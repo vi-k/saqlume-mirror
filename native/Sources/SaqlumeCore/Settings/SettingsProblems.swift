@@ -61,6 +61,13 @@ struct SettingsProblems: Codable, Equatable, Sendable {
     var allowed: Allowed?
     /// What the setting waits for (`SettingNeed`).
     var needs: String?
+    /// The setting this one does not go with, the value it has in the file and
+    /// the one in force, and which side of it this one has to be on
+    /// (`SettingPair.Side`).
+    var other: String?
+    var otherFound: String?
+    var otherKept: String?
+    var side: String?
     /// Whether a window has shown the banner.
     var announced = false
 
@@ -86,6 +93,12 @@ struct SettingsProblems: Codable, Equatable, Sendable {
                     allowed = values.catalog[key].map { Allowed($0.kind(values.catalog.host)) }
                 case .malformed: kept = values.value(of: key).map { Self.short($0.literal) }
                 case .needs(let need): needs = need.rawValue
+                case let .against(other, value, side):
+                    kept = values.value(of: key).map { Self.short($0.literal) }
+                    self.other = other
+                    otherFound = Self.short(value.literal)
+                    otherKept = values.value(of: other).map { Self.short($0.literal) }
+                    self.side = side.rawValue
                 case .unknown, .repeated, .ownerOnly: break
                 }
             }

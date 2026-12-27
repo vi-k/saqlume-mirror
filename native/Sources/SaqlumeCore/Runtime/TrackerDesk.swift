@@ -965,6 +965,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// Settings or a moment a periodic task does not take; the code says
     /// which (`routine_rule_too_often`, `routine_no_command`…).
     case badRoutine(String)
+    /// A new rule closer than the owner lets routines run, in seconds
+    /// (`routines.min_interval`). `routine_rule_too_often`.
+    case routineTooOften(least: Int)
     /// A routine's key that is no key: lowercase Latin letters and digits
     /// in dashed words starting with a letter, 2 to 40 characters (task
     /// 426). `tracker_routine_bad_key`.
@@ -1369,6 +1372,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .routineOwnerOnly: "tracker_routine_owner_only"
         case .notRoutine: "tracker_not_routine"
         case let .badRoutine(code): code
+        case .routineTooOften: RoutineRuleError.tooOften.rawValue
         case .routineEditEmpty: "tracker_routine_edit_empty"
         case .routineEditStale: "tracker_routine_edit_stale"
         case .routineEditNeedsAllow: "tracker_routine_edit_needs_allow"
@@ -1521,7 +1525,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             return "Cover the fixes with tests that fail on the old code, then "
                 + (timeOut
                     ? "wait for the owner. The time of the stage ran out: their Continue in the window, or one of "
-                        + "\(continueWords) last on a line of their words, gives half an hour, and then "
+                        + "\(continueWords) last on a line of their words, gives it more time, and then "
                         + "\(step) begins the next round: "
                     : "begin the next round with \(step): ")
                 + "it goes on the delta, by start_review."
@@ -1541,7 +1545,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     private static func ownersWay(_ step: String, goOn: String, letGo: String, timeOut: Bool) -> String {
         "Their Continue in the window, or «\(goOn)», "
             + (timeOut
-                ? "gives half an hour first, for the time of the stage ran out too, and \(step) then asks "
+                ? "gives more time first, for the time of the stage ran out too, and \(step) then asks "
                     + "them for the round. "
                 : "gives one round past the limit, and \(step) begins it. ")
             + "Only the owner lets the task go with the fixes unchecked, of their own accord, writing "
@@ -1638,6 +1642,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .badRoutine("routine_rule_bad_month_day"):
             return "The day of the month is one whole number from 1 to 31, as in at 09:00 monthly 15. In a month without "
                 + "that day it runs on the month's last one; two days of a month are two routines."
+        case let .routineTooOften(least):
+            return "Runs of a routine are at least \(least / 60) minutes apart (the setting routines.min_interval)."
         case let .badRoutine(code):
             return "The routine does not take that (\(code))."
         case let .routineEditEmpty(key):
@@ -1827,7 +1833,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                             + (Self.ownersOptions(number, key, fix)
                                 ?? "No round has checked the fixes of the critical or important defects of its "
                                     + "last one. Wait for their word: Continue in the window, or one of "
-                                    + "\(Self.continueWords) last on a line of their words, gives half an hour, and "
+                                    + "\(Self.continueWords) last on a line of their words, gives it more time, and "
                                     + "then set_stage begins the next round."))
                     + (acceptPhrase.map { " At this gate their acceptance, Accept stage or «\($0)», lets the "
                         + "task go on to the next stage." } ?? "")
@@ -2532,6 +2538,8 @@ actor TrackerDesk {
     /// Which tasks words name, of this project and of others, asked anew at
     /// each reading: a project gets a name or a task meanwhile (task 527).
     nonisolated let names: @Sendable () -> TrackerMentions
+    /// The owner's settings, asked anew at each use (task 562).
+    let tuned: SettingsInForce
 
     init(
         project: String, clock: @escaping @Sendable () -> Date, zone: TimeZone,
@@ -2543,6 +2551,7 @@ actor TrackerDesk {
         sameSession: @escaping @Sendable (String, String) -> Bool = { $0 == $1 },
         language: @escaping @Sendable () -> AppLanguage.Resolved = { .ru },
         names: @escaping @Sendable () -> TrackerMentions = { .bare },
+        tuned: @escaping SettingsInForce = { .untouched },
         owing owedHandOvers: [[TrackerRekey]] = [],
         moveRoutineCache: (@Sendable (String, Int, RoutineKey) -> Void)? = nil
     ) {
@@ -2556,6 +2565,7 @@ actor TrackerDesk {
         self.sameSession = sameSession
         self.language = language
         self.names = names
+        self.tuned = tuned
         self.root = (project as NSString).appendingPathComponent(TrackerScan.folderName)
         self.clock = clock
         self.zone = zone
@@ -6750,7 +6760,7 @@ actor TrackerDesk {
                 given = Self.given(doc, stop, limits: stopped, cycle: cycle, knowing: answer.knowsTheFix)
                 counts[stop.stage] = TrackerStageLimits.goOn(
                     counts[stop.stage], over: given, limit: stopped,
-                    worked: workedSeconds(number, stage: stop.stage, counts: counts))
+                    worked: workedSeconds(number, stage: stop.stage, counts: counts), more: moreTime)
                 answered = stop
                 over = nil
                 resumed = words
@@ -7429,7 +7439,7 @@ actor TrackerDesk {
     /// The note of the owner's go on at a stop (`answerStop`, `wordNote`):
     /// `stage <k> <what it gives> by <name>`.
     private static let goOnNote = try! NSRegularExpression(
-        pattern: #"^stage \S+ (?:goes on|half an hour more|one more round|limits anew|counted anew) by "#)
+        pattern: #"^stage \S+ (?:\#(TrackerGoOn.pattern)|limits anew|counted anew) by "#)
 
     /// `stageLimit`: the owner's answer to a stop at a stage's limit.
     private func answerStop(
@@ -7459,14 +7469,14 @@ actor TrackerDesk {
             let given = Self.given(doc, stop, limits: limits, cycle: cycle)
             counts[key] = TrackerStageLimits.goOn(
                 counts[key], over: given, limit: limits,
-                worked: workedSeconds(number, stage: key, counts: counts))
+                worked: workedSeconds(number, stage: key, counts: counts), more: moreTime)
             changed.setOver(nil)
             changed.set("status", TrackerStatus.working.rawValue)
-            let more = Self.goOnWords(given, limits: limits)
+            let more = goOnWords(given, limits: limits)
             note = .goesOn(stage: key, more)
             said = given == .stuck
                 ? "let \(Self.label(item, doc)) go on at stage \"\(name)\": go on with it."
-                : "gave stage \"\(name)\" of \(Self.label(item, doc)) \(more.rawValue): go on with it."
+                : "gave stage \"\(name)\" of \(Self.label(item, doc)) \(more.words): go on with it."
         case .anew:
             let was = Self.countBefore(
                 counts[key], worked: workedSeconds(number, stage: key, counts: counts),
@@ -7646,14 +7656,19 @@ actor TrackerDesk {
 
     /// What the owner's go on gives at a stop for [reason] (task 288), the
     /// words of its note: as the first item of their Continue says it.
-    static func goOnWords(_ reason: TrackerOverReason, limits: TrackerStageLimit) -> TrackerGoOn {
-        reason == .stuck ? .goesOn : reason == .time || limits.rounds == nil ? .halfHour : .oneRound
+    func goOnWords(_ reason: TrackerOverReason, limits: TrackerStageLimit) -> TrackerGoOn {
+        reason == .stuck ? .goesOn : reason == .time || limits.rounds == nil ? .moreTime(minutes: moreTime / 60) : .oneRound
     }
+
+    /// What the owner's go on adds to a stage's time, in seconds.
+    private var moreTime: Int { tuned()[.moreTime] * 60 }
 
     /// What the notes of the owner's go on in words say after the stage's
     /// key, [goOnWords] and, in task files from before task 288, «counted
     /// anew»: [resumedOnGate] reads them.
-    static let wordAnswers = TrackerGoOn.allCases.map(\.rawValue) + ["counted anew"]
+    /// The owner's answer pressed in the window.
+    static let pressedAnswer = " (?:\(TrackerGoOn.pattern)|limits anew) by owner"
+    static let wordAnswer = "^(?:\(TrackerGoOn.pattern)|counted anew) by "
 
     /// The note of the owner's «continue» answering stop [stop] (task 288):
     /// what it gives, [given], as their Continue does, and the count before
@@ -7668,7 +7683,7 @@ actor TrackerDesk {
             doc.stageCounts[stage], worked: workedSeconds(number, stage: stage, counts: doc.stageCounts),
             onIt: doc.stage == stage, limits: limits)
         return .goesOnOnWord(
-            stage: stage, Self.goOnWords(given, limits: limits), by: by.name, was: was, said: words)
+            stage: stage, goOnWords(given, limits: limits), by: by.name, was: was, said: words)
     }
 
     /// Stops task [item] for time on [stage], [worked] seconds of work
@@ -7887,12 +7902,11 @@ actor TrackerDesk {
         // their word, the gate's own or the one ahead ([wordNote], task 288;
         // «counted anew» in a task file from before it; the comparison of
         // reviewers, N3, and the review of task 291, round 1, finding 2).
-        let answers = ["goes on", "half an hour more", "one more round", "limits anew"]
-        let pressed = answers.contains(where: { text.contains(" \($0) by owner") })
+        let pressed = text.range(of: pressedAnswer, options: .regularExpression) != nil
         // What follows the stage's key: «stage review one more round by …».
         let afterKey = text.split(separator: " ", maxSplits: 2).dropFirst(2).first ?? ""
         let said = text.contains(" on the owner's word")
-            && wordAnswers.contains(where: { afterKey.hasPrefix("\($0) by ") })
+            && afterKey.range(of: wordAnswer, options: .regularExpression) != nil
         guard text.hasPrefix("stage "), pressed || said else { return nil }
         // The handing over of this visit to the gate: one before the task
         // last stepped onto it does not count (the first review of task 231,

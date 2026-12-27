@@ -230,7 +230,7 @@ model_queue() {
   if [[ "${memory}" =~ ^[1-9][0-9]*$ ]]; then
     MODEL_TLC_HEAP="${memory}m"
   elif [[ -n "${MACHINE_MEMORY}" ]]; then
-    MODEL_TLC_HEAP="$((MACHINE_MEMORY / 2 / slots / 1048576))m"
+    MODEL_TLC_HEAP="$((MACHINE_MEMORY * ${CHECK_MEMORY_SHARE:-50} / 100 / slots / 1048576))m"
   fi
   [[ -n "${MODEL_TLC_HEAP}" ]] && _model_heap_kept
 

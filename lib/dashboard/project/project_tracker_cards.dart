@@ -115,7 +115,9 @@ class _ProjectTrackerCardsState extends State<ProjectTrackerCards> {
     chosen: widget.window.layout.todoFiles,
     find: widget.findImport,
     onRefused: (text) {
-      if (mounted) setState(() => _refusal = text);
+      if (!mounted) return false;
+      setState(() => _refusal = text);
+      return true;
     },
     builder: (context, start) => SectionCard(
       title: AppLocalizations.of(context)!.projectPageTracker,

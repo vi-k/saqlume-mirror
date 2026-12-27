@@ -247,7 +247,7 @@ final class DeviceLeaseSleepingWaiterTests: XCTestCase {
         waiting = await removed.waiting()
         XCTAssertEqual(
             waiting, [LeaseSleepWorld.waiter, LeaseSleepWorld.next], "a file read as it is written")
-        for _ in 0..<LeaseSleeperWatch.memory { await removed.cycle() }
+        for _ in 0..<WatchPace().looksToBeGone { await removed.cycle() }
         waiting = await removed.waiting()
         XCTAssertEqual(waiting, [LeaseSleepWorld.next])
         await removed.close()

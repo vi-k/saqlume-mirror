@@ -133,9 +133,24 @@ enum LoadRunWatch {
     static let commandWords = 20
     static let wordLength = 200
 
+    /// What the owner may set of the rule (task 562).
+    struct Limits: Equatable, Sendable {
+        var heavyShare = LoadRunWatch.heavyShare
+        var noticeWindow = LoadRunWatch.noticeWindow
+        var releaseAfter = LoadRunWatch.releaseAfter
+
+        init() {}
+
+        init(_ values: SettingValues) {
+            heavyShare = values.share(.heavyShare)
+            noticeWindow = values.seconds(.heavyAfter)
+            releaseAfter = values.seconds(.lightAfter)
+        }
+    }
+
     /// The cores a heavy run would take more than, for a place's share of
     /// [cpus].
-    static func threshold(cpus: Int) -> Double {
+    static func threshold(cpus: Int, heavyShare: Double = LoadRunWatch.heavyShare) -> Double {
         max(heavyShare * Double(cpus), heavyFloor)
     }
 
@@ -446,6 +461,8 @@ struct LoadRunBook: Sendable {
     private var lastCycle: Date?
     private var lastHolderLook: Date?
 
+    var limits = LoadRunWatch.Limits()
+
     init() {}
 
     /// Whether the book watches nothing.
@@ -462,7 +479,7 @@ struct LoadRunBook: Sendable {
         at now: Date, placeCPUs: Int, sessions: [String: LoadRunSession],
         holdsPlace: (ProcessIdentity) -> Bool
     ) -> LoadRunVerdict {
-        let threshold = LoadRunWatch.threshold(cpus: placeCPUs)
+        let threshold = LoadRunWatch.threshold(cpus: placeCPUs, heavyShare: limits.heavyShare)
         var kept: [ProcessIdentity: Record] = [:]
         var verdict = LoadRunVerdict()
         for run in runs {
@@ -482,6 +499,7 @@ struct LoadRunBook: Sendable {
             record.queuedItself = record.queuedItself || run.queuesItself
             var members: [ProcessIdentity: RunTimes] = [:]
             for member in run.members + run.daemons { members[member] = times[member] }
+            record.meter.window = limits.noticeWindow
             record.meter.look(at: now, members: members, running: { running.contains($0) })
             let known = record.noticedAt != nil
             judge(&record, run: run, at: now, threshold: threshold, holdsPlace: holdsPlace)
@@ -565,7 +583,7 @@ struct LoadRunBook: Sendable {
         }
         guard let short = level(over: LoadRunWatch.smoothing) else { return }
         record.shortLevels.append((now, short))
-        let from = now.addingTimeInterval(-LoadRunWatch.noticeWindow + 0.001)
+        let from = now.addingTimeInterval(-limits.noticeWindow + 0.001)
         record.shortLevels.removeAll { $0.at < from }
         // Never named, it is no session's to judge: measured all the same,
         // so the measure does not start over when a name comes.
@@ -574,7 +592,7 @@ struct LoadRunBook: Sendable {
             if short <= LoadRunWatch.releaseLevel {
                 let low = record.lowSince ?? now
                 record.lowSince = low
-                if now.timeIntervalSince(low) >= LoadRunWatch.releaseAfter {
+                if now.timeIntervalSince(low) >= limits.releaseAfter {
                     record.noticedAt = nil
                     record.lowSince = nil
                 }
@@ -593,8 +611,8 @@ struct LoadRunBook: Sendable {
             }
         }
         guard !record.holdsPlace,
-              now.timeIntervalSince(record.watchedSince) >= LoadRunWatch.noticeWindow - 0.5,
-              let long = level(over: LoadRunWatch.noticeWindow), long > 1
+              now.timeIntervalSince(record.watchedSince) >= limits.noticeWindow - 0.5,
+              let long = level(over: limits.noticeWindow), long > 1
         else { return }
         let over = record.shortLevels.filter { $0.level > 1 }.count
         guard Double(over) >= LoadRunWatch.noticeCycles * Double(record.shortLevels.count) else { return }

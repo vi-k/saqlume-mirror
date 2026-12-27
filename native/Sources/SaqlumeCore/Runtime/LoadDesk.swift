@@ -203,6 +203,7 @@ actor LoadDesk {
     private let machine: (ncpu: Int, memsize: UInt64)
     /// What a run given a place now is told to use.
     private(set) var share: LoadShare
+    private var terms: LoadTerms
 
     /// Read by tests that walk the desk step by step.
     private(set) var book: LoadBook
@@ -250,6 +251,7 @@ actor LoadDesk {
         places: Int = LoadBook.defaultPlaces,
         ncpu: Int = ProcessInfo.processInfo.processorCount,
         memsize: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        terms: LoadTerms = LoadTerms(),
         clock: @escaping @Sendable () -> Date = { Date() },
         sleeper: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         makeToken: @escaping @Sendable () -> String = { LoadToken.random() },
@@ -261,14 +263,16 @@ actor LoadDesk {
         self.sleeper = sleeper
         self.makeToken = makeToken
         self.machine = (ncpu, memsize)
-        self.room = MachineRoom(ncpu: ncpu)
-        self.share = LoadShare.of(ncpu: ncpu, memsize: memsize, places: places)
+        self.room = MachineRoom(ncpu: ncpu, limits: terms.room)
+        self.terms = terms
+        self.share = LoadShare.of(ncpu: ncpu, memsize: memsize, places: places, memoryPercent: terms.memoryPercent)
         let stored = Self.readState(from: stateFile)
         self.book = LoadBook(
             places: places, held: stored?.held ?? false,
             turns: Dictionary(
                 (stored?.turns ?? []).map { ($0.keeper, LoadTurn(at: $0.at, seq: $0.seq)) },
-                uniquingKeysWith: { first, _ in first }))
+                uniquingKeysWith: { first, _ in first }),
+            grace: terms.grace, yieldPatience: terms.yieldPatience)
         if settled { book.cycled(now: .distantPast) }
     }
 
@@ -384,7 +388,7 @@ actor LoadDesk {
         let now = clock()
         for entry in book.leave(connection) {
             told[entry.token] = nil
-            if let ending = entry.light(at: now) { endings.append(ending) }
+            if let ending = entry.light(at: now, under: terms.lightLimit) { endings.append(ending) }
             // One told to stop is not to be left as it stands.
             if entry.stops == 0, entry.stands || entry.ask.routine != nil, let root = entry.ask.root, let keeper = entry.ask.keeper {
                 parted.append(PartedRun(root: root, keeper: keeper))
@@ -428,9 +432,25 @@ actor LoadDesk {
     func setPlaces(_ number: Int) {
         let before = state()
         guard book.setPlaces(number) else { return }
-        share = LoadShare.of(ncpu: machine.ncpu, memsize: machine.memsize, places: book.places)
+        divide()
         refresh(now: clock())
         published(from: before)
+    }
+
+    /// What the owner set of the rules (task 562). The grace is the start's.
+    func setTerms(_ new: LoadTerms) {
+        let before = state()
+        terms = new
+        book.yieldPatience = new.yieldPatience
+        room.limits = new.room
+        divide()
+        refresh(now: clock())
+        published(from: before)
+    }
+
+    private func divide() {
+        share = LoadShare.of(
+            ncpu: machine.ncpu, memsize: machine.memsize, places: book.places, memoryPercent: terms.memoryPercent)
     }
 
     /// How many orders changed the queue since the desk was made.

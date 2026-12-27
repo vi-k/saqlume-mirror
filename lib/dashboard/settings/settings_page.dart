@@ -15,6 +15,7 @@ import '../../console/console_link.dart' show homeAsTilde;
 import '../../core/model/agent_session.dart';
 import '../../core/model/binding_challenge.dart';
 import '../../core/model/diagnostics.dart';
+import '../../core/model/helper_numbers.dart';
 import '../../core/model/helper_setting.dart';
 import '../../core/model/hook_state.dart';
 import '../../core/model/load_pause.dart';
@@ -231,8 +232,18 @@ class SettingsPage extends StatelessWidget {
                 title: Text(words.settingsLidHold),
                 subtitle: Text(
                   keysAreLinux
-                      ? words.settingsLidHoldExplanationLinux
-                      : words.settingsLidHoldExplanation,
+                      ? words.settingsLidHoldExplanationLinux(
+                          HelperNumbers.of(
+                            context,
+                            HelperNumber.lidReleaseCharge,
+                          ),
+                        )
+                      : words.settingsLidHoldExplanation(
+                          HelperNumbers.of(
+                            context,
+                            HelperNumber.lidReleaseCharge,
+                          ),
+                        ),
                 ),
                 value: settings.lidHoldEnabled,
                 act: (v) => Act(

@@ -256,6 +256,9 @@ struct LidHoldRuleInput: Equatable, Sendable {
     /// (task 113), and a machine awake under its lid is one to warn about.
     let closedLidSleeps: Bool
 
+    /// The charge the lid is let go at: the rule warns that much above it.
+    let releasePercent: Double
+
     /// The only state anything here is worth saying anything about: a lid that is
     /// shut and being kept that way.
     var holdingShut: Bool { isHoldingLid && lidIsClosed }
@@ -270,7 +273,8 @@ struct LidHoldRuleInput: Equatable, Sendable {
         holdIsFirm: Bool = false,
         wallPowerJustAttached: Bool = false,
         releaseSleeps: Bool? = nil,
-        closedLidSleeps: Bool = true
+        closedLidSleeps: Bool = true,
+        releasePercent: Double = SleepDecision.batteryReleasePercent
     ) {
         self.isHoldingLid = isHoldingLid
         self.refusal = refusal
@@ -282,6 +286,7 @@ struct LidHoldRuleInput: Equatable, Sendable {
         self.wallPowerJustAttached = wallPowerJustAttached
         self.releaseSleeps = releaseSleeps
         self.closedLidSleeps = closedLidSleeps
+        self.releasePercent = releasePercent
     }
 }
 
@@ -668,8 +673,22 @@ enum RuleSensitivity: String, Codable, Equatable, Sendable, CaseIterable {
 /// reader would then have to work out. Rules whose marks are theirs alone ignore it.
 typealias RuleThresholdReporter = @Sendable (
     RuleSensitivity.Active,
-    Settings
+    RuleSettings
 ) -> [RuleThreshold]
+
+/// The owner's settings the rules measure by.
+struct RuleSettings: Sendable {
+    let settings: Settings
+    let values: SettingValues
+
+    init(_ settings: Settings, _ values: SettingValues = .untouched) {
+        self.settings = settings
+        self.values = values
+    }
+
+    var lidHoldTimeLimitSeconds: TimeInterval { settings.lidHoldTimeLimitSeconds }
+    var lidReleasePercent: Double { Double(values[.lidReleaseCharge]) }
+}
 
 typealias RuleEvaluator = @Sendable (
     RuleInput,

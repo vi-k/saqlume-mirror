@@ -691,7 +691,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             try await lay(desk, note: "stage review time limit 2 h reached")
             try await review(desk, 2, findings: [found(.important)])
             let said = await held(desk, "trial")
-            XCTAssertTrue(said.contains("gives half an hour first"), said)
+            XCTAssertTrue(said.contains("gives more time first"), said)
             if pressed {
                 _ = try await desk.apply(
                     .stageLimit(number: 1, stage: "review", since: 1, action: .oneMore, workflow: workflow))
@@ -704,7 +704,7 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             XCTAssertEqual(value("over"), "review rounds")
             // The time is given: the owner's next word gives the round.
             let next = stopped?.routeFailureMessage ?? ""
-            XCTAssertFalse(next.contains("half an hour first"), next)
+            XCTAssertFalse(next.contains("more time first"), next)
             XCTAssertTrue(next.contains("gives one round past the limit"), next)
             XCTAssertEqual(value("rounds"), "review 2")
             XCTAssertNil(value("extra"))
@@ -727,13 +727,13 @@ final class TrackerReviewRoundsDeskTests: XCTestCase {
             ])
             try await review(desk, handed, findings: [found(.important)])
             let ahead = await held(desk, "trial")
-            XCTAssertTrue(ahead.contains("gives half an hour"), ahead)
+            XCTAssertTrue(ahead.contains("more time"), ahead)
             let round = await refusal(desk, step("review"))?.routeFailureMessage ?? ""
             XCTAssertTrue(round.lowercased().contains("no round has checked the fixes"), round)
             XCTAssertFalse(round.contains("going on to the next is open"), round)
             // With no round left either, the table and the options, and the
-            // half an hour their word gives first (the second review, 3).
-            for words in ["table of the rounds", "a change of approach", "the one you advise", "half an hour first"] {
+            // time their word gives first (the second review, 3).
+            for words in ["table of the rounds", "a change of approach", "the one you advise", "gives more time first"] {
                 XCTAssertEqual(round.contains(words), handed == 2, "\(words) in \(round)")
             }
         }

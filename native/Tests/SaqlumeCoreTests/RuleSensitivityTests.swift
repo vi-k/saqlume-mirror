@@ -103,7 +103,7 @@ final class RuleSensitivityTests: XCTestCase {
     /// day of this machine's record, so the two gibibytes first written for `low`
     /// made the least sensitive setting the same thing as off.
     func testTheLeastSensitiveSettingCanStillFire() {
-        let low = DefaultRules.swapGrowth.thresholds(.low, Settings(sleepMode: .off))
+        let low = DefaultRules.swapGrowth.thresholds(.low, RuleSettings(Settings(sleepMode: .off)))
         let trigger = try? XCTUnwrap(low.first { $0.role == .opens }?.number)
 
         XCTAssertNotNil(trigger)
@@ -337,7 +337,7 @@ final class RuleSensitivityTests: XCTestCase {
     /// it cannot ask Swift. The numbers travel as facts — a role, a unit, a value —
     /// and the sentence is built on the panel, where the reader's language is.
     func testARuleReportsTheNumbersItIsActuallyMeasuringBy() {
-        let medium = DefaultRules.identicalDescendants.thresholds(.medium, Settings(sleepMode: .off))
+        let medium = DefaultRules.identicalDescendants.thresholds(.medium, RuleSettings(Settings(sleepMode: .off)))
 
         XCTAssertEqual(medium, [
             RuleThreshold(role: .opens, unit: .count, number: 20),
@@ -346,7 +346,7 @@ final class RuleSensitivityTests: XCTestCase {
         // And they move with the setting, which is the whole reason they are not
         // written into the panel.
         XCTAssertEqual(
-            DefaultRules.identicalDescendants.thresholds(.high, Settings(sleepMode: .off)),
+            DefaultRules.identicalDescendants.thresholds(.high, RuleSettings(Settings(sleepMode: .off))),
             [
                 RuleThreshold(role: .opens, unit: .count, number: 10),
                 RuleThreshold(role: .staysOpen, unit: .count, number: 5),
@@ -357,11 +357,11 @@ final class RuleSensitivityTests: XCTestCase {
     /// Two rules have no number to give: their condition is a state the kernel
     /// names. A threshold model that only held numbers would have had to pretend.
     func testADiscreteRuleReportsTheStatesItSpeaksFor() {
-        XCTAssertEqual(DefaultRules.memoryPressure.thresholds(.medium, Settings(sleepMode: .off)), [
+        XCTAssertEqual(DefaultRules.memoryPressure.thresholds(.medium, RuleSettings(Settings(sleepMode: .off))), [
             RuleThreshold(role: .opens, state: "warning"),
             RuleThreshold(role: .opensCritical, state: "critical"),
         ])
-        XCTAssertEqual(DefaultRules.memoryPressure.thresholds(.low, Settings(sleepMode: .off)), [
+        XCTAssertEqual(DefaultRules.memoryPressure.thresholds(.low, RuleSettings(Settings(sleepMode: .off))), [
             RuleThreshold(role: .opensCritical, state: "critical"),
         ])
     }
@@ -382,7 +382,7 @@ final class RuleSensitivityTests: XCTestCase {
     /// panel joins them. Nothing else in the set does this, and it is why a
     /// threshold is a list rather than a field.
     func testARuleWithTwoDimensionsReportsBoth() {
-        let thresholds = DefaultRules.lowDiskSpace.thresholds(.medium, Settings(sleepMode: .off))
+        let thresholds = DefaultRules.lowDiskSpace.thresholds(.medium, RuleSettings(Settings(sleepMode: .off)))
 
         XCTAssertEqual(thresholds.filter { $0.role == .opensCritical }, [
             RuleThreshold(role: .opensCritical, unit: .bytes, number: 3 * 1_073_741_824),
@@ -396,10 +396,10 @@ final class RuleSensitivityTests: XCTestCase {
     func testTheCatalogueCarriesTheRepeatIntervalTheOwnerChose() {
         let engine = RuleEngine(rules: DefaultRules.all)
 
-        let described = engine.descriptions(settings: Settings(
+        let described = engine.descriptions(settings: RuleSettings(Settings(
             sleepMode: .off,
             telegramUpdateSeconds: 300
-        ))
+        )))
 
         XCTAssertFalse(described.isEmpty)
         XCTAssertTrue(
@@ -419,16 +419,16 @@ final class RuleSensitivityTests: XCTestCase {
         )
         let engine = RuleEngine(rules: DefaultRules.all)
 
-        let described = engine.descriptions(settings: settings)
+        let described = engine.descriptions(settings: RuleSettings(settings))
 
         let descendants = described.first { $0.id == "identical_descendants" }
         XCTAssertEqual(descendants?.thresholds.first?.number, 10)
         // A rule that is off is measuring by nothing, and says so rather than
         // reporting numbers it is not using.
-        let off = engine.descriptions(settings: Settings(
+        let off = engine.descriptions(settings: RuleSettings(Settings(
             sleepMode: .off,
             ruleSensitivities: ["process_burst": .off]
-        )).first { $0.id == "process_burst" }
+        ))).first { $0.id == "process_burst" }
         XCTAssertEqual(off?.thresholds, [])
     }
 

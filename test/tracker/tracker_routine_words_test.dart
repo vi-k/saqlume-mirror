@@ -247,13 +247,16 @@ void main() {
     const code = 'routine_rule_bad_month_day';
     expect(trackerRoutineRefusals, contains(code));
     expect(
-      words.trackerRoutineRefused(code),
+      words.trackerRoutineRefused(code, 5),
       'The day of the month is one number from 1 to 31.',
     );
-    expect(ru.trackerRoutineRefused(code), 'Число месяца — одно, от 1 до 31.');
+    expect(
+      ru.trackerRoutineRefused(code, 5),
+      'Число месяца — одно, от 1 до 31.',
+    );
     const far = 'routine_shift_out_of_range';
-    expect(words.trackerRoutineRefused(far), contains('at most 90 days'));
-    expect(ru.trackerRoutineRefused(far), contains('чем на 90 дней'));
+    expect(words.trackerRoutineRefused(far, 5), contains('at most 90 days'));
+    expect(ru.trackerRoutineRefused(far, 5), contains('чем на 90 дней'));
   });
 
   test('a time passed is said as due, and a run going hides it '

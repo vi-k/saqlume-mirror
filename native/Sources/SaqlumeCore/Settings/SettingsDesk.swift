@@ -25,6 +25,8 @@ actor SettingsDesk {
         case needs(String, SettingNeed)
         /// It is no longer what the new value was made from, but this.
         case movedOn(String, SettingValue)
+        /// It does not go with the value of another, `SettingPair`'s.
+        case against(String, other: String, value: SettingValue, side: SettingPair.Side)
         case file(SettingsStore.Failure)
     }
 
@@ -54,6 +56,7 @@ actor SettingsDesk {
     /// since.
     private var stood: Date
     private var listeners: [String: [@Sendable (SettingValue) async -> Void]] = [:]
+    private var followers: [(keys: Set<String>, body: @Sendable (SettingValues) async -> Void)] = []
     private var mover: (@Sendable ([String], SettingValues) async -> Void)?
     /// The last telling of listeners: each waits for the one before, so the
     /// latest value is the last one told.
@@ -91,6 +94,20 @@ actor SettingsDesk {
         listeners[setting.key, default: []].append { value in
             if let value = setting.read(value) { await body(value) }
         }
+    }
+
+    /// Calls `body` with the values in force now, and again whenever one of
+    /// `settings` moved: whoever keeps them for itself can miss no change
+    /// (task 562). Returns once `body` has.
+    func follow<Value>(_ settings: [Setting<Value>], _ body: @escaping @Sendable (SettingValues) async -> Void) async {
+        followers.append((Set(settings.map(\.key)), body))
+        let earlier = telling
+        let task = Task {
+            await earlier?.value
+            await body(values)
+        }
+        telling = task
+        await task.value
     }
 
     /// Calls `body` with the keys that moved and all the values, before those
@@ -299,26 +316,34 @@ actor SettingsDesk {
         _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> Outcome {
+        await look(now: true)
         let (spec, wanted) = try taking(key, value)
         let catalog = values.catalog
-        await look(now: true)
 
         let before = values
         let was = before.value(of: key) ?? spec.byDefault(catalog.host)
         let now = wanted ?? spec.byDefault(catalog.host)
         // A wrong line of the key, one that repeats it too, is put right.
-        let stands = !settled.reading.problems.contains { $0.key == key } && settled.trouble == nil
+        let stands = !settled.reading.problems.contains { $0.concerns(key) } && settled.trouble == nil
         // Asked for the default outright, the line goes even if it says it.
         if stands, was == now, value != nil || values.changed[key] == nil {
             return Outcome(was: was, now: now, changed: false)
         }
         if let from, spec.kind(catalog.host).taking(from) != was { throw Refusal.movedOn(key, was) }
         guard let author = author(journal.lastChosen(key)) else { throw Refusal.ownerWord(key) }
+        // Judged by what the file will say, which the owner may be writing in:
+        // the other half of a pair there may be one that is not in force.
+        var against: Refusal?
         do {
-            try store.change { SettingsFile.replacing(key, with: wanted, in: $0) }
+            try store.change { data in
+                let new = SettingsFile.replacing(key, with: wanted, in: data)
+                against = conflict(of: key, in: new)
+                return against == nil ? new : data
+            }
         } catch {
             throw Refusal.file(error)
         }
+        if let against { throw against }
         // A spoiled line put right to what was in force is no change of it.
         if read.changed[key] != wanted {
             note(key, was: read.changed[key], now: wanted, by: author, at: chosen.map { min($0, clock()) })
@@ -381,14 +406,33 @@ actor SettingsDesk {
 
     /// What a change would make of `key`, with nothing changed.
     func preview(_ key: String, to value: SettingValue?, from: SettingValue? = nil) async throws -> Outcome {
-        let (spec, wanted) = try taking(key, value)
         await look(now: true)
+        let (spec, wanted) = try taking(key, value)
+        let standing: Data? = switch store.read() {
+        case .absent: Data()
+        case let .text(data): data
+        case .trouble: nil
+        }
+        if let standing, let against = conflict(
+            of: key, in: SettingsFile.replacing(key, with: wanted, in: standing)) { throw against }
         let byDefault = spec.byDefault(values.catalog.host)
         let was = values.value(of: key) ?? byDefault
         if let from, was != wanted ?? byDefault, spec.kind(values.catalog.host).taking(from) != was {
             throw Refusal.movedOn(key, was)
         }
         return Outcome(was: was, now: wanted ?? byDefault, changed: false)
+    }
+
+    /// What keeps `key` from being what a file of `data` says: its other half
+    /// there.
+    private func conflict(of key: String, in data: Data) -> Refusal? {
+        let catalog = values.catalog
+        guard let pair = catalog.pair(with: key), let other = pair.other(than: key) else { return nil }
+        let reading = SettingsFile.parse(data, catalog: catalog)
+        var said = SettingValues(catalog: catalog, changed: reading.values)
+        for key in reading.broken { said.changed[key] = read.changed[key] }
+        guard !pair.stands(in: said), let value = said.value(of: other) else { return nil }
+        return .against(key, other: other, value: value, side: pair.side(of: key))
     }
 
     /// The setting and what its line would say: nil for no line.
@@ -422,6 +466,7 @@ actor SettingsDesk {
                 guard let value = values.value(of: key) else { continue }
                 for listener in listeners[key] ?? [] { await listener(value) }
             }
+            for follower in followers where !follower.keys.isDisjoint(with: moved) { await follower.body(values) }
         }
         telling = task
         await task.value

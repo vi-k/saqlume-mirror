@@ -149,13 +149,21 @@ extension LiveHelperDaemon {
     /// session or a hand in the file.
     func settingsMoved(_ keys: [String], _ values: SettingValues) {
         windowSettingsShown = Self.windowSettings(values)
+        helperValuesShown = Self.helperValues(values)
+        moveLidRelease(from: tuned[.lidReleaseCharge], to: values[.lidReleaseCharge], at: dependencies.clock())
+        shared.set(tuned: values)
         // The helper's own still lie elsewhere, and are taken when they are
         // moved.
         if !settingsStayBehind { shared.set(settings: shared.settings().taking(values)) }
+        let said = Set(SettingCatalog.saidByWindow.map(\.key) + [Setting.lidResumeCharge.key])
         followUp(keys.filter {
-            SettingCatalog.isOfWindow($0) || (!settingsStayBehind && HelperSettings.field($0) != nil)
+            SettingCatalog.isOfWindow($0) || said.contains($0) || (!settingsStayBehind && HelperSettings.field($0) != nil)
         })
     }
+
+    /// The values in force.
+    nonisolated var tuned: SettingValues { shared.tuned() }
+    nonisolated var inForce: SettingsInForce { { [shared] in shared.tuned() } }
 
     // MARK: - What follows
 

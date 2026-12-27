@@ -44,6 +44,7 @@ final class RoutineCommandRunner: Sendable {
     private let families: [String]
     /// The logs a task keeps; the oldest go after each run.
     static let keptLogs = 30
+    private let tuned: SettingsInForce
     /// Where `saqlume-run` is, whose hidden `--keep` the keeper is.
     private let keeper: @Sendable () -> String?
     /// The Mac's boot: a run of another is lost whole.
@@ -55,8 +56,9 @@ final class RoutineCommandRunner: Sendable {
         root: String, path: TerminalPath, shell: String = TerminalPath.ownersShell(),
         stopper: RunTreeStop = .live, keeper: @escaping @Sendable () -> String? = { nil },
         boot: @escaping @Sendable () -> String? = { RoutineRunOrder.currentBoot() },
-        families: [String] = RoutineCommandRunner.variableFamilies
+        families: [String] = RoutineCommandRunner.variableFamilies, tuned: @escaping SettingsInForce = { .untouched }
     ) {
+        self.tuned = tuned
         self.families = families
         self.root = root
         formerRoot = (root as NSString).lastPathComponent == Self.rootName
@@ -358,7 +360,7 @@ final class RoutineCommandRunner: Sendable {
     /// a routine's number to [owner]'s folder goes once no run is going in
     /// it (`moveNumbered`).
     func prune(project: String, owner: String) {
-        Self.prune(folders(project: project, owner: owner))
+        Self.prune(folders(project: project, owner: owner), keeping: tuned()[.routineLogs])
         Self.dropNumberedLinks(root: root, project: project, owner: owner)
     }
 
@@ -472,8 +474,8 @@ final class RoutineCommandRunner: Sendable {
             reason: said.reason, state: state, log: log)
     }
 
-    /// Keeps the [keptLogs] newest logs of a task's [folders], together.
-    static func prune(_ folders: [String]) {
+    /// Keeps the [kept] newest logs of a task's [folders], together.
+    static func prune(_ folders: [String], keeping kept: Int = keptLogs) {
         let fileManager = FileManager.default
         let logs = folders.flatMap { folder in
             ((try? fileManager.contentsOfDirectory(atPath: folder)) ?? [])
@@ -484,7 +486,7 @@ final class RoutineCommandRunner: Sendable {
                 return (path, date ?? .distantPast)
             }
             .sorted { $0.1 > $1.1 }
-        for (path, _) in logs.dropFirst(keptLogs) { try? fileManager.removeItem(atPath: path) }
+        for (path, _) in logs.dropFirst(kept) { try? fileManager.removeItem(atPath: path) }
     }
 }
 

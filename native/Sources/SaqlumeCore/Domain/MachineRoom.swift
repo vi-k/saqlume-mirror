@@ -30,15 +30,38 @@ struct MachineRoom: Equatable, Sendable {
     static let window: TimeInterval = 3 * 60
     /// Others at more than this share of the cores keep a place back…
     static let busyShare = 0.5
-    /// …until they are down to this one: at one line the answer would jump.
-    static let releaseShare = 0.45
+    /// …until they are down this much below it: at one line the answer would
+    /// jump.
+    static let releaseStep = 0.05
     /// This share of the cores free is room for one more run.
     static let freeShare = 1.0 / 3
     /// How long the places are kept back after memory was critical.
     static let memoryPatience: TimeInterval = 60
-    /// An older answer is none, and a longer time between two looks is the
-    /// machine's sleep.
-    static let staleAfter: TimeInterval = 30
+    /// An answer this much older than the time between two looks is none, and
+    /// two looks that far apart have the machine's sleep between them.
+    static let staleSlack: TimeInterval = 25
+
+    /// The shares above as the owner has them (task 562), and how often the
+    /// machine is looked at.
+    struct Limits: Equatable, Sendable {
+        var busyShare = MachineRoom.busyShare
+        var freeShare = MachineRoom.freeShare
+        var memoryPercent = LoadShare.memoryPercent
+        var every = WatchPace.standard
+
+        init() {}
+
+        init(_ values: SettingValues) {
+            busyShare = values.share(.busyShare)
+            freeShare = values.share(.freeShare)
+            memoryPercent = values[.memoryShare]
+            every = values.seconds(.watchEvery, per: 1)
+        }
+
+        var staleAfter: TimeInterval { MachineRoom.staleSlack + every }
+    }
+
+    var limits: Limits
 
     /// What keeps a place back.
     enum Busy: Equatable, Sendable {
@@ -73,7 +96,8 @@ struct MachineRoom: Equatable, Sendable {
     private var freeSince = Date.distantPast
     private var isLoaded = false
 
-    init(ncpu: Int) {
+    init(ncpu: Int, limits: Limits = Limits()) {
+        self.limits = limits
         self.ncpu = max(1, ncpu)
     }
 
@@ -90,7 +114,7 @@ struct MachineRoom: Equatable, Sendable {
         if look.pressure == .critical { lastCritical = look.at }
         if look.pressure == .critical || look.pressure == .warning { lastWarning = look.at }
 
-        guard let before, (0...Self.staleAfter).contains(look.at.timeIntervalSince(before)) else {
+        guard let before, (0...limits.staleAfter).contains(look.at.timeIntervalSince(before)) else {
             forget()
             return
         }
@@ -101,12 +125,12 @@ struct MachineRoom: Equatable, Sendable {
             points.append(Point(from: before, to: look.at, cores: cores, others: max(0, others)))
         }
         if let last = points.last {
-            if look.at.timeIntervalSince(last.to) > Self.staleAfter { forget() }
+            if look.at.timeIntervalSince(last.to) > limits.staleAfter { forget() }
             let start = last.to.addingTimeInterval(-Self.window)
             while points.count > 1, points[1].from <= start { points.removeFirst() }
         }
         if let others = average(\.others, since: .distantPast) {
-            isLoaded = others > (isLoaded ? Self.releaseShare : Self.busyShare) * Double(ncpu)
+            isLoaded = others > (isLoaded ? limits.busyShare - Self.releaseStep : limits.busyShare) * Double(ncpu)
         } else {
             isLoaded = false
         }
@@ -117,18 +141,19 @@ struct MachineRoom: Equatable, Sendable {
 
     /// `usual` is the share of a usual place: the one beyond them gets no more.
     func answer(at now: Date, usual: LoadShare) -> Answer {
-        guard let lastLook, (0...Self.staleAfter).contains(now.timeIntervalSince(lastLook)) else { return .usual }
+        guard let lastLook, (0...limits.staleAfter).contains(now.timeIntervalSince(lastLook)) else { return .usual }
         if let lastCritical, now.timeIntervalSince(lastCritical) <= Self.memoryPatience { return .busy(.memory) }
-        guard let last = points.last, now.timeIntervalSince(last.to) <= Self.staleAfter else { return .usual }
+        guard let last = points.last, now.timeIntervalSince(last.to) <= limits.staleAfter else { return .usual }
         if isLoaded {
             return average(\.others, since: .distantPast).map { .busy(.cores(Int($0.rounded()))) } ?? .usual
         }
         if let lastWarning, lastLook.timeIntervalSince(lastWarning) <= Self.window { return .usual }
         guard let cores = average(\.cores, since: freeSince), let available else { return .usual }
         let free = Double(ncpu) - cores
-        // Half of it, as a usual place's share is of half the memory.
-        let memory = min(Int(clamping: available / 2 / 1_048_576), usual.memoryMB)
-        guard free >= Self.freeShare * Double(ncpu), memory * 2 >= usual.memoryMB else { return .usual }
+        // As much of it as the usual places divide of all the memory.
+        let memory = min(
+            Int(clamping: available * UInt64(max(0, limits.memoryPercent)) / 100 / 1_048_576), usual.memoryMB)
+        guard free >= limits.freeShare * Double(ncpu), memory * 2 >= usual.memoryMB else { return .usual }
         return .free(LoadShare(cpus: min(max(1, Int(free)), max(1, usual.cpus)), memoryMB: memory))
     }
 

@@ -1261,10 +1261,10 @@ final class LoadRunClientTests: XCTestCase {
 
     /// The file queue asks it (`scripts/check_queue.sh`), helper or none.
     func testTheBuiltWrapperSaysHowManyRunsGoAtOnce() throws {
-        func asked() throws -> String {
+        func asked(_ question: String = "--places") throws -> String {
             let process = Process()
             process.executableURL = builtWrapper
-            process.arguments = ["--places"]
+            process.arguments = [question]
             process.environment = wrapperEnvironment
             let output = Pipe()
             process.standardOutput = output
@@ -1275,6 +1275,7 @@ final class LoadRunClientTests: XCTestCase {
             return text
         }
         XCTAssertEqual(try asked(), "2\n")
+        XCTAssertEqual(try asked("--memory-share"), "50\n")
         #if os(macOS)
         let data = testApplicationSupport(in: root).appendingPathComponent("Saqlume")
         #else
@@ -1283,8 +1284,9 @@ final class LoadRunClientTests: XCTestCase {
         let file = data.appendingPathComponent(SettingsFile.name)
         try FileManager.default.createDirectory(
             at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("runs.at_once = 1\n".utf8).write(to: file)
+        try Data("runs.at_once = 1\nruns.memory_share = 75\n".utf8).write(to: file)
         XCTAssertEqual(try asked(), "1\n")
+        XCTAssertEqual(try asked("--memory-share"), "75\n")
     }
 
     /// A holder keeps the place through INT, TERM and HUP, as the perl
@@ -1475,7 +1477,9 @@ final class LoadRunClientTests: XCTestCase {
                 socketPath: socket, environment: finalEnvironment, cwd: FileManager.default.currentDirectoryPath,
                 say: { running.lines.append($0) })
             settings.placesDirectory = placesPath
-            settings.placesNow = placesNow
+            settings.settingsNow = placesNow.map { places in
+                { SettingValues(catalog: SettingCatalog(), changed: [Setting.runsAtOnce.key: .integer(places())]) }
+            }
             settings.answerPatience = patience
             settings.retryEvery = 0.05
             settings.retryFor = 0.5

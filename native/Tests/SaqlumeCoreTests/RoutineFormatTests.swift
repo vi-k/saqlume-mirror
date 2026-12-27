@@ -51,12 +51,12 @@ final class RoutineFormatTests: XCTestCase {
     }
 
     func testAHeaderWithoutTheKeysHasTheirDefaults() {
-        let doc = TrackerFormat.parse("---\ntitle: A\nlimit: 30h\nrule: every 1m\n---\n")
+        let doc = TrackerFormat.parse("---\ntitle: A\nlimit: 30h\nrule: every 0m\n---\n")
         XCTAssertNil(doc.routineStatus)
-        XCTAssertNil(doc.routineRule, "a rule under five minutes is none")
+        XCTAssertNil(doc.routineRule, "a rule that does not read is none")
         XCTAssertNil(doc.routineNext)
         XCTAssertNil(doc.routineRun)
-        XCTAssertEqual(doc.routineLimit, RoutineFormat.defaultLimit, "past a day is no limit")
+        XCTAssertNil(doc.routineLimit, "past a day is no limit")
         XCTAssertEqual(doc.routineRuns, 0)
     }
 

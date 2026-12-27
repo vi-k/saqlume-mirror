@@ -40,7 +40,11 @@ public enum SaqlumeRunMain {
             ).run(arguments[1])
         }
         if arguments == [LoadRunOptions.places] {
-            print(placesNow())
+            print(settingsNow()[.runsAtOnce])
+            return 0
+        }
+        if arguments == [LoadRunOptions.memoryShare] {
+            print(settingsNow()[.memoryShare])
             return 0
         }
         let options: LoadRunOptions
@@ -109,7 +113,7 @@ public enum SaqlumeRunMain {
         if let directory = environment[placesDirectoryVariable], !directory.isEmpty {
             settings.placesDirectory = directory
         }
-        settings.placesNow = placesNow
+        settings.settingsNow = settingsNow
         if let seconds = environment[queuePatienceVariable].flatMap(Double.init) {
             settings.reconnectFor = seconds
             settings.retryEvery = 0.05
@@ -119,9 +123,9 @@ public enum SaqlumeRunMain {
         return LoadRunClient(options: options, settings: settings).run()
     }
 
-    /// How many runs go at once by the settings file, no helper asked.
-    private static func placesNow() -> Int {
-        SettingsReading.effective(data: HelperPlaces.current.data)[.runsAtOnce]
+    /// The settings by their file, no helper asked.
+    private static func settingsNow() -> SettingValues {
+        SettingsReading.effective(data: HelperPlaces.current.data)
     }
 
     /// The helper's socket, where `saqlume-mcp` finds it (`HelperPlaces`).

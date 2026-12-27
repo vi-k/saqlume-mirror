@@ -29,7 +29,7 @@ final class SettingCatalogTests: XCTestCase {
         XCTAssertEqual(
             SettingCatalog.all.filter { $0.lock != .none }.map(\.key),
             ["agents.run_commands", "agents.take_pictures", "agents.watch", "consent.arm_delay"])
-        XCTAssertEqual(SettingCatalog.all.count, 48)
+        XCTAssertEqual(SettingCatalog.all.count, 85)
     }
 
     /// A rule without its words would be found by nobody, and words without
@@ -41,7 +41,7 @@ final class SettingCatalogTests: XCTestCase {
     /// The panel's own list of what a rule measures at each setting says
     /// whether its settings differ.
     func testTheRulesWhoseSettingsActAlikeSayTheSameOfEach() {
-        let settings = Settings(sleepMode: .off)
+        let settings = RuleSettings(Settings(sleepMode: .off))
         for rule in DefaultRules.all {
             let said = rule.sensitivities.compactMap(\.active).map { rule.thresholds($0, settings) }
             XCTAssertEqual(rule.gradesAlike, said.allSatisfy(\.isEmpty), rule.id)
@@ -80,7 +80,8 @@ final class SettingCatalogTests: XCTestCase {
         XCTAssertEqual(hosts.map(spec.byDefault), [.integer(1), .integer(2), .integer(2)])
         XCTAssertEqual(hosts.map(spec.kind), [.integer(1...1), .integer(1...8), .integer(1...128)])
         XCTAssertEqual(
-            spec.effect?(.integer(4), SettingHost(cores: 14, memoryBytes: 36 << 30)),
+            spec.effect?(
+                .integer(4), SettingValues(catalog: SettingCatalog(host: SettingHost(cores: 14, memoryBytes: 36 << 30)))),
             "each new run gets 3 cores and 4608 MB")
     }
 

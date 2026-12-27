@@ -13,13 +13,13 @@ final class LimitRuleTests: XCTestCase {
             (.low, 95, 100, nil), (.medium, 90, 100, nil), (.high, 80, 95, 100),
         ]
         for (sensitivity, low, critical, again) in expected {
-            let thresholds = DefaultRules.limitLow.thresholds(sensitivity, Settings(sleepMode: .off))
+            let thresholds = DefaultRules.limitLow.thresholds(sensitivity, RuleSettings(Settings(sleepMode: .off)))
             XCTAssertEqual(thresholds.first { $0.role == .opens }?.number, low)
             XCTAssertEqual(thresholds.first { $0.role == .opensCritical }?.number, critical)
             XCTAssertEqual(thresholds.first { $0.role == .callsAgain }?.number, again)
             XCTAssertEqual(DefaultRules.limitBand(sensitivity), LimitBand(low: Int(low), critical: Int(critical)))
         }
-        let description = RuleEngine().descriptions(settings: Settings(sleepMode: .off)).first { $0.id == "limit_low" }
+        let description = RuleEngine().descriptions(settings: RuleSettings(Settings(sleepMode: .off))).first { $0.id == "limit_low" }
         XCTAssertEqual(description?.cooldownSeconds, 0, "it repeats nothing, whatever the owner chose for Telegram")
         XCTAssertEqual(description?.sensitivity, .medium)
     }

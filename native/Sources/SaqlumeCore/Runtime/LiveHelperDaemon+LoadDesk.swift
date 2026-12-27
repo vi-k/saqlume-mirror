@@ -36,11 +36,13 @@ extension LiveHelperDaemon {
             places: await foundation.settings.values[.runsAtOnce],
             ncpu: machine.ncpu,
             memsize: machine.memsize,
+            terms: LoadTerms(await foundation.settings.values),
             clock: dependencies.clock
         )
-        await foundation.settings.onChange(.runsAtOnce) { await desk.setPlaces($0) }
-        await desk.setExtra(await foundation.settings.values[.runsExtra])
-        await foundation.settings.onChange(.runsExtra) { await desk.setExtra($0) }
+        await foundation.settings.follow([.runsAtOnce, .runsExtra]) {
+            await desk.setPlaces($0[.runsAtOnce])
+            await desk.setExtra($0[.runsExtra])
+        }
         let changes = await desk.changes()
         let yields = await desk.yieldings()
         let freezings = await desk.freezings()
@@ -49,7 +51,12 @@ extension LiveHelperDaemon {
         loadDeskShown = await desk.state()
         let hall = QueueHall(
             store: QueueStore(data: foundation.paths.baseDirectory), placesRoot: dependencies.queuePlacesRoot,
-            runs: desk, clock: dependencies.clock, holding: Self.holding(scans: processScans, openFiles: openFiles))
+            runs: desk, terms: LoadTerms(await foundation.settings.values), clock: dependencies.clock, holding: Self.holding(scans: processScans, openFiles: openFiles))
+        await foundation.settings.follow(LoadTerms.settings) {
+            let terms = LoadTerms($0)
+            await desk.setTerms(terms)
+            await hall.setTerms(terms)
+        }
         await hall.watch({ await wiring.routine?.busy($0) }, show: { [weak self] in await self?.showQueues($0) })
         loadDeskWiring.set(
             desk: desk,

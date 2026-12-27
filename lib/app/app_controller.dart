@@ -23,6 +23,7 @@ import '../core/model/conversation.dart';
 import '../core/model/device_lease.dart';
 import '../core/model/device_row_kind.dart';
 import '../core/model/diagnostics.dart';
+import '../core/model/helper_numbers.dart';
 import '../core/model/helper_setting.dart';
 import '../core/model/history_page.dart';
 import '../core/model/hook_state.dart';
@@ -1250,8 +1251,12 @@ final class AppController extends ChangeNotifier {
   /// The two sources are kept in one list because the chart draws one line. A
   /// gap between them would be real — the helper was not running — and it shows
   /// as a gap rather than as an interpolation across it.
+  /// How far back the helper keeps its measurements.
+  Duration get _samplesKept =>
+      Duration(hours: HelperNumber.samplesHours.of(snapshot?.helperNumbers));
+
   List<HostSample> get hostTrail {
-    final oldest = _clock().toUtc().subtract(const Duration(hours: 24));
+    final oldest = _clock().toUtc().subtract(_samplesKept);
     final seen = <DateTime>{};
     final trail = <HostSample>[];
     for (final sample in [..._history.hostSamples, ..._liveSamples]) {
@@ -1409,7 +1414,13 @@ final class AppController extends ChangeNotifier {
     final now = chartNow;
     if (now == null) return null;
     final width = (bucketSeconds < 1 ? 1 : bucketSeconds) * 1000;
-    final edge = now.toUtc().subtract(span).millisecondsSinceEpoch;
+    // Nor past what the helper keeps: a chart drawn from an earlier answer
+    // lets go of what is deleted.
+    final kept = _samplesKept;
+    final edge = now
+        .toUtc()
+        .subtract(span < kept ? span : kept)
+        .millisecondsSinceEpoch;
     return edge - width + 1;
   }
 
@@ -1608,14 +1619,16 @@ final class AppController extends ChangeNotifier {
   static int _bucketsFor(Duration span) =>
       span.inMinutes < chartBuckets ? span.inMinutes : chartBuckets;
 
-  /// Asks for the incidents of the last thirty days.
+  /// Asks for the incidents of the time the helper keeps them.
   ///
   /// They cannot be read out of `query_history`: that answer is ordered oldest
   /// first and capped at two thousand rows, which with several agents running
   /// is a quarter of an hour of measurements and no incidents at all.
   Future<void> refreshIncidents() async {
     final to = _clock().toUtc();
-    final from = to.subtract(const Duration(days: 30));
+    final from = to.subtract(
+      Duration(days: HelperNumber.historyDays.of(snapshot?.helperNumbers)),
+    );
     try {
       final payload = await _client.request<Map<String, Object?>>(
         type: 'query_incidents',
@@ -6718,9 +6731,9 @@ final class AppController extends ChangeNotifier {
 
   static String _timestamp(DateTime value) => value.toUtc().toIso8601String();
 
-  /// A day of five-second samples is about 17 000; this holds well over a day
-  /// of them and still cannot grow without bound while the window stays open.
-  static const _liveSampleCapacity = 20000;
+  /// A day of samples two seconds apart, the closest the owner may ask of the
+  /// helper, is 43 200; this holds over a day of them and still cannot grow without bound while the window stays open.
+  static const _liveSampleCapacity = 50000;
 }
 
 /// A `claude mcp` that did not do what the press asked.

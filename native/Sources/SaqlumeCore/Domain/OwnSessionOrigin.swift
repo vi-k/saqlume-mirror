@@ -57,7 +57,8 @@ enum OwnSessionOrigin {
         _ entries: [OwnSessionEntry],
         started: [AgentSession],
         seen: [AgentSession],
-        now: Date
+        now: Date,
+        forgetAfter: TimeInterval = OwnSessionUpkeep.forgetAfter
     ) -> [OwnSessionEntry]? {
         var next = entries
         var listed = Set(entries.map(\.key))
@@ -67,7 +68,7 @@ enum OwnSessionOrigin {
             guard listed.insert(key).inserted else { continue }
             next.append(OwnSessionEntry(key: key, seenAt: now))
         }
-        if let kept = OwnSessionUpkeep.upkeep(next, seen: seen, now: now) { return kept }
+        if let kept = OwnSessionUpkeep.upkeep(next, seen: seen, now: now, forgetAfter: forgetAfter) { return kept }
         return next == entries ? nil : OwnSessionUpkeep.capped(next)
     }
 }

@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../console/console_palette.dart';
+import '../core/model/helper_numbers.dart';
 import '../core/model/settings.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/button_shape.dart';
@@ -58,6 +60,7 @@ class _LocalizedAppState extends State<LocalizedApp> {
   }
 
   late AppTheme _theme = _shownTheme;
+  late Map<String, int>? _numbers = widget.controller.snapshot?.helperNumbers;
 
   /// The theme on screen: the owner's setting once the helper has said it, and
   /// until then whatever this window was told to open in.
@@ -69,14 +72,19 @@ class _LocalizedAppState extends State<LocalizedApp> {
     return widget.controller.settings.theme;
   }
 
-  /// Only the language and the theme rebuild this. The controller notifies on
+  /// Only the language, the theme and the numbers in the words rebuild this. The controller notifies on
   /// every snapshot — five seconds apart — and rebuilding the whole application
   /// for a changed memory reading would throw away the tree the pages below are
   /// already rebuilding for themselves.
   void _onChanged() {
     final next = widget.controller.resolvedLocale;
     final nextTheme = _shownTheme;
-    if (next == _locale && nextTheme == _theme) return;
+    final nextNumbers = widget.controller.snapshot?.helperNumbers ?? _numbers;
+    if (next == _locale &&
+        nextTheme == _theme &&
+        mapEquals(nextNumbers, _numbers)) {
+      return;
+    }
     // A page below can notify while it is being built, and an ancestor cannot be
     // marked dirty during a descendant's build. The language cannot change under
     // a build that is already running, so it is taken on the next frame.
@@ -87,6 +95,7 @@ class _LocalizedAppState extends State<LocalizedApp> {
           setState(() {
             _locale = next;
             _theme = nextTheme;
+            _numbers = nextNumbers;
           });
         }
       });
@@ -95,6 +104,7 @@ class _LocalizedAppState extends State<LocalizedApp> {
     setState(() {
       _locale = next;
       _theme = nextTheme;
+      _numbers = nextNumbers;
     });
   }
 
@@ -113,6 +123,8 @@ class _LocalizedAppState extends State<LocalizedApp> {
       locale: _locale,
       localizationsDelegates: localizationDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) =>
+          HelperNumbers(said: _numbers, child: child ?? const SizedBox()),
       home: widget.home,
     );
   }

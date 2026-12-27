@@ -14,8 +14,10 @@ import Foundation
 ///   rebase|merge]` puts a branch into another through their queues (task 545,
 ///   `LandingRun`).
 /// - A question: `saqlume-run --places` prints how many runs go at once
-///   (`runs.at_once`, task 558), for the file queue; the program answers it
-///   before it reads any other argument.
+///   (`runs.at_once`, task 558) and `saqlume-run --memory-share` how much of
+///   the memory they divide, in percent (`runs.memory_share`, task 562), for
+///   the file queue; the program answers it before it reads any other
+///   argument.
 struct LoadRunOptions: Equatable, Sendable {
     struct Hold: Equatable, Sendable {
         /// The script the place is for: the holder lets go once its parent
@@ -66,6 +68,7 @@ struct LoadRunOptions: Equatable, Sendable {
     var land: Land? = nil
 
     static let places = "--places"
+    static let memoryShare = "--memory-share"
 
     static let usage = """
         usage: saqlume-run [--label LABEL] [--class idle] -- COMMAND [ARGUMENT ...]
@@ -74,6 +77,7 @@ struct LoadRunOptions: Equatable, Sendable {
                saqlume-run --land [BRANCH] [--into BRANCH] [--by rebase|merge] [--label LABEL]
                saqlume-run --hold --owner PID --ready FILE --notes FILE [--log FILE] [--class idle] --label LABEL --command WORDS
                saqlume-run --places
+               saqlume-run --memory-share
         """
 
     /// The arguments after the program's name.

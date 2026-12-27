@@ -243,16 +243,16 @@ struct LimitCallBook: Equatable, Sendable {
         }
 
         /// Takes a number of the window that goes on.
-        mutating func hear(_ used: Int, until term: Date?) {
+        mutating func hear(_ used: Int, until term: Date?, slack: Int) {
             self.used = used
             resetsAt = term
-            if used >= 100 { spent = true } else if used <= 100 - LimitCallBook.slack { spent = nil }
+            if used >= 100 { spent = true } else if used <= 100 - slack { spent = nil }
         }
 
         /// Down by a number that fell far enough under the marks.
-        mutating func ease(by band: LimitBand) {
-            while level > 0, used <= band.mark(of: level) - LimitCallBook.slack { lower(to: level - 1) }
-            if let told, used <= told - LimitCallBook.slack {
+        mutating func ease(by band: LimitBand, slack: Int) {
+            while level > 0, used <= band.mark(of: level) - slack { lower(to: level - 1) }
+            if let told, used <= told - slack {
                 self.told = level > 0 ? min(told, band.mark(of: level)) : nil
             }
         }
@@ -324,10 +324,12 @@ struct LimitCallBook: Equatable, Sendable {
 
     /// Takes the numbers and the clock of one cycle. No `band` is the warning
     /// turned off: numbers and terms go on, nothing is told.
-    mutating func step(_ readings: [LimitReading], band: LimitBand?, now: Date) -> LimitStandings {
+    mutating func step(
+        _ readings: [LimitReading], band: LimitBand?, slack: Int = LimitCallBook.slack, now: Date
+    ) -> LimitStandings {
         let before = stored
         let stood = stored.records.filter(\.stands)
-        var step = Step(band: band, now: now)
+        var step = Step(band: band, slack: slack, now: now)
 
         let said = Dictionary(readings.map { ($0.target, $0) }, uniquingKeysWith: { first, _ in first })
         for index in stored.records.indices {
@@ -357,6 +359,7 @@ struct LimitCallBook: Equatable, Sendable {
 
     private struct Step {
         let band: LimitBand?
+        let slack: Int
         let now: Date
         /// The resets of each login to tell in one call.
         var news: [LimitAccount: [LimitFact]] = [:]
@@ -428,10 +431,10 @@ struct LimitCallBook: Equatable, Sendable {
         case .goesOn:
             if joined != nil { stored.records[index].with = nil }
         }
-        stored.records[index].hear(reading.used, until: reading.resetsAt)
+        stored.records[index].hear(reading.used, until: reading.resetsAt, slack: step.slack)
 
         guard let band = step.band else { return }
-        stored.records[index].ease(by: band)
+        stored.records[index].ease(by: band, slack: step.slack)
         if now.timeIntervalSince(reading.at) <= Self.freshFor { stored.records[index].raise(by: band, at: now) }
     }
 

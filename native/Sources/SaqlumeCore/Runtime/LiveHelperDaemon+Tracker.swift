@@ -1323,6 +1323,7 @@ extension LiveHelperDaemon {
             },
             language: trackerLanguage(),
             names: trackerMentions(in: project),
+            tuned: inForce,
             owing: trackerState.owedHandOvers.removeValue(forKey: project) ?? [],
             moveRoutineCache: { [prints = routinePrints(), logs = Self.routineLogs(baseDirectory: baseDirectory)]
                 project, number, key in
@@ -3203,15 +3204,16 @@ extension LiveHelperDaemon {
         watch.start()
         if trackerState.sweep == nil {
             let snapshots = trackerSnapshots()
+            let tuned = inForce
             trackerState.sweep = Task { [weak self] in
                 // Once now: what an unpacking cut short by the last helper
                 // left. Then with the links, every hour.
-                await snapshots.sweep(now: clock())
+                await snapshots.sweep(now: clock(), kept: tuned().seconds(.snapshotsKept, per: SettingValues.day))
                 while !Task.isCancelled {
                     try? await Task.sleep(for: Self.trackerSweepInterval)
                     guard !Task.isCancelled, let self else { return }
                     await self.sweepTrackerAliases()
-                    await snapshots.sweep(now: clock())
+                    await snapshots.sweep(now: clock(), kept: tuned().seconds(.snapshotsKept, per: SettingValues.day))
                 }
             }
         }

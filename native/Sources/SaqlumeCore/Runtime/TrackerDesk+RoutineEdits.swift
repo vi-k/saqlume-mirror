@@ -115,8 +115,10 @@ extension TrackerDesk {
         let (settings, merged) = try Self.settingChanges(proposal.settings, of: doc)
         // A rule of one run in the past is refused as the owner's would be
         // (task 393); one the task keeps is not looked at.
-        if settings["rule"] != nil || settings["zone"] != nil, let refusal = merged.pastRefusal(now: now) {
-            throw TrackerRefusal.badRoutine(refusal)
+        if settings["rule"] != nil || settings["zone"] != nil,
+            let refusal = merged.newRuleRefusal(now: now, least: leastInterval)
+        {
+            throw refusal
         }
         var scriptText: String?
         if let said = proposal.script {

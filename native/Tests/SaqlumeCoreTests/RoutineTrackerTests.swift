@@ -38,9 +38,12 @@ final class RoutineTrackerTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeDesk() -> TrackerDesk {
+    private func makeDesk(_ changed: [String: Int] = [:]) -> TrackerDesk {
         let now = self.now
-        return TrackerDesk(project: project, clock: { now }, zone: zone)
+        let tuned = SettingValues(
+            catalog: SettingCatalog(host: SettingHost(cores: 8, memoryBytes: 16 << 30)),
+            changed: changed.mapValues(SettingValue.integer))
+        return TrackerDesk(project: project, clock: { now }, zone: zone, tuned: { tuned })
     }
 
     private func read(_ relative: String) -> String? {
@@ -378,6 +381,37 @@ final class RoutineTrackerTests: XCTestCase {
         RoutineRunState(id: id, by: .schedule, due: now, started: now, phase: phase, phaseStarted: now)
     }
 
+    /// The interval is for a new rule (`routines.min_interval`, task 562): one
+    /// already there runs on, and is saved unchanged.
+    func testAShorterRuleThanTheIntervalRunsOnAndIsNotAdded() async throws {
+        let often = RoutineSettings(rule: "every 5m", runner: .command, command: "tool/mail.sh", limit: 600)
+        let first = makeDesk()
+        _ = try await first.apply(.create)
+        _ = try await first.apply(.addRoutine(key: "mail", title: "Почта", body: "Проверить.", settings: often))
+
+        let desk = makeDesk(["routines.min_interval": 60])
+        await desk.rescan()
+        await desk.ready()
+        let item = await desk.index().routine(mail)
+        XCTAssertNotNil(item)
+        XCTAssertEqual(TrackerFormat.parse(read("routines/mail/routine.md") ?? "").routineRule, .every(seconds: 300))
+        let refused = await refusal {
+            _ = try await desk.apply(.addRoutine(key: "chat", title: "Чат", body: "Проверить.", settings: often))
+        }
+        XCTAssertEqual(refused, .routineTooOften(least: 3_600))
+        XCTAssertEqual(refused?.routeFailureCode, "routine_rule_too_often")
+        XCTAssertTrue(refused?.routeFailureMessage.contains("at least 60 minutes") ?? false)
+        XCTAssertNil(read("routines/chat/routine.md"))
+
+        // Each minute is as often as the owner may let it be.
+        let quick = makeDesk(["routines.min_interval": 1])
+        await quick.rescan()
+        var every = often
+        every.rule = "every 1m"
+        let minute = every
+        _ = try await quick.apply(.addRoutine(key: "chat", title: "Чат", body: "Проверить.", settings: minute))
+    }
+
     func testTheOwnerAddsARoutine() async throws {
         let desk = makeDesk()
         _ = try await desk.apply(.create)
@@ -477,7 +511,7 @@ final class RoutineTrackerTests: XCTestCase {
         ]
         for (one, code) in cases {
             let refused = await refusal { _ = try await desk.apply(.addRoutine(key: "p-\(code.count)", title: "P", body: nil, settings: one)) }
-            XCTAssertEqual(refused, .badRoutine(code), code)
+            XCTAssertEqual(refused?.routeFailureCode, code)
         }
         let left = await desk.index().items
         XCTAssertTrue(left.isEmpty)

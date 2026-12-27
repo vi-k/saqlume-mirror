@@ -966,17 +966,18 @@ enum DefaultRules {
         )]
     }
 
-    /// Charge at which the warning opens, by setting.
+    /// Charge at which the warning opens, by setting: that much above `release`,
+    /// where the lid is let go, whatever the owner made of it.
     ///
-    /// All three stand above `SleepDecision.batteryReleasePercent`, and that is the
-    /// point of them: a warning that arrives together with the thing it warns about
-    /// is a report.
-    private static func lidChargeMark(_ sensitivity: RuleSensitivity.Active) -> Double {
-        switch sensitivity {
-        case .low: 25
-        case .medium: 30
-        case .high: 40
+    /// All three stand above it, and that is the point of them: a warning that
+    /// arrives together with the thing it warns about is a report.
+    private static func lidChargeMark(_ sensitivity: RuleSensitivity.Active, release: Double) -> Double {
+        let above: Double = switch sensitivity {
+        case .low: 5
+        case .medium: 10
+        case .high: 20
         }
+        return min(release + above, 100)
     }
 
     /// How much of the shut-lid budget has to be left before the rule speaks.
@@ -1051,7 +1052,7 @@ enum DefaultRules {
                 RuleThreshold(
                     role: .opens,
                     unit: .percentOfCharge,
-                    number: lidChargeMark(sensitivity)
+                    number: lidChargeMark(sensitivity, release: settings.lidReleasePercent)
                 ),
                 // Said in the same unit the measurement beside it is said in, which
                 // is only possible because the budget it is computed from arrives
@@ -1069,7 +1070,7 @@ enum DefaultRules {
                 RuleThreshold(
                     role: .opensCritical,
                     unit: .percentOfCharge,
-                    number: SleepDecision.batteryReleasePercent
+                    number: settings.lidReleasePercent
                 ),
                 RuleThreshold(
                     role: .opensCritical,
@@ -1083,7 +1084,7 @@ enum DefaultRules {
         // evidence.
         guard let lid = input.lidHold else { return [] }
         let observedAt = hostObservationDate(input, override: dateOverride)
-        let mark = lidChargeMark(sensitivity)
+        let mark = lidChargeMark(sensitivity, release: lid.releasePercent)
         var measurements: [RuleMeasurement] = []
         if let battery = lid.battery {
             measurements.append(RuleMeasurement(

@@ -253,7 +253,7 @@ final class PtyPoolTests: XCTestCase {
     /// What the panel is told the rule measures by is the band it judges by.
     func testTheThresholdsAreTheBandTheRuleJudgesBy() {
         XCTAssertEqual(
-            DefaultRules.ptyPoolLow.thresholds(.medium, Settings(sleepMode: .off)),
+            DefaultRules.ptyPoolLow.thresholds(.medium, RuleSettings(Settings(sleepMode: .off))),
             [
                 RuleThreshold(role: .opensCritical, unit: .percentOfPtyPool, number: 95),
                 RuleThreshold(role: .opens, unit: .percentOfPtyPool, number: 80),

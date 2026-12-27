@@ -519,7 +519,7 @@ void main() {
           tester,
         ) async {
           await routineTab(tester, title: title, list: taken);
-          expect(problem(tester), words.trackerRoutineRefused(code));
+          expect(problem(tester), words.trackerRoutineRefused(code, 5));
           expect(creates(tester), isFalse);
           await tester.enterText(_key('tracker-new-folder'), 'mail-2');
           await tester.pumpAndSettle();
@@ -555,7 +555,7 @@ void main() {
           expect(field(tester), typed);
           expect(
             problem(tester),
-            words.trackerRoutineRefused('tracker_routine_bad_key'),
+            words.trackerRoutineRefused('tracker_routine_bad_key', 5),
           );
           expect(creates(tester), isFalse);
         });
@@ -583,7 +583,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           problem(tester),
-          words.trackerRoutineRefused('tracker_routine_bad_key'),
+          words.trackerRoutineRefused('tracker_routine_bad_key', 5),
         );
         expect(creates(tester), isFalse);
       });
@@ -1013,7 +1013,7 @@ void main() {
       expect(made, isEmpty);
       expect(
         tester.widget<Text>(_key('tracker-new-problem')).data,
-        words.trackerRoutineRefused('routine_rule_too_often'),
+        words.trackerRoutineRefused('routine_rule_too_often', 5),
       );
       expect(book.newDraft(path)?.routine?.rule, 'every 1m');
       expect(book.newDraft(path)?.routine?.command, 'tool/x.sh');

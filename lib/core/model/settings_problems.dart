@@ -18,6 +18,10 @@ enum SettingsProblemKind {
   /// nothing.
   ownerOnly,
 
+  /// It does not agree with [SettingsProblems.other], the setting that bounds
+  /// it: both keep what they had (task 562).
+  against,
+
   /// The setting waits for something it needs, `needs`.
   needs,
 
@@ -30,6 +34,7 @@ enum SettingsProblemKind {
     'unknown' => unknown,
     'repeated' => repeated,
     'owner_only' => ownerOnly,
+    'against' => against,
     'needs' => needs,
     'file' => file,
     _ => null,
@@ -48,6 +53,10 @@ final class SettingsProblems {
     this.found,
     this.kept,
     this.allowed,
+    this.other,
+    this.otherFound,
+    this.otherKept,
+    this.side,
     this.announced = false,
   });
 
@@ -66,6 +75,14 @@ final class SettingsProblems {
 
   /// What the setting may be, `{'kind': 'integer', 'from': 1, 'to': 14}`.
   final Map<Object?, Object?>? allowed;
+
+  /// The setting it does not agree with, what the file says of that one and
+  /// what stays in force, and how the first has to stand to it: `below`,
+  /// `above`, `at_most` or `at_least`.
+  final String? other;
+  final String? otherFound;
+  final String? otherKept;
+  final String? side;
 
   /// Whether a window has shown the banner.
   final bool announced;
@@ -89,6 +106,10 @@ final class SettingsProblems {
       found: read<String>('found'),
       kept: read<String>('kept'),
       allowed: read<Map<Object?, Object?>>('allowed'),
+      other: read<String>('other'),
+      otherFound: read<String>('other_found'),
+      otherKept: read<String>('other_kept'),
+      side: read<String>('side'),
       announced: json['announced'] == true,
     );
   }
@@ -125,6 +146,16 @@ final class SettingsProblems {
       SettingsProblemKind.ownerOnly => words.settingsProblemOwnerOnly(
         line,
         key,
+      ),
+      SettingsProblemKind.against => words.settingsProblemAgainst(
+        line,
+        key,
+        found ?? '',
+        side ?? '',
+        other ?? '',
+        otherFound ?? '',
+        kept ?? '',
+        otherKept ?? '',
       ),
       SettingsProblemKind.needs => words.settingsProblemTelegram(line, key),
       SettingsProblemKind.file => words.settingsProblemFile,

@@ -1150,7 +1150,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 "post the table of the rounds into the feed and call the owner with set_task review with reason",
                 "a round past the limit or a change of approach",
                 "Their \"continue\" gives one round past the limit",
-                "If the stage's time ran out too, the first \"continue\" gives half an hour, the second the round",
+                "If the stage's time ran out too, the first \"continue\" gives more time, the second the round",
                 "Only the owner lets the task go with the fix unchecked",
             ], ["or the fix with no review", "a fix of a few lines is checked by a test"]),
             .ru: ([
@@ -1160,7 +1160,7 @@ final class TrackerWorkflowTests: XCTestCase {
                 "напиши в ленту таблицу кругов и позови владельца через set_task review с reason",
                 "круг сверх предела или смена подхода",
                 "Его «продолжай» даёт один круг сверх предела",
-                "Если время этапа тоже вышло, первое «продолжай» даёт полчаса, второе — круг",
+                "Если время этапа тоже вышло, первое «продолжай» даёт время, второе — круг",
                 "Отпустить задачу с непроверенной правкой может только сам владелец",
             ], ["правка без ревью", "в несколько строк проверяет тест"]),
         ]

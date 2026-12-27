@@ -190,12 +190,13 @@ void main() {
       words.blockMenuToAgents,
       words.blockMenuToTab(words.tabExplorer),
       words.blockMenuToTab(words.tabSourceControl),
-      words.blockMenuToTab(words.tabTracker),
       words.blockMenuToTab(words.tabRoutines),
       words.blockMenuToTab(words.tabQueues),
     ]);
     expect(find.text('Hide'), findsNothing);
     expect(find.text(words.blockMenuToTab(words.tabChanges)), findsNothing);
+    // With no project in the centre there is no tracker (task 588).
+    expect(find.text(words.blockMenuToTab(words.tabTracker)), findsNothing);
     await mouse?.removePointer();
   });
 
@@ -216,7 +217,7 @@ void main() {
       PanelTab.health,
       PanelTab.explorer,
       PanelTab.source,
-      PanelTab.tracker,
+      PanelTab.routines,
     ]) {
       expect(
         find.byKey(Key('block-menu-processes-to-${tab.name}')),
@@ -234,8 +235,13 @@ void main() {
   /// Whatever tab is open: the list is the tabs that hold blocks.
   test('the places a block goes to are the agents\' panel and the tabs '
       'that take blocks, never its own and never the changes\'', () {
-    List<PanelTab?> places(PanelTab? from) => [
-      for (final (tab, _) in otherPanels(from, words)) tab,
+    List<PanelTab?> places(PanelTab? from, [WindowLayout? layout]) => [
+      for (final (tab, _) in otherPanels(
+        from,
+        words,
+        takes: (layout ?? WindowLayout.initial).takesBlocks,
+      ))
+        tab,
     ];
 
     expect(places(null), [
@@ -262,6 +268,20 @@ void main() {
       PanelTab.routines,
       PanelTab.queues,
     ]);
+    expect(
+      places(
+        PanelTab.health,
+        WindowLayout.initial.atPlace('/a', trackerAway: true),
+      ),
+      [
+        null,
+        PanelTab.explorer,
+        PanelTab.source,
+        PanelTab.routines,
+        PanelTab.queues,
+      ],
+      reason: 'nor the Tracker with no tracker (task 588)',
+    );
   });
 
   testWidgets('to the tab it names and back, written down', (tester) async {
@@ -286,20 +306,18 @@ void main() {
     await choose(
       tester,
       CompactBlockKind.processes,
-      words.blockMenuToTab(words.tabTracker),
+      words.blockMenuToTab(words.tabSourceControl),
     );
     expect(opened.window.layout.left, isEmpty);
-    expect(opened.window.layout.blocksOf(PanelTab.tracker), [
-      CompactBlockKind.trackerReleases,
-      CompactBlockKind.trackerWorking,
-      CompactBlockKind.trackerBacklog,
-      CompactBlockKind.trackerDeferred,
-      CompactBlockKind.trackerArchive,
+    expect(opened.window.layout.blocksOf(PanelTab.source), [
+      CompactBlockKind.worktrees,
+      CompactBlockKind.changes,
+      CompactBlockKind.git,
       CompactBlockKind.processes,
     ]);
     // The tab it went to opened with it, so its card is there to take it
     // back.
-    expect(tester.widget<TabRail>(find.byType(TabRail)).open, PanelTab.tracker);
+    expect(tester.widget<TabRail>(find.byType(TabRail)).open, PanelTab.source);
     expect(
       find.descendant(
         of: find.byKey(const Key('window-right')),
@@ -308,14 +326,11 @@ void main() {
       findsOneWidget,
     );
     expect(
-      WindowLayout.decode(opened.memory.writes.last)!
-          .blocksOf(PanelTab.tracker),
+      WindowLayout.decode(opened.memory.writes.last)!.blocksOf(PanelTab.source),
       [
-        CompactBlockKind.trackerReleases,
-        CompactBlockKind.trackerWorking,
-        CompactBlockKind.trackerBacklog,
-        CompactBlockKind.trackerDeferred,
-        CompactBlockKind.trackerArchive,
+        CompactBlockKind.worktrees,
+        CompactBlockKind.changes,
+        CompactBlockKind.git,
         CompactBlockKind.processes,
       ],
     );
@@ -329,12 +344,10 @@ void main() {
       opened.window.layout.blocksOf(PanelTab.health).last,
       CompactBlockKind.processes,
     );
-    expect(opened.window.layout.blocksOf(PanelTab.tracker), [
-      CompactBlockKind.trackerReleases,
-      CompactBlockKind.trackerWorking,
-      CompactBlockKind.trackerBacklog,
-      CompactBlockKind.trackerDeferred,
-      CompactBlockKind.trackerArchive,
+    expect(opened.window.layout.blocksOf(PanelTab.source), [
+      CompactBlockKind.worktrees,
+      CompactBlockKind.changes,
+      CompactBlockKind.git,
     ]);
   });
 
@@ -362,11 +375,11 @@ void main() {
     await choose(
       tester,
       CompactBlockKind.processes,
-      words.blockMenuToTab(words.tabTracker),
+      words.blockMenuToTab(words.tabSourceControl),
     );
 
     expect(find.byKey(const Key('window-right')), findsOneWidget);
-    expect(tester.widget<TabRail>(find.byType(TabRail)).open, PanelTab.tracker);
+    expect(tester.widget<TabRail>(find.byType(TabRail)).open, PanelTab.source);
     expect(
       find.descendant(
         of: find.byKey(const Key('window-right')),
@@ -377,17 +390,17 @@ void main() {
     final layout = opened.window.layout;
     expect(layout.left, isEmpty);
     expect(layout.tabMemory[layout.place], (
-      tab: PanelTab.tracker,
+      tab: PanelTab.source,
       folded: false,
     ));
     // The move and the tab opened are one write.
     expect(opened.memory.writes.length, writes + 1);
     final written = WindowLayout.decode(opened.memory.writes.last)!;
     expect(written.tabMemory[noProjectPlace], (
-      tab: PanelTab.tracker,
+      tab: PanelTab.source,
       folded: false,
     ));
-    expect(written.blocksOf(PanelTab.tracker).last, CompactBlockKind.processes);
+    expect(written.blocksOf(PanelTab.source).last, CompactBlockKind.processes);
   });
 
   /// The side's narrowest, where a heading has no room to spare: the ⋯ is one

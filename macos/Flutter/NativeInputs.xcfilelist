@@ -54,6 +54,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/CodexTokenCount.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/CodexWindowThreads.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/DeviceLease.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/DeviceLeaseBook.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/DeviceLeaseTerms.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/DiagnosticContracts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HelperRouteContracts.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HistoryPage.swift
@@ -75,6 +76,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadDeskState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunNotices.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadRunWatch.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadTerms.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessionOrigin.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/OwnSessions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineArchive.swift
@@ -451,6 +453,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerWorkflowSource.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperSettingSpecs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperSettings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperStateFile.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperValueSpecs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingAsks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingCatalog.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingLocks.swift
@@ -491,6 +494,7 @@ $(SRCROOT)/../native/Sources/SystemLibC/SystemLibC.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SnapshotOutward.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerMentions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSessionNaming.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/WatchPace.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/DBus/DBusConnection.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/DBus/DBusMessage.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/LinuxHostMetrics.swift

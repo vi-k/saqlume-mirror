@@ -27,10 +27,11 @@ import Foundation
 /// A look that would count less than nothing counts zero. Pure: the reading
 /// is the caller's (`RunTimeReading`), off the daemon's actor.
 struct RunMeter: Equatable, Sendable {
-    /// How many looks the ring keeps: more than the 150 s the longest
-    /// question needs (`LoadRunWatch.noticeWindow` of 30-second averages)
-    /// at a look every five seconds.
+    /// How many looks the ring keeps at least…
     static let capacity = 40
+    /// …and all those of the longest question asked of it, however often the
+    /// looks come (`LoadRunWatch.Limits.noticeWindow`).
+    var window = LoadRunWatch.noticeWindow
 
     private struct Point: Equatable, Sendable {
         let at: Date
@@ -96,7 +97,8 @@ struct RunMeter: Equatable, Sendable {
         } else {
             ring.append(point)
         }
-        if ring.count > Self.capacity { ring.removeFirst(ring.count - Self.capacity) }
+        let from = now.addingTimeInterval(-window - 1)
+        while ring.count > Self.capacity, ring[1].at < from { ring.removeFirst() }
     }
 
     /// The cores the run used on average over the last [window] seconds up

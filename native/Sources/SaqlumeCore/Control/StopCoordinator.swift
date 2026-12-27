@@ -24,7 +24,9 @@ actor StopCoordinator {
     typealias CooperativeYield = @Sendable () async -> Void
 
     private static let challengeLifetime: TimeInterval = 60
-    private static let gracefulWait: TimeInterval = 10
+    /// How long a stopped process may take to end by itself, unless the owner
+    /// set `sessions.stop_patience`.
+    static let gracefulWait: TimeInterval = 10
     private static let stateCapacity = 128
 
     private struct Prepared: Sendable {
@@ -60,6 +62,7 @@ actor StopCoordinator {
     private let wallClock: @Sendable () -> Date
     private let sleeper: any StopSleeping
     private let pollInterval: TimeInterval
+    private let gracefulWait: @Sendable () -> TimeInterval
     private let cooperativeYield: CooperativeYield
     private var challenges: [String: ChallengeEntry] = [:]
     private var challengeOrder: [String] = []
@@ -81,6 +84,7 @@ actor StopCoordinator {
         wallClock: @escaping @Sendable () -> Date = Date.init,
         sleeper: any StopSleeping = MonotonicStopSleeper(),
         pollInterval: TimeInterval = 0.1,
+        gracefulWait: @escaping @Sendable () -> TimeInterval = { StopCoordinator.gracefulWait },
         cooperativeYield: @escaping CooperativeYield = { await Task.yield() }
     ) {
         self.sessions = sessions
@@ -94,6 +98,7 @@ actor StopCoordinator {
         self.sleeper = sleeper
         self.pollInterval = min(max(pollInterval, 0.01), 1)
         self.cooperativeYield = cooperativeYield
+        self.gracefulWait = gracefulWait
     }
 
     func prepare(sessionID: String, channel: StopChannel) -> StopChallenge {
@@ -605,6 +610,7 @@ actor StopCoordinator {
         }
 
         let waitStarted = monotonicNow()
+        let gracefulWait = gracefulWait()
         while true {
             if Task.isCancelled { return true }
             // A failed sample says nothing about the targets. Keep waiting out the
@@ -613,7 +619,7 @@ actor StopCoordinator {
                 let live = Set(snapshot.processes.map { $0.process.identity })
                 if prepared.plan.targets.allSatisfy({ !live.contains($0.identity) }) { break }
             }
-            let remainingWait = Self.gracefulWait - (monotonicNow() - waitStarted)
+            let remainingWait = gracefulWait - (monotonicNow() - waitStarted)
             if remainingWait <= 0.000_000_001 { break }
             do {
                 try await sleeper.sleep(for: min(pollInterval, remainingWait))

@@ -814,14 +814,14 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// has not come, oldest first.
     var privacyPromptsTold: [String] = []
     var samplingTask: Task<Void, Never>?
-    /// Silenced sessions that were nowhere in the last cycle's list. A silence is
-    /// released after the second such cycle, not the first — see
+    /// Silenced sessions that were nowhere in the list, and for how many cycles.
+    /// A silence is not released after the first such cycle
+    /// (`WatchPace.looksToBeGone`) — see
     /// `watchAgainWhatIsWorkingAgain`.
-    var absentSilences: Set<String> = []
+    var absentSilences: [String: Int] = [:]
     /// Sessions placed in a section of the owner's that were nowhere in the
-    /// last cycle's list, forgotten on the second such cycle for the reason a
-    /// silence is — see `forgetTheSectionsOfWhatIsGone`.
-    var absentPlacements: Set<String> = []
+    /// list, and for how many cycles, forgotten when a silence is — see `forgetTheSectionsOfWhatIsGone`.
+    var absentPlacements: [String: Int] = [:]
     /// The agent session each placed row was last seen carrying, kept past
     /// the row: a row that is gone no longer says it, and the conversation it
     /// carried is how its place finds the process that resumed it. See
@@ -884,6 +884,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var settingsProblemsShown: SettingsProblems?
     /// The settings the window lives by, as they are in force (task 561).
     var windowSettingsShown: [String: JSONValue]?
+    /// The numbers of the helper's the window says in its words.
+    var helperValuesShown: [String: Int]?
     /// `settings.json` still holds the settings and the state: they could not
     /// be moved yet (`moveSettings`).
     var settingsStayBehind = false
@@ -941,6 +943,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// Of whom of Saqlume's sessions it is not known yet whether they sleep.
     /// See `LeaseSleeperWatch`.
     var leaseSleeperWatch = LeaseSleeperWatch()
+    var lidReleaseGrace: LidReleaseGrace?
+    var watchPace = WatchPace()
     /// The codex threads the panel showed as rows, for their grey rows: see
     /// `CodexThreadMemory`. Read from its file when the paths are known.
     var codexThreadMemory = CodexThreadMemory()
@@ -1117,7 +1121,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         )
         self.baseDirectory = baseDirectory
         self.places = places
-        sessionSummaries = SessionSummaryBook(url: Self.summariesURL(in: baseDirectory))
+        sessionSummaries = SessionSummaryBook(url: Self.summariesURL(in: baseDirectory), keptFor: nil)
         sessionConversations = Self.conversationBook(in: baseDirectory)
         self.bundle = bundle
         self.termination = termination
@@ -1149,7 +1153,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     ) {
         self.baseDirectory = baseDirectory
         self.places = places ?? HelperPlaces(base: baseDirectory)
-        sessionSummaries = SessionSummaryBook(url: Self.summariesURL(in: baseDirectory))
+        sessionSummaries = SessionSummaryBook(url: Self.summariesURL(in: baseDirectory), keptFor: nil)
         sessionConversations = Self.conversationBook(in: baseDirectory)
         self.bundle = bundle
         self.termination = termination
@@ -1315,6 +1319,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         })
         do {
             windowSettingsShown = Self.windowSettings(await settings.values)
+            helperValuesShown = Self.helperValues(await settings.values)
+            shared.set(tuned: await settings.values)
             try await loadSettings(desk: settings, files: HelperStateFile(data: paths.baseDirectory), logger: logger)
         } catch {
             // Unreadable settings must not keep the helper out of service: launchd
@@ -1390,6 +1396,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
                 snapshot: { [shared] in shared.snapshot() }
             )
         )
+        await settings.follow([.summaryKept]) { [sessionSummaries, sessionConversations, dependencies] in
+            let span = $0.seconds(.summaryKept, per: SettingValues.day)
+            sessionSummaries.keep(for: span, now: dependencies.clock())
+            sessionConversations.keep(for: span, now: dependencies.clock())
+        }
         if initializeHooks, let foundation {
             initialHookSetup = InitialHookSetup.start(
                 in: paths.baseDirectory, manager: foundation.hookManager, logger: logger
@@ -1431,7 +1442,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         await restoreRateLimits(from: mode)
         await readReviewTasks()
         await startDeviceLeases(in: mode, journal: mode)
-        await runRetentionCycle()
+        // Short here: nothing answers before the start is over.
+        await runRetentionCycle(within: 2)
         recoveryTask = Task { [weak self] in await self?.persistenceRecoveryLoop() }
         retentionTask = Task { [weak self] in await self?.retentionLoop() }
     }
@@ -1593,6 +1605,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         // Zero is the owner asking for no limit; the decision would rather be
         // handed the absence than the encoding of it.
         let limit = chosen.lidHoldTimeLimitSeconds > 0 ? chosen.lidHoldTimeLimitSeconds : nil
+        let release = Double(tuned[.lidReleaseCharge])
         let intent = SleepDecision.decide(
             SleepInputs(
                 mode: chosen.sleepMode,
@@ -1603,7 +1616,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
                 batteryUnreadable: battery == nil && dependencies.batteryUnreadable(),
                 closedLidFor: lidClosedSince.map { now.timeIntervalSince($0) },
                 lidTimeLimit: limit,
-                awayRunWants: lastAwayRunWants || lastReviewGoing
+                awayRunWants: lastAwayRunWants || lastReviewGoing,
+                releasePercent: lidReleaseNow(release, battery: battery, at: now),
+                resumePercent: Double(tuned[.lidResumeCharge])
             ),
             previous: lastSleepIntent
         )
@@ -1653,8 +1668,35 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             holdIsFirm: firmness == .firm || sleepController.lidHoldFirmAlone,
             wallPowerJustAttached: wallPowerAttachPending,
             releaseSleeps: releaseSleeps,
-            closedLidSleeps: sleepController.closedLidSleeps ?? true
+            closedLidSleeps: sleepController.closedLidSleeps ?? true,
+            releasePercent: release
         )
+    }
+
+    /// The charge the lid is let go at in this cycle: the one in force, or for
+    /// two minutes the one before it (`LidReleaseGrace`).
+    private func lidReleaseNow(_ release: Double, battery: BatteryReading?, at now: Date) -> Double {
+        guard let grace = lidReleaseGrace else { return release }
+        if now < grace.until, lidClosedSince != nil, let battery, !battery.isCharging, battery.percent < release {
+            return min(grace.percent, release)
+        }
+        lidReleaseGrace = nil
+        return release
+    }
+
+    /// Whether a shut lid held now would be let go for its charge as soon as
+    /// the mark is `percent`.
+    func lidWouldGo(at percent: Int) -> Bool {
+        guard let lid = lastLidHold, lid.holdingShut, let battery = lid.battery, !battery.isCharging else { return false }
+        return battery.percent < Double(percent)
+    }
+
+    /// The mark the lid is let go at moves. Raised above the charge of a lid
+    /// that is held shut, it lets go in two minutes: the alert comes first, and
+    /// the owner may put it back.
+    func moveLidRelease(from old: Int, to new: Int, at now: Date) {
+        guard old < new, lidWouldGo(at: new), !lidWouldGo(at: old) else { return }
+        lidReleaseGrace = LidReleaseGrace(until: now.addingTimeInterval(LidReleaseGrace.span), percent: Double(old))
     }
 
     /// Keep the state where the panel can see it, and journal a failure once

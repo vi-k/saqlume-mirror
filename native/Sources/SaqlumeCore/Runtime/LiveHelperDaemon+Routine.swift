@@ -52,7 +52,7 @@ extension LiveHelperDaemon {
         let keeper = foundation?.hookManager.keeperURLs.map(\.path) ?? []
         let runner = RoutineCommandRunner(
             root: Self.routineLogs(baseDirectory: base), path: trackerState.terminalPath,
-            keeper: { keeper.first(where: FileManager.default.isExecutableFile) })
+            keeper: { keeper.first(where: FileManager.default.isExecutableFile) }, tuned: inForce)
         // The logs of before task 393 to their place, once a helper.
         runner.moveFormerLogs()
         let desk = RoutineDesk(
@@ -72,7 +72,7 @@ extension LiveHelperDaemon {
                 }),
             prints: routinePrints(),
             clock: dependencies.clock, monotonic: dependencies.monotonicClock,
-            zone: dependencies.timeZone, ready: { [weak self] in await self?.initialHookSetup?.value })
+            zone: dependencies.timeZone, ready: { [weak self] in await self?.initialHookSetup?.value }, tuned: inForce)
         trackerState.routine = desk
         wireRoutineToLoadDesk(desk)
         return desk
@@ -545,7 +545,8 @@ extension LiveHelperDaemon {
         let project = place.index.project
         var log: String?
         let runner = RoutineCommandRunner(
-            root: Self.routineLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath)
+            root: Self.routineLogs(baseDirectory: baseDirectory), path: trackerState.terminalPath,
+            tuned: inForce)
         let path = runner.log(project: project, owner: number.value, id: run)
         if let details, !details.isEmpty {
             Self.appendDetails(details, to: path)

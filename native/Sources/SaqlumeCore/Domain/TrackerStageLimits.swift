@@ -54,7 +54,8 @@ struct TrackerStageOver: Equatable, Sendable {
 /// count. The design is `docs/records/2026-12-07-stage-limits-design.md`.
 enum TrackerStageLimits {
     /// What "One more round" adds to the time, when the stage has a time
-    /// limit: half an hour, from what is worked when that is past the limit.
+    /// limit unless the owner sets another (`tracker.more_time`): half an
+    /// hour, from what is worked when that is past the limit.
     static let moreTime = 30 * 60
 
     /// The rounds a stage counts for a task: what the header says, or, for
@@ -94,12 +95,13 @@ enum TrackerStageLimits {
     /// ran past the time has it from the [worked] seconds, not from a limit
     /// those passed already, which would refuse the round given (task 364).
     static func oneMore(
-        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit, worked: Int
+        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit, worked: Int,
+        more: Int = moreTime
     ) -> TrackerStageCount {
         var next = count ?? .zero
         if over != .time, limit.rounds != nil { next.extraRounds += 1 }
         if let seconds = limit.seconds {
-            next.extraSeconds = max(next.extraSeconds, worked - seconds) + moreTime
+            next.extraSeconds = max(next.extraSeconds, worked - seconds) + more
         }
         return next
     }
@@ -110,9 +112,10 @@ enum TrackerStageLimits {
     /// it is. The button and the owner's «continue» both go through it, with
     /// the seconds [worked] on the stage, the open stretch in.
     static func goOn(
-        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit, worked: Int
+        _ count: TrackerStageCount?, over: TrackerOverReason, limit: TrackerStageLimit, worked: Int,
+        more: Int = moreTime
     ) -> TrackerStageCount? {
-        over == .stuck ? count : oneMore(count, over: over, limit: limit, worked: worked)
+        over == .stuck ? count : oneMore(count, over: over, limit: limit, worked: worked, more: more)
     }
 
     /// "Anew": the stage's count from nothing. The round the session is in

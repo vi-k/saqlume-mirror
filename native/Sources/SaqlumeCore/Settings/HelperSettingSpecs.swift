@@ -4,6 +4,7 @@ extension SettingCatalog {
     static let sleep: [SettingSpec] = [
         SettingSpec(
             key: "sleep.prevent",
+            brief: "when the computer is kept from sleeping",
             what: "When Saqlume keeps this computer from going to sleep: agents_only while an agent works, always, "
                 + "or off to let it sleep. It never wakes a sleeping computer.",
             unit: nil, applies: .atOnce,
@@ -11,6 +12,7 @@ extension SettingCatalog {
             byDefault: { _ in .text(SleepMode.agentsOnly.rawValue) }),
         SettingSpec(
             key: "sleep.with_lid_closed",
+            brief: "whether it stays awake with its lid shut",
             what: "Whether the computer stays awake with its lid shut too, while sleep.prevent holds it awake. It "
                 + "warms up in a bag and drains the battery, so Saqlume lets go when it is hot, when the charge is "
                 + "low, or when sleep.lid_limit runs out.",
@@ -19,21 +21,21 @@ extension SettingCatalog {
             idle: { values, around in around.noLid ?? values.sleepAllowed }),
         SettingSpec(
             key: "sleep.lid_limit",
+            brief: "how long it is held awake with its lid shut",
             what: "How long the computer is held awake with its lid shut before it may sleep, with "
                 + "sleep.with_lid_closed on. 0 is no limit.",
             unit: "minutes", applies: .atOnce,
             kind: { _ in .integer(0...10_080) },
             byDefault: { _ in .integer(Int(Settings.defaultLidHoldTimeLimitSeconds) / 60) },
             idle: { values, around in
-                around.noLid ?? values.sleepAllowed
-                    ?? (values.value(of: "sleep.with_lid_closed") == .flag(false)
-                        ? "sleep.with_lid_closed is off" : nil)
+                around.noLid ?? values.sleepAllowed ?? values.lidLetGo
             }),
     ]
 
     static let general: [SettingSpec] = [
         SettingSpec(
             key: "runs.when_owner_returns",
+            brief: "what a run for the owner's absence does at their return",
             what: "What a routine's run meant for the owner's absence does once they are back at the computer: go_on "
                 + "at full speed, lower runs slower and gives way to them, pause stops until they leave, ask shows a "
                 + "notification with buttons.",
@@ -42,6 +44,7 @@ extension SettingCatalog {
             byDefault: { _ in .text(AwayReturn.lower.rawValue) }),
         SettingSpec(
             key: "telegram.on",
+            brief: "whether alerts go to the owner's Telegram",
             what: "Whether Saqlume sends its alerts to the owner's Telegram and answers its bot there. It needs a bot "
                 + "token and a linked chat, which only the owner gives, in Saqlume's Settings, Telegram.",
             unit: nil, applies: .atOnce,
@@ -52,6 +55,7 @@ extension SettingCatalog {
             }),
         SettingSpec(
             key: "telegram.repeat_every",
+            brief: "how often Telegram repeats an alert",
             what: "How often Telegram repeats an alert while its trouble lasts. 0 never repeats it; a new alert and "
                 + "the end of one are always sent.",
             unit: "minutes", applies: .atOnce,
@@ -62,11 +66,13 @@ extension SettingCatalog {
             }),
         SettingSpec(
             key: "updates.check",
+            brief: "whether a newer release of Saqlume is looked for",
             what: "Whether Saqlume asks GitHub for a newer release of itself. It installs nothing on its own.",
             unit: nil, applies: .atOnce,
             kind: { _ in .flag }, byDefault: { _ in .flag(false) }),
         SettingSpec(
             key: "app.language",
+            brief: "the language of Saqlume's window",
             what: "The language of Saqlume's window, notifications and Telegram messages; system follows the "
                 + "computer's.",
             unit: nil, applies: .atOnce,
@@ -74,12 +80,14 @@ extension SettingCatalog {
             byDefault: { _ in .text(AppLanguage.system.rawValue) }),
         SettingSpec(
             key: "app.theme",
+            brief: "light or dark theme of Saqlume's window",
             what: "The theme of Saqlume's window, light or dark; system follows the computer's.",
             unit: nil, applies: .atOnce,
             kind: { _ in .choice(AppTheme.allCases.map(\.rawValue)) },
             byDefault: { _ in .text(AppTheme.system.rawValue) }),
         SettingSpec(
             key: "processes.rows",
+            brief: "how many programs the Processes block lists",
             what: "How many programs the Processes block of Saqlume's window lists: those that load the computer "
                 + "most.",
             unit: "programs", applies: .atOnce,
@@ -92,6 +100,7 @@ extension SettingCatalog {
     static let ofTheOwner: [SettingSpec] = [
         SettingSpec(
             key: "agents.run_commands",
+            brief: "whether agents run commands as Saqlume's window",
             what: "Whether an agent may have Saqlume's window run a command as itself (run_in_app): ask the owner "
                 + "once for each session, allow or deny for all.",
             unit: nil, applies: .atOnce, lock: .owner(place: "Agent requests"),
@@ -108,6 +117,7 @@ extension SettingCatalog {
             idle: { _, around in around.linux ? "on Linux saqlume runs no commands for sessions" : nil }),
         SettingSpec(
             key: "agents.take_pictures",
+            brief: "whether agents take pictures of the screen",
             what: "Whether an agent may take pictures of Saqlume's window and the screen (capture_screen): ask the "
                 + "owner once for each session, allow or deny for all.",
             unit: nil, applies: .atOnce, lock: .owner(place: "Agent requests"),
@@ -123,12 +133,14 @@ extension SettingCatalog {
             }),
         SettingSpec(
             key: "agents.watch",
+            brief: "whether Saqlume watches the agents at all",
             what: "Whether Saqlume watches the agents and the computer at all. Off, it knows no session, and nothing "
                 + "that needs one works.",
             unit: nil, applies: .atOnce, lock: .owner(place: "Monitoring", onlyThere: .flag(true)),
             kind: { _ in .flag }, byDefault: { _ in .flag(true) }),
         SettingSpec(
             key: HelperSettings.armDelay,
+            brief: "how long a new plaque's buttons take no press",
             what: "How long the buttons of a plaque Saqlume asks the owner on take no press after it appears, so "
                 + "that a click meant for what stood there answers nothing.",
             unit: "milliseconds", applies: .atOnce, lock: .owner(place: nil),
@@ -142,6 +154,7 @@ extension SettingCatalog {
         let alike = rule.gradesAlike
         return SettingSpec(
             key: incidentKey(rule.id),
+            brief: "alert: " + (ruleBriefs[rule.id] ?? rule.id),
             what: "How readily Saqlume raises an alert: " + (ruleWords[rule.id] ?? "") + (alike
                 ? " low, medium and high act alike; off turns it off."
                 : " off never does, and each grade up speaks sooner."),
@@ -161,6 +174,29 @@ extension SettingCatalog {
     }
 
     static func incidentKey(_ rule: String) -> String { "incidents.\(rule)" }
+
+    /// The same in a few words, after «alert:».
+    static let ruleBriefs: [String: String] = [
+        "host_cpu_sustained": "the processor is busy for minutes",
+        "memory_pressure": "memory runs short",
+        "swap_growth": "swap grows fast",
+        "thermal_pressure": "the computer is hot",
+        "process_burst": "new processes keep appearing",
+        "identical_descendants": "an agent runs a crowd of copies",
+        "suspected_agent_loop": "an agent seems to be in a loop",
+        "forgotten_descendant": "an agent's process was left behind",
+        "stuck_process": "a process keeps a core busy",
+        "low_disk_space": "the disk is filling up",
+        "pty_pool_low": "terminals run out",
+        "lid_hold_ending": "a shut lid is about to be let go",
+        "network_gone": "there was no network",
+        "lid_hold_broken": "the computer slept with its held lid shut",
+        "lid_hold_at_risk": "the charger went in with the lid shut",
+        "helper_stalled": "Saqlume's helper stopped answering",
+        "battery_low": "the battery is low",
+        "low_power_mode": "Low Power Mode is on",
+        "limit_low": "a limit of Claude or Codex runs out",
+    ]
 
     /// What each rule notices, after «an alert:».
     static let ruleWords: [String: String] = [
@@ -186,12 +222,17 @@ extension SettingCatalog {
     ]
 }
 
-private extension SettingValues {
+extension SettingValues {
+    /// Why a setting of the lid does nothing.
+    var lidLetGo: String? {
+        value(of: "sleep.with_lid_closed") == .flag(false) ? "sleep.with_lid_closed is off" : nil
+    }
+
     var sleepAllowed: String? {
         value(of: "sleep.prevent") == .text(SleepMode.off.rawValue) ? "sleep.prevent is off" : nil
     }
 }
 
-private extension SettingSurroundings {
+extension SettingSurroundings {
     var noLid: String? { hasLid ? nil : "this computer has no lid" }
 }

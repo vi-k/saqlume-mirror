@@ -33,6 +33,7 @@ actor QueueHall {
     let store: QueueStore
     private let placesRoot: String
     private let clock: @Sendable () -> Date
+    private var terms: LoadTerms
     /// The desk of the machine's heavy runs, which is not the hall's.
     private let runs: LoadDesk?
     private let holding: HoldersReading
@@ -60,23 +61,26 @@ actor QueueHall {
     private var unwindAgain = false
 
     init(
-        store: QueueStore, placesRoot: String, runs: LoadDesk?, clock: @escaping @Sendable () -> Date,
+        store: QueueStore, placesRoot: String, runs: LoadDesk?, terms: LoadTerms = LoadTerms(),
+        clock: @escaping @Sendable () -> Date,
         holding: @escaping HoldersReading = { _, _ in [:] }
     ) {
         self.store = store
         self.placesRoot = placesRoot
         self.runs = runs
         self.clock = clock
+        self.terms = terms
         self.holding = holding
         for queue in store.all() where desks[queue.key] == nil {
-            desks[queue.key] = Self.makeDesk(queue, store: store, placesRoot: placesRoot, settled: false, clock: clock)
+            desks[queue.key] = Self.makeDesk(
+                queue, store: store, placesRoot: placesRoot, settled: false, terms: terms, clock: clock)
         }
         for rule in store.landings() {
             for branch in [rule.into] + store.branches(of: rule.project) {
                 let queue = QueueDescription(landing: rule, branch: branch)
                 guard desks[queue.key] == nil else { continue }
                 desks[queue.key] = Self.makeDesk(
-                    queue, store: store, placesRoot: placesRoot, settled: false, clock: clock)
+                    queue, store: store, placesRoot: placesRoot, settled: false, terms: terms, clock: clock)
             }
         }
     }
@@ -111,6 +115,12 @@ actor QueueHall {
         }
     }
 
+    /// What the owner set of the rules every queue goes by (task 562).
+    func setTerms(_ new: LoadTerms) async {
+        terms = new
+        for desk in desks.values { await desk.setTerms(new) }
+    }
+
     /// Every queue there is, by its key.
     var all: [QueueKey: LoadDesk] { desks }
 
@@ -138,8 +148,8 @@ actor QueueHall {
         // Without the note a new helper makes the desk once one of those who
         // stood there is back.
         try? store.noteBranch(branch, project: queue.project)
-        let settled = firstCycle.map { clock().timeIntervalSince($0) >= LoadBook.grace } ?? false
-        let desk = Self.makeDesk(queue, store: store, placesRoot: placesRoot, settled: settled, clock: clock)
+        let settled = firstCycle.map { clock().timeIntervalSince($0) >= terms.grace } ?? false
+        let desk = Self.makeDesk(queue, store: store, placesRoot: placesRoot, settled: settled, terms: terms, clock: clock)
         desks[queue.key] = desk
         await watch(queue.key, desk)
         return desk
@@ -206,7 +216,7 @@ actor QueueHall {
         }
         watches.removeValue(forKey: key)?.cancel()
         desks[key] = queue.map {
-            Self.makeDesk($0, store: store, placesRoot: placesRoot, settled: true, clock: clock)
+            Self.makeDesk($0, store: store, placesRoot: placesRoot, settled: true, terms: terms, clock: clock)
         }
         if let desk = desks[key] { await watch(key, desk) }
         await show()
@@ -489,12 +499,12 @@ actor QueueHall {
     /// The desk of `queue`. `settled` is of a queue made or changed just now:
     /// nobody held a place of it before, and nobody is waited for.
     private static func makeDesk(
-        _ queue: QueueDescription, store: QueueStore, placesRoot: String, settled: Bool,
+        _ queue: QueueDescription, store: QueueStore, placesRoot: String, settled: Bool, terms: LoadTerms,
         clock: @escaping @Sendable () -> Date
     ) -> LoadDesk {
         LoadDesk(
             files: QueuePlaceFiles(project: queue.project, name: queue.name, root: placesRoot),
             stateDirectory: store.folder(project: queue.project, name: queue.name),
-            places: queue.places, clock: clock, settled: settled)
+            places: queue.places, terms: terms, clock: clock, settled: settled)
     }
 }

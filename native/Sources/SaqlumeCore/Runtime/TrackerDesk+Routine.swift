@@ -14,7 +14,8 @@ struct RoutineSettings: Equatable, Sendable {
     var agent: String?
     var login: String?
     var model: String?
-    var limit: Int = RoutineFormat.defaultLimit
+    /// In seconds; nil says none.
+    var limit: Int?
     /// The condition over the rule (task 152), as given: `away`, or nil
     /// for none. No part of the command's print.
     var when: String?
@@ -34,7 +35,7 @@ struct RoutineSettings: Equatable, Sendable {
     init(
         rule: String, zone: String? = nil, runner: RoutineRunner, command: String? = nil,
         agent: String? = nil, login: String? = nil, model: String? = nil,
-        limit: Int = RoutineFormat.defaultLimit, when: String? = nil, setsWhen: Bool = false,
+        limit: Int? = nil, when: String? = nil, setsWhen: Bool = false,
         onReturn: String? = nil, setsOnReturn: Bool = false,
         place: String? = nil, setsPlace: Bool = false
     ) {
@@ -77,7 +78,7 @@ struct RoutineSettings: Equatable, Sendable {
     /// What is wrong with these settings, nil when nothing is.
     var refusal: String? {
         if case let .failure(error) = RoutineRule.parse(rule, zone: zone) { return error.rawValue }
-        if !RoutineFormat.limitRange.contains(limit) { return "routine_limit_out_of_range" }
+        if let limit, !RoutineFormat.limitRange.contains(limit) { return "routine_limit_out_of_range" }
         if runner != .agent, (command ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
             return "routine_no_command"
         }
@@ -123,6 +124,16 @@ struct RoutineSettings: Equatable, Sendable {
     static func script(project: String, folder: String) -> Data? {
         FileManager.default.contents(
             atPath: project + "/" + TrackerScan.folderName + "/" + folder + "/" + RoutineFormat.scriptFile)
+    }
+
+    /// Why a new rule of these may not be set at [now]: its moment has passed,
+    /// or it runs more often than every [least] seconds. A rule a routine has
+    /// already is not asked.
+    func newRuleRefusal(now: Date, least: Int) -> TrackerRefusal? {
+        if let rule = try? RoutineRule.parse(rule, zone: zone).get(), rule.isMoreOften(than: least) {
+            return .routineTooOften(least: least)
+        }
+        return pastRefusal(now: now).map(TrackerRefusal.badRoutine)
     }
 
     /// Why these settings may not be set at [now]: a rule of one run whose
@@ -253,8 +264,11 @@ extension TrackerDesk {
         firstNote: TrackerNote? = nil, script: String? = nil
     ) throws {
         let key = try freshRoutineKey(wanted)
+        let settings = limited(settings)
         if let refusal = settings.refusal { throw TrackerRefusal.badRoutine(refusal) }
-        if let refusal = settings.pastRefusal(now: now) { throw TrackerRefusal.badRoutine(refusal) }
+        if let refusal = settings.newRuleRefusal(now: now, least: leastInterval) {
+            throw refusal
+        }
         if let script, let refusal = settings.scriptRefusal(script) { throw TrackerRefusal.badRoutine(refusal) }
         var fields: [(String, String?)] = [("status", RoutineStatus.open.rawValue)]
         // A new file names only what its runner uses.
@@ -273,6 +287,16 @@ extension TrackerDesk {
         if let script { try commit(script, file: folder + "/" + RoutineFormat.scriptFile, folder: folder) }
     }
 
+    /// `settings` with the limit they do not name.
+    private func limited(_ settings: RoutineSettings) -> RoutineSettings {
+        var settings = settings
+        settings.limit = settings.limit ?? tuned()[.routineLimit] * 60
+        return settings
+    }
+
+    /// The shortest interval a new rule may have, in seconds.
+    var leastInterval: Int { tuned()[.routineInterval] * 60 }
+
     static func settingFields(_ settings: RoutineSettings) -> [(String, String?)] {
         let rule = (try? RoutineRule.parse(settings.rule, zone: settings.zone).get())
         // A manual one waits for no absence: the condition and the way of a
@@ -286,7 +310,7 @@ extension TrackerDesk {
             ("agent", settings.runner == .command ? nil : settings.agent),
             ("login", settings.runner == .command ? nil : settings.login),
             ("model", settings.runner == .command ? nil : settings.model),
-            ("limit", RoutineFormat.limitText(settings.limit)),
+            ("limit", settings.limit.map(RoutineFormat.limitText)),
         ]
         if settings.setsWhen || manual { fields.append(("when", manual ? nil : settings.when)) }
         if settings.setsOnReturn || manual { fields.append(("on_return", manual ? nil : settings.onReturn)) }
@@ -350,7 +374,9 @@ extension TrackerDesk {
     /// its moment saves.
     func checkRuleChange(_ settings: RoutineSettings, of doc: inout TrackerDocument, key number: RoutineKey) throws {
         guard Self.changesRule(settings, of: doc) else { return }
-        if let refusal = settings.pastRefusal(now: now) { throw TrackerRefusal.badRoutine(refusal) }
+        if let refusal = settings.newRuleRefusal(now: now, least: leastInterval) {
+            throw refusal
+        }
         if let going = doc.routineRun {
             guard going.phase == .away else { throw TrackerRefusal.routineRunning(number) }
             doc.set("run", nil)
@@ -393,7 +419,7 @@ extension TrackerDesk {
             guard !status.isClosed else { throw TrackerRefusal.routineClosed(number) }
             if let refusal = settings.refusal { throw TrackerRefusal.badRoutine(refusal) }
             try checkRuleChange(settings, of: &doc, key: number)
-            Self.apply(settings, to: &doc, status: status, now: now, zone: zone)
+            Self.apply(limited(settings), to: &doc, status: status, now: now, zone: zone)
         case let .nextOnce(next, reason):
             guard status == .open else { throw TrackerRefusal.routineNotOpen(number) }
             try Self.refuseManual(doc)
@@ -569,7 +595,7 @@ extension TrackerDesk {
     private func appendRun(_ line: RoutineRunLine, item: TrackerItem) throws {
         let path = item.folder + "/" + RoutineFormat.runsFile
         let history = (try? read(path)) ?? ""
-        try commit(RoutineFormat.appending(line, to: history), file: path, folder: item.folder)
+        try commit(RoutineFormat.appending(line, to: history, keeping: tuned()[.routineHistory]), file: path, folder: item.folder)
     }
 
     /// The history of routine [key], oldest first.

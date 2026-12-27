@@ -118,9 +118,9 @@ extension LoadEntry {
     /// The run of a request that leaves, when it says the run is light: one
     /// that queued inside for itself, or held its place, unbroken by a stop,
     /// a pause or a helper's restart, for less than a heavy run is watched.
-    func light(at now: Date) -> LightRunEnding? {
+    func light(at now: Date, under limit: TimeInterval) -> LightRunEnding? {
         guard let run = ask.heavyRun, let keeper = ask.keeper, case let .holding(_, since) = state else { return nil }
-        let short = !cameBack && !hasStood && stops == 0 && now.timeIntervalSince(since) < HeavyRunMemory.lightLimit
+        let short = !cameBack && !hasStood && stops == 0 && now.timeIntervalSince(since) < limit
         return short || nestedInside ? LightRunEnding(run: run, keeper: keeper) : nil
     }
 }
@@ -139,10 +139,10 @@ final class HeavyRunLedger: @unchecked Sendable {
 
     /// Takes the measures in; throws when the file could not be written. The
     /// memory has them all the same, for the next write.
-    func record(_ verdict: HeavyRunMemory.Verdict, of runs: [HeavyRunFingerprint], at now: Date) throws {
+    func record(_ verdict: HeavyRunMemory.Verdict, of runs: [HeavyRunFingerprint], at now: Date, keeping days: Int) throws {
         try lock.withLock {
             var changed = false
-            for run in runs where memory.record(verdict, of: run, at: now) { changed = true }
+            for run in runs where memory.record(verdict, of: run, at: now, keeping: days) { changed = true }
             if changed { try memory.write(boxes: boxes) }
         }
     }

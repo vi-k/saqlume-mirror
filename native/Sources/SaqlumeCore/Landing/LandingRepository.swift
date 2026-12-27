@@ -117,6 +117,14 @@ struct LandingRepository {
         return nil
     }
 
+    /// Refuses when `branch` stands in the middle of a rebase or a bisect:
+    /// moved under one, it is put back by the `--abort`.
+    func notInTheMiddle(of branch: String, among known: [Copy]? = nil) throws {
+        if let (copy, standing) = try middle(of: branch, among: known ?? copies()) {
+            throw Self.unfinished(branch, standing, copy: copy.path)
+        }
+    }
+
     private func gitFolder(_ copy: String) throws -> String {
         try shell.git(["rev-parse", "--absolute-git-dir"], in: copy).text
     }
@@ -203,9 +211,7 @@ struct LandingRepository {
                         + "what was mended in them by hand with them. Land it with --by merge")
             }
         }
-        if inPlace, let (copy, standing) = try middle(of: order.into, among: copies) {
-            throw Self.unfinished(order.into, standing, copy: copy.path)
-        }
+        if inPlace { try notInTheMiddle(of: order.into, among: copies) }
         return Ready(copy: copy.path, tip: tip, target: target, landed: false)
     }
 
@@ -233,10 +239,14 @@ struct LandingRepository {
         try shell.git(["log", "-1", "--format=%h %s", commit], in: folder).text
     }
 
+    /// Paths from the copy's root and all of them, wherever in it the session
+    /// stands and whatever the owner's `diff.relative` is.
+    private static let wholeCopy = ["-c", "diff.relative=false"]
+
     /// The files that differ between two commits, a renamed one by both names.
     func changed(from one: String, to other: String, filter: String? = nil) throws -> [String] {
         let run = try shell.git(
-            ["diff", "--name-only", "-z", "--no-renames"] + (filter.map { ["--diff-filter=\($0)"] } ?? []) + [one, other],
+            Self.wholeCopy + ["diff", "--name-only", "-z", "--no-renames"] + (filter.map { ["--diff-filter=\($0)"] } ?? []) + [one, other],
             in: folder)
         guard run.code == 0 else { throw LandingEnd.refused(run.said) }
         return run.paths
@@ -247,7 +257,7 @@ struct LandingRepository {
     /// Every path the commits of `from..to` add, taken away again later or not.
     func added(from: String, to: String) throws -> [String] {
         let run = try shell.git(
-            ["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A", "\(from)..\(to)"], in: folder)
+            Self.wholeCopy + ["log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A", "\(from)..\(to)"], in: folder)
         guard run.code == 0 else { throw LandingEnd.refused(run.said) }
         return run.paths
     }

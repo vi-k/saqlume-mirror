@@ -125,7 +125,7 @@ actor RecordingPersistentBackend: PersistentPersistenceBackend {
 
     func replayedIncidents() -> [Incident] { replayedIncidentValues }
 
-    func runRetention(now _: Date, batchSize _: Int) async throws -> RetentionResult {
+    func runRetention(now _: Date, keeping _: RetentionTerms, batchSize _: Int) async throws -> RetentionResult {
         try failIfArmed(.runRetention)
         return RetentionResult(
             hostSamplesDeleted: 0,

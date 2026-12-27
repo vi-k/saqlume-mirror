@@ -224,7 +224,7 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.workflowText("Задачу закрыли: убери за собой.")),
         ]
         samples += TrackerWaitedEnd.allCases.map { Sample(.waitedClosed(4, how: $0)) }
-        samples += TrackerGoOn.allCases.flatMap {
+        samples += [TrackerGoOn.goesOn, .moreTime(minutes: 30), .moreTime(minutes: 45), .oneRound].flatMap {
             [
                 Sample(.goesOn(stage: "review", $0)),
                 Sample(.goesOnOnWord(stage: "review", $0, by: who, was: "", said: word)),

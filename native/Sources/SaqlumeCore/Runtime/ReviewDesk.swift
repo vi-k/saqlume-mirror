@@ -70,6 +70,7 @@ actor ReviewDesk {
     private let clock: @Sendable () -> Date
     private let monotonic: @Sendable () -> TimeInterval
     private let zone: @Sendable () -> TimeZone
+    private let tuned: SettingsInForce
     private let newID: @Sendable () -> String
 
     /// A program going, this helper's or taken up from the one before.
@@ -107,8 +108,10 @@ actor ReviewDesk {
         trackers: @escaping @Sendable (String) async throws -> TrackerDesk, commands: any ReviewCommandPort,
         port: ReviewPort, clock: @escaping @Sendable () -> Date, monotonic: @escaping @Sendable () -> TimeInterval,
         zone: @escaping @Sendable () -> TimeZone,
-        newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
+        newID: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() },
+        tuned: @escaping SettingsInForce = { .untouched }
     ) {
+        self.tuned = tuned
         self.trackers = trackers
         self.commands = commands
         self.port = port
@@ -417,7 +420,8 @@ actor ReviewDesk {
     /// begun and sessions told.
     func tick() async {
         let now = monotonic()
-        for (key, program) in going where stopping[key] == nil && now - program.since > ReviewBook.patience {
+        let patience = tuned().seconds(.reviewPatience)
+        for (key, program) in going where stopping[key] == nil && now - program.since > patience {
             stop(key, why: .silent)
         }
         for (key, end) in unwritten {

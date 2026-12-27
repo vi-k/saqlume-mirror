@@ -31,6 +31,7 @@ import '../tracker/tracker_model.dart'
         trackerPageOf,
         trackerTabOf;
 import 'file_tabs.dart';
+import 'guest_blocks.dart';
 import 'history_drawer_place.dart';
 import 'kept_blocks.dart';
 import 'panel_tab.dart';
@@ -129,6 +130,8 @@ final class WindowLayout {
     Map<String, TabMemory> tabMemory = const {},
     String place = noProjectPlace,
     String blocksPlace = noProjectPlace,
+    bool trackerAway = false,
+    GuestUnder guestUnder = const {},
     ({String row, String path})? changesAt,
     SessionHeading? sessionHeading,
     Map<String, FileTabs> fileTabs = const {},
@@ -185,6 +188,8 @@ final class WindowLayout {
       tabMemory: tabMemory,
       place: place,
       blocksPlace: blocksPlace,
+      trackerAway: trackerAway,
+      guestUnder: guestUnder,
       changesAt: changesAt,
       sessionHeading: sessionHeading ?? SessionHeading.initial,
       fileTabs: fileTabs,
@@ -199,7 +204,8 @@ final class WindowLayout {
     );
   }
 
-  const WindowLayout._({
+  // Not const: what the panels show is worked out once ([_shown]).
+  WindowLayout._({
     required this.left,
     required this.tabs,
     required this.chartRows,
@@ -238,6 +244,8 @@ final class WindowLayout {
     required this.tabMemory,
     required this.place,
     required this.blocksPlace,
+    required this.trackerAway,
+    required this.guestUnder,
     required this.changesAt,
     required this.sessionHeading,
     required this.fileTabs,
@@ -556,7 +564,31 @@ final class WindowLayout {
   /// The blocks of each tab of the right panel that holds blocks, top to
   /// bottom, the tabs in the order of [PanelTab.values]. A block stands in
   /// one of them or on the [left], never in two.
+  ///
+  /// As the owner arranged them, in every project; what the panels show is
+  /// [blocksOf], which differs while the project has no tracker
+  /// ([trackerAway]).
   final Map<PanelTab, List<CompactBlockKind>> tabs;
+
+  /// Whether the project the centre shows has no tracker, or the centre has
+  /// no project: the Tracker tab then holds no blocks and takes none, and
+  /// those carried to it from elsewhere are guests in their home tabs
+  /// ([withoutTracker], task 588). The window's to say, as [place] is; never
+  /// written.
+  final bool trackerAway;
+
+  /// Where the guests stand in their home tabs, for those the owner moved
+  /// there or put a block beside.
+  final GuestUnder guestUnder;
+
+  /// The blocks as the panels show them now.
+  late final TabBlocks _shown = trackerAway
+      ? withoutTracker((left: left, tabs: tabs), guestUnder)
+      : (left: left, tabs: tabs);
+
+  /// Whether blocks stand in [tab] now and may be carried onto it.
+  bool takesBlocks(PanelTab tab) =>
+      tab.holdsBlocks && !(trackerAway && tab == PanelTab.tracker);
 
   /// The tab the right panel showed, and whether it was folded, at each
   /// place the centre has been: by the folder of the console's project,
@@ -580,15 +612,32 @@ final class WindowLayout {
   /// [place] is; never written.
   final ({String row, String path})? changesAt;
 
-  /// The blocks of [tab], top to bottom; none for a tab that holds none.
-  List<CompactBlockKind> blocksOf(PanelTab tab) => tabs[tab] ?? const [];
+  /// The blocks [tab] shows, top to bottom; none for a tab that holds none.
+  List<CompactBlockKind> blocksOf(PanelTab tab) =>
+      _shown.tabs[tab] ?? const [];
 
-  /// The tab [kind] stands in, or null for a block on the left or nowhere.
-  PanelTab? tabOf(CompactBlockKind kind) {
+  /// The tab that shows [kind], or null for a block on the left or nowhere.
+  /// The Tracker's own while there is no tracker are still that tab's.
+  PanelTab? tabOf(CompactBlockKind kind) =>
+      _tabIn(_shown.tabs, kind) ?? _tabIn(tabs, kind);
+
+  static PanelTab? _tabIn(
+    Map<PanelTab, List<CompactBlockKind>> tabs,
+    CompactBlockKind kind,
+  ) {
     for (final MapEntry(key: tab, value: blocks) in tabs.entries) {
       if (blocks.contains(kind)) return tab;
     }
     return null;
+  }
+
+  /// Whether [kind] stands in [tab], or on the left for null, in some
+  /// project: a block of the Tracker tab from elsewhere stands in its home
+  /// tab too, where there is no tracker.
+  bool _stands(CompactBlockKind kind, PanelTab? tab) {
+    final stored = _tabIn(tabs, kind);
+    return stored == tab ||
+        stored == PanelTab.tracker && PanelTab.homeOf(kind) == tab;
   }
 
   /// What the right panel shows at [place]: Health, open, at a place never
@@ -601,11 +650,21 @@ final class WindowLayout {
   };
 
   /// The same layout with the centre at [place], its blocks those of
-  /// [blocks]: [place] itself for null.
-  WindowLayout atPlace(String place, {String? blocks}) =>
-      place == this.place && (blocks ?? place) == blocksPlace
+  /// [blocks]: [place] itself for null; [trackerAway] with no tracker there.
+  WindowLayout atPlace(
+    String place, {
+    String? blocks,
+    bool trackerAway = false,
+  }) =>
+      place == this.place &&
+          (blocks ?? place) == blocksPlace &&
+          trackerAway == this.trackerAway
       ? this
-      : copyWith(place: place, blocksPlace: blocks ?? place);
+      : copyWith(
+          place: place,
+          blocksPlace: blocks ?? place,
+          trackerAway: trackerAway,
+        );
 
   /// The same layout with the centre on the tab of changes [at], or on none
   /// for null.
@@ -670,19 +729,19 @@ final class WindowLayout {
   /// Carried by the mouse onto [tab]: over or under the block [beside], or
   /// last in the tab with none. The same layout back when that is where it
   /// stands already, when it is not a block a tab holds, or when [tab]
-  /// holds no blocks.
+  /// takes none ([takesBlocks]).
   WindowLayout carriedToTab(
     CompactBlockKind kind,
     PanelTab tab, {
     CompactBlockKind? beside,
     bool before = false,
   }) {
-    if (!movable.contains(kind) || !tab.holdsBlocks || kind == beside) {
+    if (!movable.contains(kind) || !takesBlocks(tab) || kind == beside) {
       return this;
     }
     final carried = _carried(kind, beside);
     final tabs = {
-      for (final MapEntry(key: other, value: blocks) in this.tabs.entries)
+      for (final MapEntry(key: other, value: blocks) in _shown.tabs.entries)
         other: _without(blocks, carried),
     };
     final into = tabs.putIfAbsent(tab, () => []);
@@ -704,7 +763,7 @@ final class WindowLayout {
     final left = _without(this.left, carried);
     _put(left, carried, at: _landing(left, carried, beside, before: before));
     return _rearranged(left, {
-      for (final MapEntry(key: tab, value: blocks) in tabs.entries)
+      for (final MapEntry(key: tab, value: blocks) in _shown.tabs.entries)
         tab: _without(blocks, carried),
     });
   }
@@ -720,7 +779,7 @@ final class WindowLayout {
     if (partner == null || partner == beside) return [kind];
     final side = [
       left,
-      ...tabs.values,
+      ..._shown.tabs.values,
     ].firstWhere((blocks) => blocks.contains(partner), orElse: () => const []);
     if (!side.contains(kind)) return [kind, partner];
     return side.indexOf(partner) < side.indexOf(kind)
@@ -755,21 +814,39 @@ final class WindowLayout {
     required int at,
   }) => blocks.insertAll(at, carried);
 
-  /// The blocks at [left] and in [tabs], the owner's arrangement; the same
-  /// layout when they stand so already.
+  /// The blocks shown at [left] and in [tabs], the owner's arrangement; the
+  /// same layout when they stand so already.
   WindowLayout _rearranged(
     List<CompactBlockKind> left,
     Map<PanelTab, List<CompactBlockKind>> tabs,
   ) {
     if (listEquals(left, this.left) &&
-        tabs.length == this.tabs.length &&
+        tabs.length == _shown.tabs.length &&
         tabs.entries.every(
-          (entry) => listEquals(entry.value, this.tabs[entry.key]),
+          (entry) => listEquals(entry.value, _shown.tabs[entry.key]),
         )) {
       return this;
     }
-    final next = copyWith(left: left, tabs: tabs, arranged: true);
-    return next.copyWith(keptBlocks: keptBlocks.standing(next.tabOf));
+    final after = (left: left, tabs: tabs);
+    final (:blocks, :under) = trackerAway
+        ? storedAfterCarry(
+            (left: this.left, tabs: this.tabs),
+            shown: _shown,
+            after: after,
+            under: guestUnder,
+          )
+        : (blocks: after, under: guestUnder);
+    final kept = blocks.tabs[PanelTab.tracker] ?? const [];
+    final next = copyWith(
+      left: blocks.left,
+      tabs: blocks.tabs,
+      guestUnder: Map.unmodifiable({
+        for (final MapEntry(key: guest, value: over) in under.entries)
+          if (kept.contains(guest)) guest: over,
+      }),
+      arranged: true,
+    );
+    return next.copyWith(keptBlocks: keptBlocks.standing(next._stands));
   }
 
   static List<CompactBlockKind> _without(
@@ -2140,6 +2217,8 @@ final class WindowLayout {
     Map<String, TabMemory>? tabMemory,
     String? place,
     String? blocksPlace,
+    bool? trackerAway,
+    GuestUnder? guestUnder,
     ({String row, String path})? Function()? changesAt,
     SessionHeading? sessionHeading,
     Map<String, FileTabs>? fileTabs,
@@ -2202,6 +2281,8 @@ final class WindowLayout {
       tabMemory: tabMemory ?? this.tabMemory,
       place: place ?? this.place,
       blocksPlace: blocksPlace ?? this.blocksPlace,
+      trackerAway: trackerAway ?? this.trackerAway,
+      guestUnder: guestUnder ?? this.guestUnder,
       changesAt: changesAt == null ? this.changesAt : changesAt(),
       sessionHeading: sessionHeading ?? this.sessionHeading,
       fileTabs: fileTabs ?? this.fileTabs,
@@ -2257,6 +2338,12 @@ final class WindowLayout {
     'todo_files': todoFiles,
     if (waitingOnlyAtFirst) 'tracker_waiting_only': true,
     'kept_blocks': keptBlocks.toJson(),
+    // Null values are written: they are the first of their tabs.
+    if (guestUnder.isNotEmpty)
+      'guest_under': {
+        for (final MapEntry(key: guest, value: over) in guestUnder.entries)
+          guest.name: over?.name,
+      },
     if (trackerAllReleases.isNotEmpty)
       'tracker_all_releases': [...trackerAllReleases]..sort(),
     if (trackerArchiveByNumber.isNotEmpty)
@@ -2502,6 +2589,8 @@ final class WindowLayout {
       tabMemory: Map.unmodifiable(tabMemory),
       place: noProjectPlace,
       blocksPlace: noProjectPlace,
+      trackerAway: false,
+      guestUnder: guestUnderFromJson(value['guest_under']),
       changesAt: null,
       sessionHeading: SessionHeading.fromJson(value['session_heading']),
       fileTabs: fileTabsFromJson(value['file_tabs']),

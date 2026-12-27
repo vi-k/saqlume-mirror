@@ -166,11 +166,14 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
         chosen: widget.window.layout.todoFiles,
         find: widget.findImport,
         onRefused: (text) {
-          if (!mounted) return;
+          if (!mounted) return false;
+          // Another project's console is shown by now.
+          if (text != null && widget.shown.project != project) return false;
           setState(
             () =>
                 _refusal = text == null ? null : (project: project, text: text),
           );
+          return true;
         },
         builder: (context, start) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,

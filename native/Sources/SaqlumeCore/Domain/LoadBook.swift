@@ -53,13 +53,19 @@ struct LoadShare: Codable, Equatable, Sendable {
         case memoryMB = "memoryMb"
     }
 
-    /// `hw.ncpu` and `hw.memsize` (bytes) of this Mac, divided by the places:
-    /// half the memory is left to the system and the owner, as the models'
-    /// queue does (`model_queue`). Read from the system by the caller, so the
-    /// rule holds on any Mac and a test sets the machine by hand.
-    static func of(ncpu: Int, memsize: UInt64, places: Int) -> LoadShare {
+    /// How much of the memory the places divide, in percent, unless the owner
+    /// sets another (`runs.memory_share`): the rest is left to the system and
+    /// the owner.
+    static let memoryPercent = 50
+
+    /// `hw.ncpu` and `hw.memsize` (bytes) of this Mac, divided by the places.
+    /// Read from the system by the caller, so the rule holds on any Mac and a
+    /// test sets the machine by hand.
+    static func of(
+        ncpu: Int, memsize: UInt64, places: Int, memoryPercent: Int = LoadShare.memoryPercent
+    ) -> LoadShare {
         let places = max(1, places)
-        let memory = memsize / 2 / UInt64(places) / 1_048_576
+        let memory = memsize * UInt64(max(0, memoryPercent)) / 100 / UInt64(places) / 1_048_576
         return LoadShare(cpus: max(1, ncpu / places), memoryMB: Int(clamping: memory))
     }
 }
@@ -423,6 +429,10 @@ struct LoadBook: Equatable, Sendable {
     /// second press.
     static let yieldPatience: TimeInterval = 30
 
+    /// The two as the owner has them (task 562).
+    private let grace: TimeInterval
+    var yieldPatience: TimeInterval
+
     private(set) var places: Int
     private(set) var entries: [String: LoadEntry] = [:]
     /// The owner's hand: no new places while set, nested runs and holders go
@@ -463,8 +473,11 @@ struct LoadBook: Equatable, Sendable {
     private var vacated = 0
 
     init(
-        places: Int = LoadBook.defaultPlaces, held: Bool = false, turns: [ProcessIdentity: LoadTurn] = [:]
+        places: Int = LoadBook.defaultPlaces, held: Bool = false, turns: [ProcessIdentity: LoadTurn] = [:],
+        grace: TimeInterval = LoadBook.grace, yieldPatience: TimeInterval = LoadBook.yieldPatience
     ) {
+        self.grace = grace
+        self.yieldPatience = yieldPatience
         self.places = max(1, places)
         self.held = held
         self.turns = turns
@@ -634,7 +647,7 @@ struct LoadBook: Equatable, Sendable {
     /// come back (`reclaim`).
     func pastGrace(now: Date) -> Bool {
         guard let firstCycle else { return false }
-        return now.timeIntervalSince(firstCycle) >= Self.grace
+        return now.timeIntervalSince(firstCycle) >= grace
     }
 
     /// Whether a caller that says it runs inside the run of `inside` should
@@ -1043,7 +1056,7 @@ struct LoadBook: Equatable, Sendable {
     mutating func yields(now: Date, freePlaces: [Int], beyond: Set<Int> = []) -> [LoadYield] {
         var out: [LoadYield] = []
         for entry in entries.values.sorted(by: { $0.seq < $1.seq })
-        where !entry.yieldKilled && !isBusy(entry) && entry.yieldingSince.map({ now.timeIntervalSince($0) >= Self.yieldPatience }) == true {
+        where !entry.yieldKilled && !isBusy(entry) && entry.yieldingSince.map({ now.timeIntervalSince($0) >= yieldPatience }) == true {
             entries[entry.token]?.yieldKilled = true
             entries[entry.token]?.stops += 1
             out.append(LoadYield(token: entry.token, connection: entry.connection, stop: .kill, by: .yield))
@@ -1054,7 +1067,7 @@ struct LoadBook: Equatable, Sendable {
         func overdue(_ entry: LoadEntry) -> Bool {
             // One that stood and has just been given its place is on its way.
             guard entry.stands, case .holding = entry.state, let since = entry.stoodAt else { return false }
-            return now.timeIntervalSince(since) >= Self.yieldPatience
+            return now.timeIntervalSince(since) >= yieldPatience
         }
         let onTheirWay = entries.values.filter {
             !$0.isWaiting && ($0.stops > 0 || ($0.stands && !overdue($0)))

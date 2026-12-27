@@ -301,7 +301,7 @@ struct TrackerStageJourney: Equatable, Sendable {
                     pass(key, at: at, how: .words)
                 } else if tail.hasPrefix(" by ") {
                     enter(key, at: at, byOwner: false)
-                } else if Self.ownersAnswers.contains(where: { tail.hasPrefix(" \($0)") && tail.contains(" by owner") }) {
+                } else if tail.range(of: Self.ownersAnswer, options: .regularExpression) != nil, tail.contains(" by owner") {
                     // The owner's answer to a stop at the stage's limit
                     // (task 322): the wait for it is over.
                     endWait(at, .answered)
@@ -504,7 +504,7 @@ struct TrackerStageJourney: Equatable, Sendable {
 
         /// The owner's answers to a stop at a stage's limit, as their notes
         /// write them after the stage's key (`TrackerDesk.answerStop`).
-        static let ownersAnswers = ["goes on", "half an hour more", "one more round", "limits anew"]
+        static let ownersAnswer = "^ (?:\(TrackerGoOn.pattern)|limits anew)"
 
         /// Whether the owner's [words] in epic [epic]'s feed name another
         /// item, of this project or of another: they are for that one.

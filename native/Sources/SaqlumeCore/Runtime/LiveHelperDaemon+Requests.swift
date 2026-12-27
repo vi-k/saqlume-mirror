@@ -24,7 +24,8 @@ extension LiveHelperDaemon {
             // different one cannot be driven by a case that controls the daemon's.
             monotonicNow: dependencies.monotonicClock,
             wallClock: dependencies.clock,
-            sleeper: dependencies.stopSleeper
+            sleeper: dependencies.stopSleeper,
+            gracefulWait: { [inForce] in inForce().seconds(.stopPatience, per: 1) }
         )
     }
 
@@ -196,7 +197,7 @@ extension LiveHelperDaemon {
                event.vendor != .agy, event.subagentID == nil,
                let stale = sessionSummaries.staleStep(
                    vendor: event.vendor, sessionID: event.sessionID,
-                   tookStep: event.tookStep == true, at: moment
+                   tookStep: event.tookStep == true, at: moment, staleAfter: tuned.seconds(.remindAfter)
                ) {
                 Self.tell(
                     .session(vendor: event.vendor, sessionID: event.sessionID),
@@ -780,7 +781,7 @@ extension LiveHelperDaemon {
                 type: "rule_catalogue",
                 value: RuleCatalogue(
                     rules: await requireStore().incidents
-                        .ruleDescriptions(settings: shared.settings())
+                        .ruleDescriptions(settings: RuleSettings(shared.settings(), tuned))
                 )
             )
         case .checkForUpdates:

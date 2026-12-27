@@ -56,12 +56,14 @@ final class KeptBlocks {
         final tab => withProject(project, at(project).withTall(tab, kind)),
       };
 
-  /// The same with no block tall where it stands no more, by [tabOf], the
-  /// tab each stands in: carried away and back a week later, it would come
-  /// up tall.
-  KeptBlocks standing(PanelTab? Function(CompactBlockKind kind) tabOf) {
+  /// The same with no block tall where it stands no more, by [stands],
+  /// whether it does in a tab, or on the left for null: carried away and
+  /// back a week later, it would come up tall.
+  KeptBlocks standing(
+    bool Function(CompactBlockKind kind, PanelTab? tab) stands,
+  ) {
     CompactBlockKind? kept(CompactBlockKind? kind, PanelTab? tab) =>
-        kind != null && tabOf(kind) == tab ? kind : null;
+        kind != null && stands(kind, tab) ? kind : null;
     var next = KeptBlocks(
       projects: projects,
       left: kept(left, null),
@@ -69,7 +71,7 @@ final class KeptBlocks {
     );
     for (final MapEntry(key: project, value: blocks) in projects.entries) {
       for (final MapEntry(key: tab, value: kind) in blocks.tall.entries) {
-        if (tabOf(kind) != tab) next = next.withTall(tab, project, null);
+        if (!stands(kind, tab)) next = next.withTall(tab, project, null);
       }
     }
     return next;

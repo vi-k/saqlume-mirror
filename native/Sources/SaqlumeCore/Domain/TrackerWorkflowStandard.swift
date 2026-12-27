@@ -358,7 +358,7 @@ the last round, do not go on: post the table of the rounds into the feed
 and call the owner with set_task review with reason. Name the options, a
 round past the limit or a change of approach, and the one you advise.
 Their "continue" gives one round past the limit. If the stage's time ran
-out too, the first "continue" gives half an hour, the second the round.
+out too, the first "continue" gives more time, the second the round.
 Only the owner lets the task go with the fix unchecked, in the words that
 accept the stage: do not advise it.
 
@@ -780,7 +780,7 @@ post_task; в архиве или нет её — offer_task с вердикто
 дальше не иди: напиши в ленту таблицу кругов и позови владельца через
 set_task review с reason. Назови варианты — круг сверх предела или смена
 подхода — и свой совет. Его «продолжай» даёт один круг сверх предела.
-Если время этапа тоже вышло, первое «продолжай» даёт полчаса, второе —
+Если время этапа тоже вышло, первое «продолжай» даёт время, второе —
 круг. Отпустить задачу с непроверенной правкой может только сам
 владелец, словами, которыми принимают этап: не советуй этого.
 

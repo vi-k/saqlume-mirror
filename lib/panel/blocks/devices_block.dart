@@ -5,6 +5,7 @@ import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/adb_facts.dart';
 import '../../core/model/device_lease.dart';
+import '../../core/model/helper_numbers.dart';
 import '../../core/model/ios_facts.dart';
 import '../../l10n/app_localizations.dart';
 import '../compact_block.dart';
@@ -1219,20 +1220,21 @@ class _DevicesBlockState extends State<DevicesBlock> {
       () => seize(device, pressKey),
     );
     if (lease.handover != null) return [now];
+    final handover = HelperNumbers.of(context, HelperNumber.handoverMinutes);
     return [
       now,
       button(
         'lease-hand-over',
         ActOf.leaseHandOver,
         AgentSign.hourglass,
-        words.rowActionHandOverLease,
+        words.rowActionHandOverLease(handover),
         () => handOver(device, pressKey, HandoverTarget.owner),
       ),
       button(
         'lease-release-after',
         ActOf.leaseToQueue,
         AgentSign.padlockCrossed,
-        words.rowActionHandOverToQueue,
+        words.rowActionHandOverToQueue(handover),
         () => handOver(device, pressKey, HandoverTarget.queue),
       ),
     ];

@@ -8,7 +8,7 @@ final class SettingsFileTests: XCTestCase {
     private let catalog = SettingCatalog(
         specs: SettingCatalog.all + [
             SettingSpec(
-                key: "look.theme", what: "The colours of the window, for these cases alone.", unit: nil,
+                key: "look.theme", brief: "the colours of the window", what: "The colours of the window, for these cases alone.", unit: nil,
                 applies: .atOnce, kind: { _ in .text(20) }, byDefault: { _ in .text("system") }),
         ],
         host: SettingHost(cores: 8, memoryBytes: 16 << 30))

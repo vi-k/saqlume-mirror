@@ -215,6 +215,8 @@ struct SettingHost: Equatable, Sendable {
 /// description.
 struct SettingSpec: Sendable {
     let key: String
+    /// The same in a few words, for the list of them all.
+    let brief: String
     /// What the setting does, for the agent that looks for it: in English, as
     /// everything a session reads; it tells the owner in their language.
     let what: String
@@ -225,21 +227,25 @@ struct SettingSpec: Sendable {
     let byDefault: @Sendable (SettingHost) -> SettingValue
     /// What a value means on this computer, where the number alone does not
     /// say it.
-    let effect: (@Sendable (SettingValue, SettingHost) -> String)?
+    let effect: (@Sendable (SettingValue, SettingValues) -> String)?
+    /// What a smaller value deletes for good; nil when nothing is.
+    let loses: String?
     /// Values that do the same: a change from one to another moves nothing.
     let alike: [SettingValue]
     /// Why the setting does nothing as things stand; nil when it does.
     let idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)?
 
     init(
-        key: String, what: String, unit: String?, applies: SettingApplies, lock: SettingLock = .none,
+        key: String, brief: String, what: String, unit: String?, applies: SettingApplies, lock: SettingLock = .none,
         kind: @escaping @Sendable (SettingHost) -> SettingKind,
         byDefault: @escaping @Sendable (SettingHost) -> SettingValue,
-        effect: (@Sendable (SettingValue, SettingHost) -> String)? = nil,
+        effect: (@Sendable (SettingValue, SettingValues) -> String)? = nil,
+        loses: String? = nil,
         alike: [SettingValue] = [],
         idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)? = nil
     ) {
         self.key = key
+        self.brief = brief
         self.what = what
         self.unit = unit
         self.applies = applies
@@ -247,8 +253,15 @@ struct SettingSpec: Sendable {
         self.kind = kind
         self.byDefault = byDefault
         self.effect = effect
+        self.loses = loses
         self.alike = alike
         self.idle = idle
+    }
+
+    /// What a change from `was` to `now` deletes for good.
+    func lost(from was: SettingValue, to now: SettingValue) -> String? {
+        guard let loses, case let (.integer(before), .integer(after)) = (was, now), after < before else { return nil }
+        return loses
     }
 
     /// Whether `key` has the form of a setting's: words of small letters,

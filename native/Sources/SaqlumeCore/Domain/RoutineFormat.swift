@@ -63,11 +63,11 @@ enum RoutineFormat {
     }
 
     /// [history] with [line] after it, the oldest lines gone past
-    /// [keptRuns]; each line ends with a newline.
-    static func appending(_ line: RoutineRunLine, to history: String) -> String {
+    /// [kept]; each line ends with a newline.
+    static func appending(_ line: RoutineRunLine, to history: String, keeping kept: Int = keptRuns) -> String {
         var lines = history.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
         lines.append(line.written)
-        if lines.count > keptRuns { lines.removeFirst(lines.count - keptRuns) }
+        if lines.count > kept { lines.removeFirst(lines.count - kept) }
         return lines.joined(separator: "\n") + "\n"
     }
 
@@ -461,9 +461,8 @@ extension TrackerDocument {
     var routineAgent: String? { nonEmpty("agent") }
     var routineLogin: String? { nonEmpty("login") }
     var routineModel: String? { nonEmpty("model") }
-    var routineLimit: Int {
-        nonEmpty("limit").flatMap(RoutineFormat.limit) ?? RoutineFormat.defaultLimit
-    }
+    /// Nil when the header says none: `routines.run_limit` is.
+    var routineLimit: Int? { nonEmpty("limit").flatMap(RoutineFormat.limit) }
     var routineRun: RoutineRunState? { nonEmpty("run").flatMap(RoutineRunState.init(written:)) }
     var routineRunProcess: ProcessIdentity? {
         nonEmpty("run_process").flatMap(ProcessIdentity.init(written:))

@@ -7,6 +7,7 @@
 # have shown those rules' branches at zero — is collected without being asked for.
 #
 # Usage: scripts/check.sh [--no-app-build] [--no-coverage] [--no-queue] [--fresh]
+#   [--retry]
 #
 # The summary always names what was skipped, so a partial run cannot be mistaken
 # for a full one.
@@ -15,7 +16,12 @@
 # a run that passed it is not checked again: the summary names the run that
 # did. A change to documents alone checks nothing. How the parts are split and
 # where the passes are written: scripts/check_cache.sh. `--fresh` checks every
-# part.
+# part. A run that waited for its place asks once more when it has it: another
+# may have passed the same code meanwhile.
+#
+# `--retry` gives a step that failed a second try, and the summary names what
+# passed only then: scripts/check_main.sh, whose result many sessions share,
+# runs so.
 #
 # Before its first step a run takes a place in the queue that every copy of the
 # repository on this Mac shares (scripts/check_queue.sh), and waits while the
@@ -33,12 +39,14 @@ RUN_APP_BUILD=1
 RUN_COVERAGE=1
 RUN_QUEUE=1
 RUN_FRESH=0
+RUN_RETRY=0
 for argument in "$@"; do
   case "${argument}" in
     --no-app-build) RUN_APP_BUILD=0 ;;
     --no-coverage) RUN_COVERAGE=0 ;;
     --no-queue) RUN_QUEUE=0 ;;
     --fresh) RUN_FRESH=1 ;;
+    --retry) RUN_RETRY=1 ;;
     *) echo "unknown option: ${argument}" >&2; exit 2 ;;
   esac
 done
@@ -51,7 +59,11 @@ renice 10 -p $$ >/dev/null 2>&1 || true
 export CHECK_QUEUE_OUTER=1
 
 FAILED=()
+# What the steps that failed said of it, from their last try alone.
+FAILED_LINES=""
 SKIPPED=()
+# What passed on the second try, and under each what the first one said.
+RETRIED=()
 LOG="${ROOT}/.check.log"
 : >"${LOG}"
 
@@ -62,7 +74,6 @@ source "${ROOT}/scripts/check_cache.sh"
 
 # Which parts this run checks: the code as it is before the first step, so an
 # edit made while the run goes is not written down as proved.
-check_fingerprints
 EARLIER=()
 RUN_swift=1
 RUN_dart=1
@@ -70,15 +81,21 @@ RUN_app=1
 # Read by name (${!name}), set through fail_parts.
 # shellcheck disable=SC2034
 FAILED_swift=0 FAILED_dart=0 FAILED_app=0
-if [[ "${RUN_FRESH}" == 0 ]]; then
+choose_parts() {
+  local part before when where
+  EARLIER=()
+  check_fingerprints
   for part in "${CHECK_PARTS[@]}"; do
+    printf -v "RUN_${part}" '%s' 1
+    [[ "${RUN_FRESH}" == 0 ]] || continue
     before="$(check_passed_before "${part}")"
     [[ -n "${before}" ]] || continue
     printf -v "RUN_${part}" '%s' 0
     read -r _ _ when where <<<"${before}"
     EARLIER+=("${part} (${when}, ${where})")
   done
-fi
+}
+choose_parts
 
 TIMES_FILE="$(mktemp -t check-times)" || TIMES_FILE=""
 STEP_TIMES=()
@@ -141,20 +158,36 @@ note_step_time() {
   printf '%s\n' "${line}" | tee -a "${LOG}"
 }
 
+# A compiler's error, a case of a suite that failed.
+ERROR_LINES=': error: |failed \(|\[E\]$'
+
 step() {
   local name="$1"; shift
   printf '\n\033[1m▸ %s\033[0m\n' "${name}"
   printf '\n=== %s ===\n' "${name}" >>"${LOG}"
-  local started=${SECONDS} cpu_before passed=1
+  local started=${SECONDS} cpu_before passed=1 before first
   children_cpu
   cpu_before=${CHILDREN_CPU_MS}
   # A four-hundred-test run scrolls the one line that matters out of the
   # terminal, so keep a copy: the summary points at it when something fails.
+  before="$(wc -c <"${LOG}")"
   "$@" 2>&1 | tee -a "${LOG}" || passed=0
+  # `left_testers` clears away what it found: a second look would hide it.
+  if ((!passed && RUN_RETRY)) && [[ "$1" != left_testers ]]; then
+    first="$(tail -c "+$((before + 1))" "${LOG}" | grep -E "${ERROR_LINES}" | head -5 | sed 's/^/  /')"
+    printf '\n\033[33m▸ %s: failed, once more\033[0m\n' "${name}"
+    printf '\n=== %s, once more ===\n' "${name}" >>"${LOG}"
+    before="$(wc -c <"${LOG}")"
+    if "$@" 2>&1 | tee -a "${LOG}"; then
+      passed=1
+      RETRIED+=("${name}${first:+$'\n'${first}}")
+    fi
+  fi
   children_cpu
   note_step_time "${name}" $((SECONDS - started)) $((CHILDREN_CPU_MS - cpu_before))
   ((passed)) && return 0
   FAILED+=("${name}")
+  FAILED_LINES+="$(tail -c "+$((before + 1))" "${LOG}" | grep -E "${ERROR_LINES}" | head -20)"$'\n'
   return 1
 }
 
@@ -367,6 +400,10 @@ CHECK_WHERE="${ROOT}"
 # Nothing to check takes no place in the queue.
 if [[ "${RUN_QUEUE}" == 1 ]] && ((RUN_swift || RUN_dart || RUN_app)); then
   take_check_slot "${CHECK_WHERE} (pid $$, since $(date +%H:%M))" "${LOG}" "scripts/check.sh${*:+ $*}"
+  if ((CHECK_QUEUE_WAITED > 0)); then
+    choose_parts
+    ((RUN_swift || RUN_dart || RUN_app)) || release_check_slot
+  fi
 fi
 
 # A step of `part`: its failure keeps the part from being written down.
@@ -482,9 +519,12 @@ fi
 if [[ ${#SKIPPED[@]} -gt 0 ]]; then
   printf '\033[33mskipped: %s\033[0m\n' "$(IFS=', '; echo "${SKIPPED[*]}")"
 fi
+for retried in "${RETRIED[@]+"${RETRIED[@]}"}"; do
+  printf '\033[33mpassed on the second try: %s\033[0m\n' "${retried}" | tee -a "${LOG}"
+done
 if [[ ${#FAILED[@]} -gt 0 ]]; then
   printf '\033[31mfailed: %s\033[0m\n' "$(IFS=', '; echo "${FAILED[*]}")"
-  grep -E ': error: |failed \(' "${LOG}" | head -20
+  grep . <<<"${FAILED_LINES}" | head -20
   printf '  full output: .check.log\n'
   exit 1
 fi

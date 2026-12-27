@@ -123,9 +123,10 @@ YYYY-MM-DD-name-kind.md
 
 ### Проверки
 
-- Обязательные проверки — `scripts/check.sh`. Что она гоняет, как её укоротить
-  и как читать итог — `docs/development.md`, «Проверка»; там же CI и проверка
-  бандла.
+- Обязательные проверки — `scripts/check.sh`; для работы, которая уже
+  в `main`, их гоняет один раз на всех `scripts/check_main.sh` (`AGENTS.md`,
+  «Проверка работы»). Что они гоняют, как их укоротить и как читать итог —
+  `docs/development.md`, «Проверка»; там же CI и проверка бандла.
 - Покрытие обеих сторон выводится списком «сначала наименее покрытые»:
   нативное — в `coverage/native-coverage.txt`, Dart — в `coverage/lcov.info`
   и `coverage/lcov.fsevents.info` (файлы с меткой `fsevents`), список

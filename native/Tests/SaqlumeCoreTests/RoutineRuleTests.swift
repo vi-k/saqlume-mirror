@@ -27,8 +27,17 @@ final class RoutineRuleTests: XCTestCase {
         XCTAssertEqual(rule("  every   5m "), .every(seconds: 300))
     }
 
+    /// How often a new rule may run is the owner's to say: one written before
+    /// reads all the same.
+    func testARuleIsReadHoweverOftenItRuns() {
+        XCTAssertEqual(rule("every 1m"), .every(seconds: 60))
+        XCTAssertEqual(rule("every 4m").isMoreOften(than: 300), true)
+        XCTAssertEqual(rule("every 5m").isMoreOften(than: 300), false)
+        XCTAssertEqual(rule("at 09:00 daily", zone: "UTC").isMoreOften(than: 86_400), false)
+    }
+
     func testRefusesWhatIsNoRule() {
-        XCTAssertEqual(refused("every 4m"), .tooOften)
+        XCTAssertEqual(refused("every 0m"), .unreadable)
         XCTAssertEqual(refused("every 0h"), .unreadable)
         XCTAssertEqual(refused("every 2w"), .unreadable)
         XCTAssertEqual(refused("every"), .unreadable)

@@ -21,7 +21,7 @@ extension LiveHelperDaemon {
             await runSamplingCycle()
             await reportDropsIfAny()
             do {
-                try await dependencies.samplingSleep(5)
+                try await dependencies.samplingSleep(tuned.seconds(.watchEvery, per: 1))
             } catch {
                 return
             }
@@ -40,15 +40,18 @@ extension LiveHelperDaemon {
         }
     }
 
-    func runRetentionCycle() async {
+    /// Deletes what is past its time, in batches, to the end or for `limit`: a
+    /// term made shorter leaves hundreds of thousands of samples to delete, and
+    /// what is left waits for the next cycle.
+    func runRetentionCycle(within limit: TimeInterval = 20) async {
         limitsProbe().dropUnusedFolders()
         guard let persistence = store?.persistence else { return }
-        for _ in 0..<10 {
+        let started = dependencies.monotonicClock()
+        let terms = RetentionTerms(tuned)
+        while dependencies.monotonicClock() - started < limit, !Task.isCancelled {
             do {
                 let result = try await persistence.runRetention(
-                    now: dependencies.clock(),
-                    batchSize: 500
-                )
+                    now: dependencies.clock(), keeping: terms, batchSize: 500)
                 guard result.totalDeleted == 500 else { return }
                 await Task.yield()
             } catch {
@@ -76,6 +79,7 @@ extension LiveHelperDaemon {
         // a failed release only heals on the next attempt, and with monitoring
         // disabled the sampling pass below never reaches one.
         noteLoopTurn()
+        takePace()
         applySleep(activeAgentCount: shared.snapshot()?.agents.count ?? 0)
         await noticeBridgeSource()
         // Monitoring on or off: the owner's workflow file is edited in an
@@ -146,6 +150,16 @@ extension LiveHelperDaemon {
     /// still five-second turns and not one long gap. Before `applySleep`, which
     /// reads the battery again: the reading still held is the one from the turn
     /// before the stretch, when the trouble began.
+    /// Tells what counts looks how often they come (`watch.every`).
+    private func takePace() {
+        let pace = WatchPace(every: tuned.seconds(.watchEvery, per: 1))
+        sessions?.set(pace: pace)
+        unloadedJobWatch.pace = pace
+        codexThreadMemory.pace = pace
+        leaseSleeperWatch.pace = pace
+        watchPace = pace
+    }
+
     func noteLoopTurn() {
         let now = dependencies.monotonicClock()
         let previous = lastLoopTurn
@@ -1914,7 +1928,8 @@ extension LiveHelperDaemon {
         silencedAtWork.formIntersection(atWork)
         silencedAtWork.subtract(answeredSinceTheSilence)
         let workingNow = atWork.subtracting(heldForTheGuard).union(answeredSinceTheSilence)
-        // Absent for two cycles running, not one. A live session can be late to
+        // Absent for two cycles running, not one, and more when the looks come
+        // often (`WatchPace.looksToBeGone`). A live session can be late to
         // be recognised — a signature is validated off this thread, and the pass
         // that waits for it reports nothing — and releasing on a single quiet
         // cycle would hand the owner back sessions he had silenced, at random and
@@ -1922,11 +1937,11 @@ extension LiveHelperDaemon {
         let absentNow = Set(settings.mutedSessions)
             .subtracting(sessions.map(\.id))
             .subtracting(unloaded)
-        defer { absentSilences = absentNow }
+        let gone = watchPace.gone(absentNow, counted: &absentSilences)
         guard !settings.mutedSessions.isEmpty else { return }
         let watched = settings.watchingAgain(
             sessionsAtWorkAgain: workingNow.subtracting(silencedAtWork)
-                .union(absentSilences.intersection(absentNow))
+                .union(gone)
         )
         guard watched != settings else { return }
         do {
@@ -2123,7 +2138,7 @@ extension LiveHelperDaemon {
         let absentNow = Set(settings.sessionSections.keys)
             .subtracting(rows.map(\.id))
             .subtracting(unsettled)
-        defer { absentPlacements = absentNow }
+        let absentLong = watchPace.gone(absentNow, counted: &absentPlacements)
         // A place goes at once to a row that carries the same conversation and
         // has none of its own: the job's row stands the cycle the process's
         // goes, and a cycle of it outside the section would be a jump the owner
@@ -2132,7 +2147,7 @@ extension LiveHelperDaemon {
             guard let conversation = placedConversations[id] else { return false }
             return rows.contains { $0.conversation == conversation && settings.sessionSections[$0.id] == nil }
         }
-        let gone = absentPlacements.intersection(absentNow).union(handedOver)
+        let gone = absentLong.union(handedOver)
         guard !gone.isEmpty else { return }
         var next = settings.forgettingSections(ofSessionsGone: gone)
         for id in gone.sorted() {
@@ -2526,6 +2541,7 @@ extension LiveHelperDaemon {
         .showing(limitCalls: limitCallBook.calls)
         .showing(settingsProblems: settingsProblemsShown)
         .showing(windowSettings: windowSettingsShown)
+        .showing(helperValues: helperValuesShown)
         .showing(settingAsks: settingAsksShown, more: settingAsksUnshown)
         let generation = shared.set(snapshot: snapshot)
         // The helper keeps the whole snapshot; the window gets what may leave
@@ -2769,7 +2785,7 @@ extension LiveHelperDaemon {
             sleepEpisode.kernelBlamedTheLid = true
         }
 
-        guard slept > Self.shortestSleepWorthTelling else { return nil }
+        guard slept > tuned.seconds(.tellSleepFrom, per: 1) else { return nil }
         if holdWasStanding {
             guard !sleepEpisode.breakWasTold else { return nil }
             sleepEpisode.breakWasTold = true
@@ -2786,8 +2802,8 @@ extension LiveHelperDaemon {
     /// below the two seconds the lid took the Mac down for on 2026-09-13.
     static let shortestSleepWorthNoticing: TimeInterval = 1.5
 
-    /// Below this a sleep is not worth a word to the owner. Unchanged: it is
-    /// the tolerance this detector shipped with.
+    /// Below this a sleep is not worth a word to the owner, unless they set
+    /// `sleep.tell_from`: the tolerance this detector shipped with.
     static let shortestSleepWorthTelling: TimeInterval = 10
 
     /// How long the Mac has to stay up before its next sleep is a new story.

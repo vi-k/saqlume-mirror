@@ -56,7 +56,9 @@ extension LiveHelperDaemon {
             }
         )
         deviceLeaseState.startWatchingWindow(at: dependencies.clock())
-        let journal = DeviceLeaseJournal(store: journalStore, clock: dependencies.clock)
+        let journal = DeviceLeaseJournal(
+            store: journalStore, keptFor: tuned.seconds(.leaseJournal, per: SettingValues.day), clock: dependencies.clock)
+        try? await desk.setTerms(DeviceLeaseTerms(tuned))
         let changes = await desk.changes()
         let recorded = await journal.changes()
         do {
@@ -70,6 +72,12 @@ extension LiveHelperDaemon {
             logFailure(component: "device_lease_journal", operation: "load", error: error)
         }
         deviceLeaseState.set(desk: desk, journal: journal)
+        await foundation?.settings.follow(DeviceLeaseTerms.settings + [.leaseJournal]) { [weak self] values in
+            do { try await desk.setTerms(DeviceLeaseTerms(values)) } catch {
+                await self?.logFailure(component: "device_lease", operation: "set_terms", error: error)
+            }
+            await journal.keep(for: values.seconds(.leaseJournal, per: SettingValues.day))
+        }
         deviceLeaseWatch = Task { [weak self] in
             for await _ in changes {
                 guard let self else { return }
@@ -119,7 +127,7 @@ extension LiveHelperDaemon {
     // MARK: - Routes
 
     func takeDevice(_ take: DeviceTakeRequest, context: RequestContext) async throws -> HelperRouteResponse {
-        let term = try Self.leaseDuration(take.term, longest: DeviceLeaseBook.longestTerm)
+        let term = try Self.leaseDuration(take.term, longest: tuned.seconds(.leaseLongest))
         // Any wait queues: a place lasts while the phone is held ahead of it,
         // however long the caller meant to wait (the owner's word of
         // 2026-12-01, «бери вариант 3»). The word is still checked as a
@@ -239,7 +247,7 @@ extension LiveHelperDaemon {
         let desk = try requireDeviceLeaseDesk()
         let (phone, _) = try await phone(named: device, at: desk, for: .owner)
         let (outcome, stored) = try await saved {
-            try await desk.take(phone, by: .owner, for: DeviceLeaseBook.defaultTerm, apps: nil, queue: false)
+            try await desk.take(phone, by: .owner, for: tuned.seconds(.leaseTerm), apps: nil, queue: false)
         }
         let answer = await takeAnswer("device_lease_set", outcome, device: phone.key, caller: .owner, desk: desk)
         return Self.marked(answer, saved: stored)
@@ -2167,15 +2175,16 @@ extension LiveHelperDaemon {
     /// or hours, `^\d+[smh]$`, above nought and within `longest`. Absent is
     /// nil, for the book's default.
     static func leaseDuration(_ word: String?, longest: TimeInterval) throws -> TimeInterval? {
+        let bad = DeviceLeaseRefusal.badDuration(longest: longest)
         guard let word else { return nil }
-        guard let unit = word.last, "smh".contains(unit) else { throw DeviceLeaseRefusal.badDuration }
+        guard let unit = word.last, "smh".contains(unit) else { throw bad }
         let digits = word.dropLast()
         guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }),
               let count = Double(digits), count > 0 else {
-            throw DeviceLeaseRefusal.badDuration
+            throw bad
         }
         let seconds = count * (unit == "s" ? 1 : unit == "m" ? 60 : 3_600)
-        guard seconds <= longest else { throw DeviceLeaseRefusal.badDuration }
+        guard seconds <= longest else { throw bad }
         return seconds
     }
 
@@ -2487,7 +2496,7 @@ enum DeviceLeaseRefusal: Error, Equatable, Sendable {
     case whichDevice([String])
     /// No phone named to give back, and the caller holds several.
     case whichLease([String])
-    case badDuration
+    case badDuration(longest: TimeInterval)
     case noSuchDevice
     /// The name is of a simulator or an emulator of this machine that does
     /// not run. The code is `no_such_device` still: the window reads it.
@@ -2524,8 +2533,9 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "Several phones are connected. Name one with `device`: \(candidates.joined(separator: ", "))."
         case let .whichLease(candidates):
             "This session holds several phones. Name one with `device`: \(candidates.joined(separator: ", "))."
-        case .badDuration:
-            "A duration is a whole number with s, m or h, like 90m: above zero, and at most 24h for `for`."
+        case let .badDuration(longest):
+            "A duration is a whole number with s, m or h, like 90m: above zero"
+                + (longest.isFinite ? ", and at most \(SettingValues.span(longest))" : "") + "."
         case .noSuchDevice:
             "saqlume knows no phone by that name. describe_devices lists the ones it knows."
         case let .notRunning(.emulator(avd)):

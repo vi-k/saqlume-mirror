@@ -51,6 +51,91 @@ final class SettingsDeskTests: XCTestCase {
 
     private func onDisk() throws -> String { String(decoding: try Data(contentsOf: file), as: UTF8.self) }
 
+    // MARK: - Two that go together (task 562)
+
+    private let (term, longest) = ("devices.default_term", "devices.longest_term")
+
+    func testAPairThatDoesNotAgreeInTheFileLeavesBothAsTheyWere() async throws {
+        let desk = desk()
+        try edit("\(term) = 120\n\(longest) = 180\n")
+        await desk.look()
+        clock.pass(60)
+        try edit("\(term) = 180\n\(longest) = 60\nruns.at_once = 3\n")
+        await desk.look()
+        let values = await desk.values
+        XCTAssertEqual([values[.leaseTerm], values[.leaseLongest], values[.runsAtOnce]], [120, 180, 3])
+        let told = await desk.problems
+        let problems = try XCTUnwrap(told)
+        XCTAssertEqual(problems.kind, "against")
+        XCTAssertEqual(problems.line, 1)
+        XCTAssertEqual(problems.count, 1)
+        XCTAssertEqual([problems.key, problems.found, problems.kept], [term, "180", "120"])
+        XCTAssertEqual([problems.other, problems.otherFound, problems.otherKept], [longest, "60", "180"])
+        XCTAssertEqual(problems.side, "at_most")
+        // The journal has nothing of what was never in force.
+        let journal = await desk.journal
+        XCTAssertFalse(journal.changes.contains { $0.now == .integer(60) })
+    }
+
+    /// At a start there is what the journal says was in force, and the
+    /// defaults where it says nothing.
+    func testAPairThatDoesNotAgreeAtAStart() async throws {
+        try edit("\(longest) = 60\n")
+        let first = await desk().values
+        XCTAssertEqual([first[.leaseTerm], first[.leaseLongest]], [240, 1_440])
+        XCTAssertEqual(SettingsReading.effective(data: data, catalog: catalog)[.leaseLongest], 1_440, "another process")
+        try edit("\(term) = 60\n\(longest) = 60\n")
+        _ = desk()
+        try edit("\(term) = 90\n\(longest) = 60\n")
+        let next = await desk().values
+        XCTAssertEqual([next[.leaseTerm], next[.leaseLongest]], [60, 60])
+    }
+
+    func testASessionPutsHalfAPairOnlyOnItsSide() async throws {
+        let desk = desk()
+        func change(_ key: String, _ value: Int?) async -> SettingsDesk.Refusal? {
+            do {
+                _ = try await desk.change(key, to: value.map(SettingValue.integer), by: said())
+                return nil
+            } catch { return error as? SettingsDesk.Refusal }
+        }
+        var refused = await change(longest, 60)
+        XCTAssertEqual(refused, .against(longest, other: term, value: .integer(240), side: .atLeast))
+        XCTAssertNil(try? onDisk())
+        refused = await change(term, 60)
+        XCTAssertNil(refused)
+        refused = await change(longest, 60)
+        XCTAssertNil(refused)
+        // Back to its default the other way is past the half that stays.
+        refused = await change(term, nil)
+        XCTAssertEqual(refused, .against(term, other: longest, value: .integer(60), side: .atMost))
+        XCTAssertEqual(try onDisk().components(separatedBy: "\n").filter { $0.hasPrefix("devices.") }.count, 2)
+        // By what the file says, not by what is in force: the owner may have
+        // written the other half a moment ago.
+        try edit("\(term) = 60\n\(longest) = 90\n", ago: 0.2)
+        refused = await change(term, 80)
+        XCTAssertNil(refused)
+    }
+
+    /// One who keeps the values for themselves hears those in force at once,
+    /// and each change after.
+    func testAFollowerHasTheValuesFromTheStart() async throws {
+        try edit("history.days = 7\n")
+        let desk = desk()
+        let heard = Heard()
+        await desk.follow([.historyDays]) { await heard.hear($0[.historyDays]) }
+        var told = await heard.values
+        XCTAssertEqual(told, [7])
+        clock.pass(60)
+        try edit("history.days = 9\nruns.at_once = 3\n")
+        await desk.look()
+        clock.pass(60)
+        try edit("history.days = 9\nruns.at_once = 4\n")
+        await desk.look()
+        told = await heard.values
+        XCTAssertEqual(told, [7, 9])
+    }
+
     // MARK: - The owner's edit
 
     func testAnEditTakesEffectAtTheNextLook() async throws {
@@ -272,7 +357,7 @@ final class SettingsDeskTests: XCTestCase {
     func testASettingUnderTheOwnersLockIsNotASessionsToChange() async throws {
         let locked = SettingCatalog(
             specs: [SettingSpec(
-                key: "agents.allowed", what: "A lock of the owner's, for this case alone.", unit: nil,
+                key: "agents.allowed", brief: "a lock of the owner's", what: "A lock of the owner's, for this case alone.", unit: nil,
                 applies: .atOnce, lock: .owner(place: "Agents"), kind: { _ in .flag }, byDefault: { _ in .flag(false) })],
             host: catalog.host)
         let desk = SettingsDesk(data: data, catalog: locked)

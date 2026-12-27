@@ -194,7 +194,8 @@ struct UnloadedSession: Codable, Equatable, Sendable {
 /// waiting the second cycle here left the same gap with no row. A spare that
 /// does take the conversation names the job, and naming outranks the word.
 struct UnloadedJobWatch: Sendable {
-    private var unnamedBefore: Set<String> = []
+    var pace = WatchPace()
+    private var unnamedFor: [String: Int] = [:]
 
     mutating func unloaded(
         jobs: [ClaudeJob],
@@ -203,9 +204,9 @@ struct UnloadedJobWatch: Sendable {
         ended: Set<String> = []
     ) -> [ClaudeJob] {
         let unnamed = jobs.filter { !named.contains($0.id) }
-        defer { unnamedBefore = Set(unnamed.map(\.id)) }
+        let left = pace.gone(Set(unnamed.map(\.id)), counted: &unnamedFor)
         return unnamed.filter { job in
-            (unnamedBefore.contains(job.id) || ended.contains(job.id))
+            (left.contains(job.id) || ended.contains(job.id))
                 && !(job.sessionID.map(conversations.contains) ?? false)
         }
     }

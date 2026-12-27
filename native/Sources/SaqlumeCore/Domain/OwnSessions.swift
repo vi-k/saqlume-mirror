@@ -125,7 +125,8 @@ enum OwnSessionUpkeep {
     static func upkeep(
         _ entries: [OwnSessionEntry],
         seen: [AgentSession],
-        now: Date
+        now: Date,
+        forgetAfter: TimeInterval = OwnSessionUpkeep.forgetAfter
     ) -> [OwnSessionEntry]? {
         let seenKeys = Set(seen.flatMap(OwnSessionRule.keys(of:)))
         var next: [OwnSessionEntry] = []

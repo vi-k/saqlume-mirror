@@ -818,7 +818,7 @@ void main() {
       expect(pill(tester, 2), isNull);
       expect(
         tester.widget<Text>(key('tracker-periodic-refused-r2')).data,
-        words.trackerRoutineRefused('tracker_routine_needs_window'),
+        words.trackerRoutineRefused('tracker_routine_needs_window', 5),
       );
 
       await pumpBlock(tester, tracker: tracker, tasks: [...idle]);

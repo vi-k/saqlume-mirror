@@ -248,10 +248,33 @@ enum SettingsReading {
         case .absent: return Settled(changed: [:])
         case let .trouble(trouble): return Settled(changed: before, trouble: trouble)
         case let .text(data):
-            let reading = SettingsFile.parse(data, catalog: catalog)
+            var reading = SettingsFile.parse(data, catalog: catalog)
             var changed = reading.values
             for key in reading.broken { changed[key] = before[key] }
+            part(&changed, &reading, before: before, catalog: catalog)
             return Settled(changed: changed, reading: reading)
+        }
+    }
+
+    /// Two values that do not go together are neither in force: what was
+    /// stays, or the defaults where that does not go together either.
+    private static func part(
+        _ changed: inout [String: SettingValue], _ reading: inout SettingsFile.Reading,
+        before: [String: SettingValue], catalog: SettingCatalog
+    ) {
+        for pair in catalog.pairs {
+            let said = SettingValues(catalog: catalog, changed: changed)
+            guard !pair.stands(in: said) else { continue }
+            let key = reading.lines[pair.lower] != nil ? pair.lower : pair.upper
+            if let line = reading.lines[key], let value = said.value(of: key), let other = pair.other(than: key),
+               let against = said.value(of: other) {
+                reading.problems.append(SettingsFile.Problem(
+                    line: line, key: key, found: value.literal,
+                    kind: .against(other: other, value: against, side: pair.side(of: key))))
+                reading.problems.sort { $0.line < $1.line }
+            }
+            let stood = pair.stands(in: SettingValues(catalog: catalog, changed: before))
+            for key in [pair.lower, pair.upper] { changed[key] = stood ? before[key] : nil }
         }
     }
 

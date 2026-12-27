@@ -846,11 +846,11 @@ final class DefaultRulesTests: XCTestCase {
     }
 
     func testTheRuleReportsTheBandAndTheWaitItIsMeasuringBy() {
-        XCTAssertEqual(DefaultRules.stuckProcess.thresholds(.medium, Settings(sleepMode: .off)), [
+        XCTAssertEqual(DefaultRules.stuckProcess.thresholds(.medium, RuleSettings(Settings(sleepMode: .off))), [
             RuleThreshold(role: .opens, unit: .cores, number: 0.4),
             RuleThreshold(role: .holdsFor, unit: .seconds, number: 1_800),
         ])
-        XCTAssertEqual(DefaultRules.stuckProcess.thresholds(.high, Settings(sleepMode: .off)), [
+        XCTAssertEqual(DefaultRules.stuckProcess.thresholds(.high, RuleSettings(Settings(sleepMode: .off))), [
             RuleThreshold(role: .opens, unit: .cores, number: 0.25),
             RuleThreshold(role: .holdsFor, unit: .seconds, number: 900),
         ])

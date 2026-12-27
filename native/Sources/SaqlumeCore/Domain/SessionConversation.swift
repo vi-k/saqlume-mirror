@@ -189,6 +189,9 @@ final class SessionConversationBook: @unchecked Sendable {
     static let mostBorrowed = 64
 
     private let folder: URL?
+    /// How long a conversation is kept now; nil keeps all, till the helper
+    /// knows the owner's settings (`keep(for:now:)`).
+    private var keptFor: TimeInterval?
     /// Whether what was kept on the disk is known: a book that could not
     /// read its folder does not say what is forgotten.
     let isRead: Bool
@@ -222,8 +225,9 @@ final class SessionConversationBook: @unchecked Sendable {
 
     /// The book whose conversations are saved in `folder`, the ones saved
     /// there before read now; none, in memory only.
-    init(folder: URL?, now: Date = Date()) {
+    init(folder: URL?, now: Date = Date(), keptFor: TimeInterval? = SessionConversationBook.keptFor) {
         self.folder = folder
+        self.keptFor = keptFor
         let found = folder.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0.path) }
         isRead = found != nil || folder.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
         guard let folder, let names = found else { return }
@@ -244,7 +248,7 @@ final class SessionConversationBook: @unchecked Sendable {
             }
             // Two files of one conversation: the first read is kept.
             if let read, kept[read.key] != nil { continue }
-            guard let read, let last = read.entries.last, now.timeIntervalSince(last.at) < Self.keptFor else {
+            guard let read, let last = read.entries.last, keptFor.map({ now.timeIntervalSince(last.at) < $0 }) ?? true else {
                 if name.hasSuffix(".jsonl") { try? FileManager.default.removeItem(at: url) }
                 continue
             }
@@ -787,11 +791,20 @@ final class SessionConversationBook: @unchecked Sendable {
         kept[key] ?? borrowed[key]?.conversation
     }
 
+    /// Keeps a conversation for `span` without a message from now on.
+    func keep(for span: TimeInterval, now: Date) {
+        lock.withLock {
+            keptFor = span
+            forgetStale(at: now)
+        }
+    }
+
     /// Forgets the conversations nobody added to for `keptFor`, and their
     /// files. Under the lock.
     private func forgetStale(at moment: Date) {
+        guard let keptFor else { return }
         for (key, found) in kept {
-            guard let last = found.entries.last, moment.timeIntervalSince(last.at) >= Self.keptFor else { continue }
+            guard let last = found.entries.last, moment.timeIntervalSince(last.at) >= keptFor else { continue }
             kept.removeValue(forKey: key)
             removeFile(of: key)
         }

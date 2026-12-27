@@ -177,6 +177,7 @@ void main() {
     drawWithBlock(
       WidgetTester tester, {
       bool Function(CompactBlockKind kind, PanelTab tab)? takesBlock,
+      Set<PanelTab> shut = const {},
       ValueListenable<bool>? railShown,
     }) async {
       final dropped = <(CompactBlockKind, PanelTab)>[];
@@ -214,6 +215,7 @@ void main() {
                             onDropBlock: (kind, tab) =>
                                 dropped.add((kind, tab)),
                             takesBlock: takesBlock,
+                            shut: shut,
                             onSpring: sprung.add,
                           )
                         : null,
@@ -285,6 +287,21 @@ void main() {
       expect(told.sprung, [PanelTab.source]);
 
       await mouse.moveTo(tester.getCenter(find.byKey(const Key('block'))));
+      await mouse.up();
+      await tester.pump();
+      expect(told.dropped, isEmpty);
+    });
+
+    // «на вкладку трекера, если трекера нет, переносить блоки нельзя» (the
+    // owner, 2026-12-27, task 588).
+    testWidgets('neither lights nor opens a tab shut to blocks, held there '
+        'and let go', (tester) async {
+      final told = await drawWithBlock(tester, shut: {PanelTab.tracker});
+
+      final mouse = await carryTo(tester, PanelTab.tracker);
+      expect(aimed(PanelTab.tracker), findsNothing);
+      await tester.pump(TabRail.springDelay * 2);
+      expect(told.sprung, isEmpty);
       await mouse.up();
       await tester.pump();
       expect(told.dropped, isEmpty);

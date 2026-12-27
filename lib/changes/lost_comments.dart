@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../app/app_dialog.dart';
+import '../core/model/helper_numbers.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/compact_block.dart' show quietIn;
 import 'line_comment_card.dart' show lineCommentPlace;
@@ -68,7 +69,11 @@ Future<bool> showLostComments(
           ),
         ],
         children: [
-          Text(words.lineCommentsLostBody),
+          Text(
+            words.lineCommentsLostBody(
+              HelperNumbers.of(context, HelperNumber.summaryKeptDays),
+            ),
+          ),
           for (final draft in comments) ...[
             const SizedBox(height: 10),
             if (whereOf(words, draft.place) case final where

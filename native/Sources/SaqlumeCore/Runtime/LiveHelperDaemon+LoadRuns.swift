@@ -90,6 +90,7 @@ extension LiveHelperDaemon {
         }
 
         var state = loadRunWatch
+        state.book.limits = LoadRunWatch.Limits(tuned)
         let invocations = dependencies.processInvocations
         let lines = dependencies.commandLines
         var environments = state.environments

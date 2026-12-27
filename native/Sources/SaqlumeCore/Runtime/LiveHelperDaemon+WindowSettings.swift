@@ -77,4 +77,9 @@ extension LiveHelperDaemon {
     static func windowSettings(_ values: SettingValues) -> [String: JSONValue] {
         SettingCatalog.ofWindow.reduce(into: [:]) { $0[$1.key] = values.value(of: $1.key)?.json }
     }
+
+    /// The helper's numbers the window says in its words (`helperValues`).
+    static func helperValues(_ values: SettingValues) -> [String: Int] {
+        SettingCatalog.saidByWindow.reduce(into: [:]) { $0[$1.key] = values[$1] }
+    }
 }

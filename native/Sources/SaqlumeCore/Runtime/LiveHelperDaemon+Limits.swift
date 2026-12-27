@@ -48,7 +48,7 @@ extension LiveHelperDaemon {
         let standings = limitCallBook.step(
             LimitReading.readings(claude: rateLimitBook, codex: codexRateLimitBook),
             band: settings.sensitivity(for: DefaultRules.limitLow.id).active.map(DefaultRules.limitBand),
-            now: now)
+            slack: tuned[.limitStepBack], now: now)
         if !settings.telegramEnabled {
             // Nor later: turned on in an hour, it would bring what is over.
             for call in limitCallBook.calls where !call.telegram { limitCallBook.toldTelegram(call.id) }

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/core/model/helper_numbers.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_card.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -420,13 +421,15 @@ void main() {
   group('the card', () {
     Future<List<TrackerChange>> pump(
       WidgetTester tester,
-      TrackerItem item,
-    ) async {
+      TrackerItem item, {
+      Map<String, int>? numbers,
+    }) async {
       final changes = <TrackerChange>[];
       await tester.pumpWidget(
         MaterialApp(
           localizationsDelegates: localizationDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+          builder: (_, child) => HelperNumbers(said: numbers, child: child!),
           home: Material(
             child: Align(
               alignment: Alignment.topLeft,
@@ -488,12 +491,15 @@ void main() {
           of: _key('tracker-card-stage-continue-by-word'),
           matching: find.text(
             words.trackerLimitContinueByWord +
-                words.trackerLimitByWordGives('minutes'),
+                words.trackerLimitByWordGives('minutes', 30),
           ),
         ),
         findsOneWidget,
       );
-      expect(words.trackerLimitByWordGives('minutes'), ' — 30 more minutes');
+      expect(
+        words.trackerLimitByWordGives('minutes', 30),
+        ' — 30 more minutes',
+      );
       expect(_key('tracker-card-stage-accept-by-word'), findsNothing);
 
       await tester.tap(_key('tracker-card-stage-stop'));
@@ -508,7 +514,7 @@ void main() {
 
       await tester.tap(_key('tracker-card-stage-continue'));
       await tester.pumpAndSettle();
-      expect(find.text(words.trackerLimitMoreTime), findsOneWidget);
+      expect(find.text(words.trackerLimitMoreTime(30)), findsOneWidget);
       await tester.tap(_key('tracker-card-stage-continue-anew'));
       await tester.pumpAndSettle();
       expect(changes.last.toJson(), containsPair('action', 'anew'));
@@ -530,6 +536,24 @@ void main() {
       expect(changes, hasLength(3));
     });
 
+    testWidgets('the time given is the one the owner set', (tester) async {
+      await pump(
+        tester,
+        _task(
+          status: TrackerStatus.review,
+          limits: {'stage': 'review', 'worked': 7200, 'over': 'time'},
+        ),
+        numbers: const {'tracker.more_time': 45},
+      );
+      expect(
+        find.textContaining(words.trackerLimitByWordGives('minutes', 45)),
+        findsOneWidget,
+      );
+      await tester.tap(_key('tracker-card-stage-continue'));
+      await tester.pumpAndSettle();
+      expect(find.text('45 more minutes'), findsOneWidget);
+    });
+
     testWidgets('a stop for rounds offers one more round', (tester) async {
       final changes = await pump(
         tester,
@@ -545,12 +569,12 @@ void main() {
           of: _key('tracker-card-stage-continue-by-word'),
           matching: find.text(
             words.trackerLimitContinueByWord +
-                words.trackerLimitByWordGives('round'),
+                words.trackerLimitByWordGives('round', 30),
           ),
         ),
         findsOneWidget,
       );
-      expect(words.trackerLimitByWordGives('round'), ' — one more round');
+      expect(words.trackerLimitByWordGives('round', 30), ' — one more round');
       await tester.tap(_key('tracker-card-stage-continue'));
       await tester.pumpAndSettle();
       expect(find.text(words.trackerLimitOneMore), findsOneWidget);
@@ -578,7 +602,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(words.trackerLimitByWordGives('other'), isEmpty);
+      expect(words.trackerLimitByWordGives('other', 30), isEmpty);
       await tester.tap(_key('tracker-card-stage-continue'));
       await tester.pumpAndSettle();
       expect(changes.single.toJson(), containsPair('action', 'one_more'));

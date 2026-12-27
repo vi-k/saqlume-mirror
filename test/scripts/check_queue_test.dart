@@ -37,6 +37,11 @@ if [[ "$1" == --places ]]; then
   cat "$PLACES"
   exit 0
 fi
+if [[ "$1" == --memory-share ]]; then
+  [[ -n "$MEMORY_SHARE" ]] || { echo "unknown option --memory-share" >&2; exit 2; }
+  echo "$MEMORY_SHARE"
+  exit 0
+fi
 log=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -110,6 +115,7 @@ esac
     'SAID': said,
     'PLACES': places,
     'PLACES_LATER': '',
+    'MEMORY_SHARE': '',
     ...more,
   };
 
@@ -242,6 +248,21 @@ esac
     expect(output, contains('check slot 3 of 4 taken after '));
     final share = cpus * 2 ~/ 4 < 1 ? 1 : cpus * 2 ~/ 4;
     expect(output, contains('slot=3 cpus=$share memory=${memoryMB ~/ 2} '));
+  });
+
+  test('the part of the memory is the one the owner set', () async {
+    // Of the desk's queue only: a check of another one asks nobody.
+    final said = await take({'FAKE_ANSWER': 'outside', 'MEMORY_SHARE': '75'});
+    final memory = RegExp(r'memory=(\d+) ').firstMatch(said)![1]!;
+    expect(int.parse(memory), closeTo(memoryMB * 1.5, 2));
+    for (final odd in ['', '0', '100', 'half']) {
+      final output = await take({
+        'FAKE_ANSWER': 'outside',
+        'MEMORY_SHARE': odd,
+      });
+      final memory = RegExp(r'memory=(\d+) ').firstMatch(output)![1]!;
+      expect(int.parse(memory), closeTo(memoryMB, 1), reason: '"$odd"');
+    }
   });
 
   test('fewer places while the desk was asked: the new number', () async {

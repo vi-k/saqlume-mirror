@@ -34,7 +34,7 @@ typedef TrackerStart = ({
 /// Once the tracker's folder is made the host shows the tracker in place of
 /// the offer, while its tasks are still on their way. So why a start did not
 /// go all the way is told the host, [onRefused], which keeps it on the
-/// screen; null at the next press.
+/// screen.
 ///
 /// Give it a key of the project.
 class TrackerStartOffer extends StatefulWidget {
@@ -57,7 +57,10 @@ class TrackerStartOffer extends StatefulWidget {
   /// their projects (`WindowLayout.todoFiles`).
   final Map<String, String?> chosen;
 
-  final ValueChanged<String?> onRefused;
+  /// Hears why a start did not go all the way, or null as one begins, and
+  /// answers whether it shows it: tasks that did not come over while the
+  /// host was gone are told the book ([TrackerBook.noteRefusal]).
+  final bool Function(String? text) onRefused;
 
   final Widget Function(BuildContext context, TrackerStart start) builder;
 
@@ -97,15 +100,21 @@ class _TrackerStartOfferState extends State<TrackerStartOffer> {
   Future<void> _start(String? file) async {
     if (_starting) return;
     final onRefused = widget.onRefused;
+    final tracker = widget.tracker;
+    final project = widget.project;
     setState(() => _starting = true);
     onRefused(null);
     final refusal = await startTrackerFrom(
-      widget.tracker,
-      widget.project,
+      tracker,
+      project,
       AppLocalizations.of(context)!,
       file,
     );
-    if (refusal != null) onRefused(refusal);
+    if (refusal != null && !onRefused(refusal.text)) {
+      if (refusal.import case final import?) {
+        tracker.noteRefusal(project, import);
+      }
+    }
     if (!mounted) return;
     setState(() => _starting = false);
     // The file may be what refused: gone since it was found.

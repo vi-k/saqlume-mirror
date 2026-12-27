@@ -92,6 +92,11 @@ struct SleepInputs: Equatable, Sendable {
     /// keeps the Mac from idle sleep for it as for a working agent.
     let awayRunWants: Bool
 
+    /// The charge the lid is let go at and the one it is held from again
+    /// (`sleep.lid_release_charge`, `sleep.lid_resume_charge`).
+    let releasePercent: Double
+    let resumePercent: Double
+
     init(
         mode: SleepMode,
         activeAgentCount: Int,
@@ -101,7 +106,9 @@ struct SleepInputs: Equatable, Sendable {
         batteryUnreadable: Bool = false,
         closedLidFor: TimeInterval? = nil,
         lidTimeLimit: TimeInterval? = nil,
-        awayRunWants: Bool = false
+        awayRunWants: Bool = false,
+        releasePercent: Double = SleepDecision.batteryReleasePercent,
+        resumePercent: Double = SleepDecision.batteryResumePercent
     ) {
         self.mode = mode
         self.activeAgentCount = activeAgentCount
@@ -112,6 +119,8 @@ struct SleepInputs: Equatable, Sendable {
         self.closedLidFor = closedLidFor
         self.lidTimeLimit = lidTimeLimit
         self.awayRunWants = awayRunWants
+        self.releasePercent = releasePercent
+        self.resumePercent = resumePercent
     }
 }
 
@@ -144,6 +153,16 @@ struct SleepIntent: Equatable, Sendable {
 
     /// What the machine is before anything has been decided about it.
     static let none = SleepIntent(holdIdle: false, holdLid: false, lidRefusal: .notEnabled)
+}
+
+/// The mark the lid is let go at was raised above the charge of a lid held shut:
+/// for `span` it is let go by the mark before, and the alert, which goes by the
+/// new one, comes first (task 562).
+struct LidReleaseGrace: Equatable, Sendable {
+    static let span: TimeInterval = 120
+
+    let until: Date
+    let percent: Double
 }
 
 /// The decision, kept apart from the thing that carries it out.
@@ -212,7 +231,7 @@ enum SleepDecision {
         guard thermalAllows(inputs.thermal, previous: previous) else {
             return SleepIntent(holdIdle: holdIdle, holdLid: false, lidRefusal: .thermal)
         }
-        guard batteryAllows(inputs.battery, unreadable: inputs.batteryUnreadable, previous: previous) else {
+        guard batteryAllows(inputs, previous: previous) else {
             return SleepIntent(holdIdle: holdIdle, holdLid: false, lidRefusal: .battery)
         }
         // Last, because the two above name a risk they measured and this one
@@ -261,18 +280,18 @@ enum SleepDecision {
         return closedLidFor < limit
     }
 
-    private static func batteryAllows(_ battery: BatteryReading?, unreadable: Bool, previous: SleepIntent) -> Bool {
+    private static func batteryAllows(_ inputs: SleepInputs, previous: SleepIntent) -> Bool {
         // A Mac that has no battery, or one whose source would not answer, is
         // not a Mac about to run out of charge in a bag. A battery that is
         // there and will not say its charge may be (task 113).
-        guard let battery else { return !unreadable }
+        guard let battery = inputs.battery else { return !inputs.batteryUnreadable }
         // A charge that is going up is not a charge about to run out, whatever
         // the number is right now.
         if battery.isCharging { return true }
         if previous.lidRefusal == .battery {
-            return battery.percent >= batteryResumePercent
+            return battery.percent >= inputs.resumePercent
         }
-        return battery.percent >= batteryReleasePercent
+        return battery.percent >= inputs.releasePercent
     }
 }
 

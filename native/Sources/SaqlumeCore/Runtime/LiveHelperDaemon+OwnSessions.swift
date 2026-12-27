@@ -82,7 +82,9 @@ extension LiveHelperDaemon {
     ) -> [AgentSession] {
         keepOwnByOrigin(rows, fromWindow: fromWindow, at: moment)
         var settings = shared.settings()
-        if let next = OwnSessionUpkeep.upkeep(settings.ownSessions, seen: rows, now: moment) {
+        if let next = OwnSessionUpkeep.upkeep(
+            settings.ownSessions, seen: rows, now: moment, forgetAfter: tuned.seconds(.ownKept, per: SettingValues.day)
+        ) {
             settings.ownSessions = next
             do {
                 try persist(settings: settings)
@@ -122,7 +124,10 @@ extension LiveHelperDaemon {
         // A child of his is his by its parent already, and keyed it would
         // push out the threads the window itself started.
         let started = rows.filter { fromWindow.contains($0.id) && $0.parentSessionId == nil }
-        guard let next = OwnSessionOrigin.upkeep(entries, started: started, seen: rows, now: moment) else { return }
+        guard let next = OwnSessionOrigin.upkeep(
+            entries, started: started, seen: rows, now: moment,
+            forgetAfter: tuned.seconds(.ownKept, per: SettingValues.day)
+        ) else { return }
         ownByOrigin = next
         do {
             try OwnSessionOriginFile.write(next, to: ownByOriginURL)

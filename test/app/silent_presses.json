@@ -367,5 +367,8 @@
   ],
   "lib/window/stop_switcher.dart": [
     "InkWell.onTap: () => widget.onPick(row.stop)"
+  ],
+  "lib/window/tracker_tab_offer.dart": [
+    "FilledButton.tonal.onPressed: start.onPressed"
   ]
 }

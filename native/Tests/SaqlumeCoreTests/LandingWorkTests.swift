@@ -246,6 +246,52 @@ final class LandingWorkTests: XCTestCase {
         assertAsItWas("fix", mine)
     }
 
+    /// The owner began a rebase of the target while the branch was checked:
+    /// moved under it, the target would lose the landing to `rebase --abort`.
+    func testATargetPutInTheMiddleOfARebaseMeanwhileStays() throws {
+        let epic = stand.branch("epic")
+        stand.commit(["a.txt": "epic\n"], "epic", in: epic)
+        let copy = stand.branch("task", from: "epic")
+        stand.commit(["b.txt": "mine\n"], "mine", in: copy)
+        stand.commit(["a.txt": "main\n"], "main")
+        let was = stand.tip("epic")
+        XCTAssertEqual(
+            try stand.land("task", into: "epic", check: "git -C '\(epic.path)' rebase main >/dev/null 2>&1; true"), 2, stand.words)
+        XCTAssertTrue(stand.words.contains("epic stands in the middle of a rebase"), stand.words)
+        XCTAssertEqual(stand.tip("epic"), was)
+        stand.git("rebase", "--abort", in: epic)
+        XCTAssertEqual(try stand.land("task", into: "epic"), 0, stand.words)
+    }
+
+    // MARK: - The settings of the owner's git
+
+    /// A merge left without its commit moved the target to a tip that has not
+    /// the target's own commits.
+    func testTheMergeOptionsOfABranchDoNotHold() throws {
+        stand.git("branch", "epic")
+        for option in ["--no-commit", "--squash"] {
+            let name = "fix\(option)"
+            let copy = stand.branch(name, from: "epic")
+            stand.commit(["\(name).txt": "mine\n"], "mine", in: copy)
+            let other = stand.branch("other\(option)", from: "epic")
+            stand.commit(["other\(option).txt": "theirs\n"], "theirs", in: other)
+            XCTAssertEqual(try stand.land("other\(option)", into: "epic"), 0, stand.words)
+            let theirs = stand.tip("epic")
+            stand.git("config", "branch.\(name).mergeOptions", option)
+            XCTAssertEqual(try stand.land(name, into: "epic", by: .merge), 0, stand.words)
+            XCTAssertEqual(stand.tip("epic"), stand.tip(name), option)
+            XCTAssertEqual(stand.git("merge-base", theirs, "epic"), theirs, option)
+            XCTAssertEqual(stand.git("status", "--porcelain", in: copy), "", option)
+        }
+        // The target's own options, in the copy that has it.
+        stand.git("config", "branch.main.mergeOptions", "--squash")
+        XCTAssertEqual(try stand.land("epic", by: .merge), 2, "epic is checked out nowhere")
+        let copy = stand.branch("last")
+        stand.commit(["last.txt": "mine\n"], "mine", in: copy)
+        XCTAssertEqual(try stand.land("last"), 0, stand.words)
+        XCTAssertEqual(stand.git("status", "--porcelain"), "")
+    }
+
     // MARK: - What the owner has in the copies
 
     func testEditsInTheTargetsCopyAreKept() throws {
@@ -294,6 +340,38 @@ final class LandingWorkTests: XCTestCase {
             stand.git("rm", "-q", "-r", "keys")
             stand.git("commit", "-q", "-m", "no keys")
         }
+    }
+
+    /// `diff.relative` leaves out what lies past the folder a landing is
+    /// called from.
+    func testAnIgnoredFileIsNotWrittenOverFromAFolderWithin() throws {
+        stand.commit([".gitignore": ".env\n", "sub/s.txt": "s\n"], "ignore")
+        stand.git("config", "diff.relative", "true")
+        let copy = stand.branch("fix")
+        stand.commit(["b.txt": "mine\n"], "mine", in: copy)
+        stand.write([".env": "secret\n"], in: copy)
+        stand.commit([".env": "default\n", "AGENTS.md": "new\n"], "theirs")
+        let sub = copy.appendingPathComponent("sub")
+        for way in LandingRule.Way.allCases {
+            XCTAssertEqual(try stand.land("fix", by: way, from: sub), 2, stand.words)
+            XCTAssertTrue(stand.words.hasSuffix("move them away first:\n  .env"), stand.words)
+            XCTAssertEqual(stand.text(".env", in: copy), "secret\n")
+        }
+        // The same of what the branch's own commits write on the way.
+        let other = stand.branch("other")
+        stand.git("rm", "-q", "--cached", ".env", in: other)
+        stand.git("commit", "-q", "-m", "no default", in: other)
+        stand.commit([".env": "oops\n"], "oops", in: other)
+        stand.git("rm", "-q", "--cached", ".env", in: other)
+        stand.git("commit", "-q", "-m", "out again", in: other)
+        stand.write([".env": "secret\n"], in: other)
+        stand.commit(["c.txt": "theirs\n"], "more")
+        XCTAssertEqual(try stand.land("other", from: other.appendingPathComponent("sub")), 2, stand.words)
+        XCTAssertEqual(stand.text(".env", in: other), "secret\n")
+
+        try FileManager.default.removeItem(at: copy.appendingPathComponent(".env"))
+        XCTAssertEqual(try stand.land("fix", from: sub), 0, stand.words)
+        XCTAssertTrue(stand.words.contains("AGENTS.md"), stand.words)
     }
 
     /// Committed by mistake, taken out and ignored: a rebase writes it anew on

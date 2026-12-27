@@ -18,7 +18,7 @@ protocol PersistentPersistenceBackend: AnyObject, Sendable {
     func replayRuleTransitions(_ transitions: [RuleTransition]) async throws
     func replay(events: [ImportantEvent]) async throws
     func replay(incidents: [Incident]) async throws
-    func runRetention(now: Date, batchSize: Int) async throws -> RetentionResult
+    func runRetention(now: Date, keeping terms: RetentionTerms, batchSize: Int) async throws -> RetentionResult
     func query(from: Date, to: Date) async throws -> HistoryPage
     func hostSeries(from: Date, to: Date, bucketSeconds: Int) async throws -> [HostSeriesBucket]
     func incidents(from: Date, to: Date, limit: Int) async throws -> [Incident]
@@ -348,8 +348,8 @@ final class PersistentPersistence: PersistentPersistenceBackend, Sendable {
         Incident(from: transition)
     }
 
-    func runRetention(now: Date, batchSize: Int) async throws -> RetentionResult {
-        try await RetentionService(connection: connection).run(now: now, batchSize: batchSize)
+    func runRetention(now: Date, keeping terms: RetentionTerms, batchSize: Int) async throws -> RetentionResult {
+        try await RetentionService(connection: connection).run(now: now, keeping: terms, batchSize: batchSize)
     }
 
     func query(from: Date, to: Date) async throws -> HistoryPage {

@@ -79,7 +79,7 @@ struct HeavyRunMemory: Equatable, Sendable {
     enum Verdict: String, Sendable {
         /// Noticed heavy past the queue.
         case heavy
-        /// Over in the queue in less than ``HeavyRunMemory/lightLimit``, or
+        /// Over in the queue in less than ``LoadTerms/lightLimit``, or
         /// one that queues itself.
         case light
     }
@@ -94,9 +94,6 @@ struct HeavyRunMemory: Equatable, Sendable {
     static let header = "saqlume heavy-runs 1"
     static let keptRuns = 2_000
     static let keptDays = 60
-    /// How long a run may hold a place and still be light: as long as the
-    /// watch looks at a run before it calls it heavy.
-    static let lightLimit = LoadRunWatch.noticeWindow
 
     private(set) var entries: [String: Entry] = [:]
 
@@ -122,11 +119,11 @@ struct HeavyRunMemory: Equatable, Sendable {
 
     /// Takes a measure in; false when it says what the memory says already.
     @discardableResult
-    mutating func record(_ verdict: Verdict, of run: HeavyRunFingerprint, at now: Date) -> Bool {
+    mutating func record(_ verdict: Verdict, of run: HeavyRunFingerprint, at now: Date, keeping days: Int = keptDays) -> Bool {
         let entry = Entry(verdict: verdict, day: Self.day(now))
         guard entries[run.run] != entry else { return false }
         entries[run.run] = entry
-        entries = entries.filter { $0.value.day > entry.day - Self.keptDays }
+        entries = entries.filter { $0.value.day > entry.day - days }
         if entries.count > Self.keptRuns {
             let oldest = entries.filter { $0.key != run.run }
                 .sorted { ($0.value.day, $0.key) < ($1.value.day, $1.key) }

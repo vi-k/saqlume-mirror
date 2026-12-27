@@ -39,13 +39,13 @@ struct LeaseSleepers {
 /// is neither live nor asleep is on its way from one to the other: a process
 /// gone this very cycle, a job a new process has taken and not named its
 /// conversation yet. One whose file is not there is remembered for
-/// `memory` cycles: a file read while it is being written looks the same as
+/// `WatchPace.looksToBeGone` cycles: a file read while it is being written looks the same as
 /// one deleted. Nothing is in doubt longer than `patience`.
 struct LeaseSleeperWatch: Sendable {
-    /// Cycles a conversation the files no longer name is still looked for.
-    static let memory = 2
-    /// Cycles in doubt, two minutes of them: after that it is gone.
-    static let patience = 24
+    /// How long one may be in doubt: after that it is gone.
+    static let patience: TimeInterval = 120
+
+    var pace = WatchPace()
 
     /// Cycles since the files named each conversation.
     private var unnamed: [String: Int] = [:]
@@ -56,10 +56,10 @@ struct LeaseSleeperWatch: Sendable {
     /// [live] the ones found so, all written as `LiveHelperDaemon.liveHolders`
     /// writes them.
     mutating func unsure(known: Set<String>, asleep: Set<String>, live: Set<String>) -> Set<String> {
-        unnamed = unnamed.mapValues { $0 + 1 }.filter { $0.value <= Self.memory }
+        unnamed = unnamed.mapValues { $0 + 1 }.filter { $0.value <= pace.looksToBeGone }
         for one in known.union(asleep) { unnamed[one] = 0 }
         let doubtful = Set(unnamed.keys).subtracting(asleep).subtracting(live)
         doubted = Dictionary(uniqueKeysWithValues: doubtful.map { ($0, (doubted[$0] ?? 0) + 1) })
-        return Set(doubted.filter { $0.value <= Self.patience }.keys)
+        return Set(doubted.filter { $0.value <= pace.looks(in: Self.patience) }.keys)
     }
 }

@@ -27,6 +27,23 @@ struct RetentionResult: Equatable, Sendable {
     }
 }
 
+/// How long what the helper measured and noted is kept.
+struct RetentionTerms: Equatable, Sendable {
+    var samplesHours: Int
+    var days: Int
+
+    static let standard = RetentionTerms()
+
+    init(samplesHours: Int = 24, days: Int = 30) {
+        self.samplesHours = samplesHours
+        self.days = days
+    }
+
+    init(_ values: SettingValues) {
+        self.init(samplesHours: values[.samplesHours], days: values[.historyDays])
+    }
+}
+
 struct RetentionService: Sendable {
     private let connection: SQLiteConnection
 
@@ -34,7 +51,9 @@ struct RetentionService: Sendable {
         self.connection = connection
     }
 
-    func run(now: Date, batchSize: Int = 500) async throws -> RetentionResult {
+    func run(
+        now: Date, keeping terms: RetentionTerms = .standard, batchSize: Int = 500
+    ) async throws -> RetentionResult {
         var remaining = min(max(batchSize, 0), 500)
         guard remaining > 0 else {
             return RetentionResult(
@@ -45,8 +64,8 @@ struct RetentionService: Sendable {
                 incidentsDeleted: 0
             )
         }
-        let sampleCutoff = now.addingTimeInterval(-24 * 60 * 60).timeIntervalSince1970
-        let durableCutoff = now.addingTimeInterval(-30 * 24 * 60 * 60).timeIntervalSince1970
+        let sampleCutoff = now.addingTimeInterval(-TimeInterval(terms.samplesHours) * 60 * 60).timeIntervalSince1970
+        let durableCutoff = now.addingTimeInterval(-TimeInterval(terms.days) * 24 * 60 * 60).timeIntervalSince1970
 
         // The five deletions are one act of retention, and each budget depends on
         // what the previous one removed. Running them apart leaves the window trimmed

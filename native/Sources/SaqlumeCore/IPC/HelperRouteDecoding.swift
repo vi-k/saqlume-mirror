@@ -682,12 +682,13 @@ extension HelperRouteRequest {
             // What the setting may not be is refused by the route, in words.
             try requireKeys(
                 payload, kind: kind, required: ["key"],
-                optional: ["value", "from", "reset", "preview", "quote", "why"])
+                optional: ["value", "from", "reset", "preview", "loss_told", "quote", "why"])
             return .setSetting(SettingChangeRequest(
                 key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
                 from: payload["from"].flatMap { $0 == .null ? nil : $0 },
                 reset: try nullable(payload["reset"], flag) ?? false,
                 preview: try nullable(payload["preview"], flag) ?? false,
+                lossTold: try nullable(payload["loss_told"], flag) ?? false,
                 quote: try nullable(payload["quote"], trackerText), why: try nullable(payload["why"], trackerText)))
         case .answerSettingAsk:
             try requireKeys(payload, kind: kind, required: ["id", "change"])
@@ -2375,7 +2376,7 @@ extension HelperRouteRequest {
             rule: try string(fields["rule"], maximum: 256), zone: try text("zone", 64), runner: runner,
             command: try text("command", 16 * 1_024), agent: try text("agent", 32),
             login: try text("login", 4_096), model: try text("model", 128),
-            limit: try nullable(fields["limit"], integer) ?? RoutineFormat.defaultLimit,
+            limit: try nullable(fields["limit"], integer),
             when: try text("when", 32), setsWhen: fields["when"] != nil,
             onReturn: try text("on_return", 32), setsOnReturn: fields["on_return"] != nil,
             place: try text("place", 32), setsPlace: fields["place"] != nil)

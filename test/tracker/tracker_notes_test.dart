@@ -332,6 +332,10 @@ void main() {
         'владелец дал этапу «Ревью» ещё 30 минут',
       ),
       (
+        'stage review 45 minutes more by owner',
+        'владелец дал этапу «Ревью» ещё 45 минут',
+      ),
+      (
         'stage review one more round by owner',
         'владелец дал этапу «Ревью» ещё один круг',
       ),

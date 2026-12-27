@@ -21,6 +21,8 @@ struct SettingChangeRequest: Equatable, Sendable {
     var reset = false
     /// Say what it would do and change nothing.
     var preview = false
+    /// The owner knows what the change deletes for good and wants it.
+    var lossTold = false
     /// The owner's words that ask for it, as the session quotes them.
     var quote: String?
     /// Why, for the owner who answers it (task 560).
@@ -79,16 +81,21 @@ extension LiveHelperDaemon {
 
         let settled = await desk.settled
         let values = try await settingValues()
+        var payload = Self.trouble(settled, file: desk.store.url)
+        guard asked.keys != nil else {
+            payload["groups"] = Self.briefly(values)
+            payload["note"] = .string(
+                "This is the short list; name keys for what each does and allows, and its changes.")
+            return HelperRouteResponse(type: "settings", payload: payload)
+        }
         let around = settingSurroundings()
         let catalog = values.catalog
         // Asked of the window, so only for one who asks about these.
         let installed = await installed(for: asked.keys ?? [])
-        let specs = try asked.keys.map { keys in
-            try keys.map { key in
-                guard let spec = catalog[key] else { throw SettingRefusal.unknown(key) }
-                return spec
-            }
-        } ?? catalog.specs
+        let specs = try (asked.keys ?? []).map { key in
+            guard let spec = catalog[key] else { throw SettingRefusal.unknown(key) }
+            return spec
+        }
         let rows = specs.map { spec -> JSONValue in
             let byDefault = spec.byDefault(catalog.host)
             let value = values.value(of: spec.key) ?? byDefault
@@ -96,13 +103,11 @@ extension LiveHelperDaemon {
                 "key": .string(spec.key), "what": .string(spec.what), "value": value.json,
                 "default": byDefault.json, "allowed": .string(spec.kind(catalog.host).allowed),
             ]
-            // The whole list says only what is not so for nearly every one.
-            let changed = values.changed[spec.key] != nil
-            if changed || asked.keys != nil { fields["changed"] = .bool(changed) }
-            if spec.applies != .atOnce || asked.keys != nil { fields["applies"] = .string(spec.applies.words) }
+            fields["changed"] = .bool(values.changed[spec.key] != nil)
+            fields["applies"] = .string(spec.applies.words)
             fields["no_effect"] = spec.idle?(values, around).map(JSONValue.string)
             fields["unit"] = spec.unit.map(JSONValue.string)
-            fields["effect"] = spec.effect.map { .string($0(value, catalog.host)) }
+            fields["effect"] = spec.effect.map { .string($0(value, values)) }
             if case let .owner(place, _) = spec.lock {
                 fields["owner_confirms"] = .bool(true)
                 fields["where"] = place.map { .string("Saqlume's Settings, \($0)") }
@@ -113,25 +118,44 @@ extension LiveHelperDaemon {
                     fields["refused"] = Self.wire(refused.value, at: refused.at)
                 }
             }
-            if asked.keys != nil {
-                let changes = journal.changes.filter { $0.key == spec.key }.suffix(Self.changesOfOneShown)
-                fields["changes"] = .array(changes.reversed().map(Self.wire))
-            }
+            let changes = journal.changes.filter { $0.key == spec.key }.suffix(Self.changesOfOneShown)
+            fields["changes"] = .array(changes.reversed().map(Self.wire))
             return .object(fields)
         }
+        payload["settings"] = .array(rows)
+        payload["installed"] = installed.map(JSONValue.object)
+        return HelperRouteResponse(type: "settings", payload: payload)
+    }
+
+    /// The file and what is wrong in it.
+    private static func trouble(_ settled: SettingsReading.Settled, file: URL) -> [String: JSONValue] {
         let problems = settled.reading.problems
         var payload: [String: JSONValue] = [
-            "settings": .array(rows),
-            "file": .string(Self.homeRelative(
-                desk.store.url.path, home: FileManager.default.homeDirectoryForCurrentUser.path)),
-            "problems": .array(problems.prefix(Self.settingProblemsShown).map(Self.wire)),
+            "file": .string(homeRelative(file.path, home: FileManager.default.homeDirectoryForCurrentUser.path)),
+            "problems": .array(problems.prefix(settingProblemsShown).map(wire)),
             "problems_count": .number(Double(problems.count)),
-            "other": .array(problems.filter { $0.kind == .unknown }.prefix(Self.settingProblemsShown)
+            "other": .array(problems.filter { $0.kind == .unknown }.prefix(settingProblemsShown)
                 .compactMap { $0.key.map(JSONValue.string) }),
         ]
-        payload["installed"] = installed.map(JSONValue.object)
         payload["file_trouble"] = settled.trouble.map { .string($0.words) }
-        return HelperRouteResponse(type: "settings", payload: payload)
+        return payload
+    }
+
+    /// Every setting in a line, by the first word of its key: a session finds
+    /// the one the owner means by what it does, and asks about it alone.
+    private static func briefly(_ values: SettingValues) -> JSONValue {
+        let catalog = values.catalog
+        var groups: [String: [JSONValue]] = [:]
+        for spec in catalog.specs {
+            let byDefault = spec.byDefault(catalog.host)
+            let value = values.value(of: spec.key) ?? byDefault
+            var line = "\(spec.key) = \(value.literal)"
+            if value != byDefault { line += " (default \(byDefault.literal))" }
+            line += ": \(spec.brief)"
+            if case .owner = spec.lock { line += "; owner confirms" }
+            groups[String(spec.key.prefix { $0 != "." }), default: []].append(.string(line))
+        }
+        return .object(groups.mapValues(JSONValue.array))
     }
 
     /// Changes one setting on the owner's words, said to this session or in
@@ -150,10 +174,14 @@ extension LiveHelperDaemon {
             try await askedValue(asked), of: spec, in: await desk.values)
 
         let outcome: SettingsDesk.Outcome
+        let lost: String?
         do {
+            let seen = try await desk.preview(asked.key, to: value, from: from)
+            lost = spec.lost(from: seen.was, to: seen.now)
             if asked.preview {
-                outcome = try await desk.preview(asked.key, to: value, from: from)
+                outcome = seen
             } else {
+                if let lost, !asked.lossTold { throw SettingRefusal.loses(asked.key, lost) }
                 let agent = try await trackerAgent(context)
                 var heard = heardPrompts(heardBy: agent.holder, process: agent.process)
                 // A project may have no tracker.
@@ -188,16 +216,23 @@ extension LiveHelperDaemon {
             "in_effect": .bool(!asked.preview && !spec.applies.needsRestart && idle == nil),
         ]
         payload["no_effect"] = idle.map(JSONValue.string)
-        if asked.preview { payload["preview"] = .bool(true) }
+        if asked.preview {
+            payload["preview"] = .bool(true)
+            payload["loses"] = lost.map(JSONValue.string)
+        }
         if let effect = spec.effect {
-            payload["effect_was"] = .string(effect(outcome.was, catalog.host))
-            payload["effect_now"] = .string(effect(outcome.now, catalog.host))
+            payload["effect_was"] = .string(effect(outcome.was, values))
+            payload["effect_now"] = .string(effect(outcome.now, values))
         }
         var note = asked.preview
             ? "Nothing changed: this is what it would do."
             : "Tell the owner what it was, what it is now and what that does."
         if asked.key == Setting.runsAtOnce.key, let runs = await loadDeskWiring.desk?.state().holders.count, runs > 0 {
             note += " \(runs) \(runs == 1 ? "run" : "runs") under way go on to the end with the share they began with."
+        }
+        if asked.key == Setting.lidReleaseCharge.key, case let .integer(percent) = outcome.now,
+           asked.preview ? lidWouldGo(at: percent) : lidReleaseGrace != nil {
+            note += " The lid is shut and the charge is under it: the lid is let go in two minutes."
         }
         if let more = unchecked { note += " \(more)" }
         payload["note"] = .string(note)
@@ -301,6 +336,11 @@ enum SettingRefusal: Error, Equatable, Sendable {
     case noFrom(String)
     /// It is this now, and not what the new value was made from.
     case movedOn(String, SettingValue)
+    /// It does not go with the value of another one: that, its value, and the
+    /// side of it this one has to be on.
+    case against(String, String, SettingValue, SettingPair.Side)
+    /// It would delete this for good.
+    case loses(String, String)
     /// This computer has none such; what it has.
     case notInstalled(String, String)
     /// Of a setting under the owner's lock (task 560).
@@ -318,6 +358,7 @@ enum SettingRefusal: Error, Equatable, Sendable {
         case let .ownerWord(key): self = .ownerWord(key)
         case let .ownerOnly(key): self = .ownerOnly(key)
         case let .movedOn(key, value): self = .movedOn(key, value)
+        case let .against(key, other, value, side): self = .against(key, other, value, side)
         case let .needs(key, _): self = .notAllowed(key, "off until what it needs is there")
         case .file(.busy): self = .busy
         case let .file(failure): self = .file(failure.words)
@@ -336,6 +377,8 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .incomplete: "setting_not_allowed"
         case .noFrom: "setting_no_from"
         case .movedOn: "setting_moved_on"
+        case .against: "setting_against_another"
+        case .loses: "setting_loses"
         case .notInstalled: "setting_not_installed"
         case .noReason: "setting_no_reason"
         case .refused: "setting_refused"
@@ -369,6 +412,14 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case let .movedOn(key, value):
             "Nothing changed: \(key) is no longer what you made the new value from. It is \(value.literal) now: "
                 + "make the owner's change in that and send it, with that in from."
+        case let .against(key, other, value, side):
+            "Nothing changed: \(key) has to be \(side.words) \(other), and that is \(value.literal) in the settings "
+                + "file. If the owner's words cover it, change \(other) first and then this; else ask them."
+        case let .loses(key, lost):
+            "Nothing changed: a smaller \(key) deletes for good, and no greater value brings it back: \(lost). Tell "
+                + "the owner that, and once they say to go on, send the same with loss_told: true and those words in "
+                + "quote. If set_setting has no loss_told here, this session began before Saqlume was updated, and "
+                + "can do it once it is restarted."
         case let .notInstalled(key, has):
             "Nothing changed: this computer has no such value for \(key). It has: \(has)."
         case let .noReason(key):
@@ -438,6 +489,7 @@ extension SettingsFile.Problem.Kind {
         case .repeated: "repeated"
         case .ownerOnly: "owner_only"
         case .needs: "needs"
+        case .against: "against"
         }
     }
 }

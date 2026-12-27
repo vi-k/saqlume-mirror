@@ -17,9 +17,9 @@ struct LoadRunSettings {
     /// The file queue's folder (`scripts/check_queue.sh`): the files the
     /// desk hands out are locked here.
     var placesDirectory: String = DirectoryLoadPlaceFiles.defaultDirectory
-    /// How many places there are now, read with no helper; nil keeps the
-    /// number told with the place.
-    var placesNow: (() -> Int)? = nil
+    /// The settings now, read with no helper, for how many places there are;
+    /// nil keeps the number told with the place.
+    var settingsNow: (() -> SettingValues)? = nil
     /// The wrapper's own environment: the command's, with the run's
     /// variables set over it.
     var environment: [String: String]
@@ -308,9 +308,11 @@ final class LoadRunClient {
                 // not see it (the review of task 543, round 3, finding 1).
                 note("no helper to tell a wait from a circle (\(reason)): going at once, with no place")
                 let machine = ProcessInfo.processInfo
+                let values = settings.settingsNow?()
                 let share = LoadShare.of(
                     ncpu: machine.processorCount, memsize: machine.physicalMemory,
-                    places: settings.placesNow?() ?? LoadBook.defaultPlaces)
+                    places: values?[.runsAtOnce] ?? LoadBook.defaultPlaces,
+                    memoryPercent: values?[.memoryShare] ?? LoadShare.memoryPercent)
                 return .nested(share, outer: LoadToken.random())
             }
             return .unqueued(reason, why)
@@ -1163,7 +1165,7 @@ final class LoadRunClient {
         /// once would each count the other out.
         private func lockAlone(_ now: Double) {
             guard standing != nil, let held = place else { return }
-            let places = max(1, settings.placesNow?() ?? held.places)
+            let places = max(1, settings.settingsNow?()[.runsAtOnce] ?? held.places)
             let files = DirectoryLoadPlaceFiles(directory: settings.placesDirectory)
             for number in 1...places {
                 switch client.lock(number) {

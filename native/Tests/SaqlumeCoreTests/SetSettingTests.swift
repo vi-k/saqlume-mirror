@@ -224,7 +224,7 @@ final class SetSettingTests: XCTestCase {
                 .describeSettings(SettingsQuestion()), context: caller(4_501).naming(thread: thread))
         }
         let own = try await read(Self.first)
-        XCTAssertNotNil(own.payload["settings"])
+        XCTAssertNotNil(own.payload["groups"])
         try await refused("foreign_session") { try await read(Self.second) }
     }
 
@@ -232,23 +232,87 @@ final class SetSettingTests: XCTestCase {
 
     func testASessionReadsEverySettingWithWhatIsWrongInTheFile() async throws {
         try Data("runs.at_once = 3\nruns.atonce = 4\nnonsense\n".utf8).write(to: file)
-        let read = try await describe()
+        let read = try await describe(SettingsQuestion(keys: [runs]))
         guard case let .array(rows)? = read.payload["settings"], case let .object(row)? = rows.first,
               case let .array(problems)? = read.payload["problems"], case let .object(problem)? = problems.first
         else { return XCTFail("\(read.payload)") }
-        XCTAssertEqual(rows.count, SettingCatalog.all.count)
+        XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(row["key"], .string(runs))
         XCTAssertEqual(row["value"], .number(3))
         XCTAssertEqual(row["default"], .number(2))
         XCTAssertEqual(row["changed"], .bool(true))
         XCTAssertEqual(row["allowed"], .string("a whole number from 1 to \(SettingHost.current.cores)"))
         XCTAssertNotNil(row["effect"])
-        XCTAssertNil(row["changes"])
+        guard case let .array(changes)? = row["changes"] else { return XCTFail("\(row)") }
+        XCTAssertEqual(changes.count, 1)
         XCTAssertEqual(problems.count, 2)
         XCTAssertEqual(problem["line"], .number(2))
         XCTAssertEqual(problem["kind"], .string("unknown"))
         XCTAssertEqual(read.payload["other"], .array([.string("runs.atonce")]))
         try await refused("setting_unknown") { try await self.describe(SettingsQuestion(keys: ["runs.atonce"])) }
+    }
+
+    /// Asked for nothing in particular, it answers with a line a setting, short
+    /// enough to be read whole however many there are.
+    func testWithNoKeysEverySettingIsALine() async throws {
+        try Data("runs.at_once = 3\n".utf8).write(to: file)
+        let read = try await describe()
+        guard case let .object(groups)? = read.payload["groups"], case let .array(runs)? = groups["runs"] else {
+            return XCTFail("\(read.payload)")
+        }
+        let lines = groups.values.flatMap { group -> [String] in
+            guard case let .array(lines) = group else { return [] }
+            return lines.compactMap { if case let .string(line) = $0 { line } else { nil } }
+        }
+        XCTAssertEqual(lines.count, SettingCatalog.all.count)
+        for spec in SettingCatalog.all {
+            XCTAssertEqual(lines.filter { $0.hasPrefix(spec.key + " = ") && $0.contains(spec.brief) }.count, 1, spec.key)
+        }
+        XCTAssertTrue(runs.contains { if case let .string(line) = $0 {
+            line.hasPrefix("runs.at_once = 3 (default 2): ")
+        } else { false } })
+        XCTAssertTrue(lines.contains { $0.hasPrefix("agents.watch = ") && $0.hasSuffix("; owner confirms") })
+        XCTAssertNil(read.payload["settings"])
+        let size = try JSONEncoder().encode(JSONValue.object(read.payload)).count
+        XCTAssertLessThan(size, 8 * 1_024)
+    }
+
+    // MARK: - What it costs and what it goes with
+
+    func testWhatDeletesForGoodIsToldFirst() async throws {
+        try await hear("храни историю неделю")
+        func ask(_ days: Int, preview: Bool = false, told: Bool = false) async throws -> HelperRouteResponse {
+            var asked = SettingChangeRequest(
+                key: "history.days", value: .number(Double(days)), preview: preview, quote: "храни историю неделю")
+            asked.lossTold = told
+            return try await self.ask(asked)
+        }
+        let seen = try await ask(7, preview: true)
+        guard case let .string(lost)? = seen.payload["loses"] else { return XCTFail("\(seen.payload)") }
+        XCTAssertTrue(lost.contains("incidents"), lost)
+        try await refused("setting_loses") { try await ask(7) }
+        XCTAssertNil(try? Data(contentsOf: file))
+        _ = try await ask(7, told: true)
+        // More loses nothing, and says so by saying nothing.
+        let more = try await ask(60, preview: true)
+        XCTAssertNil(more.payload["loses"])
+        _ = try await ask(60)
+        let kept = await running.daemon.tuned[.historyDays]
+        XCTAssertEqual(kept, 60)
+    }
+
+    func testHalfAPairIsNotPutPastTheOther() async throws {
+        try await hear("телефон на час самое большее")
+        func ask(_ key: String, _ minutes: Int) async throws -> HelperRouteResponse {
+            try await self.ask(SettingChangeRequest(
+                key: key, value: .number(Double(minutes)), quote: "телефон на час самое большее"))
+        }
+        try await refused("setting_against_another") { try await ask("devices.longest_term", 60) }
+        XCTAssertNil(try? Data(contentsOf: file))
+        _ = try await ask("devices.default_term", 60)
+        _ = try await ask("devices.longest_term", 60)
+        let values = running.daemon.tuned
+        XCTAssertEqual(values[.leaseLongest], 60)
     }
 
     func testTheChangesAreToldTheLatestFirst() async throws {

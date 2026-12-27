@@ -51,6 +51,7 @@ extension Snapshot {
         "limitCalls": "kept: they name logins, never a session",
         "settingsProblems": "kept: the owner's own file",
         "windowSettings": "kept: the owner's own window",
+        "helperValues": "kept: numbers of the owner's settings",
         "settingAsks": "kept: only an own session may ask, and the rest is the owner's own file",
         "settingAsksMore": "kept: how many more",
         "loadDesk": "a foreign session's run keeps its place and command, not the session's id or name",
@@ -124,6 +125,7 @@ extension Snapshot {
             .showing(limitCalls: limitCalls)
             .showing(settingsProblems: settingsProblems)
             .showing(windowSettings: windowSettings)
+            .showing(helperValues: helperValues)
             .showing(settingAsks: settingAsks, more: settingAsksMore)
             .showing(loadDesk: loadDesk.map(own.shown))
             .showing(queues: queues?.map(own.shown), proposals: queueProposals?.map(own.shown))

@@ -14,6 +14,9 @@ extension TrackerWorkflowStandard38 {
         let changes: [(old: String, new: String)] = switch language {
         case .en: [
             (
+                "out too, the first \"continue\" gives half an hour, the second the round.",
+                "out too, the first \"continue\" gives more time, the second the round."),
+            (
                 #"""
                 Gather what goes into the release: describe_tracker gives its tasks. Make
                 sure each of them is done and sum up the changes for users. If the project's
@@ -165,6 +168,8 @@ extension TrackerWorkflowStandard38 {
                 """#),
         ]
         case .ru: [
+            (
+                "первое «продолжай» даёт полчаса, второе —", "первое «продолжай» даёт время, второе —"),
             (
                 #"""
                 Собери, что входит в выпуск: его задачи отдаёт describe_tracker. Убедись,

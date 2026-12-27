@@ -5,6 +5,7 @@ import '../console/console_font.dart';
 import '../console/drawer_colour.dart' show historyPaint;
 import '../console/drawer_line.dart' show drawerLineColours;
 import '../console/session_words.dart' show recommendedSign;
+import '../core/model/helper_numbers.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_text.dart' show mdColumns;
@@ -788,6 +789,7 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
     final prefix = widget.keyPrefix;
     final accepted = actions.accepted;
     final skipping = actions.acceptedSkipping;
+    final moreMinutes = HelperNumbers.of(context, HelperNumber.moreTimeMinutes);
     final onMoves = widget.onMoves;
     final buttons = <Widget>[
       if (actions.unfinished.isNotEmpty && onMoves != null)
@@ -835,7 +837,7 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
               onPressed: () => _answer(TrackerLimitAction.oneMore),
               child: Text(
                 actions.moreTimeOnly
-                    ? words.trackerLimitMoreTime
+                    ? words.trackerLimitMoreTime(moreMinutes)
                     : words.trackerLimitOneMore,
               ),
             ),
@@ -903,7 +905,10 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
                       '#${actions.number} ${actions.phrase}',
                     )
                   : words.trackerLimitContinueByWord) +
-              words.trackerLimitByWordGives(trackerLimitWordGives(actions))
+              words.trackerLimitByWordGives(
+                trackerLimitWordGives(actions),
+                moreMinutes,
+              )
         : trackerStageByWordLine(words, actions);
     final asked = actions.held
         ? words.trackerStageAnswerFirst(actions.asked.first)

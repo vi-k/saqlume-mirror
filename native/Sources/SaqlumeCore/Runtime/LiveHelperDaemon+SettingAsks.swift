@@ -48,8 +48,8 @@ extension LiveHelperDaemon {
         ]
         payload["no_effect"] = idle.map(JSONValue.string)
         if let effect = spec.effect {
-            payload["effect_was"] = .string(effect(was, host))
-            payload["effect_now"] = .string(effect(wanted, host))
+            payload["effect_was"] = .string(effect(was, values))
+            payload["effect_now"] = .string(effect(wanted, values))
         }
         if asked.preview || was == wanted {
             payload["now"] = wanted.json
