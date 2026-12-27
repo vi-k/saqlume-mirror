@@ -153,6 +153,19 @@ final class LandingWorkTests: XCTestCase {
         XCTAssertEqual(stand.tip("main"), main)
     }
 
+    /// Where the branch was when it first came: a refused landing leaves it on
+    /// a newer target, and what came with it is still news.
+    func testTheCheckIsToldWhereTheBranchWasBefore() throws {
+        apart()
+        let before = stand.git("merge-base", "main", "fix")
+        let seen = stand.root.appendingPathComponent("seen")
+        let line = "echo $SAQLUME_LANDING_BASE >> '\(seen.path)'; "
+        XCTAssertEqual(try stand.land("fix", check: line + "exit 1"), 10, stand.words)
+        XCTAssertNotEqual(stand.git("merge-base", "main", "fix"), before)
+        XCTAssertEqual(try stand.land("fix", check: line), 0, stand.words)
+        XCTAssertEqual(try String(contentsOf: seen, encoding: .utf8), "\(before)\n\(before)\n")
+    }
+
     // MARK: - The target moves meanwhile
 
     private func commitOnMain(times: String) -> String {

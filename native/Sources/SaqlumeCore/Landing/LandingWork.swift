@@ -60,7 +60,7 @@ struct LandingWork {
             }
             let base = try notes.base(ready, in: repository)
             let to = try takeIn(ready)
-            try check(ready, to: to, notes: notes)
+            try check(ready, base: base, to: to, notes: notes)
             if try forward(ready, to: to) {
                 notes.forget()
                 // It is in, and an owner's stop that came late undoes nothing.
@@ -145,7 +145,7 @@ struct LandingWork {
 
     // MARK: - The check
 
-    private func check(_ ready: LandingRepository.Ready, to: String, notes: Notes) throws {
+    private func check(_ ready: LandingRepository.Ready, base: String, to: String, notes: Notes) throws {
         guard let line = rule.check else {
             say("the project names no check")
             return
@@ -159,7 +159,7 @@ struct LandingWork {
             line, in: ready.copy,
             adding: [
                 "SAQLUME_LANDING_BRANCH": order.branch, "SAQLUME_LANDING_INTO": order.into,
-                "SAQLUME_LANDING_FROM": ready.target, "SAQLUME_LANDING_TO": to,
+                "SAQLUME_LANDING_FROM": ready.target, "SAQLUME_LANDING_TO": to, "SAQLUME_LANDING_BASE": base,
             ], log: descriptor)
         let said = (try? Data(contentsOf: URL(fileURLWithPath: log))).map { String(decoding: $0, as: UTF8.self) } ?? ""
         guard code == 0 else {

@@ -110,8 +110,8 @@ enum OwnSessionRule {
 ///
 /// A session that is gone for a while — a helper restarted, monitoring off,
 /// the Mac asleep — stays his; one not seen for `forgetAfter` has ended. The
-/// moment it was seen is written at most once a day, so the cycle does not
-/// write the settings file every five seconds.
+/// moment it was seen is written at most once a day, or a 24th of a shorter
+/// term, so the cycle does not write the settings file every five seconds.
 enum OwnSessionUpkeep {
     static let forgetAfter: TimeInterval = 30 * 86_400
     static let touchAfter: TimeInterval = 86_400
@@ -129,6 +129,7 @@ enum OwnSessionUpkeep {
         forgetAfter: TimeInterval = OwnSessionUpkeep.forgetAfter
     ) -> [OwnSessionEntry]? {
         let seenKeys = Set(seen.flatMap(OwnSessionRule.keys(of:)))
+        let touchAfter = min(touchAfter, forgetAfter / 24)
         var next: [OwnSessionEntry] = []
         for entry in entries {
             guard let key = OwnSessionKey(raw: entry.key) else { continue }

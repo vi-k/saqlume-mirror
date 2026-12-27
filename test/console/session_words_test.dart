@@ -73,7 +73,12 @@ void main() {
   late List<Uri> opened;
   late ConsoleLinks links;
 
+  /// A repository made or taken away, as the window's `GitPresence` tells.
+  late ValueNotifier<int> repository;
+
   setUp(() {
+    repository = ValueNotifier(0);
+    addTearDown(repository.dispose);
     opened = [];
     root = Directory.systemTemp.createTempSync('session_words_test');
     final home = root.resolveSymbolicLinksSync();
@@ -178,7 +183,7 @@ void main() {
         held: held,
         inks: inks,
       ),
-      SessionStatusLine(session: session, watch: watch),
+      SessionStatusLine(session: session, watch: watch, repository: repository),
     ],
   );
 
@@ -4913,6 +4918,16 @@ void main() {
     await pump(tester, session(plain.resolveSymbolicLinksSync()));
 
     expect(heading(tester), 'panel  ·  working 3 min  ·  plain');
+
+    // One made there is told of (task 593).
+    Directory('${plain.path}/.git').createSync();
+    File('${plain.path}/.git/HEAD').writeAsStringSync('ref: refs/heads/new\n');
+    repository.value++;
+    await tester.pumpAndSettle();
+    expect(heading(tester), contains('new'));
+    await tester.pumpWidget(const SizedBox());
+    repository.value++;
+    expect(tester.takeException(), isNull);
   });
 }
 

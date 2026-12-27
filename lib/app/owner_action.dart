@@ -304,6 +304,9 @@ enum OwnerAction {
   /// A commit's page or a pull request in the browser: `what`.
   webOpen,
 
+  /// The button of the Git tab that makes a repository.
+  repositoryStart,
+
   // Devices, processes, worktrees, the load desk.
 
   /// A button of a device's row: `what`.

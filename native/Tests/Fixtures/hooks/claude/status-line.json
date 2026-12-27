@@ -25,7 +25,7 @@
   },
   "context_window": {
     "total_input_tokens": 61234,
-    "total_output_tokens": 9876,
+    "total_output_tokens": 987600005231,
     "context_window_size": 200000,
     "used_percentage": 31,
     "remaining_percentage": 69,
@@ -33,7 +33,7 @@
       "input_tokens": 412,
       "output_tokens": 1834,
       "cache_creation_input_tokens": 2210,
-      "cache_read_input_tokens": 58612
+      "cache_read_input_tokens": 586120007419
     }
   },
   "exceeds_200k_tokens": false,
@@ -58,7 +58,7 @@
     "4.2731",
     "total_output_tokens",
     "remaining_percentage",
-    "9876",
-    "58612"
+    "987600005231",
+    "586120007419"
   ]
 }

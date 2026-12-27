@@ -1121,7 +1121,12 @@ final class _ChosenState extends State<_Chosen> {
 /// The branch comes from a [GitWatch] of the line's own, following the
 /// session's folder while the line is there.
 final class SessionStatusLine extends StatefulWidget {
-  const SessionStatusLine({super.key, required this.session, this.watch});
+  const SessionStatusLine({
+    super.key,
+    required this.session,
+    this.watch,
+    this.repository,
+  });
 
   /// The line's height in the window's status bar ([WindowStatusBar]),
   /// which draws the ground and the line over it.
@@ -1133,6 +1138,10 @@ final class SessionStatusLine extends StatefulWidget {
   /// tests.
   final GitWatch Function()? watch;
 
+  /// Tells that a repository was made or taken away where the project or the
+  /// session is ([GitPresence]): the watch asks nobody outside git.
+  final Listenable? repository;
+
   @override
   State<SessionStatusLine> createState() => _SessionStatusLineState();
 }
@@ -1141,7 +1150,22 @@ final class _SessionStatusLineState extends State<SessionStatusLine> {
   late final GitWatch _watch = (widget.watch ?? GitWatch.new)();
 
   @override
+  void initState() {
+    super.initState();
+    widget.repository?.addListener(_watch.again);
+  }
+
+  @override
+  void didUpdateWidget(SessionStatusLine old) {
+    super.didUpdateWidget(old);
+    if (old.repository == widget.repository) return;
+    old.repository?.removeListener(_watch.again);
+    widget.repository?.addListener(_watch.again);
+  }
+
+  @override
   void dispose() {
+    widget.repository?.removeListener(_watch.again);
     _watch.dispose();
     super.dispose();
   }

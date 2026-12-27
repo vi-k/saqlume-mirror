@@ -2,9 +2,9 @@ import Foundation
 
 /// What a session asks to be done with a queue of its project, as it is put to
 /// the owner: other places or another purpose is another thing to ask.
-struct QueueProposal: Equatable, Sendable {
+struct QueueProposal: Codable, Equatable, Sendable {
     /// Nil to take the queue away.
-    struct Shape: Equatable, Sendable {
+    struct Shape: Codable, Equatable, Sendable {
         let places: Int
         let purpose: String
         /// How the branches are landed (task 545), of the name

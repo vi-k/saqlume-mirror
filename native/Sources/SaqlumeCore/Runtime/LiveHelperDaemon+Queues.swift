@@ -340,7 +340,7 @@ extension LiveHelperDaemon {
     /// is another than the one the session spoke of, and the owner's press
     /// would undo what they allowed since. Then the sessions are told all there
     /// is to tell.
-    private func settleQueueAsks(_ hall: QueueHall) {
+    func settleQueueAsks(_ hall: QueueHall) {
         func now(_ ask: QueueAsk) -> QueueProposal.Shape? {
             hall.store.shape(project: ask.proposal.project, name: ask.proposal.name)
         }
@@ -351,6 +351,25 @@ extension LiveHelperDaemon {
                     + "describe_queues, and propose anew if it is still needed.")
         }
         sayAnswers()
+    }
+
+    /// Before any session is answered: a new ask would write over the old.
+    func readQueueAsks(from folder: URL) {
+        let file = QueueAsksFile(folder: folder)
+        do {
+            queueAsks = try file.read()
+        } catch {
+            logFailure(component: "queue_asks", operation: "read", error: error)
+        }
+        queueAsksFile = file
+    }
+
+    func saveQueueAsks() {
+        do {
+            try queueAsksFile?.write(queueAsks.kept)
+        } catch {
+            logFailure(component: "queue_asks", operation: "write", error: error)
+        }
     }
 
     private func tell(_ ask: QueueAsk, _ words: String) {
@@ -375,12 +394,18 @@ extension LiveHelperDaemon {
         guard !queueAsks.all.isEmpty, shared.settings().monitoringEnabled, sessionRegistry.hasCycled else { return }
         let (sessions, shape) = sessionRegistry.sessionsAndShape()
         let before = queueAsks
-        queueAsks.follow { asked in
+        queueAsks.follow(at: dependencies.clock()) { asked in
             guard let now = Self.asker(asked.holder, row: asked.row ?? "", among: sessions, shape: shape) else {
                 return asked.row == nil ? asked : nil
             }
             var asked = asked
             (asked.row, asked.own) = (now.id, isOwn(now))
+            // A Codex thread stays who asked. Another agent's session has the
+            // id and the process it is in now: either may change next.
+            if now.vendor != .codex {
+                asked.process = now.rootIdentity
+                if let id = now.agentSessionID { asked.holder = "\(now.vendor.rawValue) \(id)" }
+            }
             return asked
         }
         if queueAsks != before { await publishIncidentSnapshot() }

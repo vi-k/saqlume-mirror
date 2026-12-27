@@ -162,6 +162,17 @@ final class PlaceWatchTests: XCTestCase {
         XCTAssertEqual(places.map(\.wanted), [5, nil])
     }
 
+    func testAPlaceWhoseCommandWaitsForTheOwnerIsNotWatched() {
+        let state = LoadEntryState.holding(place: 1, since: Self.start)
+        let asks = LoadEntry(
+            token: "o", connection: LoadConnection(1), ask: LoadAsk(label: "o", waitsOwner: true), since: Self.start,
+            seq: 0, turn: LoadTurn(at: Self.start, seq: 0), state: state)
+        let places = PlaceWatch.places(
+            in: [Self.landing: LoadWatched(holders: [asks, entry("h", state: state)], waiting: [], wouldGo: 1)],
+            wanted: [:])
+        XCTAssertEqual(places.map(\.token), ["h"])
+    }
+
     // MARK: - Parts
 
     /// [minutes] of looks, one in thirty seconds; the tokens the last named.

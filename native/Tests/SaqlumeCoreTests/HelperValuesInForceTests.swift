@@ -28,6 +28,36 @@ final class HelperValuesInForceTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    // MARK: - The lines of a session
+
+    /// The term is kept while the helper works, not only at its start.
+    func testTheLinesOfAQuietSessionGoAtTheirTerm() async throws {
+        let fixture = try DaemonFixture()
+        defer { fixture.remove() }
+        try write("sessions.summary_kept = 1\n", in: fixture)
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let (lines, talks) = (running.daemon.sessionSummaries, running.daemon.sessionConversations)
+        func say(_ id: String) throws {
+            try lines.set(vendor: .claude, sessionID: id, overall: "the lid", now: nil, at: fixture.clock.now())
+            talks.add(.answer, text: "done", vendor: .claude, sessionID: id, at: fixture.clock.now())
+        }
+        func known(_ id: String) -> [Bool] {
+            [lines.summary(vendor: .claude, ids: [id]) != nil,
+             talks.conversation(vendor: .claude, ids: [id])?.entries.isEmpty == false]
+        }
+        try say("quiet")
+        fixture.clock.advance(by: 86_400 - 60)
+        await running.daemon.runRetentionCycle()
+        XCTAssertEqual(known("quiet"), [true, true])
+        try say("busy")
+        fixture.clock.advance(by: 120)
+        await running.daemon.runRetentionCycle()
+        XCTAssertEqual(known("quiet"), [false, false])
+        XCTAssertEqual(known("busy"), [true, true])
+        await running.runtime.shutdown()
+    }
+
     // MARK: - The lid
 
     /// Raised over the charge of a lid held shut, the mark lets it go two

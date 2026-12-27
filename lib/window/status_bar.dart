@@ -88,6 +88,7 @@ final class WindowStatusBar extends StatefulWidget {
     required this.rule,
     required this.onSession,
     this.saving,
+    this.repository,
   });
 
   /// The bar's height: its line over the session's line.
@@ -128,6 +129,9 @@ final class WindowStatusBar extends StatefulWidget {
   /// The saving of the centre's project's tracker ([StatusBarSaving]); none
   /// in the tests of the rest.
   final TrackerSaving? saving;
+
+  /// See [SessionStatusLine.repository].
+  final Listenable? repository;
 
   @override
   State<WindowStatusBar> createState() => _WindowStatusBarState();
@@ -272,6 +276,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
                                         'session-status-line',
                                       ),
                                       session: session,
+                                      repository: widget.repository,
                                     ),
                             ),
                             if (kept != null) ...[

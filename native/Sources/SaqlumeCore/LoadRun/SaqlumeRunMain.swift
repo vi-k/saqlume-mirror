@@ -103,7 +103,9 @@ public enum SaqlumeRunMain {
                 say("saqlume-run: \(end.words)")
                 return end.code
             }
-            return QueueRunClient(queue: queue, label: options.label, command: command, settings: settings).run()
+            return QueueRunClient(
+                queue: queue, label: options.label, command: command, waits: options.waits, settings: settings
+            ).run()
         }
         var settings = LoadRunSettings(
             socketPath: socketPath(),

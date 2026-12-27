@@ -6575,6 +6575,21 @@ void main() {
         helper.publish(graded({'identical_descendants': 'high'}));
         await pumpEventQueue();
         expect(asked(), before + 4);
+        // The charge the lid is let go at is no setting of the snapshot's own
+        // settings (task 562).
+        for (var i = 0; i < 2; i++) {
+          helper.publish(
+            snapshotJson(
+              settings: {
+                ...settingsJson(),
+                'rule_sensitivities': {'identical_descendants': 'high'},
+              },
+              helperValues: {'sleep.lid_release_charge': 40},
+            ),
+          );
+          await pumpEventQueue();
+        }
+        expect(asked(), before + 5);
         // Described at medium still, and running at what is in force.
         helper.publish(graded({}));
         expect(controller.rules, hasLength(1));

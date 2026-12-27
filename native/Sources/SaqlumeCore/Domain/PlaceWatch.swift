@@ -136,13 +136,14 @@ struct PlaceWatch: Equatable, Sendable {
         return idle
     }
 
-    /// The places held in `queues`, each with who waits for it. `wanted` is
+    /// The places held in `queues`, each with who waits for it, but for one
+    /// whose command may wait for the owner. `wanted` is
     /// what the heavy runs asked for, by token.
     static func places(in queues: [QueueKey: LoadWatched], wanted: [String: TimeInterval]) -> [WatchedPlace] {
         let waiting = queues.flatMap { key, queue in queue.waiting.map { (queue: key, entry: $0) } }
         return queues.flatMap { key, queue in
             queue.holders.compactMap { entry in
-                guard case let .holding(_, since) = entry.state else { return nil }
+                guard case let .holding(_, since) = entry.state, !entry.ask.waitsOwner else { return nil }
                 return WatchedPlace(
                     token: entry.token, queue: key, heldSince: since, command: entry.ask.command,
                     label: entry.ask.label, session: entry.ask.session, thread: entry.ask.thread,

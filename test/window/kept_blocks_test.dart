@@ -109,11 +109,11 @@ void main() {
           .withTall(PanelTab.tracker, archive)
           .atPlace('/b')
           .withTall(PanelTab.tracker, archive)
-          .withTall(PanelTab.source, git)
-          .carriedToTab(archive, PanelTab.source)
+          .withTall(PanelTab.health, charts)
+          .carriedToTab(archive, PanelTab.health)
           .carriedToTab(archive, PanelTab.tracker);
       expect(layout.tallOn(PanelTab.tracker), isNull);
-      expect(layout.tallOn(PanelTab.source), git);
+      expect(layout.tallOn(PanelTab.health), charts);
       expect(layout.atPlace('/a').tallOn(PanelTab.tracker), isNull);
     });
 

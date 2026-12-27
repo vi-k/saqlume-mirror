@@ -374,6 +374,8 @@ struct QueuePlaceRequest: Equatable, Sendable {
     var within: [String] = []
     /// The queue its command stands in next (`LoadAsk.onward`).
     var onward: String?
+    /// `LoadAsk.waitsOwner`.
+    var waitsOwner = false
 }
 
 /// What an agent sends to take a phone, as it sent it. The durations stay

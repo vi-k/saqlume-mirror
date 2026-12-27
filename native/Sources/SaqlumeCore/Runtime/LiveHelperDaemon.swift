@@ -765,7 +765,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The projects' queues as they last changed (task 544), and what sessions
     /// ask of the owner about them.
     var queuesShown: [ProjectQueueState]?
-    var queueAsks = QueueAsks()
+    var queueAsks = QueueAsks() {
+        didSet { if queueAsks.kept != oldValue.kept { saveQueueAsks() } }
+    }
+    /// Nil till it was read: what is written before would be lost.
+    var queueAsksFile: QueueAsksFile?
     /// What the last cycle measured of heavy runs, laid over the desk by
     /// every snapshot published (task 150): its own field, as every grant
     /// replaces `loadDeskShown` with the desk's bare state.

@@ -49,6 +49,16 @@ struct LoadRunOptions: Equatable, Sendable {
         var step: Step = .first
     }
 
+    /// What a command of a queue waits for while it has its place (`--waits`,
+    /// task 546).
+    enum Waits: String, Equatable, Sendable {
+        /// Maybe the owner: its place is not idle for that.
+        case owner
+        /// No other queue, and it ends by itself: one inside another place may
+        /// wait for it with no helper to ask.
+        case none
+    }
+
     enum Mode: Equatable, Sendable {
         case run(command: [String])
         case hold(Hold)
@@ -63,6 +73,7 @@ struct LoadRunOptions: Equatable, Sendable {
     /// The project's queue to stand in (`--queue`, task 543); nil is the
     /// machine's queue of runs.
     var queue: String? = nil
+    var waits: Waits? = nil
     /// A landing (`--land`, task 545), which is no run of the machine's: the
     /// `mode` says nothing then.
     var land: Land? = nil
@@ -72,8 +83,8 @@ struct LoadRunOptions: Equatable, Sendable {
 
     static let usage = """
         usage: saqlume-run [--label LABEL] [--class idle] -- COMMAND [ARGUMENT ...]
-               saqlume-run --queue NAME [--label LABEL] -- COMMAND [ARGUMENT ...]
-               saqlume-run --queue @BRANCH [--label LABEL] -- COMMAND [ARGUMENT ...]
+               saqlume-run --queue NAME [--waits owner|none] [--label LABEL] -- COMMAND [ARGUMENT ...]
+               saqlume-run --queue @BRANCH [--waits owner|none] [--label LABEL] -- COMMAND [ARGUMENT ...]
                saqlume-run --land [BRANCH] [--into BRANCH] [--by rebase|merge] [--label LABEL]
                saqlume-run --hold --owner PID --ready FILE --notes FILE [--log FILE] [--class idle] --label LABEL --command WORDS
                saqlume-run --places
@@ -85,6 +96,7 @@ struct LoadRunOptions: Equatable, Sendable {
         var label: String?
         var loadClass: String?
         var queue: String?
+        var waits: Waits?
         var hold = false
         var owner: Int32?
         var ready: String?
@@ -111,6 +123,7 @@ struct LoadRunOptions: Equatable, Sendable {
             guard queue == nil || (!hold && loadClass == nil) else {
                 throw LoadRunUsageError("--queue goes with neither --hold nor --class")
             }
+            guard waits == nil || queue != nil else { throw LoadRunUsageError("--waits goes with --queue") }
             if landing {
                 guard !hold, queue == nil, loadClass == nil, owner == nil, ready == nil, notes == nil, log == nil,
                       command == nil
@@ -133,7 +146,7 @@ struct LoadRunOptions: Equatable, Sendable {
                 throw LoadRunUsageError("--owner, --ready, --notes, --log and --command are the holder's")
             }
             guard let first = rest.first, !first.isEmpty else { throw LoadRunUsageError("no command to run") }
-            return LoadRunOptions(label: label, mode: .run(command: rest), loadClass: loadClass, queue: queue)
+            return LoadRunOptions(label: label, mode: .run(command: rest), loadClass: loadClass, queue: queue, waits: waits)
         }
 
         while index < arguments.count {
@@ -150,6 +163,12 @@ struct LoadRunOptions: Equatable, Sendable {
                     throw LoadRunUsageError("--queue is not a queue's name: \(name)")
                 }
                 queue = name
+            case "--waits":
+                let word = try value(argument)
+                guard let named = Waits(rawValue: word) else {
+                    throw LoadRunUsageError("--waits is owner or none, not \(word)")
+                }
+                waits = named
             case "--hold": hold = true
             case "--land": landing = true
             case Land.Step.held.rawValue: land.step = .held

@@ -249,14 +249,15 @@ extension LiveHelperDaemon {
         if settingAsks != before { await publishIncidentSnapshot() }
     }
 
-    /// The session that asked as `holder` from `row`, where it is now.
+    /// The session that asked as `holder` from `row`, where it is now: after
+    /// `/clear` on its row under another id, and started anew, on another row
+    /// under its id.
     static func asker(
         _ holder: String, row: String, among sessions: [TrackedAgentSession], shape: ProcessTreeShape
     ) -> TrackedAgentSession? {
-        if case let .session(.codex, thread)? = trackerHolder(holder) {
-            return tracked(.codex, thread, sessions: sessions, shape: shape)
-        }
-        return sessions.first { $0.id == row }
+        guard case let .session(vendor, id)? = trackerHolder(holder) else { return sessions.first { $0.id == row } }
+        let named = tracked(vendor, id, sessions: sessions, shape: shape)
+        return vendor == .codex ? named : sessions.first { $0.id == row } ?? named
     }
 
     private func tell(_ ask: SettingAsk, _ words: String) {

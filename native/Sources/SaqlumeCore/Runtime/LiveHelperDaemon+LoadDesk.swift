@@ -58,6 +58,7 @@ extension LiveHelperDaemon {
             await hall.setTerms(terms)
         }
         await hall.watch({ await wiring.routine?.busy($0) }, show: { [weak self] in await self?.showQueues($0) })
+        readQueueAsks(from: foundation.paths.baseDirectory)
         loadDeskWiring.set(
             desk: desk,
             freezer: dependencies.runHands.freezer(holdsPlace: { process in
@@ -67,6 +68,8 @@ extension LiveHelperDaemon {
             priority: dependencies.runHands.priority,
             ledger: HeavyRunLedger(boxes: foundation.paths.runURL),
             hall: hall)
+        // The last helper may have ended between a queue's change and its word.
+        settleQueueAsks(hall)
         loadDeskWatch = Task { [weak self] in
             for await _ in changes {
                 let state = await desk.state()
@@ -317,7 +320,8 @@ extension LiveHelperDaemon {
                 session: found.flatMap(Self.sessionID),
                 sessionName: routine.map { "@\($0.routineKey) \($0.title)" } ?? found.flatMap(sessionName),
                 root: context.callerIdentity, keeper: context.callerIdentity, thread: context.thread,
-                within: place.within, ancestry: ancestry, onward: place.onward),
+                within: place.within, ancestry: ancestry, onward: place.onward,
+                waitsOwner: place.waitsOwner),
             since: place.since, holding: place.holding)
         switch await hall.take(take, in: key, desk: desk, connection: LoadConnection(connection)) {
         case .changing:

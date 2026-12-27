@@ -119,7 +119,7 @@ extension LiveHelperDaemon {
                     fields["refused"] = Self.wire(refused.value, at: refused.at)
                 }
             }
-            let changes = journal.changes.filter { $0.key == spec.key }.suffix(Self.changesOfOneShown)
+            let changes = journal.changes.filter { $0.moves(spec.key) }.suffix(Self.changesOfOneShown)
             fields["changes"] = .array(changes.reversed().map(Self.wire))
             return .object(fields)
         }

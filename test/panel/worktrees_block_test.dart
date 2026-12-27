@@ -111,6 +111,7 @@ void main() {
     bool editor = true,
     String? editorName,
     bool namesProject = true,
+    Listenable? repository,
   }) async {
     pressed = [];
     card.value = null;
@@ -135,6 +136,7 @@ void main() {
                       sessions: sessions,
                       home: home,
                       watch: watch,
+                      repository: repository,
                       onHover: (id, row, builder, actions) {
                         card.value = builder;
                         buttons.value = actions;
@@ -205,6 +207,30 @@ void main() {
     await pumpBlock(tester);
     expect(find.text('Worktree'), findsOneWidget);
     expect(find.text('No session is open'), findsOneWidget);
+  });
+
+  // Nothing outside git tells of one (task 593).
+  blockTest('a repository made there is told, and its checkout stands', (
+    tester,
+  ) async {
+    final plain = '$home/plain';
+    Directory(plain).createSync();
+    shownProject.show(plain);
+    final repository = ValueNotifier(0);
+    addTearDown(repository.dispose);
+    await pumpBlock(tester, repository: repository);
+    expect(find.text('plain is not in git'), findsOneWidget);
+    Directory('$plain/.git').createSync();
+    File('$plain/.git/HEAD').writeAsStringSync('ref: refs/heads/main\n');
+    await pumpBlock(tester, repository: repository);
+    expect(find.text('plain is not in git'), findsOneWidget);
+    repository.value++;
+    await tester.pump();
+    expect(find.text('plain is not in git'), findsNothing);
+    expect(find.byKey(ValueKey('worktree-$plain')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    repository.value++;
+    expect(tester.takeException(), isNull);
   });
 
   blockTest('a project outside git says so', (tester) async {

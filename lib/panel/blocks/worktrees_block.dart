@@ -101,6 +101,7 @@ class WorktreesBlock extends StatefulWidget {
     this.onCloseCard,
     this.sessionLink,
     this.watch,
+    this.repository,
   });
 
   /// Whose project is in the centre.
@@ -155,6 +156,10 @@ class WorktreesBlock extends StatefulWidget {
   /// tests.
   final WorktreeWatch Function()? watch;
 
+  /// Tells that a repository was made or taken away where the project or the
+  /// session is ([GitPresence]): the watch asks nobody outside git.
+  final Listenable? repository;
+
   /// The id of the card of the checkout at [path].
   static String rowId(String path) => 'worktree:$path';
 
@@ -170,6 +175,20 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
   Timer? _fading;
   DateTime? _fadesAt;
 
+  @override
+  void initState() {
+    super.initState();
+    widget.repository?.addListener(_watch.again);
+  }
+
+  @override
+  void didUpdateWidget(WorktreesBlock old) {
+    super.didUpdateWidget(old);
+    if (old.repository == widget.repository) return;
+    old.repository?.removeListener(_watch.again);
+    widget.repository?.addListener(_watch.again);
+  }
+
   void _answered() {
     if (widget.cardFor?.startsWith('worktree:') == true) {
       widget.onCardChanged?.call();
@@ -179,6 +198,7 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
   @override
   void dispose() {
     _fading?.cancel();
+    widget.repository?.removeListener(_watch.again);
     _watch
       ..removeListener(_answered)
       ..dispose();

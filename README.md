@@ -82,6 +82,14 @@ always stays. Closing the window leaves saqlume running: click its Dock icon to
 bring the window back. To have saqlume start with your Mac, use **Open at
 login** in the same section of the settings.
 
+**A project outside git.** Where neither the project's folder nor the one its
+session works in is in a git repository, the Source Control tab holds no blocks
+and takes none. It says so, with the button **Start a repository**, which runs
+`git init` in the project's folder: with no commit, and your files as they are.
+The blocks come once there is a repository, made by the button or by a
+session's command. A block you carried to the tab from another one shows on its
+own tab till then. The home folder and the root of the disk get no button.
+
 **Explorer.** The **Files** block shows the folder the console's session works
 in as a tree, its first row the branch, and **Open Files** above it lists the
 files open beside the console. A click on a file opens it in a tab that the
@@ -193,30 +201,30 @@ comment field and do not send, a comment, a reply or an edit, never goes by
 itself: it waits when you leave the tab, close it or quit, and comes back with
 the tab. A new task, epic or routine you have not created yet waits over a quit
 too: after the start its tab stands where it was, with all you typed. Where a
-project has no tracker, the Tracker tab and the project's page offer **Start a
-tracker**, and where it has a file of tasks such as `TODO.md`, **Move to a
-tracker** copies the file's open tasks into a new tracker, its sections
-becoming epics. The file stays as it is. The tracker stands in blocks of its
-own, and a task opens on its page (**Five blocks**, below). A click on a task's
-status mark, or **Mark as done** in its ⋯, marks it done, asking first while a
-session works on it or it waits to be shown, and **Drop the task** closes it as
-not done. A closed task or epic goes into the tracker's archive: the
-**Archive** block shows it, its tab opens read-only, and **Reopen** brings it
-back under its number. **Delete the task…** and **Delete the epic…** in their ⋯
-take an item away with its folder, after asking; an epic with tasks asks
-whether they go with it or stay where it stood, out of any epic. The window
-asks a session working on the item to stop. The item's number is not given out
-again. The tracker needs git: every change is a commit in its own history
-inside `.tracker/`, where a deleted or archived item stays. The folder is yours
-to keep out of a public git repository: the window offers to add it to
-`.gitignore`, and **Untrack** where the project's git has it. Agents read the
-tracker with the `describe_tracker` tool and write to it through saqlume with
-twenty-five more: `post_task` answers in a task's conversation, `take_task` and
-`set_task` take a task up and say it is ready for you to look at, `set_stage`
-moves it from stage to stage, `offer_task` offers you a task for a finding
-beyond the task the agent holds, `set_offer` makes such an offer a task for
-later when you ask for it in words, `ask_owner` asks you a question and
-`set_question` closes it on your words or takes it back, `answer_comments`
+project has no tracker, the Tracker tab, the Routines tab and the project's
+page offer **Start a tracker**, and where it has a file of tasks such as
+`TODO.md`, **Move to a tracker** copies the file's open tasks into a new
+tracker, its sections becoming epics. The file stays as it is. The tracker
+stands in blocks of its own, and a task opens on its page (**Five blocks**,
+below). A click on a task's status mark, or **Mark as done** in its ⋯, marks it
+done, asking first while a session works on it or it waits to be shown, and
+**Drop the task** closes it as not done. A closed task or epic goes into the
+tracker's archive: the **Archive** block shows it, its tab opens read-only, and
+**Reopen** brings it back under its number. **Delete the task…** and **Delete
+the epic…** in their ⋯ take an item away with its folder, after asking; an epic
+with tasks asks whether they go with it or stay where it stood, out of any
+epic. The window asks a session working on the item to stop. The item's number
+is not given out again. The tracker needs git: every change is a commit in its
+own history inside `.tracker/`, where a deleted or archived item stays. The
+folder is yours to keep out of a public git repository: the window offers to
+add it to `.gitignore`, and **Untrack** where the project's git has it. Agents
+read the tracker with the `describe_tracker` tool and write to it through
+saqlume with twenty-five more: `post_task` answers in a task's conversation,
+`take_task` and `set_task` take a task up and say it is ready for you to look
+at, `set_stage` moves it from stage to stage, `offer_task` offers you a task
+for a finding beyond the task the agent holds, `set_offer` makes such an offer
+a task for later when you ask for it in words, `ask_owner` asks you a question
+and `set_question` closes it on your words or takes it back, `answer_comments`
 answers your comments on the changes (**Comments on the changes**, above),
 `add_task` adds a task (one put off for later, or one in another project, only
 on your words, which the agent quotes), `add_epic` adds an epic, `add_release`
@@ -415,49 +423,51 @@ sooner, and **Waits on…** there changes what it waits on.
 in this order and each moved and folded as any other. In a project with no
 tracker the tab holds no blocks and takes none: it says so, with the button
 that starts one, and a block you carried there from another tab shows on its
-own tab until there is a tracker. **Releases** lists the open releases, the
-next one first, and the ring in its heading adds the closed ones under them;
-its + makes a new release. **In Progress** lists the tasks at work, waiting for
-you or returned, the tasks you may go on with after a wait, the epics and
-releases waiting at a gate, and the epics with a question you have to answer,
-those waiting for you first; its heading counts them and how many wait, and the
-person in it keeps only those waiting. **Backlog** lists the open and the
-waiting tasks, **Deferred** the deferred ones and **Archive** the closed ones,
-each with the epics among the tasks by number, a task of an epic under its
-epic. In the Backlog and In Progress an epic's section stands its tasks in
-groups, **In progress** (under way or waiting for you), **Pending** (open and
-waiting, the deferred ones last) and **Done** (done and dropped, archived too),
-each under a row with its count that folds it. All three are folded at first,
-and the window remembers each fold in each block; a search, a tag ticked in the
-funnel or the person of In Progress shows the tasks it finds whatever is
-folded. A task or an epic wears its state only where the heading over it does
-not say it already. The Archive has no groups. While a task's tab or page is
-shown, a fold over it, its group's or its epic's, keeps that task in sight in
-its frame; the fold stays as it was. A row under the title shows the stages as
-small cells, as **Compact** does, the current one's name after them, and **on
-its own** after that; a release shows its count of tasks after its cells. The
-session holding a task or leading an epic is named in its card, not on its row.
-The + of the Backlog makes an open task, the + of the Deferred a deferred one;
-the Archive has none. The funnel in the heading of these three ticks which
-tasks it shows: by tag, each with its count, and by kind. The magnifier opens a
-line that finds a task by its number or the words of its title. While the
-filter hides tasks the heading says how many, and an × in the heading shows
-them all again. A tag pressed on a row, in a card or in a tab keeps only that
-tag's tasks. The tasks are not dragged: the **Epic** line in a task's card and
-tab moves it into another epic or out of any. A task you create scrolls into
-view; if the filter hides it, a line under the heading says so and **Show**
-brings the usual filter back. Every block wears the band and the ground of a
-section of the Agents panel in the same colour. An epic stands in its block as
-a section inside another there: in the block's colour a step on, its ground a
-step stronger, no line round it; its tasks are rows on that ground, one right
-under another, as sessions in a section. A release stands in the **Releases**
-block the same way. A line round anything in the tracker's blocks is the blue
-frame of where you are. The words of a row lean toward the colour of what it
-stands on, as a row's in a section of the Agents panel: its block's colour, its
-epic's, or, in a release's section, that of the **Releases** block. Nothing
-quiet on a coloured plate keeps the grey: the pills **OPEN**, **WAITS**,
-**DEFERRED** and **CANCELLED**, the cards and their buttons lean to the plate's
-colour too, here, in a task's tab and at the top of the Conversation.
+own tab until there is a tracker. The **Routines** tab does the same, and a
+block carried from one of the two to the other shows on neither while there is
+no tracker. **Releases** lists the open releases, the next one first, and the
+ring in its heading adds the closed ones under them; its + makes a new release.
+**In Progress** lists the tasks at work, waiting for you or returned, the tasks
+you may go on with after a wait, the epics and releases waiting at a gate, and
+the epics with a question you have to answer, those waiting for you first; its
+heading counts them and how many wait, and the person in it keeps only those
+waiting. **Backlog** lists the open and the waiting tasks, **Deferred** the
+deferred ones and **Archive** the closed ones, each with the epics among the
+tasks by number, a task of an epic under its epic. In the Backlog and In
+Progress an epic's section stands its tasks in groups, **In progress** (under
+way or waiting for you), **Pending** (open and waiting, the deferred ones last)
+and **Done** (done and dropped, archived too), each under a row with its count
+that folds it. All three are folded at first, and the window remembers each
+fold in each block; a search, a tag ticked in the funnel or the person of In
+Progress shows the tasks it finds whatever is folded. A task or an epic wears
+its state only where the heading over it does not say it already. The Archive
+has no groups. While a task's tab or page is shown, a fold over it, its group's
+or its epic's, keeps that task in sight in its frame; the fold stays as it was.
+A row under the title shows the stages as small cells, as **Compact** does, the
+current one's name after them, and **on its own** after that; a release shows
+its count of tasks after its cells. The session holding a task or leading an
+epic is named in its card, not on its row. The + of the Backlog makes an open
+task, the + of the Deferred a deferred one; the Archive has none. The funnel in
+the heading of these three ticks which tasks it shows: by tag, each with its
+count, and by kind. The magnifier opens a line that finds a task by its number
+or the words of its title. While the filter hides tasks the heading says how
+many, and an × in the heading shows them all again. A tag pressed on a row, in
+a card or in a tab keeps only that tag's tasks. The tasks are not dragged: the
+**Epic** line in a task's card and tab moves it into another epic or out of
+any. A task you create scrolls into view; if the filter hides it, a line under
+the heading says so and **Show** brings the usual filter back. Every block
+wears the band and the ground of a section of the Agents panel in the same
+colour. An epic stands in its block as a section inside another there: in the
+block's colour a step on, its ground a step stronger, no line round it; its
+tasks are rows on that ground, one right under another, as sessions in a
+section. A release stands in the **Releases** block the same way. A line round
+anything in the tracker's blocks is the blue frame of where you are. The words
+of a row lean toward the colour of what it stands on, as a row's in a section
+of the Agents panel: its block's colour, its epic's, or, in a release's
+section, that of the **Releases** block. Nothing quiet on a coloured plate
+keeps the grey: the pills **OPEN**, **WAITS**, **DEFERRED** and **CANCELLED**,
+the cards and their buttons lean to the plate's colour too, here, in a task's
+tab and at the top of the Conversation.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
 its banner, opens it at its one place in the centre. One a session in
@@ -2353,7 +2363,12 @@ that the queue does not stop with it.
 A session of saqlume's whose command has held a place in a queue for half an
 hour while others wait is told so once, as with a heavy run (**A place held for
 nothing**, above). How much processor the command asks for does not matter
-here; the time it waits for a place in another queue does not count.
+here; the time it waits for a place in another queue does not count. A command
+that may wait for you, one that asks before it restarts something, says so with
+`--waits owner` after the queue's name, and its session is not told. With
+`--waits none` a command says that it waits for no other queue and ends by
+itself: while the helper does not answer, commands that hold a place in another
+queue can then wait behind it instead of being refused.
 
 ### Landing branches
 
@@ -2392,6 +2407,14 @@ changes, or put a file in the place of one git does not track, an ignored one
 too. The command exits with 0 when the branch is in, 2 when it cannot be
 landed as it is, 9 on a conflict, 10 when the check fails and 75 when it got no
 place. The check has no time limit: stop a hung one from its row.
+
+The check is told what is landed: `SAQLUME_LANDING_BRANCH` and
+`SAQLUME_LANDING_INTO` are the two branches, `SAQLUME_LANDING_FROM` is the
+target's commit before the landing, `SAQLUME_LANDING_TO` the commit being
+checked, and `SAQLUME_LANDING_BASE` the commit the branch had left the target
+at. So a check can look at the branch's own changes alone, `FROM` to `TO`, or
+name what came with the target, `BASE` to `FROM`: the last lines of a check
+that passed are shown to the session.
 
 A command of yours that needs a branch to stand still while it runs, a build of
 `main`, say, takes that branch's place with `--queue @main -- <command>`.

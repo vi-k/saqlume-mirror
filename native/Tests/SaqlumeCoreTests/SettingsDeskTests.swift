@@ -206,6 +206,80 @@ final class SettingsDeskTests: XCTestCase {
         XCTAssertEqual(found, [80, 90])
     }
 
+    /// Named, a value is the owner's: the other half, moved later, does not
+    /// count it anew.
+    func testAValueNamedStaysWhereItWasTheOneTheOtherGave() async throws {
+        let desk = desk()
+        func now(_ keys: String...) async -> [String?] {
+            let values = await desk.values
+            return keys.map { values.value(of: $0)?.literal }
+        }
+        // Both in one message, one after the other.
+        _ = try await set(desk, longest, 60)
+        _ = try await set(desk, term, 90)
+        _ = try await set(desk, longest, 180)
+        var found = await now(term, longest)
+        XCTAssertEqual(found, ["90", "180"])
+        // Named just as it was counted.
+        _ = try await set(desk, term, nil)
+        _ = try await set(desk, longest, 60)
+        let same = try await set(desk, term, 60)
+        XCTAssertEqual([same.was, same.now], [.integer(60), .integer(60)])
+        let again = try await set(desk, term, 60)
+        XCTAssertFalse(again.changed)
+        _ = try await set(desk, longest, 180)
+        found = await now(term, longest)
+        XCTAssertEqual(found, ["60", "180"])
+
+        _ = try await set(desk, resume, 15)
+        _ = try await set(desk, release, 10)
+        _ = try await set(desk, resume, 50)
+        found = await now(release, resume)
+        XCTAssertEqual(found, ["10", "50"])
+    }
+
+    /// «сделать логирование всех изменений» (the owner, 2026-12-26).
+    func testAValueNamedOverACountedOneIsInTheJournal() async throws {
+        let desk = desk()
+        _ = try await set(desk, longest, 60)
+        _ = try await set(desk, term, 90)
+        let journal = await desk.journal
+        let last = try XCTUnwrap(journal.last(of: term))
+        XCTAssertEqual([last.was, last.now], [.integer(60), .integer(90)], "it was 60, not the default")
+        XCTAssertEqual(journal.last(of: longest)?.now, .integer(90))
+    }
+
+    /// A choice of one half is a choice of the other it takes along: older
+    /// words undo neither.
+    func testOlderWordsDoNotUndoWhatWentAlong() async throws {
+        let desk = desk()
+        let earlier = clock.now
+        clock.pass(60)
+        /// By words said `earlier`, as `SettingPermission.words` has it.
+        func late(_ key: String, _ value: Int) async throws {
+            let author = said()
+            _ = try await desk.change(key, to: .integer(value)) { last in
+                if case let .session(_, _, _, wordsAt)? = last?.by, earlier < wordsAt { return nil }
+                return author
+            }
+        }
+        _ = try await set(desk, release, 40)
+        do {
+            try await late(resume, 25)
+            XCTFail("the release at 40 is undone")
+        } catch { XCTAssertEqual(error as? SettingsDesk.Refusal, .ownerWord(resume)) }
+
+        _ = try await set(desk, release, nil)
+        let next = self.desk()
+        _ = try await next.change(longest, to: .integer(300), by: said())
+        do {
+            _ = try await next.change(term, to: .integer(400)) { last in last == nil ? .window : nil }
+            XCTFail("the longest at 300 is undone")
+        } catch { XCTAssertEqual(error as? SettingsDesk.Refusal, .ownerWord(term)) }
+        // One that leaves the other half alone asks nothing of it.
+        _ = try await next.change(term, to: .integer(200)) { last in last == nil ? .window : nil }
+    }
+
     /// A mistyped line of the other half is the owner's to put right.
     func testAWrongLineOfTheOtherHalfIsNotWrittenOver() async throws {
         try edit("\(resume) = 35\n")

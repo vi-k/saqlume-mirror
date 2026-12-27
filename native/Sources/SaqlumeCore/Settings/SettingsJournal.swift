@@ -53,7 +53,8 @@ struct SettingChange: Equatable, Sendable {
 
     let at: Date
     let key: String
-    /// Nil for the default, here and in `now`.
+    /// Nil for the default, here and in `now`; in `now` also for a line that
+    /// went, though the other half of its pair may give it another value.
     let was: SettingValue?
     let now: SettingValue?
     let by: Author
@@ -162,6 +163,11 @@ extension SettingChange: Codable {
     }
 }
 
+extension SettingChange {
+    /// Whether it is a change of `key`, by name or along with its other half.
+    func moves(_ key: String) -> Bool { self.key == key || also?.key == key }
+}
+
 extension SettingChange.Author {
     var name: String {
         switch self {
@@ -204,8 +210,8 @@ struct SettingsJournal: Sendable {
     func last(of key: String) -> SettingChange? { changes.last { $0.key == key } }
 
     /// The last change of `key` somebody chose: what Saqlume had to do itself
-    /// takes no word of the owner's back.
-    func lastChosen(_ key: String) -> SettingChange? { changes.last { $0.key == key && $0.by != .helper } }
+    /// takes no word of the owner's back. Chosen with it is what went along.
+    func lastChosen(_ key: String) -> SettingChange? { changes.last { $0.moves(key) && $0.by != .helper } }
 
     /// What was in force when the journal was last written, by key: the
     /// settings changed from their defaults, to values they may still have.
@@ -228,12 +234,13 @@ struct SettingsJournal: Sendable {
             var chosen: [String: Int] = [:]
             for (index, one) in changes.enumerated() {
                 last[one.key] = index
-                if one.by != .helper { chosen[one.key] = index }
+                guard one.by != .helper else { continue }
+                chosen[one.key] = index
+                if let also = one.also { chosen[also.key] = index }
             }
             let from = changes.count - Self.kept
-            changes = changes.indices.filter {
-                $0 >= from || last[changes[$0].key] == $0 || chosen[changes[$0].key] == $0
-            }.map { changes[$0] }
+            let staying = Set(last.values).union(chosen.values)
+            changes = changes.indices.filter { $0 >= from || staying.contains($0) }.map { changes[$0] }
             behind = true
         }
         let whole = behind || !FileManager.default.fileExists(atPath: url.path)

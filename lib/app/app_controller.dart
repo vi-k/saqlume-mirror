@@ -94,6 +94,14 @@ typedef LeaseTold = ({
   ({String vendor, String sessionId, TrackerProcess? process})? to,
 });
 
+/// What the helper's description of the rules goes by.
+typedef _RuleSettings = ({
+  Map<String, String> grades,
+  Duration repeat,
+  Duration lid,
+  int charge,
+});
+
 /// The beat the application keeps time by, for what it hands in by name.
 const Ticker realTicker = _realTicker;
 
@@ -2172,22 +2180,22 @@ final class AppController extends ChangeNotifier {
   }
 
   /// The settings the helper's description of the rules depends on: the
-  /// sensitivities, how often Telegram repeats an alert and how long a shut
-  /// lid is held. None before the first snapshot.
-  ({Map<String, String> grades, Duration repeat, Duration lid})?
-  get _ruleSettings => switch (_snapshot?.settings) {
+  /// sensitivities, how often Telegram repeats an alert, how long a shut lid
+  /// is held and the charge it is let go at. None before the first snapshot.
+  _RuleSettings? get _ruleSettings => switch (_snapshot?.settings) {
     final settings? => (
       grades: settings.ruleSensitivities,
       repeat: settings.telegramUpdateInterval,
       lid: settings.lidHoldTimeLimit,
+      charge: HelperNumber.lidReleaseCharge.of(_snapshot?.helperNumbers),
     ),
     null => null,
   };
 
   /// [_ruleSettings] as they were when the rules at hand were asked for, and
   /// when they were last asked for at all.
-  ({Map<String, String> grades, Duration repeat, Duration lid})? _rulesAt;
-  ({Map<String, String> grades, Duration repeat, Duration lid})? _rulesAskedAt;
+  _RuleSettings? _rulesAt;
+  _RuleSettings? _rulesAskedAt;
 
   /// Asks for the rules again once the settings they go by are others,
   /// whoever changed them: an incident would be explained by the old numbers.
@@ -2199,6 +2207,7 @@ final class AppController extends ChangeNotifier {
     final asked = _rulesAskedAt ??= now;
     if (asked.repeat == now.repeat &&
         asked.lid == now.lid &&
+        asked.charge == now.charge &&
         mapEquals(asked.grades, now.grades)) {
       return;
     }

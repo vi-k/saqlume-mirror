@@ -144,6 +144,7 @@ class _PanelAppState extends State<PanelApp> {
                 ignore: _ignore,
                 links: null,
                 git: null,
+                repository: null,
                 tracker: tracker,
                 routineTerminals: null,
               ),

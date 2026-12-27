@@ -38,6 +38,10 @@ typedef TrackerBlockSources = ({
   /// shares; null where there is none.
   GitWatch? git,
 
+  /// Tells that a repository was made or taken away there ([GitPresence]);
+  /// null where nothing watches for one.
+  Listenable? repository,
+
   /// The window's task trackers; null where there are none.
   TrackerBook? tracker,
 

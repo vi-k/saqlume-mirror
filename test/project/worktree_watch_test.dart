@@ -288,4 +288,39 @@ void main() {
       subject.dispose();
     });
   });
+
+  test('again, a repository made in the same folder is followed, git looked '
+      'for anew', () {
+    fakeAsync((async) {
+      final plain = '${temporary.path}/plain';
+      Directory(plain).createSync();
+      var git = false;
+      final asked = <String>[];
+      var told = 0;
+      final subject = WorktreeWatch(
+        findGit: () => git ? '/opt/homebrew/bin/git' : null,
+        runner: (_) => (arguments, {required folder}) async {
+          asked.add('$folder ${arguments.first}');
+          return ProcessResult(0, 0, '', '');
+        },
+        watch: (_) => const Stream<String>.empty(),
+      )..addListener(() => told++);
+      subject.again();
+      expect(told, 0, reason: 'it follows nothing');
+      subject.follow(plain);
+      expect(subject.worktrees, isNull);
+
+      Directory('$plain/.git').createSync();
+      File('$plain/.git/HEAD').writeAsStringSync('ref: refs/heads/main\n');
+      git = true;
+      subject.follow(plain);
+      expect(subject.worktrees, isNull, reason: 'the same folder is not read');
+      subject.again();
+      expect(subject.worktrees?.single.branch, 'main');
+      expect(told, 1);
+      async.elapse(const Duration(seconds: 1));
+      expect(asked, contains('$plain status'));
+      subject.dispose();
+    });
+  });
 }

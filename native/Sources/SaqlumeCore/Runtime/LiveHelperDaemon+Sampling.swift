@@ -40,11 +40,20 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// Forgets the lines and the conversations of sessions quiet for longer
+    /// than the owner has them kept.
+    func keepSessionWords(for values: SettingValues) {
+        let span = values.seconds(.summaryKept, per: SettingValues.day)
+        sessionSummaries.keep(for: span, now: dependencies.clock())
+        sessionConversations.keep(for: span, now: dependencies.clock())
+    }
+
     /// Deletes what is past its time, in batches, to the end or for `limit`: a
     /// term made shorter leaves hundreds of thousands of samples to delete, and
     /// what is left waits for the next cycle.
     func runRetentionCycle(within limit: TimeInterval = 20) async {
         limitsProbe().dropUnusedFolders()
+        keepSessionWords(for: tuned)
         guard let persistence = store?.persistence else { return }
         let started = dependencies.monotonicClock()
         let terms = RetentionTerms(tuned)

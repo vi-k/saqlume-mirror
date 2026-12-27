@@ -12,6 +12,7 @@ import '../launch/launch_controller.dart';
 import '../launch/limits_poller.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../project/git_ignore_offers.dart';
+import '../project/git_presence.dart';
 import '../project/git_watch.dart';
 import '../project/watched_file.dart';
 import '../tracker/tracker_saving.dart';
@@ -34,6 +35,7 @@ class SaqlumeApp extends StatelessWidget {
     required this.watchedFiles,
     required this.gitIgnore,
     this.watchGit,
+    this.watchRepository,
     required this.launches,
     required this.chooseFolder,
     this.initialTheme,
@@ -64,6 +66,9 @@ class SaqlumeApp extends StatelessWidget {
   /// Makes the window's own watch of the console's checkout; none, a real
   /// one.
   final GitWatch Function()? watchGit;
+
+  /// See [SaqlumeWindow.watchRepository].
+  final GitPresence Function()? watchRepository;
 
   /// What new sessions are launched with and remembered by, and how they
   /// ask for a folder.
@@ -122,6 +127,7 @@ class SaqlumeApp extends StatelessWidget {
         watchedFiles: watchedFiles,
         gitIgnore: gitIgnore,
         watchGit: watchGit,
+        watchRepository: watchRepository,
         launches: launches,
         chooseFolder: chooseFolder,
         trackerSaving: trackerSaving,

@@ -734,10 +734,17 @@ and this project uses
 
 ### Changed
 
-- **With no tracker the Tracker tab holds no blocks.** It says that the project
-  has no tracker and has the button that starts one, and no block can be moved
-  there. A block you moved there from another tab shows on its own tab in such
-  a project, and is back on the Tracker tab where there is a tracker.
+- **With no tracker the Tracker and Routines tabs hold no blocks.** Each says
+  that the project has no tracker and has the button that starts one, and no
+  block can be moved there. A block you moved there from another tab shows on
+  its own tab in such a project, and is back where you put it where there is a
+  tracker.
+- **Outside git the Source Control tab holds no blocks.** It says that the
+  project has no repository and has the button that starts one, `git init` with
+  no commit, and no block can be moved there. A block you moved there from
+  another tab shows on its own tab in such a project. The blocks come by
+  themselves once there is a repository, whoever made it, and go when it is
+  gone.
 - **Files keep a tab each and go past the edge.** The files no longer go into
   one tab, **Files N**, where they do not fit: the tasks and the files stand in
   one strip that scrolls sideways, with a trackpad or the mouse wheel. The tab

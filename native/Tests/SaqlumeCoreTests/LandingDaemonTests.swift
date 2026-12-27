@@ -228,6 +228,19 @@ final class LandingDaemonTests: QueueDaemonCase {
         }
     }
 
+    func testARequestSaysThatItsCommandWaitsForTheOwner() throws {
+        var payload: [String: JSONValue] = [
+            "project": .string("/p"), "queue": .string("show"), "label": .string("show"),
+            "command": .array([.string("true")]), "cwd": .string("/p"), "waits_owner": .bool(true),
+        ]
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .takeQueuePlace, payload: payload),
+            .takeQueuePlace(QueuePlaceRequest(
+                project: "/p", queue: "show", label: "show", command: ["true"], cwd: "/p", waitsOwner: true)))
+        payload["waits_owner"] = .string("yes")
+        XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .takeQueuePlace, payload: payload))
+    }
+
     func testARequestOfABranchIsRead() throws {
         var payload: [String: JSONValue] = [
             "project": .string("/p"), "queue": .string("@fix/a=b"), "label": .string("→ main"),

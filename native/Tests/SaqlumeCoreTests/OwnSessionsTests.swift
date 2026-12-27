@@ -107,6 +107,24 @@ final class OwnSessionsTests: XCTestCase {
         XCTAssertNil(OwnSessionUpkeep.upkeep([today], seen: [Self.row("a")], now: Self.now))
     }
 
+    /// Kept for a day, it is forgotten a day after it was seen, not a day after
+    /// it was last written down.
+    func testAShortTermCountsFromWhenItWasSeen() {
+        var list = [OwnSessionEntry(key: "session:a", seenAt: Self.now)]
+        func cycle(_ after: TimeInterval, seen: Bool) {
+            list = OwnSessionUpkeep.upkeep(
+                list, seen: seen ? [Self.row("a")] : [], now: Self.now.addingTimeInterval(after),
+                forgetAfter: Self.day) ?? list
+        }
+        for minute in stride(from: 0.0, through: 23 * 60, by: 5) { cycle(minute * 60, seen: true) }
+        cycle(Self.day + 1, seen: false)
+        XCTAssertEqual(list.count, 1, "seen an hour ago")
+        cycle(46 * 3_600, seen: false)
+        XCTAssertEqual(list.count, 1, "seen 23 hours ago")
+        cycle(47 * 3_600 + 1, seen: false)
+        XCTAssertEqual(list, [])
+    }
+
     /// A helper restarted, monitoring off, the Mac asleep: the session comes
     /// back and must still be the owner's.
     func testAnEntryAbsentForTwentyNineDaysStays() {

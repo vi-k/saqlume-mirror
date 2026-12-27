@@ -48,18 +48,34 @@
 # errors of a debug build among it, goes to that file; `open` drops it
 # otherwise.
 #
-# A restart waits for the show under way and for another restart
-# (`scripts/landing.sh`); 6 is the exit code when they did not end in time.
+# A restart asked for by itself stands in the project's queue `show`, after the
+# show under way and those before it. One of them may restart the window
+# meanwhile, and then there is nothing left to do: exit code 0. Without the
+# queue — Saqlume is not installed, or the owner has not made it — it goes at
+# once and says so. A restart a show calls has the show's place.
+#
+# From the question to the owner on no signal ends the script, but KILL: their
+# «Выйти» would leave no window.
 #
 # Usage: [SAQLUME_APP_LOG=<file>] scripts/restart-app.sh [<bundle>]
+# By itself: restart-app.sh --instead-of <pid of the window or 0> <bundle>, with
+# the place of `show`.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# The window there was when the restart was asked for; nothing out of the queue.
+INSTEAD_OF=""
+if [[ "${1:-}" == --instead-of ]]; then
+  INSTEAD_OF="$2"
+  shift 2
+fi
 BUNDLE="${1:-${ROOT}/build/macos/Build/Products/Debug/saqlume.app}"
 # shellcheck source=scripts/window_lock.sh
 source "${ROOT}/scripts/window_lock.sh"
-# shellcheck source=scripts/landing.sh
-source "${ROOT}/scripts/landing.sh"
+# shellcheck source=scripts/queue.sh
+source "${ROOT}/scripts/queue.sh"
+# shellcheck source=scripts/old_locks.sh
+source "${ROOT}/scripts/old_locks.sh"
 # How long the quit waits for the owner's answer. AppleScript's own default is
 # two minutes, and an answer given after it still quits the window.
 PATIENCE=3600
@@ -141,14 +157,52 @@ copies() {
   done
 }
 
+# Waits for the shows and the restarts before this one, with the place of
+# `show`: exits with the code of the restart made there, or returns to make it
+# here when there is no such queue.
+stand_in_queue() {
+  local code=0 window
+  installed_run || return 0
+  window="$(holder)"
+  pass_signals_on
+  cd "${ROOT}"
+  run_child "${RUN}" --queue show --waits owner --label restart -- \
+    "${ROOT}/scripts/restart-app.sh" --instead-of "${window:-0}" "${BUNDLE}" ||
+    code=$?
+  ((code == 75)) || exit "${code}"
+}
+
+# Whether another restart has done it meanwhile.
+is_done() {
+  local window
+  [[ -n "${INSTEAD_OF}" ]] || return 1
+  window="$(holder)"
+  [[ -n "${window}" && "${window}" != "${INSTEAD_OF}" ]] || return 1
+  [[ " $(copies | tr '\n' ' ')" == *" ${window} "* ]]
+}
+
 # One restart at a time, and none while a show builds the bundle. A show calls
-# this script with the lock its own; one of a copy not rebased yet holds only
-# the lock of `main`, and waiting here for a newer show, which waits for that
-# lock, would stand both.
+# this script with the window's old lock its own; one older than task 537 holds
+# only the lock of `main`, and waiting here for a newer show, which waits for
+# those locks, would stand both.
 if ! held_above "${WINDOW_LOCK}" && ! held_above "${MAIN_LOCK}"; then
-  take_lock "${WINDOW_LOCK}" "${WINDOW_WAIT}" restart
+  if [[ -z "${INSTEAD_OF}" ]]; then
+    stand_in_queue
+    echo "restarting without the queue of the shows"
+  fi
+  trap drop_locks EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  take_lock "${WINDOW_LOCK}" restart
+  if is_done; then
+    echo "the window is restarted already: pid $(holder)"
+    exit 0
+  fi
 fi
 
+# osascript below too: it waits for the owner's answer.
+trap '' HUP INT TERM
 window="$(holder)"
 # Read before the quit, while it runs: what the waits below know it by.
 window_command=""
@@ -170,7 +224,8 @@ fi
 
 if [[ -n "${window}" ]]; then
   echo "asking the window (pid ${window}) to quit;" \
-    "a terminal running a command asks the owner first"
+    "a terminal running a command asks the owner first," \
+    "and no signal ends this script till they answer"
   # The answer comes back when the owner gives it: «Выйти» is 0, «Отмена»
   # -128, and the end of the patience -1712.
   answer="$(osascript -l JavaScript -e "${QUIT}" "${window}" "${PATIENCE}" 2>&1)" ||

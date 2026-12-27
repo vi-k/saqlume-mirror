@@ -327,19 +327,20 @@ final class WindowController extends ChangeNotifier {
       _change(_layout.withTrackerFilterUsual(block));
 
   /// The place the centre is at: the folder of its console's project, or
-  /// [noProjectPlace]. The right panel draws the tab remembered there, and the panels the blocks as they were left in the
-  /// project [blocks], its main checkout ([WindowLayout.blocksPlace]), with
-  /// no tracker there when [trackerAway] ([WindowLayout.trackerAway]).
+  /// [noProjectPlace]. The right panel draws the tab remembered there, and the
+  /// panels the blocks as they were left in the project [blocks], its main
+  /// checkout ([WindowLayout.blocksPlace]), which has none of [missing]
+  /// ([WindowLayout.missing]).
   /// Nothing is written: the place is the window's to say, and every memory
   /// is kept already.
   void showPlace(
     String place, {
     String? blocks,
-    bool trackerAway = false,
+    Set<TabNeed> missing = const {},
     ({String row, String path})? changes,
   }) {
     final next = _layout
-        .atPlace(place, blocks: blocks, trackerAway: trackerAway)
+        .atPlace(place, blocks: blocks, missing: missing)
         .atChanges(changes);
     if (identical(next, _layout)) return;
     _layout = next;

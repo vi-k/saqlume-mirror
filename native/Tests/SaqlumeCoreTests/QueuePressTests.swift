@@ -268,12 +268,154 @@ final class QueuePressTests: QueueDaemonCase {
         let asked = await proposals()
         XCTAssertEqual(asked.map(\.sessionName), ["second"])
         fixture.processProvider.list(machine().filter { $0.identity.pid != 4_343 && $0.identity.pid != 4_344 })
-        for _ in 0..<5 {
+        for _ in 0..<8 {
             fixture.clock.advance(by: 30)
             await running.daemon.runSamplingCycle()
         }
         let left = await proposals()
         XCTAssertEqual(left, [])
+    }
+
+    /// The console started the session anew: the same conversation in another
+    /// process, with a cycle between that saw neither.
+    func testAnAskGoesOnWithItsConversationInAnotherProcess() async throws {
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        let asked = try await proposedOne()
+        try await hear("да, заводи")
+        try await moveFirst(to: 5_151, 5_152)
+        let left = try await proposedOne()
+        XCTAssertEqual([left.id, left.sessionName], [asked.id, "lead"])
+        XCTAssertNotEqual(left.session, asked.session, "the row of the new process")
+        // The words were said after the ask, whichever process heard them.
+        _ = try await set("landing", quote: "да, заводи", by: 5_152)
+        XCTAssertEqual(store.all().map(\.name), ["landing"])
+        let none = await proposals()
+        XCTAssertEqual(none, [])
+    }
+
+    func testWhatWasDeclinedStaysSoInAnotherProcess() async throws {
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        _ = try await answer(try await proposedOne(), false)
+        try await moveFirst(to: 5_151, 5_152)
+        try await refused("queue_declined") { try await self.set("landing", by: 5_152) }
+    }
+
+    /// `/clear` gave the conversation another id, and that id is what the new
+    /// process has.
+    func testAnAskGoesOnAfterAClearAndAnotherProcess() async throws {
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        let asked = try await proposedOne()
+        let cleared = AgentSessionMetadata(
+            name: "lead", reportedState: nil, sessionID: "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a77")
+        fixture.sessionMetadataNow.set(cleared, pid: 4_141)
+        for _ in 0..<2 {
+            fixture.clock.advance(by: 5)
+            await running.daemon.runSamplingCycle()
+        }
+        try await moveFirst(to: 5_151, 5_152, as: cleared)
+        let left = try await proposedOne()
+        XCTAssertEqual(left.id, asked.id)
+    }
+
+    /// The first session's process goes, and a cycle later the same
+    /// conversation is in `pid`, with a tool of its in `tool`.
+    private func moveFirst(
+        to pid: Int32, _ tool: Int32, as session: AgentSessionMetadata? = nil
+    ) async throws {
+        let rest = machine().filter { $0.identity.pid != 4_141 && $0.identity.pid != 4_142 }
+        fixture.processProvider.list(rest)
+        fixture.clock.advance(by: 5)
+        await running.daemon.runSamplingCycle()
+        fixture.sessionMetadataNow.set(try XCTUnwrap(session ?? fixture.sessionMetadataByPID[4_141]), pid: pid)
+        let claude = try XCTUnwrap(machine().first?.resolvedExecutablePath)
+        fixture.processProvider.list(rest + [
+            Self.process(pid, 1, claude, project), Self.process(tool, pid, "/bin/python3", project),
+        ])
+        for _ in 0..<2 {
+            fixture.clock.advance(by: 5)
+            await running.daemon.runSamplingCycle()
+        }
+    }
+
+    // MARK: - Asks across helpers
+
+    /// `meanwhile` runs with no helper there.
+    private func startAgain(_ meanwhile: () throws -> Void = {}) async throws {
+        await running.runtime.shutdown()
+        try meanwhile()
+        fixture.clock.advance(by: 5)
+        running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+    }
+
+    /// A session told that its ask stands waits for the press.
+    func testAnAskOutlivesItsHelper() async throws {
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        try await refused("queue_owner_word") { try await self.set("stand") }
+        let asked = await proposals()
+        XCTAssertEqual(asked.map(\.name), ["landing", "stand"])
+        try await startAgain()
+        let left = await proposals()
+        XCTAssertEqual(left, asked)
+        _ = try await answer(asked[0], true)
+        try await hear("да")
+        _ = try await set("stand", quote: "да")
+        XCTAssertEqual(Set(store.all().map(\.name)), ["landing", "stand"])
+        try await startAgain()
+        let none = await proposals()
+        XCTAssertEqual(none, [])
+    }
+
+    func testWhatWasDeclinedStaysSo() async throws {
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        _ = try await answer(try await proposedOne(), false)
+        try await startAgain()
+        try await refused("queue_declined") { try await self.set("landing") }
+        let none = await proposals()
+        XCTAssertEqual(none, [])
+    }
+
+    func testAnAskOfNobodyOrOfAnotherQueueIsNotKept() async throws {
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        try await refused("queue_owner_word") { try await self.set("stand", by: 4_344) }
+        try await startAgain {
+            fixture.processProvider.list(machine().filter { $0.identity.pid != 4_343 && $0.identity.pid != 4_344 })
+            try store.write(XCTUnwrap(QueueDescription(
+                project: key, name: "landing", places: 2, purpose: "made since",
+                allowed: .init(words: "yes", at: fixture.clock.now(), session: nil))))
+        }
+        for _ in 0..<8 {
+            fixture.clock.advance(by: 30)
+            await running.daemon.runSamplingCycle()
+        }
+        let left = await proposals()
+        XCTAssertEqual(left, [])
+    }
+
+    func testAFileOfAsksThatDoesNotReadIsNone() async throws {
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        try await startAgain {
+            try Data("{".utf8).write(to: fixture.root.appendingPathComponent(QueueAsksFile.name))
+        }
+        let none = await proposals()
+        XCTAssertEqual(none, [])
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        try await startAgain()
+        _ = try await proposedOne()
+    }
+
+    func testTheFileKeepsTheTimesWholeAndNobodysAskOut() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 820_000_000.123_456)
+        var asks = QueueAsks()
+        for (row, name) in [("r", "landing"), (nil, "stand")] {
+            asks.propose(
+                QueueProposal(project: "/p", name: name, shape: .init(places: 1, purpose: "x")), was: nil,
+                by: QueueAsk.Session(
+                    row: row, name: "lead", holder: "claude \(name)", process: Self.identity(4_141), own: true), at: now)
+        }
+        let file = QueueAsksFile(folder: fixture.root)
+        try file.write(asks.kept)
+        XCTAssertEqual(try file.read().all, [asks.all[0]])
     }
 
     // MARK: - Parts

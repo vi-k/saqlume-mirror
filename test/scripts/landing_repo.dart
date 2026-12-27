@@ -4,24 +4,22 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// A repository of a case's own for `scripts/land.sh` and `scripts/show.sh`:
 /// the main checkout, a worktree for each branch, and stand-ins for `flutter`,
-/// `swift` and the two restarts, which write down that they were called.
-/// Nothing of the owner's window, helper or `main` is reached.
+/// `swift`, `saqlume-run` and the two restarts, which write down that they were
+/// called. Nothing of the owner's window, helper, queues or `main` is reached.
 class LandingRepo {
   LandingRepo() {
     write('calls', '', into: root);
     // `on-<what>`, when the case gives one, is what happens during the call.
     for (final (name, what) in [('flutter', r'$1'), ('swift', 'swift')]) {
-      write('bin/$name', '''
-$_bash
+      standIn('bin/$name', '''
 echo "$what" >>"${root.path}/calls"
 if [[ -e "${root.path}/on-$what" ]]; then source "${root.path}/on-$what"; fi
 ''', into: root);
     }
     // The code of each call is a line of `helper` or `window`, taken in turn,
     // 0 once they run out.
-    String standIn(String name) =>
+    String restart(String name) =>
         '''
-$_bash
 echo "$name\${*:+ \$*}" >>"${root.path}/calls"
 if [[ -e "${root.path}/on-$name" ]]; then source "${root.path}/on-$name"; fi
 code="\$(sed -n 1p "${root.path}/$name" 2>/dev/null)"
@@ -30,16 +28,19 @@ sed 1d "${root.path}/$name" >"${root.path}/$name.rest" 2>/dev/null &&
 echo "log \${SAQLUME_APP_LOG:-none}" >>"${root.path}/$name.env"
 exit "\${code:-0}"
 ''';
-    write('bin/getconf', '$_bash\necho "${root.path}/tmp/"\n', into: root);
-    write('scripts/restart-helper.sh', standIn('helper'));
-    write('scripts/restart-app.sh', standIn('window'));
+    standIn('bin/saqlume-run', _wrapper, into: root);
+    standIn('bin/getconf', 'echo "${root.path}/tmp/"\n', into: root);
+    standIn('scripts/restart-helper.sh', restart('helper'));
+    standIn('scripts/restart-app.sh', restart('window'));
     for (final script in [
       'land.sh',
-      'landing.sh',
+      'landing_check.sh',
+      'old_locks.sh',
+      'queue.sh',
       'show.sh',
       'native_inputs.sh',
     ]) {
-      write('scripts/$script', File('scripts/$script').readAsStringSync());
+      link('scripts/$script', 'scripts/$script');
     }
     for (final path in _inputs.keys) {
       write(path, '');
@@ -54,7 +55,83 @@ exit "\${code:-0}"
     git(['commit', '-q', '-m', 'start']);
   }
 
-  static const _bash = '#!/bin/bash';
+  /// What `saqlume-run` does for the scripts, without a helper: queues of one
+  /// place in the order of coming, and a landing by a rebase. A queue `x` is
+  /// not allowed while there is a file `no-x`. The real one has its own cases
+  /// in `native/`.
+  String get _wrapper =>
+      '''
+root="${root.path}"
+'''
+      r'''
+queue="" label="" branch="" child="" ticket=""
+while (($#)); do
+  case "$1" in
+    --queue) queue="$2"; shift 2 ;;
+    --label) label="$2"; shift 2 ;;
+    --waits) shift 2 ;;
+    --into) shift 2 ;;
+    --land) queue=@main branch="$2" label="land $2"; shift 2 ;;
+    --) shift; break ;;
+    *) echo "usage: --queue NAME [--waits owner|none] | --land BRANCH" >&2; exit 2 ;;
+  esac
+done
+if [[ -e "$root/no-$queue" ]]; then
+  echo "refused: the owner has not allowed $queue" >&2
+  exit 75
+fi
+
+came=""
+trap '[[ -z "$ticket" ]] || rm -f "$ticket"' EXIT
+trap 'came=1; [[ -z "$child" ]] && exit 143; kill -TERM "$child"' TERM HUP
+if [[ " $INSIDE " != *" $queue "* ]]; then
+  mkdir -p "$root/queues/$queue"
+  cd "$root/queues/$queue"
+  until mkdir lock 2>/dev/null; do sleep 0.01; done
+  number=$(($(cat next 2>/dev/null || echo 1000) + 1))
+  echo "$number" >next
+  echo "$$" >"$number"
+  ticket="$PWD/$number"
+  rmdir lock
+  echo "$queue: $label" >>"$root/arrivals"
+  for ahead in [0-9]*; do
+    ((ahead < number)) || continue
+    while [[ -e "$ahead" ]] && kill -0 "$(cat "$ahead" 2>/dev/null)" 2>/dev/null; do
+      sleep 0.02
+    done
+  done
+  cd "$OLDPWD"
+fi
+
+land() {
+  local copy from base
+  git rev-parse -q --verify "refs/heads/$branch" >/dev/null || { echo "there is no branch $branch" >&2; exit 2; }
+  copy="$root/copies/${branch//\//-}"
+  for _ in 1 2 3; do
+    from="$(git rev-parse main)"
+    git merge-base --is-ancestor "$branch" main && exit 0
+    base="$(git merge-base "$branch" main)"
+    git -C "$copy" rebase -q main >&2 || { git -C "$copy" rebase --abort; echo "a conflict" >&2; exit 9; }
+    (cd "$copy" && SAQLUME_LANDING_BASE="$base" SAQLUME_LANDING_FROM="$from" \
+      SAQLUME_LANDING_TO="$(git rev-parse HEAD)" scripts/landing_check.sh) || exit 10
+    [[ "$(git rev-parse main)" == "$from" ]] || continue
+    git -C "$root/copy" merge -q --ff-only "$branch" && exit 0
+    exit 2
+  done
+}
+
+if [[ -n "$branch" ]]; then land & else INSIDE="$INSIDE $queue" "$@" & fi
+child=$!
+wait "$child"
+code=$?
+while [[ -n "$came" ]]; do
+  came=""
+  wait "$child" 2>/dev/null
+  again=$?
+  ((again == 127)) || code=$again
+done
+exit "$code"
+''';
   static const list = 'macos/Flutter/NativeInputs.xcfilelist';
   static const _inputs = {
     'native/Package.swift': r'$(SRCROOT)/../native/Package.swift',
@@ -89,6 +166,19 @@ exit "\${code:-0}"
     if (text.startsWith('#!')) Process.runSync('chmod', ['+x', file.path]);
   }
 
+  /// A link at [path] to [target] of this repository: a file macOS has looked
+  /// over already, see `stand_in.sh`.
+  void link(String path, String target, {Directory? into}) {
+    Link('${(into ?? copy).path}/$path')
+        .createSync(File(target).absolute.path, recursive: true);
+  }
+
+  /// A program at [path] that does [body], in bash.
+  void standIn(String path, String body, {Directory? into}) {
+    write('$path.body', body, into: into);
+    link(path, 'test/scripts/stand_in.sh', into: into);
+  }
+
   /// What the stand-in of [what] does while it runs, in bash.
   void during(String what, String body) => write('on-$what', body, into: root);
 
@@ -118,34 +208,37 @@ exit "\${code:-0}"
 
   Map<String, String> get environment => {
     'PATH': '${root.path}/bin:/usr/bin:/bin:/usr/sbin:/sbin',
-    'SAQLUME_SHOW_WAIT': '0',
-    'SAQLUME_LANDING_WAIT': '0',
-    'SAQLUME_APP_LOG': '',
+    'HOME': '${root.path}/home',
+    'TMPDIR': root.path,
+    'SAQLUME_RUN_BIN': '${root.path}/bin/saqlume-run',
+    'SAQLUME_SHOW_PAUSE': '0.1',
   };
 
-  ProcessResult run(String script, List<String> arguments) => Process.runSync(
+  /// Runs [script] with [environment] and [more], a null in which takes the
+  /// variable away.
+  ProcessResult run(
+    String script,
+    List<String> arguments, {
+    Map<String, String?> more = const {},
+  }) => Process.runSync(
     '/bin/bash',
     ['${copy.path}/scripts/$script', ...arguments],
     workingDirectory: copy.path,
-    environment: environment,
+    environment: {
+      for (final MapEntry(:key, :value) in {...environment, ...more}.entries)
+        key: ?value,
+    },
+    includeParentEnvironment: false,
   );
 
-  /// Starts [script] with a minute to wait for the locks.
-  Future<LandingRun> start(
-    String script,
-    List<String> arguments, {
-    String wait = '60',
-  }) async {
+  Future<LandingRun> start(String script, List<String> arguments) async {
     final run = LandingRun(
       await Process.start(
         '/bin/bash',
         ['${copy.path}/scripts/$script', ...arguments],
         workingDirectory: copy.path,
-        environment: {
-          ...environment,
-          'SAQLUME_SHOW_WAIT': wait,
-          'SAQLUME_LANDING_WAIT': wait,
-        },
+        environment: environment,
+        includeParentEnvironment: false,
       ),
     );
     // A case that failed half-way leaves it waiting at a gate.
@@ -156,15 +249,48 @@ exit "\${code:-0}"
   List<String> get calls =>
       read('calls').split('\n').where((line) => line.isNotEmpty).toList();
 
+  /// Who came to stand in a queue, in the order of coming: `<queue>: <label>`.
+  List<String> get arrivals => exists('arrivals')
+      ? read('arrivals').split('\n').where((line) => line.isNotEmpty).toList()
+      : [];
+
+  Future<void> arrived(String line, {int times = 1}) =>
+      until(() => arrivals.where((arrival) => arrival == line).length >= times);
+
+  /// Takes the place of [queue] and holds it till [open] is called with it.
+  Future<void> hold(String queue) async {
+    final holder = await Process.start(
+      '${root.path}/bin/saqlume-run',
+      [
+        '--queue',
+        queue,
+        '--label',
+        'held',
+        '--',
+        '/bin/bash',
+        '-c',
+        gate(queue),
+      ],
+      environment: environment,
+      includeParentEnvironment: false,
+    );
+    addTearDown(holder.kill);
+    await reached(queue);
+  }
+
   bool exists(String path) =>
       FileSystemEntity.typeSync('${root.path}/$path') !=
       FileSystemEntityType.notFound;
 
-  /// The locks taken now.
+  /// The locks of the old scripts taken now.
   List<String> get locks => [
     for (final lock in ['saqlume-show.lock', 'saqlume-window.lock'])
       if (exists('copy/.git/$lock')) lock,
   ];
+
+  /// The pid of the holder of [lock].
+  String lockedBy(String lock) =>
+      read('copy/.git/$lock/holder').split(' ').first;
 
   /// Bash that says it is at [name] and stays there till [open] is called.
   String gate(String name) =>

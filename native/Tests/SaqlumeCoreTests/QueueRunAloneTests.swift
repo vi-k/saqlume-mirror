@@ -229,4 +229,19 @@ final class QueueRunAloneTests: XCTestCase {
         }
         XCTAssertEqual(try LoadRunOptions.parse(["--queue", "a", "--", "true"]).queue, "a")
     }
+
+    func testWhatACommandWaitsForIsSaidOfAQueueAlone() throws {
+        XCTAssertNil(try LoadRunOptions.parse(["--queue", "a", "--", "true"]).waits)
+        for waits in [LoadRunOptions.Waits.owner, .none] {
+            for queue in ["a", "@main"] {
+                XCTAssertEqual(
+                    try LoadRunOptions.parse(["--queue", queue, "--waits", waits.rawValue, "--", "true"]).waits, waits)
+            }
+        }
+        for arguments in [
+            ["--waits", "none", "--", "true"], ["--land", "fix", "--waits", "none"], ["--queue", "a", "--waits"],
+            ["--queue", "a", "--waits", "me", "--", "true"],
+        ] { XCTAssertThrowsError(try LoadRunOptions.parse(arguments), "\(arguments)") }
+        XCTAssertTrue(LoadRunOptions.usage.contains("--waits owner|none"), "the scripts tell a new wrapper by it")
+    }
 }

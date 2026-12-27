@@ -2978,7 +2978,7 @@ extension HelperRouteRequest {
     ) throws -> QueuePlaceRequest {
         try requireKeys(
             payload, kind: kind, required: ["project", "queue", "label", "command", "cwd"],
-            optional: ["since", "holding", "inside", "within", "onward"])
+            optional: ["since", "holding", "inside", "within", "onward", "waits_owner"])
         return QueuePlaceRequest(
             project: try projectPath(payload["project"]),
             queue: try queueName(payload["queue"]),
@@ -2989,7 +2989,8 @@ extension HelperRouteRequest {
             holding: try payload["holding"].map { try loadHolding($0, kind: kind) },
             inside: try payload["inside"].map(loadToken),
             within: try loadWithin(payload["within"]),
-            onward: try payload["onward"].map(queueName))
+            onward: try payload["onward"].map(queueName),
+            waitsOwner: try payload["waits_owner"].map { try flag($0) } ?? false)
     }
 
     private static func loadWithin(_ value: JSONValue?) throws -> [String] {

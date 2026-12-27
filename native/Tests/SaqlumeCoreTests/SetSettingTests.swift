@@ -322,6 +322,9 @@ final class SetSettingTests: XCTestCase {
         XCTAssertEqual(fields["goes_by"], .string(release))
         XCTAssertEqual(fields["value"], .number(35))
         XCTAssertEqual(fields["changed"], .bool(false))
+        guard case let .array(own)? = fields["changes"], case let .object(moved)? = own.first
+        else { return XCTFail("its own history says nothing: \(fields)") }
+        XCTAssertEqual(moved["also"], went)
         let all = try await describe(SettingsQuestion(changes: true))
         guard case let .array(changes)? = all.payload["changes"], case let .object(last)? = changes.first
         else { return XCTFail("\(all.payload)") }

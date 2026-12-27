@@ -254,5 +254,17 @@ final class QueueRunClientTests: XCTestCase {
         ]))
         XCTAssertEqual(asked["thread"], .string("019A1B2C-3D4E-7F60-8A9B-0C1D2E3F4A5B"))
         XCTAssertNil(asked["inside"])
+        XCTAssertNil(asked["waits_owner"])
+    }
+
+    func testTheRequestSaysThatItsCommandWaitsForTheOwner() throws {
+        try stand.add("show")
+        let double = try LoadRunHelperDouble(socketPath: stand.socketPath)
+        double.reply { _ in .payload(["outcome": .string("refused"), "reason": .string("enough")]) }
+        for (waits, said) in [("owner", JSONValue.bool(true)), ("none", nil)] {
+            let run = try stand.run(arguments: ["--queue", "show", "--waits", waits, "--", "true"])
+            XCTAssertEqual(run.finish(), 75, run.said)
+            XCTAssertEqual(double.requests("take_queue_place").last?.payload["waits_owner"], said)
+        }
     }
 }

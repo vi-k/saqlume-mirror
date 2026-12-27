@@ -267,7 +267,7 @@ actor SettingsDesk {
             let at = edited.flatMap { edited in last.map { edited >= $0.at } ?? true ? edited : nil } ?? now
             do {
                 try journal.add(SettingChange(
-                    at: at, key: spec.key, was: was, now: value, by: .file,
+                    at: at, key: spec.key, was: was ?? earlier.counted(spec.key), now: value, by: .file,
                     also: Self.unnamed(with: spec.key, from: earlier, to: later)))
             } catch { trouble(error) }
         }
@@ -334,13 +334,19 @@ actor SettingsDesk {
         let now = planned.value(of: key) ?? spec.byDefault(catalog.host)
         // A wrong line of the key, one that repeats it too, is put right.
         let stands = !settled.reading.problems.contains { $0.concerns(key) } && settled.trouble == nil
+        let along = SettingMove(with: key, from: before, to: planned)
+        // Named just as the other half gave it, it gets a line and stays so.
+        let recorded = planned.changed[key] == nil || values.changed[key] != nil
         // Asked for the default outright, the line goes even if it says it.
-        if stands, was == now, SettingMove(with: key, from: before, to: planned) == nil,
+        if stands, was == now, recorded, along == nil,
            value != nil || values.changed[key] == nil {
             return Outcome(was: was, now: now, changed: false)
         }
         if let from, spec.kind(catalog.host).taking(from) != was { throw Refusal.movedOn(key, was) }
-        guard let author = author(journal.lastChosen(key)) else { throw Refusal.ownerWord(key) }
+        let allowed = author
+        guard let author = allowed(journal.lastChosen(key)) else { throw Refusal.ownerWord(key) }
+        // The half that goes along was somebody's choice too.
+        if let along, allowed(journal.lastChosen(along.key)) == nil { throw Refusal.ownerWord(key) }
         // Judged by what the file will say, which the owner may be writing in:
         // the other half of a pair there may be one that is not in force.
         var against: Refusal?
@@ -359,11 +365,13 @@ actor SettingsDesk {
         // A spoiled line put right to what was in force is no change of it.
         let moment = chosen.map { min($0, clock()) }
         if let other = catalog.pair(with: key)?.other(than: key), read.changed[other] != after.changed[other] {
-            note(other, was: read.changed[other], now: after.changed[other], by: author, at: moment)
+            note(
+                other, was: read.changed[other] ?? before.counted(other), now: after.changed[other], by: author,
+                at: moment)
         }
         if read.changed[key] != after.changed[key] {
             note(
-                key, was: read.changed[key], now: after.changed[key], by: author, at: moment,
+                key, was: read.changed[key] ?? before.counted(key), now: after.changed[key], by: author, at: moment,
                 also: Self.unnamed(with: key, from: before, to: after))
         }
         await take()
@@ -490,8 +498,11 @@ actor SettingsDesk {
             }
         }
         let without = SettingsFile.replacing(key, with: nil, in: base)
-        // No line where it is so without one.
+        // No line where it is so without one, unless the owner named it: the
+        // other half, moved later, would count it anew. One that is told by
+        // the other goes with it named or not.
         let needless = said(in: without).value(of: key) == wanted
+            && (value == nil || wanted == byDefault || pair.leads(other))
         return needless ? without : SettingsFile.replacing(key, with: wanted, in: base)
     }
 

@@ -42,6 +42,17 @@ void main() {
     expect(HelperNumber.moreTimeMinutes.of(older.helperNumbers), 30);
   });
 
+  test('the lid’s chart promises no pace that is a setting', () {
+    for (final words in [ru, en]) {
+      for (final said in [
+        words.machineRowLidExplanation,
+        words.machineRowLidExplanationLinux,
+      ]) {
+        expect(said, isNot(contains(RegExp('[0-9]'))));
+      }
+    }
+  });
+
   test('Russian minutes and days agree with their number', () {
     expect([1, 2, 5, 21, 30, 45].map(ru.trackerLimitMoreTime), [
       'Ещё 1 минуту',

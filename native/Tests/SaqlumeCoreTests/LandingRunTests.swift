@@ -147,6 +147,61 @@ final class LandingRunTests: XCTestCase {
         lock.finish()
     }
 
+    // MARK: - With no helper, a show around its build
+
+    /// A command of the queue `show` that takes the place of `main` inside it.
+    private func build(_ line: String) throws -> QueueRunStand.Run {
+        try stand.run(
+            arguments: [
+                "--queue", "show", "--waits", "owner", "--", "sh", "-c",
+                "\"$RUN\" --queue @main --waits none -- sh -c '\(line)'",
+            ], environment: Self.git, output: true)
+    }
+
+    func testABuildInsideAShowWaitsForALanding() throws {
+        try allow(check: gate)
+        try stand.add("show")
+        branch("fix")
+        let landing = try land("fix")
+        XCTAssertTrue(stand.wait { stand.text("in") == "fix\n" }, landing.said)
+        let show = try build("git log -1 --format=%s >> \"$T/log\"")
+        XCTAssertTrue(stand.wait { show.said.contains("waiting for a place: taken by fix") }, show.said)
+        open()
+        XCTAssertEqual(landing.finish(), 0, landing.said)
+        XCTAssertEqual(show.finish(), 0, show.said)
+        XCTAssertEqual(stand.text("log"), "fix\n", "what it waited for is in")
+    }
+
+    func testALandingWaitsForABuildInsideAShow() throws {
+        try allow()
+        try stand.add("show")
+        branch("fix")
+        let show = try build("touch \"$T/in\"; while [ ! -e \"$T/go\" ]; do sleep 0.02; done; git rev-list --count main > \"$T/log\"")
+        XCTAssertTrue(stand.wait { FileManager.default.fileExists(atPath: stand.file("in").path) }, show.said)
+        XCTAssertEqual(taken("main")?.landing, .last)
+        XCTAssertNil(stand.files("show").record(1)?.landing, "it waits for the build")
+        let landing = try land("fix")
+        XCTAssertTrue(stand.wait { landing.said.contains("waiting for a place: taken by") }, landing.said)
+        open()
+        XCTAssertEqual(show.finish(), 0, show.said)
+        XCTAssertEqual(landing.finish(), 0, landing.said)
+        XCTAssertEqual(stand.text("log"), "1\n")
+    }
+
+    func testABuildInsideAShowDoesNotWaitForWhatItDoesNotKnow() throws {
+        try allow()
+        try stand.add("show")
+        for (landing, words) in [
+            (nil, "no helper to tell a wait from a circle"), (.onward("show"), "it would wait for ever"),
+        ] as [(QueuePlaceRecord.Landing?, String)] {
+            let lock = try hold("main", landing)
+            let show = try build("true")
+            XCTAssertEqual(show.finish(), 75, show.said)
+            XCTAssertTrue(show.said.contains(words), show.said)
+            lock.finish()
+        }
+    }
+
     // MARK: - A command of one's own
 
     func testACommandHasTheBranchStandStill() throws {

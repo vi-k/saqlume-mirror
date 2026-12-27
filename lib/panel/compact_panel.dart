@@ -2591,6 +2591,7 @@ class _CompactPanelState extends State<CompactPanel>
           editorName: widget.host.codeEditors.without?.name,
           onCloseCard: _closeCard,
           sessionLink: _sessionLink,
+          repository: sources.repository,
         ),
         null => const SizedBox.shrink(),
       },

@@ -74,11 +74,10 @@ class WorktreeWatch extends ChangeNotifier {
 
   /// Found once, on the first project: git does not come and go while the
   /// window is open often enough to look for it every time.
-  late final String? _git = _findGit();
-  late final GitRunner? _run = switch (_git) {
-    final git? => _runner(git),
-    null => null,
-  };
+  late String? _git = _findGit();
+  late GitRunner? _run = _runnerOf(_git);
+
+  GitRunner? _runnerOf(String? git) => git == null ? null : _runner(git);
 
   String? _project;
   List<Worktree>? _worktrees;
@@ -124,6 +123,21 @@ class WorktreeWatch extends ChangeNotifier {
     _readList();
     _watchFolders();
     _askAll(changes: true);
+  }
+
+  /// Follows the same project anew: a repository was made there or taken away,
+  /// which nothing says of a folder outside git ([GitPresence]). Git is
+  /// looked for again too when there was none.
+  void again() {
+    final project = _project;
+    if (_disposed || project == null) return;
+    if (_git == null) {
+      _git = _findGit();
+      _run = _runnerOf(_git);
+    }
+    _project = null;
+    follow(project);
+    _notify();
   }
 
   /// Asks git about the checkout at [path] now, its last commit too: its

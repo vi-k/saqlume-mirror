@@ -12,6 +12,7 @@ import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/launch/limits_poller.dart';
 import 'package:saqlume/project/git_ignore_offers.dart';
+import 'package:saqlume/project/git_presence.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/project/watched_file.dart';
 import 'package:saqlume/tracker/tracker_saving.dart';
@@ -88,6 +89,7 @@ Future<WindowCase> openWindow(
   LimitsPoller? limits,
   Duration staleGrace = AppController.defaultStaleGrace,
   GitWatch Function()? watchGit,
+  GitPresence Function()? watchRepository,
   AgentVersions? agentVersions,
   TrackerSaving? trackerSaving,
 }) async {
@@ -135,6 +137,7 @@ Future<WindowCase> openWindow(
       watchedFiles: watchedFiles,
       gitIgnore: gitIgnore,
       watchGit: watchGit ?? () => fakeGitWatch(),
+      watchRepository: watchRepository ?? FoundRepository.new,
       launches: launching,
       chooseFolder: chooseFolder ?? chooseNoFolder,
       limits: limits,
@@ -230,6 +233,20 @@ Future<Object?> hostAsks(
   expect(answered, isTrue, reason: 'the window did not answer $method');
   await tester.pumpAndSettle();
   return answer;
+}
+
+/// The word that there is a repository, whatever the disk says and with no
+/// project in the centre too, for the cases that want the Git tab for its
+/// blocks: a case of a project outside git passes a [GitPresence].
+class FoundRepository extends GitPresence {
+  @override
+  bool get found => true;
+
+  @override
+  void follow(Set<String> folders) {}
+
+  @override
+  void again() {}
 }
 
 /// A [GitWatch] that spawns no git and watches no folder. [changes] says how

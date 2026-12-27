@@ -82,6 +82,7 @@ import '../panel/compact_block.dart' show panelSidePadding, quietedFurther;
 import '../panel/compact_panel.dart';
 import '../panel/panel_host.dart';
 import '../project/git_ignore_offers.dart';
+import '../project/git_presence.dart';
 import '../project/git_watch.dart';
 import '../project/watched_file.dart';
 import '../shared/dialogs/show_session_dialog.dart';
@@ -125,6 +126,7 @@ import 'run_session_teller.dart';
 import 'session_ender.dart';
 import 'shown_project.dart';
 import 'sleeper_waker.dart';
+import 'source_tab_offer.dart';
 import 'status_bar.dart';
 import 'stop_switcher.dart';
 import 'tab_rail.dart';
@@ -158,6 +160,7 @@ class SaqlumeWindow extends StatefulWidget {
     required this.launches,
     required this.chooseFolder,
     this.watchGit,
+    this.watchRepository,
     this.native = const NativeControl(),
     this.builtAt,
     this.showBuildMoments = true,
@@ -199,6 +202,10 @@ class SaqlumeWindow extends StatefulWidget {
   /// Makes the window's own watch of the console's checkout, which the
   /// Source Control button counts the changes of; none, a real one.
   final GitWatch Function()? watchGit;
+
+  /// Makes the window's word on whether the project is in a repository; none,
+  /// a real one.
+  final GitPresence Function()? watchRepository;
   final NativeControl native;
 
   /// When this build was made, for the About panel; null when nothing could
@@ -260,6 +267,20 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// the Source Control button. The Git block keeps a watch of its own, for
   /// as long as it is built; this one runs while the window does.
   late final GitWatch _git = (widget.watchGit ?? GitWatch.new)();
+
+  /// Whether the project or the folder its session works in is in a git
+  /// repository: with none the Git tab holds no blocks (task 593).
+  late final GitPresence _repository =
+      (widget.watchRepository ?? GitPresence.new)()
+        ..addListener(_repositoryMoved);
+
+  /// Nothing outside git tells the watches of a repository made there; the
+  /// blocks and the line with watches of their own hear it from
+  /// [_repository] themselves.
+  void _repositoryMoved() {
+    _git.again();
+    _followPlace();
+  }
 
   /// The task trackers of the window's projects, which the
   /// panels' blocks show and the count of the tracker's tab is read from.
@@ -759,6 +780,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _heldTabs.dispose();
     _tracker.dispose();
     _git.dispose();
+    _repository.dispose();
     widget.launches.removeListener(_tellRecentFolders);
     if (identical(widget.links.editor, _consoleEditor)) {
       widget.links.editor = null;
@@ -943,12 +965,13 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// Points the window's watch at the checkout of the console's session,
   /// where the Git block looks: [gitFolderOf]. [GitWatch.follow] reads files
   /// and tells no one, so it is safe while a frame is built.
-  void _followCheckout() => _git.follow(
-    gitFolderOf(
-      widget.shownProject,
-      widget.controller.agentRows,
-      Platform.environment['HOME'] ?? '',
-    ),
+  void _followCheckout() => _git.follow(_sessionFolder());
+
+  /// Where the console's session works now.
+  String? _sessionFolder() => gitFolderOf(
+    widget.shownProject,
+    widget.controller.agentRows,
+    Platform.environment['HOME'] ?? '',
   );
 
   /// What the buttons of the column count: the changes of the console's
@@ -999,12 +1022,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       });
       return;
     }
-    final place = widget.shownProject.project ?? noProjectPlace;
+    final project = widget.shownProject.project;
+    final place = project ?? noProjectPlace;
+    _repository.follow({?project, ?_sessionFolder()});
     widget.window.showPlace(
       place,
       blocks: _blocksPlaceOf(place),
-      trackerAway:
-          widget.shownProject.project == null || !_tracker.hasFolder(place),
+      missing: {
+        if (project == null || !_tracker.hasFolder(place)) TabNeed.tracker,
+        if (!_repository.found) TabNeed.repository,
+      },
       changes: _shownChanges(),
     );
   }
@@ -3070,12 +3097,13 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
-  /// Over the blocks of the Tracker tab, that not every task of the file came
-  /// over into the tracker just made, when the Backlog does not say it: it
-  /// was carried off the tab, or stands folded, and a folded block has no
-  /// lines (the review of task 588's design). Under the button that made the
-  /// tracker the words would be gone with it ([TrackerTabOffer]).
-  Widget _importRefused() => ListenableBuilder(
+  /// Over the blocks of [tab], the Tracker or the Routines, that not every
+  /// task of the file came over into the tracker just made, when the Backlog
+  /// does not say it there: it is on another tab, or stands folded, and a
+  /// folded block has no lines (the review of task 588's design). Under the
+  /// button that made the tracker the words would be gone with it
+  /// ([TrackerTabOffer]).
+  Widget _importRefused(PanelTab tab) => ListenableBuilder(
     listenable: Listenable.merge([
       _tracker,
       widget.shownProject,
@@ -3084,10 +3112,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     builder: (context, _) {
       final project = widget.shownProject.project;
       final layout = widget.window.layout;
-      final refused = project == null || layout.trackerAway
+      final refused =
+          project == null || layout.missing.contains(TabNeed.tracker)
           ? null
           : _tracker.problem(project);
-      if (refused is! TrackerImportRefused || _backlogOpen(layout)) {
+      if (refused is! TrackerImportRefused || _backlogOpen(layout, tab)) {
         return const SizedBox.shrink();
       }
       final theme = Theme.of(context);
@@ -3109,12 +3138,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     },
   );
 
-  /// Whether the Backlog shows its rows on the Tracker tab.
-  bool _backlogOpen(WindowLayout layout) {
+  /// Whether the Backlog shows its rows on [tab].
+  bool _backlogOpen(WindowLayout layout, PanelTab tab) {
     const backlog = CompactBlockKind.trackerBacklog;
-    final blocks = layout.blocksOf(PanelTab.tracker);
+    final blocks = layout.blocksOf(tab);
     if (!blocks.contains(backlog)) return false;
-    final tall = layout.tallOn(PanelTab.tracker);
+    final tall = layout.tallOn(tab);
     return tall != null && blocks.length > 1 && blocks.contains(tall)
         ? tall == backlog
         : !blockLeftFolded(widget.controller, widget.window, backlog);
@@ -4295,6 +4324,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 window: widget.window,
                 onSession: _openSessionRow,
                 saving: widget.trackerSaving,
+                repository: _repository,
                 // The line over it is the panels' dividers' own, as a
                 // [VerticalDivider] draws it in the window's theme: «полосу
                 // разделитель сделай цветом как разделитель у панели» (the
@@ -4363,11 +4393,20 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (memory.tab == PanelTab.health) ?_oldVersions(),
-                      if (memory.tab == PanelTab.tracker) _importRefused(),
+                      if (memory.tab.need == TabNeed.tracker)
+                        _importRefused(memory.tab),
                       Expanded(
                         child: switch (memory.tab) {
                           PanelTab.changes => _changesList(),
-                          PanelTab.tracker when layout.trackerAway =>
+                          PanelTab.source
+                              when !layout.takesBlocks(PanelTab.source) =>
+                            SourceTabOffer(
+                              shown: widget.shownProject,
+                              controller: widget.controller,
+                              tracker: _tracker,
+                              repository: _repository,
+                            ),
+                          final tab when !layout.takesBlocks(tab) =>
                             TrackerTabOffer(
                               shown: widget.shownProject,
                               window: widget.window,
@@ -4622,6 +4661,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         ignore: widget.gitIgnore,
         links: widget.links,
         git: _git,
+        repository: _repository,
         tracker: _tracker,
         routineTerminals: _routineTerminals,
       ),

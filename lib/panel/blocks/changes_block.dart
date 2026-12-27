@@ -1,10 +1,9 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
-import '../../changes/line_drafts.dart';
 import '../../changes/lost_comments.dart';
 import '../../console/console_file_menu.dart';
 import '../../console/console_link.dart';
@@ -125,42 +124,21 @@ class _ChangesBlockState extends State<ChangesBlock> {
   final _menu = ConsoleFileMenuController();
 
   /// The comments the owner never sent on what sessions of the project
-  /// changed, whose changes are gone (task 453), and what they were asked by.
-  List<LineDrafts> _lost = const [];
-  String? _lostOf;
-  List<String> _lostAt = const [];
+  /// changed, whose changes are gone (task 453).
+  late final _lost = LostComments(
+    (project) async => await widget.tracker?.lostComments(project) ?? const [],
+  );
   String? _folderAsked, _project;
 
-  /// Looks for [_lost] anew when the project shown or its sessions are
-  /// others: what a session changed goes with its conversation.
   void _lookForLost() {
     final folder = _watch.folder;
     if (folder != _folderAsked) {
       _folderAsked = folder;
       _project = folder == null ? null : projectOf(folder);
     }
-    final sessions = [
+    _lost.look(_project, [
       for (final session in widget.sessions) ?session.changesKey,
-    ]..sort();
-    if (_project == _lostOf && listEquals(sessions, _lostAt)) return;
-    if (_project != _lostOf) _lost = const [];
-    _lostOf = _project;
-    _lostAt = sessions;
-    unawaited(_askLost());
-  }
-
-  Future<void> _askLost() async {
-    final project = _lostOf;
-    final lost = project == null
-        ? const <LineDrafts>[]
-        : await widget.tracker?.lostComments(project) ?? const <LineDrafts>[];
-    if (!mounted || project != _lostOf) return;
-    if (lost.isEmpty && _lost.isEmpty) return;
-    setState(() => _lost = lost);
-  }
-
-  Future<void> _showLost() async {
-    if (await showLostComments(context, _lost)) await _askLost();
+    ]);
   }
 
   void _answered() {
@@ -173,6 +151,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
   void dispose() {
     _watch.removeListener(_answered);
     if (widget.shared == null) _watch.dispose();
+    _lost.dispose();
     super.dispose();
   }
 
@@ -181,6 +160,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
     listenable: Listenable.merge([
       widget.shown,
       _watch,
+      _lost,
       ?_tabs,
       ?widget.tracker,
       ?widget.links?.openFilesChanged,
@@ -323,10 +303,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
 
   /// The way to the comments never sent whose changes are gone ([_lost]).
   List<CompactRow> _lostRows(AppLocalizations words, TextStyle? quiet) {
-    var count = 0;
-    for (final drafts in _lost) {
-      count += drafts.written.length;
-    }
+    final count = _lost.count;
     if (count == 0) return const [];
     return [
       CompactRow(
@@ -340,7 +317,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
             place: CompactBlockKind.changes,
             what: ActOf.lineComments,
           ),
-          _showLost,
+          () => unawaited(_lost.show(context)),
         ),
       ),
     ];

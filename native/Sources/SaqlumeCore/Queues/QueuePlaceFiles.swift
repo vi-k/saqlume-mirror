@@ -13,8 +13,9 @@ struct QueuePlaceRecord: Equatable, Sendable {
     var label: String
     var token: String
     var command: ProcessIdentity?
-    /// What a landing says of its place (task 545): with no helper, that is
-    /// how one who waits inside a place tells a wait from a circle.
+    /// What a landing (task 545), or a command with `--waits none`, says of
+    /// its place: with no helper, that is how one who waits inside a place
+    /// tells a wait from a circle.
     var landing: Landing?
 
     enum Landing: Equatable, Sendable {

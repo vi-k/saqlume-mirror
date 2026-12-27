@@ -190,13 +190,13 @@ void main() {
       words.blockMenuToAgents,
       words.blockMenuToTab(words.tabExplorer),
       words.blockMenuToTab(words.tabSourceControl),
-      words.blockMenuToTab(words.tabRoutines),
       words.blockMenuToTab(words.tabQueues),
     ]);
     expect(find.text('Hide'), findsNothing);
     expect(find.text(words.blockMenuToTab(words.tabChanges)), findsNothing);
-    // With no project in the centre there is no tracker (task 588).
+    // With no project in the centre there is no tracker (tasks 588 and 591).
     expect(find.text(words.blockMenuToTab(words.tabTracker)), findsNothing);
+    expect(find.text(words.blockMenuToTab(words.tabRoutines)), findsNothing);
     await mouse?.removePointer();
   });
 
@@ -217,7 +217,7 @@ void main() {
       PanelTab.health,
       PanelTab.explorer,
       PanelTab.source,
-      PanelTab.routines,
+      PanelTab.queues,
     ]) {
       expect(
         find.byKey(Key('block-menu-processes-to-${tab.name}')),
@@ -225,10 +225,13 @@ void main() {
         reason: tab.name,
       );
     }
-    expect(
-      find.byKey(const Key('block-menu-processes-to-changes')),
-      findsNothing,
-    );
+    for (final tab in [PanelTab.tracker, PanelTab.routines, PanelTab.changes]) {
+      expect(
+        find.byKey(Key('block-menu-processes-to-${tab.name}')),
+        findsNothing,
+        reason: tab.name,
+      );
+    }
     await mouse?.removePointer();
   });
 
@@ -271,16 +274,10 @@ void main() {
     expect(
       places(
         PanelTab.health,
-        WindowLayout.initial.atPlace('/a', trackerAway: true),
+        WindowLayout.initial.atPlace('/a', missing: {TabNeed.tracker}),
       ),
-      [
-        null,
-        PanelTab.explorer,
-        PanelTab.source,
-        PanelTab.routines,
-        PanelTab.queues,
-      ],
-      reason: 'nor the Tracker with no tracker (task 588)',
+      [null, PanelTab.explorer, PanelTab.source, PanelTab.queues],
+      reason: 'nor the Tracker and the Routines with no tracker',
     );
   });
 

@@ -3,6 +3,16 @@ import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
 
+/// What the project must have for a tab of the right panel to hold blocks
+/// ([PanelTab.need]).
+enum TabNeed {
+  /// A tracker: the `.tracker` folder.
+  tracker,
+
+  /// A git repository, over the project's folder or the session's.
+  repository,
+}
+
 /// The tabs of the window's right panel, top to bottom in the column of
 /// buttons at its edge: the owner's word of 2026-11-06 on one panel with
 /// tabs in place of one for each kind of page. See
@@ -61,6 +71,15 @@ enum PanelTab {
   /// hold none: a tab that goes with them would have to save its blocks
   /// somewhere as it went.
   bool get holdsBlocks => this != changes;
+
+  /// What the tab is all about: while the project has none, the tab holds no
+  /// blocks and takes none (tasks 588, 591 and 593). Null for a tab that
+  /// needs nothing.
+  TabNeed? get need => switch (this) {
+    tracker || routines => TabNeed.tracker,
+    source => TabNeed.repository,
+    health || explorer || queues || changes => null,
+  };
 
   /// The tab a block stands in before the owner moves it, and where a
   /// layout written before the tabs puts it.

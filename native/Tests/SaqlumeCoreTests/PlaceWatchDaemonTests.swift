@@ -270,6 +270,18 @@ final class PlaceWatchDaemonTests: XCTestCase {
         XCTAssertEqual(note?.contains("the project's queue \"landing\""), true, note ?? "none")
     }
 
+    /// A show asks the owner in its place of `show`, and builds in one of
+    /// `@main` inside it: the build that hangs is told of all the same.
+    func testAPlaceThatMayWaitForTheOwnerIsNotToldOf() async throws {
+        try await start(queues: ["landing"])
+        try await hook("PreToolUse")
+        _ = try await hold(Self.holder, inQueue: "landing", waitsOwner: true)
+        try await wait(Self.waiter, inQueue: "landing")
+        try await minutes(40)
+        let note = try await noteInTheBox()
+        XCTAssertNil(note)
+    }
+
     /// A run waits in a project's queue, whose holder waits for a place of a
     /// run, on a busy machine (task 570): the first does no work, so the
     /// second goes, and nobody is refused as in a circle.
@@ -368,8 +380,10 @@ final class PlaceWatchDaemonTests: XCTestCase {
 
     /// The token of the place [process] took and locked.
     @discardableResult
-    private func hold(_ process: ProcessSnapshot, inQueue queue: String? = nil) async throws -> String {
-        let (answer, context) = try await take(process, queue)
+    private func hold(
+        _ process: ProcessSnapshot, inQueue queue: String? = nil, waitsOwner: Bool = false
+    ) async throws -> String {
+        let (answer, context) = try await take(process, queue, waitsOwner: waitsOwner)
         guard case let .string(token)? = answer.payload["token"], answer.payload["outcome"] == .string("granted")
         else { throw Unexpected(answer: "\(answer.payload)") }
         _ = try await running.daemon.handle(.loadPlaceLocked(token: token), context: context)
@@ -388,7 +402,7 @@ final class PlaceWatchDaemonTests: XCTestCase {
     }
 
     private func take(
-        _ process: ProcessSnapshot, _ queue: String?, within: [String] = []
+        _ process: ProcessSnapshot, _ queue: String?, within: [String] = [], waitsOwner: Bool = false
     ) async throws -> (HelperRouteResponse, RequestContext) {
         nextConnection += 1
         running.daemon.connectionOpened(nextConnection)
@@ -397,7 +411,7 @@ final class PlaceWatchDaemonTests: XCTestCase {
         let request: HelperRouteRequest = queue.map {
             .takeQueuePlace(QueuePlaceRequest(
                 project: Self.project, queue: $0, label: "x", command: ["sleep", "1"], cwd: Self.project,
-                within: within))
+                within: within, waitsOwner: waitsOwner))
         } ?? .takeLoadPlace(LoadPlaceRequest(
             label: "x", command: ["sleep", "1"], cwd: Self.project, within: within))
         return (try await running.daemon.handle(request, context: context), context)

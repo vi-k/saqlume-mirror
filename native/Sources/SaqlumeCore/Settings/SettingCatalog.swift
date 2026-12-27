@@ -97,6 +97,14 @@ struct SettingValues: Sendable {
         return other
     }
 
+    /// The value of `key` its other half gives it, where that is not the
+    /// default.
+    func counted(_ key: String) -> SettingValue? {
+        guard leader(of: key) != nil, let value = value(of: key), value != catalog[key]?.byDefault(catalog.host)
+        else { return nil }
+        return value
+    }
+
     /// `standing` of `key`, or what it has to be beside its changed other half.
     func fitted(_ key: String, _ standing: SettingValue) -> SettingValue? {
         guard let pair = catalog.pair(with: key), let other = pair.other(than: key),

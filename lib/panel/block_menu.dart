@@ -101,8 +101,8 @@ Widget panelMenuDivider(ThemeData theme) =>
 /// with none — each with the words that send it there: the agents' panel,
 /// a null tab, and every tab that [takes] blocks, by name and in the order
 /// of the column, all but its own. The design of 2026-11-06, «Во вкладку
-/// …». The changes take none and are never one; nor is the Tracker while
-/// the project has no tracker ([WindowLayout.takesBlocks]).
+/// …». The changes take none and are never one; nor is a tab that
+/// needs what the project does not have ([WindowLayout.takesBlocks]).
 List<(PanelTab?, String)> otherPanels(
   PanelTab? from,
   AppLocalizations words, {

@@ -4,11 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'landing_repo.dart';
 
-/// `scripts/show.sh` on a repository of the case's own (tasks 348, 350
-/// and 537).
-/// The build and the two restarts are stand-ins that write down that they were
-/// called and say the code the case gives them: nothing of the owner's window,
-/// helper or `main` is reached.
+/// `scripts/show.sh` on a repository of the case's own (tasks 348, 350, 537
+/// and 546).
+/// The build, the two restarts and the queues are stand-ins: nothing of the
+/// owner's window, helper, queues or `main` is reached.
 void main() {
   const list = LandingRepo.list;
   const shown = ['build', 'helper', 'window', 'helper --register'];
@@ -22,7 +21,26 @@ void main() {
   ProcessResult show([List<String> arguments = const []]) =>
       repo.run('show.sh', arguments);
 
-  test('a branch is merged, built and shown', () {
+  Future<LandingRun> begin([String? branch]) =>
+      repo.start('show.sh', [?branch]);
+
+  Future<void> ends(LandingRun run, int code) async {
+    expect(await run.process.exitCode, code, reason: run.output);
+  }
+
+  /// A branch of a document alone: nothing of it is checked.
+  void document(String name) => repo.branch(name, {'docs/$name.md': name});
+
+  /// Nothing of a show is left behind.
+  void isClean() {
+    expect(repo.locks, isEmpty);
+    expect(
+      Directory('${repo.copy.path}/.git/saqlume-shows/waiting').listSync(),
+      isEmpty,
+    );
+  }
+
+  test('a branch is landed, built and shown', () {
     repo
       ..branch('whole', {'lib/new.dart': 'new'})
       ..commit('neighbour', {'lib/other.dart': 'other'});
@@ -30,7 +48,12 @@ void main() {
     expect(result.exitCode, 0, reason: '${result.stderr}');
     expect(repo.calls, ['pub', 'analyze', ...shown]);
     expect(repo.at('main'), repo.at('whole'));
-    expect(repo.locks, isEmpty);
+    expect(repo.arrivals, [
+      '@main: land whole',
+      'show: whole',
+      '@main: show: whole',
+    ]);
+    isClean();
   });
 
   test('a red check stops the show before the merge', () {
@@ -40,23 +63,191 @@ void main() {
     final before = repo.at('main');
     final result = show(['red']);
     expect(result.exitCode, 10);
-    expect(result.stderr, contains('red is neither merged nor built'));
+    expect(result.stderr, contains('not shown: red is not landed'));
     expect(repo.at('main'), before);
     expect(repo.calls, ['pub', 'analyze']);
-    expect(repo.locks, isEmpty);
+    isClean();
   });
 
-  // Task 537: one lock over every landing and the build.
+  for (final queue in ['show', '@main']) {
+    test('without a place of $queue nothing is shown', () {
+      repo.write('no-$queue', '', into: repo.root);
+      expect(show().exitCode, 75);
+      expect(repo.calls, isEmpty);
+      isClean();
+    });
+  }
+
+  test('a main checkout with edits, and one on another branch', () {
+    repo.write('lib/kept.dart', 'kept');
+    repo
+      ..commit('kept', {})
+      ..write('lib/kept.dart', 'edited');
+    final edited = show();
+    expect(edited.exitCode, 2);
+    expect(edited.stderr, allOf(contains('has edits'), contains('kept.dart')));
+    repo
+      ..git(['checkout', '-q', 'lib/kept.dart'])
+      ..git(['checkout', '-q', '-b', 'other']);
+    final elsewhere = show();
+    expect(elsewhere.exitCode, 2);
+    expect(elsewhere.stderr, contains("is on 'other', not main"));
+    expect(repo.calls, isEmpty);
+    isClean();
+  });
+
+  group('shows asked for together', () {
+    /// Three of them, all in the queue before the first has its place. They
+    /// begin from the last, so that their order by process is not by name.
+    Future<List<LandingRun>> three() async {
+      ['a', 'b', 'c'].forEach(document);
+      await repo.hold('show');
+      final runs = <LandingRun>[];
+      for (final branch in ['c', 'b', 'a']) {
+        runs.add(await begin(branch));
+        await repo.arrived('show: $branch');
+      }
+      repo.open('show');
+      return runs;
+    }
+
+    for (final (code, calls, prepare) in [
+      (0, shown, () {}),
+      (
+        1,
+        ['build'],
+        () => repo.during('build', 'echo "no such name"; exit 65'),
+      ),
+      (
+        3,
+        ['build', 'helper', 'window'],
+        () => repo.write('window', '3\n', into: repo.root),
+      ),
+      (7, shown, () => repo.write('helper', '1\n1\n', into: repo.root)),
+    ]) {
+      test('are one build and one restart, with code $code for all', () async {
+        prepare();
+        final runs = await three();
+        for (final run in runs) {
+          await ends(run, code);
+        }
+        expect(repo.calls, calls);
+        // The one that built says whose code it was too.
+        for (final run in runs) {
+          expect(run.output, contains('shown together'));
+          expect(run.output, contains(': a, b, c'));
+          if (code == 1) expect(run.output, contains('no such name'));
+        }
+        isClean();
+      });
+    }
+
+    test('are shown without the one that conflicts', () async {
+      repo
+        ..branch('a', {'docs/shared.md': 'a'})
+        ..branch('b', {'docs/shared.md': 'b'})
+        ..branch('c', {'docs/c.md': 'c'});
+      await repo.hold('show');
+      final a = await begin('a');
+      await repo.arrived('show: a');
+      final b = await begin('b');
+      await ends(b, 9);
+      final c = await begin('c');
+      await repo.arrived('show: c');
+      repo.open('show');
+      await ends(a, 0);
+      await ends(c, 0);
+      expect(c.output, contains('shown together: a, c\n'));
+      expect(repo.calls, shown);
+    });
+
+    // Its landing stands behind the build, which stands behind another's.
+    test('take in one whose branch has yet to land', () async {
+      ['other', 'late'].forEach(document);
+      await repo.hold('@main');
+      final first = await begin();
+      await repo.arrived('@main: show: main');
+      final late = await begin('late');
+      await repo.arrived('@main: land late');
+      repo.open('@main');
+      await ends(first, 0);
+      await ends(late, 0);
+      expect(first.output, contains('go first: late\n'));
+      expect(repo.calls, shown);
+      isClean();
+    });
+  });
+
+  group('a landing that does not end', () {
+    void waiting(int pid) =>
+        repo.write('.git/saqlume-shows/waiting/$pid', '0 landing stuck\n');
+
+    test('holds the build no longer than it may', () {
+      waiting(pid);
+      final result = repo.run(
+        'show.sh',
+        [],
+        more: {'SAQLUME_SHOW_PATIENCE': '0'},
+      );
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout, contains('go first: stuck'));
+      expect(repo.calls, shown);
+    });
+
+    test('of a session that is gone holds nothing', () {
+      waiting(
+        int.parse('${Process.runSync('/bin/bash', ['-c', r'echo $$']).stdout}'),
+      );
+      final result = show();
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout, isNot(contains('go first')));
+      isClean();
+    });
+  });
+
+  test('a show asked for in the middle of a build has its own', () async {
+    repo.during('build', repo.gate('build'));
+    final first = await begin();
+    await repo.reached('build');
+    final second = await begin();
+    await repo.arrived('show: main', times: 2);
+    repo.open('build');
+    await ends(first, 0);
+    await ends(second, 0);
+    // The second build after the first restart, not under it.
+    expect(repo.calls, [...shown, ...shown]);
+  });
+
+  test('a show after the owner kept the window builds afresh', () {
+    repo.write('window', '3\n', into: repo.root);
+    expect(show().exitCode, 3);
+    expect(show().exitCode, 0);
+    expect(repo.calls, ['build', 'helper', 'window', ...shown]);
+  });
+
+  test('five logs are kept', () {
+    for (var i = 0; i < 7; i++) {
+      expect(show().exitCode, 0);
+    }
+    final logs = [
+      for (final file in Directory(
+        '${repo.copy.path}/.git/saqlume-shows',
+      ).listSync().whereType<File>())
+        if (file.path.endsWith('.log')) file.uri.pathSegments.last,
+    ]..sort();
+    expect(logs, ['3.log', '4.log', '5.log', '6.log', '7.log']);
+  });
+
   group('main during a show', () {
     test('a failed build is code 1, once', () {
       repo.during('build', 'exit 65');
       expect(show().exitCode, 1);
       expect(repo.calls, ['build']);
-      expect(repo.locks, isEmpty);
+      isClean();
     });
 
     for (final (name, code) in [('that went well', 0), ('it broke', 65)]) {
-      test('a merge past the lock has a build $name made again', () {
+      test('a merge past the queue has a build $name made again', () {
         repo.during('build', repo.mergePast('lib/past.dart', code: code));
         final result = show();
         expect(result.exitCode, 0, reason: '${result.stderr}');
@@ -65,115 +256,216 @@ void main() {
     }
 
     test('a landing waits for the build and not for the restart', () async {
+      document('one');
       repo
-        ..branch('one', {'docs/one.md': 'one'})
         ..during('build', repo.gate('build'))
         ..during('window', repo.gate('window'));
-      final run = await repo.start('show.sh', []);
+      final before = repo.at('main');
+      final run = await begin();
       await repo.reached('build');
-      expect(repo.run('land.sh', ['one']).exitCode, 6);
+      final landing = await repo.start('land.sh', ['one']);
+      await repo.arrived('@main: land one');
+      expect(repo.at('main'), before);
       repo.open('build');
       await repo.reached('window');
-      final landed = repo.run('land.sh', ['one']);
-      expect(landed.exitCode, 0, reason: '${landed.stderr}');
-      // Another show would build over the bundle being started.
-      expect(show().exitCode, 6);
+      await ends(landing, 0);
+      expect(repo.at('main'), repo.at('one'));
       repo.open('window');
-      expect(await run.process.exitCode, 0, reason: run.output);
+      await ends(run, 0);
       expect(repo.calls, shown);
-      expect(repo.locks, isEmpty);
+      isClean();
     });
   });
 
-  // The lines of `scripts/restart-app.sh` that take the lock, without the rest
-  // of it, which would quit the owner's window.
+  group('a show that is stopped', () {
+    test('while it builds ends the build, and the next one builds', () async {
+      repo.during(
+        'build',
+        'echo \$\$ >"${repo.root.path}/pid"\n${repo.gate('build')}',
+      );
+      final run = await begin();
+      await repo.reached('build');
+      final build = repo.read('pid').trim();
+      final next = await begin();
+      await repo.arrived('show: main', times: 2);
+      run.process.kill();
+      await ends(run, 143);
+      expect(Process.runSync('/bin/ps', ['-p', build]).exitCode, 1);
+      repo.open('build');
+      await ends(next, 0);
+      expect(repo.calls, ['build', ...shown]);
+      isClean();
+    });
+
+    test('while it waits lands no more than it has', () async {
+      document('one');
+      await repo.hold('show');
+      final run = await begin('one');
+      await repo.arrived('show: one');
+      run.process.kill();
+      await ends(run, 143);
+      expect(repo.calls, isEmpty);
+      isClean();
+    });
+
+    // The window has asked the owner: with the script gone, a yes would leave
+    // no window.
+    test('while the owner is asked goes on to its end', () async {
+      repo.during('window', repo.gate('window'));
+      final run = await begin();
+      await repo.reached('window');
+      run.process.kill();
+      Process.killPid(int.parse(repo.lockedBy('saqlume-window.lock')));
+      repo.open('window');
+      await ends(run, 0);
+      expect(repo.calls, shown);
+      isClean();
+    });
+
+    test('dead in the middle of a build leaves it to the next', () async {
+      repo.during('build', repo.gate('build'));
+      final run = await begin();
+      await repo.reached('build');
+      final next = await begin();
+      await repo.arrived('show: main', times: 2);
+      Process.killPid(
+        int.parse(repo.lockedBy('saqlume-window.lock')),
+        ProcessSignal.sigkill,
+      );
+      await ends(run, 137);
+      // The build goes on, and the next one stands behind it.
+      await repo.arrived('@main: show: main', times: 2);
+      expect(repo.calls, ['build']);
+      repo.open('build');
+      await ends(next, 0);
+      expect(repo.calls, ['build', ...shown]);
+      isClean();
+    });
+
+    // Its window would be another show's by then.
+    test('dead before its build began leaves no build behind', () async {
+      await repo.hold('@main');
+      final run = await begin();
+      await repo.arrived('@main: show: main');
+      Process.killPid(
+        int.parse(repo.lockedBy('saqlume-window.lock')),
+        ProcessSignal.sigkill,
+      );
+      await ends(run, 137);
+      final next = await begin();
+      await repo.arrived('@main: show: main', times: 2);
+      repo.open('@main');
+      await ends(next, 0);
+      expect(repo.calls, shown);
+      isClean();
+    });
+  });
+
+  // The lines of `scripts/restart-app.sh` that stand in the queue, without the
+  // rest of it, which would quit the owner's window. The window is a number in
+  // a file.
   group('a restart', () {
     setUp(() {
       final script = File('scripts/restart-app.sh').readAsStringSync();
-      final start = script.indexOf('if ! held_above');
       final lines = script.substring(
-        start,
-        script.indexOf('\nfi\n', start) + 4,
+        script.indexOf('stand_in_queue() {'),
+        script.indexOf('# osascript below too'),
       );
-      repo.commit('restart', {
-        'scripts/restart-app.sh':
-            '''
-#!/bin/bash
+      repo
+        ..write('window-pid', '100\n', into: repo.root)
+        ..commit('restart', {
+          'scripts/restart-app.sh.body':
+              '''
 set -euo pipefail
-source "\$(dirname "\$0")/landing.sh"
+ROOT="${repo.copy.path}"
+INSTEAD_OF=""
+if [[ "\${1:-}" == --instead-of ]]; then
+  INSTEAD_OF="\$2"
+  shift 2
+fi
+BUNDLE=bundle
+source "\$ROOT/scripts/queue.sh"
+source "\$ROOT/scripts/old_locks.sh"
+holder() { cat "${repo.root.path}/window-pid"; }
+copies() { holder; }
 $lines
 echo window >>"${repo.root.path}/calls"
+echo \$((\$(holder) + 1)) >"${repo.root.path}/window-pid"
 ''',
-      });
+        });
     });
 
-    test('of its own waits for the show under way', () async {
-      repo.during('build', repo.gate('build'));
-      final run = await repo.start('show.sh', []);
-      await repo.reached('build');
-      expect(repo.run('restart-app.sh', []).exitCode, 6);
-      repo.open('build');
-      expect(await run.process.exitCode, 0, reason: run.output);
-      expect(repo.calls, shown);
-      expect(repo.run('restart-app.sh', []).exitCode, 0);
+    test('of its own stands in the queue of the shows', () {
+      final result = repo.run('restart-app.sh', []);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(repo.arrivals, ['show: restart']);
+      expect(repo.calls, ['window']);
       expect(repo.locks, isEmpty);
     });
 
-    // A copy not rebased yet: its show holds the lock of `main` alone, to the
-    // end of the restart.
-    test('of an old show goes on while a new show waits for it', () async {
-      repo.write('scripts/old-show.sh', '''
+    test('of its own is done by the show before it', () async {
+      repo.during('build', repo.gate('build'));
+      final run = await begin();
+      await repo.reached('build');
+      final restart = await repo.start('restart-app.sh', []);
+      await repo.arrived('show: restart');
+      repo.open('build');
+      await ends(run, 0);
+      await ends(restart, 0);
+      expect(restart.output, contains('restarted already: pid 101'));
+      expect(repo.calls, shown);
+      expect(repo.locks, isEmpty);
+    });
+
+    test('of its own without the queue goes at once', () {
+      repo.write('no-show', '', into: repo.root);
+      final result = repo.run('restart-app.sh', []);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(result.stdout, contains('without the queue'));
+      expect(repo.calls, ['window']);
+      expect(repo.locks, isEmpty);
+    });
+
+    // The show of a branch not rebased yet holds its lock to the end of the
+    // restart: `main` alone before task 537, the window's after it.
+    for (final lock in ['saqlume-show.lock', 'saqlume-window.lock']) {
+      test(
+        'of an old show with $lock goes on while a new show waits',
+        () async {
+          repo.write('scripts/old-show.sh', '''
 #!/bin/bash
-lock="${repo.copy.path}/.git/saqlume-show.lock"
+lock="${repo.copy.path}/.git/$lock"
 mkdir "\$lock" && echo "\$\$ old" >"\$lock/holder"
 trap 'rm -rf "\$lock"' EXIT
 ${repo.gate('old')}
 "\$(dirname "\$0")/restart-app.sh"
 ''');
-      final old = await repo.start('old-show.sh', []);
-      await repo.reached('old');
-      final show = await repo.start('show.sh', []);
-      await show.says('waiting for saqlume-show.lock');
-      expect(repo.locks, hasLength(2));
-      repo.open('old');
-      expect(await old.process.exitCode, 0, reason: old.output);
-      expect(await show.process.exitCode, 0, reason: show.output);
-      expect(repo.calls, ['window', ...shown]);
-    });
+          final old = await repo.start('old-show.sh', []);
+          await repo.reached('old');
+          final show = await begin();
+          await show.says('waiting for $lock');
+          repo.open('old');
+          await ends(old, 0);
+          await ends(show, 0);
+          expect(repo.calls, ['window', ...shown]);
+          isClean();
+        },
+      );
+    }
   });
 
-  group('the list of the helper inputs (task 350)', () {
+  // Task 350.
+  group('the list of the helper inputs', () {
     test('a file missing from it stops the show before the merge', () {
       repo.branch('forgot', {'native/Sources/New.swift': 'new'});
       final before = repo.at('main');
       final result = show(['forgot']);
-      expect(result.exitCode, 8, reason: '${result.stderr}');
+      expect(result.exitCode, 10, reason: '${result.stderr}');
       expect(
-        result.stderr,
-        allOf(
-          contains('missing: native/Sources/New.swift; add to $list'),
-          contains(r'  $(SRCROOT)/../native/Sources/New.swift'),
-          contains('not shown: forgot is neither merged nor built'),
-        ),
+        result.stdout,
+        contains('missing: native/Sources/New.swift; add to $list'),
       );
       expect(repo.at('main'), before);
-      expect(repo.calls, isEmpty);
-      // The next show does not wait for this one.
-      expect(repo.locks, isEmpty);
-    });
-
-    test('a file it names that is gone stops the show too', () {
-      repo.branch('removed', {'docs/why.md': 'why'});
-      final copy = repo.copyOf('removed');
-      repo
-        ..git(['rm', '-q', 'native/Sources/One.swift'], into: copy)
-        ..git(['commit', '-q', '-m', 'removed'], into: copy);
-      final result = show(['removed']);
-      expect(result.exitCode, 8, reason: '${result.stderr}');
-      expect(
-        result.stderr,
-        contains('gone: native/Sources/One.swift is not there; remove line 2'),
-      );
       expect(repo.calls, isEmpty);
     });
 
@@ -183,32 +475,17 @@ ${repo.gate('old')}
       repo.git(['merge', '-q', '--ff-only', 'merged']);
       repo.commit('forgot', {'native/Sources/New.swift': 'new'});
       final result = show(['merged']);
-      expect(result.exitCode, 8, reason: '${result.stderr}');
+      expect(result.exitCode, 1, reason: '${result.stderr}');
       expect(
         result.stderr,
         allOf(
           contains('in main:'),
           contains('missing: native/Sources/New.swift; add to $list'),
-          contains('not shown: main, which already has merged, is not built'),
+          contains('not shown: main is not built'),
         ),
       );
       expect(repo.calls, isEmpty);
-    });
-
-    test('a branch that mends the list of main is shown', () {
-      repo.commit('forgot', {'native/Sources/New.swift': 'new'});
-      // `main` itself is not built while its list is short.
-      expect(show().exitCode, 8);
-      expect(repo.calls, isEmpty);
-
-      repo.branch('mended', {
-        list:
-            '${File('${repo.copy.path}/$list').readAsStringSync()}'
-            r'$(SRCROOT)/../native/Sources/New.swift',
-      });
-      final result = show(['mended']);
-      expect(result.exitCode, 0, reason: '${result.stderr}');
-      expect(repo.calls, ['pub', 'analyze', ...shown]);
+      isClean();
     });
   });
 

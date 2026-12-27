@@ -38,6 +38,14 @@ struct QueueInside: Equatable, Sendable {
         "\(RoutineCommandRunner.projectDigest(project))/\(LandingBranch.folder(name))"
     }
 
+    /// The folders of the queues it is inside; nil when one is another
+    /// project's.
+    func folders(in project: String) -> Set<String>? {
+        let own = RoutineCommandRunner.projectDigest(project) + "/"
+        guard places.allSatisfy({ $0.queue.hasPrefix(own) }) else { return nil }
+        return Set(places.map { String($0.queue.dropFirst(own.count)) })
+    }
+
     /// The token of the innermost place of `queue`.
     func token(of queue: String) -> String? { places.last { $0.queue == queue }?.token }
 

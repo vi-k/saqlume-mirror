@@ -118,13 +118,17 @@ struct LoadAsk: Equatable, Sendable {
     /// The queue its command waits for next, `@main`: it holds a branch's
     /// place while the branch itself is landed (task 545).
     var onward: String?
+    /// The command may stand waiting for the owner (`--waits owner`, task
+    /// 546): its place is not idle for that.
+    var waitsOwner: Bool
 
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
         sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
         routine: LoadRoutine? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil,
         thread: String? = nil, heavyRun: HeavyRunFingerprint? = nil, within: [String] = [],
-        ancestry: [ProcessIdentity] = [], isInQueue: Bool = false, onward: String? = nil
+        ancestry: [ProcessIdentity] = [], isInQueue: Bool = false, onward: String? = nil,
+        waitsOwner: Bool = false
     ) {
         self.label = label
         self.command = command
@@ -142,6 +146,7 @@ struct LoadAsk: Equatable, Sendable {
         self.ancestry = ancestry
         self.isInQueue = isInQueue
         self.onward = onward
+        self.waitsOwner = waitsOwner
     }
 }
 
