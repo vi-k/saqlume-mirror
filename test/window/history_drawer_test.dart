@@ -329,6 +329,7 @@ void main() {
       required List<String> images,
       required void Function() onDropped,
       void Function()? onTakenBack,
+      int? turn,
     }) {
       sent.add(text);
       sentImages.add(images);
@@ -518,6 +519,7 @@ void main() {
               required List<String> images,
               required void Function() onDropped,
               void Function()? onTakenBack,
+              int? turn,
             }) => false;
             TakePrompt bindRefuse() => refuse;
             final TakePrompt Function() take = refusing ? bindRefuse : bound;
@@ -593,14 +595,15 @@ void main() {
       // Task 572: the console keeps what was sent to a session coming up.
       testWidgets('one Esc takes back what the console keeps too, before '
           'what is held still, and says nothing of a refusal', (tester) async {
-        final kept = <void Function()>[];
+        final kept = <({int turn, void Function() back})>[];
         bool keep(
           String text, {
           required List<String> images,
           required void Function() onDropped,
           void Function()? onTakenBack,
+          int? turn,
         }) {
-          kept.add(onTakenBack!);
+          kept.add((turn: turn!, back: onTakenBack!));
           return true;
         }
 
@@ -609,11 +612,14 @@ void main() {
         chosenWays.offerPrompt(
           session.id,
           take,
-          takeBack: () {
-            final back = [...kept.reversed];
-            kept.clear();
+          takeBack: ({after}) {
+            final back = [
+              for (final each in kept.reversed)
+                if (after == null || each.turn > after) each,
+            ];
+            kept.removeWhere(back.contains);
             for (final each in back) {
-              each();
+              each.back();
             }
             return back.isNotEmpty;
           },
@@ -718,6 +724,7 @@ void main() {
           required List<String> images,
           required void Function() onDropped,
           void Function()? onTakenBack,
+          int? turn,
         }) => take;
         TakePrompt bindRefuse() => refuse;
         final refusing = bindRefuse;

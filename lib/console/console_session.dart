@@ -11,6 +11,7 @@ import 'console_launch.dart';
 import 'console_palette.dart';
 import 'console_pty.dart';
 import 'console_title.dart';
+import 'held_sends.dart' show pressTurn;
 import 'job_removal.dart';
 import 'launch_reader.dart';
 import 'owner_sends.dart';
@@ -372,14 +373,19 @@ final class ConsoleSession extends ChangeNotifier {
   /// meanwhile (codex review of task 411, round 1, finding 1).
   ///
   /// While the session comes up it waits as all that is given then does
-  /// ([queues]). [onTakenBack] is told in the place of [onDropped] where
-  /// the owner takes it back ([takeBack]).
+  /// ([queues]), and so does one [queued]: pressed while the session came
+  /// up and given only now, held a few seconds first. [turn], the place of
+  /// that press among the owner's (`pressTurn`), is its place in the queue.
+  /// [onTakenBack] is told in the place of [onDropped] where the owner
+  /// takes it back ([takeBack]).
   void typeOnceAnswered(
     String text, {
     List<String> images = const [],
     required void Function() onDropped,
     void Function()? onTakenBack,
     bool Function()? holds,
+    bool queued = false,
+    int? turn,
   }) {
     if (_disposed || _leaving) return onDropped();
     final word = _KeptWord(
@@ -390,7 +396,8 @@ final class ConsoleSession extends ChangeNotifier {
       onTakenBack: onTakenBack,
       holds: holds,
       boundTo: _showing ?? _job,
-      waking: queues,
+      waking: queued || queues,
+      turn: turn ?? pressTurn(),
     );
     // Given a moment after the question went, or while the session
     // compacts, it waits as one kept through the question does (codex
@@ -406,13 +413,24 @@ final class ConsoleSession extends ChangeNotifier {
     }
   }
 
-  /// [word] last of [_kept], or [first]: the one that was being typed.
+  /// [word] in [_kept] after those pressed before it, or [first]: the one
+  /// that was being typed.
+  ///
+  /// One to send makes the session the owner's again at once, as one typed
+  /// at once does ([SentPrompts.add]): one ending is not removed with the
+  /// word in it (the review of task 572, round 1, finding 9).
   void _keep(_KeptWord word, {bool first = false}) {
-    _note(
-      'word ${wordPrint(word.text)} kept '
-      '${awaitsPrompt ? 'till the session is up' : 'for the question in its place'}',
-    );
-    _kept.insert(first ? 0 : _kept.length, word);
+    final till = awaitsPrompt
+        ? 'till the session is up'
+        : asksInstead || !word.waking
+        ? 'for the question in its place'
+        : 'for its turn';
+    _note('word ${wordPrint(word.text)} kept $till');
+    final after = _kept.indexWhere((other) => other.turn > word.turn);
+    _kept.insert(first ? 0 : (after < 0 ? _kept.length : after), word);
+    if (word.boundTo case final job? when word.send) {
+      ownerSends.said(sentKeyOfJob(job));
+    }
     _answerLater();
     notifyListeners();
   }
@@ -486,16 +504,19 @@ final class ConsoleSession extends ChangeNotifier {
 
   /// Escape in the Conversation: all that was given while the session came
   /// up and is not in its input line yet comes back, each told by its
-  /// `onTakenBack`, the last first; false with none (task 572). Not what a
-  /// session already up keeps for a question of its own.
-  bool takeBack() {
-    if (!holdsWaking || (_kept.isEmpty && _typing == null)) return false;
+  /// `onTakenBack`, the last first; false with none (task 572). With
+  /// [after], only what was pressed after that place among the owner's
+  /// presses. Not what a session already up keeps for a question of its
+  /// own.
+  bool takeBack({int? after}) {
+    bool taken(_KeptWord word) => after == null || word.turn > after;
+    final typed = _keptTyped;
+    final typing = typed != null && _typing != null && taken(typed);
+    if (!holdsWaking || (!typing && !_kept.any(taken))) return false;
     _takingBack = true;
     try {
-      _dropKept();
-      if (_keptTyped != null && _typing != null) {
-        _ending('taken back', _giveUp);
-      }
+      _dropKept(taken);
+      if (typing) _ending('taken back', _giveUp);
     } finally {
       _takingBack = false;
     }
@@ -1536,7 +1557,8 @@ final class ConsoleSession extends ChangeNotifier {
   /// While the session comes up none of [_typingPatience], and none in the
   /// place of another: it waits its turn for the input line ([queues]), and
   /// for [holds] to let it go, as [typeOnceAnswered]'s; ways gathered with
-  /// [after] still join each other. Told the book only as it is typed:
+  /// [after] still join each other. [turn] is the place of its press among
+  /// the owner's (`pressTurn`), now with none. Told the book only as it is typed:
   /// History shows what waits by [heldWords]. Not one given [alone], whose
   /// sender keeps it itself.
   void type(
@@ -1549,6 +1571,7 @@ final class ConsoleSession extends ChangeNotifier {
     void Function()? onSent,
     void Function()? onTakenBack,
     bool Function()? holds,
+    int? turn,
   }) {
     if (alone || _disposed || _leaving || !queues) {
       return _type(
@@ -1572,6 +1595,7 @@ final class ConsoleSession extends ChangeNotifier {
       holds: holds,
       boundTo: _showing ?? _job,
       waking: true,
+      turn: turn ?? pressTurn(),
     );
     final gathered = after
         ? _kept.where((word) => word.gathers).lastOrNull
@@ -1984,6 +2008,7 @@ final class _KeptWord {
     required this.send,
     required this.boundTo,
     required this.waking,
+    required this.turn,
     this.gathers = false,
     this.onDropped,
     this.onSent,
@@ -2004,6 +2029,9 @@ final class _KeptWord {
   /// ([ConsoleSession.queues]).
   final bool waking;
 
+  /// The place of its press among the owner's (`pressTurn`).
+  final int turn;
+
   /// The conversation it was given for; null for a launch's, till its job
   /// is known.
   String? boundTo;
@@ -2021,6 +2049,7 @@ final class _KeptWord {
     gathers: next.gathers,
     boundTo: boundTo,
     waking: waking || next.waking,
+    turn: next.turn,
     // The last first, as they are told apart.
     onDropped: ConsoleSession._both(next.onDropped, onDropped),
     onSent: ConsoleSession._both(onSent, next.onSent),

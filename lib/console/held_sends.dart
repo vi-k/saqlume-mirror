@@ -19,6 +19,13 @@ const heldSendDelay = Duration(seconds: 3);
 /// sent goes at its time all the same (task 258, requirement 7).
 final heldSends = HeldSends();
 
+/// The place of a press of the owner's among all the window's, each greater
+/// than the ones before it: what is sent a session coming up goes in the
+/// order it was pressed, though a prompt is held [HeldSends.delay] first
+/// (task 572). A count and no moment: two presses may share one.
+int pressTurn() => ++_pressTurns;
+var _pressTurns = 0;
+
 /// What [HeldSend] holds.
 enum HeldKind {
   /// A prompt of History's own field.
@@ -60,6 +67,9 @@ final class HeldSend {
   late final DateTime at;
   late final DateTime due;
   late final Duration step;
+
+  /// Its place among the owner's presses ([pressTurn]).
+  final turn = pressTurn();
 
   /// The digit while counting down. A frame may arrive just before the
   /// timer fires, or the clock may have moved back since the press.
@@ -168,12 +178,32 @@ final class HeldSends extends ChangeNotifier {
   ///
   /// [session] may be the row a session unloaded stood as when it was given
   /// the prompt: asked of the row it goes on as ([rename]; task 572).
-  bool compactingNow(String session) {
+  bool compactingNow(String session) => _compacting.contains(_now(session));
+
+  /// Whether a prompt of [session] pressed before [turn], or any with none,
+  /// is still held: what was pressed after it, and is held by nobody, waits
+  /// for it to go or be taken back first (task 572). [session] as in
+  /// [compactingNow], and as itself too: unloaded and coming up once more,
+  /// it stands as the same row while [rename] still leads to the process it
+  /// went on as the time before (the review of task 572, round 2, finding
+  /// 3).
+  bool heldBefore(String session, [int? turn]) => {session, _now(session)}.any(
+    (row) =>
+        _held[row]?.any(
+          (send) =>
+              send.kind == HeldKind.prompt &&
+              (turn == null || send.turn < turn),
+        ) ??
+        false,
+  );
+
+  /// The row [session] goes on as now ([rename]).
+  String _now(String session) {
     var now = session;
     while (_goesBy.containsKey(now)) {
       now = _goesBy[now]!;
     }
-    return _compacting.contains(now);
+    return now;
   }
 
   /// The row each one renamed goes on as ([rename]).
@@ -379,11 +409,16 @@ final class HeldSends extends ChangeNotifier {
   bool undoLast(String session) {
     final held = _held[session];
     if (held == null || held.isEmpty) return false;
-    final entry = held.last;
-    _timers.remove(entry)?.cancel();
-    _drop(session, entry);
+    return undo(session, held.last);
+  }
+
+  /// Takes back [send] of [session], as [undoLast] the last; false where it
+  /// is held no more.
+  bool undo(String session, HeldSend send) {
+    if (!_drop(session, send)) return false;
+    _timers.remove(send)?.cancel();
     try {
-      entry.back();
+      send.back();
     } finally {
       notifyListeners();
     }

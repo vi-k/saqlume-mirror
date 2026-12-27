@@ -680,18 +680,41 @@ class LinuxHost {
   /// The monospaced families fontconfig knows, each with its upright faces
   /// by weight, lightest first: what Settings offers the console.
   Future<List<MonospaceFont>> monospaceFonts() async {
-    final ProcessResult result;
+    final listed = await _fontconfig('fc-list', [_fontLine, ':spacing=mono']);
+    if (listed == null) return const [];
+    final fonts = monospaceFontsIn(listed);
+    final standard = await _fontconfig('fc-match', [
+      '%{family[0]}',
+      'monospace',
+    ]);
+    final family = standard?.trim() ?? '';
+    if (family.isEmpty) return fonts;
+    standardMonospace = family;
+    if (fonts.any((font) => font.family == family)) return fonts;
+    // Some do not say of themselves that they are monospaced.
+    final name = family.replaceAllMapped(
+      RegExp(r'[\\:,-]'),
+      (sign) => '\\${sign[0]}',
+    );
+    final own = await _fontconfig('fc-list', [_fontLine, ':family=$name']);
+    return own == null ? fonts : monospaceFontsIn('$listed\n$own');
+  }
+
+  /// The family fontconfig draws `monospace` in, once [monospaceFonts] has
+  /// asked it.
+  String? standardMonospace;
+
+  static const _fontLine = r'%{family[0]}\t%{style[0]}\t%{weight}\t%{slant}\n';
+
+  /// What [program] of fontconfig prints by the format and the pattern of
+  /// [asked]; null when it is not there or fails.
+  Future<String?> _fontconfig(String program, List<String> asked) async {
     try {
-      result = await _run('fc-list', [
-        '-f',
-        r'%{family[0]}\t%{style[0]}\t%{weight}\t%{slant}\n',
-        ':spacing=mono',
-      ]);
+      final result = await _run(program, ['-f', ...asked]);
+      return result.exitCode == 0 ? '${result.stdout}' : null;
     } on ProcessException {
-      return const [];
+      return null;
     }
-    if (result.exitCode != 0) return const [];
-    return monospaceFontsIn('${result.stdout}');
   }
 
   /// [listing], the lines `fc-list` printed, as families and faces: italic

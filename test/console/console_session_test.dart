@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/console_launch.dart';
 import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
+import 'package:saqlume/console/held_sends.dart' show pressTurn;
 import 'package:saqlume/console/owner_sends.dart';
 import 'package:saqlume/console/sent_prompts.dart';
 import 'package:saqlume/core/model/conversation.dart';
@@ -1486,6 +1487,28 @@ void main() {
         });
       });
 
+      // Seen live as the owner tried the task: the line drawn under the
+      // transcript looks like the input line and is none.
+      test('takes the input line drawn while it starts for none', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console)..say(claudeWaking);
+          final dropped = <String>[];
+          console.typeOnceAnswered('one', onDropped: () => dropped.add('one'));
+          async.elapse(const Duration(seconds: 40));
+          expect(console.awaitsPrompt, isTrue);
+          expect(console.asksInstead, isFalse);
+          expect(pty.written, isEmpty);
+
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written, [pastedOne, '\r']);
+          expect(dropped, isEmpty);
+          console.dispose();
+        });
+      });
+
       test('types all that was sent it in turn, whoever sent it, none in '
           'the place of another, and what is only put in after them', () {
         fakeAsync((async) {
@@ -1533,6 +1556,44 @@ void main() {
           async.elapse(const Duration(milliseconds: 300));
           expect(console.typingWaits, isTrue);
           console.type('two', send: true, onDropped: () => dropped.add('two'));
+          for (var i = 0; i < 10; i++) {
+            async.elapse(const Duration(milliseconds: 500));
+            pty.say(claudePrompt);
+          }
+          expect(pty.written, [pastedOne, '\r', pastedTwo, '\r']);
+          expect(dropped, isEmpty);
+          console.dispose();
+        });
+      });
+
+      // The window holds a prompt a few seconds before it gives it (the
+      // review of the task, round 1, findings 3 and 4).
+      test('one pressed while it came up goes in the order pressed, given '
+          'once it is up too, and makes no second of the same be refused', () {
+        fakeAsync((async) {
+          final world = FakeConsoleWorld();
+          final console = _console(async, world);
+          final pty = _started(async, world, console);
+          final dropped = <String>[];
+          final first = pressTurn();
+          var held = true;
+          console.type(
+            'two',
+            send: true,
+            holds: () => held,
+            onDropped: () => dropped.add('two'),
+          );
+          pty.say(claudePrompt);
+          async.elapse(const Duration(seconds: 3));
+          expect(pty.written, isEmpty);
+          console.typeOnceAnswered(
+            'one',
+            queued: true,
+            turn: first,
+            onDropped: () => dropped.add('one'),
+          );
+          held = false;
+          expect(console.heldWords, ['one', 'two']);
           for (var i = 0; i < 10; i++) {
             async.elapse(const Duration(milliseconds: 500));
             pty.say(claudePrompt);

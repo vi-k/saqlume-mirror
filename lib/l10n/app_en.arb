@@ -7256,9 +7256,15 @@
   "@settingsConsoleFontDescriptionLinux": {
     "description": "Linux: settingsConsoleFontDescription with «this computer» for «this Mac» (task 421)."
   },
-  "settingsConsoleFontDefault": "Default (Menlo)",
+  "settingsConsoleFontDefault": "Default ({font})",
   "@settingsConsoleFontDefault": {
-    "description": "The choice in Settings → Console font that keeps the console's own font. Menlo is a font's name and stays as it is."
+    "description": "The choice in Settings → Console font that keeps the console's own font.",
+    "placeholders": {
+      "font": {
+        "type": "String",
+        "example": "Menlo"
+      }
+    }
   },
   "settingsConsoleWeightRegular": "Regular",
   "@settingsConsoleWeightRegular": {

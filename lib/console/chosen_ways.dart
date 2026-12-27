@@ -42,13 +42,20 @@ typedef TakeWay = void Function(
 /// the owner's, `images` before its words (task 282), true once it is on
 /// its way; `onDropped` is called once if it never gets there after all,
 /// and `onTakenBack` in its place where the owner took it back
-/// ([ChosenWays.takeBackPrompts]).
+/// ([ChosenWays.takeBackPrompts]). `turn` is the place of its press among
+/// the owner's (`pressTurn`), now with none.
 typedef TakePrompt = bool Function(
   String text, {
   required List<String> images,
   required void Function() onDropped,
   void Function()? onTakenBack,
+  int? turn,
 });
+
+/// How a console gives back what it keeps while its session comes up: all
+/// of it, or what was pressed `after` that place among the owner's presses
+/// (`pressTurn`). False with none.
+typedef TakeBack = bool Function({int? after});
 
 /// How a console gives History's own field a way to send it a prompt
 /// later: a [TakePrompt] bound to the console itself, not to its view, as
@@ -191,7 +198,7 @@ final class ChosenWays extends ChangeNotifier {
     BindBusy? busy,
     BindAsks? asks,
     BindBusy? untyped,
-    bool Function()? takeBack,
+    TakeBack? takeBack,
   }) {
     _prompts[session] = bind;
     if (takeBack == null) {
@@ -227,11 +234,13 @@ final class ChosenWays extends ChangeNotifier {
   }
 
   /// Takes back what the console of [session] shown now keeps while its
-  /// session comes up, each put where it was sent from; false with none
-  /// (task 572).
-  bool takeBackPrompts(String session) => _takeBacks[session]?.call() ?? false;
+  /// session comes up, each put where it was sent from; with [after], only
+  /// what was pressed after that place among the owner's presses. False
+  /// with none (task 572).
+  bool takeBackPrompts(String session, {int? after}) =>
+      _takeBacks[session]?.call(after: after) ?? false;
 
-  final _takeBacks = <String, bool Function()>{};
+  final _takeBacks = <String, TakeBack>{};
 
   /// What [offerPrompt] was told, by session.
   final _busy = <String, BindBusy>{};

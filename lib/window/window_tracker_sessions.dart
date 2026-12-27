@@ -296,7 +296,9 @@ TrackerSessionInput? _input(
   void Function(String key) showConversation, {
   TrackerProcess? process,
 }) {
-  final row = _rowOf(holder, rows, process: process);
+  final row =
+      _rowOf(holder, rows, process: process) ??
+      _wakingRow(holder, rows, consoles);
   if (row == null) return null;
   return _inputOf(
     row,
@@ -308,6 +310,34 @@ TrackerSessionInput? _input(
     showConversation,
   );
 }
+
+/// The grey row of [holder] whose session comes up in a console of the
+/// window's already, no process of it shown yet: what is decided for it
+/// waits for its input line there, as it does once its row is live
+/// ([_ClaudeInput.asksInstead]; the review of task 572, round 1, finding
+/// 5). And, once the line stands, for the helper's snapshot to show its
+/// process ([_ClaudeInput._unseen]): let go of then, the words went as a
+/// note no idle session reads (round 2, finding 2).
+AgentSession? _wakingRow(
+  String holder,
+  List<AgentSession> rows,
+  ConsoleConductor consoles,
+) => trackerHolderRows(holder, rows)
+    .where(
+      (row) => switch ((row.vendor, row.unloaded, row.jobId)) {
+        (AgentVendor.claude, != null, final job?) => switch (consoles
+            .consoleShowing(job)) {
+          final console? =>
+            console.queues ||
+                console.state is ConsoleLive &&
+                    !console.leftForList &&
+                    (console.promptStands || console.asksInstead),
+          null => false,
+        },
+        _ => false,
+      },
+    )
+    .firstOrNull;
 
 /// The way the window has into the session of [row] itself, whatever names
 /// it, an unloaded job of Claude Code's among them: `claude rm` takes one
@@ -442,7 +472,17 @@ final class _ClaudeInput implements TrackerSessionInput {
   /// it meanwhile has not all gone ([ConsoleSession.queues], task 572).
   @override
   bool get asksInstead =>
-      _questionStands || (_consoles.consoleShowing(_job)?.queues ?? false);
+      _questionStands ||
+      _unseen ||
+      (_consoles.consoleShowing(_job)?.queues ?? false);
+
+  /// Whether its session is up in a console of the window and the helper
+  /// shows it unloaded still: its next snapshot, seconds away, brings the
+  /// row of its process, and what is typed waits for it, as it did before
+  /// such a row had a way in ([_wakingRow]).
+  bool get _unseen =>
+      _row.unloaded != null &&
+      _consoles.consoleShowing(_job)?.state is ConsoleLive;
 
   bool get _questionStands => switch (_consoles.consoleShowing(_job)) {
     final console? => console.asksInstead || console.askedLately,
@@ -453,6 +493,7 @@ final class _ClaudeInput implements TrackerSessionInput {
   bool get ready => switch (_consoles.consoleShowing(_job)) {
     final console? =>
       console.state is ConsoleLive &&
+          !_unseen &&
           console.promptStands &&
           !console.typingWaits &&
           !console.hasDraft,
@@ -465,11 +506,17 @@ final class _ClaudeInput implements TrackerSessionInput {
   @override
   bool get drafting => _consoles.consoleShowing(_job)?.hasDraft ?? false;
 
+  /// What its console keeps to type later among them: out of the sends
+  /// held, and in no prompt yet (the review of task 572, round 1, finding
+  /// 9).
   @override
-  bool get ownerWords => drafting || _historyWords(_row);
+  bool get ownerWords => unsentMessage || _historyWords(_row);
 
   @override
-  bool get unsentMessage => drafting || _historyMessage(_row);
+  bool get unsentMessage =>
+      drafting ||
+      (_consoles.consoleShowing(_job)?.holdsWords ?? false) ||
+      _historyMessage(_row);
 
   @override
   void open() {

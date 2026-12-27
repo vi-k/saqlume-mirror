@@ -5,6 +5,7 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
     show conversationPromptDrafts, promptDraftKey;
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/job_login.dart';
 import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
@@ -454,6 +455,64 @@ void main() {
     );
     expect(conversationPromptDrafts[key]?.text, '/rename ooo');
     expect(world.ptys.single.written, isEmpty);
+  });
+
+  /// Put in while a prompt pressed before it counts down, it would stand in
+  /// the line that one is typed into (the review of task 572, round 1,
+  /// finding 3).
+  test('a rename waits for a prompt pressed before it, held still', () async {
+    final helper = FakeHelper();
+    final controller = controllerFor(helper);
+    await controller.start();
+    helper.publish(
+      snapshotJson(unloadedSessions: [unloadedSessionJson(jobId: '975e0f1b')]),
+    );
+    await pumpEventQueue();
+    addTearDown(heldSends.forget);
+    final world = FakeConsoleWorld();
+    final consoles = windowConsoles(world: world);
+    final side = WindowPanelHost(controller, consoles.conductor);
+    heldSends.hold(
+      controller.agentRows.single.id,
+      HeldSend(kind: HeldKind.prompt, go: () {}, back: () {}),
+    );
+    await side.openConsole('975e0f1b', typing: '/rename ooo');
+    await ttyOf(consoles.conductor.shown!);
+    final pty = world.ptys.single..say(claudePrompt);
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(pty.written, isEmpty);
+    heldSends.undoAll(controller.agentRows.single.id);
+    await settleConsole(() => pty.written.isNotEmpty, 'the typing');
+    expect(pty.written, ['\x1b[200~/rename ooo\x1b[201~']);
+  });
+
+  /// Standing in the line, it would have the prompt pressed after it
+  /// refused (the review of task 572, round 2, finding 4).
+  test('a rename waits for a prompt pressed after it, held still', () async {
+    final helper = FakeHelper();
+    final controller = controllerFor(helper);
+    await controller.start();
+    helper.publish(
+      snapshotJson(unloadedSessions: [unloadedSessionJson(jobId: '975e0f1b')]),
+    );
+    await pumpEventQueue();
+    addTearDown(heldSends.forget);
+    final world = FakeConsoleWorld();
+    final consoles = windowConsoles(world: world);
+    final side = WindowPanelHost(controller, consoles.conductor);
+    await side.openConsole('975e0f1b', typing: '/rename ooo');
+    final row = controller.agentRows.single.id;
+    heldSends.hold(
+      row,
+      HeldSend(kind: HeldKind.prompt, go: () {}, back: () {}),
+    );
+    await ttyOf(consoles.conductor.shown!);
+    final pty = world.ptys.single..say(claudePrompt);
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    expect(pty.written, isEmpty);
+    heldSends.undoAll(row);
+    await settleConsole(() => pty.written.isNotEmpty, 'the typing');
+    expect(pty.written, ['\x1b[200~/rename ooo\x1b[201~']);
   });
 
   /// The holder's notice, typed and sent while the owner watches the job in

@@ -445,6 +445,44 @@ void main() {
       await hostAsks(tester, 'beforeQuit');
     });
 
+    // The review of task 572, round 1, finding 9: the words wait for the
+    // session to come up, out of the sends held and in no prompt yet.
+    for (final (how, send) in [('sent', true), ('put in', false)]) {
+      testWidgets('stays with what the owner $how while it comes up', (
+        tester,
+      ) async {
+        final world = FakeConsoleWorld();
+        addTearDown(world.cleanUp);
+        helper.reply('tracker_end_session', {'changed': true});
+        final opened = await openWindow(
+          tester,
+          helper,
+          world: world,
+          snapshot: finishing(seen: false),
+        );
+        final sessions = windowTrackerSessions(
+          opened.controller,
+          opened.consoles.conductor,
+          tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
+          const NativeControl(),
+        );
+        sessions.console('claude conv-1')!.open();
+        await settle(tester);
+        opened.consoles.conductor.shown!.type('one more thing', send: send);
+        helper.publish(finishing());
+        await settle(tester);
+
+        opened.controller.showProject('~/dev/kj');
+        await settle(tester);
+        expect(world.removed, isEmpty);
+        final cancel = helper.requests.lastWhere(
+          (request) => request.type == 'tracker_end_session',
+        );
+        expect(cancel.payload['action'], 'cancel');
+        await hostAsks(tester, 'beforeQuit');
+      });
+    }
+
     testWidgets("stays with the owner's words left in its prompt", (
       tester,
     ) async {
@@ -1072,6 +1110,78 @@ void main() {
     expect(sessions.console('claude conv-1')!.ready, isTrue);
     expect(sessions.raise('claude conv-1', null), isNull, reason: 'it is up');
     letGo!();
+    await hostAsks(tester, 'beforeQuit');
+  });
+
+  // The review of task 572, round 1, finding 5: the helper shows a session
+  // opened by its grey row till Claude Code writes its file.
+  testWidgets('a sleeping holder coming up in a console of the window has '
+      'it, what is decided waiting there', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(
+      tester,
+      helper,
+      world: world,
+      snapshot: snapshotJson(
+        unloadedSessions: [
+          unloadedSessionJson(jobId: job, conversationId: 'conv-s', own: true),
+        ],
+        liveSessions: const [],
+        sleepingSessions: ['claude conv-s'],
+      ),
+    );
+    final conductor = opened.consoles.conductor;
+    expect(
+      conversationPromptDrafts.disk?.directory,
+      conductor.promptDrafts.directory,
+      reason: 'finding 1: a draft of the last run is found',
+    );
+    final sessions = windowTrackerSessions(
+      opened.controller,
+      conductor,
+      tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
+      const NativeControl(),
+    );
+    const gone = TrackerProcess(pid: 4242, startTime: 1765180800000123);
+    expect(sessions.console('claude conv-s'), isNull);
+
+    conductor.open(job);
+    await settle(tester);
+    for (final process in [null, gone]) {
+      final input = sessions.consoleOf('claude conv-s', process);
+      expect(input?.asksInstead, isTrue);
+      expect(input?.ready, isFalse);
+      expect(input?.resting, isFalse);
+    }
+
+    // The input line stands before the helper shows its process (round 2,
+    // finding 2): the words wait for its row, and are typed then.
+    await ttyIn(tester, conductor.consoleShowing(job)!);
+    world.ptys.last.say(claudePrompt);
+    await tester.pump();
+    for (final process in [null, gone]) {
+      final input = sessions.consoleOf('claude conv-s', process);
+      expect(input?.asksInstead, isTrue);
+      expect(input?.ready, isFalse);
+    }
+    helper.publish(
+      snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'process-s',
+            vendor: 'claude',
+            conversationId: 'conv-s',
+            jobId: job,
+            state: 'waiting_input',
+          ),
+        ],
+      ),
+    );
+    await settle(tester);
+    final live = sessions.console('claude conv-s');
+    expect(live?.asksInstead, isFalse);
+    expect(live?.ready, isTrue);
     await hostAsks(tester, 'beforeQuit');
   });
 

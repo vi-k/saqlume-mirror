@@ -24,6 +24,15 @@ String claudePromptBox([String words = '', String hint = '']) =>
     '\r\n$_rule\r\n  ⏵⏵ auto mode on (shift+tab to cycle)'
     '\x1b[4;${3 + words.length}H';
 
+/// What Claude Code 2.1.358 shows while an unloaded session comes up, seen
+/// live on 2026-12-27 (task 572): its last words over a drawn input line that
+/// takes nothing yet, bracketed paste off.
+const claudeWaking =
+    'Waking session 009336f6…\r\n\x1b[?1049h\x1b[2J\x1b[H\x1b[?25l'
+    '⏺ stub answer\r\n\r\n\x1b[2m$_rule\x1b[0m\r\n\x1b[2m❯\x1b[0m\r\n'
+    '\x1b[2m$_rule\x1b[0m\r\n\x1b[2m  Session is starting, showing its '
+    'transcript until then · ctrl+z to detach\x1b[0m';
+
 String _screen(List<String> lines) =>
     '\x1b[?2004h\x1b[2J\x1b[H${lines.join('\r\n')}';
 

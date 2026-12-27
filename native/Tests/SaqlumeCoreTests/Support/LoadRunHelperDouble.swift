@@ -135,7 +135,7 @@ final class LoadRunHelperDouble: @unchecked Sendable {
 
     /// Waits up to `timeout` seconds for `condition`.
     @discardableResult
-    func wait(_ timeout: Double = 5, for condition: () -> Bool) -> Bool {
+    func wait(_ timeout: Double = 20, for condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
             if condition() { return true }

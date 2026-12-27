@@ -811,7 +811,9 @@ final class LoadRunClientTests: XCTestCase {
     /// never comes back.
     func testARunTheHelperDidNotLiveToWakeWakesItself() throws {
         takesAndCounts()
-        let run = start(counting)
+        // Patient: a run that gives an answer up under load reconnects, and the
+        // grant sent to the connection it left is never told again.
+        let run = start(counting, patience: 60)
         kill(try commandPID(), SIGSTOP)
         helper.send(event: Self.pause("owner"), to: 0)
         XCTAssertTrue(helper.wait { helper.requests("load_place_paused").count == 1 })

@@ -9,6 +9,7 @@ import '../console/console_launch.dart';
 import '../console/console_link.dart';
 import '../console/console_session.dart' show ConsoleSession;
 import '../console/conversation_prompt.dart' show wayBackToPrompt;
+import '../console/held_sends.dart' show heldSends, pressTurn;
 import '../console/job_login.dart';
 import '../console/job_removal.dart';
 import '../console/shell_terminal.dart';
@@ -465,9 +466,11 @@ final class WindowPanelHost implements PanelHost {
     bool send,
     void Function()? onDropped,
   ) {
-    final row = !send && console.queues
-        ? _controller.agentRows.where((row) => row.jobId == job).firstOrNull
-        : null;
+    final of = _controller.agentRows
+        .where((row) => row.jobId == job)
+        .firstOrNull;
+    final row = !send && console.queues ? of : null;
+    final turn = pressTurn();
     void back({required bool refused}) {
       onDropped?.call();
       if (row != null) wayBackToPrompt(row, typing, refused: refused);
@@ -478,7 +481,13 @@ final class WindowPanelHost implements PanelHost {
       send: send,
       onDropped: () => back(refused: true),
       onTakenBack: () => back(refused: false),
-      holds: () => _compacts(job),
+      turn: turn,
+      // Put in while a prompt is held still, pressed before it or after, it
+      // would stand in the line that one is typed into, and have it refused
+      // (the review of task 572, round 2, finding 4).
+      holds: () =>
+          _compacts(job) ||
+          of != null && heldSends.heldBefore(of.id, send ? turn : null),
     );
   }
 

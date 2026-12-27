@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/chosen_ways.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/conversation_offers.dart';
@@ -779,6 +780,34 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(keysBack, 1);
+      expect(place.open, isFalse);
+    });
+
+    // The review of task 572, round 1, finding 7.
+    testWidgets('Escape in the block takes back what the console keeps for a '
+        'session coming up first, the block open', (tester) async {
+      var kept = 1;
+      TakePrompt bind() =>
+          (text, {required images, required onDropped, onTakenBack, turn}) =>
+              true;
+      final BindPrompt offered = bind;
+      chosenWays.offerPrompt('row', offered, takeBack: ({after}) => kept-- > 0);
+      addTearDown(() => chosenWays.withdrawPrompt('row', offered));
+      await show(
+        tester,
+        _three,
+        start: const OffersPlace(open: true),
+        heldFor: 'row',
+      );
+      await tester.tap(find.text('Offer 209/1'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(kept, 0);
+      expect(place.open, isTrue);
+      expect(keysBack, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
       expect(place.open, isFalse);
     });
 

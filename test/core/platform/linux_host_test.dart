@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/console/console_fonts.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/linux_host.dart';
 import 'package:saqlume/core/platform/places.dart';
@@ -324,6 +325,39 @@ void main() {
       (weight: 700, name: 'Bold'),
     ]);
     expect(fonts[2].faces, [(weight: 500, name: 'W5')]);
+  });
+
+  /// The default of the consoles is what fontconfig draws `monospace` in, and
+  /// not every such family says it is monospaced (#561).
+  test('the standard font is fontconfig\'s own, with its faces', () async {
+    var own = 'Noto-Sans Mono\tRegular\t80\t0\nNoto-Sans Mono\tBold\t200\t0\n';
+    answers['fc-match'] = (_) => said('Noto-Sans Mono');
+    answers['fc-list'] = (arguments) => said(
+      arguments.last == ':spacing=mono'
+          ? 'JetBrains Mono\tRegular\t80\t0\n'
+          : own,
+    );
+    final linux = NativeControl.linux = host();
+    addTearDown(() => NativeControl.linux = null);
+    expect(standardConsoleFont, 'Menlo', reason: 'not asked yet');
+
+    var fonts = await const NativeControl().monospaceFonts();
+    expect(standardConsoleFont, 'Noto-Sans Mono');
+    expect(ran.last.last, r':family=Noto\-Sans Mono');
+    expect(facesOfFont(fonts, standardConsoleFont).map((face) => face.weight), [
+      400,
+      700,
+    ]);
+    expect(fonts, hasLength(2));
+
+    answers['fc-match'] = (_) => said('JetBrains Mono');
+    ran.clear();
+    fonts = await linux.monospaceFonts();
+    expect(fonts, hasLength(1));
+    expect(ran, hasLength(2), reason: 'it is listed already');
+
+    answers.remove('fc-match');
+    expect(await host().monospaceFonts(), hasLength(1));
   });
 
   test('text is a head with no zero byte that reads as UTF-8', () {

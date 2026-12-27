@@ -70,10 +70,15 @@ extension LiveHelperDaemon {
     func installedValue(
         _ value: SettingValue?, of spec: SettingSpec, in values: SettingValues
     ) async throws -> (value: SettingValue?, note: String?) {
-        guard let value, let kind = InstalledKind.of(spec.key), value != spec.byDefault(values.catalog.host) else {
+        let standard = spec.byDefault(values.catalog.host)
+        // Back to the default there is nothing to look for, but the standard
+        // font may lack the weight in force as any other.
+        let isDefault = value == nil || value == standard
+        guard let kind = InstalledKind.of(spec.key), !isDefault || spec.key == "console.font" else {
             return (value, nil)
         }
         guard let items = await installed(kind) else {
+            if isDefault { return (value, nil) }
             return (value, "\(Self.unknown) whether this computer has it: tell the owner that too.")
         }
         func refusal(_ has: [String]) -> SettingRefusal {
@@ -96,14 +101,18 @@ extension LiveHelperDaemon {
         func font(_ family: String) -> InstalledFont? {
             fonts.first { $0.family.caseInsensitiveCompare(family) == .orderedSame }
         }
-        switch value {
+        switch value ?? standard {
         case let .text(wanted):
-            guard let font = font(wanted) else { throw refusal(fonts.map(\.family).filter { !$0.isEmpty }) }
+            guard let font = font(wanted) else {
+                if isDefault { return (value, nil) }
+                throw refusal(fonts.map(\.family).filter { !$0.isEmpty })
+            }
+            let taken = value == nil ? nil : SettingValue.text(font.family)
             let lost = ["console.weight", "console.bold_weight"].filter { key in
                 if case let .integer(weight)? = values.value(of: key) { weight != 0 && !font.has(weight) } else { false }
             }
-            guard !lost.isEmpty else { return (.text(font.family), nil) }
-            return (.text(font.family), "It has no face of the weight in \(lost.joined(separator: " and ")): it has "
+            guard !lost.isEmpty else { return (taken, nil) }
+            return (taken, "It has no face of the weight in \(lost.joined(separator: " and ")): it has "
                 + "\(font.weights). If the owner's words cover that, set one it has or reset it.")
         case let .integer(weight):
             guard case let .text(family)? = values.value(of: "console.font") else { return (value, nil) }

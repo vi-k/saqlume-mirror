@@ -7,7 +7,7 @@ import 'package:flutter/services.dart' show KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
-import '../console/chosen_ways.dart' show agentAtWork, chosenWays;
+import '../console/chosen_ways.dart' show agentAtWork;
 import '../console/console_keys.dart' show FindInHistoryIntent;
 import '../console/console_link.dart';
 import '../console/console_palette.dart' show consoleTheme, panelGround;
@@ -17,7 +17,6 @@ import '../console/conversation_view.dart';
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
 import '../console/drawer_menu.dart';
-import '../console/held_sends.dart' show heldSends;
 import '../console/history_slot.dart';
 import '../console/offers_place.dart';
 import '../console/picker_card.dart' show PickerCard, PickerKeys;
@@ -755,11 +754,9 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     null => false,
   };
 
-  /// Escape in the Conversation shown: all of its session's sends the
-  /// window holds a few seconds ([heldSends]) taken back, put where it was
-  /// sent from, and all its console keeps while the session comes up
-  /// ([ChosenWays.takeBackPrompts]). Not on the console's tab: the console has its own Esc, and
-  /// a send of a Conversation not shown goes at its time (task 258,
+  /// Escape in the Conversation shown: all its session was sent and has not
+  /// got yet taken back, put where it was sent from ([takeBackSends]). Not
+  /// on the console's tab: the console has its own Esc, and a send of a Conversation not shown goes at its time (task 258,
   /// requirements 4 and 7). Null where it takes none.
   KeyEventResult? _undoHeld(KeyEvent event) {
     final session = widget.session;
@@ -769,11 +766,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         !widget.place.full) {
       return null;
     }
-    // The console's own after them: sent before those, each goes back
-    // before the words put back already (task 572).
-    final held = heldSends.undoAll(session.id);
-    final kept = chosenWays.takeBackPrompts(session.id);
-    if (!held && !kept) return null;
+    if (!takeBackSends(session.id)) return null;
     act(Act(OwnerAction.sendCancel, by: ActBy.key, session: session));
     return KeyEventResult.handled;
   }

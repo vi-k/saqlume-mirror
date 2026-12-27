@@ -449,7 +449,8 @@ final class _ShellViewState extends State<ShellView> {
   TakePrompt _bind() {
     final terminal = widget.terminal;
     final session = widget.codex ? widget.session : null;
-    return (text, {required images, required onDropped, onTakenBack}) =>
+    // Codex's composer keeps none for later: each goes as it comes.
+    return (text, {required images, required onDropped, onTakenBack, turn}) =>
         _sendTo(terminal, session, text, images: images, onDropped: onDropped);
   }
 

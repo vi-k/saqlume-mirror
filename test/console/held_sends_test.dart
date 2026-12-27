@@ -54,6 +54,21 @@ void main() {
     sends.dispose();
   });
 
+  // The review of task 572, round 2, finding 3: unloaded once more, the
+  // session stands as the same row, which still leads to its last process.
+  test('a prompt held for a session coming up a second time is found', () {
+    final sends = HeldSends()..rename('unloaded', 'process');
+    final before = pressTurn();
+    sends.hold('unloaded', send('a'));
+    expect(sends.heldBefore('unloaded', before), isFalse);
+    expect(sends.heldBefore('unloaded', pressTurn()), isTrue);
+    expect(sends.heldBefore('unloaded'), isTrue, reason: 'any of them');
+    expect(sends.heldBefore('process'), isFalse);
+    expect(sends.undoAll('unloaded'), isTrue);
+    expect(sends.heldBefore('unloaded'), isFalse);
+    sends.dispose();
+  });
+
   test('rename holds the sends for the new key, due as they were', () {
     fakeAsync((time) {
       final book = HeldSends()..hold('launch:1', send('a'));

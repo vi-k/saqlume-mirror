@@ -118,6 +118,21 @@ final class PromptDraftBook {
   /// reason to ask the disk.
   bool knows(String key) => _drafts.containsKey(key);
 
+  /// The drafts the last run kept, for a key nothing has read yet
+  /// ([find]): the window sets it as it starts.
+  PromptDrafts? disk;
+
+  /// The draft by [key], read from [disk], or from [PromptDraftBook.disk],
+  /// where this run does not know it yet.
+  PromptDraft? find(String key, {PromptDrafts? disk}) {
+    if (!knows(key)) {
+      final from = disk ?? this.disk;
+      if (from == null) return null;
+      read(key, from.of(key));
+    }
+    return _drafts[key];
+  }
+
   /// The draft by [key]; null for none, or one not known.
   PromptDraft? operator [](String key) => _drafts[key];
 
@@ -221,6 +236,7 @@ final class PromptDraftBook {
 
   /// Forgets every draft: a window started anew, in tests.
   void clear() {
+    disk = null;
     _drafts.clear();
     _changed.clear();
     _movedTo.clear();

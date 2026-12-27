@@ -423,12 +423,14 @@ final class _ConsoleViewState extends State<ConsoleView> {
     required bool send,
     void Function()? onDropped,
   }) {
+    final turn = pressTurn();
     widget.console.type(
       text,
       send: send,
       after: !send,
       onDropped: onDropped,
-      holds: _compacts(),
+      turn: turn,
+      holds: _holdsAt(turn),
     );
     if (!send) _consoleFocus.requestFocus();
     return true;
@@ -440,6 +442,20 @@ final class _ConsoleViewState extends State<ConsoleView> {
     final session? => () => heldSends.compactingNow(session),
     null => null,
   };
+
+  /// [_compacts], or whether a prompt of its Conversation pressed before
+  /// [turn] is held yet: what waits for the session to come up goes after
+  /// it (the review of task 572, round 1, finding 3). What is only put in,
+  /// with no [send], after every one held: standing in the line, it would
+  /// have the prompt given next refused (round 2, finding 4).
+  bool Function()? _holdsAt(int turn, {bool send = true}) =>
+      switch (widget.session?.id) {
+        final session? =>
+          () =>
+              heldSends.compactingNow(session) ||
+              heldSends.heldBefore(session, send ? turn : null),
+        null => null,
+      };
 
   /// The session whose prompts History's own field hands this console
   /// ([chosenWays]).
@@ -459,7 +475,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
         busy: _bindBusy,
         asks: _bindAsks,
         untyped: _bindUntyped,
-        takeBack: () => widget.console.takeBack(),
+        takeBack: ({after}) => widget.console.takeBack(after: after),
       );
     }
   }
@@ -496,9 +512,11 @@ final class _ConsoleViewState extends State<ConsoleView> {
   TakePrompt _bind() {
     final console = widget.console;
     final holds = _compacts();
-    return (text, {required images, required onDropped, onTakenBack}) {
-      // One given while the session comes up waits its turn (task 572).
-      if (console.typingWaits && !console.queues) return false;
+    // One pressed while the session comes up waits its turn, though it is
+    // up by the time the prompt is given (task 572).
+    final queued = console.queues;
+    return (text, {required images, required onDropped, onTakenBack, turn}) {
+      if (console.typingWaits && !queued && !console.queues) return false;
       // Kept while Claude Code asks a question in its input line's place,
       // and typed once it goes, and the compaction the owner chose in it
       // ended (task 411).
@@ -508,6 +526,8 @@ final class _ConsoleViewState extends State<ConsoleView> {
         onDropped: onDropped,
         onTakenBack: onTakenBack,
         holds: holds,
+        queued: queued,
+        turn: turn,
       );
       return true;
     };
@@ -532,6 +552,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
     // next, and comes back into the Conversation's prompt if it never goes
     // (task 572). Of a session up it goes or not as ever.
     final waits = console.queues;
+    final turn = pressTurn();
     void back({required bool refused}) {
       if (session == null) return;
       chosenWays.put(session.id, [
@@ -551,7 +572,8 @@ final class _ConsoleViewState extends State<ConsoleView> {
       after: true,
       onDropped: waits ? () => back(refused: true) : null,
       onTakenBack: waits ? () => back(refused: false) : null,
-      holds: _compacts(),
+      turn: turn,
+      holds: _holdsAt(turn, send: send),
     );
     if (session != null && send && !waits) {
       chosenWays.stripSent(session.id, () => console.typingWaits);

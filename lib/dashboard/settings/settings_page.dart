@@ -671,7 +671,9 @@ class _ConsoleFontChoiceState extends State<_ConsoleFontChoice> {
               items: [
                 DesktopMenuItem(
                   value: standard,
-                  child: Text(words.settingsConsoleFontDefault),
+                  child: Text(
+                    words.settingsConsoleFontDefault(standardConsoleFont),
+                  ),
                 ),
                 for (final font in [
                   ...families,

@@ -21,6 +21,9 @@ final class _FakeWake implements SleeperWake {
   @override
   String? failure;
 
+  @override
+  bool comingUp = false;
+
   /// How many times [done] was called.
   var let = 0;
 
@@ -199,6 +202,25 @@ void main() {
       expect(missed.single, contains('did not come in 60 s'));
       expect(taken, isEmpty);
       expect(wakes[s1]!.let, 1);
+    });
+  });
+
+  // The review of task 572, round 1, finding 5.
+  test('one still coming up is waited for past the patience, and told once '
+      'it is up', () {
+    fakeAsync((async) {
+      waker.follow([owed(s1, 1)]);
+      async.flushMicrotasks();
+      wakes[s1]!.comingUp = true;
+      async.elapse(const Duration(minutes: 5));
+      expect(missed, isEmpty);
+      expect(wakes[s1]!.let, 0);
+
+      wakes[s1]!.comingUp = false;
+      final input = up(s1);
+      async.elapse(pause);
+      expect(input.sent, hasLength(1));
+      expect(missed, isEmpty);
     });
   });
 

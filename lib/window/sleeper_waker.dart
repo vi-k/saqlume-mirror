@@ -14,6 +14,13 @@ abstract interface class SleeperWake {
   /// while it still may.
   String? get failure;
 
+  /// Whether the session is still coming up, its prompt never shown yet:
+  /// it takes minutes on a busy Mac, and is waited for till it is up or
+  /// failed (the review of task 572, round 1, finding 5). Not one asking
+  /// the owner something first: they hear of it once [SleeperWaker.patience]
+  /// is over.
+  bool get comingUp;
+
   /// The waker is done with it: the console it held may go as any other.
   void done();
 }
@@ -72,8 +79,8 @@ final class SleeperWaker {
   /// `AppController.trackerNotesReturn`, by the notes' ids.
   final Future<void> Function(String holder, List<String> ids) giveBack;
 
-  /// How long a woken session is waited for to take words, asked again
-  /// every [pause].
+  /// How long a woken session is waited for to take words once it is up
+  /// ([SleeperWake.comingUp]), asked again every [pause].
   final Duration patience;
   final Duration pause;
 
@@ -188,7 +195,8 @@ final class SleeperWaker {
     }
   }
 
-  /// Waits for [holder]'s prompt to take words, up to [patience]; false,
+  /// Waits for [holder]'s prompt to take words, up to [patience] once it is
+  /// up; false,
   /// the window told, when it did not come.
   Future<bool> _prompt(String holder, SleeperWake wake) async {
     var waited = Duration.zero;
@@ -203,7 +211,7 @@ final class SleeperWaker {
         return false;
       }
       await Future<void>.delayed(pause);
-      waited += pause;
+      if (!wake.comingUp) waited += pause;
     }
     return false;
   }
@@ -302,6 +310,9 @@ final class _ConsoleWake implements SleeperWake {
   };
 
   @override
+  bool get comingUp => _console.awaitsPrompt && !_console.asksInstead;
+
+  @override
   void done() => _consoles.letWakeGo(_console);
 }
 
@@ -318,6 +329,10 @@ final class _TerminalWake implements SleeperWake {
     BottomFailed() => 'its shell did not start',
     _ => null,
   };
+
+  /// Codex shows no sign of it.
+  @override
+  bool get comingUp => false;
 
   /// A terminal is no console: nothing holds it within a limit.
   @override

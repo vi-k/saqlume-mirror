@@ -22,6 +22,9 @@ final class _FakeWake implements SleeperWake {
   @override
   String? failure;
 
+  @override
+  bool comingUp = false;
+
   /// How many times [done] was called.
   var let = 0;
 

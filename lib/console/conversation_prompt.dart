@@ -54,6 +54,21 @@ final _refusedAway = <String, _Refusal>{};
 /// 346).
 typedef _Refusal = ({String words, bool asks});
 
+/// All the owner sent [session] and it has not got yet, back where it was
+/// sent from: what the window holds a few seconds ([heldSends]) and what its
+/// console keeps while it comes up ([ChosenWays.takeBackPrompts]; task
+/// 572). The last pressed first, whichever of the two holds it: each goes
+/// back before the words put back already, and they read in the order sent
+/// (the review of task 572, round 2, finding 5). False with none.
+bool takeBackSends(String session) {
+  var any = false;
+  for (final send in heldSends.of(session).reversed) {
+    if (chosenWays.takeBackPrompts(session, after: send.turn)) any = true;
+    if (heldSends.undo(session, send)) any = true;
+  }
+  return chosenWays.takeBackPrompts(session) || any;
+}
+
 /// [text], a way pressed under the console of [session] and never typed
 /// there, back in its Conversation's prompt, before what is written there
 /// ([_backToDraft]).
@@ -80,7 +95,9 @@ void _backToDraft(
   required bool asks,
 }) {
   final book = conversationPromptDrafts;
-  final draft = book[key];
+  // The one the last run kept too: no field may have read it yet (the
+  // review of task 572, round 1, finding 1).
+  final draft = book.find(key);
   final images = List<String>.unmodifiable({...sent.images, ...?draft?.images});
   final back = draft == null || draft.text.trim().isEmpty
       ? PromptDraft(
@@ -417,9 +434,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   PromptDraft? _draftOf(String key) {
     final book = conversationPromptDrafts;
     if (book.knows(key)) return book[key];
-    final kept = widget.drafts?.of(key);
-    book.read(key, kept);
-    return kept;
+    return book.find(key, disk: widget.drafts);
   }
 
   /// The draft of [session]: its conversation's ([_draftOf]). Words
@@ -1015,9 +1030,10 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     });
     _text.clear();
     _keep();
+    late final HeldSend send;
     heldSends.hold(
       id,
-      HeldSend(
+      send = HeldSend(
         kind: HeldKind.prompt,
         text: text,
         images: images,
@@ -1039,6 +1055,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
             images: images,
             onDropped: refused,
             onTakenBack: takenBack,
+            turn: send.turn,
           )) {
             // Kept a day from now: codex reads the file as it sends its
             // turn.

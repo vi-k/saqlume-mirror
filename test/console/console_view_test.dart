@@ -22,7 +22,11 @@ import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/console_view.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
-    show ConversationPrompt, conversationPromptDrafts, promptDraftKey;
+    show
+        ConversationPrompt,
+        conversationPromptDrafts,
+        promptDraftKey,
+        takeBackSends;
 import 'package:saqlume/console/conversation_view.dart'
     show
         ConversationShow,
@@ -33,13 +37,15 @@ import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/drawer_menu.dart';
 import 'package:saqlume/console/field_choice.dart';
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/history_list.dart';
 import 'package:saqlume/console/history_slot.dart';
 import 'package:saqlume/console/pasted_paths.dart';
 import 'package:saqlume/console/picker_card.dart';
 import 'package:saqlume/console/picker_drafts.dart';
 import 'package:saqlume/console/project_history.dart';
-import 'package:saqlume/console/prompt_drafts.dart' show PromptDraft;
+import 'package:saqlume/console/prompt_drafts.dart'
+    show PromptDraft, PromptDrafts;
 import 'package:saqlume/console/prompt_pictures.dart' show promptPasteFolder;
 import 'package:saqlume/console/sent_prompts.dart';
 import 'package:saqlume/console/session_words.dart' show HeldTasks;
@@ -4156,6 +4162,204 @@ void main() {
         ]) ...['\x1b[200~$text\x1b[201~', '\r'],
       ]);
       expect(dropped, isEmpty);
+    }, variant: _macOS);
+
+    // The review of the task, round 1, findings 3 and 4: the field's prompt
+    // is held three seconds, and the session comes up within them.
+    for (final strip in [true, false]) {
+      testWidgets(
+        '${strip ? 'a way of the strip and ' : ''}a second prompt sent '
+        'while the first counts down go after it, the session up '
+        'meanwhile',
+        (tester) async {
+          addTearDown(conversationPromptDrafts.clear);
+          addTearDown(heldSends.forget);
+          final keys = FocusNode();
+          addTearDown(keys.dispose);
+          final rig = _Rig()
+            ..history = true
+            ..historyFull = true
+            ..session = AgentSession.fromJson({
+              ...agentSessionJson(
+                vendor: 'claude',
+                name: 'panel',
+                jobId: 'aaaaaaaa',
+                state: 'idleInferred',
+              ),
+              'summary': {
+                'now': 'жду',
+                'overall': 'Чиню панель',
+                'suggestions': ['собери и покажи', 'прогони проверку'],
+                'at': '2026-11-12T17:40:00.000Z',
+              },
+            });
+          rig.historyFields = ConversationPrompt(
+            session: rig.session!,
+            focusNode: keys,
+          );
+          await rig.pump(tester, size: centre);
+          final pty = await rig.open(tester, 'aaaaaaaa');
+          final field = find.byKey(const ValueKey('conversation-prompt-field'));
+          Future<void> send(String text) async {
+            await tester.enterText(field, text);
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await tester.pump();
+          }
+
+          await send('почини');
+          if (strip) {
+            // On the console's tab, and back.
+            rig.historyFull = false;
+            await rig.pump(tester, size: centre);
+            await tester.tap(find.byKey(const ValueKey('strip-suggestion-0')));
+            rig.historyFull = true;
+            await rig.pump(tester, size: centre);
+          }
+          await tester.pump(const Duration(milliseconds: 700));
+          await send('влей');
+          expect(heldSends.of(rig.session!.id), hasLength(2));
+          pty.written.clear();
+          for (var turn = 0; turn < 24; turn++) {
+            pty.say(claudePrompt);
+            await tester.pump(const Duration(milliseconds: 500));
+          }
+          expect(pty.written.where((bytes) => bytes.contains('200~')), [
+            for (final text in ['почини', if (strip) 'собери и покажи', 'влей'])
+              '\x1b[200~$text\x1b[201~',
+          ]);
+          expect(
+            conversationPromptDrafts[promptDraftKey(rig.session!)],
+            isNull,
+            reason: 'none refused',
+          );
+        },
+        variant: _macOS,
+      );
+    }
+
+    // The review of the task, round 2, findings 4 and 5: a way pressed
+    // beside a prompt of the Conversation counting down.
+    for (final putIn in [true, false]) {
+      testWidgets(
+        putIn
+            ? 'a way only put in goes after the prompt sent after it, which '
+                  'is not refused for it'
+            : 'Escape puts a prompt counting down and the way pressed after '
+                  'it back in the order pressed',
+        (tester) async {
+          addTearDown(conversationPromptDrafts.clear);
+          addTearDown(heldSends.forget);
+          final keys = FocusNode();
+          addTearDown(keys.dispose);
+          final rig = _Rig()
+            ..history = true
+            ..session = AgentSession.fromJson({
+              ...agentSessionJson(
+                vendor: 'claude',
+                name: 'panel',
+                jobId: 'aaaaaaaa',
+                state: 'idleInferred',
+              ),
+              'summary': {
+                'now': 'жду',
+                'overall': 'Чиню панель',
+                'suggestions': ['собери и покажи', 'прогони проверку'],
+                'at': '2026-11-12T17:40:00.000Z',
+              },
+            });
+          rig.historyFields = ConversationPrompt(
+            session: rig.session!,
+            focusNode: keys,
+          );
+          await rig.pump(tester, size: centre);
+          final pty = await rig.open(tester, 'aaaaaaaa');
+          Future<void> way() async {
+            rig.historyFull = false;
+            await rig.pump(tester, size: centre);
+            if (putIn) await tester.sendKeyDownEvent(_meta);
+            await tester.tap(find.byKey(const ValueKey('strip-suggestion-0')));
+            if (putIn) await tester.sendKeyUpEvent(_meta);
+            await tester.pump();
+          }
+
+          Future<void> prompt() async {
+            rig.historyFull = true;
+            await rig.pump(tester, size: centre);
+            await tester.enterText(
+              find.byKey(const ValueKey('conversation-prompt-field')),
+              'почини',
+            );
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await tester.pump();
+          }
+
+          final key = promptDraftKey(rig.session!);
+          if (!putIn) {
+            await prompt();
+            await way();
+            expect(heldSends.of(rig.session!.id), hasLength(1));
+            expect(rig.conductor.shown!.heldWords, hasLength(1));
+            expect(takeBackSends(rig.session!.id), isTrue);
+            expect(
+              conversationPromptDrafts[key]?.text,
+              'почини\nсобери и покажи',
+            );
+            expect(takeBackSends(rig.session!.id), isFalse);
+            return;
+          }
+          await way();
+          await prompt();
+          pty.written.clear();
+          for (var turn = 0; turn < 24; turn++) {
+            pty.say(claudePrompt);
+            await tester.pump(const Duration(milliseconds: 500));
+          }
+          expect(pty.written.where((bytes) => bytes.contains('200~')), [
+            for (final text in ['почини', 'собери и покажи\n'])
+              '\x1b[200~$text\x1b[201~',
+          ]);
+          expect(conversationPromptDrafts[key], isNull, reason: 'none refused');
+        },
+        variant: _macOS,
+      );
+    }
+
+    // The review of the task, round 1, finding 1.
+    testWidgets('a way given back goes before the draft the last run of the '
+        'window kept, which no field has read yet', (tester) async {
+      final rig = _Rig()
+        ..history = true
+        ..session = AgentSession.fromJson({
+          ...agentSessionJson(
+            vendor: 'claude',
+            name: 'panel',
+            jobId: 'aaaaaaaa',
+            state: 'idleInferred',
+          ),
+          'summary': {
+            'now': 'жду',
+            'overall': 'Чиню панель',
+            'suggestions': ['собери и покажи'],
+            'at': '2026-11-12T17:40:00.000Z',
+          },
+        });
+      final folder = Directory.systemTemp.createTempSync('drafts-572');
+      addTearDown(() => folder.deleteSync(recursive: true));
+      final key = promptDraftKey(rig.session!);
+      conversationPromptDrafts
+        ..clear()
+        ..disk = (PromptDrafts(folder.path)
+          ..keep(key, PromptDraft.atEnd('с прошлого раза')));
+      addTearDown(conversationPromptDrafts.clear);
+      await rig.pump(tester, size: centre);
+      await rig.open(tester, 'aaaaaaaa');
+      await tester.tap(find.byKey(const ValueKey('strip-suggestion-0')));
+      await tester.pump(const Duration(seconds: 1));
+      expect(chosenWays.takeBackPrompts(rig.session!.id), isTrue);
+      expect(
+        conversationPromptDrafts[key]?.text,
+        'собери и покажи\nс прошлого раза',
+      );
     }, variant: _macOS);
 
     testWidgets('a way pressed for a session that never came up is back in '

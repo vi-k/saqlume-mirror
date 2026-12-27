@@ -635,6 +635,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         widget.controller.showItem(to);
       }
     };
+    conversationPromptDrafts.disk = widget.consoles.promptDrafts;
     widget.links.editor = _consoleEditor;
     _trackerTabs = TrackerTabsFollower(
       book: _tracker,

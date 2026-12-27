@@ -410,6 +410,31 @@ final class SetSettingTests: XCTestCase {
         XCTAssertNil(whole.payload["installed"], "the whole list asks the window for nothing")
     }
 
+    /// The standard font lacks a weight as any other may: back to it, by a
+    /// reset or by its empty name, the session hears of the weight that stays.
+    func testTheStandardFontWithoutTheWeightInForceIsSaid() async throws {
+        let window = try await answeringWindow()
+        defer { window.cancel() }
+        try await hear("поставь Fira Code потоньше, потом верни стандартный")
+        func set(_ key: String, _ value: JSONValue?, reset: Bool = false) async throws -> HelperRouteResponse {
+            try await self.ask(SettingChangeRequest(key: key, value: value, reset: reset, quote: "верни стандартный"))
+        }
+        func note(_ answer: HelperRouteResponse) -> String {
+            if case let .string(note)? = answer.payload["note"] { note } else { "" }
+        }
+        for back in [nil, JSONValue.string("")] {
+            _ = try await set("console.font", .string("Fira Code"))
+            _ = try await set("console.weight", .number(300))
+            let told = try await set("console.font", back, reset: back == nil)
+            XCTAssertEqual(told.payload["changed"], .bool(true))
+            XCTAssertTrue(note(told).contains("the weight in console.weight: it has 400"), note(told))
+            _ = try await set("console.weight", nil, reset: true)
+        }
+        _ = try await set("console.font", .string("Fira Code"))
+        let fits = try await set("console.font", nil, reset: true)
+        XCTAssertFalse(note(fits).contains("weight in"), note(fits))
+    }
+
     /// With the window closed there is nobody to ask, and the change is made.
     func testWithNoWindowNobodyChecksAndTheSessionIsTold() async throws {
         try await hear("поставь Fira Code")

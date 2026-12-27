@@ -30,6 +30,7 @@ import 'console_font.dart';
 import 'console_link.dart';
 import 'console_palette.dart';
 import 'console_tabs.dart';
+import 'conversation_prompt.dart' show takeBackSends;
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
 import 'held_sends.dart';
@@ -1092,11 +1093,12 @@ class _ConversationOffersState extends State<ConversationOffers> {
 
   /// Open, they fold as a press on their line folds them: «пусть Esc
   /// сворачивает предложения» (the owner, 2026-12-10). But a send the
-  /// window still holds for this session comes back first: «первый Esc
+  /// window still holds for this session, or its console keeps while it
+  /// comes up ([takeBackSends]), comes back first: «первый Esc
   /// отменяет отправку, а не закрывает блок» (the owner, 2026-12-14,
   /// task 317); a decision comes back on its tab ([_takenBack]).
   void _escape() {
-    if (widget.heldFor case final row? when heldSends.undoAll(row)) {
+    if (widget.heldFor case final row? when takeBackSends(row)) {
       act(Act(OwnerAction.sendCancel, by: ActBy.key, row: row));
       return;
     }

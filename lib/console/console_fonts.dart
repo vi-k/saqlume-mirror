@@ -1,8 +1,10 @@
 import '../core/native/native_control.dart';
 
-/// The family the consoles' default is drawn in: `consoleTextStyle` asks for
-/// `monospace`, which the Mac does not have, and its fallbacks land on Menlo.
-const standardConsoleFont = 'Menlo';
+/// The family the consoles' default is drawn in. `consoleTextStyle` asks for
+/// `monospace`: the Mac has none, and its fallbacks land on Menlo; on Linux
+/// fontconfig names one, known once the host has listed its fonts.
+String get standardConsoleFont =>
+    NativeControl.linux?.standardMonospace ?? 'Menlo';
 
 /// The upright faces of [family] among [fonts], or regular alone, unnamed,
 /// where the host named none.
