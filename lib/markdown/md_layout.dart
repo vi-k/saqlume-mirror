@@ -43,6 +43,7 @@ final class MdScreenLine {
     this.table,
     this.ground = MdGround.none,
     this.room = false,
+    this.bars,
   });
 
   /// The node it is drawn for.
@@ -67,6 +68,10 @@ final class MdScreenLine {
   /// ([MdLayout.rooms]): nothing of the text, and [continues], as it is of
   /// that line.
   final bool room;
+
+  /// The units of a quote's bars before its words, the space after each
+  /// among them; null on a line of no quote.
+  final ({int from, int to})? bars;
 }
 
 /// A [MdDoc] laid out in screen lines [columns] wide, each line built for
@@ -826,11 +831,13 @@ final class MdLayout {
   /// ways, grey to their marker (the owner's task 123).
   void _lead(_Line line, int index, MdNode node, bool first) {
     final from = line.column;
+    final bars = line.sources.length;
     for (var q = 0; q < node.quotes; q++) {
       line
         ..add('│', -1, MdInk.quiet)
         ..pad(1);
     }
+    if (node.quotes > 0) line.bars = (from: bars, to: line.sources.length);
     final item = node.item;
     if (!first || item == null) {
       line.pad(node.indent);
@@ -1563,6 +1570,9 @@ final class _Line {
   final inks = <int>[];
   int column = 0;
 
+  /// [MdScreenLine.bars].
+  ({int from, int to})? bars;
+
   /// [chars] from [source] in [ink], each unit a column wide.
   void add(String chars, int source, int ink) {
     for (var i = 0; i < chars.length; i++) {
@@ -1596,6 +1606,7 @@ final class _Line {
     continues: continues,
     table: table,
     ground: ground,
+    bars: bars,
   );
 }
 

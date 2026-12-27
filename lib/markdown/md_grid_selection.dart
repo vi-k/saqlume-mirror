@@ -8,9 +8,17 @@ import 'md_layout.dart';
 /// a press put it, [extent] where the drag took it. Held in the source, a
 /// selection outlives a new width and lines gone out of view.
 final class MdSelection {
-  const MdSelection(this.base, this.extent);
+  const MdSelection(this.base, this.extent, {this.bars = false});
 
   final int base, extent;
+
+  /// Whether it starts on a quote's bar rather than on its words
+  /// ([mdOnBars]): then the bars of the quotes it takes are painted and
+  /// copied with it, and neither when it starts on words. The owner's words
+  /// of 2026-12-27: «если копирование начинается с |, то и выделять
+  /// и копировать вместе с |. а если с текста, то выделять и копировать
+  /// без |».
+  final bool bars;
 
   int get start => math.min(base, extent);
   int get end => math.max(base, extent);
@@ -21,13 +29,16 @@ final class MdSelection {
 
   @override
   bool operator ==(Object other) =>
-      other is MdSelection && other.base == base && other.extent == extent;
+      other is MdSelection &&
+      other.base == base &&
+      other.extent == extent &&
+      other.bars == bars;
 
   @override
-  int get hashCode => Object.hash(base, extent);
+  int get hashCode => Object.hash(base, extent, bars);
 
   @override
-  String toString() => 'MdSelection($base, $extent)';
+  String toString() => 'MdSelection($base, $extent${bars ? ', bars' : ''})';
 }
 
 /// The source of the character drawn nearest before [unit] of [line] in
@@ -63,6 +74,42 @@ int? _before(MdLayout layout, int line, int unit) {
     from: from,
     to: line.sources.lastIndexWhere((source) => source >= 0) + 1,
   );
+}
+
+/// Whether [column] of [line] is on its quote's bars or left of them: a
+/// selection that starts there takes the bars ([MdSelection.bars]). The
+/// space after the last bar is the words', where a press beside them goes.
+bool mdOnBars(MdScreenLine line, double column) {
+  final bars = line.bars;
+  return bars != null && column < line.columns[bars.to - 1];
+}
+
+/// Whether [selection] takes the bars of [line], a quote's: when it goes
+/// with bars and holds the line's first character.
+bool mdTakesBars(MdSelection selection, MdScreenLine line) {
+  if (!selection.bars || line.bars == null) return false;
+  final first = line.sources.indexWhere((source) => source >= 0);
+  return first >= 0 && selection.holds(line.sources[first]);
+}
+
+/// Whether a selection takes unit [u] of what stands before the words of
+/// [line], a quote's, which start at [words]; null when the bars have no
+/// say in it. With the bars [taken], all from the first of them to the
+/// words; without, none of them. The blank a frame leads its lines with
+/// stands before the bars and goes with neither.
+bool? mdQuoteTakes(
+  MdScreenLine line,
+  int u, {
+  required int words,
+  required bool taken,
+}) {
+  final bars = line.bars;
+  if (bars == null) return null;
+  if (u < bars.from) {
+    return line.text.substring(0, bars.from).trim().isEmpty ? false : null;
+  }
+  if (u < bars.to) return taken;
+  return taken && u < words ? true : null;
 }
 
 /// For each unit of line [index] of [layout], the source of the first
@@ -132,8 +179,8 @@ MdSelection mdWholeTables(MdDoc doc, MdSelection selection) {
   final start = first?.start ?? selection.start;
   final end = last?.end ?? selection.end;
   return selection.base <= selection.extent
-      ? MdSelection(start, end)
-      : MdSelection(end, start);
+      ? MdSelection(start, end, bars: selection.bars)
+      : MdSelection(end, start, bars: selection.bars);
 }
 
 /// The character [before] a unit of [line] as [mdHolds] takes it: in a
@@ -328,7 +375,8 @@ Map<int, int> mdCommonIndents(MdLayout layout, MdSelection selection) {
 /// [MdLayout.sourceNear] is inside it, wraps joined back, lines by `\n`.
 ///
 /// What the view adds is copied when the selection runs over it
-/// ([mdHolds]): an item's indent, a table's frames. A
+/// ([mdHolds]): an item's indent, a table's frames; a quote's bars when it
+/// starts on one ([MdSelection.bars]). A
 /// wrapped line joins the one before by the space it was wrapped at, or
 /// by nothing where a word was cut; a table's lines stay as drawn.
 String mdCopyShown(MdLayout layout, MdSelection selection) {
@@ -362,19 +410,28 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
     // a deeper first line's own goes with it.
     final indentFrom = mdOwnUnits(line).from;
     final indent = mdIndentSpan(layout, line, indents, selection);
+    final bars = mdTakesBars(selection, line);
     for (var u = 0; u < line.text.length; u++) {
       final source = line.sources[u];
       if (source >= 0) before = source;
       final mark = mdBeforeIn(layout, line, before);
+      final quote = mdQuoteTakes(line, u, words: indentFrom, taken: bars);
       final inside =
+          quote ??
           u < own &&
-          !(u >= indentFrom && u < indent.cut) &&
-          (u >= indent.cut && u < indent.kept ||
-              mdHolds(selection, mark, source, after[u]));
+              !(u >= indentFrom && u < indent.cut) &&
+              (u >= indent.cut && u < indent.kept ||
+                  mdHolds(selection, mark, source, after[u]));
       if (!inside) continue;
       if (source >= 0 && firstSource < 0) firstSource = source;
       any = true;
-      if (lead && source < 0 && line.continues && line.table == null) {
+      // A wrap goes on the line before it, what leads it left out; the
+      // first line copied has none, and keeps its bars.
+      if (lead &&
+          source < 0 &&
+          line.continues &&
+          line.table == null &&
+          (started || quote == null)) {
         continue;
       }
       lead = false;

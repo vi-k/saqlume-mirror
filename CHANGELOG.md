@@ -1207,6 +1207,11 @@ and this project uses
 
 ### Fixed
 
+- **A quote is copied as it is highlighted.** In a session's Conversation, a
+  task's feed and a file's text a selection highlighted only the words of a
+  quote, while the copy brought the bar `│` of every line but the first. Now
+  where the selection starts decides: on the bar, the bars are highlighted and
+  copied on every line of the quote; on the words, neither.
 - **What you send a session still coming up gets there.** A session Claude Code
   unloaded takes seconds to come up, or minutes on a busy Mac, and a message
   sent meanwhile came back after ten seconds. Now it waits as long as it takes,

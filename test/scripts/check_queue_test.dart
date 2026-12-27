@@ -2,6 +2,7 @@
 @Timeout(Duration(minutes: 2))
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -115,8 +116,9 @@ esac
   Future<String> take(
     Map<String, String> more, {
     List<String> before = const [],
+    void Function(String said)? heard,
   }) async {
-    final result = await Process.run(
+    final process = await Process.start(
       before.isEmpty ? '/bin/bash' : before.first,
       [
         ...before.skip(1),
@@ -128,10 +130,20 @@ esac
         log,
       ],
       environment: environment(more),
-    ).timeout(const Duration(seconds: 60));
-    expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+    );
+    addTearDown(process.kill);
+    final said = StringBuffer();
+    final (_, errors, code) = await (
+      process.stdout.transform(utf8.decoder).forEach((part) {
+        said.write(part);
+        heard?.call('$said');
+      }),
+      process.stderr.transform(utf8.decoder).join(),
+      process.exitCode,
+    ).wait.timeout(const Duration(seconds: 60));
+    expect(code, 0, reason: '$said$errors');
 
-    return result.stdout as String;
+    return '$said';
   }
 
   Map<String, String> holder() => {
@@ -235,14 +247,16 @@ esac
   test('fewer places while the desk was asked: the new number', () async {
     File(places).writeAsStringSync('3\n');
     final other = await holding([1]);
-    final waiting = take({'FAKE_ANSWER': 'none', 'PLACES_LATER': '1'});
-    await Future<void>.delayed(const Duration(seconds: 4));
-    other.kill();
-    final output = await waiting;
-    expect(
-      output,
-      contains('waiting for a check slot: all 1 are taken by\n  run 1\n'),
+    const waits = 'waiting for a check slot: all 1 are taken by\n  run 1\n';
+    // Let go once the run says it waits, not after a time: on a busy Mac it
+    // came to the queue later than that and found the place free.
+    final output = await take(
+      {'FAKE_ANSWER': 'none', 'PLACES_LATER': '1'},
+      heard: (said) {
+        if (said.contains(waits)) other.kill();
+      },
     );
+    expect(output, contains(waits));
     expect(output, contains('check slot 1 of 1 taken after '));
   });
 

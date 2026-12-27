@@ -338,6 +338,106 @@ void main() {
     expect(render.sidewaysOf(0), 0);
   });
 
+  // The owner's words of 2026-12-27: «сейчас в Беседе при копировании
+  // цитаты выделяется только текст, но копируется вместе с |»; a selection
+  // that starts on the bar takes the bars, one from the words does not.
+  testWidgets("a quote is painted and copied with its bars from a press on "
+      'one, without them from a press on its words', (tester) async {
+    catchCopies(tester);
+    await show(
+      tester,
+      '> one\n\n> two\n\n> three',
+      frames: const [MdFrame(start: 0, mark: '⏺')],
+    );
+    final render = mdGridUnder(tester, grid);
+    expect(render.drawn, ['⏺ │ one', '', '  │ two', '', '  │ three']);
+
+    /// The first cell painted on each line.
+    Map<int, int> lit() {
+      final cell = render.cellSize;
+      final painted = <int, int>{};
+      expect(
+        render,
+        paints..everything((method, arguments) {
+          if (method != #drawRect) return true;
+          final rect = arguments.first! as Rect;
+          final line = (rect.top / cell.height).round();
+          final from = ((rect.left - render.left) / cell.width).round();
+          painted.update(
+            line,
+            (was) => from < was ? from : was,
+            ifAbsent: () => from,
+          );
+          return true;
+        }),
+      );
+      return painted;
+    }
+
+    /// The middle of the cell [column] of [line]: a frame's page has no
+    /// inset.
+    Offset cellAt(int line, double column) =>
+        tester.getTopLeft(grid) +
+        Offset(
+          render.left + column * render.cellSize.width,
+          (line + 0.5) * render.cellSize.height,
+        );
+
+    Future<void> drag((int, double) from, (int, double) to) async {
+      final gesture = await tester.startGesture(
+        cellAt(from.$1, from.$2),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveTo(cellAt(to.$1, to.$2));
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 500));
+      await chord(tester, LogicalKeyboardKey.keyC);
+    }
+
+    const bar = 2.5, word = 4.1, end = 20.0;
+    await drag((0, word), (4, end));
+    expect(copied, 'one\n\ntwo\n\nthree');
+    expect(lit(), {0: 4, 2: 4, 4: 4});
+
+    await drag((0, bar), (4, end));
+    expect(copied, '│ one\n\n│ two\n\n│ three');
+    expect(lit(), {0: 2, 2: 2, 4: 2});
+
+    // Drawn upwards, by the end that comes first.
+    await drag((4, end), (2, bar));
+    expect(copied, '│ two\n\n│ three');
+    expect(lit(), {2: 2, 4: 2});
+    await drag((4, end), (2, word));
+    expect(copied, 'two\n\nthree');
+    expect(lit(), {2: 4, 4: 4});
+
+    // Shift and a press go on from the press before, and with its bars.
+    await drag((0, bar), (0, end));
+    expect(copied, '│ one');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tapAt(cellAt(2, end), kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    await chord(tester, LogicalKeyboardKey.keyC);
+    expect(copied, '│ one\n\n│ two');
+
+    // Three presses take the node, with its bars from one on them.
+    for (final (column, said) in [(bar, '│ two'), (word, 'two')]) {
+      for (var click = 0; click < 3; click++) {
+        await tester.tapAt(cellAt(2, column), kind: PointerDeviceKind.mouse);
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      await chord(tester, LogicalKeyboardKey.keyC);
+      expect(copied, said);
+    }
+
+    // All of it has no press to start from: its quotes are whole.
+    await chord(tester, LogicalKeyboardKey.keyA);
+    await chord(tester, LogicalKeyboardKey.keyC);
+    expect(copied, '│ one\n\n│ two\n\n│ three');
+    expect(lit(), {0: 2, 2: 2, 4: 2});
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('code is selected and copied without its common indent', (
     tester,
   ) async {

@@ -240,7 +240,9 @@ int _columnAfter(MdScreenLine line, int unit) {
 /// A mouse selects: a press puts a caret, a drag takes the text to where it
 /// goes, scrolling when it goes past the top or the bottom; a double click
 /// takes a word, a triple one a whole node; Shift and a press take the
-/// selection there. A press on the [scrollbar] is the bar's alone: it
+/// selection there. One that starts on a quote's bar takes the bars with
+/// the words, one that starts on the words takes them alone
+/// ([MdSelection.bars]). A press on the [scrollbar] is the bar's alone: it
 /// neither selects nor counts as a click. Cmd-C copies the selection as
 /// shown ([mdCopyShown]), Cmd-Option-C as its Markdown ([mdCopyMarkdown]),
 /// and so does the menu of the right button.
@@ -766,6 +768,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// widened to whole tables ([mdWholeTables]) is drawn back from here.
   int? _anchor;
 
+  /// Whether that press was on a quote's bar ([MdSelection.bars]).
+  var _anchorBars = false;
+
   /// Presses in a row: two take a word, three a node.
   var _clicks = 0;
   Offset? _clickAt;
@@ -888,7 +893,11 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     final selection = _selection;
     final layout = _grid?.mdLayout;
     if (selection != null && !selection.isEmpty && layout != null) {
-      final words = mdCopyShown(layout, selection);
+      // Without a quote's bars: they are not in the text it looks through.
+      final words = mdCopyShown(
+        layout,
+        MdSelection(selection.base, selection.extent),
+      );
       if (words.trim().isNotEmpty &&
           !words.contains('\n') &&
           words.length <= 200) {
@@ -1001,10 +1010,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
         return;
       }
       final down = forward != widget.findsUp;
-      _search(
-        from: down ? selection.end : selection.start - 1,
-        down: down,
-      );
+      _search(from: down ? selection.end : selection.start - 1, down: down);
       return;
     }
     final count = _found.length;
@@ -1702,7 +1708,11 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
 
   /// The caret under [global], a point on the screen, the view's edges
   /// holding it in.
-  int? _caretAt(Offset global) {
+  int? _caretAt(Offset global) => _spotAt(global)?.caret;
+
+  /// The caret under [global] ([_caretAt]), and whether [global] is on a
+  /// quote's bar ([mdOnBars]).
+  ({int caret, bool bars})? _spotAt(Offset global) {
     final grid = _grid;
     final layout = grid?.mdLayout;
     if (grid == null || layout == null || layout.lineCount == 0) return null;
@@ -1718,7 +1728,22 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     final column =
         (math.max(local.dx, grid.left) - grid.left + grid.sidewaysOf(node)) /
         cell.width;
-    return mdCaretAt(layout, line, math.max(0, column));
+    return (
+      caret: mdCaretAt(layout, line, math.max(0, column)),
+      bars: mdOnBars(layout.line(line), column),
+    );
+  }
+
+  /// [kept] taken from where it was pressed to [to]: with a quote's bars
+  /// when the end that comes first in the text is on one.
+  MdSelection _taken(MdSelection kept, ({int caret, bool bars}) to) {
+    final anchor = _anchor ?? kept.base;
+    final bars = _anchor == null ? kept.bars : _anchorBars;
+    return MdSelection(
+      anchor,
+      to.caret,
+      bars: anchor <= to.caret ? bars : to.bars,
+    );
   }
 
   /// Where [global] falls in a table; null off the tables, and on the line
@@ -1862,7 +1887,11 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     if (_anchor case final anchor?) _anchor = at(anchor).clamp(0, length);
     final selection = _selection;
     if (selection == null) return;
-    final now = MdSelection(at(selection.base), at(selection.extent));
+    final now = MdSelection(
+      at(selection.base),
+      at(selection.extent),
+      bars: selection.bars,
+    );
     final gone = now.isEmpty && !selection.isEmpty;
     _selection = gone || now.end > length ? null : now;
     if (_selection == null) _tellBusy();
@@ -1899,8 +1928,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     }
     if (_pressTable(event)) return;
     if (primaryHeld()) _commandAt = event.position;
-    final caret = _caretAt(event.position);
-    if (caret == null) return;
+    final spot = _spotAt(event.position);
+    if (spot == null) return;
+    final (:caret, :bars) = spot;
     final near = _clickAt != null && (_clickAt! - event.position).distance < 4;
     _clicks = _clickTimer?.isActive == true && near ? _clicks + 1 : 1;
     _clickAt = event.position;
@@ -1919,13 +1949,19 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     final kept = _selection;
     _dragAt = event.position;
     final shift = HardwareKeyboard.instance.isShiftPressed && kept != null;
+    final now = switch (_clicks) {
+      1 when shift => _taken(kept, spot),
+      1 => MdSelection(caret, caret, bars: bars),
+      2 => mdWordAt(layout, caret),
+      _ => mdNodeAround(layout, caret),
+    };
+    if (!shift || _anchor == null) _anchorBars = shift ? kept.bars : bars;
     final anchor = shift ? _anchor ?? kept.base : caret;
     _anchor = _clicks == 1 ? anchor : null;
     _select(switch (_clicks) {
-      1 when shift => mdWholeTables(layout.doc, MdSelection(anchor, caret)),
-      1 => MdSelection(caret, caret),
-      2 => mdWordAt(layout, caret),
-      _ => mdNodeAround(layout, caret),
+      1 when shift => mdWholeTables(layout.doc, now),
+      1 => now,
+      _ => MdSelection(now.base, now.extent, bars: bars),
     });
     _tellBusy();
   }
@@ -2691,12 +2727,10 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     final at = _dragAt;
     final kept = _selection;
     if (at == null || kept == null) return;
-    final caret = _caretAt(at);
+    final spot = _spotAt(at);
     final layout = _grid?.mdLayout;
-    if (caret == null || layout == null) return;
-    _select(
-      mdWholeTables(layout.doc, MdSelection(_anchor ?? kept.base, caret)),
-    );
+    if (spot == null || layout == null) return;
+    _select(mdWholeTables(layout.doc, _taken(kept, spot)));
   }
 
   /// A drag past the view's top or bottom scrolls it, the faster the
@@ -2745,11 +2779,12 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     unawaited(Clipboard.setData(ClipboardData(text: text)));
   }
 
-  /// Cmd-A: the whole text, as the file's view took it before the grid.
+  /// Cmd-A: the whole text, as the file's view took it before the grid,
+  /// its quotes with their bars.
   void _selectAll() {
     if (_cells.isNotEmpty) _letCellsGo();
     _anchor = null;
-    _select(MdSelection(0, widget.text.length));
+    _select(MdSelection(0, widget.text.length, bars: true));
   }
 
   void _escape() {
@@ -4610,6 +4645,8 @@ class RenderMdGrid extends RenderBox
       final (:cut, :kept) = selection == null || after == null
           ? (cut: own.from, kept: own.from)
           : mdIndentSpan(layout, line, indents, selection);
+      final bars =
+          selection != null && after != null && mdTakesBars(selection, line);
       // The grounds first, then the characters: a ground drawn after a
       // character would cut what of it reaches into the next cell. A
       // frame's ground across the whole width, under the inset too.
@@ -4734,10 +4771,11 @@ class RenderMdGrid extends RenderBox
           if (source >= 0) before = source;
           final mark = mdBeforeIn(layout, line, before);
           final holds =
+              mdQuoteTakes(line, u, words: own.from, taken: bars) ??
               u >= own.from &&
-              u < own.to &&
-              u >= cut &&
-              (u < kept || mdHolds(selection, mark, source, after[u]));
+                  u < own.to &&
+                  u >= cut &&
+                  (u < kept || mdHolds(selection, mark, source, after[u]));
           if (seen && holds && chosen != null) {
             chosenText.add(place, chosen);
             // On the selection's ground the words keep their own colour.

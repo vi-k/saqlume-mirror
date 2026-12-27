@@ -115,6 +115,59 @@ void main() {
     );
   });
 
+  // The owner's words of 2026-12-27: «если копирование начинается с |, то
+  // и выделять и копировать вместе с |. а если с текста, то выделять
+  // и копировать без |».
+  group("a quote's bars", () {
+    MdLayout framed(String text, {int columns = 40}) => MdLayout(
+      MdDoc.parse(text, frames: const [MdFrame(start: 0, mark: '⏺')]),
+      look: MdLook.text,
+      columns: columns,
+    );
+
+    /// What is copied of [text] from [from] on, with the bars and without.
+    (String, String) both(MdLayout layout, int from) {
+      final to = layout.doc.text.length;
+      return (
+        mdCopyShown(layout, MdSelection(from, to, bars: true)),
+        mdCopyShown(layout, MdSelection(from, to)),
+      );
+    }
+
+    test('go with every line or with none, in a frame too', () {
+      const text = '> один\n\n> - два\n> - три';
+      for (final doc in [layout(text), framed(text)]) {
+        expect(both(doc, 2), (
+          '│ один\n\n│ - два\n│ - три',
+          'один\n\n- два\n- три',
+        ));
+      }
+    });
+
+    test('of a quote in a quote go together', () {
+      expect(both(framed('> > a\n\n> b'), 4), ('│ │ a\n\n│ b', 'a\n\nb'));
+    });
+
+    test('stand once before a line the room wraps', () {
+      final doc = framed('> один два три четыре', columns: 12);
+      expect(doc.lineCount, greaterThan(1));
+      expect(both(doc, 2), ('│ один два три четыре', 'один два три четыре'));
+      // From the bar of a line wrapped too.
+      final from = doc.line(1).sources.firstWhere((source) => source >= 0);
+      final rest = doc.doc.text.substring(from);
+      expect(both(doc, from), ('│ $rest', rest));
+    });
+
+    test('are the start of a press on them or left of them', () {
+      final line = framed('> a').line(0);
+      expect(line.text, '⏺ │ a');
+      expect(mdOnBars(line, 0), isTrue);
+      expect(mdOnBars(line, 2.9), isTrue);
+      expect(mdOnBars(line, 3.1), isFalse);
+      expect(mdOnBars(framed('a').line(0), 0), isFalse);
+    });
+  });
+
   test('a selection keeps its text at a new width', () {
     const text = 'один два три четыре';
     final wide = layout(text);
