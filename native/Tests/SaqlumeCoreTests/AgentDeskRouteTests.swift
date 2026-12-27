@@ -921,6 +921,39 @@ extension AgentDeskRouteTests {
         try await Self.refuseAForeignSession([.runInApp(Self.run)])
     }
 
+    /// What a session may not do by a command of its own it may not do by the
+    /// window: the refusal says the way, and the window hears nothing (task
+    /// 579).
+    func testACommandThatWritesTheSettingsFileIsNotRun() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[Self.agent, Self.script]]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.makeFirstSessionOwn(running.daemon)
+        let window = try await FixtureWindow.open(on: running.daemon, answering: Self.started)
+        let file = await running.daemon.places.data.appendingPathComponent(SettingsFile.name).path
+        let context = RequestContext(callerIdentity: Self.script.identity)
+
+        for argv in [["rm", file], ["sh", "-c", "echo a > '\(file)'"]] {
+            let code = await Self.failureCode {
+                try await running.daemon.handle(
+                    .runInApp(AgentRunRequest(argv: argv, cwd: "/private/project", reason: "x")), context: context)
+            }
+            XCTAssertEqual(code, "settings_file_guarded", argv[0])
+        }
+        let calls = await window.calls
+        XCTAssertEqual(calls, [])
+        _ = try await running.daemon.handle(
+            .runInApp(AgentRunRequest(argv: ["cat", file], cwd: "/private/project", reason: "x")), context: context)
+        let after = await window.calls
+        XCTAssertEqual(after.count, 1)
+        await window.close()
+        await running.runtime.shutdown()
+    }
+
     func testAForeignSessionCannotDescribeOrStopARun() async throws {
         try await Self.refuseAForeignSession([.describeRun(runID: "run-1"), .stopRun(runID: "run-1")])
     }

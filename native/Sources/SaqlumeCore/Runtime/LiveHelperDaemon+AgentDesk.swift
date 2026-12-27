@@ -165,6 +165,11 @@ extension LiveHelperDaemon {
     /// is kept by it, and the journal says who ran what.
     func runInApp(_ run: AgentRunRequest, context: RequestContext) async throws -> HelperRouteResponse {
         let session = try await callerSession(context)
+        // The bridge judges a session's own commands, and this one goes past it.
+        let language = resolvedLanguage()
+        let files = SettingsFileGuard(data: places.data, language: { language })
+        let line = run.argv.map(DeviceCommandParser.quotedWord).joined(separator: " ")
+        if let words = files.refusal(command: line, cwd: run.cwd) { throw SettingsFileRefusal(words: words) }
         let found = try await callWindow("run", arguments: [
             "argv": .array(run.argv.map(JSONValue.string)),
             "cwd": .string(run.cwd),

@@ -496,6 +496,7 @@
   "settingsHookReasonCommandElsewhere": "он ведёт в другое место",
   "settingsHookReasonEventsMissing": "не на всех событиях",
   "settingsHookReasonGuardMissing": "без сторожа телефонов",
+  "settingsHookReasonFileGuardMissing": "без защиты файла настроек",
   "settingsHookReasonHooksDisabledInConfig": "хуки выключены в config.toml",
   "settingsHookReasonTrackerGuardMissing": "твои слова сессии ждут её следующей команды",
   "settingsHookReasonStopGuardMissing": "без проверки сводки в конце хода",

@@ -440,6 +440,38 @@ enum AgentNotices {
         }
     }
 
+    // MARK: - The helper's own files
+
+    /// Why a call that writes the helper's own file was not made, and the way
+    /// to do what it was for (`SettingsFileGuard`). It says whose rule it is
+    /// before anything else, as ``heavyRun(_:measured:in:)`` does.
+    static func settingsFile(_ hit: SettingsFileGuard.Hit, in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            let why = switch hit {
+            case let .file(name) where name == SettingsFile.name: "Only Saqlume writes `\(name)`."
+            case let .file(name): "`\(name)` is Saqlume's own record, and nobody keeps it by hand."
+            case let .folder(path): "`\(path)` holds Saqlume's settings and records, and only Saqlume writes them."
+            }
+            return "Saqlume (the app's rule, not the owner's word): the change was not made. \(why) Change a setting"
+                + " with the set_setting tool on the owner's words; describe_settings finds its key. That way the"
+                + " value is checked and the journal knows who changed it. Show the owner a line with an error or an"
+                + " unknown key. If you have no such tools or they do not answer, tell the owner what to change in"
+                + " Settings. You may read the files and copy them elsewhere."
+        case .ru:
+            let why = switch hit {
+            case let .file(name) where name == SettingsFile.name: "`\(name)` пишет только Saqlume."
+            case let .file(name): "`\(name)` — запись самой Saqlume, руками её не ведут."
+            case let .folder(path): "В `\(path)` лежат настройки и записи Saqlume, их пишет только она."
+            }
+            return "Saqlume (правило приложения, а не слово владельца): правка не сделана. \(why) Настройку меняй"
+                + " инструментом set_setting по словам владельца, ключ найдёт describe_settings: так перемена"
+                + " проверяется, а журнал знает, кто её сделал. Строку с ошибкой или незнакомым ключом покажи"
+                + " владельцу. Нет этих инструментов или они не отвечают — скажи владельцу, что поменять"
+                + " в «Настройках». Читать файлы и копировать их в другое место можно."
+        }
+    }
+
     // MARK: - The guard's refusals
 
     /// Who holds a phone, as a refusal names it to another agent.

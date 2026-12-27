@@ -53,6 +53,8 @@ struct DeviceGuard: Sendable {
     private let commentNotices: LeaseNoticeBox?
     /// The question of heavy runs, asked before the phones'.
     private let heavyRuns: HeavyRunGuard?
+    /// The helper's own files, kept from sessions; asked before all else.
+    private let settingsFiles: SettingsFileGuard?
     /// Whose notices this bridge takes (`NoticeReader`), read once a call.
     private let reader: @Sendable (AgentVendor) -> NoticeReader
 
@@ -80,6 +82,7 @@ struct DeviceGuard: Sendable {
         trackerNotices: LeaseNoticeBox? = nil,
         commentNotices: LeaseNoticeBox? = nil,
         heavyRuns: HeavyRunGuard? = nil,
+        settingsFiles: SettingsFileGuard? = nil,
         reader: @escaping @Sendable (AgentVendor) -> NoticeReader = NoticeReader.own(vendor:)
     ) {
         self.reader = reader
@@ -94,6 +97,7 @@ struct DeviceGuard: Sendable {
         self.trackerNotices = trackerNotices
         self.commentNotices = commentNotices
         self.heavyRuns = heavyRuns
+        self.settingsFiles = settingsFiles
     }
 
     /// `answer(vendor:input:)` with the verdict on a thread of its own,
@@ -108,7 +112,7 @@ struct DeviceGuard: Sendable {
         guard let call = Self.guardedCall(vendor: vendor, input: input) else { return nil }
         let reader = reader(vendor)
         let notice = takeNotice(vendor: vendor, call: call, reader: reader)
-        guard call.toolName == Self.shellTool else { return Self.output(reason: nil, context: notice) }
+        guard call.isJudged else { return Self.output(reason: nil, context: notice) }
         let reason = Box<String>()
         let done = DispatchSemaphore(value: 0)
         let guardian = self
@@ -131,13 +135,24 @@ struct DeviceGuard: Sendable {
         guard let call = Self.guardedCall(vendor: vendor, input: input) else { return nil }
         let reader = reader(vendor)
         let notice = takeNotice(vendor: vendor, call: call, reader: reader)
-        guard call.toolName == Self.shellTool else { return Self.output(reason: nil, context: notice) }
+        guard call.isJudged else { return Self.output(reason: nil, context: notice) }
         return Self.output(
             reason: deniedReason(vendor: vendor, call: call, process: reader.session), context: notice)
     }
 
     /// The tool whose commands the guard judges.
     static let shellTool = "Bash"
+
+    /// The tools that edit files, whose calls are judged by the file alone
+    /// (`SettingsFileGuard`): no notice rides along with them, a session has
+    /// its commands for that.
+    static func editingTools(of vendor: AgentVendor) -> [String] {
+        switch vendor {
+        case .claude: ["Edit", "MultiEdit", "Write", "NotebookEdit"]
+        case .codex: ["apply_patch"]
+        case .agy: []
+        }
+    }
 
     /// The tools of Saqlume's own server a session's notices ride along with,
     /// as both CLIs name them: `mcp__`, the server's name, `__`, the tool's.
@@ -149,7 +164,8 @@ struct DeviceGuard: Sendable {
     static let trackerTools = ["describe_tracker", "take_task", "set_task", "post_task"].map { "mcp__saqlume__\($0)" }
 
     /// The call the guard answers: a `Bash` call of a session, from Claude
-    /// Code or Codex, or the session's own call of one of [trackerTools].
+    /// Code or Codex, the session's own call of one of [trackerTools], or a
+    /// call of one of ``editingTools(of:)``.
     ///
     /// Claude Code hands PreToolUse four fields read here: the shell tool is
     /// `Bash`, its command line is the string `tool_input.command`, and the
@@ -160,16 +176,27 @@ struct DeviceGuard: Sendable {
     /// its own loop, and gets no guard.
     private static func guardedCall(vendor: AgentVendor, input: Data) -> ToolCall? {
         guard vendor != .agy,
-              let call = try? JSONDecoder().decode(ToolCall.self, from: input),
+              var call = try? JSONDecoder().decode(ToolCall.self, from: input),
               let tool = call.toolName,
-              tool == shellTool || (call.agentID == nil && trackerTools.contains(tool)),
               let sessionID = call.sessionID, !sessionID.isEmpty
         else { return nil }
-        return call
+        if editingTools(of: vendor).contains(tool) {
+            call.edited = editedPaths(tool: tool, input: input)
+            return call
+        }
+        return tool == shellTool || (call.agentID == nil && trackerTools.contains(tool)) ? call : nil
+    }
+
+    /// The files an editing tool's call names.
+    private static func editedPaths(tool: String, input: Data) -> [String] {
+        guard let root = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
+              let said = root["tool_input"] as? [String: Any] else { return [] }
+        if tool == "apply_patch" { return PermissionAsk.patchedPaths(said) }
+        return [said[tool == "NotebookEdit" ? "notebook_path" : "file_path"] as? String].compactMap { $0 }
     }
 
     private func takeNotice(vendor: AgentVendor, call: ToolCall, reader: NoticeReader) -> String? {
-        guard let sessionID = call.sessionID else { return nil }
+        guard let sessionID = call.sessionID, call.edited == nil else { return nil }
         guard notices != nil || grantNotices != nil || summaryNotices != nil || trackerNotices != nil
             || commentNotices != nil || placeNotices != nil || settingNotices != nil
         else { return nil }
@@ -194,12 +221,17 @@ struct DeviceGuard: Sendable {
     /// The reason to deny the call, whole as the agent reads it, or `nil` to
     /// let it go. A command that is not a string goes unasked.
     ///
-    /// The queue of heavy runs comes first and its refusal ends the matter:
+    /// The helper's own files come first: a command that is refused for them
+    /// asks for no place and no phone.
+    ///
+    /// The queue of heavy runs is next and its refusal ends the matter:
     /// the helper writes an install it let through in the journal of the
     /// phones, and the command of this one would not have run.
     /// [process] is the bridge's session's (`NoticeReader.session`).
     private func deniedReason(vendor: AgentVendor, call: ToolCall, process: ProcessIdentity?) -> String? {
+        if let edited = call.edited { return settingsFiles?.refusal(editing: edited, cwd: call.cwd) }
         guard let sessionID = call.sessionID, let command = call.toolInput?.command else { return nil }
+        if let refusal = settingsFiles?.refusal(command: command, cwd: call.cwd) { return refusal }
         if let refusal = heavyRuns?.refusal(
             vendor: vendor, sessionID: sessionID, process: process, command: command, cwd: call.cwd) {
             return refusal
@@ -465,6 +497,13 @@ private func nanoseconds(_ duration: Duration) -> Int {
 private struct ToolCall: Decodable {
     struct ToolInput: Decodable {
         let command: String?
+
+        enum CodingKeys: String, CodingKey { case command }
+
+        /// A command that is no string is none, and the call is still read.
+        init(from decoder: any Decoder) throws {
+            command = try? decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .command)
+        }
     }
 
     let sessionID: String?
@@ -472,6 +511,11 @@ private struct ToolCall: Decodable {
     let cwd: String?
     let toolName: String?
     let toolInput: ToolInput?
+    /// The files an editing tool's call names; nil for any other call.
+    var edited: [String]?
+
+    /// Whether the call may be denied.
+    var isJudged: Bool { edited != nil || toolName == DeviceGuard.shellTool }
 
     enum CodingKeys: String, CodingKey {
         case sessionID = "session_id"

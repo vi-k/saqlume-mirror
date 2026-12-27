@@ -5,6 +5,7 @@
     "bridgeStale",
     "commandElsewhere",
     "eventsMissing",
+    "fileGuardMissing",
     "guardMissing",
     "hooksDisabledInConfig",
     "hooksNotTrusted",

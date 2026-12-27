@@ -57,6 +57,11 @@ enum HookRepairReason {
   /// else holds go through.
   guardMissing,
 
+  /// The event handlers stand and the guard before the tools that edit files
+  /// does not, as an older build left them: a session may edit saqlume's
+  /// settings file past its checks and its journal.
+  fileGuardMissing,
+
   /// Codex hooks are switched off in `config.toml` by an explicit `false`.
   hooksDisabledInConfig,
 

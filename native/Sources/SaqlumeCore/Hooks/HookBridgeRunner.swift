@@ -166,6 +166,7 @@ public struct HookBridgeRunner {
         socketURL: URL,
         boxes: URL? = nil,
         bin: URL? = nil,
+        data: URL? = nil,
         startedAt: DispatchTime = .now(),
         bridge: URL? = nil
     ) -> Data? {
@@ -187,6 +188,9 @@ public struct HookBridgeRunner {
                 trackerNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.trackerFolder),
                 commentNotices: LeaseNoticeBox(boxes: boxes, folder: LeaseNoticeBox.commentFolder),
                 heavyRuns: bin.map { HeavyRunGuard(socketURL: socketURL, boxes: boxes, bin: $0) },
+                settingsFiles: data.map { data in
+                    SettingsFileGuard(data: data, language: { AgentNotices.read(boxes: boxes) })
+                },
                 reader: noticeReader
             ),
             stopGuard: SummaryStopGuard(

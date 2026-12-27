@@ -864,8 +864,9 @@ struct HookConfigurationEditor {
 
     /// The guards this vendor gets, each with its group: the device guard
     /// before a Bash command, the one that hands a session its notices before
-    /// its calls of the tracker (task 509), the summary's stop guard at the end of a turn
-    /// (`SummaryStopGuard`), and for Claude Code the picker guard at the
+    /// its calls of the tracker (task 509), the one that keeps the helper's own
+    /// files from the tools that edit (task 579), the summary's stop guard at
+    /// the end of a turn (`SummaryStopGuard`), and for Claude Code the picker guard at the
     /// picker's permission request (`PickerGuard`). All run the same line;
     /// the payload says which of them answers.
     /// Each guard comes with the reason the panel gives when it is missing.
@@ -881,6 +882,10 @@ struct HookConfigurationEditor {
             (
                 (ClaudeHookAdapter.guardEvent, ClaudeHookAdapter.trackerGuardMatcher, nil),
                 ClaudeHookAdapter.trackerGuardEntry, .trackerGuardMissing
+            ),
+            (
+                (ClaudeHookAdapter.guardEvent, ClaudeHookAdapter.fileGuardMatcher, nil),
+                ClaudeHookAdapter.fileGuardEntry, .fileGuardMissing
             ),
             ((ClaudeHookAdapter.stopGuardEvent, nil, nil), ClaudeHookAdapter.stopGuardEntry, .stopGuardMissing),
             (
@@ -901,6 +906,10 @@ struct HookConfigurationEditor {
             (
                 (CodexHookAdapter.guardEvent, CodexHookAdapter.trackerGuardMatcher, nil),
                 CodexHookAdapter.trackerGuardEntry, .trackerGuardMissing
+            ),
+            (
+                (CodexHookAdapter.guardEvent, CodexHookAdapter.fileGuardMatcher, nil),
+                CodexHookAdapter.fileGuardEntry, .fileGuardMissing
             ),
             ((CodexHookAdapter.stopGuardEvent, nil, nil), CodexHookAdapter.stopGuardEntry, .stopGuardMissing),
         ]

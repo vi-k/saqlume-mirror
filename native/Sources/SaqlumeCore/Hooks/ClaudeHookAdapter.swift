@@ -86,6 +86,19 @@ enum ClaudeHookAdapter {
         ]
     }
 
+    /// The tools the file guard stands behind, on [guardEvent] too: those
+    /// that edit files, kept from the helper's own (`SettingsFileGuard`, task
+    /// 579). A group of its own for the reason the tracker guard's is.
+    static let fileGuardMatcher = DeviceGuard.editingTools(of: .claude).joined(separator: "|")
+
+    /// The file guard's group: the same line as the device guard's.
+    static func fileGuardEntry(command: String) -> [String: Any] {
+        [
+            "matcher": fileGuardMatcher,
+            "hooks": [["type": "command", "command": command, "timeout": 5]],
+        ]
+    }
+
     /// The event the summary's stop guard stands on (`SummaryStopGuard`):
     /// the end of the session's turn, which has no matcher.
     static let stopGuardEvent = "Stop"

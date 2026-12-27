@@ -24,7 +24,10 @@ and this project uses
   be, with **Change** and **Keep as is**. What you changed, and what you chose
   not to, a session can tell you. What you changed is in `settings.conf` in
   saqlume's folder, which you can edit by hand too; a wrong line keeps the
-  value from before and calls you with a notification.
+  value from before and calls you with a notification. The sessions of Claude
+  Code and Codex cannot edit that file: such an edit or command is refused, and
+  the session is told to change the setting on your words. Codex asks you to
+  look at the new hook in `/hooks` once.
 
 - **A session says what it waits for.** A session whose build, check or
   subagent still runs tells saqlume whether it waits for that or for you.
@@ -1212,6 +1215,12 @@ and this project uses
   quote, while the copy brought the bar `│` of every line but the first. Now
   where the selection starts decides: on the bar, the bars are highlighted and
   copied on every line of the quote; on the words, neither.
+- **Words stay apart in a copy.** Where a line wrapped before a bold word, a
+  code word or a link, the copy ran it into the word before: `cd` and **ef**
+  came out as `cdef`. The space is copied now.
+- **A click, then Shift and a click, selects.** In the same places the text
+  between a click and a click with Shift is selected; before, something had to
+  be selected with a drag first.
 - **What you send a session still coming up gets there.** A session Claude Code
   unloaded takes seconds to come up, or minutes on a busy Mac, and a message
   sent meanwhile came back after ten seconds. Now it waits as long as it takes,

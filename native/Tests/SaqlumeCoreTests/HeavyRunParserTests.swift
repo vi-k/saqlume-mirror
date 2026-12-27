@@ -154,6 +154,14 @@ final class HeavyRunParserTests: XCTestCase {
         XCTAssertEqual(runs("echo $((n>5))"), [])
     }
 
+    /// `>|` writes over a file and is no pipe: what follows is its name (task
+    /// 579).
+    func testARedirectionOverAFileIsNoPipe() {
+        XCTAssertEqual(runs("echo a >| flutter test"), [])
+        XCTAssertEqual(runs("flutter test >| log").map(\.words), [["flutter", "test"]])
+        XCTAssertEqual(listed("echo a > b | flutter test").count, 1)
+    }
+
     func testOptionsOfTheToolBeforeItsVerb() {
         for command in [
             "flutter --suppress-analytics test", "flutter --no-version-check test", "fvm flutter -v test",

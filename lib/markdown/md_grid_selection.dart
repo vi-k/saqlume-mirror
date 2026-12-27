@@ -84,33 +84,56 @@ bool mdOnBars(MdScreenLine line, double column) {
   return bars != null && column < line.columns[bars.to - 1];
 }
 
-/// Whether [selection] takes the bars of [line], a quote's: when it goes
-/// with bars and holds the line's first character.
-bool mdTakesBars(MdSelection selection, MdScreenLine line) {
-  if (!selection.bars || line.bars == null) return false;
-  final first = line.sources.indexWhere((source) => source >= 0);
-  return first >= 0 && selection.holds(line.sources[first]);
-}
+/// How a selection takes the units of a quote's line: none of those before
+/// [lead], the blank a frame leads its lines with; the bars, up to [bars],
+/// and what else the view draws before the words, up to [words], when it
+/// goes with bars ([taken]); of a line of [blank] nothing but the bars.
+typedef MdQuoteSpan = ({
+  int lead,
+  int from,
+  int bars,
+  int words,
+  bool taken,
+  bool blank,
+});
 
-/// Whether a selection takes unit [u] of what stands before the words of
-/// [line], a quote's, which start at [words]; null when the bars have no
-/// say in it. With the bars [taken], all from the first of them to the
-/// words; without, none of them. The blank a frame leads its lines with
-/// stands before the bars and goes with neither.
-bool? mdQuoteTakes(
-  MdScreenLine line,
-  int u, {
-  required int words,
-  required bool taken,
-}) {
+/// How [selection] takes [line]; null on a line of no quote.
+///
+/// A selection that goes with bars ([MdSelection.bars]) takes those of each
+/// line it holds a character of, its first line's too where a new width put
+/// its start inside the line. A quote's blank line has no character: it goes
+/// by its place in the source ([MdScreenLine.blankAt]).
+MdQuoteSpan? mdQuoteSpan(MdScreenLine line, MdSelection selection) {
   final bars = line.bars;
   if (bars == null) return null;
-  if (u < bars.from) {
-    return line.text.substring(0, bars.from).trim().isEmpty ? false : null;
-  }
-  if (u < bars.to) return taken;
-  return taken && u < words ? true : null;
+  final words = line.sources.indexWhere((source) => source >= 0);
+  final blankAt = line.blankAt;
+  final blank = blankAt != null;
+  final held = blankAt != null
+      ? selection.holds(blankAt)
+      : line.sources.any((source) => source >= 0 && selection.holds(source));
+  final marked = line.text.substring(0, bars.from).trim().isNotEmpty;
+  return (
+    lead: marked && !blank ? 0 : bars.from,
+    from: bars.from,
+    bars: bars.to,
+    words: blank ? bars.to : words,
+    taken: selection.bars && held,
+    blank: blank,
+  );
 }
+
+/// Whether a selection takes unit [u] of a line by its [quote]; null when
+/// the quote has no say in it.
+bool? mdQuoteTakes(MdQuoteSpan? quote, int u) => switch (quote) {
+  null => null,
+  _ when u < quote.lead => false,
+  _ when u < quote.from => null,
+  _ when u < quote.bars => quote.taken,
+  _ when quote.blank => false,
+  _ when quote.taken && u < quote.words => true,
+  _ => null,
+};
 
 /// For each unit of line [index] of [layout], the source of the first
 /// character drawn at or after it on the line; -1 past the last.
@@ -201,9 +224,14 @@ int? mdSourceBefore(MdLayout layout, int line) =>
 /// The caret a press at [line], [column] puts: before the character
 /// pressed, after it when its right half was; past a line's end, after its
 /// last character; on what the view adds (an indent, a frame), before the
-/// next character of the line, or after the one before.
+/// next character of the line, or after the one before. On a quote's blank
+/// line, before its place in the source ([MdScreenLine.blankAt]) from its
+/// bars, after it from past them.
 int mdCaretAt(MdLayout layout, int line, double column) {
   final at = layout.line(line);
+  if (at.blankAt case final blank?) {
+    return mdOnBars(at, column) ? blank : blank + 1;
+  }
   final cell = column.floor();
   var unit = -1;
   for (var u = 0; u < at.text.length; u++) {
@@ -371,6 +399,24 @@ Map<int, int> mdCommonIndents(MdLayout layout, MdSelection selection) {
   return first == null ? null : (first, last!);
 }
 
+/// Whether the text look dropped a space of [node]'s words between the
+/// characters at [from] and [to], a line wrapped there: with marks after
+/// it, `cd **ef**`, the space is not the character before [to].
+bool _spaceBetween(MdLayout layout, int node, int from, int to) {
+  if (layout.look != MdLook.text) return false;
+  for (final run in mdRuns(layout.doc, node)) {
+    if (run.sources.isEmpty || run.sources.last <= from) continue;
+    if (run.sources.first >= to) break;
+    for (var i = 0; i < run.sources.length; i++) {
+      final source = run.sources[i];
+      if (source > from && source < to && run.text[i].trim().isEmpty) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /// What a selection copies as the view shows it: drawn characters whose
 /// [MdLayout.sourceNear] is inside it, wraps joined back, lines by `\n`.
 ///
@@ -410,14 +456,14 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
     // a deeper first line's own goes with it.
     final indentFrom = mdOwnUnits(line).from;
     final indent = mdIndentSpan(layout, line, indents, selection);
-    final bars = mdTakesBars(selection, line);
+    final quote = mdQuoteSpan(line, selection);
     for (var u = 0; u < line.text.length; u++) {
       final source = line.sources[u];
       if (source >= 0) before = source;
       final mark = mdBeforeIn(layout, line, before);
-      final quote = mdQuoteTakes(line, u, words: indentFrom, taken: bars);
+      final byQuote = mdQuoteTakes(quote, u);
       final inside =
-          quote ??
+          byQuote ??
           u < own &&
               !(u >= indentFrom && u < indent.cut) &&
               (u >= indent.cut && u < indent.kept ||
@@ -431,15 +477,16 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
           source < 0 &&
           line.continues &&
           line.table == null &&
-          (started || quote == null)) {
+          (started || byQuote == null)) {
         continue;
       }
       lead = false;
       kept.write(line.text[u]);
       if (source >= 0) last = source;
     }
-    if (line.text.isEmpty) {
+    if (line.text.isEmpty || !any && (quote?.blank ?? false)) {
       if (started && before != null && selection.holds(before)) out.add('');
+      before = line.blankAt ?? before;
       continue;
     }
     if (!any) continue;
@@ -447,7 +494,8 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
       final gap =
           firstSource > 0 &&
               firstSource - 1 > copied &&
-              text[firstSource - 1].trim().isEmpty
+              (text[firstSource - 1].trim().isEmpty ||
+                  _spaceBetween(layout, line.node, copied, firstSource))
           ? ' '
           : '';
       out.last = '${out.last}$gap$kept';
@@ -455,6 +503,7 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
       out.add('$kept');
     }
     copied = last;
+    before = line.blankAt ?? before;
     started = true;
   }
   while (out.isNotEmpty && out.last.isEmpty) {

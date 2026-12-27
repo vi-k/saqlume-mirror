@@ -599,7 +599,7 @@ enum HeavyRunParser {
 
     /// The words of [source] with their quotes and substitutions left as they
     /// are; nil for a quote or a substitution that does not end.
-    private static func rawWords(_ source: String) -> [String]? {
+    static func rawWords(_ source: String) -> [String]? {
         var words: [String] = []
         var word = ""
         var quote: Character?
@@ -883,6 +883,9 @@ enum HeavyRunParser {
                         piece = Piece()
                         open(interrupted, backquote: true)
                     }
+                case "|" where piece.read.last == ">":
+                    // `>|`, which writes over a file whatever `noclobber` says.
+                    piece.append(character)
                 case "&", "|":
                     let twice = next < command.endIndex && command[next] == character
                     link(twice ? (character == "&" ? .and : .or) : (character == "&" ? .end : .pipe))

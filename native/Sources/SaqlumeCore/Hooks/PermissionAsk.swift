@@ -251,23 +251,32 @@ extension PermissionAsk {
     /// by the keys of its changes; nothing of its body. Nothing when it is
     /// no patch.
     private static func patchFiles(_ input: [String: Any], cwd: String?, home: String) -> String? {
-        if let changes = input["changes"] as? [String: Any], !changes.isEmpty {
-            return changes.keys.sorted().map { shortPath($0, cwd: cwd, home: home) }.joined(separator: ", ")
-        }
+        let files = patchedPaths(input)
+        return files.isEmpty ? nil : files.map { shortPath($0, cwd: cwd, home: home) }.joined(separator: ", ")
+    }
+
+    /// The paths a patch of Codex touches, as it writes them; none when
+    /// [input] is no patch.
+    static func patchedPaths(_ input: [String: Any]) -> [String] {
+        if let changes = input["changes"] as? [String: Any], !changes.isEmpty { return changes.keys.sorted() }
         // The shell's word for it too: `["apply_patch", "<patch>"]`.
         let run = (input["command"] as? [String]).flatMap { $0.count == 2 && $0[0] == "apply_patch" ? $0[1] : nil }
         let text = [input["patch"], input["input"], input["command"], run].lazy
             .compactMap { $0 as? String }
             .first { $0.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(patchStart) }
-        guard let text else { return nil }
-        let files = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+        return text.map(patchedPaths(in:)) ?? []
+    }
+
+    /// The paths the patch [text] names on its own lines, those that add,
+    /// update, delete and move a file.
+    static func patchedPaths(in text: String) -> [String] {
+        text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
             for mark in patchFileMarks where line.hasPrefix(mark) {
                 let file = line.dropFirst(mark.count).trimmingCharacters(in: .whitespaces)
-                return file.isEmpty ? nil : shortPath(file, cwd: cwd, home: home)
+                return file.isEmpty ? nil : file
             }
             return nil
         }
-        return files.isEmpty ? nil : files.joined(separator: ", ")
     }
 
     private static let patchStart = "*** Begin Patch"

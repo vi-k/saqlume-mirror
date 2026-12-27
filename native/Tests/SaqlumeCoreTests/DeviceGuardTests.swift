@@ -834,6 +834,73 @@ final class DeviceGuardTests: XCTestCase {
         ])
     }
 
+    // MARK: - The helper's own files
+
+    private func keeping(_ data: URL, line: StubDeviceGuardLine) -> DeviceGuard {
+        DeviceGuard(
+            line: line, environment: [:],
+            settingsFiles: SettingsFileGuard(data: data, environment: ["HOME": "/nowhere"], language: { .en }))
+    }
+
+    private func call(_ tool: String, _ input: [String: Any], agent: String? = nil) throws -> Data {
+        var call: [String: Any] = [
+            "session_id": session, "cwd": "/tmp/project", "hook_event_name": "PreToolUse", "tool_name": tool,
+            "tool_input": input,
+        ]
+        call["agent_id"] = agent
+        return try JSONSerialization.data(withJSONObject: call)
+    }
+
+    /// Each vendor's tools that edit are denied a guarded file, a subagent's
+    /// too, and the helper is asked nothing: with none there the file is as
+    /// guarded (task 579).
+    func testAnEditOfTheSettingsFileIsDeniedWithoutTheHelper() throws {
+        let data = try temporaryFolder()
+        let file = data.appendingPathComponent("settings.conf").path
+        let line = StubDeviceGuardLine(answer: nil)
+        let guardian = keeping(data, line: line)
+        let patch = "*** Begin Patch\n*** Update File: \(file)\n@@\n-a\n+b\n*** End Patch"
+        let calls: [(AgentVendor, String, [String: Any])] = [
+            (.claude, "Edit", ["file_path": file, "old_string": "a", "new_string": "b"]),
+            (.claude, "MultiEdit", ["file_path": file, "edits": [["old_string": "a", "new_string": "b"]]]),
+            (.claude, "Write", ["file_path": file, "content": "a"]),
+            (.claude, "NotebookEdit", ["notebook_path": file, "new_source": "a"]),
+            (.claude, "Bash", ["command": "echo a > '\(file)'"]),
+            (.codex, "apply_patch", ["command": patch]),
+            (.codex, "apply_patch", ["command": ["apply_patch", patch]]),
+            (.codex, "Bash", ["command": "echo a > '\(file)'"]),
+        ]
+        for (vendor, tool, input) in calls {
+            for agent in [nil, "agent-1"] {
+                let output = try XCTUnwrap(
+                    guardian.answer(vendor: vendor, input: try call(tool, input, agent: agent)), "\(vendor) \(tool)")
+                let printed = try XCTUnwrap(try JSONSerialization.jsonObject(with: output) as? [String: [String: Any]])
+                let specific = try XCTUnwrap(printed["hookSpecificOutput"])
+                XCTAssertEqual(specific["permissionDecision"] as? String, "deny", tool)
+                XCTAssertTrue(
+                    (specific["permissionDecisionReason"] as? String)?.contains("Only Saqlume writes") == true, tool)
+            }
+        }
+        XCTAssertTrue(line.requests.isEmpty)
+    }
+
+    /// Any other file goes in silence, and an input that does not read lets
+    /// the call go.
+    func testAnEditOfAnotherFileIsSilent() throws {
+        let data = try temporaryFolder()
+        let line = StubDeviceGuardLine(answer: Self.deny("never"))
+        let guardian = keeping(data, line: line)
+        for (vendor, tool, input) in [
+            (AgentVendor.claude, "Edit", ["file_path": "/tmp/project/settings.conf"] as [String: Any]),
+            (.claude, "Edit", ["file_path": 1]), (.claude, "Write", [:]), (.codex, "apply_patch", ["command": 1]),
+            (.codex, "Edit", ["file_path": data.appendingPathComponent("settings.conf").path]),
+            (.claude, "Read", ["file_path": data.appendingPathComponent("settings.conf").path]),
+        ] {
+            XCTAssertNil(guardian.answer(vendor: vendor, input: try call(tool, input)), tool)
+        }
+        XCTAssertTrue(line.requests.isEmpty)
+    }
+
     private func bash(_ command: String, cwd: String = "/tmp/project", tool: String = "Bash") -> Data {
         let input: [String: Any] = [
             "session_id": session,

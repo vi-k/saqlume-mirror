@@ -1008,6 +1008,39 @@ final class HookBridgeRunnerTests: XCTestCase {
         XCTAssertEqual(helper.received?["type"] as? String, "check_device_command")
     }
 
+    /// The built bridge denies an edit of the settings file with no helper
+    /// there, by the data folder of its own home, and lets another file go
+    /// (task 579).
+    func testExecutableGuardKeepsTheSettingsFileWithoutAHelper() throws {
+        let executable = builtBridge()
+        let home = URL(fileURLWithPath: "/tmp/g-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        #if os(macOS)
+        let data = testApplicationSupport(in: home).appendingPathComponent("Saqlume", isDirectory: true)
+        #else
+        let data = testApplicationSupport(in: home).appendingPathComponent("saqlume", isDirectory: true)
+        #endif
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        var environment = ProcessInfo.processInfo.environment
+        pointHome(of: &environment, at: home)
+        func run(_ file: String) throws -> Data {
+            let result = try runChildProcess(
+                executable: executable, arguments: ["--guard", "--vendor", "claude"], environment: environment,
+                input: try JSONSerialization.data(withJSONObject: [
+                    "session_id": "session-1", "cwd": "/tmp/project", "hook_event_name": "PreToolUse",
+                    "tool_name": "Edit", "tool_input": ["file_path": file],
+                ] as [String: Any]), watchdogTimeout: 10.0)
+            XCTAssertEqual(result.termination, .exited(0))
+            XCTAssertEqual(result.standardError, Data())
+            return result.standardOutput
+        }
+
+        let denied = try run(data.appendingPathComponent("settings.conf").path)
+
+        XCTAssertTrue(String(decoding: denied, as: UTF8.self).contains(#""permissionDecision":"deny""#))
+        XCTAssertEqual(try run("/tmp/project/settings.conf"), Data())
+    }
+
     /// A helper that starts its answer and never finishes the line: the
     /// built bridge gives up inside its deadline, prints nothing and exits 0.
     func testExecutableGuardLetsTheCommandGoOnAHalfAnswer() throws {

@@ -44,6 +44,7 @@ final class MdScreenLine {
     this.ground = MdGround.none,
     this.room = false,
     this.bars,
+    this.blankAt,
   });
 
   /// The node it is drawn for.
@@ -72,6 +73,11 @@ final class MdScreenLine {
   /// The units of a quote's bars before its words, the space after each
   /// among them; null on a line of no quote.
   final ({int from, int to})? bars;
+
+  /// Where a quote's line with nothing but its bars stands in the source:
+  /// a character of its own there, the `>` of a lone one; null on any other
+  /// line. None of its units has a source to tell it by.
+  final int? blankAt;
 }
 
 /// A [MdDoc] laid out in screen lines [columns] wide, each line built for
@@ -778,6 +784,10 @@ final class MdLayout {
             _lead(line, index, node, first);
             if (continues) line.pad(hang);
             flow.into(line, from, to);
+            if (node.quotes > 0 && line.sources.every((at) => at < 0)) {
+              final at = from < flow.sources.length ? flow.sources[from] : -1;
+              line.blankAt = at >= 0 ? at : node.content.last.start - 1;
+            }
             _leave(line, index, first: first);
             first = false;
             lines.add(line.done());
@@ -1573,6 +1583,9 @@ final class _Line {
   /// [MdScreenLine.bars].
   ({int from, int to})? bars;
 
+  /// [MdScreenLine.blankAt].
+  int? blankAt;
+
   /// [chars] from [source] in [ink], each unit a column wide.
   void add(String chars, int source, int ink) {
     for (var i = 0; i < chars.length; i++) {
@@ -1607,6 +1620,7 @@ final class _Line {
     table: table,
     ground: ground,
     bars: bars,
+    blankAt: blankAt,
   );
 }
 

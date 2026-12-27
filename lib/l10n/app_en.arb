@@ -1972,6 +1972,7 @@
   "settingsHookReasonCommandElsewhere": "it points somewhere else",
   "settingsHookReasonEventsMissing": "some events are missing",
   "settingsHookReasonGuardMissing": "the phone guard is missing",
+  "settingsHookReasonFileGuardMissing": "the settings file is not guarded",
   "settingsHookReasonHooksDisabledInConfig": "hooks are switched off in config.toml",
   "settingsHookReasonTrackerGuardMissing": "your words to a session wait for its next command",
   "settingsHookReasonStopGuardMissing": "the summary check at the end of a turn is missing",

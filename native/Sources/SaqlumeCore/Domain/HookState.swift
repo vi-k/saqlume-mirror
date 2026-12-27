@@ -58,6 +58,12 @@ enum HookRepairReason: String, CaseIterable, Codable, Equatable, Sendable {
     /// the console wait for the session's next Bash command.
     case trackerGuardMissing
 
+    /// The event handlers stand, and the guard before the tools that edit
+    /// files does not (`SettingsFileGuard`, task 579), as in an installation
+    /// of a build before it: a session's edit of the settings file goes past
+    /// the checks and the journal.
+    case fileGuardMissing
+
     /// The event handlers stand, and the summary's stop guard
     /// (`SummaryStopGuard`) does not, or stands in a shape that stops
     /// nothing: a session whose call to `set_summary` failed ends its turn

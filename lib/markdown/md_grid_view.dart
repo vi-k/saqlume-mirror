@@ -766,10 +766,8 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
 
   /// Where the press that selects went down, in the source: a selection
   /// widened to whole tables ([mdWholeTables]) is drawn back from here.
-  int? _anchor;
-
-  /// Whether that press was on a quote's bar ([MdSelection.bars]).
-  var _anchorBars = false;
+  /// With whether it was on a quote's bar ([MdSelection.bars]).
+  ({int caret, bool bars})? _anchor;
 
   /// Presses in a row: two take a word, three a node.
   var _clicks = 0;
@@ -1734,17 +1732,24 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     );
   }
 
-  /// [kept] taken from where it was pressed to [to]: with a quote's bars
-  /// when the end that comes first in the text is on one.
-  MdSelection _taken(MdSelection kept, ({int caret, bool bars}) to) {
-    final anchor = _anchor ?? kept.base;
-    final bars = _anchor == null ? kept.bars : _anchorBars;
-    return MdSelection(
-      anchor,
-      to.caret,
-      bars: anchor <= to.caret ? bars : to.bars,
-    );
-  }
+  /// Where the selection there is goes on from: the press that began it
+  /// ([_anchor]), its base when none did; null with neither.
+  ({int caret, bool bars})? get _goesOnFrom => switch (_selection) {
+    _ when _anchor != null => _anchor,
+    final kept? => (caret: kept.base, bars: kept.bars),
+    null => null,
+  };
+
+  /// The text from the press at [from] to [to]: with a quote's bars when
+  /// the end that comes first in the text is on one.
+  static MdSelection _between(
+    ({int caret, bool bars}) from,
+    ({int caret, bool bars}) to,
+  ) => MdSelection(
+    from.caret,
+    to.caret,
+    bars: from.caret <= to.caret ? from.bars : to.bars,
+  );
 
   /// Where [global] falls in a table; null off the tables, and on the line
   /// numbers' column, which a table scrolled sideways goes under.
@@ -1802,6 +1807,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// Chooses [cells] of the table that is [node], and lets the text go.
   void _choose(int node, Set<MdCell> cells) {
     _dragAt = null;
+    _anchor = null;
     _edge?.cancel();
     _edge = null;
     setState(() {
@@ -1884,7 +1890,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     final length = widget.text.length;
     final moved = widget.moved;
     int at(int source) => moved?.call(source) ?? source;
-    if (_anchor case final anchor?) _anchor = at(anchor).clamp(0, length);
+    if (_anchor case (:final caret, :final bars)?) {
+      _anchor = (caret: at(caret).clamp(0, length), bars: bars);
+    }
     final selection = _selection;
     if (selection == null) return;
     final now = MdSelection(
@@ -1946,23 +1954,22 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       return;
     }
     final layout = _grid!.mdLayout!;
-    final kept = _selection;
     _dragAt = event.position;
-    final shift = HardwareKeyboard.instance.isShiftPressed && kept != null;
-    final now = switch (_clicks) {
-      1 when shift => _taken(kept, spot),
-      1 => MdSelection(caret, caret, bars: bars),
+    // From the last press too, though it selected nothing and its empty
+    // selection went as the button came up.
+    final from = HardwareKeyboard.instance.isShiftPressed ? _goesOnFrom : null;
+    final around = switch (_clicks) {
+      1 => null,
       2 => mdWordAt(layout, caret),
       _ => mdNodeAround(layout, caret),
     };
-    if (!shift || _anchor == null) _anchorBars = shift ? kept.bars : bars;
-    final anchor = shift ? _anchor ?? kept.base : caret;
-    _anchor = _clicks == 1 ? anchor : null;
-    _select(switch (_clicks) {
-      1 when shift => mdWholeTables(layout.doc, now),
-      1 => now,
-      _ => MdSelection(now.base, now.extent, bars: bars),
-    });
+    if (around != null) {
+      _anchor = null;
+      _select(MdSelection(around.base, around.extent, bars: bars));
+    } else {
+      _anchor = from ?? spot;
+      _select(mdWholeTables(layout.doc, _between(from ?? spot, spot)));
+    }
     _tellBusy();
   }
 
@@ -2725,12 +2732,12 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// The selection taken to where the drag is.
   void _extend() {
     final at = _dragAt;
-    final kept = _selection;
-    if (at == null || kept == null) return;
+    final from = _goesOnFrom;
+    if (at == null || _selection == null || from == null) return;
     final spot = _spotAt(at);
     final layout = _grid?.mdLayout;
     if (spot == null || layout == null) return;
-    _select(mdWholeTables(layout.doc, _taken(kept, spot)));
+    _select(mdWholeTables(layout.doc, _between(from, spot)));
   }
 
   /// A drag past the view's top or bottom scrolls it, the faster the
@@ -2802,6 +2809,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       return;
     }
     if (_selection != null) {
+      _anchor = null;
       _select(null);
       return;
     }
@@ -4645,8 +4653,9 @@ class RenderMdGrid extends RenderBox
       final (:cut, :kept) = selection == null || after == null
           ? (cut: own.from, kept: own.from)
           : mdIndentSpan(layout, line, indents, selection);
-      final bars =
-          selection != null && after != null && mdTakesBars(selection, line);
+      final quote = selection == null || after == null
+          ? null
+          : mdQuoteSpan(line, selection);
       // The grounds first, then the characters: a ground drawn after a
       // character would cut what of it reaches into the next cell. A
       // frame's ground across the whole width, under the inset too.
@@ -4771,7 +4780,7 @@ class RenderMdGrid extends RenderBox
           if (source >= 0) before = source;
           final mark = mdBeforeIn(layout, line, before);
           final holds =
-              mdQuoteTakes(line, u, words: own.from, taken: bars) ??
+              mdQuoteTakes(quote, u) ??
               u >= own.from &&
                   u < own.to &&
                   u >= cut &&

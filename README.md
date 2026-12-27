@@ -2390,6 +2390,17 @@ above changes nothing by itself: the same plaque asks you, and **Keep as is**
 puts the old value back into the file. A line that turns monitoring on does
 nothing, and the notification says so.
 
+The sessions of Claude Code and Codex cannot edit this file. An edit of it, or
+a command that would write it, is refused, and the session is told to change
+the setting as described above, where your words and the value are checked;
+reading and copying the file go through. The same holds for saqlume's own
+record beside it, `state.json`, and for the journal of changes,
+`settings-changes.jsonl`. This keeps a session from a mistake and is not a
+lock: a script in a file of its own is not looked into. The guard is a part of
+the hooks. saqlume adds it to those it has already installed, and Codex asks
+you to look at the new hook once, in `/hooks`; until then it does not work
+there. agy has no such guard.
+
 ## Agent requests
 
 An agent running in the background — a Claude Code background session, say —

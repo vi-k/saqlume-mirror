@@ -466,22 +466,44 @@ enum DeviceCommandParser {
     /// commit message, a file), and their words would otherwise read as
     /// commands.
     static func stripHeredocs(_ command: String) -> String {
+        takeHeredocs(command, marked: false).command
+    }
+
+    /// What stands between a heredoc's tag and the number of its body in a
+    /// command ``takeHeredocs(_:marked:)`` read.
+    static let heredocMark: Character = "\u{1}"
+
+    /// [command] without its heredoc bodies, and the bodies in order. With
+    /// [marked] each tag is followed by ``heredocMark`` and its body's number:
+    /// the commands are read in another order than their bodies stand in, and
+    /// two bodies of one tag are common.
+    static func takeHeredocs(_ command: String, marked: Bool = true) -> (command: String, bodies: [String]) {
         let lines = split(command, at: "\n")
         var out: [String] = []
+        var bodies: [String] = []
         var context: [ShellContext] = []
         var index = 0
         while index < lines.count {
-            let line = lines[index]
-            out.append(line)
+            let tags = heredocTags(in: lines[index], context: &context)
+            var line = Array(lines[index].unicodeScalars)
+            if marked {
+                for (number, tag) in tags.enumerated().reversed() {
+                    let mark = "\(heredocMark)\(bodies.count + number)"
+                    line.insert(contentsOf: mark.unicodeScalars, at: min(tag.end, line.count))
+                }
+            }
+            out.append(marked && !tags.isEmpty ? String(String.UnicodeScalarView(line)) : lines[index])
             index += 1
-            for tag in heredocTags(in: line, context: &context) {
+            for (tag, _) in tags {
+                let start = index
                 while index < lines.count, lines[index].trimmingCharacters(in: .whitespacesAndNewlines) != tag {
                     index += 1
                 }
+                bodies.append(lines[start..<index].joined(separator: "\n"))
                 index += 1 // the closing tag
             }
         }
-        return out.joined(separator: "\n")
+        return (out.joined(separator: "\n"), bodies)
     }
 
     /// What the shell is inside at a point of the line, innermost last; an
@@ -503,15 +525,18 @@ enum DeviceCommandParser {
         case arithmeticParenthesis
     }
 
-    /// The tags of the heredocs `line` opens, left to right: each
+    /// The tags of the heredocs `line` opens, left to right, each with where
+    /// it ends in the line's scalars: each
     /// `<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1` that stands among commands,
     /// where the shell reads a heredoc. One in quotes, in arithmetic, after
     /// a comment's `#` or a here-string's `<<<` is none. `context` is what
     /// the line starts inside, and on return what the next line does.
-    private static func heredocTags(in line: String, context: inout [ShellContext]) -> [String] {
+    private static func heredocTags(
+        in line: String, context: inout [ShellContext]
+    ) -> [(tag: String, end: Int)] {
         let scalars = Array(line.unicodeScalars)
         func at(_ index: Int) -> Unicode.Scalar? { index < scalars.count ? scalars[index] : nil }
-        var tags: [String] = []
+        var tags: [(tag: String, end: Int)] = []
         var index = 0
         while index < scalars.count {
             let scalar = scalars[index]
@@ -588,7 +613,7 @@ enum DeviceCommandParser {
                     index += 3 // a here-string
                 } else if scalar == "<", at(index + 1) == "<" {
                     if let (tag, end) = heredocTag(scalars, after: index + 2) {
-                        tags.append(tag)
+                        tags.append((tag, end))
                         index = end
                     } else {
                         index += 2
@@ -1409,9 +1434,15 @@ enum DeviceCommandParser {
     /// `positional`: words that are neither options nor the values of the
     /// `withValue` options, after ``withoutRedirections(_:)``.
     static func positional(_ words: [String], withValue: Set<String>) -> [String] {
+        operands(withoutRedirections(words), withValue: withValue)
+    }
+
+    /// ``positional(_:withValue:)`` of words that hold no redirection: one
+    /// that reads as such was in quotes.
+    static func operands(_ words: [String], withValue: Set<String>) -> [String] {
         var out: [String] = []
         var skip = false
-        for word in withoutRedirections(words) {
+        for word in words {
             if skip {
                 skip = false
             } else if withValue.contains(word) {

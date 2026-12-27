@@ -22,6 +22,25 @@ void main() {
     expect(mdCopyShown(doc, all(doc)), 'один два три');
   });
 
+  // The review of task 580: the space went where the next line began with
+  // marks, and the two words ran together.
+  test('shown copy keeps the space of a wrap before marks', () {
+    for (final (text, said) in [
+      ('ab cd **ef** gh', 'ab cd ef gh'),
+      ('ab cd `ef` gh', 'ab cd ef gh'),
+      ('ab cd [ef](u) gh', 'ab cd ef gh'),
+      ('ab cd\n**ef** gh', 'ab cd ef gh'),
+      ('> ab cd **ef** gh', 'ab cd ef gh'),
+      ('abcde**fghij**', 'abcdefghij'),
+      ('[abcde](u "a b")fghij', 'abcdefghij'),
+    ]) {
+      for (var columns = 5; columns < 14; columns++) {
+        final doc = layout(text, columns: columns);
+        expect(mdCopyShown(doc, all(doc)), said, reason: '$text at $columns');
+      }
+    }
+  });
+
   test('shown copy joins a cut word without a space', () {
     final doc = layout('абвгдеёжз', columns: 4);
     expect(mdCopyShown(doc, all(doc)), 'абвгдеёжз');
@@ -156,6 +175,83 @@ void main() {
       final from = doc.line(1).sources.firstWhere((source) => source >= 0);
       final rest = doc.doc.text.substring(from);
       expect(both(doc, from), ('│ $rest', rest));
+    });
+
+    // The review of task 580: a new width put the start inside a line, and
+    // the bars went from the copy, painted on the lines after it still.
+    test('stay in the copy at a new width', () {
+      final narrow = framed(
+        '> one two three four five six seven eight nine ten',
+        columns: 14,
+      );
+      final from = narrow.line(1).sources.firstWhere((source) => source >= 0);
+      final to = narrow.doc.text.length;
+      final wide = narrow.at(24);
+      final starts = [
+        for (var i = 0; i < wide.lineCount; i++)
+          wide.line(i).sources.firstWhere((source) => source >= 0),
+      ];
+      expect(starts, isNot(contains(from)), reason: 'the start is inside');
+      final rest = '│ ${narrow.doc.text.substring(from)}';
+      for (final doc in [narrow, wide]) {
+        expect(mdCopyShown(doc, MdSelection(from, to, bars: true)), rest);
+      }
+    });
+
+    // The review of task 580: the line of a lone `>` lost its bar.
+    test("go with a quote's blank line", () {
+      for (final (text, withBars, without) in [
+        ('> one\n\n>\n> - a', '│ one\n\n│\n│ - a', 'one\n\n\n- a'),
+        ('> one\n\n>\n\n> two', '│ one\n\n│\n\n│ two', 'one\n\n\n\ntwo'),
+      ]) {
+        for (final doc in [layout(text), framed(text)]) {
+          final (taken, left) = both(doc, 2);
+          final lines = [for (final l in taken.split('\n')) l.trimRight()];
+          expect(lines.join('\n'), withBars);
+          expect(left, without);
+          // Not when the selection ends before it.
+          final one = MdSelection(2, text.indexOf('one') + 3, bars: true);
+          expect(mdCopyShown(doc, one), '│ one');
+        }
+      }
+    });
+
+    // The second round of the review of task 580: a blank line was known by
+    // its node's start, another line's as well as its own.
+    test("of a blank line go by the line's own place", () {
+      const broken = '> one\n\n> two  \n>';
+      const lone = '> one\n\n>\n\n>\n\n> two';
+      const first = '>\n\n> two';
+      String copied(MdLayout doc, (int, double) from, (int, double) to) {
+        final said = mdCopyShown(
+          doc,
+          MdSelection(
+            mdCaretAt(doc, from.$1, from.$2),
+            mdCaretAt(doc, to.$1, to.$2),
+            bars: mdOnBars(doc.line(from.$1), from.$2),
+          ),
+        );
+        return [for (final l in said.split('\n')) l.trimRight()].join('\n');
+      }
+
+      for (final of in [layout, framed]) {
+        // The bar, on a line of a frame or of none.
+        final doc = of(broken);
+        final bar = doc.line(0).bars!.from + 0.5;
+        expect(doc.line(3).blankAt, broken.length - 1);
+        expect(copied(doc, (0, bar), (2, 40)), '│ one\n\n│ two');
+        expect(copied(doc, (0, bar), (3, 40)), '│ one\n\n│ two\n│');
+
+        final two = of(lone);
+        expect(copied(two, (4, bar), (6, 40)), '│\n\n│ two');
+        expect(copied(two, (2, bar), (6, 40)), '│\n\n│\n\n│ two');
+        expect(copied(two, (2, bar), (2, 40)), '│');
+        expect(copied(two, (0, bar), (2, bar)), '│ one');
+        expect(copied(two, (0, bar + 1.5), (6, 40)), 'one\n\n\n\n\n\ntwo');
+
+        expect(copied(of(first), (0, bar), (2, 40)), '│\n\n│ two');
+        expect(copied(of(first), (0, bar + 1.5), (2, 40)), 'two');
+      }
     });
 
     test('are the start of a press on them or left of them', () {

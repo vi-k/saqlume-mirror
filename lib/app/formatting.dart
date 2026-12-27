@@ -385,6 +385,7 @@ String? hookRepairReasonLabel(
   HookRepairReason.bridgeMissing || HookRepairReason.bridgeStale => null,
   HookRepairReason.commandElsewhere => words.settingsHookReasonCommandElsewhere,
   HookRepairReason.eventsMissing => words.settingsHookReasonEventsMissing,
+  HookRepairReason.fileGuardMissing => words.settingsHookReasonFileGuardMissing,
   HookRepairReason.guardMissing => words.settingsHookReasonGuardMissing,
   HookRepairReason.hooksDisabledInConfig =>
     words.settingsHookReasonHooksDisabledInConfig,

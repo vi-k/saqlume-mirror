@@ -421,6 +421,31 @@ void main() {
     await chord(tester, LogicalKeyboardKey.keyC);
     expect(copied, '│ one\n\n│ two');
 
+    // From a press that selected nothing as well (the review of task 580).
+    for (final (column, said) in [
+      (bar, '│ one\n\n│ two'),
+      (word, 'one\n\ntwo'),
+    ]) {
+      await tester.tapAt(cellAt(0, column), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(render.selection, isNull);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tapAt(cellAt(2, end), kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+      await chord(tester, LogicalKeyboardKey.keyC);
+      expect(copied, said);
+    }
+
+    // Escape lets the selection go and the press it began with.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tapAt(cellAt(2, end), kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(render.selection, isNull);
+
     // Three presses take the node, with its bars from one on them.
     for (final (column, said) in [(bar, '│ two'), (word, 'two')]) {
       for (var click = 0; click < 3; click++) {
