@@ -275,7 +275,7 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertNil(book.summary(vendor: .claude, ids: ["a"])?.readyToEndAt)
 
         let later = Self.now.addingTimeInterval(60)
-        let ready = try book.setReadyToEnd(vendor: .claude, sessionID: "a", at: later)
+        let ready = try XCTUnwrap(book.offerEnd(vendor: .claude, sessionID: "a", at: later))
         XCTAssertEqual(ready.readyToEndAt, later)
         XCTAssertEqual(ready.overall, "Чиню панель", "its other words stay")
         let step = try book.set(vendor: .claude, sessionID: "a", overall: nil, now: "закругляюсь", at: later)
@@ -290,7 +290,7 @@ final class SessionSummaryTests: XCTestCase {
         let asked = book.setAsk(vendor: .claude, sessionID: "a", ask: "погоди, ещё одно", at: later)
         XCTAssertNil(asked.readyToEndAt, "the owner's next message takes it back")
 
-        let fresh = try book.setReadyToEnd(vendor: .codex, sessionID: "b", at: later)
+        let fresh = try XCTUnwrap(book.offerEnd(vendor: .codex, sessionID: "b", at: later))
         XCTAssertEqual(fresh.readyToEndAt, later, "a session that said nothing before may say it")
     }
 
@@ -1629,11 +1629,14 @@ final class SessionSummaryTests: XCTestCase {
         // Words that only look like the window's are the owner's.
         try await event(prompt: "Saqlume:почему нет подсказок?")
         XCTAssertEqual(due.take(vendor: .codex, sessionID: Self.sessionA), "due")
-        // A session that said it may be ended owes nothing more.
+        // A session that said it may be ended owes no suggestions, only the
+        // word again after a turn that took it back.
+        try await Self.own(running)
         _ = try await running.daemon.handle(.readyToEnd, context: Self.callerA)
         try await event(notice: true)
         try await event(prompt: window)
-        XCTAssertNil(due.read(vendor: .codex, sessionID: Self.sessionA), "ready to end")
+        XCTAssertEqual(
+            due.read(vendor: .codex, sessionID: Self.sessionA), SummaryStopGuard.readyTurnMark, "ready to end")
 
         // The owner's writing system is read from the message whole: the
         // field's cut ends inside the quote.
@@ -1663,6 +1666,7 @@ final class SessionSummaryTests: XCTestCase {
         let socket = try await running.daemon.requireFoundation().paths.socketURL
         let due = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.summaryDueFolder)
         XCTAssertNotNil(due.read(vendor: .codex, sessionID: Self.sessionA), "the message left them due")
+        try await Self.own(running)
 
         _ = try await running.daemon.handle(.readyToEnd, context: Self.callerA)
         XCTAssertNil(due.take(vendor: .codex, sessionID: Self.sessionA))
@@ -1829,10 +1833,12 @@ final class SessionSummaryTests: XCTestCase {
         defer { fixture.remove() }
         let running = try await fixture.start()
         await running.daemon.runSamplingCycle()
+        try await Self.own(running)
 
         let answer = try await running.daemon.handle(.readyToEnd, context: Self.callerA)
 
         XCTAssertEqual(answer.type, "ready_to_end_set")
+        XCTAssertEqual(answer.payload["asks_owner"], .bool(true))
         XCTAssertEqual(answer.payload["shown"], .bool(true))
         XCTAssertNil(answer.payload["saved"])
         let rows = await running.daemon.shared.snapshot()
@@ -1893,6 +1899,14 @@ final class SessionSummaryTests: XCTestCase {
             agentA.identity.pid: AgentSessionMetadata(name: "summary-a", reportedState: nil, sessionID: sessionA),
         ]
         return fixture
+    }
+
+    /// The owner made the session theirs: only theirs offers its end (task
+    /// 583).
+    private static func own(_ running: RunningDaemon) async throws {
+        let rows = await running.daemon.shared.snapshot()?.agents
+        let row = try XCTUnwrap(rows?.first { $0.pid == agentA.identity.pid })
+        _ = try await running.daemon.handle(.setSessionOwn(.session(row.id), own: true), context: .inProcess)
     }
 
     private static let callerA = RequestContext(callerIdentity: scriptA.identity)

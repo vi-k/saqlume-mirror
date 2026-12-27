@@ -13928,8 +13928,8 @@ void main() {
       });
     }
 
-    // Task 530: the row and the card say that the session has finished and
-    // goes by itself, and what keeps it.
+    // Tasks 530 and 583: the row and the card say that the session has
+    // finished, and where to end it or keep it.
     Map<String, Object?> finished({String outcome = 'done'}) => snapshotJson(
       agents: [
         {
@@ -13951,7 +13951,6 @@ void main() {
               'title': 'Icons',
               'outcome': outcome,
               'at': '2026-11-06T13:39:00.000Z',
-              'seen': false,
             },
           },
         },
@@ -13959,8 +13958,8 @@ void main() {
     );
 
     testWidgets('one that finished says so on its row in place of its load, '
-        'and on its card when it goes', (tester) async {
-      final host = _RecordingHost()..going.add('j');
+        'and on its card where to end it', (tester) async {
+      final host = _RecordingHost()..finishedRows.add('j');
       await open(tester, snapshot: finished(), host: host);
 
       expect(find.byKey(const Key('row-finished-j')), findsOneWidget);
@@ -13971,29 +13970,12 @@ void main() {
       framed(
         tester,
         'agent-card-finished',
-        'It goes by itself once you have read its answer and left it. '
-            'Write to it and it stays.',
-      );
-    });
-
-    testWidgets('the card of the one in the centre asks only to leave it', (
-      tester,
-    ) async {
-      final host = _RecordingHost()..going.add('j');
-      final controller = await open(tester, snapshot: finished(), host: host);
-      controller.showConsole('bb0b8993');
-      await tester.pumpAndSettle();
-
-      await card(tester);
-      framed(
-        tester,
-        'agent-card-finished',
-        'It goes by itself once you leave it. Write to it and it stays.',
+        'End it or keep it in its Conversation.',
       );
     });
 
     testWidgets('a lead the owner ended finished no item', (tester) async {
-      final host = _RecordingHost()..going.add('j');
+      final host = _RecordingHost()..finishedRows.add('j');
       await open(
         tester,
         snapshot: finished(outcome: 'asked'),
@@ -14003,7 +13985,7 @@ void main() {
       expect(find.text('Finished'), findsOneWidget);
     });
 
-    testWidgets('one that ends but does not go yet says nothing of it', (
+    testWidgets('one that ends but has not finished yet says nothing of it', (
       tester,
     ) async {
       await open(tester, snapshot: finished(), host: _RecordingHost());
@@ -24186,10 +24168,10 @@ class _RecordingHost implements PanelHost {
   TrackerHolding? get trackerHolding => holding;
 
   /// The rows that go by themselves, by id.
-  final going = <String>{};
+  final finishedRows = <String>{};
 
   @override
-  bool goesByItself(AgentSession session) => going.contains(session.id);
+  bool hasFinished(AgentSession session) => finishedRows.contains(session.id);
 
   @override
   Future<JobRemoval> removeJob(String jobId, {String? project}) async {

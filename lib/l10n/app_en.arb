@@ -5801,22 +5801,47 @@
   },
   "sessionFinishedAsked": "Finished",
   "@sessionFinishedAsked": {
-    "description": "Grey label of a frame on an agent's card, over sessionGoesOnceRead or sessionGoesOnceLeft: the owner ended the session, the lead of an epic, from the epic's menu, and it has wrapped up."
+    "description": "Grey label of a frame on an agent's card, over sessionEndAsks: the owner ended the session, the lead of an epic, from the epic's menu, and it has wrapped up."
   },
   "sessionFinishedItem": "Finished #{number}",
   "@sessionFinishedItem": {
-    "description": "Grey label of a frame on an agent's card, over sessionGoesOnceRead or sessionGoesOnceLeft: the last item of the tracker the session held is closed, and it has wrapped up.",
+    "description": "Grey label of a frame on an agent's card, over sessionEndAsks: the last item of the tracker the session held is closed, and it has wrapped up.",
     "placeholders": {
       "number": {"type": "int"}
     }
   },
-  "sessionGoesOnceRead": "It goes by itself once you have read its answer and left it. Write to it and it stays.",
-  "@sessionGoesOnceRead": {
-    "description": "On an agent's card under sessionFinished...: when the window removes the session, and what keeps it. The session is not the one in the centre."
+  "sessionEndAsks": "End it or keep it in its Conversation.",
+  "@sessionEndAsks": {
+    "description": "On an agent's card under sessionFinished...: the session has finished, and its Conversation asks the owner whether to end it."
   },
-  "sessionGoesOnceLeft": "It goes by itself once you leave it. Write to it and it stays.",
-  "@sessionGoesOnceLeft": {
-    "description": "The same as sessionGoesOnceRead for the session the centre shows."
+  "sessionEndQuestion": "End the session?",
+  "@sessionEndQuestion": {
+    "description": "The question at the foot of the Conversation of a session that has finished, over sessionEndYes and sessionEndKeep, as a question of Claude Code's."
+  },
+  "sessionEndYes": "End it",
+  "@sessionEndYes": {
+    "description": "The first answer to sessionEndQuestion: the conversation is deleted. removeDialogBody or removeCodexDialogBody stands under it."
+  },
+  "sessionEndKeep": "Keep it",
+  "@sessionEndKeep": {
+    "description": "The second answer to sessionEndQuestion."
+  },
+  "sessionEndKeepBody": "The session stays in the panel, and the question goes.",
+  "@sessionEndKeepBody": {
+    "description": "Quietly under sessionEndKeep."
+  },
+  "sessionEndDraft": "A message is left in the field: send it or clear it.",
+  "@sessionEndDraft": {
+    "description": "Under sessionEndYes in place of what it does, while the owner's words not sent yet stand in the session's prompt: the answer cannot be pressed."
+  },
+  "sessionKeepOldHelper": "The helper is older than the app and did not save your choice. Register it again in Settings → Helper service.",
+  "@sessionKeepOldHelper": {
+    "description": "In red under the answers of sessionEndQuestion after sessionEndKeep, when the helper does not know the request."
+  },
+  "sessionKeepRefused": "The helper did not save your choice: {reason}",
+  "@sessionKeepRefused": {
+    "description": "In red under the answers of sessionEndQuestion after sessionEndKeep, when the helper refused it; reason is the helper's own words, in English.",
+    "placeholders": {"reason": {"type": "String"}}
   },
   "sessionWordsNothing": "The session has said nothing yet",
   "@sessionWordsNothing": {

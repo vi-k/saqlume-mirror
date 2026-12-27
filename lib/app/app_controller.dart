@@ -2046,25 +2046,31 @@ final class AppController extends ChangeNotifier {
     };
   }
 
-  /// Tells the helper of the end of the session of item [number] of
-  /// [project]'s tracker (`tracker_end_session`, task 530): [ask] marks an
-  /// epic's lead as ending and asks it to wrap up, else the end is called
-  /// off. Whether anything changed; refusals reach the caller as
-  /// [HelperProtocolException].
-  Future<bool> trackerEndSession(
-    String project,
-    int number, {
-    required bool ask,
-  }) async {
+  /// Marks the lead of epic [number] of [project]'s tracker as ending and
+  /// asks it to wrap up (`tracker_end_session`, task 530). Whether anything
+  /// changed; refusals reach the caller as [HelperProtocolException].
+  Future<bool> trackerEndSession(String project, int number) async {
     final answer = await _client.request<Map<String, Object?>>(
       type: 'tracker_end_session',
-      payload: {
-        'project': project,
-        'number': number,
-        'action': ask ? 'ask' : 'cancel',
-      },
+      payload: {'project': project, 'number': number, 'action': 'ask'},
     );
     return answer['changed'] == true;
+  }
+
+  /// Has the panel read its rows anew, though nothing came from the helper:
+  /// the owner kept a session that had finished (task 583), and its row and
+  /// card say so no more.
+  void readRowsAnew() => notifyListeners();
+
+  /// Keeps the session [session] of [vendor], which is ending
+  /// (`keep_session`, task 583): the helper takes its mark away, and does not
+  /// ask of it again till the owner writes to it. Refusals reach the caller as
+  /// [HelperProtocolException], one from an older helper among them.
+  Future<void> keepSession(AgentVendor vendor, String session) async {
+    await _client.request<Map<String, Object?>>(
+      type: 'keep_session',
+      payload: {'vendor': agentVendorToJson(vendor), 'session': session},
+    );
   }
 
   /// Borrows every note of the tracker's box of the sleeping [holder]

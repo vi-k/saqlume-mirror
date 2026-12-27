@@ -331,17 +331,14 @@ class AgentHoverCard extends StatelessWidget {
     this.ground,
     this.link,
     this.finished = false,
-    this.here = false,
   });
 
   final AgentSession session;
   final DateTime? now;
 
-  /// Whether the session has finished and goes by itself
-  /// (`PanelHost.goesByItself`), and whether the centre shows it: the card
-  /// says when it goes, and what keeps it.
+  /// Whether the session has finished (`PanelHost.hasFinished`): the card
+  /// says where to end it or keep it.
   final bool finished;
-  final bool here;
 
   /// The way to the row of the session this one was started from: its name
   /// as [sessionNameSpan] says it.
@@ -549,17 +546,17 @@ class AgentHoverCard extends StatelessWidget {
           const SizedBox(height: _factGap),
           Text(where, key: const ValueKey('agent-card-where'), style: quiet),
         ],
-        // Over what the session says of its work: why its row is about to go
-        // (task 530). An epic's lead the owner ends finished nothing by
-        // number.
+        // Over what the session says of its work: that it has finished, and
+        // where the owner is asked whether to end it (tasks 530 and 583).
         if (session.ending case final ending? when finished) ...[
           const SizedBox(height: _groupGap),
           _SaidFrame(
             frameKey: 'agent-card-finished',
-            label: ending.asked
-                ? words.sessionFinishedAsked
-                : words.sessionFinishedItem(ending.number),
-            text: here ? words.sessionGoesOnceLeft : words.sessionGoesOnceRead,
+            label: switch (ending.finishedNumber) {
+              final number? => words.sessionFinishedItem(number),
+              null => words.sessionFinishedAsked,
+            },
+            text: words.sessionEndAsks,
           ),
         ],
         // What the session says of its work, its task and its step, each in

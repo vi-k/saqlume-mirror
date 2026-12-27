@@ -9588,7 +9588,7 @@ void main() {
     /// The prompt of the terminal's shell, then `codex` run at it.
     void runCodex(FakeConsolePty pty) => pty.say(
       '\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07'
-      '› Ask Codex to do anything\r\n',
+      '› \x1b[2mAsk Codex to do anything\x1b[0m\r\n',
     );
 
     /// «Удалить» on the row of the codex window (task 342): its terminal
@@ -9596,12 +9596,15 @@ void main() {
     /// the centre on it shows the session's project, or the tracker's tab of
     /// its row at the tab's place, whether codex ends before the helper says
     /// it stopped or after. Out of sight, the centre stays where it is.
-    for (final (mode, status, tab, late, inCentre) in [
-      ('a signal', 130, false, false, true),
-      ('an exit', 0, false, false, true),
-      ('an exit, a tab shown', 0, true, false, true),
-      ('a signal after the answer, a tab shown', 130, true, true, true),
-      ('a signal, out of sight', 130, false, false, false),
+    /// Its work over, «End it» under its Conversation does the same with no
+    /// question of its own (task 583).
+    for (final (mode, status, tab, late, inCentre, asked) in [
+      ('a signal', 130, false, false, true, false),
+      ('an exit', 0, false, false, true, false),
+      ('an exit, a tab shown', 0, true, false, true, false),
+      ('a signal after the answer, a tab shown', 130, true, true, true, false),
+      ('a signal, out of sight', 130, false, false, false, false),
+      ('a signal, from its Conversation', 130, false, false, true, true),
     ]) {
       testWidgets('deleting a codex window ended by $mode closes its terminal '
           'and leaves ${tab
@@ -9643,15 +9646,30 @@ void main() {
         helper.publish(
           snapshotJson(
             agents: [
-              agentSessionJson(
-                id: id,
-                vendor: 'codex',
-                name: 'bubble',
-                cwd: folder,
-                tty: it.terminal.shell.tty,
-                own: true,
-                threadId: thread,
-              ),
+              {
+                ...agentSessionJson(
+                  id: id,
+                  vendor: 'codex',
+                  name: 'bubble',
+                  cwd: folder,
+                  tty: it.terminal.shell.tty,
+                  own: true,
+                  threadId: thread,
+                  state: asked ? 'waitingInput' : 'working',
+                ),
+                if (asked) ...{
+                  'last_hook_event_at': '2026-08-24T08:12:00.000Z',
+                  'conversation': {'key': 'codex:$thread', 'length': 1},
+                  'summary': {
+                    'at': '2026-08-24T08:11:00.000Z',
+                    'ready_to_end_at': '2026-08-24T08:11:00.000Z',
+                    'ending': {
+                      'outcome': 'offered',
+                      'at': '2026-08-24T08:11:00.000Z',
+                    },
+                  },
+                },
+              },
             ],
           ),
         );
@@ -9676,9 +9694,18 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 300));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('row-remove-$id')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        if (asked) {
+          it.opened.window.setHistoryDrawerOf(
+            'thread:$thread',
+            const HistoryDrawerPlace(full: true),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('session-end-yes')));
+        } else {
+          await tester.tap(find.byKey(const Key('row-remove-$id')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+        }
         await tester.pumpAndSettle();
         // Out of sight: the owner went elsewhere while codex deletes it.
         if (!inCentre) {

@@ -5354,12 +5354,14 @@ void main() {
       expect(asked.payload['number'], 1);
       expect(asked.payload['action'], 'ask');
       lead.ending = SessionEnding(
-        project: asked.payload['project']! as String,
-        kind: 'epic',
-        number: 1,
-        title: 'Epic 1',
         outcome: 'asked',
         at: DateTime(2026, 12, 26, 9),
+        item: (
+          project: asked.payload['project']! as String,
+          kind: 'epic',
+          number: 1,
+          title: 'Epic 1',
+        ),
       );
 
       // While it wraps up, ⋯ ends it at once.

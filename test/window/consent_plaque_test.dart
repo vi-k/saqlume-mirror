@@ -1809,7 +1809,7 @@ class _RecordingHost implements PanelHost {
   TrackerHolding? get trackerHolding => null;
 
   @override
-  bool goesByItself(AgentSession session) => false;
+  bool hasFinished(AgentSession session) => false;
 
   @override
   Future<JobRemoval> removeJob(String jobId, {String? project}) async =>

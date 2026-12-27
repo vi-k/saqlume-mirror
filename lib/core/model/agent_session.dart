@@ -1484,79 +1484,64 @@ class SessionSummary {
           .every((same) => same);
 }
 
-/// The work whose end ends a session (task 530), as the helper keeps it
+/// Why a session is ending (task 530), as the helper keeps it
 /// (`SessionEnding` in the native core): the last open item it held is
-/// closed, or the owner ends it from the epic's ⋯.
+/// closed, the owner ends it from the epic's ⋯, or it offered its end with
+/// no open work ([item] null then, task 583).
 class SessionEnding {
-  const SessionEnding({
-    required this.project,
-    required this.kind,
-    required this.number,
-    required this.title,
-    required this.outcome,
-    required this.at,
-    this.seen = false,
-  });
+  const SessionEnding({required this.outcome, required this.at, this.item});
 
-  /// Null for none, and for one of a helper this build cannot read: a
-  /// session is not removed on words not understood.
-  static SessionEnding? fromJson(Object? json) => switch (json) {
-    {
-      'project': final String project,
-      'kind': final String kind,
-      'number': final int number,
-      'title': final String title,
-      'outcome': final String outcome,
-      'at': final String at,
-    } =>
-      switch (DateTime.tryParse(at)) {
-        final at? => SessionEnding(
-          project: project,
-          kind: kind,
-          number: number,
-          title: title,
-          outcome: outcome,
-          at: at,
-          seen: json['seen'] == true,
-        ),
-        null => null,
-      },
-    _ => null,
-  };
+  /// Null for none, and for one of a helper this build cannot read: the
+  /// owner is not asked on words not understood.
+  static SessionEnding? fromJson(Object? json) {
+    if (json is! Map<String, Object?>) return null;
+    final outcome = json['outcome'];
+    final at = switch (json['at']) {
+      final String at => DateTime.tryParse(at),
+      _ => null,
+    };
+    if (outcome is! String || at == null) return null;
+    final item = switch (json) {
+      {
+        'project': final String project,
+        'kind': final String kind,
+        'number': final int number,
+        'title': final String title,
+      } =>
+        (project: project, kind: kind, number: number, title: title),
+      _ => null,
+    };
+    if (item == null && outcome != _offered) return null;
+    return SessionEnding(outcome: outcome, at: at, item: item);
+  }
 
-  /// The main checkout the item's tracker is of.
-  final String project;
+  static const _offered = 'offered';
 
-  /// `task`, `epic` or `release`.
-  final String kind;
-  final int number;
-  final String title;
+  /// The item whose end it is: the main checkout its tracker is of, `task`,
+  /// `epic` or `release`, its number and title. Null for an end the session
+  /// offered.
+  final ({String project, String kind, int number, String title})? item;
 
-  /// `done`, `dropped`, or `asked`: the owner ends an epic's lead,
-  /// whatever it still holds.
+  /// `done`, `dropped`, `offered`, or `asked`: the owner ends an epic's
+  /// lead, whatever it still holds.
   final String outcome;
   final DateTime at;
 
-  /// The owner was at the session once its last turn was over, or pressed
-  /// «Seen».
-  final bool seen;
-
   bool get asked => outcome == 'asked';
+
+  /// The number of the item it finished; null for a session that offered its
+  /// end, and for a lead the owner ends, which finished none.
+  int? get finishedNumber => asked ? null : item?.number;
 
   @override
   bool operator ==(Object other) =>
       other is SessionEnding &&
-      other.project == project &&
-      other.kind == kind &&
-      other.number == number &&
-      other.title == title &&
+      other.item == item &&
       other.outcome == outcome &&
-      other.at == at &&
-      other.seen == seen;
+      other.at == at;
 
   @override
-  int get hashCode =>
-      Object.hash(project, kind, number, title, outcome, at, seen);
+  int get hashCode => Object.hash(item, outcome, at);
 }
 
 /// One answer of the agent: what it said at the end of a turn, and when.

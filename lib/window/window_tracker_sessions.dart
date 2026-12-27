@@ -340,8 +340,8 @@ AgentSession? _wakingRow(
     .firstOrNull;
 
 /// The way the window has into the session of [row] itself, whatever names
-/// it, an unloaded job of Claude Code's among them: `claude rm` takes one
-/// as it takes a running one (`SessionEnder`, task 530).
+/// it, an unloaded job of Claude Code's among them (`SessionEnder`, task
+/// 530).
 TrackerSessionInput? windowRowInput(
   AgentSession row,
   AppController controller,

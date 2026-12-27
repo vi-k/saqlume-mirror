@@ -64,8 +64,8 @@ abstract interface class TrackerSessionInput {
   bool get ownerWords;
 
   /// Whether [ownerWords] hold a message to the session, not only the
-  /// answer to its own question, held those seconds too: a message takes a
-  /// session that is ending up again, an answer does not (task 530).
+  /// answer to its own question, held those seconds too: a session is not
+  /// ended with a message left in it (tasks 530 and 583).
   bool get unsentMessage;
 
   /// Shows the session in the centre, on its Conversation where it has one

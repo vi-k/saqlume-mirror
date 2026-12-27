@@ -105,10 +105,10 @@ abstract interface class PanelHost {
   /// where there are none.
   TrackerHolding? get trackerHolding;
 
-  /// Whether [session] has finished and goes by itself once the owner has
-  /// read its answer and left it (`SessionEnder`, task 530): its row and its
-  /// card say so.
-  bool goesByItself(AgentSession session);
+  /// Whether [session] has finished, and the owner is asked in its
+  /// Conversation whether to end it (`SessionEnder`, task 583): its row and
+  /// its card say so.
+  bool hasFinished(AgentSession session);
 
   /// «Выгрузить» on a row at work: Claude Code stops the job and keeps its
   /// conversation.
@@ -222,7 +222,7 @@ final class WindowPanelHost implements PanelHost {
     this._trackerHolding,
     this._showLaunch = _showsNoLaunch,
     this._rowLeft = _takesNoTabs,
-    this._goesByItself = _staysAll,
+    this._hasFinished = _unfinished,
   ]);
 
   final AppController _controller;
@@ -242,12 +242,12 @@ final class WindowPanelHost implements PanelHost {
   /// centre went.
   final bool Function(String key) _rowLeft;
 
-  final bool Function(AgentSession session) _goesByItself;
+  final bool Function(AgentSession session) _hasFinished;
 
-  static bool _staysAll(AgentSession session) => false;
+  static bool _unfinished(AgentSession session) => false;
 
   @override
-  bool goesByItself(AgentSession session) => _goesByItself(session);
+  bool hasFinished(AgentSession session) => _hasFinished(session);
 
   @override
   void showLaunch(String id) => _showLaunch(id);

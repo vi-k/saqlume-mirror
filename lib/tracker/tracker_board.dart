@@ -31,6 +31,17 @@ typedef TrackerBoardPart = ({
   ValueChanged<TrackerItem> onOpen,
 });
 
+/// Whether what is done has its row «Done» over it, for [kept] of it: with a
+/// term always, as the row says it; else only under something [parts] have
+/// in progress, which it sets apart: «если у сессии только выполненные
+/// задачи, то пусть не будет строки "Выполненные"» (the owner, 2026-12-27,
+/// task 581). With no row what is done is shown, folded before or not:
+/// nothing would open it.
+bool trackerDoneHasRow(
+  List<TrackerBoardPart> parts, {
+  required Duration? kept,
+}) => kept != null || parts.any((part) => part.places.isNotEmpty);
+
 /// The tasks and epics in progress on their plates, what is done at the
 /// foot: one widget for the tab «In progress» of a project's page
 /// (`TrackerWorkingView`), of all the project's, and for the top of a
@@ -65,7 +76,8 @@ class TrackerBoard extends StatefulWidget {
   /// и безграничны по времени» (the owner, 2026-12-26, task 567).
   final Duration? doneKept;
 
-  /// Whether «Done» at the foot is folded, and a press on its row.
+  /// Whether «Done» at the foot is folded, while it has its row
+  /// ([trackerDoneHasRow]), and a press on that.
   final bool doneFolded;
   final ValueChanged<bool> onDoneFold;
 
@@ -201,8 +213,8 @@ class _TrackerBoardState extends State<TrackerBoard> {
     );
   }
 
-  /// «Done» at the foot, and why an archive could not be read whole, when
-  /// it could not.
+  /// What is done at the foot, under its row when it has one, and why an
+  /// archive could not be read whole, when it could not.
   List<Widget> _done(
     BuildContext context,
     List<({TrackerPlates plates, TrackerDone done})> done,
@@ -210,9 +222,10 @@ class _TrackerBoardState extends State<TrackerBoard> {
     List<Widget> problems,
   ) {
     final words = AppLocalizations.of(context)!;
-    final folded = widget.doneFolded;
+    final hasRow = trackerDoneHasRow(widget.parts, kept: widget.doneKept);
+    final folded = hasRow && widget.doneFolded;
     return [
-      if (done.isNotEmpty)
+      if (hasRow && done.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 6, bottom: 4),
           child: done.first.plates.fold(

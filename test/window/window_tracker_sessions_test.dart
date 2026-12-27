@@ -2,10 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show FilledButton, TextButton;
 import 'package:saqlume/console/conversation_prompt.dart'
     show conversationPromptDrafts;
 import 'package:saqlume/console/held_sends.dart';
+import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/console/prompt_drafts.dart' show PromptDraft;
+import 'package:saqlume/console/session_end_card.dart';
+import 'package:saqlume/core/ipc/protocol_codec.dart' show RequestEnvelope;
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/panel/blocks/agent_sections.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
@@ -13,6 +17,7 @@ import 'package:saqlume/panel/blocks/session_sections.dart';
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/window/centre.dart';
+import 'package:saqlume/window/window_layout.dart' show HistoryDrawerPlace;
 import 'package:saqlume/window/window_tracker_sessions.dart';
 
 import '../support/claude_screens.dart';
@@ -375,149 +380,265 @@ void main() {
     await hostAsks(tester, 'beforeQuit');
   });
 
-  // Task 530: «когда я увидел последний ответ и ушёл с неё» (the owner,
-  // 2026-12-26). The rules are in `session_ender_test.dart`; here the window
-  // asks them of its own centre, consoles and rows.
+  // Task 583: «предлагаю автоматически сессию не закрывать, но показывать
+  // пикер, в котором можно выбрать: завершить или нет» (the owner,
+  // 2026-12-27). When it asks is in `session_ender_test.dart`, the card in
+  // `session_end_card_test.dart`; here the window asks of its own centre,
+  // consoles and rows, and carries the answer out.
   group('a session whose work is over', () {
-    Map<String, Object?> finishing({bool seen = true}) => snapshotJson(
-      agents: [
-        {
-          ...agentSessionJson(
-            id: 'done-row',
-            vendor: 'claude',
-            state: 'waitingInput',
-            name: 'done',
-            conversationId: 'conv-1',
-            jobId: job,
-            cwd: '~/dev/kj',
-            project: '~/dev/kj',
-            own: true,
-          ),
-          'last_hook_event_at': '2026-08-24T08:12:00.000Z',
-          'summary': {
-            'at': '2026-08-24T08:11:00.000Z',
-            'ready_to_end_at': '2026-08-24T08:11:00.000Z',
-            'ending': {
-              'project': '/dev/kj',
-              'kind': 'task',
-              'number': 7,
-              'title': 'Icons',
-              'outcome': 'done',
-              'at': '2026-08-24T08:10:00.000Z',
-              'seen': seen,
+    const summary = {
+      'at': '2026-08-24T08:11:00.000Z',
+      'ready_to_end_at': '2026-08-24T08:11:00.000Z',
+      'ending': {
+        'project': '/dev/kj',
+        'kind': 'task',
+        'number': 7,
+        'title': 'Icons',
+        'outcome': 'done',
+        'at': '2026-08-24T08:10:00.000Z',
+      },
+    };
+    Map<String, Object?> finishing({String state = 'waitingInput'}) =>
+        snapshotJson(
+          agents: [
+            {
+              ...agentSessionJson(
+                id: 'done-row',
+                vendor: 'claude',
+                state: state,
+                name: 'done',
+                conversationId: 'conv-1',
+                jobId: job,
+                cwd: '~/dev/kj',
+                project: '~/dev/kj',
+                own: true,
+              ),
+              'last_hook_event_at': '2026-08-24T08:12:00.000Z',
+              'conversation': {'key': 'claude:conv-1', 'length': 1},
+              'summary': summary,
             },
-          },
-        },
-      ],
-    );
-
-    testWidgets('waits for the answer to be read, stays while the centre '
-        'shows it, and goes once the owner leaves it', (tester) async {
-      final world = FakeConsoleWorld();
-      addTearDown(world.cleanUp);
-      helper.reply('tracker_end_session', {'changed': true});
-      final opened = await openWindow(
-        tester,
-        helper,
-        world: world,
-        snapshot: finishing(seen: false),
-      );
-      await settle(tester);
-      expect(world.removed, isEmpty, reason: 'its answer is not read');
-      expect(find.byKey(const Key('row-finished-done-row')), findsOneWidget);
-
-      final sessions = windowTrackerSessions(
-        opened.controller,
-        opened.consoles.conductor,
-        tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
-        const NativeControl(),
-      );
-      sessions.console('claude conv-1')!.open();
-      await settle(tester);
-      helper.publish(finishing());
-      await settle(tester);
-      expect(opened.controller.centreJob, job);
-      expect(world.removed, isEmpty, reason: 'the owner is in it');
-
-      opened.controller.showProject('~/dev/kj');
-      await settle(tester);
-      expect(world.removed, [job]);
-      await hostAsks(tester, 'beforeQuit');
-    });
-
-    // The review of task 572, round 1, finding 9: the words wait for the
-    // session to come up, out of the sends held and in no prompt yet.
-    for (final (how, send) in [('sent', true), ('put in', false)]) {
-      testWidgets('stays with what the owner $how while it comes up', (
-        tester,
-      ) async {
-        final world = FakeConsoleWorld();
-        addTearDown(world.cleanUp);
-        helper.reply('tracker_end_session', {'changed': true});
-        final opened = await openWindow(
-          tester,
-          helper,
-          world: world,
-          snapshot: finishing(seen: false),
+          ],
         );
-        final sessions = windowTrackerSessions(
+    final card = find.byType(SessionEndCard);
+    final end = find.byKey(const Key('session-end-yes'));
+    final keep = find.byKey(const Key('session-end-keep'));
+
+    List<RequestEnvelope> kept() => [
+      for (final request in helper.requests)
+        if (request.type == 'keep_session') request,
+    ];
+
+    void openIt(WidgetTester tester, WindowCase opened) =>
+        windowTrackerSessions(
           opened.controller,
           opened.consoles.conductor,
           tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
           const NativeControl(),
-        );
-        sessions.console('claude conv-1')!.open();
-        await settle(tester);
-        opened.consoles.conductor.shown!.type('one more thing', send: send);
-        helper.publish(finishing());
-        await settle(tester);
+        ).console('claude conv-1')!.open();
 
-        opened.controller.showProject('~/dev/kj');
-        await settle(tester);
-        expect(world.removed, isEmpty);
-        final cancel = helper.requests.lastWhere(
-          (request) => request.type == 'tracker_end_session',
-        );
-        expect(cancel.payload['action'], 'cancel');
-        await hostAsks(tester, 'beforeQuit');
-      });
-    }
-
-    testWidgets("stays with the owner's words left in its prompt", (
-      tester,
-    ) async {
-      final world = FakeConsoleWorld();
+    /// The window on the Conversation of the session [finishing] tells of.
+    Future<WindowCase> inIt(WidgetTester tester, FakeConsoleWorld world) async {
       addTearDown(world.cleanUp);
-      helper.reply('tracker_end_session', {'changed': true});
+      helper
+        ..reply('describe_conversation', {
+          'length': 1,
+          'entries': [
+            {
+              'kind': 'answer',
+              'text': 'done',
+              'at': '2026-08-24T08:12:00.000Z',
+            },
+          ],
+        })
+        ..reply('keep_session', {'changed': true});
       final opened = await openWindow(
         tester,
         helper,
         world: world,
-        snapshot: finishing(seen: false),
+        snapshot: finishing(),
       );
-      final sessions = windowTrackerSessions(
-        opened.controller,
-        opened.consoles.conductor,
-        tester.widget<CompactPanel>(find.byType(CompactPanel).first).host,
-        const NativeControl(),
+      openIt(tester, opened);
+      opened.window.setHistoryDrawerOf(
+        'job:$job',
+        const HistoryDrawerPlace(full: true),
       );
-      sessions.console('claude conv-1')!.open();
+      await settle(tester);
+      return opened;
+    }
+
+    testWidgets('is asked about in its Conversation, and neither seen nor '
+        'left goes by itself', (tester) async {
+      final world = FakeConsoleWorld();
+      final opened = await inIt(tester, world);
+      expect(find.byKey(const Key('row-finished-done-row')), findsOneWidget);
+      expect(card, findsOneWidget);
+      expect(find.text('Finished #7'), findsOneWidget);
+
+      opened.controller.showProject('~/dev/kj');
+      await settle(tester);
+      helper.publish(finishing());
+      await settle(tester);
+      expect(world.removed, isEmpty);
+      expect(kept(), isEmpty);
+
+      openIt(tester, opened);
+      await settle(tester);
+      expect(card, findsOneWidget);
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    testWidgets('«End it» deletes it as the bin does, asking nothing more, '
+        'once', (tester) async {
+      final world = FakeConsoleWorld();
+      final gate = Completer<void>();
+      world.removalGate = gate.future;
+      final opened = await inIt(tester, world);
+      final ask = tester.widget<SessionEndCard>(card).ask;
+      await tester.tap(end);
+      ask.onEnd(null);
+      await settle(tester);
+      expect(find.byType(FilledButton), findsNothing);
+      expect(world.removed, [job]);
+
+      gate.complete();
+      await settle(tester);
+      expect(opened.controller.centreJob, isNull);
+      expect(opened.controller.centreProject, '~/dev/kj');
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    testWidgets('one Claude Code did not delete says why, and is asked about '
+        'still', (tester) async {
+      final world = FakeConsoleWorld()
+        ..removals = {job: const JobNotRemoved('worktree has work')};
+      final opened = await inIt(tester, world);
+      await tester.tap(end);
+      await settle(tester);
+      expect(world.removed, [job]);
+      expect(find.textContaining('worktree has work'), findsOneWidget);
+      await tester.tap(find.byType(TextButton).last);
+      await settle(tester);
+
+      openIt(tester, opened);
+      await settle(tester);
+      expect(card, findsOneWidget);
+      expect(tester.widget<SessionEndCard>(card).ask.busy, isFalse);
+      expect(kept(), isEmpty);
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    testWidgets('a turn begun before the press is not cut off', (tester) async {
+      final world = FakeConsoleWorld();
+      await inIt(tester, world);
+      final ask = tester.widget<SessionEndCard>(card).ask;
+      helper.publish(finishing(state: 'working'));
+      await settle(tester);
+      expect(card, findsNothing);
+      ask.onEnd(null);
+      await settle(tester);
+      expect(world.removed, isEmpty);
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    testWidgets('«Keep it» is told to the helper, and the question goes', (
+      tester,
+    ) async {
+      final world = FakeConsoleWorld();
+      final opened = await inIt(tester, world);
+      await tester.tap(keep);
+      await settle(tester);
+      expect(card, findsNothing);
+      expect(find.byKey(const Key('row-finished-done-row')), findsNothing);
+      expect(kept().single.payload, {'vendor': 'claude', 'session': 'conv-1'});
+      expect(opened.controller.centreJob, job);
+      expect(world.removed, isEmpty);
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    testWidgets('a helper older than the window brings the question back and '
+        'says what to do', (tester) async {
+      final world = FakeConsoleWorld();
+      await inIt(tester, world);
+      helper.refuse('keep_session', code: 'unknown_request', message: 'What?');
+      await tester.tap(keep);
+      await settle(tester);
+      expect(card, findsOneWidget);
+      expect(find.byKey(const Key('session-end-problem')), findsOneWidget);
+      expect(
+        find.text(
+          'The helper is older than the app and did not save your choice. '
+          'Register it again in Settings → Helper service.',
+        ),
+        findsOneWidget,
+      );
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    testWidgets("with the owner's words left in its console it is asked "
+        'about, and not ended', (tester) async {
+      final world = FakeConsoleWorld();
+      final opened = await inIt(tester, world);
+      void conversation({required bool shown}) => opened.window
+          .setHistoryDrawerOf('job:$job', HistoryDrawerPlace(full: shown));
+      conversation(shown: false);
       await settle(tester);
       await ttyIn(tester, opened.consoles.conductor.shown!);
       world.ptys.last.say(claudePrompt);
       await tester.pump();
       opened.consoles.conductor.shown!.terminal.onOutput!('x');
-      helper.publish(finishing());
+      conversation(shown: true);
       await settle(tester);
-
-      opened.controller.showProject('~/dev/kj');
+      expect(card, findsOneWidget);
+      expect(tester.widget<SessionEndCard>(card).ask.drafted, isTrue);
+      await tester.tap(end);
       await settle(tester);
       expect(world.removed, isEmpty);
-      final cancel = helper.requests.lastWhere(
-        (request) => request.type == 'tracker_end_session',
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    // The review of task 572, round 1, finding 9: the words wait for the
+    // session to come up, out of the sends held and in no prompt yet.
+    testWidgets('a message sent while it comes up keeps it', (tester) async {
+      final world = FakeConsoleWorld();
+      final opened = await inIt(tester, world);
+      opened.consoles.conductor.shown!.type('one more thing', send: true);
+      await settle(tester);
+      expect(card, findsNothing);
+      expect(kept(), hasLength(1));
+      expect(world.removed, isEmpty);
+      await hostAsks(tester, 'beforeQuit');
+    });
+
+    testWidgets('unloaded, it is asked about and deleted the same', (
+      tester,
+    ) async {
+      final world = FakeConsoleWorld();
+      final opened = await inIt(tester, world);
+      helper.publish(
+        snapshotJson(
+          unloadedSessions: [
+            {
+              ...unloadedSessionJson(
+                jobId: job,
+                conversationId: 'conv-1',
+                name: 'done',
+                cwd: '~/dev/kj',
+                own: true,
+                conversation: {'key': 'claude:conv-1', 'length': 1},
+              ),
+              'ending': summary['ending'],
+              'ready_to_end_at': summary['ready_to_end_at'],
+            },
+          ],
+        ),
       );
-      expect(cancel.payload['action'], 'cancel');
-      expect(cancel.payload['number'], 7);
+      await settle(tester);
+      opened.controller.showConsole(job);
+      await settle(tester);
+      expect(card, findsOneWidget);
+      await tester.tap(end);
+      await settle(tester);
+      expect(world.removed, [job]);
       await hostAsks(tester, 'beforeQuit');
     });
   });

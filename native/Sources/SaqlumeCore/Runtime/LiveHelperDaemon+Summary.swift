@@ -111,10 +111,12 @@ extension LiveHelperDaemon {
 
     /// A session says it has wrapped up and may be ended: the `ready_to_end`
     /// route behind the MCP tool of the same name. Kept on its summary
-    /// (`SessionSummary.readyToEndAt`) and shown on its row at once; the
-    /// window, ending a lead it told to wrap up, removes the session once
-    /// its turn is over. Any session may say it: only a window waiting for
-    /// it acts on it.
+    /// (`SessionSummary.readyToEndAt`) and shown on its row at once; once its
+    /// turn is over the window asks the owner whether to end it. Any session
+    /// may say it: one Saqlume did not tell it is ending offers its end
+    /// itself, if nothing of its own is open (`offerRefused`, task 583), and
+    /// is told when the owner will not be asked. Refused so, it stays an
+    /// ordinary session, and what it owes at its turn's end stands.
     ///
     /// The session owes no suggestions after it: a turn the stop guard
     /// sent back for them held the end ten seconds (the tracker's probe of
@@ -122,26 +124,37 @@ extension LiveHelperDaemon {
     /// first cycle past the guard's second (`SessionTracker.reconcile`).
     func readyToEnd(context: RequestContext) async throws -> HelperRouteResponse {
         let holder: LeaseHolder
+        let process: ProcessIdentity?
         do {
-            holder = try await callerLeaseHolder(context)
+            (holder, process) = try await callerHolderAndProcess(context)
         } catch let refusal as DeviceLeaseRefusal {
             throw SessionSummaryRefusal(refusal) ?? refusal
         }
         guard case let .session(vendor, sessionID) = holder else { throw SessionSummaryRefusal.notInASession }
-        summaryDueBox?.remove(vendor: vendor, sessionID: sessionID)
-        feedDueBox?.remove(vendor: vendor, sessionID: sessionID)
+        func notAsked(_ why: EndNotAsked) -> HelperRouteResponse {
+            HelperRouteResponse(type: "ready_to_end_set", payload: why.payload)
+        }
+        if sessionSummaries.summary(vendor: vendor, ids: [sessionID])?.ending == nil,
+           let refused = await offerRefused(holder, process: process) {
+            return notAsked(refused)
+        }
         let moment = dependencies.clock()
         var saved = true
         let summary: SessionSummary
         do {
-            summary = try sessionSummaries.setReadyToEnd(vendor: vendor, sessionID: sessionID, at: moment)
+            guard let ready = try sessionSummaries.offerEnd(vendor: vendor, sessionID: sessionID, at: moment)
+            else { return notAsked(.kept) }
+            summary = ready
         } catch {
             saved = false
             summary = sessionSummaries.summary(vendor: vendor, ids: [sessionID])
-                ?? SessionSummary(overall: nil, now: nil, at: moment, readyToEndAt: moment)
+                ?? SessionSummary(
+                    overall: nil, now: nil, at: moment, readyToEndAt: moment, ending: .offered(at: moment))
         }
+        summaryDueBox?.remove(vendor: vendor, sessionID: sessionID)
+        feedDueBox?.remove(vendor: vendor, sessionID: sessionID)
         let rowID = await show(summary, of: holder)
-        var payload: [String: JSONValue] = ["shown": .bool(rowID != nil)]
+        var payload: [String: JSONValue] = ["asks_owner": .bool(true), "shown": .bool(rowID != nil)]
         if !saved { payload["saved"] = .bool(false) }
         return HelperRouteResponse(type: "ready_to_end_set", payload: payload)
     }

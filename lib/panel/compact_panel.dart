@@ -1166,7 +1166,6 @@ class _CompactPanelState extends State<CompactPanel>
                 : null,
             link: _sessionLink,
             finished: facts.finished,
-            here: facts.here,
           );
         },
       );
@@ -1234,15 +1233,14 @@ class _CompactPanelState extends State<CompactPanel>
   /// What the card of the session with row [id] says of the controller: the
   /// session as the newest snapshot has it ([_cardSession]), the time of that
   /// snapshot, the folder all the sessions' folders are in, whether its name
-  /// can be typed into the terminal it runs in, whether it goes by itself
-  /// ([PanelHost.goesByItself]), and whether the centre shows it.
+  /// can be typed into the terminal it runs in, and whether it has finished
+  /// ([PanelHost.hasFinished]).
   ({
     AgentSession? session,
     DateTime? now,
     String commonRoot,
     bool types,
     bool finished,
-    bool here,
   })
   _sessionCardFacts() {
     final controller = widget.controller;
@@ -1258,15 +1256,7 @@ class _CompactPanelState extends State<CompactPanel>
           session != null &&
           (typesInConsole(session, controller.consoleTerminals) ||
               typesInTerminal(session, controller.windowTerminals)),
-      finished: session != null && widget.host.goesByItself(session),
-      here:
-          session != null &&
-          showsInCentre(
-            session,
-            job: controller.centreShows.job,
-            row: controller.centreShows.row,
-            tty: controller.centreShows.tty,
-          ),
+      finished: session != null && widget.host.hasFinished(session),
     );
   }
 
@@ -2271,7 +2261,7 @@ class _CompactPanelState extends State<CompactPanel>
           consoleJob: widget.controller.centreShows.job,
           consoleTty: widget.controller.centreShows.tty,
           consoleRow: widget.controller.centreShows.row,
-          goesByItself: widget.host.goesByItself,
+          hasFinished: widget.host.hasFinished,
           consoleTerminals: widget.controller.consoleTerminals,
           windowTerminals: widget.controller.windowTerminals,
           // The two things the owner does to a row go to the helper.
@@ -2706,7 +2696,7 @@ class _CompactPanelState extends State<CompactPanel>
             session.unmeasured,
             // Whether its row has a cell for it at all ([AgentsBlock]).
             session.cpuCores == null,
-            widget.host.goesByItself(session),
+            widget.host.hasFinished(session),
           ],
           settings.mutedSessions,
           settings.mutedSince,

@@ -104,7 +104,7 @@ class AgentsBlock extends StatefulWidget {
     this.consoleTerminals,
     this.windowTerminals,
     this.fallback = false,
-    this.goesByItself = _staysAll,
+    this.hasFinished = _unfinished,
     this.onAcknowledge,
     this.onSetTracking,
     this.onMakeOwn,
@@ -295,12 +295,12 @@ class AgentsBlock extends StatefulWidget {
   /// Code gave its turn, and nothing the helper works out.
   final bool fallback;
 
-  /// Whether a session has finished and goes by itself
-  /// (`PanelHost.goesByItself`): its row says «finished» in place of its
+  /// Whether a session has finished
+  /// (`PanelHost.hasFinished`): its row says «finished» in place of its
   /// share of a core.
-  final bool Function(AgentSession session) goesByItself;
+  final bool Function(AgentSession session) hasFinished;
 
-  static bool _staysAll(AgentSession session) => false;
+  static bool _unfinished(AgentSession session) => false;
 
   /// The owner has seen that this session waits for him.
   final void Function(String sessionId)? onAcknowledge;
@@ -573,7 +573,7 @@ class _SessionHeldCardsState extends State<SessionHeldCards>
     return (
       actions: _handedOver(row),
       commonRoot: commonDirectoryRoot([for (final row in rows) ?row.cwd]),
-      finished: widget.host.goesByItself(row),
+      finished: widget.host.hasFinished(row),
     );
   }
 
@@ -2681,9 +2681,9 @@ class _AgentsBlockState extends State<AgentsBlock>
               style: quiet,
               overflow: TextOverflow.ellipsis,
             )
-          // One whose work is over, which the window is to remove: the word
-          // tells why its row is about to go (task 530).
-          : widget.goesByItself(session)
+          // One whose work is over, which the owner may end (tasks 530 and
+          // 583).
+          : widget.hasFinished(session)
           ? Text(
               words.sessionFinished,
               key: Key('row-finished-${session.id}'),

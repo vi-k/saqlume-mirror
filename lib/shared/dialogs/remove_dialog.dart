@@ -24,6 +24,9 @@ import 'session_held_lines.dart';
 /// in the trackers, named with what becomes of it; [removed] goes after a
 /// removal that went, to let that go (task 193).
 ///
+/// [asked], the owner has said yes elsewhere, under the session's own
+/// Conversation (task 583): no question of its own, all the rest the same.
+///
 /// [plate] names the session at the top, as its row does: the question is
 /// read at a glance, and a deletion of the wrong row shows at once (task
 /// 395, the owner's word of 2026-12-16, «нужно сделать так, чтобы можно было
@@ -39,22 +42,26 @@ Future<bool> runRemoveFlow(
   SessionHeld? held,
   Future<void> Function()? removed,
   SessionPlateSource? plate,
+  bool asked = false,
 }) async {
   // Asked of the navigator, as the stop flow is: it outlives every section
   // the window shows.
   final navigator = Navigator.of(context, rootNavigator: true);
-  final approved = await showAppDialog<bool>(
-    dialog: ActOf.sessionRemove,
-    context: navigator.context,
-    builder: (context) => _RemoveConfirmDialog(
-      plate: plate,
-      atWork: atWork,
-      turn: turn,
-      codex: codex,
-      held: held,
-    ),
-  );
-  if (approved != true || !navigator.mounted) return false;
+  final approved =
+      asked ||
+      (await showAppDialog<bool>(
+            dialog: ActOf.sessionRemove,
+            context: navigator.context,
+            builder: (context) => _RemoveConfirmDialog(
+              plate: plate,
+              atWork: atWork,
+              turn: turn,
+              codex: codex,
+              held: held,
+            ),
+          ) ??
+          false);
+  if (!approved || !navigator.mounted) return false;
   if (first != null && !await first()) return false;
   final removal = await remove(job);
   if (removal is JobRemoved) {

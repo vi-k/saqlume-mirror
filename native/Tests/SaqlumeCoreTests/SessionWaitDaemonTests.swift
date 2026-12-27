@@ -227,6 +227,9 @@ final class SessionWaitDaemonTests: XCTestCase {
         answer = try await world.ask(tasks: 1)
         XCTAssertEqual(answer, ["ask": .bool(true), "what": .string("сборка")])
 
+        // Only a session of the owner's offers its end.
+        let row = try await world.row()
+        _ = try await world.running.daemon.handle(.setSessionOwn(.session(row.id), own: true), context: .inProcess)
         _ = try await world.running.daemon.handle(.readyToEnd, context: Self.caller)
         answer = try await world.ask(tasks: 1)
         XCTAssertEqual(answer["ask"], .bool(false), "it may be ended")

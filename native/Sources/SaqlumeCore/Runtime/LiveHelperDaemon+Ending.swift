@@ -2,10 +2,11 @@ import Foundation
 
 /// The end of a session whose work is over (task 530): the last open item it
 /// held is closed, whoever closed it, or the owner ends an epic's lead from
-/// its ⋯. The helper marks the session (`SessionSummary.ending`), tells it in
-/// the words of the close to clean up and say `ready_to_end`, and notes when
-/// the owner has seen its last answer; the window removes it by the three
-/// (`SessionEnder`). See `docs/architecture.md`, «Сессии трекера».
+/// its ⋯. The helper marks the session (`SessionSummary.ending`) and tells it
+/// in the words of the close to clean up and say `ready_to_end`; a session
+/// with no open work may say it unasked (task 583). The window then asks the
+/// owner whether to end it (`SessionEnder`): nothing ends by itself. See
+/// `docs/architecture.md`, «Сессии трекера».
 extension LiveHelperDaemon {
     /// What one session is told of its end, or of the work it has elsewhere,
     /// with the close of item [number].
@@ -26,7 +27,7 @@ extension LiveHelperDaemon {
     ///
     /// The work is that of every tracker the helper has a desk of, not of
     /// this project alone. A project it has not opened yet is not seen: the
-    /// window asks its own lists again before it removes anything.
+    /// window asks its own lists again before it asks the owner.
     func noteEndings(before: TrackerIndex, after: TrackerIndex) async -> [TrackerEndingWord] {
         let project = Self.trackerProject(of: after.project) ?? after.project
         await forgetEndings(before: before, after: after, project: project)
@@ -80,14 +81,15 @@ extension LiveHelperDaemon {
     private func forgetEndings(before: TrackerIndex, after: TrackerIndex, project: String) async {
         for (vendor, sessionID, ending) in sessionSummaries.endings() {
             let holder = LeaseHolder.session(vendor: vendor, sessionID: sessionID)
-            let item = ending.project == project ? after.item(ending.number) : nil
+            let item = ending.project == project ? ending.number.flatMap { after.item($0) } : nil
             let open = item.map { Self.closedIn(after, $0) == nil } ?? false
             let stays: Bool
             if ending.outcome == .asked {
                 let leads = item?.session.flatMap(Self.trackerHolder).map { oneSession($0, holder) } ?? false
                 stays = !open || leads
             } else {
-                let wasClosed = before.item(ending.number).map { Self.closedIn(before, $0) != nil } ?? true
+                let wasClosed = ending.number.flatMap { before.item($0) }
+                    .map { Self.closedIn(before, $0) != nil } ?? true
                 let work = await openWork(of: TrackerHeld(id: "\(vendor.rawValue) \(sessionID)"), besides: project)
                 stays = !(open && wasClosed) && work.here.isEmpty
             }
@@ -202,7 +204,7 @@ extension LiveHelperDaemon {
 
     /// `tracker_end_session`. `ask` marks the lead of epic [number] as
     /// ending and asks it to wrap up; an epic with no session of the owner's
-    /// to end answers `changed: false`, as an end called off already does.
+    /// to end answers `changed: false`.
     func trackerEndSession(
         project: String, number: Int, action: TrackerEndAction, context: RequestContext
     ) async throws -> HelperRouteResponse {
@@ -221,64 +223,67 @@ extension LiveHelperDaemon {
                 holdSessionWord(Self.askedToEndText(item), for: held, project: key, about: number)
                 changed = true
             }
-        case .cancel:
-            let key = Self.trackerProject(of: project) ?? project
-            for (vendor, sessionID, ending) in sessionSummaries.endings()
-            where ending.project == key && ending.number == number {
-                await mark(nil, on: .session(vendor: vendor, sessionID: sessionID))
-                changed = true
-            }
         }
         return HelperRouteResponse(type: "tracker_end_session", payload: ["changed": .bool(changed)])
     }
 
-    // MARK: What the owner has seen
-
-    /// Marks the sessions that are ending whose last answer the owner has
-    /// seen: they were at its console once the turn was over and the session
-    /// had said it may be ended. [rows] are the panel's, or the cycle's about
-    /// to be; the summaries of those marked, by row.
-    @discardableResult
-    func noteSeenEndings(_ rows: [(id: String, vendor: AgentVendor, ids: [String?])]) -> [String: SessionSummary] {
-        guard let visits = sessions?.visitsAtRest(), !visits.isEmpty else { return [:] }
-        var marked: [String: SessionSummary] = [:]
-        for row in rows {
-            let ids = row.ids.compactMap { $0 }
-            guard let visit = visits[row.id], sessions?.beganSinceCycle(vendor: row.vendor, ids: ids) == false
+    /// `keep_session`: the owner keeps the session of a row that is ending,
+    /// by the answer in its Conversation or a message to it. The end may
+    /// stand under another id the row goes by.
+    func keepSession(
+        vendor: AgentVendor, sessionID: String, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
+        let asked = LeaseHolder.session(vendor: vendor, sessionID: sessionID)
+        let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
+        let row = namer.view(asked).rowId
+        var changed = false
+        for (vendor, sessionID, _) in sessionSummaries.endings() {
+            let holder = LeaseHolder.session(vendor: vendor, sessionID: sessionID)
+            guard oneSession(holder, asked) || row != nil && namer.view(holder).rowId == row,
+                  let summary = sessionSummaries.keep(vendor: vendor, sessionID: sessionID, at: dependencies.clock())
             else { continue }
-            for id in ids {
-                guard let summary = sessionSummaries.summary(vendor: row.vendor, ids: [id]), summary.ending != nil,
-                      let ready = summary.readyToEndAt, visit >= ready,
-                      let seen = sessionSummaries.setEndingSeen(vendor: row.vendor, sessionID: id)
-                else { continue }
-                marked[row.id] = seen
+            await showEnding(summary, of: holder)
+            changed = true
+        }
+        return HelperRouteResponse(type: "session_kept", payload: ["changed": .bool(changed)])
+    }
+
+    // MARK: What a session may offer
+
+    /// Why the owner is not asked whether to end a session that says it may
+    /// be ended (task 583).
+    enum EndNotAsked {
+        /// It has open work, by the names a session is told them by.
+        case openWork([String])
+        /// The owner kept it and has not written to it since.
+        case kept
+        /// It is no session of the owner's the panel shows, or a routine's
+        /// run, which ends itself.
+        case notOwners
+
+        var payload: [String: JSONValue] {
+            switch self {
+            case let .openWork(names):
+                ["asks_owner": .bool(false), "why": .string("open_work"), "open": .array(names.map(JSONValue.string))]
+            case .kept: ["asks_owner": .bool(false), "why": .string("kept")]
+            case .notOwners: ["asks_owner": .bool(false), "why": .string("not_owners")]
             }
         }
-        return marked
     }
 
-    /// `noteSeenEndings` over the rows of the snapshot, when the owner came
-    /// to a terminal or left one: on the rows at once.
-    func noteOwnersVisit() async {
-        let rows = (shared.snapshot()?.agents ?? []).filter { $0.summary?.ending?.seen == false }
-        guard !rows.isEmpty else { return }
-        let marked = noteSeenEndings(rows.map { ($0.id, $0.vendor, [$0.conversationId, $0.threadId]) })
-        guard !marked.isEmpty else { return }
-        await republishAgents { row in marked[row.id].map { row.with(summary: $0, conversation: row.conversation) } ?? row }
-    }
-
-    /// The owner pressed «Видел» on row [id]: they have seen its answer, if
-    /// its turn is over.
-    func noteSeenByPress(_ id: String) async {
-        guard let row = shared.snapshot()?.agents.first(where: { $0.id == id }), row.summary?.ending != nil,
-              [AgentSessionState.waitingInput, .idleInferred].contains(where: { $0.rawValue == row.state })
-        else { return }
-        let ids = [row.conversationId, row.threadId].compactMap { $0 }
-        guard sessions?.beganSinceCycle(vendor: row.vendor, ids: ids) == false else { return }
-        for sessionID in ids {
-            guard let summary = sessionSummaries.setEndingSeen(vendor: row.vendor, sessionID: sessionID) else { continue }
-            await show(summary, of: .session(vendor: row.vendor, sessionID: sessionID))
+    /// Why the session [holder], under [process], may not offer its own end;
+    /// nil when it may. One the owner kept the book itself refuses
+    /// (`SessionSummaryBook.offerEnd`).
+    func offerRefused(_ holder: LeaseHolder, process: ProcessIdentity?) async -> EndNotAsked? {
+        guard case let .session(vendor, sessionID) = holder, isOwnersSession(holder) else { return .notOwners }
+        let id = vendor == .codex ? trackerRootThread(sessionID) : sessionID
+        let held = TrackerHeld(id: "\(vendor.rawValue) \(id)", process: process)
+        for desk in trackerState.desks.values {
+            if runsARoutine(holder, in: await desk.index()) { return .notOwners }
         }
+        let work = await openWork(of: held, besides: "").elsewhere
+        return work.isEmpty ? nil : .openWork(work.map(Self.workName))
     }
 
     // MARK: The words
@@ -286,7 +291,7 @@ extension LiveHelperDaemon {
     /// How the end goes, after what is particular to its reason.
     private nonisolated static let wrapUp =
         "clean up after yourself by the project's rules, tell the owner what came of it, call ready_to_end and end "
-        + "your turn. Saqlume removes the session once the owner has read that answer and left it."
+        + "your turn. Saqlume then asks the owner in its Conversation whether to end the session; they decide."
 
     /// What a session with no open work left hears with the close.
     nonisolated static let endingText =
@@ -315,12 +320,15 @@ extension LiveHelperDaemon {
     /// The open work of other projects a close leaves a session with, as
     /// `TrackerDesk` names that of its own.
     private nonisolated static func workElsewhereText(_ work: [(project: String, item: TrackerItem)]) -> String {
-        let named = work.map { project, item in
-            "\((project as NSString).lastPathComponent) \(TrackerDesk.kind(of: item).rawValue) \(item.number) "
-                + "\"\(item.title)\""
-        }
-        return "You still have open work in other projects: \(named.joined(separator: ", ")). Your work ends when that "
-            + "is closed, not before: keep the session, go on with it, and do not say the session may be closed."
+        return "You still have open work in other projects: \(work.map(workName).joined(separator: ", ")). Your work "
+            + "ends when that is closed, not before: keep the session, go on with it, and do not say the session may "
+            + "be closed."
+    }
+
+    /// An open item of a project as a session is told of it.
+    private nonisolated static func workName(_ project: String, _ item: TrackerItem) -> String {
+        "\((project as NSString).lastPathComponent) \(TrackerDesk.kind(of: item).rawValue) \(item.number) "
+            + "\"\(item.title)\""
     }
 
     /// What a session handing its last open item over for the owner's last
@@ -328,6 +336,6 @@ extension LiveHelperDaemon {
     nonisolated static let afterCloseText =
         "Write into the feed now (post_task) what you do once the owner accepts this: the task you take next, if you "
         + "and the owner agreed on one (\"after the acceptance I take #15\"), the open work you go on with, or that "
-        + "this session ends. With no open work left after the close, Saqlume asks you to clean up and removes the "
-        + "session once the owner has read its last answer and left it; a task you take, or a message of the owner's, keeps it."
+        + "this session ends. With no open work left after the close, Saqlume asks you to clean up and then asks the "
+        + "owner whether to end the session; a task you take, or a message of the owner's, keeps it."
 }

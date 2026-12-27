@@ -1030,27 +1030,29 @@ task, epic or release is closed, by you or by the session on your verdict, is
 ending, and so is an epic's lead once you press **End the session** in its ⋯.
 saqlume tells it so with the close. If the two of you agreed on what it takes
 next, it takes that and goes on. Otherwise it cleans up after itself as its
-project's rules say and calls saqlume's `ready_to_end`. Its row then says
-**finished**, its card says when it goes, and the window removes it once you
-have read its last answer and left it. Write to it, or leave words in its
-prompt, and it stays. A Claude Code session is deleted the way the red bin on
-its row deletes it; one whose worktree holds work on no remote is unloaded
-instead, the way the red stop square unloads it. A codex session loses the
-terminal the window opened for it, and codex unloads the conversation itself. A
-session that does not say it has wrapped up keeps going; while a lead wraps up,
-the ⋯ offers **End the session now**, which unloads it at once and keeps its
-conversation. A lead already open in the window is opened instead. ▶ on a task
-outside an epic sends it **To the current session** or **To a new session…**,
-which asks how it works, as ▶ on an epic does; the ⋯ of the task's card
-switches between the two, and a task of an epic works the way its epic does. An
-epic or a task outside an epic working on its own says **on its own** on its
-row, after its stages. A session started on a task or an epic is named after
-the project's folder and the number, as `saqlume#12`; one that takes it under
-another name suggests `/rename saqlume#12` to you, unless it is at work on
-something else too. A project may name its sessions its own way: see **Session
-names** above. What you write in a task's or an epic's conversation reaches the
-session that works on it: typed into its console when the window shows it,
-otherwise as a note the session gets before its next command.
+project's rules say and calls saqlume's `ready_to_end`. A session with no open
+work calls it too, once it has done what you asked and nothing is left to ask
+you. Its row then says **finished**, and its Conversation asks over the prompt:
+**End the session?** Nothing ends until you answer. **End it** deletes the
+session the way the red bin on its row does, with no second question. **Keep
+it** leaves the session in the panel, and so does writing to it; one with no
+task is then not asked about again until you write to it. The mouse answers at
+once; from the empty prompt, ↑ moves the keys to the question and Escape takes
+them back. While words of yours stand unsent in the prompt, **End it** cannot
+be pressed. A session that does not say it has wrapped up is not asked about;
+while a lead wraps up, the ⋯ offers **End the session now**, which unloads it
+at once and keeps its conversation. A lead already open in the window is opened
+instead. ▶ on a task outside an epic sends it **To the current session** or
+**To a new session…**, which asks how it works, as ▶ on an epic does; the ⋯ of
+the task's card switches between the two, and a task of an epic works the way
+its epic does. An epic or a task outside an epic working on its own says **on
+its own** on its row, after its stages. A session started on a task or an epic
+is named after the project's folder and the number, as `saqlume#12`; one that
+takes it under another name suggests `/rename saqlume#12` to you, unless it is
+at work on something else too. A project may name its sessions its own way: see
+**Session names** above. What you write in a task's or an epic's conversation
+reaches the session that works on it: typed into its console when the window
+shows it, otherwise as a note the session gets before its next command.
 
 **Routines.** A routine is a task the tracker runs on a schedule, once at a
 time you pick, or when you press ▶: a look at the mail for new issues every
@@ -1399,44 +1401,46 @@ pointer on it saying why, the stage now solid, those ahead in a contour; a task
 that waits for you has its stage now in the calling colour. At the foot stand
 the tasks and epics the session held when they closed, under **Done**: all of
 them, however long ago, the first done at the top. That section is open at
-first, and folded it stays so for the session. The done tasks of an epic shown
-are in its own **Done** instead, and one dropped is in the Archive alone. A
-button in the bar of tabs, there while the Conversation is shown, turns between
-two views, as in **In progress**: **In full**, as above; and **Compact**, each
-task in one line: the stages as small cells after the title with the stage now
-named, and a pill only when it says more than that the task is at work, a title
-too long for the line cut and the pointer on it showing the whole of it. A
-session starts in full while its tasks are of no epic, and compact with an
-epic; the view you turn to is kept for the session. A task the session let go
-of and another closed is not under **Done**. A file the Conversation names by
-its name alone is looked for in the folders of the tasks the session holds,
-then of those it let go of and those it closed; when several have it, a
-Command-click on it offers a menu of them. From the second answer on,
-`answers: 3` stands under them, and a click takes the Conversation to the first
-answer since your last message. The summary is there whenever the Conversation
-is shown, even before the session has said anything. At the end of a turn the
-agent may leave suggestions, messages you might send it next. Under the console
-they stand on the **Terminal** strip: a click sends one as it is, and a
-Command-click puts it into the console's prompt for you to finish. In the
-Conversation they stand under the agent's answer: a click sends one at once,
-after what you have written in the Conversation's prompt, and a Command-click
-puts it into that prompt. A draft the session left for you to finish (marked ✎
-in the Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
-agent alone: while one is in the Conversation's prompt or on its way, the other
-suggestions there take no click, and while the prompt holds anything else, the
-commands take none. A session may suggest a command for you to run, written
-`! command`: a click runs it in the agent's console as if you had typed it
-there, and one that cannot be undone the session leaves as a draft. The earlier
-ones go grey there and take only a Command-click, and one you chose goes grey
-in both places; wipe it from the Conversation's prompt unsent and its colour
-comes back. The ones that take no click now are fainter still. When a turn
-ended on an error and the agent left no suggestions after it, the window offers
-its own, **★ continue** and **try again**, under the error in the Conversation
-and on the **Terminal** strip, and they work the same way. A turn Claude Code
-cut itself, on a refused permission or for a reason of its own, leaves the same
-red entry where it broke off, which says why in the window's language. An
-address or a path in a suggestion opens nothing: the click is the suggestion's.
-A session that keeps working is reminded to update its step.
+first, and folded it stays so for the session. With nothing else over the
+Conversation they stand there at once, with no **Done** over them and never
+folded. The done tasks of an epic shown are in its own **Done** instead, and
+one dropped is in the Archive alone. A button in the bar of tabs, there while
+the Conversation is shown, turns between two views, as in **In progress**: **In
+full**, as above; and **Compact**, each task in one line: the stages as small
+cells after the title with the stage now named, and a pill only when it says
+more than that the task is at work, a title too long for the line cut and the
+pointer on it showing the whole of it. A session starts in full while its tasks
+are of no epic, and compact with an epic; the view you turn to is kept for the
+session. A task the session let go of and another closed is not under **Done**.
+A file the Conversation names by its name alone is looked for in the folders of
+the tasks the session holds, then of those it let go of and those it closed;
+when several have it, a Command-click on it offers a menu of them. From the
+second answer on, `answers: 3` stands under them, and a click takes the
+Conversation to the first answer since your last message. The summary is there
+whenever the Conversation is shown, even before the session has said anything.
+At the end of a turn the agent may leave suggestions, messages you might send
+it next. Under the console they stand on the **Terminal** strip: a click sends
+one as it is, and a Command-click puts it into the console's prompt for you to
+finish. In the Conversation they stand under the agent's answer: a click sends
+one at once, after what you have written in the Conversation's prompt, and a
+Command-click puts it into that prompt. A draft the session left for you to
+finish (marked ✎ in the Conversation) a click only puts in. A command (`/…` or
+`!…`) goes to the agent alone: while one is in the Conversation's prompt or on
+its way, the other suggestions there take no click, and while the prompt holds
+anything else, the commands take none. A session may suggest a command for you
+to run, written `! command`: a click runs it in the agent's console as if you
+had typed it there, and one that cannot be undone the session leaves as a
+draft. The earlier ones go grey there and take only a Command-click, and one
+you chose goes grey in both places; wipe it from the Conversation's prompt
+unsent and its colour comes back. The ones that take no click now are fainter
+still. When a turn ended on an error and the agent left no suggestions after
+it, the window offers its own, **★ continue** and **try again**, under the
+error in the Conversation and on the **Terminal** strip, and they work the same
+way. A turn Claude Code cut itself, on a refused permission or for a reason of
+its own, leaves the same red entry where it broke off, which says why in the
+window's language. An address or a path in a suggestion opens nothing: the
+click is the suggestion's. A session that keeps working is reminded to update
+its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a

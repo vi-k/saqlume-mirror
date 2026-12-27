@@ -3000,7 +3000,7 @@ void main() {
     });
 
     // The end of a lead is the helper's (task 530): it marks the session,
-    // tells it to wrap up and says when it has; the window removes it
+    // tells it to wrap up and says when it has; the window asks the owner
     // (`SessionEnder`, `session_ender_test.dart`).
     group("an epic's lead that ends", () {
       Map<String, Object?> epic() => itemJson(
@@ -3012,17 +3012,17 @@ void main() {
       );
 
       SessionEnding asked() => SessionEnding(
-        project: project,
-        kind: 'epic',
-        number: 1,
-        title: 'Icons',
         outcome: 'asked',
         at: DateTime(2026, 12, 26, 9),
+        item: (project: project, kind: 'epic', number: 1, title: 'Icons'),
       );
 
       List<Object?> ends() => [
         for (final request in helper.requests)
-          if (request.type == 'tracker_end_session') request.payload['action'],
+          if (request.type == 'tracker_end_session')
+            request.payload['action']
+          else if (request.type == 'keep_session')
+            '${request.payload['vendor']} ${request.payload['session']}',
       ];
 
       test('closed by the owner, hears the words of the helper alone, which '
@@ -3052,14 +3052,16 @@ void main() {
       });
 
       test('End the session asks the helper; pressed again while it wraps up, '
-          'ends it at once and calls the end off', () async {
+          'ends it at once, and its mark goes', () async {
         final lead = FakeSessionInput(atWork: true);
         final finished = <String>[];
         final book = await over([
           epic(),
           itemJson(3, isEpic: true, status: null),
         ], fakeSessions(inputs: {'claude l1': lead}, finished: finished));
-        helper.reply('tracker_end_session', {'changed': true});
+        helper
+          ..reply('tracker_end_session', {'changed': true})
+          ..reply('keep_session', {'changed': true});
 
         expect(book.canEnd(project, 1), isTrue);
         expect(book.canEnd(project, 3), isFalse, reason: 'no lead');
@@ -3076,7 +3078,7 @@ void main() {
         await pumpEventQueue();
         expect(lead.ended, 1, reason: 'a turn going cut off');
         expect(finished, ['claude l1']);
-        expect(ends(), ['ask', 'cancel']);
+        expect(ends(), ['ask', 'claude l1']);
 
         lead.canEnd = false;
         expect(book.canEnd(project, 1), isFalse);
@@ -3089,12 +3091,9 @@ void main() {
       test('ending for another item is not wrapping up for this one', () async {
         final lead = FakeSessionInput()
           ..ending = SessionEnding(
-            project: project,
-            kind: 'task',
-            number: 9,
-            title: 'Other',
             outcome: 'done',
             at: DateTime(2026, 12, 26, 9),
+            item: (project: project, kind: 'task', number: 9, title: 'Other'),
           );
         final book = await over([
           epic(),

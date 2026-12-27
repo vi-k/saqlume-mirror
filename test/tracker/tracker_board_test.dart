@@ -315,6 +315,80 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  // «если у сессии только выполненные задачи, то пусть не будет строки
+  // "Выполненные"» (the owner, 2026-12-27).
+  group('the row over what is done (task 581)', () {
+    List<Map<String, Object?>> done() => [
+      row(30, ago: const Duration(hours: 2)),
+    ];
+
+    testWidgets('is not there with nothing in progress, and nothing is folded '
+        'then', (tester) async {
+      for (final folded in [false, true]) {
+        doneFolded = folded;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await show(tester, items: {a: [], b: []}, archive: {a: done()});
+        expect(key('tracker-working-fold-done'), findsNothing);
+        expect(drawn(tester), ['Old 30']);
+        expect(
+          tester.getRect(key('held-30-plate')).topLeft -
+              tester.getRect(key('board')).topLeft,
+          const Offset(4, 4),
+        );
+      }
+    });
+
+    testWidgets('is there under an item of any project, and folds', (
+      tester,
+    ) async {
+      doneFolded = true;
+      await show(
+        tester,
+        items: {
+          a: [],
+          b: [item(3)],
+        },
+        archive: {a: done()},
+      );
+      expect(key('tracker-working-fold-done'), findsOne);
+      expect(drawn(tester), ['Item 3']);
+    });
+
+    testWidgets('is there whatever is in progress when it says a term', (
+      tester,
+    ) async {
+      doneFolded = true;
+      await withClock(
+        Clock(() => now),
+        () => show(
+          tester,
+          items: {a: []},
+          archive: {a: done()},
+          doneKept: trackerDoneKept,
+        ),
+      );
+      expect(find.text(words.projectPageDone(1)), findsOne);
+      expect(drawn(tester), isEmpty);
+    });
+
+    testWidgets('is not there with nothing done', (tester) async {
+      await show(
+        tester,
+        items: {
+          a: [item(3)],
+        },
+      );
+      expect(key('tracker-working-fold-done'), findsNothing);
+      expect(drawn(tester), ['Item 3']);
+    });
+
+    testWidgets('leaves why an archive could not be read', (tester) async {
+      await show(tester, items: {a: []}, archiveFails: true);
+      expect(key('tracker-working-fold-done'), findsNothing);
+      expect(key('tracker-working-archive-problem:$a'), findsOne);
+    });
+  });
+
   testWidgets('with nothing to show it takes no room', (tester) async {
     await show(tester, items: {a: [], b: []});
     expect(tester.getSize(key('board')).height, 0);

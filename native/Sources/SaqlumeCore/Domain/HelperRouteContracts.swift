@@ -111,6 +111,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case trackerEventsMissed = "tracker_events_missed"
     case trackerEventsWait = "tracker_events_wait"
     case trackerEndSession = "tracker_end_session"
+    case keepSession = "keep_session"
     case routineRun = "routine_run"
     case routineAnnounced = "routine_announced"
     case limitCallsAnnounced = "limit_calls_announced"
@@ -837,9 +838,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     case trackerEventsWait(project: String, ids: [String])
     /// The end of a session for item `number` (task 530), from the window
     /// alone: the owner's ⋯ «End the session» of an epic asks its lead to
-    /// wrap up, and a message of the owner's or a draft of theirs in the
-    /// console calls an end off.
+    /// wrap up.
     case trackerEndSession(project: String, number: Int, action: TrackerEndAction)
+    /// The owner keeps a session that is ending (task 583): they answered so
+    /// in its Conversation, or wrote to it. Refused to any caller but the
+    /// window.
+    case keepSession(vendor: AgentVendor, sessionID: String)
     /// The owner's Run now of routine `routine` (task 84, 426): a run
     /// begins at once, the task's state as it was. Refused while one goes on
     /// (`tracker_routine_running`) or the task is closed. From a caller
@@ -1187,6 +1191,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .trackerEventsMissed: .trackerEventsMissed
         case .trackerEventsWait: .trackerEventsWait
         case .trackerEndSession: .trackerEndSession
+        case .keepSession: .keepSession
         case .routineRun: .routineRun
         case .reviewStop: .reviewStop
         case .reviewAgain: .reviewAgain

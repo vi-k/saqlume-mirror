@@ -55,7 +55,11 @@ void main() {
       ..writeAsBytesSync(png.buffer.asUint8List());
     final read = await pictures().read(file.path, 2);
     expect(read.length, png.lengthInBytes, reason: 'scale 2 is as taken');
-    await Future<void>.delayed(Duration.zero);
+    // Nobody waits for the file to go, and on a busy Mac it goes later.
+    final waited = Stopwatch()..start();
+    while (file.existsSync() && waited.elapsed < const Duration(seconds: 10)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
     expect(file.existsSync(), isFalse);
   });
 }

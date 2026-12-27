@@ -9,6 +9,7 @@ import '../changes/line_comments.dart';
 import '../changes/line_drafts.dart';
 import '../console/project_history.dart';
 import '../core/ipc/helper_client.dart';
+import '../core/model/agent_session.dart' show agentVendorFromJson;
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
@@ -1890,9 +1891,9 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// ⋯ «End the session» of epic [number] of [project]: the helper marks
-  /// its lead as ending and asks it to wrap up; the window removes it once
-  /// it says it has and the owner has read its answer (`SessionEnder`, task
-  /// 530). Pressed again while it wraps up ([wrappingUp]), it is ended now,
+  /// its lead as ending and asks it to wrap up; the window asks the owner
+  /// whether to end it once it says it has (`SessionEnder`, tasks 530 and
+  /// 583). Pressed again while it wraps up ([wrappingUp]), it is ended now,
   /// a turn going cut off, its conversation kept: a session that never says
   /// it has wrapped up is not left going. The epic keeps it as its lead.
   void endSession(String project, int number) {
@@ -1902,22 +1903,38 @@ final class TrackerBook extends ChangeNotifier {
     final epic = list == null ? null : _numbered(list, number);
     final holder = epic == null ? null : _endable(epic);
     if (holder == null) return;
-    final now = wrappingUp(project, number);
-    if (now) {
-      final process = _leadProcess(epic);
-      sessions!
-        ..finished(holder, process)
-        ..consoleOf(holder, process)!.end();
+    if (!wrappingUp(project, number)) {
+      unawaited(_askEnd(key, number));
+      return;
     }
-    unawaited(_tellEnd(key, number, ask: !now));
+    final process = _leadProcess(epic);
+    sessions!
+      ..finished(holder, process)
+      ..consoleOf(holder, process)!.end();
+    unawaited(_endOver(holder));
   }
 
-  Future<void> _tellEnd(String key, int number, {required bool ask}) async {
+  Future<void> _askEnd(String key, int number) async {
     try {
-      await _controller.trackerEndSession(key, number, ask: ask);
+      await _controller.trackerEndSession(key, number);
     } on Object catch (error) {
-      // One already ended has nothing to call off that the owner would miss.
-      if (ask) noteRefusal(key, error);
+      noteRefusal(key, error);
+    }
+  }
+
+  /// The end of [holder]'s session is carried out: its mark goes, for its
+  /// conversation is kept, and one woken later is an ordinary session. One
+  /// already ended has no mark the owner would miss.
+  Future<void> _endOver(String holder) async {
+    final session = trackerHolderOf(holder);
+    if (session == null) return;
+    try {
+      await _controller.keepSession(
+        agentVendorFromJson(session.vendor),
+        session.id,
+      );
+    } on Object {
+      return;
     }
   }
 
@@ -1930,8 +1947,8 @@ final class TrackerBook extends ChangeNotifier {
     final epic = list == null ? null : _numbered(list, number);
     final holder = epic?.session;
     if (holder == null) return false;
-    final ending = sessions?.consoleOf(holder, _leadProcess(epic))?.ending;
-    return ending != null && ending.number == number && ending.project == key;
+    final item = sessions?.consoleOf(holder, _leadProcess(epic))?.ending?.item;
+    return item != null && item.number == number && item.project == key;
   }
 
   /// The process of [epic]'s lead now: as its header names it, else, for

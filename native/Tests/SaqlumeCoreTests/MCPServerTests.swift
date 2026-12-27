@@ -2173,8 +2173,11 @@ final class MCPServerTests: XCTestCase {
             "new: true",
             // A lead the owner ends cleans up first, and says so: the tool,
             // listed to every session at its start, tells it.
-            "once you have cleaned up after yourself as the project's rules say",
-            "Call it only when Saqlume told you this session is ending",
+            "First clean up after yourself as the project's rules say",
+            "Saqlume told you this session is ending",
+            // One with no work of the tracker's may offer its end, and the
+            // owner decides (task 583).
+            "Not after every answer", "whether to end the session, and they decide",
             // A lead on its own closes its epic's tasks.
             "set_task done",
         ] {

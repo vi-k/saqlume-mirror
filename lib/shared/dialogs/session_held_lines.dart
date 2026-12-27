@@ -101,7 +101,7 @@ class SessionHeldLines extends StatelessWidget {
         if (items.isEmpty) return const SizedBox.shrink();
         final words = AppLocalizations.of(context)!;
         final one = items.length == 1 ? items.single : null;
-        if (brief) return _brief(context, words, items, one);
+        if (brief) return _brief(context, words, items);
         return Column(
           key: const ValueKey('session-held-lines'),
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -147,50 +147,58 @@ class SessionHeldLines extends StatelessWidget {
     BuildContext context,
     AppLocalizations words,
     List<TrackerHeldItem> items,
-    TrackerHeldItem? one,
   ) {
     final theme = Theme.of(context);
-    final String said;
-    if (one != null) {
-      final name = _name(words, one, object: true);
-      said = letGo
-          ? words.sessionHeldBriefLetGoOne(name, one.kind.name)
-          : words.sessionHeldBriefStaysOne(name, one.kind.name);
-    } else {
-      final names = [
-        for (final item in items)
-          words.sessionHeldBriefShort(item.kind.name, item.number),
-      ].join(', ');
-      said = letGo
-          ? words.sessionHeldBriefLetGoMany(names)
-          : words.sessionHeldBriefStaysMany(names);
-    }
     return Padding(
       key: const ValueKey('session-held-lines'),
       padding: const EdgeInsets.only(top: 8),
       child: Text(
-        said,
+        sessionHeldBriefly(words, items, letGo: letGo) ?? '',
         style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
       ),
     );
   }
-
-  /// [item] by its kind, number and title; as the object of a sentence
-  /// when [object], which some languages say otherwise.
-  static String _name(
-    AppLocalizations words,
-    TrackerHeldItem item, {
-    bool object = false,
-  }) => switch (item.title) {
-    final title? => (object ? words.sessionHeldNameOf : words.sessionHeldName)(
-      item.kind.name,
-      item.number,
-      // A command in it whole where it wraps (the owner's task 257).
-      wholeCommands(title),
-    ),
-    null => words.sessionHeldRelease(item.number),
-  };
 }
+
+/// What a session holds, [items], and what becomes of it in one line
+/// ([SessionHeldLines.brief]); null while it holds nothing.
+String? sessionHeldBriefly(
+  AppLocalizations words,
+  List<TrackerHeldItem> items, {
+  required bool letGo,
+}) {
+  if (items.isEmpty) return null;
+  if (items.length == 1) {
+    final one = items.single;
+    final name = _name(words, one, object: true);
+    return letGo
+        ? words.sessionHeldBriefLetGoOne(name, one.kind.name)
+        : words.sessionHeldBriefStaysOne(name, one.kind.name);
+  }
+  final names = [
+    for (final item in items)
+      words.sessionHeldBriefShort(item.kind.name, item.number),
+  ].join(', ');
+  return letGo
+      ? words.sessionHeldBriefLetGoMany(names)
+      : words.sessionHeldBriefStaysMany(names);
+}
+
+/// [item] by its kind, number and title; as the object of a sentence
+/// when [object], which some languages say otherwise.
+String _name(
+  AppLocalizations words,
+  TrackerHeldItem item, {
+  bool object = false,
+}) => switch (item.title) {
+  final title? => (object ? words.sessionHeldNameOf : words.sessionHeldName)(
+    item.kind.name,
+    item.number,
+    // A command in it whole where it wraps (the owner's task 257).
+    wholeCommands(title),
+  ),
+  null => words.sessionHeldRelease(item.number),
+};
 
 /// What the plate at the top of a question that ends a session names: the
 /// sign of its row, its name as the row has it, and under it «state · folder

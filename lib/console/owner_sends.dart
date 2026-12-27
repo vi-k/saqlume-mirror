@@ -2,8 +2,8 @@
 /// a console of Claude Code, Return in codex's composer, a prompt of its
 /// History, a way under its answer (task 530). The session the owner writes
 /// to is theirs again at once: the helper says so only with the session's
-/// hook and the next snapshot, and in the seconds between them the owner may
-/// have left a session that is about to be removed (`SessionEnder`).
+/// hook and the next snapshot, and in the seconds between them the window
+/// would still ask whether to end it (`SessionEnder`).
 library;
 
 /// The window's own [OwnerSends].

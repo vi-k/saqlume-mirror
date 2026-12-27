@@ -185,12 +185,15 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
   /// «Удалить» on a row of a job, with its process or without. The card goes
   /// first, as for a stop. The row goes as the owner confirms, and comes back
   /// when Claude Code did not delete the job. Its console in the centre
-  /// leaves the page of the session's project there (task 342).
-  Future<void> removeSession(AgentSession session) async {
+  /// leaves the page of the session's project there (task 342). [asked], the
+  /// owner has said yes under its Conversation: nothing is asked again.
+  Future<void> removeSession(AgentSession session, {bool asked = false}) async {
     if (_notInCentre(session)) return;
     closeSessionCard();
-    if (session.isThreadRow) return _removeThread(session);
-    if (isCodexWindow(session)) return _removeCodexWindow(session);
+    if (session.isThreadRow) return _removeThread(session, asked: asked);
+    if (isCodexWindow(session)) {
+      return _removeCodexWindow(session, asked: asked);
+    }
     final job = session.jobId;
     if (job == null || !_removing.add(job)) return;
     final controller = sessionsController;
@@ -201,6 +204,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
     try {
       removed = await runRemoveFlow(
         context,
+        asked: asked,
         job: job,
         remove: (job) async {
           controller.hideRemovedJob(job);
@@ -226,7 +230,10 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
   /// «Удалить» on the row of a codex thread no window shows, asked first:
   /// codex deletes the thread for good. The row goes at once, and comes back
   /// when codex did not delete it.
-  Future<void> _removeThread(AgentSession session) async {
+  Future<void> _removeThread(
+    AgentSession session, {
+    required bool asked,
+  }) async {
     final thread = session.threadId;
     if (thread == null || !_removing.add(thread)) return;
     final controller = sessionsController;
@@ -236,6 +243,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
     try {
       removed = await runRemoveFlow(
         context,
+        asked: asked,
         job: session.name ?? thread,
         codex: true,
         turn: _turnOf(seen),
@@ -269,7 +277,10 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
   /// of the session's project, as a job's console leaves it (task 342). One
   /// with no conversation is only stopped, and the centre goes as for a
   /// stop.
-  Future<void> _removeCodexWindow(AgentSession session) async {
+  Future<void> _removeCodexWindow(
+    AgentSession session, {
+    required bool asked,
+  }) async {
     final thread = session.threadId;
     final controller = sessionsController;
     final seen = _SeenSession(controller, session);
@@ -295,6 +306,7 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
     try {
       removed = await runRemoveFlow(
         context,
+        asked: asked,
         job: session.name ?? thread,
         codex: true,
         atWork: true,

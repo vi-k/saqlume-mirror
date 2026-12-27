@@ -1,56 +1,55 @@
-/// The end of a session whose work is over (task 530). The helper says which
-/// sessions are ending, that they have wrapped up, and whether the owner has
-/// seen the last answer (`SessionEnding`); the window removes one the owner
-/// has read and left, unless it holds words of theirs. See `design.md` of
-/// the task and `docs/architecture.md`.
+/// The end of a session whose work is over (tasks 530 and 583). The helper
+/// says which sessions are ending and that they have wrapped up
+/// (`SessionEnding`); the window asks the owner in the session's Conversation
+/// whether to end it, and never ends one by itself. See `design.md` of task
+/// 583 and `docs/architecture.md`.
 library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
+import '../console/conversation_prompt.dart'
+    show conversationPromptDrafts, promptDraftKey;
+import '../console/held_sends.dart';
 import '../console/owner_sends.dart';
 import '../console/sent_prompts.dart' show sentKeyOf, sentKeyOfRow;
+import '../core/ipc/helper_client.dart' show HelperProtocolException;
 import '../core/model/agent_session.dart';
-import '../panel/blocks/agents_block.dart' show showsInCentre;
+import '../core/model/own_rules.dart' show isCodexWindow;
 import '../tracker/tracker_sessions.dart';
 
-/// Whether a session goes by itself.
-enum SessionLeaving {
-  /// It stays.
-  no,
-
-  /// It has finished, and goes once the owner has read its answer and left
-  /// it: its row and its card say so.
-  finished,
-
-  /// The owner has read the answer and is elsewhere: it goes now.
-  now,
-}
-
-/// Whether [row] goes by itself: [input] is the way the window has into it,
-/// [holds] whether an open item of the trackers the window has read is its,
-/// [shown] whether the centre shows it.
-SessionLeaving sessionLeaving(
+/// Whether [row] has finished, and the owner is asked whether to end it:
+/// [input] is the way the window has into it, null for none, [holds] whether
+/// an open item of the trackers the window has read is its.
+///
+/// A draft of the owner's in its prompt does not hide the question
+/// ([SessionEnder.drafted]); a message already on its way does.
+bool sessionFinished(
   AgentSession row, {
   required TrackerSessionInput? input,
   required bool holds,
-  required bool shown,
 }) {
   final ending = row.ending;
   final ready = row.readyToEndAt;
   if (ending == null || ready == null || ready.isBefore(ending.at)) {
-    return SessionLeaving.no;
+    return false;
   }
-  if (!_turnOver(row, ready)) return SessionLeaving.no;
+  if (!_turnOver(row, ready)) return false;
   // It said in that turn that it waits, for the owner or its own work.
-  if (row.waiting != null || row.reviewing) return SessionLeaving.no;
-  if (holds && !ending.asked) return SessionLeaving.no;
-  if (input == null || !input.canEnd || input.ownerWords) {
-    return SessionLeaving.no;
-  }
+  if (row.waiting != null || row.reviewing) return false;
+  if (holds && !ending.asked) return false;
+  if (!_removable(row) || heldSends.of(row.id).isNotEmpty) return false;
   // Words of the window's still on their way into its console.
-  if (row.unloaded == null && input.atWork) return SessionLeaving.no;
-  return ending.seen && !shown ? SessionLeaving.now : SessionLeaving.finished;
+  return row.unloaded != null || !(input?.atWork ?? false);
 }
+
+/// Whether the window can delete the session of [row], as the bin of its row
+/// does: Claude Code's by its job, codex's by its thread. Not Claude Code in
+/// a terminal outside its daemon.
+bool _removable(AgentSession row) =>
+    row.jobId != null ||
+    row.threadId != null && (row.isThreadRow || isCodexWindow(row));
 
 /// Whether [row]'s turn is over since it said [ready], with nothing going
 /// under it and nothing asked of the owner. An unloaded conversation's is.
@@ -67,19 +66,18 @@ bool _turnOver(AgentSession row, DateTime ready) =>
         row.compactingSince == null &&
         !(row.lastHookEventAt?.isBefore(ready) ?? false);
 
-/// Removes the sessions that are to go ([sessionLeaving]), and keeps those
-/// the owner wrote to or left words in.
+/// Which sessions the owner is asked about ([sessionFinished]), and those
+/// they keep, by the answer or by a message.
 ///
-/// Asked anew ([follow]) at every snapshot, change of the centre, of the
-/// window's consoles and of its trackers' lists.
-final class SessionEnder {
+/// Asked anew ([follow]) at every snapshot, change of the window's consoles
+/// and of its trackers' lists. Tells its listeners when the owner kept one,
+/// or the helper refused it.
+final class SessionEnder extends ChangeNotifier {
   SessionEnder({
     required this.rows,
     required this.inputOf,
     required this.holds,
-    required this.centre,
-    required this.cancel,
-    required this.finished,
+    required this.tellKept,
   }) {
     ownerSends.addListener(_sent);
   }
@@ -93,59 +91,46 @@ final class SessionEnder {
   /// Whether a row holds an open item in the trackers the window has read.
   final bool Function(AgentSession row) holds;
 
-  /// What the centre shows (`AppController.centreShows`).
-  final ({String? job, String? tty, String? row}) Function() centre;
+  /// Tells the helper the owner keeps a session (`AppController.keepSession`).
+  final Future<void> Function(AgentSession row) tellKept;
 
-  /// Calls an end off at the helper (`AppController.trackerEndSession`).
-  final Future<void> Function(String project, int number) cancel;
-
-  /// What the window lets go of with a session removed for good
-  /// (`TrackerSessions.finished`).
-  final void Function(AgentSession row) finished;
-
-  /// The ends called off here, till the helper's snapshot shows them so: a
-  /// word of the owner's counts before the helper has heard of it.
-  final _kept = <(String, DateTime)>{};
+  /// The ends the owner refused, till the helper's snapshot shows them so: a
+  /// word of the owner's counts before the helper has heard of it. Whether
+  /// they pressed «Keep», or wrote to the session.
+  final _kept = <(String, DateTime), bool>{};
 
   /// Those of [_kept] the helper was told of: one it did not hear is told
   /// again.
-  final _calledOff = <(String, DateTime)>{};
+  final _told = <(String, DateTime)>{};
 
-  /// The ends being carried out, each once.
-  final _going = <(String, DateTime)>{};
-
-  /// The ending session the centre shows, and whether words of the owner's
-  /// stood in it when last looked at: once the centre left it, its console
-  /// may be gone and the words with it.
-  ({String id, SessionEnding ending, bool words})? _shown;
+  /// What the helper answered to a «Keep» it refused.
+  final _refusals = <(String, DateTime), HelperProtocolException>{};
 
   var _closed = false;
 
   static (String, DateTime) _mark(AgentSession row) => (row.id, row.ending!.at);
 
-  /// What [row] says of itself in the panel and on its card.
-  SessionLeaving of(AgentSession row) {
-    if (row.ending == null || _kept.contains(_mark(row))) {
-      return SessionLeaving.no;
-    }
-    return sessionLeaving(
-      row,
-      input: inputOf(row),
-      holds: holds(row),
-      shown: _inCentre(row),
-    );
-  }
+  /// Whether the owner is asked about [row]: its row and its card say it has
+  /// finished, its Conversation asks.
+  bool of(AgentSession row) =>
+      row.ending != null &&
+      !_kept.containsKey(_mark(row)) &&
+      sessionFinished(row, input: inputOf(row), holds: holds(row));
 
-  bool _inCentre(AgentSession row) {
-    final centre = this.centre();
-    return showsInCentre(
-      row,
-      job: centre.job,
-      row: centre.row,
-      tty: centre.tty,
-    );
-  }
+  /// Whether words of the owner's not sent yet stand in [row]'s prompt, in
+  /// its Conversation, its console or codex's line: it cannot be ended with
+  /// them.
+  bool drafted(AgentSession row) =>
+      (inputOf(row)?.unsentMessage ?? false) ||
+      !(conversationPromptDrafts[promptDraftKey(row)]?.isEmpty ?? true);
 
+  /// Why the helper did not keep [row] when the owner last asked; null when
+  /// it did, or was not asked.
+  HelperProtocolException? refusal(AgentSession row) =>
+      row.ending == null ? null : _refusals[_mark(row)];
+
+  /// Tells the helper again of what it did not hear, and forgets the ends
+  /// that are over.
   void follow() {
     if (_closed) return;
     final ending = [
@@ -153,66 +138,41 @@ final class SessionEnder {
         if (row.ending != null) row,
     ];
     final marks = {for (final row in ending) _mark(row)};
-    _kept.removeWhere((mark) => !marks.contains(mark));
-    _calledOff.removeWhere((mark) => !marks.contains(mark));
-    _going.removeWhere((mark) => !marks.contains(mark));
-    _followCentre(ending);
+    _kept.removeWhere((mark, _) => !marks.contains(mark));
+    _told.removeWhere((mark) => !marks.contains(mark));
+    _refusals.removeWhere((mark, _) => !marks.contains(mark));
     for (final row in ending) {
-      if (_kept.contains(_mark(row))) unawaited(_callOff(row));
-      if (of(row) != SessionLeaving.now || !_going.add(_mark(row))) continue;
-      final input = inputOf(row);
-      if (input == null) continue;
-      finished(row);
-      unawaited(_remove(row, input));
+      if (_kept.containsKey(_mark(row))) unawaited(_tell(row));
     }
   }
 
-  /// The centre left a session that is ending with a message of the owner's
-  /// in it: it stays. The answer to its question, held a few seconds as the
-  /// owner already leaves, is none: sessions wrapping up ask what to clean
-  /// up, and the end of #522 was called off so.
-  void _followCentre(List<AgentSession> ending) {
-    final left = _shown;
-    _shown = null;
-    for (final row in ending) {
-      final words = inputOf(row)?.unsentMessage ?? false;
-      if (_inCentre(row)) {
-        _shown = (id: row.id, ending: row.ending!, words: words);
-      } else if (left != null &&
-          left.id == row.id &&
-          left.ending.at == row.ending!.at &&
-          (words || left.words)) {
-        keep(row);
-      }
-    }
+  /// The owner keeps [row]: the question goes at once. A helper that refuses
+  /// brings it back with the reason ([refusal]).
+  void keep(AgentSession row) => _keep(row, pressed: true);
+
+  void _keep(AgentSession row, {required bool pressed}) {
+    if (row.ending == null || _kept.containsKey(_mark(row))) return;
+    _kept[_mark(row)] = pressed;
+    _refusals.remove(_mark(row));
+    unawaited(_tell(row));
+    notifyListeners();
   }
 
-  /// A session Claude Code did not let go of — a worktree with work on no
-  /// remote — is unloaded and stays: asked again, it would be refused again
-  /// at every start of the window. The end of one that went is over too: a
-  /// codex conversation resumed later is an ordinary one.
-  Future<void> _remove(AgentSession row, TrackerSessionInput input) async {
-    if (await input.remove()) {
-      await _callOff(row);
-    } else {
-      keep(row);
-    }
-  }
-
-  /// [row]'s end called off: the session is the owner's again.
-  void keep(AgentSession row) {
-    if (row.ending == null || !_kept.add(_mark(row))) return;
-    unawaited(_callOff(row));
-  }
-
-  Future<void> _callOff(AgentSession row) async {
+  Future<void> _tell(AgentSession row) async {
     final mark = _mark(row);
-    if (!_calledOff.add(mark)) return;
-    final SessionEnding(:project, :number) = row.ending!;
+    if (!_told.add(mark)) return;
     try {
-      await cancel(project, number);
+      await tellKept(row);
+    } on HelperProtocolException catch (refused) {
+      // A message to the session ends the question at the helper by itself,
+      // by the session's hook: only a press is told of.
+      if (_closed || !(_kept[mark] ?? false)) return;
+      _kept.remove(mark);
+      _told.remove(mark);
+      _refusals[mark] = refused;
+      notifyListeners();
     } on Object {
-      _calledOff.remove(mark);
+      _told.remove(mark);
     }
   }
 
@@ -225,13 +185,14 @@ final class SessionEnder {
         sentKeyOfRow(row),
         if (row.tty case final tty?) sentKeyOfTerminal(tty),
       };
-      if (keys.contains(key)) keep(row);
+      if (keys.contains(key)) _keep(row, pressed: false);
     }
   }
 
-  /// The window goes.
-  void close() {
+  @override
+  void dispose() {
     _closed = true;
     ownerSends.removeListener(_sent);
+    super.dispose();
   }
 }

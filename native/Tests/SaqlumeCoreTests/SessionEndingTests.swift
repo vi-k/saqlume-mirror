@@ -3,8 +3,8 @@ import XCTest
 @testable import SaqlumeCore
 
 /// The end of a session whose work is over (task 530): who is marked as
-/// ending and who is not, what it is told, and when its last answer counts as
-/// said and seen.
+/// ending and who is not, what it is told, when its word stands, and what the
+/// owner's «Keep it» does (task 583).
 final class SessionEndingTests: XCTestCase {
     private typealias Stand = TrackerSleepingHolderTests
     private static let now = Date(timeIntervalSince1970: 2_000_000_000)
@@ -22,12 +22,11 @@ final class SessionEndingTests: XCTestCase {
         try book.set(vendor: .claude, sessionID: "plain", overall: "Чиню панель", now: nil, at: Self.now)
         try book.set(vendor: .claude, sessionID: "AAA", overall: "Чиню панель", now: nil, at: Self.now)
         book.setEnding(Self.ending, vendor: .claude, sessionID: "AAA", at: Self.now)
-        try book.setReadyToEnd(vendor: .claude, sessionID: "AAA", at: Self.now)
-        book.setEndingSeen(vendor: .claude, sessionID: "AAA")
+        _ = try book.offerEnd(vendor: .claude, sessionID: "AAA", at: Self.now)
 
         let later = SessionSummaryBook(url: url, now: Self.now.addingTimeInterval(89 * 86_400))
         let kept = try XCTUnwrap(later.summary(vendor: .claude, ids: ["aaa"]))
-        XCTAssertEqual(kept.ending, Self.ending.with(seen: true))
+        XCTAssertEqual(kept.ending, Self.ending)
         XCTAssertEqual(kept.readyToEndAt, Self.now)
         XCTAssertEqual(kept.overall, "Чиню панель")
         XCTAssertNil(later.summary(vendor: .claude, ids: ["plain"]), "one not ending goes in three days")
@@ -38,7 +37,7 @@ final class SessionEndingTests: XCTestCase {
     func testTheOwnersMessageTakesTheEndAway() throws {
         let book = SessionSummaryBook(url: nil, now: Self.now)
         book.setEnding(Self.ending, vendor: .claude, sessionID: "aaa", at: Self.now)
-        try book.setReadyToEnd(vendor: .claude, sessionID: "aaa", at: Self.now)
+        _ = try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)
         let summary = book.setAsk(vendor: .claude, sessionID: "aaa", ask: "ещё одно", at: Self.now)
         XCTAssertNil(summary.ending)
         XCTAssertNil(summary.readyToEndAt)
@@ -46,10 +45,56 @@ final class SessionEndingTests: XCTestCase {
 
     func testAWordSaidBeforeTheEndIsNotAboutIt() throws {
         let book = SessionSummaryBook(url: nil, now: Self.now)
-        try book.setReadyToEnd(vendor: .claude, sessionID: "aaa", at: Self.now)
+        let offered = try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)
+        XCTAssertEqual(offered?.ending, .offered(at: Self.now))
+        XCTAssertEqual(offered?.readyToEndAt, Self.now)
         let summary = book.setEnding(Self.ending, vendor: .claude, sessionID: "aaa", at: Self.now)
+        XCTAssertEqual(summary?.ending, Self.ending)
         XCTAssertNil(summary?.readyToEndAt)
-        XCTAssertNil(book.setEndingSeen(vendor: .claude, sessionID: "aaa"), "nothing said to have been seen")
+    }
+
+    /// Kept, it offers no end till the owner writes, over a restart and the
+    /// words it says meanwhile; the end of an item asks all the same.
+    func testAKeptSessionOffersNoEndTillTheOwnerWrites() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kept-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("summaries.json")
+        let first = SessionSummaryBook(url: url, now: Self.now)
+        XCTAssertNil(first.keep(vendor: .claude, sessionID: "aaa", at: Self.now), "nothing to keep it from")
+        _ = try first.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)
+        let kept = first.keep(vendor: .claude, sessionID: "aaa", at: Self.now)
+        XCTAssertNil(kept?.ending)
+        XCTAssertNil(kept?.readyToEndAt)
+
+        let book = SessionSummaryBook(url: url, now: Self.now)
+        try book.set(vendor: .claude, sessionID: "aaa", overall: "Чиню", now: nil, at: Self.now)
+        book.setAnswer(vendor: .claude, sessionID: "aaa", answer: "Готово.", at: Self.now)
+        XCTAssertNil(try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now))
+        XCTAssertNil(book.summary(vendor: .claude, ids: ["aaa"])?.readyToEndAt)
+
+        book.setEnding(Self.ending, vendor: .claude, sessionID: "aaa", at: Self.now)
+        XCTAssertEqual(try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)?.ending, Self.ending)
+        book.keep(vendor: .claude, sessionID: "aaa", at: Self.now)
+        book.setAsk(vendor: .claude, sessionID: "aaa", ask: "ещё одно", at: Self.now)
+        XCTAssertNotNil(try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)?.ending)
+    }
+
+    /// A book the helper before task 583 wrote says who was seen.
+    func testABookWithTheSeenMarkReads() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("seen-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("summaries.json")
+        let book = SessionSummaryBook(url: url, now: Self.now)
+        book.setEnding(Self.ending, vendor: .claude, sessionID: "aaa", at: Self.now)
+        _ = try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let old = text.replacingOccurrences(of: "\"outcome\"", with: "\"seen\":true,\"outcome\"")
+        XCTAssertNotEqual(old, text)
+        try old.write(to: url, atomically: true, encoding: .utf8)
+        XCTAssertEqual(
+            SessionSummaryBook(url: url, now: Self.now).summary(vendor: .claude, ids: ["aaa"])?.ending, Self.ending)
     }
 
     // MARK: - Who is ending
@@ -62,8 +107,8 @@ final class SessionEndingTests: XCTestCase {
 
         let summary = try await Self.summary(running)
         XCTAssertEqual(
-            summary?.ending.map { [$0.kind.rawValue, "\($0.number)", $0.title, $0.outcome.rawValue, "\($0.seen)"] },
-            ["task", "1", "Fix the login", "done", "false"])
+            summary?.ending.map { [$0.kind?.rawValue, $0.number.map(String.init), $0.title, $0.outcome.rawValue] },
+            ["task", "1", "Fix the login", "done"])
         XCTAssertNil(summary?.readyToEndAt)
         let heard = await Stand.notice(running, session: Stand.claudeSession)
         let note = try XCTUnwrap(heard)
@@ -266,78 +311,99 @@ final class SessionEndingTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// The owner at the console before the turn is over has not seen the
-    /// answer; coming to it after, they have.
-    func testTheAnswerIsSeenByAVisitAfterTheTurn() async throws {
-        let (project, fixture, running) = try await Self.inATerminal()
-        defer { Stand.removeProject(project); fixture.remove() }
-        try await Self.event("UserPromptSubmit", running, fixture)
-        await running.daemon.runSamplingCycle()
-        try await Stand.owner(project, running, Self.close(1))
-        _ = try await running.daemon.handle(.setOwnerTerminal("ttys041"))
-        fixture.clock.advance(by: 1)
-        await running.daemon.runSamplingCycle()
-        _ = try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller)
-        fixture.clock.advance(by: 1)
-        _ = try await running.daemon.handle(.setOwnerTerminal(nil))
-        fixture.clock.advance(by: 1)
-        try await Self.event("Stop", running, fixture, answer: "Готово.")
-        for _ in 0..<3 {
-            fixture.clock.advance(by: 5)
-            await running.daemon.runSamplingCycle()
-        }
-        var summary = try await Self.summary(running)
-        XCTAssertNotNil(summary?.readyToEndAt)
-        XCTAssertEqual(summary?.ending?.seen, false, "they left before the answer")
+    // MARK: - A session that offers its end
 
-        _ = try await running.daemon.handle(.setOwnerTerminal("ttys041"))
+    private static func offer(_ running: RunningDaemon) async throws -> [String: JSONValue] {
+        try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller).payload
+    }
+
+    private static func keep(_ running: RunningDaemon) async throws -> JSONValue? {
+        try await running.daemon.handle(
+            .keepSession(vendor: .claude, sessionID: Stand.claudeSession), context: Stand.windowCaller
+        ).payload["changed"]
+    }
+
+    /// Open work refuses it and leaves the session as it was; with none it
+    /// is ending with no item, and work it takes takes that away.
+    func testASessionWithNoOpenWorkOffersItsEnd() async throws {
+        let (project, fixture, running) = try await Stand.heldByLiveJob()
+        defer { Stand.removeProject(project); fixture.remove() }
+        let refused = try await Self.offer(running)
+        XCTAssertEqual(refused["asks_owner"], .bool(false))
+        XCTAssertEqual(refused["why"], .string("open_work"))
+        guard case let .array(open)? = refused["open"], case let .string(name)? = open.first else {
+            return XCTFail("\(refused)")
+        }
+        XCTAssertTrue(name.hasSuffix("task 1 \"Fix the login\""), name)
+        var summary = try await Self.summary(running)
+        XCTAssertNil(summary?.readyToEndAt)
+
+        try await Stand.owner(project, running, Self.close(1))
+        try await Self.event("UserPromptSubmit", running, fixture, prompt: "почему упал CI?")
+        try await Self.event("Stop", running, fixture, answer: "Кончилось место.")
+        let asked = try await Self.offer(running)
+        XCTAssertEqual(asked["asks_owner"], .bool(true))
         summary = try await Self.summary(running)
-        XCTAssertEqual(summary?.ending?.seen, true)
+        XCTAssertEqual(summary?.ending?.outcome, .offered)
+        XCTAssertNil(summary?.ending?.number)
+        XCTAssertNotNil(summary?.readyToEndAt)
+
+        try await Stand.owner(
+            project, running, ["kind": .string("add_task"), "title": .string("Fix the logout")], delivered: nil)
+        summary = try await Self.summary(running)
+        XCTAssertNotNil(summary?.ending, "a task nobody holds")
+        // The close made the next release, number 2.
+        _ = try await running.daemon.handle(
+            try Stand.agent(.takeTask, ["task": .number(3)]), context: Stand.sessionCaller)
+        summary = try await Self.summary(running)
+        XCTAssertNil(summary?.ending, "it took one")
         await running.runtime.shutdown()
     }
 
-    /// The row stands at the rest of the turn before till the next cycle: a
-    /// visit then, after the word and before the answer, is none, be that
-    /// rest dated or not.
-    func testAVisitBeforeTheTurnShowsOnTheRowIsNone() async throws {
-        for dated in [true, false] {
-            let (project, fixture, running) = try await Self.inATerminal()
-            defer { Stand.removeProject(project); fixture.remove() }
-            if dated {
-                try await Self.event("UserPromptSubmit", running, fixture)
-                fixture.clock.advance(by: 1)
-                try await Self.event("Stop", running, fixture, answer: "Сделал.")
-            }
-            try await Stand.owner(project, running, Self.close(1))
-            for _ in 0..<3 {
-                fixture.clock.advance(by: 5)
-                await running.daemon.runSamplingCycle()
-            }
-            let row = await running.daemon.shared.snapshot()?.agents.first
-            XCTAssertEqual(row?.state, (dated ? AgentSessionState.waitingInput : .idleInferred).rawValue)
+    func testAKeptSessionIsToldSoTillTheOwnerWrites() async throws {
+        let (project, fixture, running) = try await Stand.heldByLiveJob()
+        defer { Stand.removeProject(project); fixture.remove() }
+        try await Stand.owner(project, running, Self.close(1))
+        _ = try await Self.offer(running)
+        let first = try await Self.keep(running)
+        XCTAssertEqual(first, .bool(true))
+        var summary = try await Self.summary(running)
+        XCTAssertNil(summary?.ending)
+        XCTAssertNil(summary?.readyToEndAt)
+        let second = try await Self.keep(running)
+        XCTAssertEqual(second, .bool(false))
 
-            try await Self.event("UserPromptSubmit", running, fixture)
-            fixture.clock.advance(by: 1)
-            _ = try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller)
-            fixture.clock.advance(by: 1)
-            _ = try await running.daemon.handle(.setOwnerTerminal("ttys041"))
-            var summary = try await Self.summary(running)
-            XCTAssertNotNil(summary?.readyToEndAt)
-            XCTAssertEqual(summary?.ending?.seen, false, "dated: \(dated)")
-            _ = try await running.daemon.handle(.setOwnerTerminal(nil))
-            fixture.clock.advance(by: 1)
-            try await Self.event("Stop", running, fixture, answer: "Готово.")
-            for _ in 0..<3 {
-                fixture.clock.advance(by: 5)
-                await running.daemon.runSamplingCycle()
-            }
-            summary = try await Self.summary(running)
-            XCTAssertEqual(summary?.ending?.seen, false, "dated: \(dated)")
-            _ = try await running.daemon.handle(.setOwnerTerminal("ttys041"))
-            summary = try await Self.summary(running)
-            XCTAssertEqual(summary?.ending?.seen, true, "dated: \(dated)")
-            await running.runtime.shutdown()
+        let kept = try await Self.offer(running)
+        XCTAssertEqual(kept, ["asks_owner": .bool(false), "why": .string("kept")])
+        try await Self.event("UserPromptSubmit", running, fixture, prompt: "ещё одно")
+        let again = try await Self.offer(running)
+        XCTAssertEqual(again["asks_owner"], .bool(true))
+        summary = try await Self.summary(running)
+        XCTAssertEqual(summary?.ending?.outcome, .offered)
+
+        let code = await Stand.failureCode {
+            try await running.daemon.handle(
+                .keepSession(vendor: .claude, sessionID: Stand.claudeSession), context: Stand.sessionCaller)
         }
+        XCTAssertEqual(code, "owner_only")
+        await running.runtime.shutdown()
+    }
+
+    /// What the session owes at the end of its turn stands when the owner is
+    /// not asked.
+    func testASessionNotTheOwnersOffersNothing() async throws {
+        let (project, fixture, running) = try await Stand.heldByLiveJob(own: false)
+        defer { Stand.removeProject(project); fixture.remove() }
+        try await Stand.owner(project, running, Self.close(1))
+        let socket = try await running.daemon.requireFoundation().paths.socketURL
+        let due = LeaseNoticeBox(socketURL: socket, folder: LeaseNoticeBox.summaryDueFolder)
+        try due.put("due", vendor: .claude, sessionID: Stand.claudeSession)
+        let answer = try await Self.offer(running)
+        XCTAssertEqual(answer, ["asks_owner": .bool(false), "why": .string("not_owners")])
+        XCTAssertEqual(due.read(vendor: .claude, sessionID: Stand.claudeSession), "due")
+        let summary = try await Self.summary(running)
+        XCTAssertNil(summary?.readyToEndAt)
+        await running.runtime.shutdown()
     }
 
     // MARK: - What a session is told by its own calls
@@ -458,7 +524,7 @@ final class SessionEndingTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    func testTheOwnerEndsALeadAndCallsItOff() async throws {
+    func testTheOwnerEndsALeadAndKeepsIt() async throws {
         let (project, fixture, running) = try await Stand.heldByLiveJob()
         defer { Stand.removeProject(project); fixture.remove() }
         try await Stand.owner(
@@ -484,11 +550,11 @@ final class SessionEndingTests: XCTestCase {
         let note = await Stand.notice(running, session: Stand.claudeSession)
         XCTAssertTrue(note?.contains("the owner is ending this session, the lead of epic 2") ?? false, note ?? "")
 
-        let off = try await say(2, "cancel")
+        let off = try await Self.keep(running)
         XCTAssertEqual(off, .bool(true))
         summary = try await Self.summary(running)
         XCTAssertNil(summary?.ending)
-        let again = try await say(2, "cancel")
+        let again = try await Self.keep(running)
         XCTAssertEqual(again, .bool(false))
 
         let code = await Stand.failureCode {
@@ -508,7 +574,13 @@ final class SessionEndingTests: XCTestCase {
         let request = try ProtocolCodec.decodeRequest(Data(lines[0].utf8))
         XCTAssertEqual(
             try HelperRouteRequest.decode(kind: .trackerEndSession, payload: request.payload),
-            .trackerEndSession(project: "/Users/owner/dev/app", number: 530, action: .cancel))
+            .trackerEndSession(project: "/Users/owner/dev/app", number: 530, action: .ask))
+        let keep = try String(
+            contentsOf: url.deletingLastPathComponent().appendingPathComponent("keep_session.jsonl"), encoding: .utf8)
+        let kept = try ProtocolCodec.decodeRequest(Data(keep.split(separator: "\n")[0].utf8))
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .keepSession, payload: kept.payload),
+            .keepSession(vendor: .claude, sessionID: "2f1c0f5e-7d0b-4a52-9a53-0a2f6f1b8c11"))
         var bad = request.payload
         bad["action"] = .string("later")
         XCTAssertThrowsError(try HelperRouteRequest.decode(kind: .trackerEndSession, payload: bad))
@@ -534,32 +606,6 @@ final class SessionEndingTests: XCTestCase {
         }.joined(separator: "\n")
         try text.write(toFile: path, atomically: false, encoding: .utf8)
         try await Stand.desk(project, running).rescan()
-    }
-
-    /// A session of the owner's in a terminal, at work on task 1.
-    private static func inATerminal() async throws -> (String, DaemonFixture, RunningDaemon) {
-        let project = try Stand.projectPath()
-        let (fixture, running) = try await Stand.start(agentCwd: project)
-        let plain = Stand.process(
-            pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude",
-            cwd: project)
-        let worker = ProcessSnapshot(
-            identity: plain.identity, parentPID: plain.parentPID, resolvedExecutablePath: plain.resolvedExecutablePath,
-            cwd: plain.cwd, cpuPercent: plain.cpuPercent, residentBytes: plain.residentBytes, basename: plain.basename,
-            tty: "ttys041")
-        fixture.processProvider.list([Stand.window, worker, Stand.script])
-        for fields: [String: JSONValue] in [
-            ["kind": .string("create")], ["kind": .string("add_task"), "title": .string("Fix the login")],
-        ] {
-            try await Stand.owner(project, running, fields, delivered: nil)
-        }
-        await running.daemon.runSamplingCycle()
-        let row = await running.daemon.shared.snapshot()?.agents.first
-        XCTAssertEqual(row?.tty, "ttys041")
-        _ = try await running.daemon.handle(.setSessionOwn(.session(try XCTUnwrap(row?.id)), own: true), context: .inProcess)
-        _ = try await running.daemon.handle(
-            try Stand.agent(.takeTask, ["task": .number(1)]), context: Stand.sessionCaller)
-        return (project, fixture, running)
     }
 
     private static func close(_ number: Int, _ status: String = "done") -> [String: JSONValue] {

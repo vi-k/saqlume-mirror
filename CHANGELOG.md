@@ -10,6 +10,13 @@ and this project uses
 
 ### Added
 
+- **A session that has finished asks whether to end it.** Once a session's last
+  task, epic or release is closed and it has cleaned up after itself, its row
+  says **finished**, and its Conversation asks over the prompt: **End the
+  session?** **End it** deletes the session as the red bin on its row does;
+  **Keep it**, or a message to it, leaves it in the panel. Nothing ends until
+  you answer. A session with no task offers the same when it has done what you
+  asked. A lead you end from its epic's ⋯ asks there too.
 - **Ask a session to change a setting.** Tell one of saqlume's sessions what
   should be otherwise, and it finds the setting, changes it on your words and
   tells you what that does, at once and with no restart. It works for how many
@@ -390,17 +397,18 @@ and this project uses
 - **The tasks a session finished, in its Conversation.** At the foot of the
   tasks over a session's Conversation, under **Done**, stand those it held when
   they closed: all of them, however long ago, the first done at the top. The
-  section is open until you fold it. The done tasks of an epic shown are under
-  the epic's own **Done**. A task the session let go of and another closed is
-  not among them, nor is one dropped. When there are many, the summary takes
-  half of the Conversation's height at most and scrolls there. A file the
-  Conversation names by its name alone is now found in the folders of the tasks
-  the session let go of, closed by another or not, and of those it closed too,
-  after the tasks it holds now; the menu to choose among several offers them
-  all. The tracker remembers who held a task when it closed, who held it before
-  and in what order a session's tasks closed, the archive too, and after
-  `/clear` the session's new id takes them over in every tracker the app has
-  open.
+  section is open until you fold it. When nothing else is over the
+  Conversation, they stand there with no **Done** above them, always open. The
+  done tasks of an epic shown are under the epic's own **Done**. A task the
+  session let go of and another closed is not among them, nor is one dropped.
+  When there are many, the summary takes half of the Conversation's height at
+  most and scrolls there. A file the Conversation names by its name alone is
+  now found in the folders of the tasks the session let go of, closed by
+  another or not, and of those it closed too, after the tasks it holds now; the
+  menu to choose among several offers them all. The tracker remembers who held
+  a task when it closed, who held it before and in what order a session's tasks
+  closed, the archive too, and after `/clear` the session's new id takes them
+  over in every tracker the app has open.
 
 - **Limits of a stage.** A stage of the tracker's workflow may limit its
   rounds and its time (`rounds: 3`, `limit: 2h`; the standard Review has

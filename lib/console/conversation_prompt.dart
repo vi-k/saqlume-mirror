@@ -327,6 +327,14 @@ final class ConsoleQuestion {
   static List<String> _nothing() => const [];
 }
 
+/// Types into the field shown what was typed elsewhere over it, with the keys
+/// on their way back to it ([ConversationPrompt.typing]).
+final class PromptTyping {
+  void Function(String text)? _type;
+
+  void type(String text) => _type?.call(text);
+}
+
 final class ConversationPrompt extends StatefulWidget {
   const ConversationPrompt({
     super.key,
@@ -338,7 +346,11 @@ final class ConversationPrompt extends StatefulWidget {
     this.keeps,
     this.colours,
     this.question,
+    this.typing,
   });
+
+  /// Where the field takes letters typed over it.
+  final PromptTyping? typing;
 
   /// Whether the session's console asks a question where its input line
   /// was, said over the field (task 411); none, nothing said.
@@ -522,6 +534,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     super.initState();
     _text.addListener(_keep);
     conversationPromptDrafts.listen(_listened = _draftKey, _heard);
+    widget.typing?._type = _insert;
     if (!widget.holds) _offer();
     _tellWrittenSoon();
     widget.chosen?.addListener(_letChoiceGo);
@@ -612,6 +625,10 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       old.chosen?.removeListener(_letChoiceGo);
       widget.chosen?.addListener(_letChoiceGo);
     }
+    if (!identical(old.typing, widget.typing)) {
+      if (old.typing?._type == _insert) old.typing?._type = null;
+      widget.typing?._type = _insert;
+    }
     final id = widget.session.id;
     if (old.session.id != id || old.holds != widget.holds) {
       chosenWays.withdraw(old.session.id, _take);
@@ -673,6 +690,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   void dispose() {
     conversationPromptDrafts.unlisten(_listened, _heard);
     widget.chosen?.removeListener(_letChoiceGo);
+    if (widget.typing?._type == _insert) widget.typing?._type = null;
     chosenWays.withdraw(widget.session.id, _take);
     // No offer stays to make them smaller.
     _tooLarge = false;
@@ -812,13 +830,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   }
 
   /// A new line where the cursor is, what is selected taking its place.
-  void _newLine() {
-    final value = _text.value;
-    final selection = value.selection.isValid
-        ? value.selection
-        : TextSelection.collapsed(offset: value.text.length);
-    _put(value.replaced(selection, '\n'));
-  }
+  void _newLine() => _insert('\n');
 
   /// [value] into the field, and the line of its cursor shown once the
   /// field is laid out with it: words set into the controller do not ask

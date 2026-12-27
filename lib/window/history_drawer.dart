@@ -23,6 +23,7 @@ import '../console/picker_card.dart' show PickerCard, PickerKeys;
 import '../console/picker_drafts.dart';
 import '../console/prompt_drafts.dart';
 import '../console/sent_prompts.dart' show SentPrompt, sentKeyOf, sentPrompts;
+import '../console/session_end_card.dart';
 import '../console/session_words.dart' show HeldTasks;
 import '../core/model/agent_session.dart';
 import '../core/model/conversation.dart';
@@ -83,6 +84,7 @@ class HistoryDrawer extends StatefulWidget {
     this.onOpenFile,
     this.onAnswerPermission,
     this.question,
+    this.ending,
     required this.child,
   });
 
@@ -102,6 +104,10 @@ class HistoryDrawer extends StatefulWidget {
   /// the helper.
   final Future<bool?> Function(PermissionAsk ask, int option)?
   onAnswerPermission;
+
+  /// Whether the owner is asked to end the session, which has finished, at
+  /// the foot of its page ([SessionEndCard], task 583); null, not asked.
+  final SessionEndAsk? ending;
 
   /// Asks it where the keys go back to ([HistoryKeys.give]).
   final HistoryKeys? keys;
@@ -201,6 +207,16 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     debugLabel: 'conversation-offers',
     skipTraversal: true,
   );
+
+  /// The keys of «End the session?» over the prompt, which come to it with ↑
+  /// in the prompt, empty ([_toEnding]).
+  final _endKeys = FocusNode(debugLabel: 'session-end', skipTraversal: true);
+
+  /// The question's own render object ([_onEnding]).
+  final _endArea = GlobalKey(debugLabel: 'session-end');
+
+  /// Types into History's own prompt what was typed over the question.
+  final _typing = PromptTyping();
 
   /// The offers' own render object, under all they show ([_onOffers]).
   final _offersArea = GlobalKey(debugLabel: 'conversation-offers');
@@ -429,6 +445,11 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.place.full) _keysToPrompt();
       });
+    } else if (full && widget.ending == null && _endKeys.hasFocus) {
+      // So does the question answered or gone.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.place.full) _keysToPrompt();
+      });
     }
   }
 
@@ -438,6 +459,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     if (widget.keys?._give == _give) widget.keys?._give = null;
     _prompt.dispose();
     _offersKeys.dispose();
+    _endKeys.dispose();
     _drawerArea.dispose();
     _childArea.dispose();
     _findAsked.dispose();
@@ -475,6 +497,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         onKeyEvent: (_, event) =>
             _chosen.dismissOn(event) ??
             _undoHeld(event) ??
+            _toEnding(event) ??
             _declinePicker(event),
         // The frame round the agent places the page, its filters and its
         // prompt ([HistorySlot]).
@@ -500,12 +523,14 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
                     chosen: _chosen,
                     holds: _picking(widget),
                     drafts: widget.promptDrafts,
+                    typing: _typing,
                     // A press on the offers under it moves the keys to
                     // them, not nowhere (task 219).
                     keeps: (press) =>
                         _onPage(press) ||
                         _onHeader(press) ||
                         _onOffers(press) ||
+                        _pressOn(_endArea, press) ||
                         _onMenu(press),
                     colours: _colours(context),
                     question: widget.question,
@@ -523,7 +548,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           // The console's, either page's: «фон у истории сделай таким же,
           // как у консоли» (the owner, 2026-11-26).
           ground: consoleTheme(brightness).background,
-          page: full ? _page(context, session) : null,
+          page: !full ? null : _withEnding(_page(context, session)),
           header: _header,
           // In the window's language, as the page's under the error: sent
           // to the session as the owner's own words.
@@ -539,6 +564,50 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         ),
       ),
     );
+  }
+
+  /// [page] with «End the session?» under it, in sight whatever the page's
+  /// scroll, and no higher than a picker of the session's
+  /// (`ConversationView`).
+  Widget _withEnding(Widget page) => LayoutBuilder(
+    builder: (context, place) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: page),
+        if (widget.ending case final ask?)
+          ConstrainedBox(
+            key: _endArea,
+            constraints: BoxConstraints(maxHeight: place.maxHeight * 0.7),
+            child: SingleChildScrollView(
+              physics: const ClampingScrollPhysics(),
+              child: SessionEndCard(
+                ask: ask,
+                focusNode: _endKeys,
+                onLeave: (typed) {
+                  _keysToPrompt();
+                  if (typed != null) _typing.type(typed);
+                },
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  /// ↑ in History's own prompt, empty: the keys go to «End the session?» over
+  /// it. Null where there is nothing for them there.
+  KeyEventResult? _toEnding(KeyEvent event) {
+    final session = widget.session;
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.arrowUp ||
+        widget.ending == null ||
+        session == null ||
+        !_prompt.hasPrimaryFocus ||
+        !(conversationPromptDrafts[promptDraftKey(session)]?.isEmpty ?? true)) {
+      return null;
+    }
+    _endKeys.requestFocus();
+    return KeyEventResult.handled;
   }
 
   /// The offers under History's own prompt ([HistorySlot.offers]): folded
@@ -815,6 +884,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       if (node == _offersKeys || node.ancestors.contains(_offersKeys)) {
         return full;
       }
+      if (node == _endKeys) return full;
       return node == _prompt ? full && !_picking(widget) : !full;
     }
 

@@ -4108,6 +4108,28 @@ void main() {
         WindowLayout.decode(window.layout.encode())!.isHeldDoneFolded(job),
         isTrue,
       );
+
+      // Task 581: with nothing but what is done over the Conversation its row
+      // goes, and no fold hides it, nor from what lets go of the selection.
+      String said() => tester
+          .widget<ConversationView>(find.byType(ConversationView))
+          .heldTasks!
+          .said;
+      expect(said(), isNot(contains('#89')));
+      window.holdTrackerTabs(const {});
+      await tester.pumpAndSettle();
+      expect(plate(21), findsNothing);
+      expect(done, findsNothing);
+      expect(plate(89), findsOne);
+      expect(said(), contains('#89'));
+      // The next item taken brings the row back, folded as it was.
+      window.holdTrackerTabs({
+        job: [trackerTabPath(project, TrackerNumber(21))],
+      });
+      await tester.pumpAndSettle();
+      expect(done, findsOne);
+      expect(plate(89), findsNothing);
+
       await tester.tap(done);
       await tester.pumpAndSettle();
       expect(window.layout.isHeldDoneFolded(job), isFalse);

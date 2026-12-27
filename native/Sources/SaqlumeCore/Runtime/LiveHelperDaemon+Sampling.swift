@@ -1549,9 +1549,6 @@ extension LiveHelperDaemon {
         let consoleQuestions = readConsoleQuestions(
             of: delta.sessions.prefix(256), jobs: delta.jobs, at: measured.capturedAt
         )
-        // The owner at the console of a session that is ending, before its row
-        // takes its summary (task 530).
-        noteSeenEndings(delta.sessions.prefix(256).map { ($0.id, $0.vendor, spokenIDs(of: $0)) })
         let agentRows = ownershipMarked(delta.sessions.prefix(256).map {
                 AgentSession(
                     id: $0.id,

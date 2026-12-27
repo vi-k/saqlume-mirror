@@ -79,7 +79,6 @@ void main() {
         'title': 'Icons',
         'outcome': 'done',
         'at': '2026-08-24T07:44:30.000Z',
-        'seen': true,
       },
     },
     'conversation': {'key': 'conversation-key', 'length': 12},
@@ -192,7 +191,6 @@ void main() {
       'title': 'Icons',
       'outcome': 'done',
       'at': '2026-08-24T07:44:30.000Z',
-      'seen': true,
     },
   };
 

@@ -73,8 +73,8 @@ extension HelperRouteKind {
              // The window's word on events it printed or did not: a field
              // this build cannot name is an event told twice or never.
              .trackerEventsSeen, .trackerEventsMissed, .trackerEventsWait,
-             // The end of a session, asked for or called off (task 530).
-             .trackerEndSession,
+             // The end of a session, asked for or refused by the owner.
+             .trackerEndSession, .keepSession,
              // The owner's presses on a periodic task: a field this build
              // cannot name is a run started or an end announced misread.
              .routineRun, .routineAnnounced, .limitCallsAnnounced, .settingsProblemsAnnounced,
@@ -1026,6 +1026,12 @@ extension HelperRouteRequest {
             }
             return .trackerEndSession(
                 project: try projectPath(payload["project"]), number: try itemNumber(payload["number"]), action: action)
+        case .keepSession:
+            try requireKeys(payload, kind: kind, required: ["vendor", "session"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .keepSession(vendor: vendor, sessionID: try string(payload["session"], maximum: 128))
         case .reviewStop, .reviewAgain:
             try requireKeys(payload, kind: kind, required: ["project", "number"])
             let (project, number) = (try projectPath(payload["project"]), try itemNumber(payload["number"]))

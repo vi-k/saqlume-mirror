@@ -15,40 +15,37 @@ enum StaleStep: Equatable, Sendable {
     case unchanged(since: Date)
 }
 
-/// The work whose end ends a session (task 530): the last open item it held
-/// is closed, or the owner ended it from the epic's ⋯. The helper keeps it
-/// beside `SessionSummary.readyToEndAt`, and the window removes the session
-/// by the two once the owner has read its answer and left it.
+/// Why a session may be ended (task 530): the last open item it held is
+/// closed, the owner ends an epic's lead from its ⋯, or the session itself
+/// says that what it was asked for is done (task 583). The helper keeps it
+/// beside `SessionSummary.readyToEndAt`; by the two the window asks the owner
+/// in the session's Conversation whether to end it.
 struct SessionEnding: Codable, Equatable, Sendable {
     enum Outcome: String, Codable, Sendable {
         case done, dropped
         /// The owner ends the epic's lead, whatever it still holds.
         case asked
+        /// The session offers it, with no item closed: it holds none.
+        case offered
     }
 
-    /// The main checkout the item's tracker is of.
-    let project: String
-    let kind: TrackerCycleKind
-    let number: Int
-    let title: String
+    /// The main checkout the item's tracker is of. The item's four are there
+    /// together, and none of them when the end is `offered`.
+    let project: String?
+    let kind: TrackerCycleKind?
+    let number: Int?
+    let title: String?
     let outcome: Outcome
     let at: Date
-    /// The owner was at the session once its last turn was over, or pressed
-    /// «Видел». Not `AgentSession.attention`: a helper started again takes
-    /// every rest it finds for seen (`SessionTracker.reconcile`), and an
-    /// answer nobody read would go with its session.
-    var seen = false
 
-    func with(seen: Bool) -> SessionEnding {
-        var made = self
-        made.seen = seen
-        return made
+    static func offered(at moment: Date) -> SessionEnding {
+        SessionEnding(project: nil, kind: nil, number: nil, title: nil, outcome: .offered, at: moment)
     }
 }
 
 /// What the window says of a session's end (`tracker_end_session`).
 enum TrackerEndAction: String, Sendable {
-    case ask, cancel
+    case ask
 }
 
 /// What a session says about its own work, in its own words, for the owner:
@@ -127,8 +124,8 @@ struct SessionSummary: Codable, Equatable, Sendable {
     let askAt: Date?
     let suggestionsAt: Date?
     /// When the session said, by `ready_to_end`, that it has wrapped up and
-    /// may be ended: the window, ending a lead the owner ends, waits for it
-    /// and then removes the session's job. The owner's word of 2026-11-27,
+    /// may be ended: the window then asks the owner whether to end it (task
+    /// 583; it removed the session itself before). The owner's word of 2026-11-27,
     /// asked «может сессия сама после очистки уведомлять о том, что её можно
     /// завершить?»: «да, делай сигнал от сессии, и удаляй после него». The
     /// owner's next message takes it back: the session goes on.
@@ -141,12 +138,16 @@ struct SessionSummary: Codable, Equatable, Sendable {
     /// Why the session is ending, if it is (task 530). The owner's next
     /// message takes it away with [readyToEndAt], and so does open work.
     let ending: SessionEnding?
+    /// When the owner answered «Keep it» to the question whether to end the
+    /// session (task 583): it offers no end again till they write to it. The
+    /// end of an item closed later asks all the same.
+    let keptAt: Date?
 
     init(
         overall: String?, now: String?, ask: String? = nil, askBefore: String? = nil,
         askBeforeAt: [Date]? = nil, answers: [SessionAnswer]? = nil, suggestions: [String]? = nil, recommended: [String]? = nil,
         drafts: [String]? = nil, at: Date, overallAt: Date? = nil, nowAt: Date? = nil, askAt: Date? = nil, suggestionsAt: Date? = nil,
-        readyToEndAt: Date? = nil, ending: SessionEnding? = nil
+        readyToEndAt: Date? = nil, ending: SessionEnding? = nil, keptAt: Date? = nil
     ) {
         self.overall = overall
         self.now = now
@@ -169,6 +170,7 @@ struct SessionSummary: Codable, Equatable, Sendable {
         self.suggestionsAt = self.suggestions == nil ? nil : suggestionsAt
         self.readyToEndAt = readyToEndAt
         self.ending = ending
+        self.keptAt = keptAt
     }
 
     /// This summary with [answers], the latest said at [moment].
@@ -177,7 +179,7 @@ struct SessionSummary: Codable, Equatable, Sendable {
             overall: overall, now: now, ask: ask, askBefore: askBefore, askBeforeAt: askBeforeAt, answers: answers,
             suggestions: suggestions, recommended: recommended, drafts: drafts, at: moment,
             overallAt: overallAt, nowAt: nowAt, askAt: askAt, suggestionsAt: suggestionsAt,
-            readyToEndAt: readyToEndAt, ending: ending
+            readyToEndAt: readyToEndAt, ending: ending, keptAt: keptAt
         )
     }
 
@@ -187,17 +189,17 @@ struct SessionSummary: Codable, Equatable, Sendable {
             overall: overall, now: now, ask: ask, askBefore: askBefore, askBeforeAt: askBeforeAt, answers: answers,
             suggestions: suggestions, recommended: recommended, drafts: drafts, at: moment,
             overallAt: overallAt, nowAt: nowAt, askAt: askAt, suggestionsAt: suggestionsAt,
-            readyToEndAt: moment, ending: ending?.with(seen: false)
+            readyToEndAt: moment, ending: ending, keptAt: keptAt
         )
     }
 
     /// This summary with [ending], ready to end since [readyToEndAt].
-    func with(ending: SessionEnding?, readyToEndAt: Date?) -> SessionSummary {
+    func with(ending: SessionEnding?, readyToEndAt: Date?, keptAt: Date? = nil) -> SessionSummary {
         SessionSummary(
             overall: overall, now: now, ask: ask, askBefore: askBefore, askBeforeAt: askBeforeAt, answers: answers,
             suggestions: suggestions, recommended: recommended, drafts: drafts, at: at,
             overallAt: overallAt, nowAt: nowAt, askAt: askAt, suggestionsAt: suggestionsAt,
-            readyToEndAt: readyToEndAt, ending: ending
+            readyToEndAt: readyToEndAt, ending: ending, keptAt: keptAt ?? self.keptAt
         )
     }
 
@@ -477,7 +479,7 @@ final class SessionSummaryBook: @unchecked Sendable {
             suggestions: summary.suggestions, recommended: summary.recommended, drafts: summary.drafts,
             at: summary.at,
             overallAt: summary.overallAt, nowAt: summary.nowAt, suggestionsAt: summary.suggestionsAt,
-            readyToEndAt: summary.readyToEndAt, ending: summary.ending
+            readyToEndAt: summary.readyToEndAt, ending: summary.ending, keptAt: summary.keptAt
         )
     }
 
@@ -520,24 +522,9 @@ final class SessionSummaryBook: @unchecked Sendable {
                 askAt: before?.askAt,
                 suggestionsAt: suggestions == nil ? before?.suggestionsAt : moment,
                 readyToEndAt: before?.readyToEndAt,
-                ending: before?.ending
+                ending: before?.ending,
+                keptAt: before?.keptAt
             )
-            entries[key] = summary
-            return (summary, fileLocked())
-        }
-        try write(snapshot)
-        return summary
-    }
-
-    /// Keeps that a session has wrapped up and may be ended
-    /// (`SessionSummary.readyToEndAt`), its other words as they were. Throws
-    /// when the book cannot be written: the word still stands until the
-    /// helper restarts.
-    @discardableResult
-    func setReadyToEnd(vendor: AgentVendor, sessionID: String, at moment: Date) throws -> SessionSummary {
-        let (summary, snapshot) = lock.withLock { () -> (SessionSummary, File) in
-            let key = Self.key(vendor, sessionID)
-            let summary = (entries[key] ?? SessionSummary(overall: nil, now: nil, at: moment)).readyToEnd(at: moment)
             entries[key] = summary
             return (summary, fileLocked())
         }
@@ -549,7 +536,7 @@ final class SessionSummaryBook: @unchecked Sendable {
     /// ([turnBegan]), for one that ended without a word to the owner to give
     /// it back ([turnEndedQuietly]). In memory only: lost to a restart, the
     /// session says it again.
-    private var takenBack: [String: (readyToEndAt: Date, seen: Bool)] = [:]
+    private var takenBack: [String: Date] = [:]
 
     /// The sessions that are ending, each by its vendor and its id in lower
     /// case.
@@ -575,12 +562,34 @@ final class SessionSummaryBook: @unchecked Sendable {
         }
     }
 
-    /// The owner has seen the last answer of a session that is ending.
+    /// A session with no open work says it may be ended: its end is `offered`
+    /// and it is ready for it (`SessionSummary.readyToEndAt`), in one write.
+    /// One that is ending already keeps its end. Nil when the owner kept the
+    /// session and has not written to it since. Throws when the book cannot be
+    /// written: the word still stands until the helper restarts.
+    func offerEnd(vendor: AgentVendor, sessionID: String, at moment: Date) throws -> SessionSummary? {
+        let written = lock.withLock { () -> (SessionSummary, File)? in
+            let key = Self.key(vendor, sessionID)
+            let before = entries[key] ?? SessionSummary(overall: nil, now: nil, at: moment)
+            guard before.ending != nil || before.keptAt == nil else { return nil }
+            let summary = before.with(ending: before.ending ?? .offered(at: moment), readyToEndAt: nil)
+                .readyToEnd(at: moment)
+            entries[key] = summary
+            return (summary, fileLocked())
+        }
+        guard let (summary, snapshot) = written else { return nil }
+        try write(snapshot)
+        return summary
+    }
+
+    /// The owner keeps a session that is ending: neither its end nor its word
+    /// stands, and it offers none till they write to it.
     @discardableResult
-    func setEndingSeen(vendor: AgentVendor, sessionID: String) -> SessionSummary? {
+    func keep(vendor: AgentVendor, sessionID: String, at moment: Date) -> SessionSummary? {
         change(vendor, sessionID) { summary in
-            guard let summary, let ending = summary.ending, !ending.seen, summary.readyToEndAt != nil else { return nil }
-            return summary.with(ending: ending.with(seen: true), readyToEndAt: summary.readyToEndAt)
+            guard let summary, summary.ending != nil else { return nil }
+            takenBack[Self.key(vendor, sessionID)] = nil
+            return summary.with(ending: nil, readyToEndAt: nil, keptAt: moment)
         }
     }
 
@@ -589,22 +598,21 @@ final class SessionSummaryBook: @unchecked Sendable {
     @discardableResult
     func turnBegan(vendor: AgentVendor, sessionID: String) -> SessionSummary? {
         change(vendor, sessionID) { summary in
-            guard let summary, let ending = summary.ending, let ready = summary.readyToEndAt else { return nil }
-            takenBack[Self.key(vendor, sessionID)] = (ready, ending.seen)
-            return summary.with(ending: ending.with(seen: false), readyToEndAt: nil)
+            guard let summary, summary.ending != nil, let ready = summary.readyToEndAt else { return nil }
+            takenBack[Self.key(vendor, sessionID)] = ready
+            return summary.with(ending: summary.ending, readyToEndAt: nil)
         }
     }
 
     /// The turn [turnBegan] took the word back for ended with nothing said to
-    /// the owner: the word stands again, as does their having seen the
-    /// answer before.
+    /// the owner: the word stands again.
     @discardableResult
     func turnEndedQuietly(vendor: AgentVendor, sessionID: String) -> SessionSummary? {
         change(vendor, sessionID) { summary in
             guard let before = takenBack.removeValue(forKey: Self.key(vendor, sessionID)), let summary,
-                  let ending = summary.ending, summary.readyToEndAt == nil, before.readyToEndAt >= ending.at
+                  let ending = summary.ending, summary.readyToEndAt == nil, before >= ending.at
             else { return nil }
-            return summary.with(ending: ending.with(seen: before.seen), readyToEndAt: before.readyToEndAt)
+            return summary.with(ending: ending, readyToEndAt: before)
         }
     }
 
@@ -677,7 +685,7 @@ final class SessionSummaryBook: @unchecked Sendable {
                 overall: before?.overall, now: before?.now, ask: ask, askBefore: earlier, askBeforeAt: earlierAt,
                 at: moment,
                 overallAt: before?.overallAt, nowAt: before?.nowAt, askAt: moment,
-                ending: answering ? before?.ending?.with(seen: false) : nil
+                ending: answering ? before?.ending : nil
             )
             entries[key] = summary
             return (summary, fileLocked())

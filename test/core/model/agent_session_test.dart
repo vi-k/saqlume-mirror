@@ -592,4 +592,29 @@ void main() {
     expect(session.pid, isNull);
     expect(AgentSession.fromJson(agentSessionJson()).threadId, isNull);
   });
+
+  // Task 583: a session with no task offers its end, with no item.
+  test('an end with no item is read of a session that offered it alone', () {
+    const at = '2026-12-27T09:00:00.000Z';
+    SessionEnding? read(Map<String, Object?> json) =>
+        SessionEnding.fromJson({'at': at, ...json});
+
+    final offered = read({'outcome': 'offered'})!;
+    expect(offered.item, isNull);
+    expect(offered.finishedNumber, isNull);
+    expect(read({'outcome': 'done'}), isNull);
+    expect(read({'outcome': 'done', 'number': 7}), isNull);
+
+    const item = {
+      'project': '/p',
+      'kind': 'task',
+      'number': 7,
+      'title': 'Icons',
+    };
+    expect(read({'outcome': 'done', ...item})!.finishedNumber, 7);
+    // The owner ends a lead whose epic is open: it finished nothing.
+    final asked = read({'outcome': 'asked', ...item})!;
+    expect(asked.asked, isTrue);
+    expect(asked.finishedNumber, isNull);
+  });
 }

@@ -90,7 +90,6 @@ import '../todo/todo_text.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
     show
-        TrackerProcess,
         isChangesTab,
         isTrackerTab,
         trackerChangesTabOf,
@@ -244,7 +243,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     BookTrackerHolding(_tracker, rows: () => widget.controller.agentRows),
     _showLaunch,
     _rowLeaves,
-    (session) => _ender.of(session) != SessionLeaving.no,
+    _ender.of,
   );
 
   /// Follows the checkout of the console the centre shows, for the number on
@@ -400,8 +399,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     giveBack: widget.controller.trackerNotesReturn,
   );
 
-  /// Removes the sessions whose work is over once the owner has read their
-  /// last answer and left them (task 530).
+  /// Which sessions have finished, and the owner is asked whether to end them
+  /// (tasks 530 and 583).
   late final SessionEnder _ender = SessionEnder(
     rows: () => widget.controller.agentRows,
     inputOf: (row) => windowRowInput(
@@ -412,16 +411,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       widget.native,
     ),
     holds: (row) => _host.trackerHolding?.heldBy(row).isNotEmpty ?? false,
-    centre: () => widget.controller.centreShows,
-    cancel: (project, number) =>
-        widget.controller.trackerEndSession(project, number, ask: false),
-    finished: (row) {
-      final process = TrackerProcess.ofRow(row.pid, row.startedAt);
-      for (final holder in trackerHoldersOf(row)) {
-        _tracker.sessions?.finished(holder, process);
+    tellKept: (row) async {
+      final session = row.vendor == AgentVendor.codex
+          ? row.threadId ?? row.knownConversationId
+          : row.knownConversationId;
+      if (session != null) {
+        await widget.controller.keepSession(row.vendor, session);
       }
     },
-  );
+  )..addListener(widget.controller.readRowsAnew);
 
   /// The projects whose tracker the window has started keeping current, by
   /// [TrackerBook.watch], once each.
@@ -751,7 +749,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (actionLog.scene == _scene) actionLog.scene = null;
     _sections.dispose();
     _sleepers.close();
-    _ender.close();
     _grants.close();
     _codexWatch?.cancel();
     _fromHost.setMethodCallHandler(null);
@@ -773,6 +770,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       ..removeListener(_announceStageStops)
       ..removeListener(_keepStops)
       ..removeListener(_ender.follow);
+    _ender.dispose();
     _todoFiles.removeListener(_followTodoFile);
     _todoDocument.dispose();
     _trackerTabs.dispose();
@@ -825,8 +823,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final controller = widget.controller;
     _reportTtyLeaders();
     _paintTerminals();
-    // Before the console the centre left goes out of sight, with the
-    // owner's words in it.
     _ender.follow();
     // Once the centre has settled: a press shows the place, then its tab
     // (the review of task 293).
@@ -4530,6 +4526,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           quitAsking: _quitAsking,
           onQuitGo: _goToQuitPlace,
           onCloseItem: _closeItemPage,
+          ender: _ender,
         ),
       ),
     );

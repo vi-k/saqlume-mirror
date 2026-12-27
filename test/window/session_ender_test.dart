@@ -1,31 +1,30 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/console/conversation_prompt.dart'
+    show conversationPromptDrafts, promptDraftKey;
 import 'package:saqlume/console/owner_sends.dart';
+import 'package:saqlume/console/prompt_drafts.dart' show PromptDraft;
 import 'package:saqlume/console/sent_prompts.dart';
+import 'package:saqlume/core/ipc/helper_client.dart'
+    show HelperProtocolException;
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/window/session_ender.dart';
 
 import '../support/snapshot_fixtures.dart';
 import '../support/tracker_sessions_fakes.dart';
 
-/// The window's half of the end of a session whose work is over (task 530):
-/// the helper's half is `SessionEndingTests.swift`.
+/// The window's half of the end of a session whose work is over (tasks 530
+/// and 583): the helper's half is `SessionEndingTests.swift`.
 void main() {
   final closedAt = DateTime.utc(2026, 12, 26, 9);
   final readyAt = closedAt.add(const Duration(minutes: 2));
   final heardAt = readyAt.add(const Duration(seconds: 3));
 
-  SessionEnding ended({
-    bool seen = true,
-    String outcome = 'done',
-    DateTime? at,
-  }) => SessionEnding(
-    project: '/p/saqlume',
-    kind: 'task',
-    number: 530,
-    title: 'Icons',
+  SessionEnding ended({String outcome = 'done', DateTime? at}) => SessionEnding(
     outcome: outcome,
     at: at ?? closedAt,
-    seen: seen,
+    item: outcome == 'offered'
+        ? null
+        : (project: '/p/saqlume', kind: 'task', number: 530, title: 'Icons'),
   );
 
   AgentSession row({
@@ -36,12 +35,13 @@ void main() {
     DateTime? heard,
     String? askedMidTurnSince,
     String? waitsFor,
+    String? job = 'job',
   }) {
     final json = agentSessionJson(
       id: id,
       vendor: 'claude',
       state: state,
-      jobId: 'job-$id',
+      jobId: job == null ? null : '$job-$id',
       tty: 'ttys00$id',
       conversationId: 'conv-$id',
       askedMidTurnSince: askedMidTurnSince,
@@ -60,13 +60,14 @@ void main() {
         'ready_to_end_at': (ready ?? readyAt).toIso8601String(),
         if (ending ?? ended() case final ending)
           'ending': {
-            'project': ending.project,
-            'kind': ending.kind,
-            'number': ending.number,
-            'title': ending.title,
+            if (ending.item case final item?) ...{
+              'project': item.project,
+              'kind': item.kind,
+              'number': item.number,
+              'title': item.title,
+            },
             'outcome': ending.outcome,
             'at': ending.at.toIso8601String(),
-            'seen': ending.seen,
           },
       },
     });
@@ -88,46 +89,50 @@ void main() {
     readyToEndAt: readyAt,
   ).asRow;
 
-  group('sessionLeaving', () {
-    SessionLeaving leaving(
+  AgentSession codex({String? thread, String? tty}) => AgentSession.fromJson({
+    ...agentSessionJson(
+      id: 'c1',
+      state: 'waitingInput',
+      threadId: thread,
+      conversationId: thread ?? 'conv-c1',
+      tty: tty,
+      pid: tty == null ? null : 4242,
+    ),
+    'last_hook_event_at': heardAt.toIso8601String(),
+    'summary': {
+      'at': closedAt.toIso8601String(),
+      'ready_to_end_at': readyAt.toIso8601String(),
+      'ending': {'outcome': 'offered', 'at': closedAt.toIso8601String()},
+    },
+  });
+
+  group('sessionFinished', () {
+    bool finished(
       AgentSession row, {
       FakeSessionInput? input,
       bool noInput = false,
       bool holds = false,
-      bool shown = false,
-    }) => sessionLeaving(
+    }) => sessionFinished(
       row,
       input: noInput ? null : input ?? FakeSessionInput(),
       holds: holds,
-      shown: shown,
     );
 
-    test('goes now once the answer is read and the centre shows another', () {
-      expect(leaving(row()), SessionLeaving.now);
-      expect(leaving(unloaded()), SessionLeaving.now);
+    test('with its item closed, its end offered, or unloaded', () {
+      expect(finished(row()), isTrue);
+      expect(finished(row(ending: ended(outcome: 'offered'))), isTrue);
+      expect(finished(unloaded(), noInput: true), isTrue);
     });
 
-    test('has finished, and waits to be read or left', () {
-      expect(leaving(row(ending: ended(seen: false))), SessionLeaving.finished);
-      expect(leaving(row(), shown: true), SessionLeaving.finished);
+    test('not without its own word since its work was over', () {
       expect(
-        leaving(unloaded(ending: ended(seen: false))),
-        SessionLeaving.finished,
+        finished(row(ready: closedAt.subtract(const Duration(seconds: 1)))),
+        isFalse,
       );
+      expect(finished(AgentSession.fromJson(agentSessionJson())), isFalse);
     });
 
-    test('stays without its own word since its work was over', () {
-      expect(
-        leaving(row(ready: closedAt.subtract(const Duration(seconds: 1)))),
-        SessionLeaving.no,
-      );
-      expect(
-        leaving(AgentSession.fromJson(agentSessionJson())),
-        SessionLeaving.no,
-      );
-    });
-
-    test('stays while its turn goes, anything runs under it, or it asks', () {
+    test('not while its turn goes, anything runs under it, or it asks', () {
       for (final state in [
         'working',
         'backgroundJob',
@@ -135,61 +140,57 @@ void main() {
         'waitingPermission',
         'launching',
       ]) {
-        expect(leaving(row(state: state)), SessionLeaving.no, reason: state);
+        expect(finished(row(state: state)), isFalse, reason: state);
       }
       expect(
-        leaving(row(askedMidTurnSince: heardAt.toIso8601String())),
-        SessionLeaving.no,
+        finished(row(askedMidTurnSince: heardAt.toIso8601String())),
+        isFalse,
       );
     });
 
     // Task 529: it says what it waits for as its turn ends.
-    test('stays while it says it waits, for the owner or its own', () {
-      expect(leaving(row(waitsFor: 'owner')), SessionLeaving.no);
-      expect(leaving(row(waitsFor: 'own')), SessionLeaving.no);
+    test('not while it says it waits, for the owner or its own', () {
+      expect(finished(row(waitsFor: 'owner')), isFalse);
+      expect(finished(row(waitsFor: 'own')), isFalse);
     });
 
     // The tracker's probe of 2026-11-27: the snapshot `ready_to_end` went
-    // out in still had the row of the turn before, and the lead was removed
-    // 0.6 s after its word.
-    test('stays while its row is of the turn before its word', () {
+    // out in still had the row of the turn before.
+    test('not while its row is of the turn before its word', () {
       expect(
-        leaving(row(heard: readyAt.subtract(const Duration(seconds: 4)))),
-        SessionLeaving.no,
+        finished(row(heard: readyAt.subtract(const Duration(seconds: 4)))),
+        isFalse,
       );
     });
 
-    test('stays with an open item, but for one the owner ends', () {
-      expect(leaving(row(), holds: true), SessionLeaving.no);
+    test('not with an open item, but for one the owner ends', () {
+      expect(finished(row(), holds: true), isFalse);
       expect(
-        leaving(row(ending: ended(outcome: 'asked')), holds: true),
-        SessionLeaving.now,
+        finished(row(ending: ended(outcome: 'offered')), holds: true),
+        isFalse,
+      );
+      expect(
+        finished(row(ending: ended(outcome: 'asked')), holds: true),
+        isTrue,
       );
     });
 
-    test(
-      'stays with words of the owner, or where the window cannot end it',
-      () {
-        expect(
-          leaving(row(), input: FakeSessionInput()..drafting = true),
-          SessionLeaving.no,
-        );
-        expect(
-          leaving(row(), input: FakeSessionInput()..historyWords = true),
-          SessionLeaving.no,
-        );
-        expect(
-          leaving(row(), input: FakeSessionInput(canEnd: false)),
-          SessionLeaving.no,
-        );
-        expect(leaving(row(), noInput: true), SessionLeaving.no);
-      },
-    );
-
-    test('stays while words of the window are on their way into it', () {
+    test("words of the owner's in its prompt do not hide it, those of the "
+        'window on their way into it do', () {
       expect(
-        leaving(row(), input: FakeSessionInput(atWork: true)),
-        SessionLeaving.no,
+        finished(row(), input: FakeSessionInput()..drafting = true),
+        isTrue,
+      );
+      expect(finished(row(), input: FakeSessionInput(atWork: true)), isFalse);
+    });
+
+    test('where the bin of its row deletes it, a console or none', () {
+      expect(finished(row(), noInput: true), isTrue);
+      expect(finished(codex(thread: 't1'), noInput: true), isTrue);
+      expect(
+        finished(row(job: null), noInput: true),
+        isFalse,
+        reason: "Claude Code in a terminal is not its daemon's to delete",
       );
     });
   });
@@ -197,161 +198,132 @@ void main() {
   group('SessionEnder', () {
     late List<AgentSession> rows;
     late Map<String, FakeSessionInput> inputs;
-    late String? centre;
-    late List<int> cancelled;
-    late List<String> finished;
+    late List<String> kept;
+    late int told;
     late SessionEnder ender;
-    Object? cancelFails;
+    Object? keepFails;
 
     setUp(() {
       rows = [row()];
       inputs = {'s1': FakeSessionInput(), 'u1': FakeSessionInput()};
-      centre = null;
-      cancelled = [];
-      finished = [];
-      cancelFails = null;
+      kept = [];
+      told = 0;
+      keepFails = null;
       ender = SessionEnder(
         rows: () => rows,
         inputOf: (row) => inputs[row.id],
         holds: (row) => false,
-        centre: () => (job: centre, tty: null, row: null),
-        cancel: (project, number) async {
-          cancelled.add(number);
-          if (cancelFails case final error?) throw error;
+        tellKept: (row) async {
+          kept.add(row.id);
+          if (keepFails case final error?) throw error;
         },
-        finished: (row) => finished.add(row.id),
-      );
-      addTearDown(ender.close);
+      )..addListener(() => told++);
+      addTearDown(ender.dispose);
     });
 
-    test('removes a session once, and its end is over with it', () async {
+    // The owner's task 583: «предлагаю автоматически сессию не закрывать».
+    test('ends nothing by itself, asked at every snapshot', () async {
+      rows = [row(), unloaded()];
+      for (var turn = 0; turn < 3; turn++) {
+        ender.follow();
+        await pumpEventQueue();
+      }
+      expect(rows.every(ender.of), isTrue);
+      expect(inputs['s1']!.removed + inputs['u1']!.removed, 0);
+      expect(inputs['s1']!.ended, 0);
+      expect(kept, isEmpty);
+    });
+
+    test('«Keep» takes the question away before the helper hears, and a '
+        'later end of the same session asks anew', () async {
+      ender.keep(rows.single);
+      expect(ender.of(rows.single), isFalse);
+      expect(told, 1);
+      await pumpEventQueue();
       ender
-        ..follow()
+        ..keep(rows.single)
         ..follow();
       await pumpEventQueue();
-      ender.follow();
+      expect(kept, ['s1']);
 
-      expect(inputs['s1']!.removed, 1);
-      expect(finished, ['s1']);
-      expect(cancelled, [530]);
-    });
-
-    test('removes an unloaded one', () async {
-      rows = [unloaded()];
+      rows = [row(ending: ended(at: closedAt.add(const Duration(minutes: 1))))];
       ender.follow();
-      await pumpEventQueue();
-      expect(inputs['u1']!.removed, 1);
-    });
-
-    test('waits for the centre to leave it', () async {
-      centre = 'job-s1';
-      ender.follow();
-      expect(ender.of(rows.single), SessionLeaving.finished);
-      expect(inputs['s1']!.removed, 0);
-
-      centre = 'job-other';
-      ender.follow();
-      await pumpEventQueue();
-      expect(inputs['s1']!.removed, 1);
-    });
-
-    test('keeps one the owner left words in, whatever comes of its console '
-        'and of the words', () async {
-      centre = 'job-s1';
-      inputs['s1']!.drafting = true;
-      ender.follow();
-
-      centre = null;
-      inputs['s1']!.drafting = false;
-      ender.follow();
-      await pumpEventQueue();
-      ender.follow();
-
-      expect(cancelled, [530]);
-      expect(ender.of(rows.single), SessionLeaving.no);
-      expect(inputs['s1']!.removed, 0);
-    });
-
-    test('an answer to its question still on its way as the owner leaves '
-        'does not keep it', () async {
-      centre = 'job-s1';
-      inputs['s1']!.answerHeld = true;
-      ender.follow();
-      centre = null;
-      ender.follow();
-      await pumpEventQueue();
-      expect(cancelled, isEmpty);
-      expect(inputs['s1']!.removed, 0, reason: 'the answer has not gone yet');
-
-      inputs['s1']!.answerHeld = false;
-      ender.follow();
-      await pumpEventQueue();
-      expect(inputs['s1']!.removed, 1);
+      expect(ender.of(rows.single), isTrue);
     });
 
     test(
-      'keeps one the owner wrote to, before the helper hears of it',
+      'a helper that did not hear is told again, the question away',
       () async {
-        centre = 'job-s1';
-        ender.follow();
-        ownerSends.said(sentKeyOf(rows.single));
-        centre = null;
+        keepFails = StateError('no helper');
+        ender.keep(rows.single);
+        await pumpEventQueue();
+        expect(ender.of(rows.single), isFalse);
+        expect(ender.refusal(rows.single), isNull);
+
+        keepFails = null;
         ender.follow();
         await pumpEventQueue();
-
-        expect(cancelled, [530]);
-        expect(inputs['s1']!.removed, 0);
-
-        // The mark gone, a later end of the same session is another.
-        rows = [
-          row(ending: ended(at: closedAt.add(const Duration(minutes: 1)))),
-        ];
         ender.follow();
-        expect(inputs['s1']!.removed, 1);
+        await pumpEventQueue();
+        expect(kept, ['s1', 's1']);
       },
     );
 
+    test('a helper that refuses brings the question back, with why, till it '
+        'is answered again', () async {
+      keepFails = const HelperProtocolException('unknown_request', 'What?');
+      ender.keep(rows.single);
+      await pumpEventQueue();
+      expect(ender.of(rows.single), isTrue);
+      expect(ender.refusal(rows.single)?.code, 'unknown_request');
+      expect(told, 2);
+
+      // Refused, it is not told again by itself.
+      ender.follow();
+      await pumpEventQueue();
+      expect(kept, ['s1']);
+
+      keepFails = null;
+      ender.keep(rows.single);
+      expect(ender.refusal(rows.single), isNull);
+      await pumpEventQueue();
+      expect(ender.of(rows.single), isFalse);
+    });
+
     test(
-      "keeps one whose terminal took the owner's Return, and no other",
+      'a refused «Keep» that missed the helper first is told of too',
+      () async {
+        keepFails = StateError('no helper');
+        ender.keep(rows.single);
+        await pumpEventQueue();
+        keepFails = const HelperProtocolException('unknown_request', 'What?');
+        ender.follow();
+        await pumpEventQueue();
+        expect(ender.of(rows.single), isTrue);
+        expect(ender.refusal(rows.single), isNotNull);
+      },
+    );
+
+    test('a message of the owner to it keeps it, and a refusal of that is '
+        'not told', () async {
+      keepFails = const HelperProtocolException('unknown_request', 'What?');
+      ownerSends.said(sentKeyOf(rows.single));
+      expect(ender.of(rows.single), isFalse);
+      await pumpEventQueue();
+      expect(kept, ['s1']);
+      expect(ender.of(rows.single), isFalse);
+      expect(ender.refusal(rows.single), isNull);
+    });
+
+    test(
+      "a Return of the owner's in its terminal keeps it, and no other",
       () async {
         ownerSends.said(sentKeyOfTerminal('ttys009'));
-        expect(cancelled, isEmpty);
+        expect(kept, isEmpty);
         ownerSends.said(sentKeyOfTerminal('ttys00s1'));
-        ender.follow();
         await pumpEventQueue();
-
-        expect(cancelled, [530]);
-        expect(inputs['s1']!.removed, 0);
-      },
-    );
-
-    test(
-      'tells the helper again when it did not hear of an end called off',
-      () async {
-        cancelFails = StateError('no helper');
-        ownerSends.said(sentKeyOf(rows.single));
-        await pumpEventQueue();
-        cancelFails = null;
-        ender.follow();
-        await pumpEventQueue();
-        ender.follow();
-
-        expect(cancelled, [530, 530]);
-        expect(inputs['s1']!.removed, 0);
-      },
-    );
-
-    test(
-      'one Claude Code does not let go of stays, and is not asked again',
-      () async {
-        inputs['s1']!.removes = false;
-        ender.follow();
-        await pumpEventQueue();
-        ender.follow();
-
-        expect(inputs['s1']!.removed, 1);
-        expect(cancelled, [530]);
-        expect(ender.of(rows.single), SessionLeaving.no);
+        expect(kept, ['s1']);
+        expect(ender.of(rows.single), isFalse);
       },
     );
 
@@ -360,10 +332,24 @@ void main() {
         sentKeyOf(rows.single),
         '[event 530-4] Saqlume: task 530 is closed.',
       );
-      expect(cancelled, isEmpty);
+      expect(kept, isEmpty);
       sentPrompts.add(sentKeyOf(rows.single), 'wait, one more thing');
-      expect(cancelled, [530]);
+      expect(kept, ['s1']);
       sentPrompts.forget(sentKeyOf(rows.single));
+    });
+
+    test("words not sent yet, in its console or in the Conversation's own "
+        'prompt, are its draft', () {
+      expect(ender.drafted(rows.single), isFalse);
+      inputs['s1']!.drafting = true;
+      expect(ender.drafted(rows.single), isTrue);
+      inputs['s1']!.drafting = false;
+
+      final key = promptDraftKey(rows.single);
+      conversationPromptDrafts.put(key, PromptDraft.atEnd('and this'));
+      addTearDown(() => conversationPromptDrafts.put(key, null));
+      expect(ender.drafted(rows.single), isTrue);
+      expect(ender.of(rows.single), isTrue, reason: 'the question stays');
     });
   });
 }

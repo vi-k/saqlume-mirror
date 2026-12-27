@@ -1180,39 +1180,6 @@ final class SessionTracker: @unchecked Sendable {
         }
     }
 
-    /// When the owner was last at each session whose turn is over, if it was
-    /// over by then, by the row's id (task 530): at its console, not only
-    /// taken to have seen the rest, as every rest a tracker finds at its
-    /// start is. A rest no one can date began before this tracker did: codex's
-    /// files say nothing of a stop, and after the helper's restart every
-    /// visit is one to it.
-    func visitsAtRest() -> [String: Date] {
-        lock.withLock {
-            var visits: [String: Date] = [:]
-            for entry in entries.values {
-                let session = entry.session
-                guard let visit = entry.ownerWasHereAt, entry.pendingWaitingSince == nil,
-                      session.state == .waitingInput || session.state == .idleInferred,
-                      visit >= session.waitingSince ?? session.lastHookEventAt ?? entry.fileWaitSaidAt ?? .distantPast
-                else { continue }
-                visits[session.id] = visit
-            }
-            return visits
-        }
-    }
-
-    /// Whether a turn of [vendor]'s session named by one of [ids] began since
-    /// the last cycle: its row stands at the rest before it still, and a
-    /// visit now is no visit to what the turn will say (task 530).
-    func beganSinceCycle(vendor: AgentVendor, ids: [String]) -> Bool {
-        lock.withLock {
-            pendingHookEvents.contains { event in
-                event.event == "UserPromptSubmit" && event.subagentID == nil && event.vendor == vendor
-                    && ids.contains { $0.caseInsensitiveCompare(event.sessionID) == .orderedSame }
-            }
-        }
-    }
-
     /// The open questions codex's sessions have asked, by their rows' ids,
     /// the moments of their asking, the earliest first, as their
     /// conversations say after this cycle: the next cycle reads them (task

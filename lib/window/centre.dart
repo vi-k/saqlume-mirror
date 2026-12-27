@@ -94,6 +94,8 @@ import 'history_drawer.dart';
 import 'html_page_view.dart';
 import 'image_file_view.dart';
 import 'quit_plaque.dart';
+import 'session_end_place.dart';
+import 'session_ender.dart';
 import 'tab_act.dart';
 import 'tracker_held_tabs.dart'
     show
@@ -143,7 +145,12 @@ class CentrePages extends StatefulWidget {
     this.onQuitGo,
     this.onCloseItem,
     this.bases,
+    this.ender,
   });
+
+  /// Which sessions have finished, for the owner to be asked under their
+  /// Conversation whether to end them (task 583); none, none are.
+  final SessionEnder? ender;
 
   final AppController controller;
   final WindowController window;
@@ -1077,6 +1084,17 @@ class _CentrePagesState extends State<CentrePages> {
     final files = tracker == null ? null : trackerTabFiles(tracker, path);
     return folder ? files?.folder : files?.file;
   }
+
+  /// What tells of [row]'s console on its job, or of codex's terminal of the
+  /// window: the owner's words may stand in either.
+  Listenable? _consoleOf(AgentSession row) => switch (row.jobId) {
+    final job? => conductor.consoleShowing(job),
+    null when row.vendor == AgentVendor.codex => _terminalShown(
+      controller,
+      conductor,
+    )?.shell,
+    null => null,
+  };
 
   /// What History's prompt says of [row]'s console, shown under [key],
   /// asking a question where its input line was (task 411): Claude Code's
@@ -2090,8 +2108,14 @@ class _CentrePagesState extends State<CentrePages> {
                               focusNode: _consoleArea,
                               // The cards of the tasks the session holds, made
                               // over the whole centre ([TrackerHeldCards]).
-                              child: Builder(
-                                builder: (context) => HistoryDrawer(
+                              child: SessionEndPlace(
+                                controller: controller,
+                                host: widget.host,
+                                ender: widget.ender,
+                                session: row,
+                                console: row == null ? null : _consoleOf(row),
+                                builder: (context, ending) => HistoryDrawer(
+                                  ending: ending,
                                   keys: _historyKeys,
                                   session: row,
                                   place: widget.window.layout.historyDrawerOf(
@@ -3541,7 +3565,7 @@ final class _SessionHeld implements HeldTasks {
             if (item.isEpic && !part.folds.isFolded(group, item.number))
               group.name,
         ],
-        if (!doneFolded)
+        if (!doneFolded || !trackerDoneHasRow(parts, kept: null))
           for (final done in _doneOf(part)) line(done.item),
         if (book.archiveProblem(part.project) case final problem?)
           trackerRefusalReason(words, problem),

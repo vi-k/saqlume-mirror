@@ -2430,12 +2430,17 @@ enum SaqlumeTools {
     /// session must not have to look it up first.
     private static let readyTool = tool(
         "ready_to_end",
-        "Tells Saqlume that this session has wrapped up and may be ended. Call it only when Saqlume "
-            + "told you this session is ending (your last open work is closed, or the owner ends the "
-            + "session), once you have cleaned up after yourself as the project's rules say and told the "
-            + "owner what came of it, with nothing asked of them; then end your turn. Saqlume removes the "
-            + "session once the owner has read that answer and left it. A turn after it, or the owner's "
-            + "next message, takes it back.",
+        "Tells Saqlume that this session has wrapped up and may be ended: once your turn is over, "
+            + "Saqlume asks the owner in its Conversation whether to end the session, and they decide. "
+            + "Call it in two cases. Saqlume told you this session is ending: your last open work is closed, "
+            + "or the owner ends the session. Or you hold no open work, and what the owner asked this "
+            + "session for is done and checked, with nothing to go on with. Not after every answer: a "
+            + "question answered, a talk, or work with an obvious next step is no end. First clean up after "
+            + "yourself as the project's rules say and tell the owner what came of it, with nothing asked of "
+            + "them or offered; then end your turn. asks_owner false in the answer means the owner is not "
+            + "asked and the session goes on: why says open_work (you hold what open lists), kept (the owner "
+            + "chose to keep the session and has not written since: do not call it again till they do) or "
+            + "not_owners. A turn after it, or the owner's next message, takes it back.",
         properties: [:],
         alwaysLoad: true
     )

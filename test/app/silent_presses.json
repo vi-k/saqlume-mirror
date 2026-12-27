@@ -71,6 +71,9 @@
     "PickerRow.onTap: () => _click(index, option)",
     "GestureDetector.onTap: onTap"
   ],
+  "lib/console/session_end_card.dart": [
+    "PickerRow.onTap: () => _choose(index)"
+  ],
   "lib/console/session_words.dart": [
     "_AnswerCount.onPressed: switch (onShow) { final show? => () => show( ConversationShow.answers,…",
     "_Linked.onPressed: switch (widget.onMessage) { final told? => (unit) => told( widget.star…",

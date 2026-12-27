@@ -93,6 +93,12 @@ enum OwnerAction {
   /// «Delete» in a session's card.
   sessionRemove,
 
+  /// «End it» under the Conversation of a session that has finished.
+  sessionEnd,
+
+  /// «Keep it» there.
+  sessionKeep,
+
   /// «Seen» in a session's card.
   sessionSeen,
 
