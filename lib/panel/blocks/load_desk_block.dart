@@ -476,10 +476,15 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final theme = Theme.of(context);
     final drawn = {for (final entry in shown) entry.row.key};
     final problems = widget.problems;
-    final firstWaiting = shown
-        .map((entry) => entry.row)
-        .whereType<LoadWaiter>()
-        .firstOrNull;
+    // Over the waiting; with none, over the first run that stands for a place
+    // alone: that one is kept back too.
+    final waits = shown.map((entry) => entry.row);
+    final firstWaiting =
+        waits.whereType<LoadWaiter>().firstOrNull ??
+        waits
+            .whereType<LoadStanding>()
+            .where((run) => run.by.isEmpty && !run.stopping)
+            .firstOrNull;
     return [
       if (!desk.files)
         CompactRow(
@@ -506,17 +511,15 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
             label: loadBusyWords(words, busy),
             wraps: true,
             dimmed: true,
-            startsGroup: true,
-            groupLabel: entry.group == _Group.idle
-                ? words.loadDeskIdleGroup
-                : words.loadDeskWaitingGroup,
+            startsGroup: entry.group != null,
+            groupLabel: _groupLabel(words, entry.group),
             mark: AgentMark(
               AgentSign.info,
               size: 12,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-        // The reason stands under the line of the waiting, over them all.
+        // The reason stands under the line of the row, and the row has none.
         _row(
           context,
           words,
@@ -551,6 +554,17 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         },
       );
 
+  String? _groupLabel(AppLocalizations words, _Group? group) => switch (group) {
+    _Group.standing => words.loadDeskStandingGroup,
+    _Group.waiting => words.loadDeskWaitingGroup,
+    _Group.idle => words.loadDeskIdleGroup,
+    _Group.outside => words.loadDeskOutsideGroup,
+    _Group.noWrapper => words.loadRunGroup(words.loadRunWhyNoWrapper),
+    _Group.sandbox => words.loadRunGroup(words.loadRunWhySandbox),
+    _Group.notQueued => words.loadRunGroup(words.loadRunWhyNotQueued),
+    null => null,
+  };
+
   CompactRow _row(
     BuildContext context,
     AppLocalizations words,
@@ -558,16 +572,7 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     LoadDeskRow row,
     _Group? group,
   ) {
-    final groupLabel = switch (group) {
-      _Group.standing => words.loadDeskStandingGroup,
-      _Group.waiting => words.loadDeskWaitingGroup,
-      _Group.idle => words.loadDeskIdleGroup,
-      _Group.outside => words.loadDeskOutsideGroup,
-      _Group.noWrapper => words.loadRunGroup(words.loadRunWhyNoWrapper),
-      _Group.sandbox => words.loadRunGroup(words.loadRunWhySandbox),
-      _Group.notQueued => words.loadRunGroup(words.loadRunWhyNotQueued),
-      null => null,
-    };
+    final groupLabel = _groupLabel(words, group);
     final key = row.key;
     final hover = widget.onHover == null
         ? null

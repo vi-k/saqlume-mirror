@@ -2989,12 +2989,17 @@ class LoadRunHoverCard extends StatelessWidget {
                           ),
                   ),
                   gap,
-                  line(
-                    (keysAreLinux
-                        ? words.loadCardStandsTillLinux
-                        : words.loadCardStandsTill)(_standsTill(by)),
-                    style: quiet,
-                  ),
+                  // It waits for a place, and one is free: not that keeps it.
+                  if (busy case final busy? when by.isEmpty) ...[
+                    line(busy),
+                    line(words.loadCardBusyNote, style: quiet),
+                  ] else
+                    line(
+                      (keysAreLinux
+                          ? words.loadCardStandsTillLinux
+                          : words.loadCardStandsTill)(_standsTill(by)),
+                      style: quiet,
+                    ),
                   if (run.routine != null)
                     line(words.loadCardStandsLimit, style: quiet),
                 ],

@@ -502,9 +502,12 @@ struct LoadBook: Equatable, Sendable {
         case .free:
             guard room <= 0, room + extra > 0, admitted.first?.ask.loadClass == .default else { return room }
             // An idle run gives its place up in seconds, and one more run
-            // would split the machine for nothing.
-            let gives = entries.values.contains { !$0.isWaiting && $0.ask.loadClass == .idle && !isBusy($0) }
-            return gives ? room : 1
+            // would split the machine for nothing; but `yields` asks it to
+            // only when that makes room for one.
+            let going = entries.values.filter { !$0.isWaiting }
+            let idle = going.filter { $0.ask.loadClass == .idle && !isBusy($0) }
+            let leaving = going.filter { $0.stops > 0 || ($0.ask.loadClass == .idle && !isBusy($0)) }
+            return !idle.isEmpty && room + leaving.count > 0 ? room : 1
         }
     }
 

@@ -179,7 +179,7 @@ extension LiveHelperDaemon {
         })
         await watchPlaces(
             on: desk, tracked: tracked, judged: byID, wanted: state.book.holdersWanted, language: language, at: now)
-        await desk.look(look.machine, of: placed.lineup, quiet: await quiet(look.quiet, on: desk))
+        await desk.look(look.machine, of: placed.lineup, quiet: await quiet(look.quiet, on: desk, past: past))
     }
 
     /// The cycle had no list of processes: the desk hears how memory is all
@@ -196,13 +196,19 @@ extension LiveHelperDaemon {
 
     /// The runs that wait in a project's queue inside their place do no work
     /// either, whatever an emulator of theirs takes.
-    private func quiet(_ found: LoadQuiet, on desk: LoadDesk) async -> LoadQuiet {
+    private func quiet(
+        _ found: LoadQuiet, on desk: LoadDesk, past: [String: (place: Int, root: ProcessIdentity)]
+    ) async -> LoadQuiet {
         var quiet = found
         let holders = await desk.watched().holders
         for queue in await loadDeskWiring.hall?.all.values.map({ $0 }) ?? [] {
             let waiting = await queue.watched().waiting
             for holder in holders where waiting.contains(where: { $0.isInside(holder) }) {
                 quiet.tokens.insert(holder.token)
+            }
+            for (place, root) in past.values
+            where waiting.contains(where: { $0.ask.ancestry.contains(root) || $0.ask.keeper == root }) {
+                quiet.places.insert(place)
             }
         }
         return quiet

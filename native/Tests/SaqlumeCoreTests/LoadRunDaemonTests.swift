@@ -737,7 +737,7 @@ private final class BurningTimes: RunTimeReading, @unchecked Sendable {
 }
 
 /// Two places, one of them held by somebody past the desk.
-private struct OnePlaceTaken: LoadPlaceFiles {
+struct OnePlaceTaken: LoadPlaceFiles {
     static let file = LoadFileID(device: 1, inode: 570)
 
     let place: Int
@@ -753,7 +753,7 @@ private struct OnePlaceTaken: LoadPlaceFiles {
     func beyond(_ places: Int) -> [Int] { [] }
 }
 
-private final class HandOpenFiles: OpenFileIDReading, @unchecked Sendable {
+final class HandOpenFiles: OpenFileIDReading, @unchecked Sendable {
     private let lock = NSLock()
     private var open: [ProcessIdentity: Set<LoadFileID>] = [:]
 

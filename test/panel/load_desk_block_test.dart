@@ -42,6 +42,7 @@ void main() {
     String? stoppingBy,
     bool pausable = false,
     bool pausing = false,
+    bool extra = false,
     LoadShare? share = const LoadShare(cpus: 7, memoryMb: 16384),
   }) => LoadHolder(
     token: token,
@@ -59,6 +60,7 @@ void main() {
     stoppingBy: stoppingBy,
     pausable: pausable,
     pausing: pausing,
+    extra: extra,
     share: share,
   );
 
@@ -159,6 +161,7 @@ void main() {
     List<LoadOutsideRow> outside = const [],
     List<LoadStanding> standing = const [],
     int? cpus,
+    LoadBusy? busy,
     bool reorders = true,
   }) => LoadDesk(
     held: held,
@@ -170,6 +173,7 @@ void main() {
     outside: outside,
     standing: standing,
     cpus: cpus,
+    busy: busy,
     orders: reorders ? 0 : null,
   );
 
@@ -1065,6 +1069,163 @@ void main() {
     });
   });
 
+  group('places by how busy the computer is (task 570)', () {
+    Finder inCard(String text) => find.descendant(
+      of: find.byType(LoadRunHoverCard),
+      matching: find.text(text),
+    );
+
+    testWidgets('why a free place is not given stands under the line of the '
+        'waiting, over them all, and on their cards', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [holder()],
+          waiting: [
+            waiter(),
+            waiter(token: 'w2', position: 2),
+          ],
+          cpus: 14,
+          busy: const LoadBusyCores(9, 14),
+        ),
+      );
+      const said = 'Машина занята, кроме прогонов: 9 из 14 ядер';
+      final rows = _rows(tester);
+      expect(rows.map((each) => each.key), const [
+        ValueKey('run:t1'),
+        ValueKey('load-busy-elsewhere'),
+        ValueKey('run:w1'),
+        ValueKey('run:w2'),
+      ]);
+      expect(rows[1].label, said);
+      expect(rows[1].groupLabel, 'ждут');
+      expect(rows[1].startsGroup, isTrue);
+      // One line of the waiting, not another under the reason.
+      expect(rows[2].groupLabel, isNull);
+      expect(rows[2].startsGroup, isFalse);
+      expect(find.text('ждут'), findsOneWidget);
+
+      final mouse = await mouseOn(tester, row('run:w2'));
+      expect(inCard(said), findsOneWidget);
+      expect(
+        inCard(
+          'Место свободно, но следующий пойдёт, когда машина освободится '
+          'или кончатся идущие прогоны.',
+        ),
+        findsOneWidget,
+      );
+      // It is the waiting it keeps: a holder's card has nothing of it.
+      await mouse.moveTo(tester.getCenter(row('run:t1')));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoadRunHoverCard), findsOneWidget);
+      expect(inCard(said), findsNothing);
+    });
+
+    testWidgets('memory is said in its own words; over the idle class alone '
+        'the reason stands under its line', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [holder()],
+          waiting: [waiter(idle: true)],
+          busy: const LoadBusyMemory(),
+        ),
+      );
+      final reason = _rows(tester)[1];
+      expect(reason.key, const ValueKey('load-busy-elsewhere'));
+      expect(reason.label, 'Машине не хватает памяти');
+      expect(reason.groupLabel, 'в простое · после обычных');
+      expect(find.text('в простое · после обычных'), findsOneWidget);
+      expect(find.text('ждут'), findsNothing);
+    });
+
+    testWidgets('a run that stands for a place alone is told it too, and '
+        'one something else keeps is not', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [holder()],
+          standing: [
+            standing(),
+            standing(token: 's2', by: const []),
+          ],
+          busy: const LoadBusyCores(9, 14),
+        ),
+      );
+      const said = 'Машина занята, кроме прогонов: 9 из 14 ядер';
+      final rows = _rows(tester);
+      expect(rows.map((each) => (each.key! as ValueKey).value), [
+        'run:t1',
+        'run:s1',
+        'load-busy-elsewhere',
+        'run:s2',
+      ]);
+      expect(rows[1].groupLabel, 'на паузе');
+      expect(rows[2].groupLabel, isNull);
+      expect(rows[2].startsGroup, isFalse);
+
+      final mouse = await mouseOn(tester, row('run:s2'));
+      expect(inCard(said), findsOneWidget);
+      expect(inCard('Освободится место — продолжит сам.'), findsNothing);
+      await mouse.moveTo(tester.getCenter(row('run:s1')));
+      await tester.pumpAndSettle();
+      expect(inCard(said), findsNothing);
+      expect(inCard('Сам не продолжит: нажми «Продолжить».'), findsOneWidget);
+
+      // The first of its line gives the line to the reason.
+      await pump(
+        tester,
+        desk(
+          standing: [standing(token: 's2', by: const [])],
+          busy: const LoadBusyMemory(),
+        ),
+      );
+      expect(_rows(tester).first.label, 'Машине не хватает памяти');
+      expect(_rows(tester).first.groupLabel, 'на паузе');
+      expect(_row(tester, 'run:s2').groupLabel, isNull);
+    });
+
+    testWidgets('with nobody waiting, and from a helper that says nothing of '
+        'it, there is no reason', (tester) async {
+      await pump(
+        tester,
+        desk(holders: [holder()], busy: const LoadBusyCores(9, 14)),
+      );
+      expect(row('load-busy-elsewhere'), findsNothing);
+      await pump(tester, desk(holders: [holder()], waiting: [waiter()]));
+      expect(row('load-busy-elsewhere'), findsNothing);
+      expect(_rows(tester)[1].groupLabel, 'ждут');
+      expect(find.text('1 из 2 · ждут 1'), findsOneWidget);
+    });
+
+    testWidgets('a run beyond the usual places wears its tag, the heading '
+        'counts it apart, and its card says why it went', (tester) async {
+      await pump(
+        tester,
+        desk(
+          holders: [
+            holder(),
+            holder(token: 't2', place: 2),
+            holder(token: 't3', place: 3, extra: true),
+          ],
+          waiting: [waiter()],
+        ),
+      );
+      expect(find.text('3 из 2+1 · ждут 1'), findsOneWidget);
+      expect(_row(tester, 'run:t1').tag, isNull);
+      expect(_row(tester, 'run:t2').tag, isNull);
+      expect(_row(tester, 'run:t3').tag, 'сверх');
+
+      const said = 'Сверх обычного числа: машина была свободна';
+      final mouse = await mouseOn(tester, row('run:t3'));
+      expect(inCard(said), findsOneWidget);
+      await mouse.moveTo(tester.getCenter(row('run:t2')));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoadRunHoverCard), findsOneWidget);
+      expect(inCard(said), findsNothing);
+    });
+  });
+
   group('refusals and presses under way', () {
     testWidgets('each sentence stands where it was pressed, and its cross '
         'takes it away (R13)', (tester) async {
@@ -1845,6 +2006,8 @@ void main() {
             words.loadDeskTaken(4, 4) +
             words.loadDeskWaiting(9) +
             words.loadDeskHeld,
+        'taken beyond the places, and waiting':
+            words.loadDeskTakenExtra(5, 4, 1) + words.loadDeskWaiting(9),
         'free': words.loadDeskFree(4, 4),
         'held and idle': words.loadDeskTaken(0, 4) + words.loadDeskHeld,
         // A line of its own, with the whole row for it: held to no more

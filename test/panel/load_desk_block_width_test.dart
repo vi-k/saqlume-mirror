@@ -240,6 +240,109 @@ void main() {
     });
   }
 
+  // Task 570: at 260 the reason a free place is not given is read whole,
+  // on as many lines as it takes, and the tag of a run beyond the places and
+  // the heading's count of it are never cut: the session's name is.
+  for (final language in ['ru', 'en']) {
+    testWidgets('why a place is kept back, and a run beyond the places, stand '
+        'whole in a 260 point panel, $language', (tester) async {
+      LoadHolder holding(int place, {bool extra = false}) => LoadHolder(
+        token: 't$place',
+        place: place,
+        sessionName: 'saqlume-150 the long name of a holder that goes on',
+        cwd: '/nowhere/saqlume',
+        label: 'check.sh --fast',
+        command: const ['scripts/check.sh', '--fast'],
+        since: DateTime.utc(2026, 8, 20),
+        heldSince: DateTime.utc(2026, 8, 20),
+        cores: 12.4,
+        extra: extra,
+      );
+      final words = lookupAppLocalizations(Locale(language));
+      for (final busy in <LoadBusy>[
+        const LoadBusyCores(12, 14),
+        const LoadBusyMemory(),
+      ]) {
+        await withClock(
+          Clock.fixed(DateTime.utc(2026, 8, 20, 0, 59)),
+          () async {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: saqlumeDarkTheme,
+                localizationsDelegates: localizationDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                locale: Locale(language),
+                home: Material(
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
+                      width: 260 - 2 * panelSidePadding,
+                      child: LoadDeskBlock(
+                        desk: LoadDesk(
+                          held: false,
+                          places: 2,
+                          holders: [
+                            holding(1),
+                            holding(2),
+                            holding(3, extra: true),
+                          ],
+                          waiting: [
+                            LoadWaiter(
+                              token: 'w1',
+                              position: 1,
+                              cwd: '/nowhere/saqlume',
+                              label: 'tlc Queue',
+                              command: const ['tlc', 'Queue'],
+                              since: DateTime.utc(2026, 8, 20),
+                            ),
+                          ],
+                          cpus: 14,
+                          busy: busy,
+                        ),
+                        onHold: (_) {},
+                        onStop: (_, {required kill}) {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+        expect(tester.takeException(), isNull);
+        for (final said in [
+          loadBusyWords(words, busy),
+          words.loadRunExtraTag,
+          words.loadDeskTakenExtra(3, 2, 1) + words.loadDeskWaiting(1),
+        ]) {
+          expect(find.text(said), findsOneWidget, reason: said);
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.text(said),
+          );
+          expect(paragraph.didExceedMaxLines, isFalse, reason: said);
+          expect(
+            paragraph.size.height,
+            greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicHeight(paragraph.size.width) - 0.5,
+            ),
+            reason: said,
+          );
+          expect(
+            paragraph.size.width,
+            greaterThanOrEqualTo(
+              // The reason wraps between words; the other two are one line.
+              (said == loadBusyWords(words, busy)
+                      ? paragraph.getMinIntrinsicWidth(double.infinity)
+                      : paragraph.getMaxIntrinsicWidth(double.infinity)) -
+                  0.5,
+            ),
+            reason: said,
+          );
+        }
+      }
+    });
+  }
+
   for (final (theme, shade) in [
     (saqlumeTheme, 'light'),
     (saqlumeDarkTheme, 'dark'),

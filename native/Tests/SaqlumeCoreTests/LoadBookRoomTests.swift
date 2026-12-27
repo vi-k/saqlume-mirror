@@ -125,6 +125,26 @@ final class LoadBookRoomTests: XCTestCase {
         XCTAssertEqual(settle(&book), [3], "it stands in a project's queue and gives nothing up")
     }
 
+    /// With three going of two places one given up makes no room, and nobody
+    /// asks for it: the fourth goes beyond.
+    func testAnIdleRunNobodyAsksForItsPlaceKeepsNoneBack() {
+        var book = ready(extra: 2)
+        let root = ProcessIdentity(pid: 7, startTime: 1, uid: 501)
+        _ = arrive(&book)
+        _ = arrive(&book, .idle, root: root)
+        XCTAssertEqual(settle(&book), [1, 2])
+        book.setBusy([root])
+        _ = arrive(&book)
+        book.machine = .free(less)
+        XCTAssertEqual(settle(&book), [3])
+        book.setBusy([])
+        _ = arrive(&book)
+        XCTAssertEqual(book.yields(now: now, freePlaces: []), [])
+        XCTAssertFalse(book.entries.values.contains(where: \.stands))
+        book.machine = .free(less)
+        XCTAssertEqual(settle(&book), [4])
+    }
+
     func testTheHoldAndTheGraceAreStronger() {
         var (book, _) = book(going: 2)
         _ = arrive(&book)

@@ -296,17 +296,48 @@ final class PlaceWatchDaemonTests: XCTestCase {
         XCTAssertNil(state.busy)
     }
 
+    /// The same of a run whose place is by a file: it is known by the `perl`
+    /// that holds the file, whose parent it is.
+    func testARunOfTheFileQueueThatWaitsInAQueueKeepsNobodyEither() async throws {
+        var host = FixtureHostConditions()
+        host.cpuPercent = MachineCPUShare(percent: 100)
+        let perl = Self.process(pid: 5_161, parent: 5_151, path: "/usr/bin/perl", basename: "perl")
+        let open = HandOpenFiles()
+        open.set(perl.identity, [OnePlaceTaken.file])
+        try await start(queues: ["landing"], host: host, extra: [perl], files: OnePlaceTaken(place: 1), open: open)
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        await desk.setPlaces(2)
+        try await minutes(4)
+        let landing = try await hold(Self.waiter, inQueue: "landing")
+        try await wait(Self.waiter, within: [landing])
+        try await minutes(1)
+        var state = await desk.state()
+        XCTAssertEqual(state.holders.count, 0, "one run is at work, and the machine is busy")
+        XCTAssertNotNil(state.busy)
+
+        try await wait(Self.inner, inQueue: "landing")
+        try await minutes(1)
+        state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.place), [2])
+        XCTAssertNil(state.busy)
+    }
+
     // MARK: - Parts
 
-    private func start(queues: [String] = [], host: FixtureHostConditions = FixtureHostConditions()) async throws {
+    private func start(
+        queues: [String] = [], host: FixtureHostConditions = FixtureHostConditions(), extra: [ProcessSnapshot] = [],
+        files: (any LoadPlaceFiles)? = nil, open: (any OpenFileIDReading)? = nil
+    ) async throws {
         fixture = try DaemonFixture(
             clock: FixtureClock(Self.now), settings: Settings(sleepMode: .off, monitoringEnabled: true, language: .en),
             host: host,
             processes: [[
                 vendor == .codex ? Self.agent : Self.claude, Self.holder, Self.waiter, Self.inner,
-            ]],
+            ] + extra],
             signalsRetireProcesses: false)
         fixture.runTimes = IdleTimes()
+        fixture.loadPlaceFiles = files
+        fixture.openFileIDs = open
         fixture.sessionMetadataByPID[Self.agent.identity.pid] = AgentSessionMetadata(
             name: "place-552", reportedState: nil, sessionID: Self.conversation)
         let store = QueueStore(data: fixture.root)

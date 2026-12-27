@@ -110,7 +110,14 @@ final class SettingAskDaemonTests: XCTestCase {
         try await refused("setting_not_allowed") { try await self.ask(self.commands, .string("yes")) }
         let same = try await ask(commands, .string("ask"), why: nil)
         XCTAssertEqual(same.payload["changed"], .bool(false))
+        #if os(Linux)
+        // No session has a command run there, whatever the setting says.
+        XCTAssertEqual(same.payload["in_effect"], .bool(false))
+        XCTAssertNotNil(same.payload["no_effect"])
+        #else
         XCTAssertEqual(same.payload["in_effect"], .bool(true))
+        XCTAssertNil(same.payload["no_effect"])
+        #endif
         let tried = try await running.daemon.handle(
             .setSetting(SettingChangeRequest(key: commands, value: .string("deny"), preview: true)),
             context: caller(4_142))

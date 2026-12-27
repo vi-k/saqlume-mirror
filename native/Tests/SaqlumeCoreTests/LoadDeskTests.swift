@@ -331,6 +331,53 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertEqual(state.holders.map(\.place), [1, 2, 4])
     }
 
+    /// A cycle is often the first to see one: the window hears of it.
+    func testARunOfTheFileQueueSeenByACycleIsShown() async throws {
+        let files = HandPlaceFiles()
+        let desk = await readyDesk(files: files)
+        for taken in [true, false] {
+            var changes = await desk.changes().makeAsyncIterator()
+            if taken { files.take(1, label: "perl") } else { files.free(1) }
+            await watch(desk, 5, others: 1)
+            let outside = await desk.state().outside.count
+            XCTAssertEqual(outside, taken ? 1 : 0)
+            // Asking again ends the stream, with what is in it read first.
+            _ = await desk.changes()
+            let woke: Void? = await changes.next()
+            XCTAssertNotNil(woke, taken ? "one came" : "one went")
+        }
+    }
+
+    /// A run of the file queue did no work, and another has its place since:
+    /// it is at work till it shows otherwise.
+    func testANewRunOfTheFileQueueIsNotAsQuietAsTheOneBefore() async throws {
+        let files = HandPlaceFiles()
+        let desk = await readyDesk(files: files)
+        files.take(1, label: "perl, first")
+        await watch(desk, others: 6)
+        func measured(_ meanwhile: () -> Void) async {
+            let since = clock.now
+            clock.advance(5)
+            let measured = await desk.toMeasure()
+            meanwhile()
+            await desk.look(
+                MachineLook(
+                    at: clock.now, cores: 6, runs: .init(since: since, used: 0), pressure: .normal,
+                    availableMemory: 16 << 30),
+                of: measured.lineup, quiet: LoadQuiet(places: [1]))
+        }
+        await measured {}
+        var quiet = await desk.book.quietPlaces
+        XCTAssertEqual(quiet, [1])
+        files.take(1, label: "perl, second")
+        let (answer, _) = await desk.take(LoadTake(ask: ask("a")), connection: one)
+        guard case .queued(let line) = answer else { return XCTFail("\(answer)") }
+        XCTAssertNotNil(line.busy)
+        await measured { files.take(1, label: "perl, third") }
+        quiet = await desk.book.quietPlaces
+        XCTAssertEqual(quiet, [], "it was the second that was measured")
+    }
+
     /// Whoever came or went while the cycle read the processes, or since the
     /// one before, has some of its time in the others'.
     func testALookOfOtherRunsIsNotMeasured() async throws {

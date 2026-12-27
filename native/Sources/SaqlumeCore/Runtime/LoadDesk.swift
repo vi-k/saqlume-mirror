@@ -660,7 +660,10 @@ actor LoadDesk {
     /// The runs with a place, for a cycle to measure: read before their
     /// processes are.
     func toMeasure() -> LoadMeasured {
+        let before = state()
         probe(now: clock())
+        // Often the first to see a run of the file queue come or go.
+        published(from: before)
         let counted = book.counted
         return LoadMeasured(
             lineup: lineup,
@@ -686,7 +689,8 @@ actor LoadDesk {
             availableMemory: look.availableMemory))
         if let quiet {
             book.quiet = quiet.tokens
-            book.quietPlaces = quiet.places
+            // Of a place somebody else has now, it says nothing.
+            if measured == lineup { book.quietPlaces = quiet.places }
         }
         refresh(now: clock())
         published(from: before)
@@ -920,6 +924,8 @@ actor LoadDesk {
             })
         guard current != occupants else { return }
         if !current.isSubset(of: occupants) { room.began(at: now) }
+        // Whoever has the place of a run that did no work has yet to show it.
+        book.quietPlaces.formIntersection(current.intersection(occupants).map(\.place))
         occupants = current
         lineup += 1
     }
