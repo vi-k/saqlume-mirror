@@ -332,7 +332,7 @@ final class TrackerHeldTabs {
   /// [rows] works in, of each task of [held], and of each of [left], where
   /// a session held an item once ([SessionPanes.leftProjects]): those with
   /// a tracker folder the helper may keep ([TrackerBook.canKeep]), each
-  /// once, as the To Do panel keeps the project it shows. Not by the
+  /// once, as the panel keeps the project it shows. Not by the
   /// snapshot's trackers: it names only those the window has asked of, and
   /// a session takes a task without the window.
   void _watch(

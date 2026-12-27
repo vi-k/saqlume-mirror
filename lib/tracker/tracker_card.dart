@@ -63,7 +63,7 @@ String trackerOwnersStatusWords(
     ? words.trackerCardWaitOn
     : status == TrackerStatus.waiting && offered == TrackerStatus.open
     ? words.trackerCardLiftWait
-    : words.todoTrackerStatus(offered.name);
+    : words.trackerStatus(offered.name);
 
 /// «Waits on #10, #12» of a waiting task, a link on each number to its task
 /// through [onOpen] (task 135); keyed `<keyPrefix>-<number>`.
@@ -666,7 +666,7 @@ class TrackerEpicCard extends StatelessWidget {
       for (final status in _epicBreakdown)
         if (tasks.where((task) => task.status == status).length case final count
             when count > 0)
-          '${words.todoTrackerStatus(status.name).toLowerCase()} $count',
+          '${words.trackerStatus(status.name).toLowerCase()} $count',
     ].join(' · ');
     return HoverCardSurface(
       ground: ground,

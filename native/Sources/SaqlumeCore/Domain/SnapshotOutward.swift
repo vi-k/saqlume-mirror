@@ -54,6 +54,9 @@ extension Snapshot {
         "settingAsks": "kept: only an own session may ask, and the rest is the owner's own file",
         "settingAsksMore": "kept: how many more",
         "loadDesk": "a foreign session's run keeps its place and command, not the session's id or name",
+        "queues": "as loadDesk, a foreign session's command marked so; the session a queue was allowed for is named "
+            + "only if it was the owner's",
+        "queueProposals": "a foreign session's stays, without the session's id or name",
         "presence": "kept: the owner's own presence",
     ]
 
@@ -123,6 +126,7 @@ extension Snapshot {
             .showing(windowSettings: windowSettings)
             .showing(settingAsks: settingAsks, more: settingAsksMore)
             .showing(loadDesk: loadDesk.map(own.shown))
+            .showing(queues: queues?.map(own.shown), proposals: queueProposals?.map(own.shown))
             .showing(presence: presence)
     }
 }
@@ -173,6 +177,29 @@ struct OwnSessionIdentities: Sendable {
         shown.name = nil
         shown.cwd = nil
         shown.rowId = nil
+        return shown
+    }
+
+    func shown(_ queue: ProjectQueueState) -> ProjectQueueState {
+        var shown = queue
+        if queue.allowed.own != true { shown.allowed.sessionName = nil }
+        shown.desk = self.shown(queue.desk)
+        // The runs' desk says nothing of a foreign session; here the row would
+        // read as one of the owner's terminal.
+        for (index, holder) in queue.desk.holders.enumerated() where holder.session.map(contains) == false {
+            shown.desk.holders[index].foreign = true
+        }
+        for (index, waiter) in queue.desk.waiting.enumerated() where waiter.session.map(contains) == false {
+            shown.desk.waiting[index].foreign = true
+        }
+        return shown
+    }
+
+    func shown(_ proposal: QueueProposalShown) -> QueueProposalShown {
+        guard proposal.session.map(contains) != true else { return proposal }
+        var shown = proposal
+        shown.session = nil
+        shown.sessionName = nil
         return shown
     }
 

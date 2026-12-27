@@ -341,7 +341,9 @@ AgentSession? _wakingRow(
 
 /// The way the window has into the session of [row] itself, whatever names
 /// it, an unloaded job of Claude Code's among them (`SessionEnder`, task
-/// 530).
+/// 530), and an unloaded conversation of codex's a terminal resumes already,
+/// till the helper sees its window (the review of task 583, round 2, finding
+/// 1).
 TrackerSessionInput? windowRowInput(
   AgentSession row,
   AppController controller,
@@ -356,6 +358,7 @@ TrackerSessionInput? windowRowInput(
   host,
   (line) => _alert(native, line),
   _noKey,
+  resumed: true,
 );
 
 /// Sounds the alert and writes [line] to the app's log.
@@ -364,7 +367,8 @@ void _alert(NativeControl native, String line) {
   unawaited(native.consoleNote(line));
 }
 
-/// The input of [row], codex's by its thread [id].
+/// The input of [row], codex's by its thread [id]. An unloaded thread has
+/// one only when asked for [resumed], in the terminal that resumes it.
 TrackerSessionInput? _inputOf(
   AgentSession row,
   String id,
@@ -372,8 +376,9 @@ TrackerSessionInput? _inputOf(
   ConsoleConductor consoles,
   PanelHost host,
   void Function(String line) alert,
-  void Function(String key) showConversation,
-) {
+  void Function(String key) showConversation, {
+  bool resumed = false,
+}) {
   // The session comes up on its Conversation: «кнопка открыть задачу пусть
   // переводит в Беседу» (the owner, task 157). A row with no console of the
   // window's, Claude Code in a terminal, has none and shows its terminal.
@@ -400,8 +405,9 @@ TrackerSessionInput? _inputOf(
     return null;
   }
   // An unloaded thread has no terminal, and codex keeps it itself.
-  if (row.unloaded != null) return null;
+  if (row.unloaded != null && !resumed) return null;
   final thread = id.toLowerCase();
+  bool kept() => consoles.codexDrafts.of(id) != null;
   final terminals = consoles.shellTerminals;
   // The terminal of the row first: another terminal showing the thread is
   // another process's (the sixth review of task 179). One that shows the
@@ -409,19 +415,19 @@ TrackerSessionInput? _inputOf(
   // terminal of its own outside the window (the seventh).
   for (final terminal in terminals) {
     if (codexRowOn(terminal, rows)?.id == row.id) {
-      return _CodexInput(row, terminal, host, conversation);
+      return _CodexInput(row, terminal, host, conversation, kept);
     }
   }
   for (final terminal
       in row.tty == null ? terminals : const <ShellTerminal>[]) {
     if (codexRowOn(terminal, rows) == null &&
         codexThreadOn(terminal, rows)?.toLowerCase() == thread) {
-      return _CodexInput(row, terminal, host, conversation);
+      return _CodexInput(row, terminal, host, conversation, kept);
     }
   }
   // A conversation of codex's server, in no terminal of the window: ▶
   // resumes it there, and nothing is typed into it meanwhile.
-  if (row.isThreadRow) {
+  if (row.isThreadRow && row.unloaded == null) {
     return _ResumedThread(row, row.threadId!, host, conversation);
   }
   return null;
@@ -517,6 +523,9 @@ final class _ClaudeInput implements TrackerSessionInput {
       drafting ||
       (_consoles.consoleShowing(_job)?.holdsWords ?? false) ||
       _historyMessage(_row);
+
+  @override
+  bool get listOrMessage => false;
 
   @override
   void open() {
@@ -647,7 +656,13 @@ bool _rowResting(AgentSession row) =>
 /// Codex in a terminal of the window: ready while its composer is on the
 /// screen and holds nothing the owner typed.
 final class _CodexInput implements TrackerSessionInput {
-  _CodexInput(this._row, this._terminal, this._host, this._conversation);
+  _CodexInput(
+    this._row,
+    this._terminal,
+    this._host,
+    this._conversation,
+    this._draftKept,
+  );
 
   final AgentSession _row;
   final ShellTerminal _terminal;
@@ -655,6 +670,10 @@ final class _CodexInput implements TrackerSessionInput {
 
   /// Puts the row on its Conversation, before [open] shows it.
   final void Function() _conversation;
+
+  /// Whether the draft Cmd-Q took from it waits to be given back
+  /// (`CodexDrafts`).
+  final bool Function() _draftKept;
 
   @override
   bool get askingOwner => _row.state == AgentSessionState.waitingPermission;
@@ -699,11 +718,19 @@ final class _CodexInput implements TrackerSessionInput {
 
   /// Words pasted that wait for the window's own Return are no draft of the
   /// owner's: a prompt of theirs among them said itself as it was sent
-  /// (`ownerSends`). Their keys kept for after it are.
+  /// (`ownerSends`). Their keys kept for after it are. So is a draft on its
+  /// way back while the conversation comes up, no process of it seen yet.
   @override
   bool get unsentMessage =>
       (_terminal.taskWaits ? _terminal.keysWait : _lineTaken) ||
-      _historyMessage(_row);
+      _historyMessage(_row) ||
+      (_row.unloaded != null && _draftKept());
+
+  /// By the screen alone, unlike [asksInstead]: a shell that marks no
+  /// commands never says that codex runs in it (the review of task 583,
+  /// round 2, finding 2).
+  @override
+  bool get listOrMessage => showsCodexQuestion(_terminal.shell.terminal);
 
   @override
   void open() {
@@ -810,6 +837,9 @@ final class _ClaudeTerminal implements TrackerSessionInput {
   bool get unsentMessage => false;
 
   @override
+  bool get listOrMessage => false;
+
+  @override
   void open() => _host.showTerminal(_terminal.id);
 
   @override
@@ -888,6 +918,9 @@ final class _ResumedThread implements TrackerSessionInput {
 
   @override
   bool get unsentMessage => false;
+
+  @override
+  bool get listOrMessage => false;
 
   @override
   void open() {

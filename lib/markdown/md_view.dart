@@ -10,7 +10,7 @@ import '../console/console_palette.dart';
 import '../highlight/code_tones.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/section_colours.dart';
-import '../todo/todo_book.dart';
+import '../project/watched_file.dart';
 import 'md_ansi.dart';
 import 'md_diff.dart';
 import 'md_doc.dart';
@@ -68,8 +68,8 @@ class MarkdownView extends StatefulWidget {
   /// it is asked about as there. The file's own folder when none.
   final String? folder;
 
-  /// The file, from `TodoBook.open(path)`; never edited.
-  final TodoDocument document;
+  /// The file, from `WatchedFiles.hold(path)`.
+  final WatchedFile document;
 
   final ConsoleLinks links;
 
@@ -391,7 +391,7 @@ class _MarkdownViewState extends State<MarkdownView> {
   /// text last read.
   void _read() {
     final document = widget.document;
-    if (document.state is TodoLoading) return;
+    if (document.state == WatchedFileState.loading) return;
     _asked++;
     final raw = document.text;
     if (widget.language == null && raw.length >= mdReadAwayFrom) {
@@ -702,7 +702,9 @@ class _MarkdownViewState extends State<MarkdownView> {
   void _aim() {
     final jump = widget.jump;
     if (jump == null || jump.number == _jumpNumber) return;
-    if (widget.document.state is TodoLoading || _shown == 0) return;
+    if (widget.document.state == WatchedFileState.loading || _shown == 0) {
+      return;
+    }
     final line = jump.line ?? _headingLine(jump.anchor);
     if (line == null) {
       _jumpNumber = jump.number;
@@ -933,8 +935,8 @@ class _MarkdownViewState extends State<MarkdownView> {
     final scheme = Theme.of(context).colorScheme;
     final console = consoleTheme(Theme.of(context).brightness);
     final note = switch (widget.document.state) {
-      TodoMissing() => words.markdownFileGone,
-      TodoNotUtf8() => words.markdownNotUtf8,
+      WatchedFileState.missing => words.markdownFileGone,
+      WatchedFileState.notUtf8 => words.markdownNotUtf8,
       _ => null,
     };
     return ColoredBox(

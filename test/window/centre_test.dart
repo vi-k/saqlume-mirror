@@ -47,7 +47,7 @@ import 'package:saqlume/panel/blocks/section_colours.dart' show SectionHue;
 import 'package:saqlume/panel/compact_block.dart' show BlockAction, PlainPress;
 import 'package:saqlume/panel/panel_host.dart';
 import 'package:saqlume/project/file_base.dart';
-import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/project/watched_file.dart';
 import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
@@ -68,6 +68,7 @@ import 'package:saqlume/window/history_drawer.dart';
 import 'package:saqlume/window/html_page_view.dart';
 import 'package:saqlume/window/image_file_view.dart';
 import 'package:saqlume/window/linux_pages.dart';
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/tracker_held_tabs.dart'
     show trackerHolderTabs, trackerTasksHeld;
 import 'package:saqlume/window/window_controller.dart';
@@ -82,9 +83,9 @@ import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
+import '../support/real_io.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/task_changes_fakes.dart';
-import '../support/todo_io.dart';
 import '../support/tracker_sessions_fakes.dart';
 import '../support/window_consoles.dart';
 
@@ -109,7 +110,7 @@ void main() {
     TrackerBook Function(AppController controller)? tracker,
     ValueChanged<String>? onCloseItem,
     PanelHost Function(AppController controller)? host,
-    TodoBook? todo,
+    ShownProject? shownProject,
     FileBases? bases,
   }) async {
     tester.view.physicalSize = const Size(1000, 900);
@@ -138,7 +139,7 @@ void main() {
         tracker: book,
         onCloseItem: onCloseItem,
         host: host?.call(controller),
-        todo: todo,
+        shownProject: shownProject,
         bases: bases,
       ),
     );
@@ -1035,7 +1036,7 @@ void main() {
         expect(window.layout.fileTabs['job:975e0f1b']!.sources, isEmpty);
         expect(
           window.layout.fileTabs['job:975e0f1b']!.anchors[second],
-          ('?lang=ru#x'),
+          '?lang=ru#x',
         );
         await tester.pump(const Duration(milliseconds: 500));
         expect(window.layout.fileTabs['job:975e0f1b']!.places[second], 0);
@@ -1196,7 +1197,7 @@ void main() {
       ImageFileViewState view() =>
           tester.state<ImageFileViewState>(find.byType(ImageFileView));
       Future<void> read() async {
-        await settleTodoIo(tester, () => shown.evaluate().isNotEmpty);
+        await settleIo(tester, () => shown.evaluate().isNotEmpty);
         expect(shown, findsOneWidget);
       }
 
@@ -1261,7 +1262,7 @@ void main() {
     /// The file shown, once read: its reading is real I/O.
     Future<List<String>> drawn(WidgetTester tester) async {
       final view = find.byType(MarkdownView);
-      await settleTodoIo(tester, () => mdGridDrawn(tester, view).isNotEmpty);
+      await settleIo(tester, () => mdGridDrawn(tester, view).isNotEmpty);
       return mdGridDrawn(tester, view);
     }
 
@@ -1569,7 +1570,7 @@ void main() {
       Finder look(String name) => find.byKey(ValueKey('file-look-$name'));
       // The file is read, and git asked, on the real loop.
       Future<void> settled(bool Function() done) async {
-        await settleTodoIo(tester, done);
+        await settleIo(tester, done);
         await tester.pumpAndSettle();
       }
 
@@ -1595,7 +1596,7 @@ void main() {
       await tester.pumpAndSettle();
       await settled(
         () =>
-            view().document.state is TodoReady &&
+            view().document.state == WatchedFileState.ready &&
             asked.contains('cat-file --filters HEAD:b.md'),
       );
       final tabs = window.layout.fileTabs['job:975e0f1b']!;
@@ -1660,7 +1661,7 @@ void main() {
           isTrue,
         );
         await tester.pumpAndSettle();
-        await settleTodoIo(
+        await settleIo(
           tester,
           () =>
               find.byType(MarkdownView).evaluate().isNotEmpty &&
@@ -1719,7 +1720,7 @@ void main() {
         Future<MarkdownView> source() async {
           await tester.tap(find.byKey(const ValueKey('file-look-source')));
           await tester.pumpAndSettle();
-          await settleTodoIo(
+          await settleIo(
             tester,
             () => find.byType(MarkdownView).evaluate().isNotEmpty,
           );
@@ -2462,9 +2463,11 @@ void main() {
           .document;
       await tester.tap(find.text(words.fileTabConsole));
       await tester.pumpAndSettle();
-      final todo = tester.widget<CentrePages>(find.byType(CentrePages)).todo;
-      expect(identical(todo.hold(a), shown), isFalse);
-      todo.release(a);
+      final files = tester
+          .widget<CentrePages>(find.byType(CentrePages))
+          .watchedFiles;
+      expect(identical(files.hold(a), shown), isFalse);
+      files.release(a);
     });
 
     group("a new tracker item's tab", () {
@@ -3198,12 +3201,12 @@ void main() {
       replyTracker(project);
       final started = <NewSessionStart>[];
       late TrackerBook book;
-      final todo = TodoBook();
-      addTearDown(todo.dispose);
+      final shownProject = ShownProject();
+      addTearDown(shownProject.dispose);
       final controller = await open(
         tester,
         window: window,
-        todo: todo,
+        shownProject: shownProject,
         tracker: (controller) =>
             book = TrackerBook(controller)
               ..sessions = fakeSessions(started: started),
@@ -3238,7 +3241,7 @@ void main() {
     });
 
     // The review of task 157's design, finding 1: the console shown tells
-    // the To Do book its «To the current session» a frame after it is
+    // the panel its «To the current session» a frame after it is
     // built, and the cards of a task's tab kept the one of the console
     // shown before until the centre was built again for something else.
     testWidgets("a task's tab over a console another replaced takes the "
@@ -3246,14 +3249,14 @@ void main() {
       const project = '/Users/owner/dev/app';
       replyTracker(project);
       late TrackerBook book;
-      final todo = TodoBook();
-      addTearDown(todo.dispose);
+      final shownProject = ShownProject();
+      addTearDown(shownProject.dispose);
       final consoles = tabConsoles();
       final controller = await open(
         tester,
         consoles: consoles,
         window: window,
-        todo: todo,
+        shownProject: shownProject,
         tracker: (controller) =>
             book = TrackerBook(controller)..sessions = fakeSessions(),
         snapshot: snapshotJson(
@@ -3269,12 +3272,12 @@ void main() {
         trackerTabPath(project, TrackerNumber(13)),
       );
       await show(tester, controller, consoles, '975e0f1b');
-      expect(todo.shownJob, '975e0f1b');
-      final before = todo.shownSend;
+      expect(shownProject.job, '975e0f1b');
+      final before = shownProject.send;
 
       await show(tester, controller, consoles, 'aaaaaaaa');
-      expect(todo.shownJob, 'aaaaaaaa');
-      expect(todo.shownSend, isNot(before));
+      expect(shownProject.job, 'aaaaaaaa');
+      expect(shownProject.send, isNot(before));
       final cards = tester.widget<TrackerHeldCards>(
         find
             .ancestor(
@@ -3284,7 +3287,7 @@ void main() {
             .first,
       );
       expect(cards.project, project);
-      expect(cards.onSend, todo.shownSend);
+      expect(cards.onSend, shownProject.send);
     });
 
     // The review of task 157, finding 1: with the same task's tab over both
@@ -3296,14 +3299,14 @@ void main() {
       const project = '/Users/owner/dev/app';
       replyTracker(project);
       late TrackerBook book;
-      final todo = TodoBook();
-      addTearDown(todo.dispose);
+      final shownProject = ShownProject();
+      addTearDown(shownProject.dispose);
       final consoles = tabConsoles();
       final controller = await open(
         tester,
         consoles: consoles,
         window: window,
-        todo: todo,
+        shownProject: shownProject,
         tracker: (controller) =>
             book = TrackerBook(controller)..sessions = fakeSessions(),
         snapshot: snapshotJson(
@@ -3323,7 +3326,7 @@ void main() {
       await show(tester, controller, consoles, '975e0f1b');
       await show(tester, controller, consoles, 'aaaaaaaa');
       await show(tester, controller, consoles, '975e0f1b');
-      expect(todo.shownJob, '975e0f1b');
+      expect(shownProject.job, '975e0f1b');
 
       await tester.tap(find.byKey(const ValueKey('tracker-play-13')));
       await tester.pumpAndSettle();
@@ -3346,15 +3349,15 @@ void main() {
       const project = '/Users/owner/dev/app';
       replyTracker(project);
       late TrackerBook book;
-      final todo = TodoBook();
-      addTearDown(todo.dispose);
+      final shownProject = ShownProject();
+      addTearDown(shownProject.dispose);
       final consoles = tabConsoles();
       final started = <NewSessionStart>[];
       final controller = await open(
         tester,
         consoles: consoles,
         window: window,
-        todo: todo,
+        shownProject: shownProject,
         tracker: (controller) =>
             book = TrackerBook(controller)
               ..sessions = fakeSessions(started: started),
@@ -4845,10 +4848,10 @@ void main() {
           find.byKey(DashboardSection.overview.key).hitTestable(),
           findsNothing,
         );
-        // The panel's To Do keeps the page's project: «страница задачи из
-        // бэклога теряет проект. трекер пустой» (the owner, task 125).
-        final todo = tester.widget<CentrePages>(find.byType(CentrePages)).todo;
-        expect(todo.shownProject, project);
+        // The panel keeps the page's project: «страница задачи из бэклога
+        // теряет проект. трекер пустой» (the owner, task 125).
+        final centre = tester.widget<CentrePages>(find.byType(CentrePages));
+        expect(centre.shownProject.project, project);
       });
 
       // Task 539: how the tasks stand is the project's page's to keep, for
@@ -5685,14 +5688,14 @@ void main() {
       testWidgets('names the project, says its folder, starts a session in '
           'it, and the right panel follows it', (tester) async {
         final starts = <NewSessionStart>[];
-        final todo = TodoBook();
-        addTearDown(todo.dispose);
+        final shownProject = ShownProject();
+        addTearDown(shownProject.dispose);
         final consoles = tabConsoles();
         final controller = await open(
           tester,
           consoles: consoles,
           window: window,
-          todo: todo,
+          shownProject: shownProject,
           host: (controller) => WindowPanelHost(
             controller,
             consoles.conductor,
@@ -5710,7 +5713,7 @@ void main() {
         );
         expect(find.text('app'), findsOneWidget);
         expect(find.text(folder), findsOneWidget);
-        expect(todo.shownProject, '/Users/owner/dev/app');
+        expect(shownProject.project, '/Users/owner/dev/app');
         expect(
           centreTitle(controller, consoles.conductor, words),
           '$windowName — app',
@@ -5736,7 +5739,7 @@ void main() {
           find.byKey(const ValueKey('project-page:$folder')),
           findsNothing,
         );
-        expect(todo.shownProject, isNull);
+        expect(shownProject.project, isNull);
       });
 
       // Task 533: the links under the folder and the cards of the tracker.

@@ -12,9 +12,10 @@ import 'package:saqlume/dashboard/dashboard_theme.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/panel/panel_host.dart';
 import 'package:saqlume/project/file_base.dart';
-import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/project/watched_file.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/window/centre.dart';
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import 'fake_bottom_store.dart';
@@ -40,7 +41,7 @@ class CentreApp extends StatefulWidget {
     this.aside,
     this.tracker,
     this.onCloseItem,
-    this.todo,
+    this.shownProject,
     this.bases,
   });
 
@@ -77,9 +78,9 @@ class CentreApp extends StatefulWidget {
   /// watches it.
   final ValueChanged<String>? onCloseItem;
 
-  /// The To Do the right panel shows, for a case that reads which project
-  /// it follows; one of the app's own otherwise.
-  final TodoBook? todo;
+  /// The project the right panel shows, for a case that reads it; one of the
+  /// app's own otherwise.
+  final ShownProject? shownProject;
 
   /// The bases of the files shown, for a case about their changes; the
   /// centre's own otherwise.
@@ -103,14 +104,15 @@ class _CentreAppState extends State<CentreApp> {
   late final PanelHost _host =
       widget.host ?? WindowPanelHost(widget.controller, _conductor);
 
-  /// No task file is chosen, and the owner cancels every panel.
-  late final _todo = widget.todo ?? TodoBook();
+  late final _shownProject = widget.shownProject ?? ShownProject();
+  late final _files = WatchedFiles();
 
   @override
   void dispose() {
     if (widget.window == null) _window.dispose();
     if (widget.consoles == null) _conductor.dispose();
-    if (widget.todo == null) unawaited(_todo.dispose());
+    if (widget.shownProject == null) _shownProject.dispose();
+    _files.dispose();
     super.dispose();
   }
 
@@ -134,7 +136,8 @@ class _CentreAppState extends State<CentreApp> {
           conductor: _conductor,
           links: _links,
           bottoms: _bottoms,
-          todo: _todo,
+          shownProject: _shownProject,
+          watchedFiles: _files,
           bases: widget.bases,
           launches: _launches,
           chooseFolder: widget.chooseFolder ?? chooseNoFolder,

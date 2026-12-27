@@ -236,10 +236,7 @@ void main() {
     expect(tester.getRect(rule).bottom, lessThan(_top(tester, 'git status')));
     expect(tester.getSize(rule).height, 1);
     final context = tester.element(rule);
-    expect(
-      (tester.widget<Container>(rule).color),
-      panelRule(Theme.of(context)),
-    );
+    expect(tester.widget<Container>(rule).color, panelRule(Theme.of(context)));
 
     await _pump(tester, upward: false);
     expect(tester.getRect(rule).bottom, lessThan(tester.getRect(title).top));

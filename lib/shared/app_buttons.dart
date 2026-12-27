@@ -265,7 +265,7 @@ class BlockAction extends StatelessWidget {
 /// A small button of ink: [child] in a cell of [size], or as large as it is
 /// with none, the ink in
 /// [smallButtonCorners], and its [tooltip] after [buttonTooltipWait]. A
-/// control on a heading is one ([BlockAction]); a sign on a row of To Do
+/// control on a heading is one ([BlockAction]); a sign on a tracker's row
 /// that a press opens is another.
 class SmallButton extends StatelessWidget {
   const SmallButton({

@@ -211,6 +211,11 @@ final class RuntimeRequestRouterTests: XCTestCase {
             ], .settleWindowSettings),
             ("settle_window_settings", ["owed": .array([])], .settleWindowSettings),
             ("answer_setting_ask", ["id": .string("f-1"), "change": .bool(false)], .answerSettingAsk),
+            ("remove_queue", ["project": .string("/p"), "name": .string("landing")], .removeQueue),
+            ("answer_queue_proposal", ["id": .string("q-1"), "allow": .bool(true)], .answerQueueProposal),
+            ("set_load_hold", [
+                "held": .bool(true), "queue": .object(["project": .string("/p"), "name": .string("landing")]),
+            ], .setLoadHold),
             ("set_owner_terminal", ["tty": .string("ttys041")], .setOwnerTerminal),
             ("set_owner_terminal", ["tty": .null], .setOwnerTerminal),
             ("set_owner_terminal", ["tty": .string("pts/3")], .setOwnerTerminal),

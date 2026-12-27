@@ -1509,7 +1509,7 @@ final class ConsoleSession extends ChangeNotifier {
   /// Pastes [text] into the session with no Enter: the owner reads it there
   /// and sends it, by the choice of 2026-10-20 (the card's
   /// `/rename`). With [send], Enter follows once the viewer has drawn the
-  /// paste and gone quiet again: a task sent from To Do, by the owner's
+  /// paste and gone quiet again: a task sent from the tracker, by the owner's
   /// word of 2026-10-30, «вставить и отправить».
   ///
   /// Not while the viewer is still drawing: `claude attach` takes input only

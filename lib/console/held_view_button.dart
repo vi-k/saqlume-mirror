@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/compact_block.dart' show HoverGround;
-import '../todo/todo_row_parts.dart' show todoMarkWidth;
+import '../shared/row_parts.dart';
 import 'held_view.dart';
 
 /// The button of the views of the tasks held and in progress (task 237), in
@@ -54,7 +54,7 @@ class HeldViewButton extends StatelessWidget {
             () => pressed(view.next),
           );
     final sign = SizedBox.square(
-      dimension: todoMarkWidth,
+      dimension: rowMarkWidth,
       child: Icon(signOf(view), size: 15, color: colour),
     );
     // Speech says the tip and presses it as a pointer does: the press of

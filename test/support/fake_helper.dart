@@ -33,7 +33,7 @@ final class FakeHelper implements HelperTransport {
     'answer_setting_ask': const {},
     // Asked once a connection: a file that says nothing of the window's own.
     'settle_window_settings': const {'values': <String, Object?>{}},
-    // Asked by the To Do block for the project it stands in: no tracker
+    // Asked by the Backlog block for the project it stands in: no tracker
     // folder is the answer a case that does not care about it should not have
     // to give itself.
     'tracker_list': {

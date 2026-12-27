@@ -26,6 +26,7 @@ import 'package:saqlume/console/history_list.dart';
 import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
+import 'package:saqlume/console/session_end_card.dart' show SessionEndCard;
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/console/session_words.dart' show heldTaskWords;
 import 'package:saqlume/console/shell_terminal.dart';
@@ -60,8 +61,6 @@ import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/shared/charts/machine_lanes.dart' show thermalFairWords;
 import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/whole_items_row.dart';
-import 'package:saqlume/todo/todo_book.dart';
-import 'package:saqlume/todo/todo_pane.dart' show TodoProjectOffer;
 import 'package:saqlume/tracker/tracker_model.dart'
     show
         TrackerMode,
@@ -95,9 +94,9 @@ import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_launch_store.dart';
 import '../support/fake_native_host.dart';
+import '../support/real_io.dart';
 import '../support/right_fold.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 import '../support/window_app.dart';
 import '../support/window_consoles.dart';
 
@@ -234,7 +233,7 @@ void main() {
     );
     expect(row, findsNothing, reason: 'folded');
 
-    opened.window.openTab(PanelTab.todo);
+    opened.window.openTab(PanelTab.tracker);
     await tester.pumpAndSettle();
     expect(find.byType(IncidentsBlock), findsNothing);
 
@@ -272,7 +271,10 @@ void main() {
       expect(blockOn('window-right', kind), findsOneWidget, reason: kind.name);
     }
     expect(blockOn('window-right', CompactBlockKind.worktrees), findsNothing);
-    expect(blockOn('window-right', CompactBlockKind.todo), findsNothing);
+    expect(
+      blockOn('window-right', CompactBlockKind.trackerBacklog),
+      findsNothing,
+    );
     // The column stands at the window's right edge, past the panel.
     final rail = find.byType(TabRail);
     expect(
@@ -291,9 +293,12 @@ void main() {
     expect(blockOn('window-right', CompactBlockKind.git), findsOneWidget);
     expect(blockOn('window-right', CompactBlockKind.charts), findsNothing);
 
-    await tester.tap(find.byKey(const Key('tab-todo')));
+    await tester.tap(find.byKey(const Key('tab-tracker')));
     await tester.pumpAndSettle();
-    expect(blockOn('window-right', CompactBlockKind.todo), findsOneWidget);
+    expect(
+      blockOn('window-right', CompactBlockKind.trackerBacklog),
+      findsOneWidget,
+    );
     expect(blockOn('window-right', CompactBlockKind.git), findsNothing);
   });
 
@@ -430,17 +435,15 @@ void main() {
     testWidgets('tabs come back after a restart', (tester) async {
       final path = '${room.path}/notes.md';
       File(path).writeAsStringSync('# Heading A\n');
-      final book = TodoBook(settle: Duration.zero);
       final opened = await openWindow(
         tester,
         helper,
-        todo: book,
         // The viewer leaves at the Ctrl+Z that lets it go at the end.
         world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
         layout: tabbed({'job:aaaa0001': path}),
         snapshot: oneRow(),
       );
-      await settleTodoIo(
+      await settleIo(
         tester,
         () =>
             find.byType(MarkdownView).evaluate().isNotEmpty &&
@@ -454,7 +457,6 @@ void main() {
       expect(find.byType(MarkdownView), findsOneWidget);
       expect(opened.window.layout.fileTabs.keys, ['job:aaaa0001']);
       await opened.consoles.conductor.releaseAll();
-      await closeTodoBook(tester, book);
     });
 
     // Task 62 of the tracker: «показывать её вкладкой на ряду с консолью,
@@ -559,7 +561,7 @@ void main() {
         },
       );
 
-      Future<(WindowCase, TodoBook)> openOn(
+      Future<WindowCase> openOn(
         WidgetTester tester,
         WindowLayout layout, {
         String? holder,
@@ -569,24 +571,22 @@ void main() {
           'tracker_list',
           listOf(1, holder: holder, routine: routine),
         );
-        final book = TodoBook(settle: Duration.zero);
         final opened = await openWindow(
           tester,
           helper,
-          todo: book,
           // The viewer leaves at the Ctrl+Z that lets it go at the end.
           world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
           layout: layout,
           snapshot: snapshot(1, fixedCapturedAt),
         );
         await tester.pumpAndSettle();
-        return (opened, book);
+        return opened;
       }
 
       // «пусть не открываются» (the owner, 2026-12-27, task 576).
       testWidgets('is here while held with no tab opened, and leaves once '
           'let go', (tester) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(
             DashboardSection.overview,
@@ -620,12 +620,11 @@ void main() {
         expect(opened.controller.centreJob, 'aaaa0001');
         expect(opened.controller.centreItem, isNull);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       testWidgets('let go while the owner is on it: the centre goes to its '
           'own page', (tester) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(
             DashboardSection.overview,
@@ -652,14 +651,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(opened.controller.centreItem, task);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       testWidgets("taken while its page is shown: the centre goes to the "
           "session's console, on its tab, its files beside it", (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, item: task)
@@ -683,14 +681,13 @@ void main() {
         // as a link does, not as a press (task 238, requirement 10).
         expect(opened.window.layout.historyDrawerOf(job).full, isFalse);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // Task 238, requirement 11: «Баннер задачи работает как нажатие в
       // панели».
       testWidgets("a banner of a task a session holds: its Conversation, "
           'then its tab', (tester) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(
             DashboardSection.overview,
@@ -717,7 +714,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(opened.window.layout.fileTabs[job]?.shown, task);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // Task 238, requirement 12: «Цвет вкладки и её текста — цвет блока
@@ -726,7 +722,7 @@ void main() {
       testWidgets("its tab over the centre wears the colour of its block", (
         tester,
       ) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, job: 'aaaa0001')
@@ -751,7 +747,6 @@ void main() {
           ).line,
         );
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // Task 238, requirement 8: the tab closed stays closed across a
@@ -766,7 +761,7 @@ void main() {
             })
             .withFileOpened(job, task)
             .withFileClosed(job, task);
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.decode(shape.encode())!,
           holder: 'claude conv-1',
@@ -783,7 +778,6 @@ void main() {
           findsNothing,
         );
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // Task 238, requirement 9: «Страница вместе с открытыми на ней
@@ -794,7 +788,7 @@ void main() {
           'and a press brings it back', (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, item: task)
@@ -832,7 +826,6 @@ void main() {
         // Alone in the round, closed: Overview.
         await opened.consoles.conductor.releaseAll();
         await tester.pumpAndSettle();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // The review of task 293: a press opens the page itself, but the
@@ -841,7 +834,7 @@ void main() {
           'back where the press came from', (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, job: 'aaaa0001')
@@ -863,7 +856,6 @@ void main() {
         expect(opened.controller.centreItem, isNull);
         expect(opened.controller.centreJob, 'aaaa0001');
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // The review of task 293: a task's tab closed shows another in two
@@ -872,7 +864,7 @@ void main() {
           'close passed through', (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, job: 'aaaa0001')
@@ -913,13 +905,12 @@ void main() {
         expect(window.layout.historyDrawerOf(job).full, isFalse);
         expect(window.layout.fileTabs[job]?.shown, isNull, reason: 'Console');
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       testWidgets("its page closed with nothing before it: Overview", (
         tester,
       ) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.settings, item: task),
         );
@@ -934,7 +925,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(opened.controller.centreItem, isNull);
         expect(opened.controller.section, DashboardSection.overview);
-        await closeTodoBook(tester, book);
       });
 
       // Task 166: «нужен общий стек и для сессий, и для задач». The task's
@@ -944,7 +934,7 @@ void main() {
           'console, the page on its file', (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, item: task)
@@ -967,7 +957,6 @@ void main() {
         expect(opened.controller.centreJob, 'aaaa0001');
         expect(opened.controller.centreItem, isNull);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // Task 166, the owner at its trial: «задачи небесными, сессии своим
@@ -976,7 +965,7 @@ void main() {
           "the session in its section's colour, with the panel's mark", (
         tester,
       ) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1027,7 +1016,6 @@ void main() {
         );
         await tester.pump();
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // A periodic task wears its violet alarm clock where a task wears its
@@ -1035,7 +1023,7 @@ void main() {
       testWidgets("Control-Tab's list wears a periodic task's alarm clock", (
         tester,
       ) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
           routine: true,
@@ -1066,12 +1054,11 @@ void main() {
         );
         await tester.pump();
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       testWidgets("taken by a session, the task's page leaves Control-Tab's "
           'round: its place is the console', (tester) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1087,7 +1074,6 @@ void main() {
         expect(opened.controller.centreJob, 'aaaa0001');
         expect(opened.controller.centreItem, isNull);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // The review of task 166: taken and let go while the centre stood
@@ -1095,7 +1081,7 @@ void main() {
       // place went to the console, and it comes back the way it left: shown.
       testWidgets("a task taken and let go out of sight is back in "
           "Control-Tab's round only once its page is shown", (tester) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1135,14 +1121,13 @@ void main() {
         );
         await tester.pump();
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // Task 270: the page of a task deleted goes, as its tab over a
       // console closes ([closeGoneTrackerTabs]), and the centre shows what
       // was before it.
       testWidgets('its page closes once the task is deleted', (tester) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1155,14 +1140,13 @@ void main() {
         expect(opened.controller.section, DashboardSection.overview);
         expect(opened.window.layout.centreItem, isNull);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // Task 270: a new item's words on the page keep it: its first tab's
       // close asks before it drops them, and here no one is asked.
       testWidgets("its page with a new item's words stays once the task is "
           'deleted', (tester) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1180,7 +1164,6 @@ void main() {
         expect(opened.controller.centreItem, task);
         expect(tracker.newDraft(draft)?.title, 'Pay by card');
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // Task 270: one gone into the archive keeps its page, which shows it
@@ -1190,7 +1173,7 @@ void main() {
         tester,
       ) async {
         archiveHas13(const {'v2'});
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1206,7 +1189,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(opened.controller.centreItem, task, reason: 'in the archive');
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // Task 270: deleted from the archive, as its own page's bin does
@@ -1215,7 +1197,7 @@ void main() {
         tester,
       ) async {
         archiveHas13(const {'v2'});
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1230,12 +1212,11 @@ void main() {
         expect(opened.controller.centreItem, isNull);
         expect(opened.controller.section, DashboardSection.overview);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       testWidgets("a task of a project with no tracker left is no stop of "
           'Control-Tab', (tester) async {
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1250,7 +1231,6 @@ void main() {
         expect(opened.controller.centreJob, 'aaaa0001');
         expect(opened.controller.centreItem, isNull);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // The review of task 125: a codex conversation no terminal of the
@@ -1260,7 +1240,7 @@ void main() {
       testWidgets('taken by a codex conversation the window runs no terminal '
           'of: the centre stays, nothing resumed', (tester) async {
         const thread = '01a163dc-9f7e-7c63-b187-b82275ddc239';
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.showing(DashboardSection.overview, item: task),
         );
@@ -1290,7 +1270,6 @@ void main() {
         expect(conductor.shellTerminals, isEmpty);
         expect(opened.controller.centreItem, task);
         await conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // The review of task 576, finding 3: read on its epic's page, the task
@@ -1304,7 +1283,7 @@ void main() {
         const thread = '01a163dc-9f7e-7c63-b187-b82275ddc239';
         final epic = trackerTabPath(project, TrackerNumber(10));
         final page = trackerPageKey(epic);
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, item: epic)
@@ -1365,7 +1344,6 @@ void main() {
         expect(opened.window.layout.fileTabs['thread:$thread']?.files, [task]);
         expect(opened.controller.centreItem, epic);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // The review of task 576, finding 1: an item made on the project's
@@ -1374,7 +1352,7 @@ void main() {
       testWidgets("read on the project's page: the centre goes with it to the "
           "console of the session that took it", (tester) async {
         final page = projectPageKey(project);
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial.withFileOpened(page, task),
         );
@@ -1392,7 +1370,6 @@ void main() {
         );
         expect(opened.window.layout.fileTabs[page], isNull);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // Made there, sent to a session and left for elsewhere, it opens no
@@ -1400,7 +1377,7 @@ void main() {
       testWidgets("on the project's page and not read: it stays there, none "
           "opens at the session's console", (tester) async {
         final page = projectPageKey(project);
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .withFileOpened(page, task)
@@ -1415,7 +1392,6 @@ void main() {
         );
         expect(opened.window.layout.fileTabs[page]?.files, [task]);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // The review of task 125: a file read on the item's page goes with
@@ -1424,7 +1400,7 @@ void main() {
           "to the session's console, the file still read", (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
-        final (opened, book) = await openOn(
+        final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, item: task)
@@ -1445,7 +1421,6 @@ void main() {
         expect(opened.window.layout.fileTabs[job]?.shown, notes);
         expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // The review of task 125: a task of the epic a session leads, open
@@ -1486,11 +1461,9 @@ void main() {
         final ten = trackerTabPath(project, TrackerNumber(10));
         final eleven = trackerTabPath(project, TrackerNumber(11));
         helper.reply('tracker_list', listIn(1, 10));
-        final book = TodoBook(settle: Duration.zero);
         final opened = await openWindow(
           tester,
           helper,
-          todo: book,
           world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
           layout: WindowLayout.initial.showing(
             DashboardSection.overview,
@@ -1518,7 +1491,6 @@ void main() {
         );
         expect(opened.controller.centreItem, eleven);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
 
       // «при смене на другой эпик автоматически открывать страницу этого
@@ -1552,11 +1524,9 @@ void main() {
         final ten = trackerTabPath(project, TrackerNumber(10));
         final eleven = trackerTabPath(project, TrackerNumber(11));
         helper.reply('tracker_list', listIn(1, 10));
-        final book = TodoBook(settle: Duration.zero);
         final opened = await openWindow(
           tester,
           helper,
-          todo: book,
           layout: WindowLayout.initial
               .showing(DashboardSection.overview, item: ten)
               .withFileOpened(trackerPageKey(ten), task),
@@ -1578,7 +1548,6 @@ void main() {
         // shown (task 245).
         expect(opened.window.trackerHere.value, {eleven, task});
         expect(opened.window.trackerShown.value, task);
-        await closeTodoBook(tester, book);
       });
 
       // The review of task 134: a session leading two epics has the tasks
@@ -1617,11 +1586,9 @@ void main() {
           'aliases': <String, Object?>{},
           'notes': null,
         });
-        final book = TodoBook(settle: Duration.zero);
         final opened = await openWindow(
           tester,
           helper,
-          todo: book,
           world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
           layout: WindowLayout.initial.showing(
             DashboardSection.overview,
@@ -1644,7 +1611,6 @@ void main() {
         expect(find.text('#11'), findsNothing);
         expect(find.textContaining('Tasks'), findsNothing);
         await opened.consoles.conductor.releaseAll();
-        await closeTodoBook(tester, book);
       });
     });
 
@@ -1676,11 +1642,9 @@ void main() {
         'aliases': <String, Object?>{},
         'notes': null,
       });
-      final book = TodoBook(settle: Duration.zero);
       final opened = await openWindow(
         tester,
         helper,
-        todo: book,
         snapshot: snapshotJson(
           agents: [
             agentSessionJson(
@@ -1699,17 +1663,14 @@ void main() {
         opened.window.layout.fileTabs['job:aaaa0001'],
         FileTabs(files: const [], held: [task]),
       );
-      await closeTodoBook(tester, book);
     });
 
     testWidgets("tabs wait for the helper's list before going", (tester) async {
       final path = '${room.path}/notes.md';
       File(path).writeAsStringSync('# Heading A\n');
-      final book = TodoBook(settle: Duration.zero);
       final opened = await openWindow(
         tester,
         helper,
-        todo: book,
         // The viewer leaves at the Ctrl+Z that lets it go at the end.
         world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
         layout: tabbed({'job:aaaa0001': path, 'job:cccc0003': path}),
@@ -1732,7 +1693,6 @@ void main() {
         'job:aaaa0001',
       ]);
       await opened.consoles.conductor.releaseAll();
-      await closeTodoBook(tester, book);
     });
 
     /// A helper just started counts the unloaded conversations from its
@@ -1743,12 +1703,10 @@ void main() {
         'first list', (tester) async {
       final path = '${room.path}/notes.md';
       File(path).writeAsStringSync('# Heading A\n');
-      final book = TodoBook(settle: Duration.zero);
       final unloaded = [unloadedSessionJson(jobId: 'cccc0003')];
       final opened = await openWindow(
         tester,
         helper,
-        todo: book,
         // The viewer leaves at the Ctrl+Z that lets it go at the end.
         world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
         layout: tabbed({'job:aaaa0001': path, 'job:cccc0003': path}),
@@ -1767,7 +1725,6 @@ void main() {
         'job:cccc0003',
       });
       await opened.consoles.conductor.releaseAll();
-      await closeTodoBook(tester, book);
     });
 
     /// A prompt sent from an unloaded conversation's Conversation, held
@@ -1822,17 +1779,15 @@ void main() {
         'note', (tester) async {
       final words = lookupAppLocalizations(const Locale('en'));
       final path = '${room.path}/gone.md';
-      final book = TodoBook(settle: Duration.zero);
       final opened = await openWindow(
         tester,
         helper,
-        todo: book,
         // The viewer leaves at the Ctrl+Z that lets it go at the end.
         world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
         layout: tabbed({'job:aaaa0001': path}),
         snapshot: oneRow(),
       );
-      await settleTodoIo(
+      await settleIo(
         tester,
         () => find.text(words.markdownFileGone).evaluate().isNotEmpty,
       );
@@ -1840,7 +1795,6 @@ void main() {
       expect(find.text('gone.md'), findsOneWidget);
       expect(opened.window.layout.fileTabs.keys, ['job:aaaa0001']);
       await opened.consoles.conductor.releaseAll();
-      await closeTodoBook(tester, book);
     });
   });
 
@@ -1995,20 +1949,20 @@ void main() {
       final mouse = await carry(
         tester,
         processes,
-        button(tester, PanelTab.todo),
+        button(tester, PanelTab.tracker),
       );
       await mouse.up();
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('window-right')), findsOneWidget);
-      expect(openTab(tester), PanelTab.todo);
+      expect(openTab(tester), PanelTab.tracker);
       expect(blockOn('window-right', processes), findsOneWidget);
       final layout = opened.window.layout;
       expect(layout.left, isEmpty);
-      expect(layout.blocksOf(PanelTab.todo), [
+      expect(layout.blocksOf(PanelTab.tracker), [
         CompactBlockKind.trackerReleases,
         CompactBlockKind.trackerWorking,
-        CompactBlockKind.todo,
+        CompactBlockKind.trackerBacklog,
         CompactBlockKind.trackerDeferred,
         CompactBlockKind.trackerArchive,
         processes,
@@ -2016,7 +1970,7 @@ void main() {
       expect(
         WindowLayout.decode(opened.memory.writes.last)!
             .tabMemory[noProjectPlace],
-        (tab: PanelTab.todo, folded: false),
+        (tab: PanelTab.tracker, folded: false),
       );
     });
 
@@ -2024,31 +1978,43 @@ void main() {
         'carry goes on', (tester) async {
       final opened = await open(tester);
 
-      final mouse = await carry(tester, devices, button(tester, PanelTab.todo));
+      final mouse = await carry(
+        tester,
+        devices,
+        button(tester, PanelTab.tracker),
+      );
       await tester.pump(TabRail.springDelay);
       await tester.pump();
-      expect(openTab(tester), PanelTab.todo);
-      expect(blockOn('window-right', CompactBlockKind.todo), findsOneWidget);
+      expect(openTab(tester), PanelTab.tracker);
+      expect(
+        blockOn('window-right', CompactBlockKind.trackerBacklog),
+        findsOneWidget,
+      );
       expect(blockOn('window-right', devices), findsNothing);
 
-      // Over the upper half of To Do, in the tab it opened.
+      // Over the upper half of the Backlog, in the tab it opened.
       await mouse.moveTo(
         tester
-                .getRect(blockOn('window-right', CompactBlockKind.todo))
+                .getRect(
+                  blockOn('window-right', CompactBlockKind.trackerBacklog),
+                )
                 .topCenter +
             const Offset(0, 6),
       );
       await tester.pump();
-      expect(find.byKey(const ValueKey('block-copy-todo')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('block-copy-trackerBacklog')),
+        findsOneWidget,
+      );
       await mouse.up();
       await tester.pumpAndSettle();
 
       final layout = opened.window.layout;
-      expect(layout.blocksOf(PanelTab.todo), [
+      expect(layout.blocksOf(PanelTab.tracker), [
         CompactBlockKind.trackerReleases,
         CompactBlockKind.trackerWorking,
         devices,
-        CompactBlockKind.todo,
+        CompactBlockKind.trackerBacklog,
         CompactBlockKind.trackerDeferred,
         CompactBlockKind.trackerArchive,
       ]);
@@ -2059,7 +2025,7 @@ void main() {
         CompactBlockKind.loadDesk,
       ]);
       expect(blockOn('window-right', devices), findsOneWidget);
-      expect(openTab(tester), PanelTab.todo);
+      expect(openTab(tester), PanelTab.tracker);
     });
 
     testWidgets('a block passing over a button quicker does not open it', (
@@ -2197,8 +2163,8 @@ void main() {
     await hostSays(tester, 'toggleTab', {'tab': 'source'});
     expect(openTab(tester), isNull);
     expect(find.byKey(const Key('window-right')), findsNothing);
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(openTab(tester), PanelTab.todo);
+    await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+    expect(openTab(tester), PanelTab.tracker);
     await hostSays(tester, 'toggleTab', {'tab': 'health'});
     expect(openTab(tester), PanelTab.health);
     expect(WindowLayout.decode(opened.memory.writes.last)!.rightShut, isFalse);
@@ -3707,8 +3673,6 @@ void main() {
     }) async {
       pushed = [];
       asked = [];
-      final todo = TodoBook();
-      addTearDown(todo.dispose);
       final saving = TrackerSaving(
         git: (arguments, {required folder}) async {
           asked.add(folder);
@@ -3742,10 +3706,9 @@ void main() {
           rateLimits: [_limitsJson('c1')],
         ),
         signsFollowView: true,
-        todo: todo,
         trackerSaving: saving,
       );
-      todo.showProject(project);
+      opened.shownProject.show(project);
       await tester.pumpAndSettle();
       expect(saving.shown, project, reason: "the centre's project");
       saving.debugView(project, view);
@@ -4650,13 +4613,12 @@ void main() {
     );
   });
 
-  /// The panel's To Do follows only the session open in the centre: the
+  /// The panel's tracker follows only the session open in the centre: the
   /// owner's word of 2026-10-30, «ToDo должен показывать только из открытой
   /// сессии».
   testWidgets('a page asked for leaves the panel no project of tasks', (
     tester,
   ) async {
-    final book = TodoBook(settle: const Duration(hours: 1));
     final opened = await openWindow(
       tester,
       helper,
@@ -4665,17 +4627,18 @@ void main() {
         job: '975e0f1b',
       ),
       snapshot: snapshotJson(),
-      todo: book,
     );
     expect(opened.consoles.conductor.shown, isNotNull);
-    book.showProject('/p', send: (_, {required send, onDropped}) => true);
+    opened.shownProject.show(
+      '/p',
+      send: (_, {required send, onDropped}) => true,
+    );
 
     await hostSays(tester, 'openSection', {'section': 'settings'});
     await tester.pump();
 
-    expect(book.shownProject, isNull);
-    expect(book.shownSend, isNull);
-    await closeTodoBook(tester, book);
+    expect(opened.shownProject.project, isNull);
+    expect(opened.shownProject.send, isNull);
   });
 
   // «при первом нажатии на задачу в блоке "В работе" блок пустеет… через
@@ -4685,11 +4648,10 @@ void main() {
   testWidgets('a console with no folder heard yet goes by its row\'s', (
     tester,
   ) async {
-    final book = TodoBook(settle: const Duration(hours: 1));
     final root = Directory.systemTemp.createTempSync('window_row_folder');
     addTearDown(() => root.deleteSync(recursive: true));
     final project = root.resolveSymbolicLinksSync();
-    await openWindow(
+    final opened = await openWindow(
       tester,
       helper,
       layout: WindowLayout.initial.showing(
@@ -4701,13 +4663,11 @@ void main() {
       ),
       // No folder for the job: the console has not heard it.
       world: FakeConsoleWorld(),
-      todo: book,
     );
     await tester.pump();
     await tester.pump();
 
-    expect(book.shownProject, project);
-    await closeTodoBook(tester, book);
+    expect(opened.shownProject.project, project);
   });
 
   /// A console whose viewer left by itself stands as its line while it is
@@ -5765,7 +5725,6 @@ void main() {
       String worktree,
       List<String> asked,
       List<GitWatch> made,
-      TodoBook book,
     })
   >
   openCounted(
@@ -5786,12 +5745,30 @@ void main() {
     File('$admin/commondir').writeAsStringSync('../..\n');
     Directory(worktree).createSync(recursive: true);
     File('$worktree/.git').writeAsStringSync('gitdir: $admin\n');
-    final file = File('$project/todo.md')
-      ..writeAsStringSync('- [ ] a\n- [x] b\n- [ ] c\n');
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
+    // Two open tasks, and an epic, which is none.
+    Directory('$project/.tracker').createSync();
+    helper.reply('tracker_list', {
+      'project': project,
+      'exists': true,
+      'revision': 1,
+      'git': 'ok',
+      'items': [
+        for (var number = 1; number <= 3; number++)
+          {
+            'number': number,
+            'folder': '$number',
+            'is_epic': number == 3,
+            'epic': null,
+            'title': 'Item $number',
+            'status': 'open',
+            'order': number * 1024,
+            'created': '2026-11-19 10:00',
+            'closed': null,
+          },
+      ],
+      'aliases': <String, Object?>{},
+      'notes': null,
+    });
     final asked = <String>[];
     final made = <GitWatch>[];
     final opened = await openWindow(
@@ -5814,7 +5791,6 @@ void main() {
         ..folders['975e0f1b'] = project
         ..folders['aaaa0001'] = project
         ..leavesOnWrite = {'\x1a'},
-      todo: book,
       watchGit: () {
         final watch = fakeGitWatch(
           changes: {project: 2, worktree: 5},
@@ -5824,11 +5800,8 @@ void main() {
         return watch;
       },
     );
-    opened.window.setTodoFile(project, file.path);
-    final document = book.open(file.path);
-    await settleTodoIo(tester, () => document.state is TodoReady);
     await tester.pump();
-    await settleTodoIo(tester, () => asked.any((a) => a.endsWith(' status')));
+    await settleIo(tester, () => asked.any((a) => a.endsWith(' status')));
     await drainProcesses(tester);
     return (
       opened: opened,
@@ -5836,12 +5809,11 @@ void main() {
       worktree: worktree,
       asked: asked,
       made: made,
-      book: book,
     );
   }
 
   testWidgets('Source Control counts the changes of the checkout the '
-      'session works in, To Do its open tasks', (tester) async {
+      'session works in, Tracker its open tasks', (tester) async {
     final c = await openCounted(
       tester,
       agents: [
@@ -5853,10 +5825,14 @@ void main() {
       ],
     );
 
-    expect(c.book.shownFolder, c.project, reason: 'the console\'s own folder');
+    expect(
+      c.opened.shownProject.folder,
+      c.project,
+      reason: 'the console\'s own folder',
+    );
     // The helper's row says the worktree, as the Git block reads it.
     expect(badgeText(tester, 'source'), '5');
-    expect(badgeText(tester, 'todo'), '2');
+    expect(badgeText(tester, 'tracker'), '2');
     expect(badge('health'), findsNothing);
     await endCounted(tester);
   });
@@ -5907,10 +5883,10 @@ void main() {
     expect(badgeText(tester, 'source'), '5');
 
     await hostOpensConsole(tester, 'aaaa0001');
-    await settleTodoIo(tester, () => badgeText(tester, 'source') == '2');
+    await settleIo(tester, () => badgeText(tester, 'source') == '2');
     await drainProcesses(tester);
     expect(badgeText(tester, 'source'), '2');
-    expect(badgeText(tester, 'todo'), '2');
+    expect(badgeText(tester, 'tracker'), '2');
     await c.opened.consoles.conductor.releaseAll();
     await endCounted(tester);
   });
@@ -5926,99 +5902,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(c.opened.window.layout.place, noProjectPlace);
     expect(badge('source'), findsNothing);
-    expect(badge('todo'), findsNothing);
+    expect(badge('tracker'), findsNothing);
     await endCounted(tester);
   });
 
-  /// ⌃⌘T, the To Do tab not open, opens it and hands «New task» the keys:
-  /// the window holds the field's node. ⌃⌘T
-  /// again folds the panel, and the keys the field held go back to the
-  /// console in the centre; keys held elsewhere stay there.
-  testWidgets('toggleTab todo hands the keys to New task', (tester) async {
-    final root = Directory.systemTemp.createTempSync('window_new_task');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final project = root.resolveSymbolicLinksSync();
-    final file = File('$project/todo.md')..writeAsStringSync('- [ ] a\n');
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
-    final opened = await openWindow(
-      tester,
-      helper,
-      layout: WindowLayout.initial.showing(
-        DashboardSection.overview,
-        job: '975e0f1b',
-      ),
-      snapshot: snapshotJson(),
-      world: FakeConsoleWorld()
-        ..folders['975e0f1b'] = project
-        ..leavesOnWrite = {'\x1a'},
-      todo: book,
-    );
-    opened.window.setTodoFile(project, file.path);
-    final document = book.open(file.path);
-    await settleTodoIo(tester, () => document.state is TodoReady);
-    await tester.pump();
-    expect(book.shownProject, project);
-    expect(openTab(tester), PanelTab.health);
-    final newTask = find.byKey(const Key('todo-new'));
-    FocusNode? field() => tester.widget<TextField>(newTask).focusNode;
-    // The keys away from the console first: else the scope gives them back
-    // to it by its own history once the field goes, and nothing is tested.
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
-    FocusManager.instance.primaryFocus!.unfocus();
-    await tester.pump();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, isNot('console'));
-
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(openTab(tester), PanelTab.todo);
-    expect(newTask, findsOneWidget);
-    expect(field()!.hasPrimaryFocus, isTrue);
-    final node = field()!;
-
-    // Folded with the keys in «New task»: they go back to the console, and
-    // what was typed is added on the way out (ruling 11 of the plan).
-    await tester.enterText(newTask, 'b');
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(openTab(tester), isNull);
-    expect(newTask, findsNothing);
-    expect(FocusManager.instance.primaryFocus, isNot(same(node)));
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
-    expect(document.text, '- [ ] a\n- b\n');
-
-    // Open again over another tab, the keys go to the field again.
-    await hostSays(tester, 'toggleTab', {'tab': 'health'});
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(field()!.hasPrimaryFocus, isTrue);
-
-    // Folded with the keys elsewhere: they stay where they are.
-    field()!.unfocus();
-    await tester.pump();
-    final elsewhere = FocusManager.instance.primaryFocus;
-    expect(elsewhere?.debugLabel, isNot('console'));
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(openTab(tester), isNull);
-    expect(FocusManager.instance.primaryFocus, same(elsewhere));
-
-    await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
-  });
-
-  /// Ruling 15 of `docs/records/2026-11-06-right-panel-tabs-design.md`: the
-  /// offer stands where «New task» would, and ⌃⌘T hands it the keys as the
-  /// console's panel did; ⌃⌘T again folds the panel and gives them back to
-  /// the console.
-  testWidgets('toggleTab todo hands the keys to the offer of a project not '
-      'asked yet', (tester) async {
+  /// Over a project with no tracker the tab opens on the offer of one, and
+  /// takes no keys either, by ⌃⌘T or by its button.
+  testWidgets('the tracker tab over a project with no tracker opens its '
+      'offer, the keys where they were', (tester) async {
     final root = Directory.systemTemp.createTempSync('window_offer_keys');
     addTearDown(() => root.deleteSync(recursive: true));
     final project = root.resolveSymbolicLinksSync();
     File('$project/todo.md').writeAsStringSync('- [ ] a\n');
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
     final opened = await openWindow(
       tester,
       helper,
@@ -6030,46 +5925,35 @@ void main() {
       world: FakeConsoleWorld()
         ..folders['975e0f1b'] = project
         ..leavesOnWrite = {'\x1a'},
-      todo: book,
     );
     await tester.pump();
-    expect(book.shownProject, project);
-    FocusManager.instance.primaryFocus!.unfocus();
-    await tester.pump();
+    expect(opened.shownProject.project, project);
+    String? keys() => FocusManager.instance.primaryFocus?.debugLabel;
+    expect(keys(), 'console');
+    final offer = find.byKey(const Key('tracker-start'));
 
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    await settleTodoIo(
-      tester,
-      () => find
-          .text('Found todo.md. Keep the tasks in it?')
-          .evaluate()
-          .isNotEmpty,
-    );
-    expect(openTab(tester), PanelTab.todo);
-    expect(find.byKey(const Key('todo-new')), findsNothing);
-    final keys = FocusManager.instance.primaryFocus!;
-    expect(
-      find.descendant(
-        of: find.byWidget(keys.context!.widget),
-        matching: find.byType(TodoProjectOffer),
-      ),
-      findsOneWidget,
-      reason: 'the offer has the keys',
-    );
-
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
+    await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+    expect(openTab(tester), PanelTab.tracker);
+    expect(offer, findsOneWidget);
+    expect(keys(), 'console');
+    await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
     expect(openTab(tester), isNull);
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
+    expect(keys(), 'console');
+    await tester.tap(find.byKey(const Key('tab-tracker')));
+    await tester.pumpAndSettle();
+    expect(openTab(tester), PanelTab.tracker);
+    expect(offer, findsOneWidget);
+    expect(keys(), 'console');
+    expect(badge('tracker'), findsNothing, reason: 'the file is not counted');
+    // The look for the file ends on the real loop.
+    await settleIo(
+      tester,
+      () => find.textContaining('todo.md').evaluate().isNotEmpty,
+    );
 
     await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
   });
 
-  /// Task 67 of the tracker: «при переключении на вкладку трекера всегда
-  /// открывается новая задача». Over a tracker, whose block has no field of
-  /// a new task, opening the To Do tab by ⌃⌘T or by its button opens the
-  /// tab and nothing else: no tab of a new task in the centre, the keys
-  /// where they were. A new task is the block's «+».
   // «"Удалить трекер" перенеси в Инструменты» (the owner, task 125): the
   // item names the project shown and is there while it has a tracker.
   testWidgets('Tools deletes the tracker of the project shown', (tester) async {
@@ -6087,10 +5971,6 @@ void main() {
       'aliases': <String, Object?>{},
       'notes': null,
     });
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
     final opened = await openWindow(
       tester,
       helper,
@@ -6102,10 +5982,9 @@ void main() {
       world: FakeConsoleWorld()
         ..folders['975e0f1b'] = project
         ..leavesOnWrite = {'\x1a'},
-      todo: book,
     );
     await tester.pumpAndSettle();
-    expect(book.shownProject, project);
+    expect(opened.shownProject.project, project);
     final words = lookupAppLocalizations(const Locale('en'));
     expect(
       told('setTrackerMenu', 'title').last,
@@ -6114,7 +5993,7 @@ void main() {
 
     // Asked first: Cancel keeps it.
     await hostSays(tester, 'removeTracker', {});
-    expect(find.text(words.todoTrackerRemoveTitle(name)), findsOneWidget);
+    expect(find.text(words.trackerRemoveTitle(name)), findsOneWidget);
     await tester.tap(find.text(words.stopCancel));
     await tester.pumpAndSettle();
     expect(told('trashTracker', 'folder'), isEmpty);
@@ -6125,12 +6004,9 @@ void main() {
       PlatformException(code: 'trash_failed', message: 'not allowed'),
     );
     await hostSays(tester, 'removeTracker', {});
-    await tester.tap(find.byKey(const Key('todo-remove-tracker-confirm')));
+    await tester.tap(find.byKey(const Key('remove-tracker-confirm')));
     await tester.pumpAndSettle();
-    expect(
-      find.text(words.todoTrackerRemoveFailed('not allowed')),
-      findsOneWidget,
-    );
+    expect(find.text(words.trackerRemoveFailed('not allowed')), findsOneWidget);
     await tester.tap(find.text(words.stopClose));
     await tester.pumpAndSettle();
     expect(
@@ -6141,7 +6017,7 @@ void main() {
     host.worksAgain('trashTracker');
     await hostSays(tester, 'removeTracker', {});
     Directory('$project/.tracker').deleteSync();
-    await tester.tap(find.byKey(const Key('todo-remove-tracker-confirm')));
+    await tester.tap(find.byKey(const Key('remove-tracker-confirm')));
     await tester.pumpAndSettle();
     expect(told('trashTracker', 'folder'), [
       '$project/.tracker',
@@ -6151,13 +6027,17 @@ void main() {
 
     // Nothing to delete: the item does nothing.
     await hostSays(tester, 'removeTracker', {});
-    expect(find.byKey(const Key('todo-remove-tracker-confirm')), findsNothing);
+    expect(find.byKey(const Key('remove-tracker-confirm')), findsNothing);
 
     await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
   });
 
-  testWidgets('the To Do tab over a tracker opens no new task tab', (
+  /// Task 67 of the tracker: «при переключении на вкладку трекера всегда
+  /// открывается новая задача». Over a tracker, whose block has no field of
+  /// a new task, opening the Tracker tab by ⌃⌘T or by its button opens the
+  /// tab and nothing else: no tab of a new task in the centre, the keys
+  /// where they were. A new task is the block's «+».
+  testWidgets('the Tracker tab over a tracker opens no new task tab', (
     tester,
   ) async {
     final root = Directory.systemTemp.createTempSync('window_tracker_new');
@@ -6185,10 +6065,6 @@ void main() {
       'aliases': <String, Object?>{},
       'notes': null,
     });
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
     final opened = await openWindow(
       tester,
       helper,
@@ -6200,10 +6076,9 @@ void main() {
       world: FakeConsoleWorld()
         ..folders['975e0f1b'] = project
         ..leavesOnWrite = {'\x1a'},
-      todo: book,
     );
     await tester.pumpAndSettle();
-    expect(book.shownProject, project);
+    expect(opened.shownProject.project, project);
     List<String> tabs() => [
       for (final tabs in opened.window.layout.fileTabs.values) ...tabs.files,
     ];
@@ -6211,23 +6086,23 @@ void main() {
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
 
     // By ⌃⌘T: the tracker's rows, and the console keeps the keys.
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(openTab(tester), PanelTab.todo);
+    await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+    expect(openTab(tester), PanelTab.tracker);
     expect(find.text('Kept'), findsOneWidget, reason: "the tracker's rows");
     expect(tabs(), isEmpty);
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
 
     // Folded and opened again by ⌃⌘T, then by the button from another tab
     // of the panel: still nothing in the centre.
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
+    await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
     expect(openTab(tester), isNull);
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(openTab(tester), PanelTab.todo);
+    await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+    expect(openTab(tester), PanelTab.tracker);
     await hostSays(tester, 'toggleTab', {'tab': 'health'});
     expect(openTab(tester), PanelTab.health);
-    await tester.tap(find.byKey(const Key('tab-todo')));
+    await tester.tap(find.byKey(const Key('tab-tracker')));
     await tester.pumpAndSettle();
-    expect(openTab(tester), PanelTab.todo);
+    expect(openTab(tester), PanelTab.tracker);
     expect(find.text('Kept'), findsOneWidget);
     expect(tabs(), isEmpty);
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
@@ -6238,205 +6113,6 @@ void main() {
     expect(tabs(), [trackerNewTabPath(project, 'd1')]);
 
     await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
-  });
-
-  /// The spec's «Колонка кнопок»: the To Do button does what ⌃⌘T does. It
-  /// folds the panel with the keys in «New task», the typed task added on
-  /// the way out and the keys back with the console; pressed with the
-  /// panel folded, it opens the tab and hands «New task» the keys.
-  testWidgets('the To Do button moves the keys as ⌃⌘T does', (tester) async {
-    final root = Directory.systemTemp.createTempSync('window_todo_button');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final project = root.resolveSymbolicLinksSync();
-    final file = File('$project/todo.md')..writeAsStringSync('- [ ] a\n');
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
-    final opened = await openWindow(
-      tester,
-      helper,
-      layout: WindowLayout.initial.showing(
-        DashboardSection.overview,
-        job: '975e0f1b',
-      ),
-      snapshot: snapshotJson(),
-      world: FakeConsoleWorld()
-        ..folders['975e0f1b'] = project
-        ..leavesOnWrite = {'\x1a'},
-      todo: book,
-    );
-    opened.window.setTodoFile(project, file.path);
-    final document = book.open(file.path);
-    await settleTodoIo(tester, () => document.state is TodoReady);
-    await tester.pump();
-    expect(book.shownProject, project);
-    final newTask = find.byKey(const Key('todo-new'));
-    FocusNode? field() => tester.widget<TextField>(newTask).focusNode;
-    final button = find.byKey(const Key('tab-todo'));
-    // The keys away from the console first: else the scope gives them back
-    // to it by its own history once the field goes, and nothing is tested.
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
-    FocusManager.instance.primaryFocus!.unfocus();
-    await tester.pump();
-
-    // Folded with the keys in «New task».
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(field()!.hasPrimaryFocus, isTrue);
-    await tester.enterText(newTask, 'b');
-    await tester.tap(button);
-    await tester.pumpAndSettle();
-    expect(openTab(tester), isNull);
-    expect(newTask, findsNothing);
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'console');
-    expect(document.text, '- [ ] a\n- b\n');
-
-    // Pressed with the panel folded: the keys away from the console first,
-    // else the console's having them proves nothing.
-    FocusManager.instance.primaryFocus!.unfocus();
-    await tester.pump();
-    await tester.tap(button);
-    await tester.pumpAndSettle();
-    expect(openTab(tester), PanelTab.todo);
-    expect(field()!.hasPrimaryFocus, isTrue);
-
-    await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
-  });
-
-  /// Ruling 14 of the same design: what a move left to say is seen once the
-  /// To Do block drew it, and goes as the tab does.
-  testWidgets('a move note drawn in the To Do tab is gone once the tab '
-      'comes back', (tester) async {
-    final root = Directory.systemTemp.createTempSync('window_move_note');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final project = root.resolveSymbolicLinksSync();
-    final file = File('$project/todo.md')..writeAsStringSync('- [ ] a\n');
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
-    final opened = await openWindow(
-      tester,
-      helper,
-      layout: WindowLayout.initial.showing(
-        DashboardSection.overview,
-        job: '975e0f1b',
-      ),
-      snapshot: snapshotJson(),
-      world: FakeConsoleWorld()
-        ..folders['975e0f1b'] = project
-        ..leavesOnWrite = {'\x1a'},
-      todo: book,
-    );
-    opened.window.setTodoFile(project, file.path);
-    final document = book.open(file.path);
-    await settleTodoIo(tester, () => document.state is TodoReady);
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    final note = find.byKey(const Key('todo-move-note'));
-
-    // A move refused at once: a file that is not there.
-    unawaited(
-      book.move(
-        project: project,
-        from: '$project/gone.md',
-        kept: const {},
-        onWritten: (_) {},
-      ),
-    );
-    await tester.pump();
-    expect(note, findsOneWidget);
-
-    await hostSays(tester, 'toggleTab', {'tab': 'health'});
-    await tester.pump();
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    await tester.pump();
-    expect(openTab(tester), PanelTab.todo);
-    expect(note, findsNothing);
-    expect(book.moveNote(project), isNull);
-
-    await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
-  });
-
-  /// New task typed in the project's To Do tab is a task of the project's one
-  /// document over a switch to another console of the same project: the
-  /// tab, the same place's, stays with the words in it, adds them once the
-  /// field is left, and the file gets them with the rest. The To Do plan's review of task 7, P11: the case of
-  /// two consoles held two panes side by side, and the window shows one
-  /// console at a time.
-  testWidgets('New task typed goes over a switch to a console of the same '
-      'project as a task of its file', (tester) async {
-    final root = Directory.systemTemp.createTempSync('window_two_consoles');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final project = root.resolveSymbolicLinksSync();
-    final file = File('$project/todo.md')..writeAsStringSync('- [ ] a\n');
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
-    final opened = await openWindow(
-      tester,
-      helper,
-      layout: WindowLayout.initial.showing(
-        DashboardSection.overview,
-        job: '975e0f1b',
-      ),
-      snapshot: snapshotJson(
-        agents: [
-          agentSessionJson(name: 'kj', vendor: 'claude', jobId: '975e0f1b'),
-          agentSessionJson(
-            id: 'session-2',
-            name: 'other',
-            vendor: 'claude',
-            jobId: 'aaaa0001',
-          ),
-        ],
-      ),
-      world: FakeConsoleWorld()
-        ..folders['975e0f1b'] = project
-        ..folders['aaaa0001'] = project
-        ..leavesOnWrite = {'\x1a'},
-      todo: book,
-    );
-    opened.window.setTodoFile(project, file.path);
-    final document = book.open(file.path);
-    await settleTodoIo(tester, () => document.state is TodoReady);
-    await tester.pump();
-    expect(book.shownProject, project);
-    // The project's To Do tab open, as the owner left it.
-    await tester.pump();
-    expect(opened.window.layout.place, project);
-    opened.window.openTab(PanelTab.todo);
-    await tester.pump();
-    final newTask = find.byKey(const Key('todo-new'));
-    expect(newTask, findsOneWidget);
-
-    await tester.tap(newTask);
-    await tester.enterText(newTask, 'b');
-    final firstSend = book.shownSend;
-    await hostOpensConsole(tester, 'aaaa0001');
-    await tester.pump();
-    expect(opened.consoles.conductor.shown?.job, 'aaaa0001');
-    expect(book.shownProject, project);
-    expect(book.shownSend, isNot(same(firstSend)), reason: 'B takes tasks');
-    // The same place's tab stays, and the words with it.
-    expect(opened.window.layout.place, project);
-    expect(tester.widget<TextField>(newTask).controller!.text, 'b');
-
-    // Leaving the field adds it: the owner's word of 2026-11-01, «черновик
-    // не надо делать - сохраняй сразу при выходе».
-    FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pump();
-    expect(document.text, '- [ ] a\n- b\n');
-    expect(tester.widget<TextField>(newTask).controller!.text, isEmpty);
-    expect(find.text('b'), findsOneWidget, reason: 'a row of the panel');
-    expect(file.readAsStringSync(), '- [ ] a\n', reason: 'not saved yet');
-
-    await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
-    expect(file.readAsStringSync(), '- [ ] a\n- b\n');
   });
 
   /// «File → Open in Code Editor» (⌘O) and «Show in Finder» (⌥⌘R): available
@@ -6614,44 +6290,6 @@ void main() {
     expect(world.ptys.single.written, ['\x1a']);
     expect(world.ptys.single.signals, isEmpty);
     expect(world.journal, contains('console $tty: released by ctrl-z'));
-  });
-
-  /// An edit typed a moment before Cmd-Q is on the disk when the window
-  /// answers, though the book would have waited for its settle.
-  testWidgets('Cmd-Q writes the pending tasks before the window answers', (
-    tester,
-  ) async {
-    final root = Directory.systemTemp.createTempSync('window_tasks');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final file = File('${root.path}/todo.md')..writeAsStringSync('- [ ] a\n');
-    final book = TodoBook(settle: const Duration(hours: 1));
-    final document = (await tester.runAsync(() async {
-      final document = book.open(file.path);
-      while (document.state is TodoLoading) {
-        await Future<void>.delayed(const Duration(milliseconds: 10));
-      }
-      return document;
-    }))!;
-    await openWindow(tester, helper, todo: book);
-    document.edit('- [x] a\n');
-
-    // As [hostAsks] asks, with the real loop turning for the file.
-    var answered = false;
-    unawaited(
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(
-            'saqlume/window',
-            const StandardMethodCodec().encodeMethodCall(
-              const MethodCall('beforeQuit'),
-            ),
-            (_) => answered = true,
-          ),
-    );
-    await settleTodoIo(tester, () => answered);
-
-    expect(answered, isTrue);
-    expect(file.readAsStringSync(), '- [x] a\n');
-    await closeTodoBook(tester, book);
   });
 
   /// «промпт в Беседе не сохраняется после рестарта saqlume», «можно
@@ -7104,7 +6742,6 @@ void main() {
     testWidgets('a terminal over a console leaves the panel no project of '
         'tasks, and the console back brings it back', (tester) async {
       final consoles = world()..folders['975e0f1b'] = '/Users/owner/work/kj';
-      final book = TodoBook(settle: const Duration(hours: 1));
       final opened = await openWindow(
         tester,
         helper,
@@ -7114,23 +6751,21 @@ void main() {
         ),
         snapshot: snapshotJson(),
         world: consoles,
-        todo: book,
       );
       final conductor = opened.consoles.conductor;
       await ttyIn(tester, conductor.shown!);
       await tester.pump();
-      expect(book.shownProject, isNotNull);
+      expect(opened.shownProject.project, isNotNull);
 
       await hostSays(tester, 'newTerminal', {});
       await tester.pump();
       expect(find.byType(ShellView), findsOneWidget);
-      expect(book.shownProject, isNull);
+      expect(opened.shownProject.project, isNull);
 
       consoles.ptys.last.leave();
       await tester.pumpAndSettle();
       expect(find.byType(ConsoleView), findsOneWidget);
-      expect(book.shownProject, isNotNull);
-      await closeTodoBook(tester, book);
+      expect(opened.shownProject.project, isNotNull);
     });
 
     // «на Консоль переключает только сам пользователь» (the owner's task
@@ -7208,18 +6843,20 @@ void main() {
     testWidgets("a codex in the terminal shown gives the panel its folder's "
         'tasks, and a task sent goes into its composer', (tester) async {
       final consoles = world();
-      final book = TodoBook(settle: const Duration(hours: 1));
       final window = await openWindow(
         tester,
         helper,
         snapshot: snapshotJson(),
         world: consoles,
-        todo: book,
       );
       await hostSays(tester, 'newTerminal', {});
       final opened = consoles.ptys.last;
       await tester.pump();
-      expect(book.shownProject, isNull, reason: 'a shell is no session');
+      expect(
+        window.shownProject.project,
+        isNull,
+        reason: 'a shell is no session',
+      );
 
       final terminal = find
           .byType(ShellView)
@@ -7231,26 +6868,21 @@ void main() {
       helper.publish(snapshotJson());
       await tester.pump();
       await tester.pump();
-      expect(book.shownProject, projectOf(terminal.folder));
-      expect(book.shownFolder, terminal.folder);
-      expect(book.shownJob, isNull, reason: 'codex has no job');
-      expect(book.shownSend, isNotNull);
+      expect(window.shownProject.project, projectOf(terminal.folder));
+      expect(window.shownProject.folder, terminal.folder);
+      expect(window.shownProject.job, isNull, reason: 'codex has no job');
+      expect(window.shownProject.send, isNotNull);
 
       opened.written.clear();
-      expect(
-        book.shownSend!('A task from TODO.md: a\n\nwhy', send: true),
-        isTrue,
-      );
+      expect(window.shownProject.send!('A task: a\n\nwhy', send: true), isTrue);
       await tester.pump(const Duration(milliseconds: 100));
-      expect(opened.written, [
-        '\x1b[200~A task from TODO.md: a\n\nwhy\x1b[201~',
-      ]);
+      expect(opened.written, ['\x1b[200~A task: a\n\nwhy\x1b[201~']);
       await tester.pump(const Duration(milliseconds: 500));
       expect(opened.written.last, '\r');
 
       // A Command-click only puts it into the composer: no Return after.
       opened.written.clear();
-      expect(book.shownSend!('c\n', send: false), isTrue);
+      expect(window.shownProject.send!('c\n', send: false), isTrue);
       await tester.pump(const Duration(milliseconds: 600));
       expect(opened.written, ['\x1b[200~c\n\x1b[201~']);
 
@@ -7259,14 +6891,13 @@ void main() {
       await tester.pump();
       opened.written.clear();
       expect(
-        book.shownSend!('b', send: true),
+        window.shownProject.send!('b', send: true),
         isFalse,
         reason: 'the row wears no sign',
       );
       await tester.pump(const Duration(milliseconds: 600));
       expect(opened.written, isEmpty, reason: 'no composer, no keys');
       await window.consoles.conductor.releaseAll();
-      await closeTodoBook(tester, book);
     });
 
     /// The owner's word of 2026-10-30, «заметил, что там и нижнего
@@ -7274,13 +6905,11 @@ void main() {
     testWidgets("a codex in the terminal shown has the project's terminal "
         'and its tasks, and a shell alone has neither', (tester) async {
       final consoles = world();
-      final book = TodoBook(settle: const Duration(hours: 1));
       final window = await openWindow(
         tester,
         helper,
         snapshot: snapshotJson(),
         world: consoles,
-        todo: book,
       );
       await hostSays(tester, 'newTerminal', {});
       final opened = consoles.ptys.last;
@@ -7331,7 +6960,6 @@ void main() {
       consoles.ptys[shells].leave();
       await tester.pump();
       await conductor.releaseAll();
-      await closeTodoBook(tester, book);
     });
 
     /// The owner's word of 2026-10-30, «делай первый»: no shell lives on
@@ -7341,13 +6969,11 @@ void main() {
       tester,
     ) async {
       final consoles = world();
-      final book = TodoBook(settle: const Duration(hours: 1));
       final window = await openWindow(
         tester,
         helper,
         snapshot: snapshotJson(),
         world: consoles,
-        todo: book,
       );
       await hostSays(tester, 'newTerminal', {});
       final opened = consoles.ptys.last;
@@ -7389,7 +7015,6 @@ void main() {
       expect(find.byKey(const Key('shell-terminal')), findsOneWidget);
       expect(told('setTerminalMenuAvailable', 'available').last, isFalse);
       await conductor.releaseAll();
-      await closeTodoBook(tester, book);
     });
 
     /// The owner's word of 2026-10-22: «после перезапуска окна
@@ -9745,6 +9370,117 @@ void main() {
           expect(controller.section, DashboardSection.settings);
         }
         // The closed terminal's shell is let go in its own time.
+        await tester.pump(const Duration(seconds: 3));
+        await conductor.releaseAll();
+      });
+    }
+
+    // The review of task 583, finding 3: its row is the conversation's own
+    // still, with no tty, and the terminal opened from it stayed.
+    for (final leaves in [false, true]) {
+      testWidgets('ending a conversation just opened, its window not seen '
+          'yet${leaves ? ', codex leaving meanwhile' : ''}, closes its '
+          'terminal and leaves its project', (tester) async {
+        const thread = '01a174fc-989c-7ec3-8e47-77cae6358bc1';
+        const folder = '~/work/panel';
+        Map<String, Object?> snapshot() => snapshotJson(
+          unloadedSessions: [
+            {
+              ...unloadedThreadJson(
+                threadId: thread,
+                name: 'bubble',
+                cwd: folder,
+                own: true,
+              ),
+              'conversation': {'key': 'codex:$thread', 'length': 1},
+              'ready_to_end_at': '2026-08-24T08:11:00.000Z',
+              'ending': {
+                'outcome': 'offered',
+                'at': '2026-08-24T08:11:00.000Z',
+              },
+            },
+          ],
+        );
+        final gate = Completer<void>();
+        final consoles = FakeConsoleWorld()..removalGate = gate.future;
+        addTearDown(consoles.cleanUp);
+        final opened = await openWindow(
+          tester,
+          helper,
+          world: consoles,
+          snapshot: snapshot(),
+        );
+        final controller = opened.controller;
+        final conductor = opened.consoles.conductor
+          ..codexDrafts.keep(thread, 'Check the build');
+        tester
+            .widget<CompactPanel>(find.byType(CompactPanel).first)
+            .host
+            .resumeThread(folder, thread);
+        await tester.pumpAndSettle();
+        final terminal = conductor.shellTerminals.single;
+        for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        runCodex(consoles.ptys.last);
+        opened.window.setHistoryDrawerOf(
+          'thread:$thread',
+          const HistoryDrawerPlace(full: true),
+        );
+        await tester.pumpAndSettle();
+        expect(controller.centreTerminal, terminal.id);
+
+        // A draft kept over the window's restart, on its way back and then
+        // in codex's line, is not deleted with the conversation (round 2,
+        // finding 1).
+        bool drafted() => tester
+            .widget<SessionEndCard>(find.byType(SessionEndCard))
+            .ask
+            .drafted;
+        expect(drafted(), isTrue, reason: 'on its way back');
+        conductor.codexDrafts.drop(thread);
+        consoles.ptys.last.say('\x1b[2J\x1b[H› Check the build\r\n');
+        helper.publish(snapshot());
+        await tester.pumpAndSettle();
+        expect(drafted(), isTrue, reason: "in codex's line");
+        await tester.tap(find.byKey(const Key('session-end-yes')));
+        await tester.pumpAndSettle();
+        expect(consoles.removedThreads, isEmpty);
+        // A list of codex's, or words that read as one (finding 3).
+        consoles.ptys.last.say('\x1b[2J\x1b[H› 1. Check the build\r\n');
+        helper.publish(snapshot());
+        await tester.pumpAndSettle();
+        expect(drafted(), isFalse);
+        expect(find.textContaining('Codex shows a list'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('session-end-yes')));
+        await tester.pumpAndSettle();
+        expect(consoles.removedThreads, isEmpty);
+        consoles.ptys.last.say(
+          '\x1b[2J\x1b[H› \x1b[2mAsk Codex to do anything\x1b[0m\r\n',
+        );
+        helper.publish(snapshot());
+        await tester.pumpAndSettle();
+        expect(drafted(), isFalse);
+
+        await tester.tap(find.byKey(const Key('session-end-yes')));
+        await tester.pumpAndSettle();
+        expect(consoles.removedThreads, [thread]);
+        if (leaves) {
+          consoles.ptys.last.say(
+            '\x1b]133;D;0\x07\x1b]133;A\x07% \x1b]133;B\x07',
+          );
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(conductor.shellTerminals, [
+          terminal,
+        ], reason: 'held until codex has answered');
+        gate.complete();
+        await tester.pumpAndSettle();
+
+        expect(conductor.shellTerminals, isEmpty);
+        expect(controller.centreTerminal, isNull);
+        expect(controller.centreProject, folder);
+        expect(controller.holdsCodexWindow(terminal.shell.tty), isFalse);
         await tester.pump(const Duration(seconds: 3));
         await conductor.releaseAll();
       });

@@ -182,6 +182,13 @@ and this project uses
   judges a stage's `### Who reviews {agents}` section says; the standard has
   `reviewer: codex, claude opus high` and `judge: claude opus high, codex`. The
   standard workflow is version 36.
+- **One check for a group of tasks.** Sessions ran a project's full tests, or
+  its stand, for every task. The standard workflow now has them check the tasks
+  of an epic, or of one session, as a group, by one run: the epic's plan names
+  the groups, three to five tasks in each as a rule, and a failure is traced to
+  its task, fixed there, and only what it touched is run again. An urgent or a
+  risky task is checked by itself, and so is one you ask to. A project's own
+  rules come first. The standard workflow is version 42.
 - **Commands in suggestions.** A session can suggest a command for you to run,
   written `! command`: a click runs it in the agent's console as if you had
   typed it there. In Codex too: before, the window did not know its prompt in
@@ -340,14 +347,13 @@ and this project uses
 - **A project's page.** The first row of a project's section in Agents,
   **Project**, shows the project's page in the centre: its name, its folder and
   **New session**. The right panel follows the project while the page is shown,
-  the tracker, To Do, Git and the files, even with no session in it. A section
-  is a project's when you pinned its folder, or when a session works there and
-  the folder is the main checkout of a repository or keeps a tracker; the row
-  wears GitHub's or GitLab's mark when the repository is there, and in a pinned
-  section with no session it stands where **New session** stood.
-  Files opened on the page stand in tabs beside it, the page's first tab
-  closes it, Control-Tab goes through it, and the page comes back after a
-  restart.
+  the tracker, Git and the files, even with no session in it. A section is a
+  project's when you pinned its folder, or when a session works there and the
+  folder is the main checkout of a repository or keeps a tracker; the row wears
+  GitHub's or GitLab's mark when the repository is there, and in a pinned
+  section with no session it stands where **New session** stood. Files opened
+  on the page stand in tabs beside it, the page's first tab closes it,
+  Control-Tab goes through it, and the page comes back after a restart.
 - **Make it a section.** The card of a lone session under the heading of
   another folder has a pin, **Make it a section**: it pins the folder of the
   session's project, and the session moves into a section of its own.
@@ -666,11 +672,11 @@ and this project uses
   picker opens there as before.
 - **Task tracker.** A project can keep its tasks in a `.tracker/` folder: a
   task is a folder with a `task.md` that holds the request and a conversation
-  with pasted pictures, an epic holds tasks. A task is a feature, a bug or
-  tech debt, its sign before its number in sky, red or orange. The To Do
-  block shows the tracker of a project that has one, a task opens in its own
-  tab, and **Start a tracker** or **Move to a tracker** makes one, from
-  a to-do file's open tasks if there is one. The window offers to keep the
+  with pasted pictures, an epic holds tasks. A task is a feature, a bug or tech
+  debt, its sign before its number in sky, red or orange. The **Tracker** tab
+  shows the tracker of a project that has one, a task opens in its own tab, and
+  **Start a tracker** or **Move to a tracker** makes one, from the open tasks
+  of the project's task file if there is one. The window offers to keep the
   folder out of git with `.gitignore`. Agents read it with the
   `describe_tracker` tool.
 - **Find with ⌘F.** In a markdown file's tab and in a session's History, ⌘F
@@ -976,19 +982,18 @@ and this project uses
   the session closed stand in a contour of the Archive's colour, those of an
   epic in its section.
 - **No grey on a coloured plate of the tracker.** At the top of the
-  Conversation, in a task's tab and in To Do, everything quiet on a plate in
-  a block's colour leans to that colour: the pills **OPEN**, **WAITS**,
-  **DEFERRED** and **CANCELLED**, a skipped stage's struck name, the words of
-  the archive's band, the buttons and the fields of the folder and the tags
-  on a tab's bar, the release tab's **Tasks** and its words, codex's sign
-  beside the session that holds a task, and the cards of a task, an epic and
-  a release, their line and progress bar too. A release's section
-  in To Do takes the colour of the **Releases** block. A block with no colour
-  chosen stays grey, and the colours of work, waiting and errors stay theirs.
-  An epic's progress bar, in its row and its card, is done in the colour of
-  the epic's name beside it, as the bar at the top of the Conversation is
-  done in its band's words: its green sank into a green, a yellow or a sky
-  block.
+  Conversation, in a task's tab and in the Tracker tab, everything quiet on a
+  plate in a block's colour leans to that colour: the pills **OPEN**,
+  **WAITS**, **DEFERRED** and **CANCELLED**, a skipped stage's struck name, the
+  words of the archive's band, the buttons and the fields of the folder and the
+  tags on a tab's bar, the release tab's **Tasks** and its words, codex's sign
+  beside the session that holds a task, and the cards of a task, an epic and a
+  release, their line and progress bar too. A release's section in the Tracker
+  tab takes the colour of the **Releases** block. A block with no colour chosen
+  stays grey, and the colours of work, waiting and errors stay theirs. An
+  epic's progress bar, in its row and its card, is done in the colour of the
+  epic's name beside it, as the bar at the top of the Conversation is done in
+  its band's words: its green sank into a green, a yellow or a sky block.
 - **Each task a tab of its own.** Every task, epic and release open over the
   centre is a tab of its own with a close, named by its number alone: **#13**,
   **Epic #10**, **Release #5**; the pointer on it shows its title and stage.
@@ -1210,11 +1215,18 @@ and this project uses
 
 ### Removed
 
-- **The menu bar item.** saqlume no longer puts its robot in the menu bar.
-  The status bar at the bottom of the window shows what your agents are doing
-  and the incidents, the Dock icon brings a closed window back, and a request
-  from an agent waits on its plaque in the corner of the screen while the
-  window is hidden.
+- **To Do.** saqlume no longer keeps a project's tasks in a `TODO.md` or shows
+  and edits such a file as a list: a project's tasks are in its tracker. The
+  tab is now **Tracker**, still ⌃⌘T, and its block is **Backlog**, each where
+  you put it and in the colour you gave it. In a project with no tracker,
+  **Move to a tracker** copies the open tasks of its file into a new one, the
+  sections as epics, and **Start a tracker** makes an empty one. Your files
+  stay as they are and open as any Markdown file does.
+- **The menu bar item.** saqlume no longer puts its robot in the menu bar. The
+  status bar at the bottom of the window shows what your agents are doing and
+  the incidents, the Dock icon brings a closed window back, and a request from
+  an agent waits on its plaque in the corner of the screen while the window is
+  hidden.
 
 ### Fixed
 
@@ -1233,8 +1245,8 @@ and this project uses
   unloaded takes seconds to come up, or minutes on a busy Mac, and a message
   sent meanwhile came back after ten seconds. Now it waits as long as it takes,
   through the question Claude Code may ask first, and goes by itself; the
-  Conversation shows it over the prompt, and Esc takes it back. Suggestions
-  and tasks from To Do wait with it and go in the order you sent them, your
+  Conversation shows it over the prompt, and Esc takes it back. Suggestions and
+  tasks from the tracker wait with it and go in the order you sent them, your
   answers on tasks after them. If the session never comes up, your words are
   back in the prompt.
 - **What Claude Code writes before a command shows while the command runs.** The

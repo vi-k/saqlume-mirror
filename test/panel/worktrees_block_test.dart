@@ -12,9 +12,7 @@ import 'package:saqlume/panel/blocks/worktrees_block.dart';
 import 'package:saqlume/panel/compact_block.dart'
     show RowCardActions, Subscript, flaggedColour;
 import 'package:saqlume/project/worktree_watch.dart';
-import 'package:saqlume/todo/todo_book.dart';
-
-import '../support/todo_io.dart';
+import 'package:saqlume/window/shown_project.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
@@ -22,7 +20,7 @@ void main() {
   late Directory root;
   late String home;
   late String project;
-  late TodoBook book;
+  late ShownProject shownProject;
 
   /// What git says, by the checkout's folder name and the command.
   late Map<String, Map<String, String>> said;
@@ -60,7 +58,8 @@ void main() {
     project = '$home/saqlume';
     Directory('$project/.git').createSync(recursive: true);
     File('$project/.git/HEAD').writeAsStringSync('ref: refs/heads/main\n');
-    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
+    shownProject = ShownProject();
+    addTearDown(shownProject.dispose);
     asked = [];
     forgot = [];
     said = {
@@ -132,7 +131,7 @@ void main() {
                   shrinkWrap: true,
                   children: [
                     WorktreesBlock(
-                      book: book,
+                      shown: shownProject,
                       sessions: sessions,
                       home: home,
                       watch: watch,
@@ -184,7 +183,7 @@ void main() {
 
   void blockTest(String description, Future<void> Function(WidgetTester) body) {
     testWidgets(description, (tester) async {
-      await closingTodoBook(tester, () => book, () => body(tester));
+      await body(tester);
     }, variant: _macOS);
   }
 
@@ -211,7 +210,7 @@ void main() {
   blockTest('a project outside git says so', (tester) async {
     final plain = '$home/plain';
     Directory(plain).createSync();
-    book.showProject(plain);
+    shownProject.show(plain);
     await pumpBlock(tester);
     expect(find.text('plain is not in git'), findsOneWidget);
     expect(asked, isEmpty);
@@ -231,7 +230,7 @@ void main() {
     entry('gone', '$home/gone', folder: false);
     said['answer-keys'] = {'rev-list': '3\t4\n'};
     said['tez-hotfix'] = {'status': ' M x\u0000'};
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(
       tester,
       sessions: [
@@ -310,7 +309,7 @@ void main() {
       'rev-list': '0\t383\n',
       'status': ' M a\u0000 M b\u0000',
     };
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(
       tester,
       width: 320,
@@ -393,7 +392,7 @@ void main() {
 
   blockTest("a card names the sessions in its checkout as links with their "
       "program's sign", (tester) async {
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(
       tester,
       sessions: [
@@ -418,7 +417,7 @@ void main() {
 
   blockTest("a session's sign stays on the line of its name, and the knot is "
       'as much smaller than the spark as on a row', (tester) async {
-    book.showProject(project);
+    shownProject.show(project);
     const ids = ['claude-1', 'codex-1', 'claude-2', 'codex-2'];
     await pumpBlock(
       tester,
@@ -484,7 +483,7 @@ void main() {
       said[name] = {'rev-list': '0\t3\n', 'status': ' M a\u0000'};
     }
     said['stuck'] = {'rev-list': '0\t1\n', 'status': 'UU a\u0000'};
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(
       tester,
       sessions: [
@@ -532,7 +531,7 @@ void main() {
     entry('old-one', '$claude/old-one');
     entry('busy', '$claude/busy');
     said['busy'] = {'status': ' M x\u0000'};
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     final hover = hovering(tester);
 
@@ -558,7 +557,7 @@ void main() {
   });
 
   blockTest("the editor's button names the editor chosen", (tester) async {
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester, editorName: 'Cursor');
     await hovering(tester)(project);
     expect(find.byTooltip('Open in Cursor'), findsOneWidget);
@@ -567,7 +566,7 @@ void main() {
   blockTest("there is no editor's button while the Mac has no editor", (
     tester,
   ) async {
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester, editor: false);
     await hovering(tester)(project);
     expect(find.byKey(Key('worktree-terminal-$project')), findsOneWidget);
@@ -579,7 +578,7 @@ void main() {
     final claude = '$project/.claude/worktrees';
     entry('just-merged', '$claude/just-merged', moved: Duration(minutes: 59));
     entry('old-one', '$claude/old-one');
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     double top(String path) =>
         tester.getTopLeft(find.byKey(ValueKey('worktree-$path'))).dy;
@@ -618,7 +617,7 @@ void main() {
       'branch', (tester) async {
     final away = '$project/.claude/worktrees/old-one';
     entry('old-one', away);
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     await hovering(tester)(away);
     asked.clear();
@@ -651,7 +650,7 @@ void main() {
     final away = '$project/.claude/worktrees/old-one';
     entry('old-one', away);
     said['saqlume']!['worktree'] = '!fatal: it has changes';
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     await hovering(tester)(away);
     await tester.tap(find.byKey(Key('worktree-remove-$away')));
@@ -668,7 +667,7 @@ void main() {
     final gone = '$project/.claude/worktrees/gone';
     entry('gone', gone, folder: false);
     entry('other-gone', '$project/.claude/worktrees/other-gone', folder: false);
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     await hovering(tester)(gone);
     expect(find.byKey(Key('worktree-terminal-$gone')), findsNothing);
@@ -698,7 +697,7 @@ void main() {
     said['saqlume'] = {
       'worktree': '!fatal: cannot remove a locked working tree',
     };
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     await hovering(tester)(gone);
     await tester.tap(find.byKey(Key('worktree-forget-$gone')));
@@ -716,7 +715,7 @@ void main() {
     File('$project/.git/worktrees/away/HEAD')
         .writeAsStringSync('${'0123456789abcdef' * 2}01234567\n');
     said['away'] = {'status': '?? new\u0000'};
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     expect(rowTexts(tester, away), ['away', '0123456', 'merged', '✎1']);
   });
@@ -728,7 +727,7 @@ void main() {
       'rev-list': '12\t4\n',
       'status': 'M  a\u0000 M b\u0000?? c\u0000',
     };
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     asked.clear();
 
@@ -762,7 +761,7 @@ void main() {
 
   blockTest("the main checkout's card says its upstream", (tester) async {
     said['saqlume'] = {'status': ''};
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);

@@ -11,8 +11,8 @@ import '../panel/compact_block.dart'
     show headingBand, loudIn, quietIn, smaller, tintedGround, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/cut_line.dart';
+import '../shared/row_parts.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
-import '../todo/todo_row_parts.dart' show todoMarkWidth;
 import '../tracker/tracker_model.dart' show TrackerStatus;
 import '../tracker/tracker_review_bar.dart' show trackerReviewRowLine;
 import '../tracker/tracker_row_parts.dart'
@@ -238,7 +238,7 @@ abstract final class HeldMeasures {
 
   /// The cell of a task's sign, and the room between it and the number, as
   /// the mock has them.
-  static const signCell = Size(todoMarkWidth, 16);
+  static const signCell = Size(rowMarkWidth, 16);
   static const signGap = 3.0;
 
   /// How far under the top of a plate's first line its state's pill

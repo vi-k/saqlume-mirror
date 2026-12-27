@@ -314,7 +314,7 @@ enum AgentSign {
   cross,
 
   /// A speech bubble, outlined, its tail at the bottom left: the button
-  /// beside a To Do task's [cross] that opens the task's comment. The
+  /// beside a task's [cross] that opens the task's comment. The
   /// owner's word of 2026-10-30: «добавь значок комментария рядом с ×».
   comment,
 
@@ -491,11 +491,8 @@ enum AgentSign {
   swatchRing,
 
   /// An arrow turning back on itself, ↺: «as it was», which takes the
-  /// owner's colour of a section away; and the To Do's undo.
+  /// owner's colour of a section away.
   undo,
-
-  /// [undo] turned over, ↻: the To Do's redo.
-  redo,
 
   /// Two arrows chasing each other round a circle, 🔁: the rule a periodic
   /// task runs by (task 84), on its button in the task's tab.
@@ -601,8 +598,13 @@ enum AgentSign {
   /// of a leased phone in the Devices block just above.
   gauge,
 
-  /// Two lines of a list, a tick before each. Before the name of the To Do
-  /// block.
+  /// A line of those who wait: three rows, a dot before each, the first dot a
+  /// step larger, whose turn it is. Before the name of the Queues block (task
+  /// 544).
+  queue,
+
+  /// Two lines of a list, a tick before each. Before the name of the
+  /// Backlog block.
   checklist,
 
   /// A tree: a solid crown of three rounds on a trunk. Before the name of
@@ -1723,6 +1725,9 @@ class _SignPainter extends CustomPainter {
   static const _gaugeNeedle = 58.0;
   static const _gaugeHub = 19.0;
 
+  /// The rows of [AgentSign.queue]: where each stands.
+  static const _queueRows = [66.0, 121.0, 176.0];
+
   /// The person of [AgentSign.login]: the head, and the shoulders the upper
   /// half of an oval, a gap between them. Left of the middle, to leave room
   /// for the round arrow at the right of their foot, which the person is
@@ -2346,11 +2351,9 @@ class _SignPainter extends CustomPainter {
       case AgentSign.swatchRing:
         canvas.drawCircle(_ringCentre, _ringRadius - 10, _stroke(20));
       // Bolder than the arrows of [AgentSign.mismatch], by the owner's word of
-      // 2026-10-30 on the buttons of To Do: «линии пожирнее».
+      // 2026-10-30 on the buttons of the task list: «линии пожирнее».
       case AgentSign.undo:
         _arcArrow(canvas, math.pi * 0.75, -math.pi * 1.5, width: 20);
-      case AgentSign.redo:
-        _arcArrow(canvas, math.pi * 0.25, math.pi * 1.5, width: 20);
       case AgentSign.repeat:
         _arcArrow(canvas, -math.pi * 0.95, math.pi * 0.7, width: 18);
         _arcArrow(canvas, math.pi * 0.05, math.pi * 0.7, width: 18);
@@ -2614,6 +2617,12 @@ class _SignPainter extends CustomPainter {
             _stroke(_gaugeStroke),
           )
           ..drawCircle(_gaugeAt, _gaugeHub, _fill);
+      case AgentSign.queue:
+        for (final (at, row) in _queueRows.indexed) {
+          canvas
+            ..drawCircle(Offset(76, row), at == 0 ? 19 : 13, _fill)
+            ..drawLine(Offset(116, row), Offset(208, row), _stroke(18));
+        }
       case AgentSign.login:
         final tip = _loginTurn + const Offset(-30, _loginTurnRadius);
         canvas

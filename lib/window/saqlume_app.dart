@@ -11,11 +11,13 @@ import '../dashboard/dashboard_theme.dart';
 import '../launch/launch_controller.dart';
 import '../launch/limits_poller.dart';
 import '../panel/blocks/agent_marks.dart';
+import '../project/git_ignore_offers.dart';
 import '../project/git_watch.dart';
-import '../todo/todo_book.dart';
+import '../project/watched_file.dart';
 import '../tracker/tracker_saving.dart';
 import 'agent_versions.dart';
 import 'saqlume_window.dart';
+import 'shown_project.dart';
 import 'window_controller.dart';
 
 /// The application: one window in the language and the theme the owner
@@ -28,7 +30,9 @@ class SaqlumeApp extends StatelessWidget {
     required this.consoles,
     required this.links,
     required this.bottoms,
-    required this.todo,
+    required this.shownProject,
+    required this.watchedFiles,
+    required this.gitIgnore,
     this.watchGit,
     required this.launches,
     required this.chooseFolder,
@@ -53,7 +57,9 @@ class SaqlumeApp extends StatelessWidget {
   final BottomMemory bottoms;
 
   /// The task files of the projects, one live document each.
-  final TodoBook todo;
+  final ShownProject shownProject;
+  final WatchedFiles watchedFiles;
+  final GitIgnoreOffers gitIgnore;
 
   /// Makes the window's own watch of the console's checkout; none, a real
   /// one.
@@ -112,7 +118,9 @@ class SaqlumeApp extends StatelessWidget {
         consoles: consoles,
         links: links,
         bottoms: bottoms,
-        todo: todo,
+        shownProject: shownProject,
+        watchedFiles: watchedFiles,
+        gitIgnore: gitIgnore,
         watchGit: watchGit,
         launches: launches,
         chooseFolder: chooseFolder,

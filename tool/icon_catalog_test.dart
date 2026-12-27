@@ -39,8 +39,9 @@ const materialGlyphs = <(String, IconData)>[
   ('Explorer', Icons.folder_copy_outlined),
   ('Здоровье', Icons.monitor_heart_outlined),
   ('Source Control', Icons.call_split),
-  ('To Do', Icons.checklist),
+  ('Трекер', Icons.checklist),
   ('Сценарии', Icons.play_circle_outline),
+  ('Очереди', Icons.format_list_numbered),
   ('Изменения', Icons.difference_outlined),
   ('Другая копия', Icons.warning_amber_rounded),
   ('Скрыть', Icons.close),
@@ -145,6 +146,7 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.chip ||
     AgentSign.phone ||
     AgentSign.gauge ||
+    AgentSign.queue ||
     AgentSign.checklist ||
     AgentSign.tree ||
     AgentSign.plusMinus ||
@@ -216,7 +218,6 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.finder ||
     AgentSign.finderSolid ||
     AgentSign.undo ||
-    AgentSign.redo ||
     // A repeating routine's arrows in its violet (task 393).
     AgentSign.repeat => [('', trackerRoutineColour(b), null)],
     // A routine of one run's alarm clock in its violet (tasks 324 and

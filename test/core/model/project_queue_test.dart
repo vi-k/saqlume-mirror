@@ -1,0 +1,145 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/core/model/project_queue.dart';
+import 'package:saqlume/core/model/snapshot.dart';
+
+import '../../support/snapshot_fixtures.dart';
+
+/// The projects' queues and what sessions ask about them as the window reads
+/// them (task 544): softly, as the desk of the heavy runs.
+void main() {
+  Snapshot read({List<Object?>? queues, List<Object?>? proposals}) =>
+      Snapshot.fromJson(
+        snapshotJson(queues: queues, queueProposals: proposals),
+      );
+
+  test('a helper that shows no queues is told from one that has none', () {
+    expect(read().queues, isNull);
+    expect(read(queues: []).queues, isEmpty);
+    expect(read().queueProposals, isEmpty);
+  });
+
+  test('a queue is read with its desk and what allowed it', () {
+    final queue = read(
+      queues: [
+        queueJson(
+          held: true,
+          waiting: [
+            {
+              'token': 'w1',
+              'position': 1,
+              'cwd': '/p/app',
+              'label': 'land.sh',
+              'command': ['scripts/land.sh'],
+              'since': fixedCapturedAt,
+            },
+          ],
+        ),
+      ],
+    ).queues!.single;
+    expect(queue.project, '/p/app');
+    expect(queue.name, 'landing');
+    expect(queue.purpose, 'Вливание в main, по одному');
+    expect(queue.allowed.words, 'да, заводи');
+    expect(queue.allowed.sessionName, 'app-12');
+    expect(queue.desk.held, isTrue);
+    expect(queue.desk.waiting.single.label, 'land.sh');
+    expect(queue.busy, isTrue);
+  });
+
+  test('one allowed by a press has no words, and an empty one is not busy', () {
+    final queue = read(queues: [queueJson(words: null, sessionName: null)])
+        .queues!
+        .single;
+    expect(queue.allowed.words, isNull);
+    expect(queue.allowed.sessionName, isNull);
+    expect(queue.busy, isFalse);
+  });
+
+  test('a place taken past the helper makes a queue busy', () {
+    final queue = read(
+      queues: [
+        queueJson(
+          outside: [
+            {'place': 1},
+          ],
+        ),
+      ],
+    ).queues!.single;
+    expect(queue.busy, isTrue);
+  });
+
+  test('a queue that cannot be read is left out, the rest stand', () {
+    final got = read(
+      queues: [
+        queueJson(name: 'one')..remove('purpose'),
+        queueJson(name: 'two')..remove('desk'),
+        7,
+        queueJson(name: 'three'),
+      ],
+    ).queues!;
+    expect(got.map((queue) => queue.name), ['three']);
+  });
+
+  test('equal queues are equal, others are not', () {
+    ProjectQueue one(Map<String, Object?> json) =>
+        ProjectQueue.tryFromJson(json)!;
+    expect(one(queueJson()), one(queueJson()));
+    expect(one(queueJson()).hashCode, one(queueJson()).hashCode);
+    for (final other in [
+      queueJson(project: '/p/other'),
+      queueJson(name: 'other'),
+      queueJson(purpose: 'other'),
+      queueJson(words: null),
+      queueJson(held: true),
+    ]) {
+      expect(one(queueJson()), isNot(one(other)));
+    }
+    expect(queueId('/p/app', 'a'), isNot(queueId('/p/ap', 'pa')));
+  });
+
+  test('a proposal is read with what the queue was', () {
+    final asked = read(
+      proposals: [
+        queueProposalJson(
+          kind: 'change',
+          places: 2,
+          placesWas: 1,
+          purposeWas: 'Вливание',
+          session: 'claude-1',
+        ),
+        queueProposalJson(
+          id: 'ask-2',
+          kind: 'remove',
+          places: null,
+          purpose: null,
+          placesWas: 1,
+          purposeWas: 'Вливание',
+          sessionName: null,
+          foreign: true,
+        ),
+      ],
+    ).queueProposals;
+    expect(asked.first.kind, QueueProposalKind.change);
+    expect(asked.first.places, 2);
+    expect(asked.first.placesWas, 1);
+    expect(asked.first.purposeWas, 'Вливание');
+    expect(asked.first.session, 'claude-1');
+    expect(asked.first.foreign, isFalse);
+    expect(asked.last.kind, QueueProposalKind.remove);
+    expect(asked.last.places, isNull);
+    expect(asked.last.foreign, isTrue);
+  });
+
+  test('a proposal that does not say what it would do is not shown', () {
+    final asked = read(
+      proposals: [
+        queueProposalJson(kind: 'rename'),
+        queueProposalJson(places: null),
+        queueProposalJson(purpose: null),
+        queueProposalJson()..remove('id'),
+        queueProposalJson(id: 'good'),
+      ],
+    ).queueProposals;
+    expect(asked.map((proposal) => proposal.id), ['good']);
+  });
+}

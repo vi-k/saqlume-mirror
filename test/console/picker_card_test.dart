@@ -567,7 +567,7 @@ void main() {
     );
     await tester.pump();
 
-    // The window quits: Cmd-Q lets the keys go from the To Do rows, it
+    // The window quits: Cmd-Q lets the keys go from the tracker's fields, it
     // stops being the key window, and the app goes away, and Flutter parks
     // the keys on its root for each.
     SaqlumeWindow.letTheKeysGoForQuit();

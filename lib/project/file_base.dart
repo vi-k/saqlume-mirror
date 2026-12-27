@@ -5,8 +5,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../console/project_files.dart';
-import '../todo/todo_text.dart';
 import 'folder_watcher.dart';
+import 'text_bytes.dart';
 import 'worktree_facts.dart';
 import 'worktree_watch.dart' show FolderWatch;
 
@@ -67,7 +67,7 @@ final class FileBase {
 /// as git would write it in the checkout — its line ends by
 /// `.gitattributes`, its smudge filters run: without them a file of
 /// `eol=crlf` or of LFS would be all changed — and read as the tab reads
-/// the file ([readTodoBytes]): a mark first gone, a file all in `\r\n`
+/// the file ([readTextBytes]): a mark first gone, a file all in `\r\n`
 /// read with `\n` (the review of task 27's design, finding 2). A path the
 /// commit has not is asked of `git check-ignore`: ignored, it has no base;
 /// else of the index, whether git took it for a file renamed, whose base is
@@ -209,7 +209,7 @@ class FileBases extends ChangeNotifier {
   }
 
   /// Asks git for [path]'s base: a link's is its target's, as its tab
-  /// reads the target (`TodoDocument`), not the link's own words (the
+  /// reads the target ([WatchedFile]), not the link's own words (the
   /// review of task 27's code, finding 8).
   Future<FileBase> _ask(String link) async {
     final run = _run!;
@@ -261,7 +261,7 @@ class FileBases extends ChangeNotifier {
       'HEAD:$inside',
     ], folder: checkout);
     if (said.code != 0) return null;
-    return switch (readTodoBytes(said.out)) {
+    return switch (readTextBytes(said.out)) {
       final read? => FileBase(read.text),
       null => FileBase.none,
     };

@@ -16,7 +16,6 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   /// Circles that are not buttons.
   const circles = <String, String>{
-    'lib/todo/todo_pane.dart': 'the dots of a handle',
     'lib/tracker/tracker_epic_tasks.dart':
         'the dot of a tab whose epic waits for the owner',
   };
@@ -37,7 +36,6 @@ void main() {
       2,
       'the headings of a block and of a section, clipped by their band',
     ),
-    'lib/todo/todo_row_parts.dart': (1, 'the row that folds the done tasks'),
     'lib/window/file_tabs_bar.dart': (1, 'a tab'),
     'lib/window/old_versions_strip.dart': (1, 'a strip across the side'),
   };

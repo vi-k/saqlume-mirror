@@ -51,7 +51,7 @@ import 'shell_place.dart' show ShellKind;
 /// What stands round an agent in the centre — Claude Code's console, or
 /// codex in a terminal of the window — its [child]: the project's terminal
 /// under it. With no [job] the child stands alone: a launch has none yet,
-/// and a terminal with no codex in it is no agent's. The project's To Do
+/// and a terminal with no codex in it is no agent's. The project's tracker
 /// stands in the right panel's tab, not here: the owner's word of
 /// 2026-11-06.
 ///
@@ -975,7 +975,7 @@ final class _AgentFrameState extends State<AgentFrame> {
     );
   }
 
-  /// The agent with its To Do, the line of [session]'s state, then the
+  /// The agent, the line of [session]'s state, then the
   /// terminal's strip and the terminal. A drag of the terminal's strip by [below]
   /// points moves its share by one.
   Widget _column(

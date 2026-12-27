@@ -1,7 +1,7 @@
 // Task 265: nothing inside a tracker's coloured plate keeps the theme's
 // grey. The same places — the Conversation's header in its three views,
 // the heading of a tab of a task, an epic, a release and an archived task,
-// the To Do panel with its cards — are drawn twice, each block in another
+// the Tracker panel with its cards — are drawn twice, each block in another
 // colour, and every colour a widget there is given must move with the
 // plate's ([expectTintFollows]); none may be a colour of the Agents block's
 // own fractions in place of the tracker's ([trackerQuietLean]).
@@ -236,14 +236,14 @@ Map<String, Object?> _itemJson(int number) => number == 236
 /// another colour in the second.
 const _one = <CompactBlockKind, DrawerColour>{
   CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.teal),
-  CompactBlockKind.todo: DrawerColour.hue(SectionHue.sky),
+  CompactBlockKind.trackerBacklog: DrawerColour.hue(SectionHue.sky),
   CompactBlockKind.trackerReleases: DrawerColour.hue(SectionHue.violet),
   CompactBlockKind.trackerArchive: DrawerColour.hue(SectionHue.mutedGreen),
   CompactBlockKind.trackerDeferred: DrawerColour.hue(SectionHue.mutedOrange),
 };
 const _other = <CompactBlockKind, DrawerColour>{
   CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.violet),
-  CompactBlockKind.todo: DrawerColour.hue(SectionHue.orange),
+  CompactBlockKind.trackerBacklog: DrawerColour.hue(SectionHue.orange),
   CompactBlockKind.trackerReleases: DrawerColour.hue(SectionHue.teal),
   CompactBlockKind.trackerArchive: DrawerColour.hue(SectionHue.mutedSky),
   CompactBlockKind.trackerDeferred: DrawerColour.hue(SectionHue.mutedGreen),
@@ -534,7 +534,7 @@ Future<void> _tab(
 
 const _workingBlocks = [
   (CompactBlockKind.trackerWorking, TrackerRowsView.working),
-  (CompactBlockKind.todo, TrackerRowsView.backlog),
+  (CompactBlockKind.trackerBacklog, TrackerRowsView.backlog),
   (CompactBlockKind.trackerReleases, TrackerRowsView.releases),
 ];
 const _restingBlocks = [
@@ -543,9 +543,9 @@ const _restingBlocks = [
   (CompactBlockKind.trackerReleases, TrackerRowsView.releases),
 ];
 
-/// The To Do panel: [shown] blocks, each on its ground in its colour, the
+/// The Tracker panel: [shown] blocks, each on its ground in its colour, the
 /// cards of the rows of [hovers] open beside them, keyed `card-<id>`.
-Future<void> _todo(
+Future<void> _tracker(
   WidgetTester tester,
   _Env env,
   Brightness b,
@@ -1035,24 +1035,24 @@ void main() {
       }
 
       for (final (name, shown) in [
-        ('In progress, To Do, Releases', _workingBlocks),
+        ('In progress, Backlog, Releases', _workingBlocks),
         ('Deferred, Archive, Releases', _restingBlocks),
       ]) {
-        testWidgets('To Do: $name', (tester) async {
+        testWidgets('Tracker: $name', (tester) async {
           addTearDown(tester.view.reset);
           final env = await _setup(tester);
           await expectTintFollows(
             tester,
             b,
-            (blocks) => _todo(tester, env, b, blocks, shown: shown),
+            (blocks) => _tracker(tester, env, b, blocks, shown: shown),
             find.byType(TrackerRows),
-            place: 'To Do: $name',
+            place: 'Tracker: $name',
           );
           await _teardown(tester, env);
         });
       }
 
-      testWidgets('To Do: the cards of a task, an epic and a release', (
+      testWidgets('Tracker: the cards of a task, an epic and a release', (
         tester,
       ) async {
         addTearDown(tester.view.reset);
@@ -1060,7 +1060,7 @@ void main() {
         await expectTintFollows(
           tester,
           b,
-          (blocks) => _todo(
+          (blocks) => _tracker(
             tester,
             env,
             b,
@@ -1074,7 +1074,7 @@ void main() {
             ],
           ),
           _keyed(RegExp(r'^card-')),
-          place: 'To Do: the cards',
+          place: 'Tracker: the cards',
         );
         await _teardown(tester, env);
       });
@@ -1088,7 +1088,7 @@ void main() {
     final env = await _setup(tester);
     for (final b in Brightness.values) {
       await tester.pumpWidget(const SizedBox.shrink());
-      await _todo(tester, env, b, const {}, shown: _workingBlocks);
+      await _tracker(tester, env, b, const {}, shown: _workingBlocks);
       final theme = _theme(b);
       final grey = defaultSectionPaint.colour(b);
       final pill = tester.widget<TrackerPill>(

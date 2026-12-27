@@ -186,7 +186,9 @@ void main() {
         home: BlockColoursScope(
           chosen: const {
             CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.sky),
-            CompactBlockKind.todo: DrawerColour.hue(SectionHue.violet),
+            CompactBlockKind.trackerBacklog: DrawerColour.hue(
+              SectionHue.violet,
+            ),
             CompactBlockKind.trackerDeferred: DrawerColour.hue(
               SectionHue.yellow,
             ),
@@ -284,7 +286,7 @@ void main() {
 
     CompactBlockKind? of(int number) => plate(tester, number).keyed.task.block;
     expect(of(11), CompactBlockKind.trackerWorking);
-    expect(of(12), CompactBlockKind.todo);
+    expect(of(12), CompactBlockKind.trackerBacklog);
     expect(of(13), CompactBlockKind.trackerDeferred);
     expect(of(20), CompactBlockKind.trackerArchive);
     expect(of(30), CompactBlockKind.trackerArchive);
@@ -553,7 +555,7 @@ void main() {
       ],
     );
     expect(drawn(tester), [7, 7]);
-    expect(find.text(words.todoTrackerTwoFolders), findsNWidgets(2));
+    expect(find.text(words.trackerTwoFolders), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
 

@@ -409,7 +409,7 @@ void main() {
     expect(arguments['viewExplorer'], 'Explorer');
     expect(arguments['viewHealth'], 'Health');
     expect(arguments['viewSource'], 'Source Control');
-    expect(arguments['viewTodo'], 'To Do');
+    expect(arguments['viewTracker'], 'Tracker');
     expect(arguments.containsKey('viewRightPanel'), isFalse);
     expect(arguments['viewPanels'], 'Panels');
     expect(arguments['viewPreferences'], 'Settings…');
@@ -575,38 +575,18 @@ void main() {
     ]);
   });
 
-  test('asks the host for a task file, starting where it is told', () async {
-    final host = FakeNativeHost()..reply('chooseTodoFile', '/p/todo.md');
+  test('asks the host for a place for a new file under a name', () async {
+    final host = FakeNativeHost()..reply('chooseNewFile', '/p/log.gz');
 
     expect(
-      await const NativeControl().chooseTodoFile(startingAt: '/p'),
-      '/p/todo.md',
-    );
-    expect(host.calls.single.method, 'chooseTodoFile');
-    expect(host.calls.single.arguments, {'startingAt': '/p'});
-
-    host.reply('chooseTodoFile', null);
-    expect(
-      await const NativeControl().chooseTodoFile(startingAt: '/p'),
-      isNull,
-    );
-  });
-
-  test('asks the host for a new task file under a name', () async {
-    final host = FakeNativeHost()..reply('chooseNewTodoFile', '/p/TODO.md');
-
-    expect(
-      await const NativeControl().chooseNewTodoFile(
+      await const NativeControl().chooseNewFile(
         startingAt: '/p',
-        name: 'TODO.md',
+        name: 'log.gz',
       ),
-      '/p/TODO.md',
+      '/p/log.gz',
     );
-    expect(host.calls.single.method, 'chooseNewTodoFile');
-    expect(host.calls.single.arguments, {
-      'startingAt': '/p',
-      'name': 'TODO.md',
-    });
+    expect(host.calls.single.method, 'chooseNewFile');
+    expect(host.calls.single.arguments, {'startingAt': '/p', 'name': 'log.gz'});
   });
 
   test(
@@ -708,8 +688,9 @@ const _view = ViewMenuLabels(
   revealInFinder: 'Show in Finder',
   explorer: 'Explorer',
   source: 'Source Control',
-  todo: 'To Do',
+  tracker: 'Tracker',
   routines: 'Routines',
+  queues: 'Queues',
   changesTab: 'Changes',
   panels: 'Panels',
   tools: 'Tools',

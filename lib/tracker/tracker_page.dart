@@ -572,8 +572,8 @@ TrackerPage trackerPage(
         .replaceAll(RegExp(r'\n{3,}'), '\n\n');
     if (putPicture) pictures.add(put.file);
     final verdict = switch (entry.author) {
-      'verdict accepted' => words.todoTrackerAuthorAccepted,
-      'verdict returned' => words.todoTrackerAuthorReturned,
+      'verdict accepted' => words.trackerAuthorAccepted,
+      'verdict returned' => words.trackerAuthorReturned,
       _ => null,
     };
     // Another session's words (task 252): its name before the time.
@@ -607,7 +607,7 @@ TrackerPage trackerPage(
       final of = trackerQuotedBy(task, index, quote);
       quoted = of != null && shows(of) ? of : null;
       final gist = quote.text == '(picture)'
-          ? words.todoTrackerPicture
+          ? words.trackerPicture
           : quote.text.replaceAll(RegExp(r'\s+'), ' ').trim();
       // The first lines of a frame stop before its time; its room stands
       // over them.
@@ -627,7 +627,7 @@ TrackerPage trackerPage(
         ? said
         : said.isEmpty
         ? verdict
-        : words.todoTrackerVerdictSays(verdict, said);
+        : words.trackerVerdictSays(verdict, said);
     // A request with no words, which the owner can give it, says what goes
     // there, quieter, as its field did.
     final hint = asked && said.isEmpty && pictures.isEmpty && requestEdits;
@@ -705,13 +705,13 @@ TrackerPage trackerPage(
           )
         : null;
     var body = hint
-        ? _plain(words.todoTrackerRequestHint)
+        ? _plain(words.trackerRequestHint)
         : edited != null
         ? edited.text
         : gone
-        ? _plain(words.todoTrackerNoteFileGone(put.by, put.file))
+        ? _plain(words.trackerNoteFileGone(put.by, put.file))
         : put != null && !putPicture
-        ? _plain(words.todoTrackerNoteFile(put.by, _fileMark))
+        ? _plain(words.trackerNoteFile(put.by, _fileMark))
               .replaceFirst(_fileMark, '[${_plain(put.file)}](${put.file})')
         : brief != null
         ? _plain(
@@ -1005,7 +1005,7 @@ String _goneFilesPlain(
   _fileLink,
   (match) => files.contains(match[2])
       ? match[0]!
-      : words.todoTrackerFileGone(_linkingNothing(match[1]!)),
+      : words.trackerFileGone(_linkingNothing(match[1]!)),
 );
 
 /// [label], a link's words, with its numbers and routines' keys words when
@@ -1146,7 +1146,7 @@ String trackerGist(AppLocalizations words, TrackerEntry reply) {
   final rest = trackerSplitQuote(reply.text).rest;
   final said = rest.replaceAll(trackerPictureLink, '').trim();
   if (said.isEmpty) {
-    return trackerPictureLink.hasMatch(rest) ? words.todoTrackerPicture : '';
+    return trackerPictureLink.hasMatch(rest) ? words.trackerPicture : '';
   }
   final line = said.split('\n').first.trim();
   return line == said ? line : '$line…';
@@ -1271,7 +1271,7 @@ String trackerNoted(
     return place;
   }
   if (_runNoted(words, said) case final run?) return run;
-  if (said == 'created') return words.todoTrackerNoteCreated(kind);
+  if (said == 'created') return words.trackerNoteCreated(kind);
   if (said == 'closed by the owner') {
     return words.trackerNoteClosedByOwner(kind);
   }
@@ -1283,28 +1283,28 @@ String trackerNoted(
     return words.trackerNoteClosedWithEpic('#${m[1]}');
   }
   if (said == 'released by owner') {
-    return words.todoTrackerNoteReleasedByOwner;
+    return words.trackerNoteReleasedByOwner;
   }
   // The owner deleted the session that held it (task 193).
   if (said == 'session removed by owner') {
-    return words.todoTrackerNoteSessionRemoved(kind);
+    return words.trackerNoteSessionRemoved(kind);
   }
   // The owner's deferral and its undoing (task 76).
-  if (said == 'deferred by the owner') return words.todoTrackerNoteDeferred;
+  if (said == 'deferred by the owner') return words.trackerNoteDeferred;
   if (said == 'put back in the plan by the owner') {
-    return words.todoTrackerNotePlanned;
+    return words.trackerNotePlanned;
   }
   if (_plannedOnTheOwnersWord.firstMatch(said) case final planned?) {
-    return words.todoTrackerNotePlannedQuoting(
+    return words.trackerNotePlannedQuoting(
       planned.group(1)!,
       planned.group(2)!,
     );
   }
   if (_ownersMode.firstMatch(said) case final mode?) {
-    return words.todoTrackerNoteMode(mode.group(1)!);
+    return words.trackerNoteMode(mode.group(1)!);
   }
   if (trackerPutFile(said) case final put?) {
-    return words.todoTrackerNoteFile(put.by, put.file);
+    return words.trackerNoteFile(put.by, put.file);
   }
   // Its first line: the diff under it is the feed's to draw.
   if (trackerRequestEdit(said) case final edit?) {
@@ -1330,7 +1330,7 @@ String trackerNoted(
     };
   }
   if (_doneOnTheOwnersWord.firstMatch(said) case final done?) {
-    return words.todoTrackerNoteDoneQuoting(
+    return words.trackerNoteDoneQuoting(
       kind,
       done.group(1)!,
       done.group(2)!,
@@ -1379,19 +1379,19 @@ String trackerNoted(
   // (task 167): before the plain «added», whose name would run to them.
   if (_addedOnTheOwnersWord.firstMatch(said) case final added?) {
     return switch (added.group(1)) {
-      final from? => words.todoTrackerNoteAddedFromQuoting(
+      final from? => words.trackerNoteAddedFromQuoting(
         added.group(2)!,
         _folderName(from),
         added.group(3)!,
       ),
-      null => words.todoTrackerNoteAddedQuoting(
+      null => words.trackerNoteAddedQuoting(
         added.group(2)!,
         added.group(3)!,
       ),
     };
   }
   if (_addedFrom.firstMatch(said) case final added?) {
-    return words.todoTrackerNoteAddedFrom(
+    return words.trackerNoteAddedFrom(
       added.group(2)!,
       _folderName(added.group(1)!),
     );
@@ -1405,19 +1405,19 @@ String trackerNoted(
   if (by == null) return text;
   final name = by.group(2)!;
   return switch (by.group(1)) {
-    'taken' => words.todoTrackerNoteTaken(name),
-    'ready for review' => words.todoTrackerNoteReview(kind, name),
+    'taken' => words.trackerNoteTaken(name),
+    'ready for review' => words.trackerNoteHandedOver(kind, name),
     // An epic's lead closing a task on its own: «закрытие задачи в задаче
     // прописано как "done by доработки беседы". во-первых, английский.
     // во-вторых, может добавить слово сессия?» (the owner, 2026-11-29).
-    'done' => words.todoTrackerNoteDone(kind, name),
+    'done' => words.trackerNoteDone(kind, name),
     // The lead of a release closes it once it is published.
-    'closed' when release => words.todoTrackerNoteDone(kind, name),
+    'closed' when release => words.trackerNoteDone(kind, name),
     'closed' => text,
-    'released' when epic || release => words.todoTrackerNoteLetGo(kind, name),
-    'released' => words.todoTrackerNoteReleased(name),
-    'led' => words.todoTrackerNoteLed(kind, name),
-    _ => words.todoTrackerNoteAdded(kind, name),
+    'released' when epic || release => words.trackerNoteLetGo(kind, name),
+    'released' => words.trackerNoteReleased(name),
+    'led' => words.trackerNoteLed(kind, name),
+    _ => words.trackerNoteAdded(kind, name),
   };
 }
 

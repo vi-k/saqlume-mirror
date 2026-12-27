@@ -351,5 +351,16 @@ void main() {
       expect(ender.drafted(rows.single), isTrue);
       expect(ender.of(rows.single), isTrue, reason: 'the question stays');
     });
+
+    // The review of task 583, round 1, finding 2, and round 2, finding 3.
+    test("codex's line that reads as a list's entry, «1. …», is told apart "
+        'from a draft', () {
+      rows = [codex(thread: 'thread-1', tty: 'ttys001')];
+      inputs['c1'] = FakeSessionInput();
+      expect(ender.listed(rows.single), isFalse);
+      inputs['c1']!.listOrMessage = true;
+      expect(ender.listed(rows.single), isTrue);
+      expect(ender.drafted(rows.single), isFalse);
+    });
   });
 }

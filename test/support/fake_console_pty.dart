@@ -167,8 +167,8 @@ final class FakeConsoleWorld {
   /// The jobs `claude rm` was asked for, in order.
   final List<String> removed = [];
 
-  /// What every `claude rm` waits for before it answers, when set: a viewer
-  /// may end meanwhile.
+  /// What every `claude rm` and `codex delete` waits for before it answers,
+  /// when set: a viewer, or codex in its terminal, may end meanwhile.
   Future<void>? removalGate;
 
   /// job → what `claude stop` comes to; unloaded for a job not named.
@@ -272,6 +272,7 @@ final class FakeConsoleWorld {
     claudeTheme: claudeTheme,
     removeThread: (thread) async {
       removedThreads.add(thread);
+      if (removalGate case final gate?) await gate;
       return threadRemovals[thread] ?? const JobRemoved();
     },
     sent: sent,

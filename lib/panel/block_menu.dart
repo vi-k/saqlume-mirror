@@ -101,7 +101,7 @@ Widget panelMenuDivider(ThemeData theme) =>
 /// with none — each with the words that send it there: the agents' panel,
 /// a null tab, and every tab that holds blocks, by name and in the order of
 /// the column, all but its own. The design of 2026-11-06, «Во вкладку
-/// To Do». The changes hold no blocks and are never one.
+/// …». The changes hold no blocks and are never one.
 List<(PanelTab?, String)> otherPanels(PanelTab? from, AppLocalizations words) =>
     [
       if (from != null) (null, words.blockMenuToAgents),

@@ -135,9 +135,9 @@ class BlockFold extends InheritedWidget {
 
 /// Whether the blocks under it name the project they show.
 ///
-/// The Source Control and To Do tabs stand by the console of that project,
+/// The Source Control and Tracker tabs stand by the console of that project,
 /// and the name there says what the console has said already. Elsewhere —
-/// in Health, or on the left — a block of a project (To Do, Worktree, Git)
+/// in Health, or on the left — a block of a project (Backlog, Worktree, Git)
 /// names it. The owner's word of 2026-11-06: «название проекта в них
 /// указывать только, если блоки находятся в панели Системы, а не в панели
 /// Проекта. это будет касаться и всех новых блоков».

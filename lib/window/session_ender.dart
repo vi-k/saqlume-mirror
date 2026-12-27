@@ -124,6 +124,11 @@ final class SessionEnder extends ChangeNotifier {
       (inputOf(row)?.unsentMessage ?? false) ||
       !(conversationPromptDrafts[promptDraftKey(row)]?.isEmpty ?? true);
 
+  /// Whether codex shows in [row]'s console what may be such words or a list
+  /// of its own ([TrackerSessionInput.listOrMessage]): it cannot be ended
+  /// with that either, and the owner is told of both.
+  bool listed(AgentSession row) => inputOf(row)?.listOrMessage ?? false;
+
   /// Why the helper did not keep [row] when the owner last asked; null when
   /// it did, or was not asked.
   HelperProtocolException? refusal(AgentSession row) =>

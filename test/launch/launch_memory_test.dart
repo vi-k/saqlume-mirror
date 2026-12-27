@@ -277,7 +277,7 @@ void main() {
       expect(launched.lastAgent, AgentVendor.codex);
       expect(
         launched.launched('$home/q', first, at(11)).lastAgent,
-        (AgentVendor.claude),
+        AgentVendor.claude,
       );
     });
 

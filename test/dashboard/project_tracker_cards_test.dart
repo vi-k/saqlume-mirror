@@ -15,19 +15,20 @@ import 'package:saqlume/dashboard/project/project_tracker_cards.dart';
 import 'package:saqlume/dashboard/project/project_types_card.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/compact_block.dart' show flaggedColour;
-import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/tracker/todo_file.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_short_name.dart';
 import 'package:saqlume/tracker/tracker_workflow_view.dart';
 import 'package:saqlume/window/window_controller.dart';
+import 'package:saqlume/window/window_layout.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
+import '../support/real_io.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 import '../support/tracker_workflow_fixture.dart';
 import '../support/window_consoles.dart';
 
@@ -44,7 +45,6 @@ void main() {
   late Directory root;
   late String project;
   late String folder;
-  late TodoBook book;
   late WindowController window;
 
   setUp(() {
@@ -52,7 +52,6 @@ void main() {
     project = root.resolveSymbolicLinksSync();
     folder = project.substring(project.lastIndexOf('/') + 1);
     Directory('$project/.git').createSync();
-    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
     window = WindowController(memory: ListMemory());
   });
 
@@ -62,9 +61,7 @@ void main() {
   });
 
   void cardTest(String description, Future<void> Function(WidgetTester) body) {
-    testWidgets(description, (tester) async {
-      await closingTodoBook(tester, () => book, () => body(tester));
-    }, variant: _macOS);
+    testWidgets(description, body, variant: _macOS);
   }
 
   /// The project's list as the helper answers it, its workflow with the short
@@ -114,6 +111,7 @@ void main() {
     bool connect = true,
     bool Function(String path, {int? line, String? at})? tab,
     void Function(FakeHelper helper)? before,
+    TodoImportFinder? find,
   }) async {
     if (tracked) Directory('$project/.tracker').createSync();
     final helper = FakeHelper()
@@ -176,9 +174,11 @@ void main() {
                 ProjectTrackerCards(
                   project: project,
                   tracker: tracker,
-                  todo: book,
                   window: window,
                   links: links,
+                  findImport:
+                      find ??
+                      (project, chosen) async => todoImportOf(project, chosen),
                 ),
               ],
             ),
@@ -254,87 +254,51 @@ void main() {
       expect(find.textContaining('of TODO.md move'), findsOneWidget);
 
       await tester.tap(_start);
-      await settleTodoIo(tester, () => changes(helper).length == 2);
+      await settleIo(tester, () => changes(helper).length == 2);
       expect(changes(helper), ['create', 'import_todo']);
     });
 
     // Pressed before the search is over it would leave the tasks behind.
     cardTest('waits for the search of a task file', (tester) async {
-      final search = Completer<TodoFound>();
-      await closeTodoBook(tester, book);
-      book = TodoBook(finder: (_) => search.future);
-      await pumpCards(tester, tracked: false);
+      final search = Completer<TodoImport>();
+      await pumpCards(tester, tracked: false, find: (_, _) => search.future);
       expect(find.text('Start a tracker'), findsOneWidget);
       expect(pressable(tester, _start), isFalse);
 
-      search.complete((files: ['$project/doc/plan.md'], free: <String>{}));
+      search.complete((file: '$project/doc/plan.md', missing: null));
       await turns(tester);
-      expect(find.textContaining('of plan.md move'), findsOneWidget);
+      expect(find.textContaining('of doc/plan.md move'), findsOneWidget);
       expect(pressable(tester, _start), isTrue);
     });
 
-    cardTest('takes the text the chosen file is edited in', (tester) async {
-      final file = '$project/tasks.md';
-      File(file).writeAsStringSync('- [ ] old\n');
-      window.setTodoFile(project, file);
-      final document = book.open(file);
-      await settleTodoIo(tester, () => document.state is TodoReady);
-      document.edit('- [ ] not written yet\n');
-      final (helper, _, _, _) = await pumpCards(tester, tracked: false);
-
-      await tester.tap(_start);
-      await settleTodoIo(tester, () => changes(helper).length == 2);
-      final import = helper.requests.last.payload['change']! as Map;
-      expect(jsonEncode(import), contains('not written yet'));
-      expect(File(file).readAsStringSync(), '- [ ] old\n');
-    });
+    /// The task files the owner chose, by project, as a build that kept
+    /// tasks in them left them in the layout.
+    void chose(Map<String, String?> files) {
+      window.dispose();
+      window = WindowController(
+        memory: ListMemory(),
+        layout: WindowLayout.decode(jsonEncode({'todo_files': files})),
+      );
+    }
 
     cardTest('«no tasks here» brings none along', (tester) async {
       File('$project/TODO.md').writeAsStringSync('- [ ] a\n');
-      window.setTodoFile(project, null);
+      chose({project: null});
       await pumpCards(tester, tracked: false);
       expect(find.text('Start a tracker'), findsOneWidget);
       expect(pressable(tester, _start), isTrue);
     });
 
-    // The review of task 533, round 1, finding 1: the file found before
-    // stayed the one offered.
-    cardTest('«no tasks here» said over the page lets the file found go', (
-      tester,
-    ) async {
-      File('$project/TODO.md').writeAsStringSync('- [ ] a\n');
-      final (helper, _, _, _) = await pumpCards(tester, tracked: false);
-      await settleTodoIo(
-        tester,
-        () => find.textContaining('of TODO.md move').evaluate().isNotEmpty,
-      );
-
-      window.setTodoFile(project, null);
-      await tester.pump();
-      expect(find.textContaining('TODO.md'), findsNothing);
-      expect(find.text('Start a tracker'), findsOneWidget);
-
-      Directory('$project/.tracker').createSync();
-      await tester.tap(_start);
-      await turns(tester);
-      expect(changes(helper), ['create']);
-    });
-
-    cardTest('a chosen file that is gone sends to To Do', (tester) async {
-      window.setTodoFile(project, '$project/gone.md');
-      await pumpCards(tester, tracked: false);
-      await settleTodoIo(
-        tester,
-        () => find.textContaining('see To Do').evaluate().isNotEmpty,
-      );
-      expect(pressable(tester, _start), isFalse);
-
-      // Another file is chosen there.
+    cardTest('a chosen file that is gone is said, and the one found '
+        'offered', (tester) async {
       File('$project/tasks.md').writeAsStringSync('- [ ] a\n');
-      window.setTodoFile(project, '$project/tasks.md');
-      await settleTodoIo(tester, () => pressable(tester, _start));
-      expect(find.textContaining('see To Do'), findsNothing);
+      chose({project: '$project/gone.md'});
+      final (helper, _, _, _) = await pumpCards(tester, tracked: false);
+      expect(find.textContaining('File not found: gone.md\n'), findsOneWidget);
       expect(find.textContaining('of tasks.md move'), findsOneWidget);
+      await tester.tap(_start);
+      await settleIo(tester, () => changes(helper).length == 2);
+      expect(File('$project/tasks.md').readAsStringSync(), '- [ ] a\n');
     });
 
     cardTest('a refusal stays under the button till the next press', (
@@ -381,7 +345,7 @@ void main() {
       );
       Directory('$project/.tracker').createSync();
       await tester.tap(_start);
-      await settleTodoIo(tester, () => changes(helper).length == 2);
+      await settleIo(tester, () => changes(helper).length == 2);
       await turns(tester);
       expect(_create, findsOneWidget);
       expect(find.textContaining('not every task came over'), findsOneWidget);

@@ -1,4 +1,4 @@
-import '../todo/todo_text.dart';
+import 'todo_file.dart';
 import 'tracker_model.dart';
 
 /// What moving a to-do file's [text] into a tracker imports: each section

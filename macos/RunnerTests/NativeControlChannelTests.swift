@@ -764,26 +764,6 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(world.folderStarts, [nil, "/Users/owner/d", nil])
   }
 
-  /// «Change file…» of To Do: the panel opens in the project's folder and
-  /// answers when the owner closes it; without the folder it is not opened.
-  func testATaskFileIsChosenWhereTheProjectIs() throws {
-    let world = World()
-    world.chosenTodoFile = "/Users/owner/p/TODO.md"
-
-    XCTAssertEqual(
-      world.call("chooseTodoFile", ["startingAt": "/Users/owner/p"]) as? String,
-      "/Users/owner/p/TODO.md")
-    world.chosenTodoFile = nil
-    XCTAssertNil(world.call("chooseTodoFile", ["startingAt": "/Users/owner/p"]))
-    let missing = try XCTUnwrap(world.call("chooseTodoFile", [String: Any]()) as? FlutterError)
-    let wrong = try XCTUnwrap(
-      world.call("chooseTodoFile", ["startingAt": 7] as [String: Any]) as? FlutterError)
-
-    XCTAssertEqual(missing.code, "bad_arguments")
-    XCTAssertEqual(wrong.code, "bad_arguments")
-    XCTAssertEqual(world.todoFileStarts, ["/Users/owner/p", "/Users/owner/p"])
-  }
-
   /// A periodic task's command (task 84): the panel opens in the project's
   /// folder and answers with the file; without the folder it is not opened.
   func testACommandFileIsChosenWhereTheProjectIs() throws {
@@ -799,26 +779,6 @@ final class NativeControlChannelTests: XCTestCase {
 
     XCTAssertEqual(missing.code, "bad_arguments")
     XCTAssertEqual(world.commandFileStarts, ["/Users/owner/p", "/Users/owner/p"])
-  }
-
-  /// «New file…» of To Do: the save panel takes the folder and the name it
-  /// offers, both or neither.
-  func testANewTaskFileIsAskedForWithItsFolderAndName() throws {
-    let world = World()
-    world.chosenTodoFile = "/Users/owner/p/tasks.md"
-
-    XCTAssertEqual(
-      world.call("chooseNewTodoFile", ["startingAt": "/Users/owner/p", "name": "TODO.md"])
-        as? String,
-      "/Users/owner/p/tasks.md")
-    let noName = try XCTUnwrap(
-      world.call("chooseNewTodoFile", ["startingAt": "/Users/owner/p"]) as? FlutterError)
-    let noFolder = try XCTUnwrap(
-      world.call("chooseNewTodoFile", ["name": "TODO.md"]) as? FlutterError)
-
-    XCTAssertEqual(noName.code, "bad_arguments")
-    XCTAssertEqual(noFolder.code, "bad_arguments")
-    XCTAssertEqual(world.newTodoFileAsks, ["/Users/owner/p TODO.md"])
   }
 
   /// Rule 13 of `2026-10-17-new-session-dialog-plan.md`: the window says
@@ -1198,15 +1158,16 @@ final class NativeControlChannelTests: XCTestCase {
     _ = world.call(
       "setMenuWords",
       words.merging([
-        "viewExplorer": "Проводник", "viewSource": "Исходники", "viewTodo": "Дела",
-        "viewRoutines": "Сценарии", "viewChangesTab": "Изменения",
+        "viewExplorer": "Проводник", "viewSource": "Исходники", "viewTracker": "Дела",
+        "viewRoutines": "Сценарии", "viewQueues": "Очереди", "viewChangesTab": "Изменения",
       ]) { $1 })
 
     XCTAssertEqual(world.viewLabels.map(\.explorer), ["Explorer", "Проводник"])
     XCTAssertEqual(world.viewLabels.map(\.health), ["Здоровье", "Здоровье"])
     XCTAssertEqual(world.viewLabels.map(\.source), ["Source Control", "Исходники"])
-    XCTAssertEqual(world.viewLabels.map(\.todo), ["To Do", "Дела"])
+    XCTAssertEqual(world.viewLabels.map(\.tracker), ["Tracker", "Дела"])
     XCTAssertEqual(world.viewLabels.map(\.routines), ["Routines", "Сценарии"])
+    XCTAssertEqual(world.viewLabels.map(\.queues), ["Queues", "Очереди"])
     XCTAssertEqual(world.viewLabels.map(\.changesTab), ["Changes", "Изменения"])
   }
 
@@ -1550,12 +1511,9 @@ private final class World {
   var chosenFolder: String?
   var folderQuestions: [Bool] = []
   var folderStarts: [String?] = []
-  /// What the fake task-file panels answer, a turn of the run loop later.
-  var chosenTodoFile: String?
-  var todoFileStarts: [String] = []
+  /// What the fake panel of a command answers, a turn of the run loop later.
   var chosenCommandFile: String?
   var commandFileStarts: [String] = []
-  var newTodoFileAsks: [String] = []
   var recentFolders: [[(path: String, title: String)]] = []
   var terminalsByPid: [pid_t: String] = [:]
   /// The real kernel instead of [terminalsByPid].
@@ -1662,16 +1620,6 @@ private final class World {
       folderStarts.append(startingAt)
       let folder = chosenFolder
       DispatchQueue.main.async { done(folder) }
-    },
-    chooseTodoFile: { [unowned self] startingAt, done in
-      todoFileStarts.append(startingAt)
-      let file = chosenTodoFile
-      DispatchQueue.main.async { done(file) }
-    },
-    chooseNewTodoFile: { [unowned self] startingAt, name, done in
-      newTodoFileAsks.append("\(startingAt) \(name)")
-      let file = chosenTodoFile
-      DispatchQueue.main.async { done(file) }
     },
     chooseCommandFile: { [unowned self] startingAt, done in
       commandFileStarts.append(startingAt)

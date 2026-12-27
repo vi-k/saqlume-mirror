@@ -21,7 +21,7 @@ import '../../project/tree_search.dart';
 import '../../project/worktree_facts.dart';
 import '../../shared/button_shape.dart';
 import '../../shared/search_field.dart';
-import '../../todo/todo_book.dart';
+import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
 import '../block_fold.dart' show BlockFold;
@@ -57,7 +57,7 @@ const filesPage = 200;
 class FilesBlock extends StatefulWidget {
   const FilesBlock({
     super.key,
-    required this.book,
+    required this.shown,
     required this.sessions,
     required this.home,
     required this.window,
@@ -78,7 +78,7 @@ class FilesBlock extends StatefulWidget {
   final bool main;
 
   /// Whose console is in the centre, and its folder and job.
-  final TodoBook book;
+  final ShownProject shown;
 
   /// The helper's rows: the one of the console's job says where its session
   /// works now.
@@ -322,7 +322,7 @@ class _FilesBlockState extends State<FilesBlock> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.book,
+    listenable: widget.shown,
     builder: (context, _) {
       _building = true;
       try {
@@ -338,7 +338,7 @@ class _FilesBlockState extends State<FilesBlock> {
   /// Git block is ([GitWatch.follow]).
   void _follow() {
     final root = _rootOf(
-      gitFolderOf(widget.book, widget.sessions, widget.home),
+      gitFolderOf(widget.shown, widget.sessions, widget.home),
     );
     // A root left is read anew when it comes back: its scroll waits for
     // that reading again.
@@ -402,9 +402,7 @@ class _FilesBlockState extends State<FilesBlock> {
       if (widget.main) return const SizedBox.shrink();
       return CompactBlock(
         title: words.blockFiles,
-        empty: _git.folder == null
-            ? words.todoBlockNoConsole
-            : words.filesNoFolder,
+        empty: _git.folder == null ? words.blockNoConsole : words.filesNoFolder,
         rows: const [],
       );
     }

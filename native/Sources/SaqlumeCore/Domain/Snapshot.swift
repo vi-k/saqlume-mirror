@@ -313,6 +313,16 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// nil before the desk is up, and from a helper that predates it.
     private(set) var loadDesk: LoadDeskState?
 
+    /// The projects' queues and who stands in them (task 544), by project and
+    /// name. Set where the snapshot is published; nil before the desks are up
+    /// and from a helper whose routes take no queue: the window draws no
+    /// buttons then.
+    private(set) var queues: [ProjectQueueState]?
+
+    /// What sessions ask the owner about queues, the oldest first; nil when
+    /// nothing waits.
+    private(set) var queueProposals: [QueueProposalShown]?
+
     /// Whether the owner is at the Mac and why the gate of runs for while
     /// he is away is shut (task 152). Set where the snapshot is published,
     /// only while an open task waits for the owner to be away; nil else,
@@ -423,6 +433,14 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with the projects' queues and what is asked of them.
+    func showing(queues: [ProjectQueueState]?, proposals: [QueueProposalShown]?) -> Snapshot {
+        var shown = self
+        shown.queues = queues
+        shown.queueProposals = proposals
+        return shown
+    }
+
     /// The same snapshot showing the owner's presence; nil shows none.
     func showing(presence: SnapshotPresence?) -> Snapshot {
         var shown = self
@@ -488,6 +506,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         case settingAsks
         case settingAsksMore
         case loadDesk
+        case queues
+        case queueProposals
         case presence
     }
 
@@ -555,6 +575,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         settingAsks = try? container.decodeIfPresent([SettingAskShown].self, forKey: .settingAsks)
         settingAsksMore = try? container.decodeIfPresent(Int.self, forKey: .settingAsksMore)
         loadDesk = try container.decodeIfPresent(LoadDeskState.self, forKey: .loadDesk)
+        queues = try? container.decodeIfPresent([ProjectQueueState].self, forKey: .queues)
+        queueProposals = try? container.decodeIfPresent([QueueProposalShown].self, forKey: .queueProposals)
         presence = try? container.decodeIfPresent(SnapshotPresence.self, forKey: .presence)
     }
 }

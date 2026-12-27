@@ -158,9 +158,11 @@ struct ViewMenuLabels: Equatable {
   /// does.
   var explorer = "Explorer"
   var source = "Source Control"
-  var todo = "To Do"
+  var tracker = "Tracker"
   /// The tab of the project's routines, on ⌃⌘S (task 522).
   var routines = "Routines"
+  /// The tab of the project's queues, on ⌃⌘U (task 544).
+  var queues = "Queues"
   /// The tab of the changes the centre shows, on ⌃⌘C: its item stays, and is
   /// unavailable while the centre shows none.
   var changesTab = "Changes"
@@ -626,8 +628,10 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// The right panel's tabs, in the order of their buttons: the name the
   /// window knows each by, its letter under [tabMask] and its sign. A
   /// letter to remember each by — H for Health, E for Explorer, G for git,
-  /// T for To Do, S for the routines, «сценарии» (task 522) — the owner's word of 2026-11-06 «клавиши надо поменять.
-  /// думаю, сделать буквенные, чтобы было легко запомнить», and of
+  /// T for the Tracker, S for the routines, «сценарии» (task 522), U for the
+  /// queues (task 544), ⌃⌘Q being the lock of the screen — the owner's word
+  /// of 2026-11-06 «клавиши надо поменять. думаю, сделать буквенные, чтобы
+  /// было легко запомнить», and of
   /// 2026-11-07 «ставь клавиши как рекомендуешь»; C for the changes the
   /// centre shows (task 483). The signs are those of the buttons, as near as
   /// SF Symbols come. Health stands first, the owner's task 29 of 2026-11-30.
@@ -635,8 +639,9 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     ("health", "h", "waveform.path.ecg.rectangle"),
     ("explorer", "e", "folder"),
     ("source", "g", "arrow.triangle.branch"),
-    ("todo", "t", "checklist"),
+    ("tracker", "t", "checklist"),
     ("routines", "s", "play.circle"),
+    ("queues", "u", "list.number"),
     ("changes", "c", "plus.forwardslash.minus"),
   ]
 
@@ -648,8 +653,8 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// The words of [tabs], in their order.
   private static func tabWords(_ labels: ViewMenuLabels) -> [String] {
     [
-      labels.health, labels.explorer, labels.source, labels.todo, labels.routines,
-      labels.changesTab,
+      labels.health, labels.explorer, labels.source, labels.tracker, labels.routines,
+      labels.queues, labels.changesTab,
     ]
   }
 
@@ -1144,16 +1149,12 @@ final class AboutPanel: NSObject {
 /// very text.
 final class FolderChooser {
   private let present: (NSOpenPanel, @escaping (URL?) -> Void) -> Void
-  private let presentSave: (NSSavePanel, @escaping (URL?) -> Void) -> Void
 
   init(
     present: @escaping (NSOpenPanel, @escaping (URL?) -> Void) -> Void =
-      FolderChooser.presentOverTheWindow,
-    presentSave: @escaping (NSSavePanel, @escaping (URL?) -> Void) -> Void =
-      FolderChooser.presentSaveOverTheWindow
+      FolderChooser.presentOverTheWindow
   ) {
     self.present = present
-    self.presentSave = presentSave
   }
 
   /// Directories only, one, hidden files when [hidden]; `url.path` or nil.
@@ -1173,20 +1174,6 @@ final class FolderChooser {
     present(panel) { url in done(url?.path) }
   }
 
-  /// One task file: `md`, `markdown`, `txt` or no extension, hidden files
-  /// out. The panel opens in [startingAt] when that is an absolute path.
-  func chooseFile(startingAt: String, _ done: @escaping (String?) -> Void) {
-    let panel = NSOpenPanel()
-    panel.canChooseFiles = true
-    panel.canChooseDirectories = false
-    panel.allowsMultipleSelection = false
-    panel.delegate = todoFilter
-    if startingAt.hasPrefix("/") {
-      panel.directoryURL = URL(fileURLWithPath: startingAt, isDirectory: true)
-    }
-    present(panel) { url in done(url?.path) }
-  }
-
   /// A periodic task's command (task 84): any one file, the panel open on
   /// [startingAt].
   func chooseAnyFile(startingAt: String, _ done: @escaping (String?) -> Void) {
@@ -1200,55 +1187,9 @@ final class FolderChooser {
     present(panel) { url in done(url?.path) }
   }
 
-  /// Where a new task file goes, under [name] in [startingAt]. The panel
-  /// asks about a file that is there; nothing is written either way.
-  func chooseNewFile(
-    startingAt: String, name: String, _ done: @escaping (String?) -> Void
-  ) {
-    let panel = NSSavePanel()
-    panel.nameFieldStringValue = name
-    panel.canCreateDirectories = true
-    if startingAt.hasPrefix("/") {
-      panel.directoryURL = URL(fileURLWithPath: startingAt, isDirectory: true)
-    }
-    presentSave(panel) { url in done(url?.path) }
-  }
-
-  /// Greys out the files a task list is not: a content type cannot say «no
-  /// extension», so the panel asks this instead.
-  final class TodoFileFilter: NSObject, NSOpenSavePanelDelegate {
-    static let extensions: Set<String> = ["md", "markdown", "txt", ""]
-
-    func panel(_ sender: Any, shouldEnable url: URL) -> Bool {
-      if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
-        return true
-      }
-      return Self.extensions.contains(url.pathExtension.lowercased())
-    }
-  }
-
-  /// Held here: a panel keeps its delegate weakly.
-  private let todoFilter = TodoFileFilter()
-
   /// The folder the owner chose, or nothing when they cancelled.
   static func presentOverTheWindow(
     _ panel: NSOpenPanel, _ done: @escaping (URL?) -> Void
-  ) {
-    let answer = { (response: NSApplication.ModalResponse) in
-      done(response == .OK ? panel.url : nil)
-    }
-    if let window = NSApp.mainWindow {
-      panel.beginSheetModal(for: window, completionHandler: answer)
-    } else {
-      panel.begin(completionHandler: answer)
-    }
-  }
-}
-
-extension FolderChooser {
-  /// The place the owner chose for a new file, or nothing when they cancelled.
-  static func presentSaveOverTheWindow(
-    _ panel: NSSavePanel, _ done: @escaping (URL?) -> Void
   ) {
     let answer = { (response: NSApplication.ModalResponse) in
       done(response == .OK ? panel.url : nil)

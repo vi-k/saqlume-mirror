@@ -66,8 +66,9 @@ void main() {
     revealInFinder: 'Show in File Manager',
     explorer: 'Explorer',
     source: 'Source Control',
-    todo: 'To Do',
+    tracker: 'Tracker',
     routines: 'Routines',
+    queues: 'Queues',
     changesTab: 'Changes',
     panels: 'Panels',
     tools: 'Tools',
@@ -254,7 +255,7 @@ void main() {
           PhysicalKeyboardKey.f4,
           LogicalKeyboardKey.f4,
         ),
-        const MenuCommand('toggleTab', {'tab': 'todo'}),
+        const MenuCommand('toggleTab', {'tab': 'tracker'}),
         reason: 'the panel\'s tabs are Control-Shift with an F key',
       );
       expect(
@@ -284,18 +285,18 @@ void main() {
       expect(
         PanelTab.changes.menuKey,
         'Ctrl+Shift+F7',
-        reason: 'the key it had before the tab above it left (task 557)',
+        reason: 'the key it had before the Queues came above it (task 544)',
       );
       // The guides said F1 to F6 when F6 was no tab's (task 557, review).
       expect(
         [for (final (_, _, key) in panelTabs) key.keyLabel],
-        ['F1', 'F2', 'F3', 'F4', 'F5', 'F7'],
+        ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7'],
         reason: 'change the guides below with the keys',
       );
       for (final (guide, keys) in [
-        ('README.linux.md', 'Ctrl+Shift+F1 to F5 and F7'),
-        ('README.linux.ru.md', 'Ctrl+Shift+F1…F5 и F7'),
-        ('docs/architecture.md', 'Ctrl+Shift+F1…F5 и F7'),
+        ('README.linux.md', 'Ctrl+Shift+F1 to F7'),
+        ('README.linux.ru.md', 'Ctrl+Shift+F1…F7'),
+        ('docs/architecture.md', 'Ctrl+Shift+F1…F7'),
       ]) {
         final words = File(guide)
             .readAsStringSync()

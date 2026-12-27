@@ -166,6 +166,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case describeLoad = "describe_load"
     case setQueue = "set_queue"
     case describeQueues = "describe_queues"
+    case removeQueue = "remove_queue"
+    case answerQueueProposal = "answer_queue_proposal"
     case describeSettings = "describe_settings"
     case setSetting = "set_setting"
     case changeSetting = "change_setting"
@@ -248,7 +250,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // process table, as the lease does (task 149).
              .describeLoad,
              // And of its project's queues; a change locks their files too.
-             .setQueue, .describeQueues,
+             .setQueue, .describeQueues, .removeQueue, .answerQueueProposal,
              // And of the settings, whose file it writes.
              .describeSettings, .setSetting:
             true
@@ -1053,13 +1055,14 @@ enum HelperRouteRequest: Equatable, Sendable {
     case loadPlaceLocked(token: String)
     /// The run could not take that lock: a run outside the desk took it.
     case loadPlaceMissed(token: String)
-    /// The owner holds the queue (no new places) or lets it go.
-    case setLoadHold(held: Bool)
+    /// The owner holds the queue (no new places) or lets it go: this one and
+    /// the two next of the heavy runs, or of `queue`, a project's (task 544).
+    case setLoadHold(held: Bool, queue: QueueKey? = nil)
     /// The owner puts the waiting runs in the order of these tokens (task
     /// 526).
-    case setLoadOrder(tokens: [String])
+    case setLoadOrder(tokens: [String], queue: QueueKey? = nil)
     /// The owner stops the run holding the place of `token`.
-    case stopLoadRun(token: String)
+    case stopLoadRun(token: String, queue: QueueKey? = nil)
     /// The owner pauses the run of `token` or lets it go on (task 152).
     case pauseLoadRun(token: String, paused: Bool)
     /// The same of the command of `run`, periodic task `number`'s: it stands
@@ -1078,6 +1081,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// owner's words, and reads who stands in its queues (task 543).
     case setQueue(QueueChangeRequest)
     case describeQueues
+    /// The owner's presses in the window (task 544): an empty queue goes, and
+    /// what a session asked of one is allowed or declined.
+    case removeQueue(project: String, name: String)
+    case answerQueueProposal(id: String, allow: Bool)
     /// A session reads Saqlume's settings, and changes one on the owner's
     /// words (task 558).
     case describeSettings(SettingsQuestion)
@@ -1243,6 +1250,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .describeLoad: .describeLoad
         case .setQueue: .setQueue
         case .describeQueues: .describeQueues
+        case .removeQueue: .removeQueue
+        case .answerQueueProposal: .answerQueueProposal
         case .describeSettings: .describeSettings
         case .setSetting: .setSetting
         case .changeSetting: .changeSetting

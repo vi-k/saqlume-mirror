@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,6 +24,7 @@ final class SessionEndAsk {
     this.number,
     this.codex = false,
     this.drafted = false,
+    this.listed = false,
     this.busy = false,
     this.held,
     this.problem,
@@ -37,6 +40,13 @@ final class SessionEndAsk {
   /// Words of the owner's not sent yet stand in the session's prompt: it
   /// cannot be ended with them.
   final bool drafted;
+
+  /// Codex shows in the console a list of its own or words of the owner's
+  /// that read as one: it cannot be ended with that either.
+  final bool listed;
+
+  /// Whether «End it» can be pressed.
+  bool get ends => !drafted && !listed;
 
   /// The owner has answered, and it is being carried out.
   final bool busy;
@@ -79,9 +89,13 @@ class _SessionEndCardState extends State<SessionEndCard> {
   static const _end = 0;
   static const _keep = 1;
 
-  /// The answer under the pointer, and the one the keys stand on.
+  /// The answer under the pointer, and the one the keys stand on. With the
+  /// keys on the card only theirs is marked: Return takes that one, and the
+  /// pointer may rest on the other.
   int? _over;
   var _at = _keep;
+
+  final _rows = [GlobalKey(), GlobalKey()];
 
   @override
   void initState() {
@@ -105,14 +119,33 @@ class _SessionEndCardState extends State<SessionEndCard> {
 
   /// The keys come to «Keep», wherever they stood before.
   void _keysMoved() {
-    if (mounted) setState(() => _at = _keep);
+    if (!mounted) return;
+    if (widget.focusNode.hasFocus) return _go(_keep);
+    setState(() => _at = _keep);
+  }
+
+  /// The keys to [answer], in sight: the card scrolls in a low window.
+  void _go(int answer) {
+    setState(() => _at = answer);
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        final row = _rows[answer].currentContext;
+        if (row == null || !row.mounted) return;
+        for (final policy in [
+          ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ]) {
+          unawaited(Scrollable.ensureVisible(row, alignmentPolicy: policy));
+        }
+      })
+      ..ensureVisualUpdate();
   }
 
   void _choose(int answer, {ActBy? by}) {
     final ask = widget.ask;
     if (ask.busy) return;
     if (answer == _keep) return ask.onKeep(by);
-    if (!ask.drafted) ask.onEnd(by);
+    if (ask.ends) ask.onEnd(by);
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
@@ -124,9 +157,9 @@ class _SessionEndCardState extends State<SessionEndCard> {
     }
     switch (key) {
       case LogicalKeyboardKey.arrowUp:
-        setState(() => _at = _end);
+        _go(_end);
       case LogicalKeyboardKey.arrowDown when _at == _end:
-        setState(() => _at = _keep);
+        _go(_keep);
       case LogicalKeyboardKey.arrowDown || LogicalKeyboardKey.escape:
         widget.onLeave(null);
       case LogicalKeyboardKey.enter || LogicalKeyboardKey.numpadEnter:
@@ -155,8 +188,9 @@ class _SessionEndCardState extends State<SessionEndCard> {
     );
     final ask = widget.ask;
     final lead = grid.across(PromptFrame.lead);
-    final at = _over ?? (widget.focusNode.hasFocus ? _at : null);
+    final at = widget.focusNode.hasFocus ? _at : _over;
     Widget answer(int index, String label, String? what) => MouseRegion(
+      key: _rows[index],
       onEnter: (_) => setState(() => _over = index),
       onExit: (_) => setState(() => _over = null),
       child: PickerRow(
@@ -219,11 +253,11 @@ class _SessionEndCardState extends State<SessionEndCard> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Opacity(
-                  opacity: ask.drafted ? 0.5 : 1,
+                  opacity: ask.ends ? 1 : 0.5,
                   child: answer(
                     _end,
                     words.sessionEndYes,
-                    ask.drafted
+                    !ask.ends
                         ? null
                         : ask.codex
                         ? words.removeCodexDialogBody
@@ -231,10 +265,12 @@ class _SessionEndCardState extends State<SessionEndCard> {
                   ),
                 ),
                 // Why it cannot be pressed, at full strength.
-                if (ask.drafted)
+                if (!ask.ends)
                   under(
                     Text(
-                      words.sessionEndDraft,
+                      ask.drafted
+                          ? words.sessionEndDraft
+                          : words.sessionEndListed,
                       style: quiet,
                       strutStyle: grid.strut,
                     ),

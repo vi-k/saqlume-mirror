@@ -14,6 +14,10 @@ struct QueueProposal: Equatable, Sendable {
     let shape: Shape?
 }
 
+extension QueueDescription {
+    var shape: QueueProposal.Shape { QueueProposal.Shape(places: places, purpose: purpose) }
+}
+
 /// Which of the owner's words let a session make, change or take away a queue
 /// (task 543, the owner: «очередь заводить только с моего разрешения»).
 enum QueuePermission {

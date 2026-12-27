@@ -40,6 +40,7 @@ ProcessTreeBuilderTests.testDarwinLibprocStillReportsAHardPathFailure — Darwin
 RunTreePriorityTests.testARealProcessIsLoweredAndRaised — reads a process's priority through proc_pidinfo; Linux does not lower priority (RunFreezer: a raised nice is not given back)
 ScalarComponentsTests.testItAgreesWithFoundationOnMacOS — compares with NSString, whose answer is macOS's; on Linux the published pieces check it
 SessionTerminalTests.testAKnownDeviceIsNamedAsTheKernelNamesIt — names a terminal through devname, which Linux lacks; Linux names it from tty_nr (LinuxProcTests)
+SettingsFileGuardTests.testAnotherCaseOfTheNameIsTheSameFileOnAMac — a name in another case is the same file only on a volume blind to case (macOS); on Linux it is another file
 SymbolsTidyTests.testADeadRunsMarkOutlivesTheFirstRunThatFindsIt — empties macOS's symbols cache of the test bundle; Linux has no such cache
 SymbolsTidyTests.testAForeignFileIsNeitherReadNorRemoved — empties macOS's symbols cache of the test bundle; Linux has no such cache
 SymbolsTidyTests.testARunStillGoingKeepsItsMarkAndItsEntry — empties macOS's symbols cache of the test bundle; Linux has no such cache

@@ -744,7 +744,7 @@ void main() {
       '',
       '${'⏺ Fixed.'.padRight(34)}15:11',
       '',
-      '${'◇ ${words.todoTrackerNoteCreated('task')}'.padRight(34)}15:12',
+      '${'◇ ${words.trackerNoteCreated('task')}'.padRight(34)}15:12',
     ]);
   });
 
@@ -813,7 +813,7 @@ void main() {
     expect(
       drawn(shown).single,
       startsWith(
-        '◇ ${words.todoTrackerVerdictSays(words.todoTrackerAuthorAccepted, 'good')}',
+        '◇ ${words.trackerVerdictSays(words.trackerAuthorAccepted, 'good')}',
       ),
     );
   });
@@ -1078,19 +1078,19 @@ void main() {
         // The owner's deferral and its undoing (task 76).
         (
           'deferred by the owner',
-          words.todoTrackerNoteDeferred,
-          ru.todoTrackerNoteDeferred,
+          words.trackerNoteDeferred,
+          ru.trackerNoteDeferred,
         ),
         (
           'put back in the plan by the owner',
-          words.todoTrackerNotePlanned,
-          ru.todoTrackerNotePlanned,
+          words.trackerNotePlanned,
+          ru.trackerNotePlanned,
         ),
         // Put back by a session on the owner's order (task 187).
         (
           "put back in the plan by app on the owner's word: #2 верни в план",
-          words.todoTrackerNotePlannedQuoting('app', '#2 верни в план'),
-          ru.todoTrackerNotePlannedQuoting('app', '#2 верни в план'),
+          words.trackerNotePlannedQuoting('app', '#2 верни в план'),
+          ru.trackerNotePlannedQuoting('app', '#2 верни в план'),
         ),
       ]) {
         expect(
@@ -1334,19 +1334,19 @@ void main() {
       const said = 'added from /Users/me/dev/other-app by claude 1';
       expect(
         trackerNoted(words, '$said\n', epic: false),
-        words.todoTrackerNoteAddedFrom('claude 1', 'other-app'),
+        words.trackerNoteAddedFrom('claude 1', 'other-app'),
       );
       expect(
         trackerNoted(ru, said, epic: false),
-        ru.todoTrackerNoteAddedFrom('claude 1', 'other-app'),
+        ru.trackerNoteAddedFrom('claude 1', 'other-app'),
       );
       expect(
-        ru.todoTrackerNoteAddedFrom('claude 1', 'other-app'),
+        ru.trackerNoteAddedFrom('claude 1', 'other-app'),
         'задачу завела сессия claude 1 из проекта other-app',
       );
       expect(
         trackerNoted(words, 'added by claude 1', epic: false),
-        words.todoTrackerNoteAdded('task', 'claude 1'),
+        words.trackerNoteAdded('task', 'claude 1'),
       );
     });
 

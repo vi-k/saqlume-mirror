@@ -60,7 +60,7 @@ class TabRail extends StatelessWidget {
   final ValueChanged<PanelTab> onPress;
 
   /// What each button counts: the changes of the console's checkout on
-  /// Source Control, the open tasks on To Do.
+  /// Source Control, the open tasks on Tracker.
   final Map<PanelTab, int> counts;
 
   /// The right panel's ground, which the open tab is filled with.
@@ -230,8 +230,9 @@ IconData tabSign(PanelTab tab) => switch (tab) {
   PanelTab.explorer => Icons.folder_copy_outlined,
   PanelTab.health => Icons.monitor_heart_outlined,
   PanelTab.source => Icons.call_split,
-  PanelTab.todo => Icons.checklist,
+  PanelTab.tracker => Icons.checklist,
   PanelTab.routines => Icons.play_circle_outline,
+  PanelTab.queues => Icons.format_list_numbered,
   PanelTab.changes => Icons.difference_outlined,
 };
 

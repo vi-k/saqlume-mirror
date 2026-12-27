@@ -116,7 +116,7 @@ struct SettingsCommandReader {
         }
         let segment = DeviceCommandParser.segment(kept.joined(separator: " "), inString: false)
         guard let first = segment.words.first else {
-            for (name, value) in segment.prefix { set(name, to: values(of: value), certain: certain) }
+            for (name, value) in segment.assignments { set(name, to: values(of: value), certain: certain) }
             return nil
         }
         let words = segment.words.dropFirst().flatMap(expanded)
@@ -147,7 +147,7 @@ struct SettingsCommandReader {
         // What a command is run with stays its own.
         let outside = (variables, directory)
         defer { (variables, directory) = outside }
-        for (name, value) in segment.prefix { set(name, to: values(of: value), certain: true) }
+        for (name, value) in segment.assignments { set(name, to: values(of: value), certain: true) }
         for folder in segment.folders { directory = expanded(folder).first.flatMap(absolute) }
         if let script = segment.script { return read(script, depth: depth + 1) }
         if let body, DeviceCommandParser.shells.contains(name) { return read(body, depth: depth + 1) }

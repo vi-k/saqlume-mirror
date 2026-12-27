@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,6 +45,7 @@ void main() {
 
   SessionEndAsk ask({
     bool drafted = false,
+    bool listed = false,
     bool busy = false,
     String? problem,
     SessionHeld? held,
@@ -51,6 +53,7 @@ void main() {
     number: 577,
     held: held,
     drafted: drafted,
+    listed: listed,
     busy: busy,
     problem: problem,
     onEnd: (by) => answered.add(('end', by)),
@@ -203,10 +206,14 @@ void main() {
     tester,
   ) async {
     await show(tester, ask(drafted: true));
-    expect(
-      find.text('В поле осталось сообщение: отправь или сотри его.'),
-      findsOneWidget,
-    );
+    double strength(String text) => tester
+        .widgetList<Opacity>(
+          find.ancestor(of: find.text(text), matching: find.byType(Opacity)),
+        )
+        .fold(1, (all, one) => all * one.opacity);
+    expect(strength('Завершить'), lessThan(1));
+    // The reason is to be read: the dark theme all but hid it dimmed.
+    expect(strength('В поле осталось сообщение: отправь или сотри его.'), 1);
     await tester.tap(find.text('Завершить'));
     expect(answered, isEmpty);
     await tester.tap(find.text('Оставить'));
@@ -214,6 +221,23 @@ void main() {
   });
 
   // A lead the owner ends from the epic's menu holds it open (task 530).
+  testWidgets("with codex's list or words that read as one it is not ended, "
+      'and says both', (tester) async {
+    await show(tester, ask(listed: true));
+    expect(
+      find.text(
+        'В консоли Codex открыт список или осталось сообщение: закрой '
+        'список, а сообщение отправь или сотри.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('В поле осталось'), findsNothing);
+    await tester.tap(yes);
+    expect(answered, isEmpty);
+    await tester.tap(keep);
+    expect(answered, [('keep', null)]);
+  });
+
   testWidgets('says what the session lets go of, as that changes', (
     tester,
   ) async {
@@ -254,6 +278,57 @@ void main() {
     await tester.pump();
     expect(card, findsNothing);
     expect(promptHasKeys(tester), isTrue);
+  });
+
+  // The review of task 583, finding 1: Return deleted the session with the
+  // pointer resting on «Keep» and that one marked.
+  testWidgets('with the keys on it their answer is marked and taken, '
+      'wherever the pointer rests', (tester) async {
+    await show(tester, ask());
+    bool marked(Finder row) => tester.widget<PickerRow>(row).pointer;
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(keep));
+    await tester.pump();
+    expect((marked(yes), marked(keep)), (false, true));
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect((marked(yes), marked(keep)), (true, false));
+
+    await mouse.moveTo(tester.getCenter(yes));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect((marked(yes), marked(keep)), (false, true));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(answered, [('keep', ActBy.key)]);
+  });
+
+  // The review of task 583, finding 4.
+  testWidgets('in a low window the answer the keys come to is in sight', (
+    tester,
+  ) async {
+    await show(tester, ask(), size: const Size(400, 220));
+    final area = tester.getRect(
+      find.ancestor(of: card, matching: find.byType(SingleChildScrollView)),
+    );
+    bool inSight(String label) {
+      final at = tester.getRect(find.text(label));
+      return at.top >= area.top && at.bottom <= area.bottom;
+    }
+
+    expect(inSight('Оставить'), isFalse, reason: 'too low for both');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump();
+    expect(inSight('Оставить'), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    await tester.pump();
+    expect(inSight('Завершить'), isTrue);
   });
 
   testWidgets('in a low window it scrolls and leaves the page a place', (

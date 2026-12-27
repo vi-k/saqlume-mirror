@@ -460,7 +460,7 @@ void main() {
           "on the owner's word: line one\nline two",
           epic: false,
         ),
-        en.todoTrackerNoteAddedFromQuoting(
+        en.trackerNoteAddedFromQuoting(
           'claude app',
           'app',
           'line one\nline two',
@@ -469,7 +469,7 @@ void main() {
       // The plain ones stay as they were.
       expect(
         trackerNoted(ru, 'added by claude app', epic: false),
-        ru.todoTrackerNoteAdded('task', 'claude app'),
+        ru.trackerNoteAdded('task', 'claude app'),
       );
       expect(
         trackerNoted(
@@ -477,7 +477,7 @@ void main() {
           'added from /Users/o/dev/app by claude app',
           epic: false,
         ),
-        ru.todoTrackerNoteAddedFrom('claude app', 'app'),
+        ru.trackerNoteAddedFrom('claude app', 'app'),
       );
     });
 

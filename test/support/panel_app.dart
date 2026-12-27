@@ -11,8 +11,9 @@ import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart' show SignStyleScope;
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/panel/panel_host.dart';
-import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 import 'package:scopo/scopo.dart' show ListenableSelector;
@@ -40,7 +41,7 @@ class PanelApp extends StatefulWidget {
     this.side = WindowSide.left,
     this.blockMenu,
     this.tracker,
-    this.todo,
+    this.shownProject,
   });
 
   final AppController controller;
@@ -67,12 +68,13 @@ class PanelApp extends StatefulWidget {
   final Widget Function(CompactBlockKind kind, {List<Widget> extra})? blockMenu;
 
   /// The window's trackers, for a case that reads them: none otherwise, and
-  /// then no To Do either, as in a panel of its own.
+  /// then no blocks of a project either, as in a panel of its own,
+  /// unless it hands in [shownProject].
   final TrackerBook? tracker;
 
-  /// The To Do the trackers come with, for a case that shows a project in
-  /// it: one of the app's own otherwise.
-  final TodoBook? todo;
+  /// The project the trackers' blocks show, for a case that shows one: with
+  /// [tracker] alone, none.
+  final ShownProject? shownProject;
 
   @override
   State<PanelApp> createState() => _PanelAppState();
@@ -92,16 +94,16 @@ class _PanelAppState extends State<PanelApp> {
     unawaited(widget.controller.start());
   }
 
-  /// The To Do the trackers come with, when a case hands them in.
-  late final _ownTodo = widget.todo == null ? TodoBook() : null;
-  TodoBook get _todo => widget.todo ?? _ownTodo!;
+  late final _shownProject = widget.shownProject ?? ShownProject();
+  late final _ignore = GitIgnoreOffers.off();
   late final _window = WindowController(memory: ListMemory());
 
   @override
   void dispose() {
     _consoles.dispose();
     _window.dispose();
-    unawaited(_ownTodo?.dispose());
+    if (widget.shownProject == null) _shownProject.dispose();
+    _ignore.dispose();
     super.dispose();
   }
 
@@ -134,20 +136,17 @@ class _PanelAppState extends State<PanelApp> {
             chartRows: arrangedChartRows(arranged),
             side: widget.side,
             blockMenu: widget.blockMenu,
-            todo: switch (widget.tracker) {
-              final tracker? => (
-                book: _todo,
+            sources: switch ((widget.tracker, widget.shownProject)) {
+              (null, null) => null,
+              (final tracker, _) => (
+                shown: _shownProject,
                 window: _window,
-                choose: (
-                  file: (_) async => null,
-                  newFile: (_, _) async => null,
-                ),
+                ignore: _ignore,
                 links: null,
                 git: null,
                 tracker: tracker,
                 routineTerminals: null,
               ),
-              null => null,
             },
           );
           if (!widget.withCentre) return panel;

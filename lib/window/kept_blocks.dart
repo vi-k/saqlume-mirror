@@ -1,6 +1,5 @@
 import 'package:flutter/foundation.dart';
 
-import '../core/model/protocol_values.dart';
 import '../panel/block_arrangement.dart';
 import 'panel_tab.dart';
 
@@ -113,7 +112,6 @@ final class ProjectBlocks {
   const ProjectBlocks({
     this.folded = const {},
     this.tall = const {},
-    this.doneOpen,
     this.waitingOnly,
   });
 
@@ -123,14 +121,10 @@ final class ProjectBlocks {
   /// The tall block of each tab.
   final Map<PanelTab, CompactBlockKind> tall;
 
-  /// Whether «Done (N)» of the task file is open.
-  final bool? doneOpen;
-
   /// Whether In progress keeps only those waiting for the owner.
   final bool? waitingOnly;
 
-  bool get isEmpty =>
-      folded.isEmpty && tall.isEmpty && doneOpen == null && waitingOnly == null;
+  bool get isEmpty => folded.isEmpty && tall.isEmpty && waitingOnly == null;
 
   ProjectBlocks withFolded(CompactBlockKind kind, {required bool folded}) =>
       _with(folded: Map.unmodifiable({...this.folded, kind: folded}));
@@ -143,19 +137,15 @@ final class ProjectBlocks {
     }),
   );
 
-  ProjectBlocks withDoneOpen(bool open) => _with(doneOpen: open);
-
   ProjectBlocks withWaitingOnly(bool only) => _with(waitingOnly: only);
 
   ProjectBlocks _with({
     Map<CompactBlockKind, bool>? folded,
     Map<PanelTab, CompactBlockKind>? tall,
-    bool? doneOpen,
     bool? waitingOnly,
   }) => ProjectBlocks(
     folded: folded ?? this.folded,
     tall: tall ?? this.tall,
-    doneOpen: doneOpen ?? this.doneOpen,
     waitingOnly: waitingOnly ?? this.waitingOnly,
   );
 
@@ -170,7 +160,6 @@ final class ProjectBlocks {
         for (final MapEntry(key: tab, value: kind) in tall.entries)
           tab.name: kind.name,
       },
-    'done_open': ?doneOpen,
     'waiting_only': ?waitingOnly,
   };
 
@@ -185,9 +174,8 @@ final class ProjectBlocks {
       tall: Map.unmodifiable({
         if (value['tall'] case final Map stored)
           for (final MapEntry(key: name, value: block) in stored.entries)
-            ?enumFromWireName(name, PanelTab.values): ?compactBlockNamed(block),
+            ?panelTabNamed(name): ?compactBlockNamed(block),
       }),
-      doneOpen: _boolean(value['done_open']),
       waitingOnly: _boolean(value['waiting_only']),
     );
   }

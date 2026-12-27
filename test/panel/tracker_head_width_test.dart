@@ -18,12 +18,12 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/block_menu.dart';
-import 'package:saqlume/panel/blocks/todo_block.dart';
+import 'package:saqlume/panel/blocks/tracker_backlog_block.dart';
 import 'package:saqlume/panel/compact_block.dart' show panelSidePadding;
-import 'package:saqlume/todo/todo_book.dart';
-import 'package:saqlume/todo/todo_pane.dart' show TodoChooser;
+import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -31,7 +31,6 @@ import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 import '../support/window_consoles.dart';
 
 /// SF itself, the face the window sets its words in, under the names the
@@ -51,12 +50,6 @@ const _families = [
   '.AppleSystemUIFont',
 ];
 
-/// The owner cancels every panel of a task file.
-final TodoChooser _cancels = (
-  file: (_) async => null,
-  newFile: (_, _) async => null,
-);
-
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,8 +63,9 @@ void main() {
 
   late Directory root;
   late String project;
-  late TodoBook book;
+  late ShownProject shownProject;
   late WindowController window;
+  late GitIgnoreOffers ignore;
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('tracker_head_width_test');
@@ -80,8 +74,11 @@ void main() {
     project = named.resolveSymbolicLinksSync();
     Directory('$project/.git').createSync();
     Directory('$project/.tracker').createSync();
-    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
+    shownProject = ShownProject();
+    addTearDown(shownProject.dispose);
     window = WindowController(memory: ListMemory());
+    ignore = GitIgnoreOffers.off();
+    addTearDown(ignore.dispose);
   });
 
   tearDown(() {
@@ -145,7 +142,7 @@ void main() {
       await pumpEventQueue();
     });
     window.setTrackerTypeHidden(project, TrackerTypeKey.bug, hidden: true);
-    book.showProject(project);
+    shownProject.show(project);
     final links = ConsoleLinks(
       opener: NoLinkOpener(),
       home: Directory.systemTemp.path,
@@ -174,12 +171,12 @@ void main() {
                       child: BlockFold(
                         folded: false,
                         onFold: ({required folded}) {},
-                        sign: blockSign(CompactBlockKind.todo),
+                        sign: blockSign(CompactBlockKind.trackerBacklog),
                         onTall: offersTall ? ({required tall}) {} : null,
-                        child: TodoBlock(
-                          book: book,
+                        child: TrackerBacklogBlock(
+                          shown: shownProject,
                           window: window,
-                          choose: _cancels,
+                          ignore: ignore,
                           links: links,
                           tracker: tracker,
                         ),
@@ -203,49 +200,45 @@ void main() {
     for (final width in [WindowLayout.rightMinimum, WindowLayout.leftMinimum]) {
       testWidgets('the button of the height moves no other sign at $width '
           'points, ${locale.languageCode}', (tester) async {
-        await closingTodoBook(tester, () => book, () async {
-          await pumpHeading(tester, locale, width: width, offersTall: true);
-          final words = lookupAppLocalizations(locale);
-          final hidden = find.text(words.trackerBlockHidden(3));
-          final button = find.byKey(const ValueKey('block-tall'));
-          final sign = find.byKey(const ValueKey('block-sign'));
-          List<double> signs() => [
-            for (final key in [
-              'tracker-filter',
-              'tracker-search',
-              'tracker-filter-reset',
-              'tracker-add',
-            ])
-              tester.getTopLeft(find.byKey(Key(key))).dx,
-            tester.getTopLeft(find.byKey(const ValueKey('block-fold'))).dx,
-          ];
-          final before = signs();
-          final signAt = tester.getRect(sign);
-          expect(button, findsNothing);
+        await pumpHeading(tester, locale, width: width, offersTall: true);
+        final words = lookupAppLocalizations(locale);
+        final hidden = find.text(words.trackerBlockHidden(3));
+        final button = find.byKey(const ValueKey('block-tall'));
+        final sign = find.byKey(const ValueKey('block-sign'));
+        List<double> signs() => [
+          for (final key in [
+            'tracker-filter',
+            'tracker-search',
+            'tracker-filter-reset',
+            'tracker-add',
+          ])
+            tester.getTopLeft(find.byKey(Key(key))).dx,
+          tester.getTopLeft(find.byKey(const ValueKey('block-fold'))).dx,
+        ];
+        final before = signs();
+        final signAt = tester.getRect(sign);
+        expect(button, findsNothing);
 
-          final mouse = await tester.createGesture(
-            kind: PointerDeviceKind.mouse,
-          );
-          addTearDown(mouse.removePointer);
-          await mouse.addPointer(location: tester.getCenter(hidden));
-          await tester.pumpAndSettle();
-          expect(button, findsOneWidget);
-          expect(signs(), before);
-          final paragraph = tester.renderObject<RenderParagraph>(hidden);
-          expect(
-            paragraph.size.width,
-            greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(0)),
-          );
-          final at = tester.getRect(button);
-          if (width < WindowLayout.rightMinimum) {
-            expect(sign, findsNothing);
-            expect(at.center.dx, moreOrLessEquals(signAt.center.dx));
-          } else {
-            expect(sign, findsOneWidget);
-            expect(at.left, greaterThanOrEqualTo(tester.getRect(hidden).right));
-            expect(at.right, lessThanOrEqualTo(before.first));
-          }
-        });
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: tester.getCenter(hidden));
+        await tester.pumpAndSettle();
+        expect(button, findsOneWidget);
+        expect(signs(), before);
+        final paragraph = tester.renderObject<RenderParagraph>(hidden);
+        expect(
+          paragraph.size.width,
+          greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(0)),
+        );
+        final at = tester.getRect(button);
+        if (width < WindowLayout.rightMinimum) {
+          expect(sign, findsNothing);
+          expect(at.center.dx, moreOrLessEquals(signAt.center.dx));
+        } else {
+          expect(sign, findsOneWidget);
+          expect(at.left, greaterThanOrEqualTo(tester.getRect(hidden).right));
+          expect(at.right, lessThanOrEqualTo(before.first));
+        }
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
     }
   }
@@ -253,55 +246,51 @@ void main() {
   for (final locale in AppLocalizations.supportedLocales) {
     testWidgets('the heading with 3 hidden fits the panel at 260 points, '
         '${locale.languageCode}', (tester) async {
-      await closingTodoBook(tester, () => book, () async {
-        await pumpHeading(tester, locale);
-        final words = lookupAppLocalizations(locale);
-        // The name gives way to the count of the hidden: at the panel's
-        // narrowest the project's name is cut, «· скрыто 3» never is.
-        final named = words.trackerShelfBlockProjectCount(
-          'backlog',
-          'saqlume',
-          12,
-        );
-        final title = words.trackerBlockHidden(3);
+      await pumpHeading(tester, locale);
+      final words = lookupAppLocalizations(locale);
+      // The name gives way to the count of the hidden: at the panel's
+      // narrowest the project's name is cut, «· скрыто 3» never is.
+      final named = words.trackerShelfBlockProjectCount(
+        'backlog',
+        'saqlume',
+        12,
+      );
+      final title = words.trackerBlockHidden(3);
 
-        // The ⋯ of a block that folds is in its heading's card, not in the
-        // line.
-        for (final key in [
-          'tracker-filter',
-          'tracker-search',
-          'tracker-filter-reset',
-          'tracker-add',
-        ]) {
-          expect(find.byKey(Key(key)), findsOneWidget, reason: key);
-        }
-        final paragraph = tester.renderObject<RenderParagraph>(
-          find.text(title),
-        );
-        expect(
-          paragraph.didExceedMaxLines,
-          isFalse,
-          reason:
-              '«$title» is ${paragraph.getMaxIntrinsicWidth(0)} wide, '
-              'the heading leaves it ${paragraph.size.width}',
-        );
-        expect(
-          paragraph.size.width,
-          greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(0)),
-        );
-        expect(find.text(named), findsOneWidget);
-        expect(
-          tester.getTopRight(find.text(named)).dx,
-          lessThanOrEqualTo(tester.getTopLeft(find.text(title)).dx),
-          reason: 'the name stands before the count, cut where it must be',
-        );
-        expect(
-          tester.getTopRight(find.text(title)).dx,
-          lessThanOrEqualTo(
-            tester.getTopLeft(find.byKey(const Key('tracker-filter'))).dx,
-          ),
-        );
-      });
+      // The ⋯ of a block that folds is in its heading's card, not in the
+      // line.
+      for (final key in [
+        'tracker-filter',
+        'tracker-search',
+        'tracker-filter-reset',
+        'tracker-add',
+      ]) {
+        expect(find.byKey(Key(key)), findsOneWidget, reason: key);
+      }
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(title));
+      expect(
+        paragraph.didExceedMaxLines,
+        isFalse,
+        reason:
+            '«$title» is ${paragraph.getMaxIntrinsicWidth(0)} wide, '
+            'the heading leaves it ${paragraph.size.width}',
+      );
+      expect(
+        paragraph.size.width,
+        greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(0)),
+      );
+      expect(find.text(named), findsOneWidget);
+      expect(
+        tester.getTopRight(find.text(named)).dx,
+        lessThanOrEqualTo(tester.getTopLeft(find.text(title)).dx),
+        reason: 'the name stands before the count, cut where it must be',
+      );
+      expect(
+        tester.getTopRight(find.text(title)).dx,
+        lessThanOrEqualTo(
+          tester.getTopLeft(find.byKey(const Key('tracker-filter'))).dx,
+        ),
+      );
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
 }

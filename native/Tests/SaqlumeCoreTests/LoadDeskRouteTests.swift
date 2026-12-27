@@ -74,7 +74,7 @@ final class LoadDeskRouteTests: XCTestCase {
         XCTAssertTrue(HelperRouteKind.stopLoadRun.leavesTheLine)
         XCTAssertThrowsError(try HelperRouteRequest.decode(
             kind: .stopLoadRun, payload: ["token": .string("t"), "kill": .bool(true)]))
-        guard case .setLoadOrder(tokens: ["b", "a"]) = try HelperRouteRequest.decode(
+        guard case .setLoadOrder(tokens: ["b", "a"], queue: nil) = try HelperRouteRequest.decode(
             kind: .setLoadOrder, payload: ["order": .array([.string("b"), .string("a")])])
         else { return XCTFail("the order is not read") }
         for bad: [String: JSONValue] in [

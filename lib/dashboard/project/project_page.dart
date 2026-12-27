@@ -11,7 +11,7 @@ import 'project_short_name.dart' show projectPageLinkRoom;
 /// a new session in it, its [shortName], where it is, with links there, and
 /// [cards], those of its tracker (task 533). The first of the page's tabs; its
 /// tasks in progress and how the work of its tracker goes stand on two of
-/// their own (task 532). Its sessions, To Do, git and files are the right
+/// their own (task 532). Its sessions, tasks, git and files are the right
 /// panel's.
 class ProjectPage extends StatelessWidget {
   const ProjectPage({

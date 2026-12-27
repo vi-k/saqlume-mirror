@@ -11,11 +11,13 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/launch/limits_poller.dart';
+import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/project/git_watch.dart';
-import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/project/watched_file.dart';
 import 'package:saqlume/tracker/tracker_saving.dart';
 import 'package:saqlume/window/agent_versions.dart';
 import 'package:saqlume/window/saqlume_app.dart';
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -34,6 +36,7 @@ typedef WindowCase = ({
   ListMemory memory,
   WindowConsoles consoles,
   LaunchController launches,
+  ShownProject shownProject,
 });
 
 /// The window as `main` builds it, with a layout and a memory of the case's
@@ -61,8 +64,8 @@ typedef WindowCase = ({
 /// that finds no git and watches no folder unless the case answers for it
 /// ([fakeGitWatch]).
 ///
-/// [todo] is the window's task files: a book of the case's own, holding
-/// nothing, unless a case is about them; a case that hands one in closes it.
+/// The case's `shownProject` is what the console in the centre told the
+/// panel ([ShownProject]).
 Future<WindowCase> openWindow(
   WidgetTester tester,
   FakeHelper helper, {
@@ -84,7 +87,6 @@ Future<WindowCase> openWindow(
   bool signsMayMove = true,
   LimitsPoller? limits,
   Duration staleGrace = AppController.defaultStaleGrace,
-  TodoBook? todo,
   GitWatch Function()? watchGit,
   AgentVersions? agentVersions,
   TrackerSaving? trackerSaving,
@@ -116,8 +118,12 @@ Future<WindowCase> openWindow(
   addTearDown(controller.dispose);
   final consoles = windowConsoles(world: world);
   final launching = launches ?? caseLaunches();
-  final book = todo ?? TodoBook();
-  if (todo == null) addTearDown(book.dispose);
+  final shownProject = ShownProject();
+  addTearDown(shownProject.dispose);
+  final watchedFiles = WatchedFiles();
+  addTearDown(watchedFiles.dispose);
+  final gitIgnore = GitIgnoreOffers.off();
+  addTearDown(gitIgnore.dispose);
   await tester.pumpWidget(
     SaqlumeApp(
       controller: controller,
@@ -125,7 +131,9 @@ Future<WindowCase> openWindow(
       consoles: consoles.conductor,
       links: consoles.links,
       bottoms: consoles.bottoms,
-      todo: book,
+      shownProject: shownProject,
+      watchedFiles: watchedFiles,
+      gitIgnore: gitIgnore,
       watchGit: watchGit ?? () => fakeGitWatch(),
       launches: launching,
       chooseFolder: chooseFolder ?? chooseNoFolder,
@@ -150,6 +158,7 @@ Future<WindowCase> openWindow(
     memory: memory,
     consoles: consoles,
     launches: launching,
+    shownProject: shownProject,
   );
 }
 

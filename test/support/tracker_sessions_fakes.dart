@@ -92,6 +92,9 @@ final class FakeSessionInput implements TrackerSessionInput {
   bool get unsentMessage => drafting || historyWords;
 
   @override
+  var listOrMessage = false;
+
+  @override
   bool ready;
 
   /// Whether [put] takes words: codex's composer shown and empty.

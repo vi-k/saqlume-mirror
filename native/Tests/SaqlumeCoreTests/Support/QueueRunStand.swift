@@ -59,6 +59,13 @@ final class QueueRunStand {
             allowed: .init(words: "yes", at: Date(timeIntervalSince1970: 1_798_000_000), session: nil))))
     }
 
+    /// The owner holds the queue or lets it go, by the helper's own desk of
+    /// it, which is gone again after.
+    func hold(_ name: String, _ held: Bool) async throws {
+        try await LoadDesk(files: files(name), stateDirectory: store.folder(project: key, name: name), places: 1)
+            .setHeld(held)
+    }
+
     var environment: [String: String] {
         var environment = ProcessInfo.processInfo.environment
         for name in environment.keys where name.hasPrefix("SAQLUME_") || name.hasPrefix("CODEX_") || name == "CHECK_QUEUE_OUTER" {

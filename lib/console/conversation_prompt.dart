@@ -1196,9 +1196,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
               tooLarge: !_tooLarge
                   ? null
                   : _shrinkFailed
-                  ? words.todoTrackerImageShrinkFailed
+                  ? words.trackerImageShrinkFailed
                   : words.conversationPromptImageTooLarge,
-              shrink: words.todoTrackerImageShrink,
+              shrink: words.trackerImageShrink,
               onShrink: _shrinkFailed || _tooLargeSources.isEmpty
                   ? null
                   : () => unawaited(_shrink()),

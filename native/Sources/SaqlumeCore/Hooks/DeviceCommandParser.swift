@@ -500,7 +500,8 @@ enum DeviceCommandParser {
                     index += 1
                 }
                 bodies.append(lines[start..<index].joined(separator: "\n"))
-                index += 1 // the closing tag
+                // Past the closing tag; a tag that never closes takes the rest.
+                index = min(index + 1, lines.count)
             }
         }
         return (out.joined(separator: "\n"), bodies)
@@ -662,8 +663,13 @@ enum DeviceCommandParser {
         /// Its words from the tool on.
         let words: [String]
         /// The `VAR=value` prefixes it set, those after a wrapper among
-        /// them.
-        let prefix: [String: String]
+        /// them, in order: a shell sets each before it reads the next, as in
+        /// `D=/tmp F="$D/x"`.
+        let assignments: [(name: String, value: String)]
+        /// What ``assignments`` leave set, by name.
+        var prefix: [String: String] {
+            Dictionary(assignments.map { ($0.name, $0.value) }, uniquingKeysWith: { $1 })
+        }
         /// The line was cut inside quotes before it: it is a piece of a
         /// string, most likely a command line handed to a shell, and runs in
         /// a directory the line does not show.
@@ -748,7 +754,7 @@ enum DeviceCommandParser {
     static func segment(_ part: String, inString: Bool) -> Segment {
         let quoted = shellWords(part)
         var words = quoted ?? whitespaceWords(part)
-        var prefix: [String: String] = [:]
+        var assignments: [(name: String, value: String)] = []
         var script: String?
         var feed: Feed?
         var queued = false
@@ -758,7 +764,7 @@ enum DeviceCommandParser {
             let word = words[index]
             let name = wrapperName(word)
             if let equals = assignmentSplit(word) {
-                prefix[String(word[..<equals])] = String(word[word.index(after: equals)...])
+                assignments.append((String(word[..<equals]), String(word[word.index(after: equals)...])))
                 index += 1
             } else if keywords.contains(word) || (word.hasPrefix("-") && word != "-") {
                 index += 1
@@ -793,7 +799,7 @@ enum DeviceCommandParser {
             script = shellScript(words, whole: quoted != nil)
         }
         return Segment(
-            words: words, prefix: prefix, inString: inString, script: script, feed: feed, queued: queued,
+            words: words, assignments: assignments, inString: inString, script: script, feed: feed, queued: queued,
             folders: folders)
     }
 

@@ -9,18 +9,17 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/tracker_releases_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
-import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerNumber, trackerTabPath;
 import 'package:saqlume/tracker/tracker_pill.dart' show TrackerPill;
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 import '../support/window_consoles.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
@@ -52,7 +51,7 @@ Map<String, Object?> _workflow({bool on = true}) => {
 void main() {
   late Directory root;
   late String project;
-  late TodoBook book;
+  late ShownProject shownProject;
   late WindowController window;
   late FakeHelper helper;
   final words = lookupAppLocalizations(const Locale('en'));
@@ -61,7 +60,8 @@ void main() {
     root = Directory.systemTemp.createTempSync('tracker_releases_block_test');
     project = root.resolveSymbolicLinksSync();
     Directory('$project/.git').createSync();
-    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
+    shownProject = ShownProject();
+    addTearDown(shownProject.dispose);
     window = WindowController(memory: ListMemory());
     helper = FakeHelper();
   });
@@ -73,7 +73,7 @@ void main() {
 
   void blockTest(String description, Future<void> Function(WidgetTester) body) {
     testWidgets(description, (tester) async {
-      await closingTodoBook(tester, () => book, () => body(tester));
+      await body(tester);
     }, variant: _macOS);
   }
 
@@ -198,7 +198,7 @@ void main() {
                 shrinkWrap: true,
                 children: [
                   TrackerReleasesBlock(
-                    book: book,
+                    shown: shownProject,
                     window: window,
                     links: links,
                     tracker: tracker,
@@ -223,7 +223,7 @@ void main() {
   }) async {
     Directory('$project/.tracker').createSync();
     final tracker = await trackerOf(tester, items, archived: archived, on: on);
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(tester, tracker: tracker, links: links);
     await tester.runAsync(pumpEventQueue);
     await tester.pumpAndSettle();
@@ -424,14 +424,14 @@ void main() {
       'the tracker block does', (tester) async {
     final tracker = await trackerOf(tester, const []);
     await pumpBlock(tester, tracker: tracker);
-    expect(find.text(words.todoBlockNoConsole), findsOneWidget);
+    expect(find.text(words.blockNoConsole), findsOneWidget);
 
-    book.showProject(project);
+    shownProject.show(project);
     await tester.pumpAndSettle();
     expect(find.text(words.trackerWorkingNoTracker), findsOneWidget);
 
     Directory('$project/.tracker').createSync();
     await pumpBlock(tester);
-    expect(find.text(words.todoTrackerNeedsHelper), findsOneWidget);
+    expect(find.text(words.trackerNeedsHelper), findsOneWidget);
   });
 }

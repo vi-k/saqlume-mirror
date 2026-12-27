@@ -13,7 +13,8 @@ import '../../l10n/app_localizations.dart';
 /// of that flow: the run is stopped, not its session, which goes on and sees
 /// its command end. [who] is the session's name as the window calls it,
 /// [places] how many places the desk has. The focus goes to the way out:
-/// what waits behind the other button cannot be undone.
+/// what waits behind the other button cannot be undone. With [ofQueue] it is
+/// a command of a project's queue (task 544).
 ///
 /// True when the owner agreed; false for the way out, Escape, or a click
 /// outside.
@@ -24,6 +25,7 @@ Future<bool> askLoadStop(
   required int places,
   required bool kill,
   required DateTime now,
+  bool ofQueue = false,
 }) async {
   final agreed = await showAppDialog<bool>(
     dialog: ActOf.loadStop,
@@ -34,6 +36,7 @@ Future<bool> askLoadStop(
       places: places,
       kill: kill,
       now: now,
+      ofQueue: ofQueue,
     ),
   );
   return agreed ?? false;
@@ -46,6 +49,7 @@ class _LoadStopDialog extends StatelessWidget {
     required this.places,
     required this.kill,
     required this.now,
+    required this.ofQueue,
   });
 
   final LoadRun run;
@@ -53,6 +57,7 @@ class _LoadStopDialog extends StatelessWidget {
   final int places;
   final bool kill;
   final DateTime now;
+  final bool ofQueue;
 
   @override
   Widget build(BuildContext context) {
@@ -83,7 +88,7 @@ class _LoadStopDialog extends StatelessWidget {
     ];
     if (kill) {
       return AppDialog(
-        title: words.loadKillTitle,
+        title: ofQueue ? words.queueKillTitle : words.loadKillTitle,
         actions: [
           TextButton(
             autofocus: true,
@@ -102,14 +107,14 @@ class _LoadStopDialog extends StatelessWidget {
         children: [
           ...facts,
           const SizedBox(height: 12),
-          Text(words.loadKillBody),
+          Text(ofQueue ? words.queueKillBody : words.loadKillBody),
           const SizedBox(height: 12),
-          Text(words.loadKillWarning),
+          Text(ofQueue ? words.queueKillWarning : words.loadKillWarning),
         ],
       );
     }
     return AppDialog(
-      title: words.loadStopTitle,
+      title: ofQueue ? words.queueStopTitle : words.loadStopTitle,
       actions: [
         TextButton(
           autofocus: true,
@@ -118,7 +123,9 @@ class _LoadStopDialog extends StatelessWidget {
         ),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(true),
-          child: Text(words.rowActionStopRun),
+          child: Text(
+            ofQueue ? words.queueStopCommand : words.rowActionStopRun,
+          ),
         ),
       ],
       children: [
@@ -126,8 +133,8 @@ class _LoadStopDialog extends StatelessWidget {
         const SizedBox(height: 16),
         Text(words.stopWill),
         const SizedBox(height: 8),
-        _Step(words.loadStopStepTell),
-        _Step(words.loadStopStepTerm),
+        _Step(ofQueue ? words.queueStopStepTell : words.loadStopStepTell),
+        _Step(ofQueue ? words.queueStopStepTerm : words.loadStopStepTerm),
         if (run is LoadHolder) _Step(words.loadStopStepPlace),
         const SizedBox(height: 12),
         // A periodic task's run is no session's (task 152). One that stands
@@ -139,7 +146,13 @@ class _LoadStopDialog extends StatelessWidget {
             run is LoadStanding
                 ? words.loadStopTaskStays(routine.key)
                 : words.loadStopTaskStep(routine.key),
-          null => words.loadStopSessionStays,
+          null when !ofQueue => words.loadStopSessionStays,
+          null
+              when run.session != null ||
+                  run.sessionName != null ||
+                  run.foreign =>
+            words.queueStopSessionStays,
+          null => words.queueStopTerminalStays,
         }),
       ],
     );

@@ -421,6 +421,7 @@ class CompactSection extends CompactEntry {
     this.putAway = 0,
     this.depth = 0,
     this.byOwner = false,
+    this.wraps = false,
     this.onTap,
     this.onHover,
     this.actions = const [],
@@ -498,6 +499,11 @@ class CompactSection extends CompactEntry {
   /// line round it only when not, by his word the same morning: «контур
   /// остаётся только у разделов без своего цвета».
   final bool byOwner;
+
+  /// Whether a [label] too long for the line goes on in the next: one the
+  /// owner answers by, and has to read to its end. It ends in an ellipsis
+  /// otherwise.
+  final bool wraps;
 
   /// What a press on the heading does. Nothing leaves it to the block, like a
   /// row with no place of its own.
@@ -850,7 +856,7 @@ const double carriedFade = 0.35;
 
 /// How much of itself the heading under the pointer shows, while its copy
 /// stands in full where it would go: the owner's word of 2026-11-01 for the
-/// To Do, «копию сделай полноценной по цвету, а переносимый раздел-задачу
+/// task list, «копию сделай полноценной по цвету, а переносимый раздел-задачу
 /// полупрозрачной», and «перенос разделов агентов по образцу ToDo - без
 /// зеленой полосы».
 const double carriedAloftFade = 0.6;
@@ -1986,7 +1992,7 @@ class CompactBlock extends StatelessWidget {
     // name stands over the rows' labels: the owner's word of 2026-11-06,
     // «знак сворачивания впереди». Its ink starts where the rows do: «левый
     // край стрелки был ровно над левым краем текста внутри блока» (2026-11-09).
-    // A press of its own, the way the fold of a heading of To Do is: the
+    // A press of its own, the way the fold of an epic's heading is: the
     // heading of a block with a section opens it.
     final foldMark = switch (fold) {
       final fold? => PlainPress(
@@ -2569,8 +2575,8 @@ class CompactBlock extends StatelessWidget {
               Flexible(
                 child: Text(
                   section.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  maxLines: section.wraps ? null : 1,
+                  overflow: section.wraps ? null : TextOverflow.ellipsis,
                   style: named,
                 ),
               ),
@@ -2609,7 +2615,8 @@ class CompactBlock extends StatelessWidget {
       child: Container(
         // The band's whole height, as the heading of a block: see
         // [_grounded].
-        height: _sectionHeadingHeight + 2,
+        height: section.wraps ? null : _sectionHeadingHeight + 2,
+        constraints: const BoxConstraints(minHeight: _sectionHeadingHeight + 2),
         padding: const EdgeInsets.symmetric(
           horizontal: _sectionInset,
           vertical: 1,

@@ -1083,6 +1083,57 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // Tasks of one epic or one session are checked as a group, by one run
+    // (task 585, the owner's word 2026-12-27: sessions ran the full tests or a
+    // stand for every task): the epic's plan names the groups, its lead runs
+    // the check, and Verify says how a group waits, what is checked by itself
+    // and how the task to blame is found. A copy hears of it by version 42.
+    func testTasksAreCheckedAsAGroupByOneRun() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 42)
+        let words: [AppLanguage.Resolved: (plan: [String], work: [String], verify: [String])] = [
+            .en: (
+                ["Sort the tasks into groups for the full check, three to five in each as a rule, a small epic whole"],
+                ["The full check of a group is yours to run, once, when its tasks have come to Verify."],
+                [
+                    "are checked as a group, by one run, unless the project's rules say otherwise",
+                    "a session with several tasks and no epic makes them itself, three to five tasks as a rule, those that change the same thing or depend on each other in one group",
+                    "repeat without it what failed and the checks of the tasks that depended on it",
+                    "A group does not wait for a task that is stuck",
+                    "Checked by itself is a task that is urgent, one that is risky",
+                    "repeat what failed once",
+                    "takes it alone back to Review",
+                    "Write into the feed of each task of the group what was run",
+                ]),
+            .ru: (
+                ["Раздели задачи на группы для полной проверки, обычно по три–пять, маленький эпик — целиком"],
+                ["Полную проверку группы гоняешь ты, один раз, когда её задачи дошли до «Проверки»."],
+                [
+                    "проверяют группой, одним прогоном, если правила проекта не велят иного",
+                    "сессия с несколькими задачами без эпика составляет их сама, обычно по три–пять задач, а те, что правят одно и то же или зависят друг от друга, держит в одной группе",
+                    "повтори без неё упавшее и проверки задач, которые от неё зависели",
+                    "Группа не ждёт задачу, которая встала",
+                    "Отдельно проверяют задачу срочную, рискованную",
+                    "повтори упавшее один раз",
+                    "возвращает на «Ревью» только её",
+                    "В ленту каждой задачи группы напиши, что прогнали",
+                ]),
+        ]
+        let flat = { (text: String) in text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.copyText(language)).get()
+            let expected = try XCTUnwrap(words[language])
+            let epic = try XCTUnwrap(workflow.cycles[.epic])
+            let task = try XCTUnwrap(workflow.cycles[.task])
+            for (stage, said) in [
+                (epic.stage("plan"), expected.plan), (epic.stage("work"), expected.work),
+                (task.stage("verify"), expected.verify),
+            ] {
+                let text = flat(try XCTUnwrap(stage).text)
+                for words in said { XCTAssertTrue(text.contains(words), "\(language): \(words) in \(text)") }
+            }
+        }
+    }
+
     // A critical or important defect's fix is checked by a round, however
     // few its lines, and the tracker holds the stage till it is (task 332:
     // task 280 passed review with such a fix of its last round unchecked);

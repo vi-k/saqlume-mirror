@@ -13,6 +13,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/VirtualDevices.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HeavyRunCalls.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HeavyRunMemory.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/MachineRoom.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ProjectQueueState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RunQuiet.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ScalarComponents.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HeavyRunGuard.swift
@@ -315,6 +316,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunEnvironment.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunTimeReading.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SessionTracker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SystemProcessReader.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueAsks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueCircle.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueHall.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueInside.swift

@@ -159,7 +159,7 @@ final class ShellTerminal {
   String get folder => shell.standsIn ?? startsIn;
 
   /// The project [folder] belongs to ([projectOf]), read again only when
-  /// the folder changes: the To Do of a codex in it is that project's.
+  /// the folder changes: the tracker of a codex in it is that project's.
   String get project {
     final folder = this.folder;
     if (_projectOf case (final known, final project) when known == folder) {
@@ -172,8 +172,8 @@ final class ShellTerminal {
 
   (String, String)? _projectOf;
 
-  /// A task from To Do pasted into codex's composer and sent, as a console
-  /// sends one: the owner's word of 2026-10-30 of the panel's To Do over a
+  /// A task from the tracker pasted into codex's composer and sent, as a console
+  /// sends one: the owner's word of 2026-10-30 of the panel's tasks over a
   /// codex, «почему там "Сессия не открыта"?». Nothing where no composer is
   /// on the screen ([showsCodexComposer]): a key typed into one of codex's
   /// lists chooses. Without bracketed paste the comment's paragraphs join
@@ -475,7 +475,7 @@ final class ShellTerminal {
 
   /// What the sender of [taskText] tied to it, till its Return: History's
   /// prompt sent ([ShellView]), told the whole once more is pasted after
-  /// it, by To Do too.
+  /// it, by the tracker too.
   TaskNote? taskNote;
 
   /// [text] pasted into codex's composer and left there, for the owner to

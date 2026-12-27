@@ -22,7 +22,7 @@ Future<String?> startTracker(
   try {
     await tracker.change(project, const TrackerCreate());
   } on Object catch (error) {
-    return words.todoTrackerStartFailed(trackerRefusalReason(words, error));
+    return words.trackerStartFailed(trackerRefusalReason(words, error));
   }
   if (todo == null) return null;
   final import = trackerImportFromTodo(todo);
@@ -31,7 +31,7 @@ Future<String?> startTracker(
     // A part of the press that made the tracker.
     await tracker.change(project, import, pressed: false);
   } on Object catch (error) {
-    return words.todoTrackerImportFailed(trackerRefusalReason(words, error));
+    return words.trackerImportFailed(trackerRefusalReason(words, error));
   }
   return null;
 }
@@ -51,7 +51,7 @@ Future<String?> startTrackerFrom(
       todo = await File(path).readAsString();
     } on FileSystemException {
       // dart:io says a decode failure so too.
-      return words.todoTrackerStartFailed(words.todoTrackerFileUnread);
+      return words.trackerStartFailed(words.trackerFileUnread);
     }
   }
   return startTracker(tracker, project, words, todo: todo);

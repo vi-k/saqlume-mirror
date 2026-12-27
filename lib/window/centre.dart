@@ -57,8 +57,8 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show panelLabel;
 import '../panel/panel_host.dart';
 import '../project/file_base.dart';
+import '../project/watched_file.dart';
 import '../project/worktree_list.dart' show RepoPages;
-import '../todo/todo_book.dart';
 import '../tracker/tracker_analytics_view.dart';
 import '../tracker/tracker_answer.dart' show TrackerAnswerTyped;
 import '../tracker/tracker_board.dart';
@@ -96,6 +96,7 @@ import 'image_file_view.dart';
 import 'quit_plaque.dart';
 import 'session_end_place.dart';
 import 'session_ender.dart';
+import 'shown_project.dart';
 import 'tab_act.dart';
 import 'tracker_held_tabs.dart'
     show
@@ -135,7 +136,8 @@ class CentrePages extends StatefulWidget {
     required this.conductor,
     required this.links,
     required this.bottoms,
-    required this.todo,
+    required this.shownProject,
+    required this.watchedFiles,
     this.tracker,
     required this.launches,
     required this.chooseFolder,
@@ -161,7 +163,10 @@ class CentrePages extends StatefulWidget {
   final BottomMemory bottoms;
 
   /// The window's task files: told the project of what the centre shows.
-  final TodoBook todo;
+  final ShownProject shownProject;
+
+  /// The files the centre shows, followed while it does.
+  final WatchedFiles watchedFiles;
 
   /// The bases of the files shown, their text in their last commit, for
   /// the look of changes ([MdLook.changes]); the centre's own when null.
@@ -297,7 +302,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// changes against it: the tabs' switch and the file's view read it, the
   /// centre built anew for neither.
   String? _followed;
-  TodoDocument? _followedDocument;
+  WatchedFile? _followedDocument;
   final _shownChanges = ValueNotifier<({String path, String base})?>(null);
 
   /// Follows the text file [path] shown, or none: its document and its
@@ -305,11 +310,11 @@ class _CentrePagesState extends State<CentrePages> {
   void _follow(String? path) {
     if (path == _followed) return;
     _followedDocument?.removeListener(_recount);
-    if (_followed case final old?) widget.todo.release(old);
+    if (_followed case final old?) widget.watchedFiles.release(old);
     _followed = path;
     _followedDocument = path == null
         ? null
-        : (widget.todo.hold(path)..addListener(_recount));
+        : (widget.watchedFiles.hold(path)..addListener(_recount));
     _bases.keep([?path]);
     _recount();
   }
@@ -319,7 +324,9 @@ class _CentrePagesState extends State<CentrePages> {
   void _recount() {
     final path = _followed, document = _followedDocument;
     ({String path, String base})? changes;
-    if (path != null && document != null && document.state is TodoReady) {
+    if (path != null &&
+        document != null &&
+        document.state == WatchedFileState.ready) {
       final base = _bases.of(path)?.text;
       if (base != null && base != document.text) {
         changes = (path: path, base: base);
@@ -367,10 +374,11 @@ class _CentrePagesState extends State<CentrePages> {
       _tabs.removeListener(_tabsChanged);
       _watchTabs();
     }
-    if (!identical(old.todo, widget.todo) && _followed != null) {
+    if (!identical(old.watchedFiles, widget.watchedFiles) &&
+        _followed != null) {
       // The file shown is held in the book it came from.
       _followedDocument?.removeListener(_recount);
-      old.todo.release(_followed!);
+      old.watchedFiles.release(_followed!);
       _followed = null;
       _followedDocument = null;
     }
@@ -401,7 +409,7 @@ class _CentrePagesState extends State<CentrePages> {
     _writePlaces();
     _bases.removeListener(_recount);
     _followedDocument?.removeListener(_recount);
-    if (_followed case final path?) widget.todo.release(path);
+    if (_followed case final path?) widget.watchedFiles.release(path);
     _ownBases?.dispose();
     _shownChanges.dispose();
     _letLinksGo(widget.links);
@@ -2328,15 +2336,15 @@ class _CentrePagesState extends State<CentrePages> {
       // The cards of the tracker's tasks, made here, the tracker's block in
       // sight or not, for all the centre: their buttons stand on the task's
       // page (the owner's task 115, 2026-12-05).
-      // Built anew as the To Do book hears of the console shown: its
+      // Built anew as [ShownProject] hears of the console shown: its
       // «To the current session» is told after the console's first frame,
       // and the centre hears nothing of it otherwise (task 157, review).
       return ListenableBuilder(
-        listenable: widget.todo,
+        listenable: widget.shownProject,
         builder: (context, _) => TrackerHeldCards(
           book: widget.tracker,
           project: folder,
-          onSend: widget.todo.shownSend,
+          onSend: widget.shownProject.send,
           onOpenItem: _openNumber,
           onAdd: key == null
               ? null
@@ -2373,7 +2381,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// file's source (task 394).
   Widget _fileView(String? files, FileTabs? tabs, String shown) => _HeldFile(
     key: ValueKey(shown),
-    book: widget.todo,
+    book: widget.watchedFiles,
     path: shown,
     builder: (document) => ValueListenableBuilder(
       valueListenable: _shownChanges,
@@ -2443,16 +2451,16 @@ class _CentrePagesState extends State<CentrePages> {
     required String tabs,
     required Widget page,
   }) => ListenableBuilder(
-    listenable: widget.todo,
+    listenable: widget.shownProject,
     builder: (context, _) {
       final list = tracker.list(project);
-      final shown = widget.todo.shownProject;
+      final shown = widget.shownProject.project;
       final same =
           shown != null && list != null && identical(list, tracker.list(shown));
       return TrackerHeldCards(
         book: tracker,
         project: project,
-        onSend: same ? widget.todo.shownSend : null,
+        onSend: same ? widget.shownProject.send : null,
         onOpenItem: _openNumber,
         onAdd: (project, epic) => _open(
           tabs,
@@ -2471,10 +2479,10 @@ class _CentrePagesState extends State<CentrePages> {
     final console = _consoleShown(controller, conductor);
     final terminal = _terminalShown(controller, conductor);
     if (console == null || terminal != null) {
-      // No session's console: the panel's To Do is a codex's in the terminal
+      // No session's console: the panel's project is a codex's in the terminal
       // shown, the project of an item's page (task 125: «страница задачи из
       // бэклога теряет проект. трекер пустой»), or none. A console shown
-      // tells the book itself, its job and folder being known.
+      // tells it itself, its job and folder being known.
       final codex = codexInCentre(controller, conductor);
       final item = controller.centreItem;
       final project = controller.centreProject;
@@ -2486,7 +2494,7 @@ class _CentrePagesState extends State<CentrePages> {
                 : absoluteFolder(project, home: widget.links.home))
           : null;
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => widget.todo.showProject(
+        (_) => widget.shownProject.show(
           codex?.project ?? page,
           folder: codex?.folder,
           send: codex == null
@@ -2518,7 +2526,7 @@ class _CentrePagesState extends State<CentrePages> {
         links: widget.links,
         bottoms: widget.bottoms,
         beside: _beside(),
-        todo: widget.todo,
+        shownProject: widget.shownProject,
         onCloseLaunch: _closeLaunch,
         takesKeys: takesKeys,
       );
@@ -2629,7 +2637,6 @@ class _CentrePagesState extends State<CentrePages> {
                   key: ValueKey('project-tracker:$whole'),
                   project: whole,
                   tracker: tracker,
-                  todo: widget.todo,
                   window: widget.window,
                   links: widget.links,
                 ),
@@ -2919,7 +2926,7 @@ ShellTerminal? _terminalShown(
 };
 
 /// The terminal the centre shows while codex is in it ([runsCodex]): an
-/// agent, as a console with a job is, with its terminal and its To Do.
+/// agent, as a console with a job is, with its terminal and its tasks.
 ShellTerminal? codexInCentre(
   AppController controller,
   ConsoleConductor conductor,
@@ -3323,16 +3330,16 @@ class _HeldFile extends StatefulWidget {
     required this.builder,
   });
 
-  final TodoBook book;
+  final WatchedFiles book;
   final String path;
-  final Widget Function(TodoDocument document) builder;
+  final Widget Function(WatchedFile document) builder;
 
   @override
   State<_HeldFile> createState() => _HeldFileState();
 }
 
 class _HeldFileState extends State<_HeldFile> {
-  late TodoDocument _document = widget.book.hold(widget.path);
+  late WatchedFile _document = widget.book.hold(widget.path);
 
   @override
   void didUpdateWidget(_HeldFile old) {

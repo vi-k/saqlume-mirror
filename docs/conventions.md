@@ -432,12 +432,12 @@ TLC, его `.cfg`, записанный контрпример или мута�
   в `signsBesideWords`; оба правила держит `test/shared/sign_beside_test.dart`
   на настоящем SF. Разбор — `docs/records/2026-11-11-status-bar-report.md`.
 - **Настоящий ввод-вывод в случае на виджете — с обоими циклами.**
-  `tester.runAsync` крутит только настоящий цикл, а документ To Do, открытый
+  `tester.runAsync` крутит только настоящий цикл, а `WatchedFile`, открытый
   виджетом, держит часть своей очереди на фальшивом, и случай висит без CPU.
-  Запись документа в случае — `runTodoIo`, ожидание — `settleTodoIo`
-  (`test/support/todo_io.dart`): они крутят оба цикла и падают за секунду.
-  `pumpEventQueue` не ждёт ввода-вывода: ждать надо само обещание записи
-  (`RunLog.written`). Разбор —
+  Работа с файлом в случае — `runIo`, ожидание — `settleIo`
+  (`test/support/real_io.dart`): они крутят оба цикла и падают сами, сказав,
+  чего ждали. `pumpEventQueue` не ждёт ввода-вывода: ждать надо само обещание
+  записи (`RunLog.written`). Разбор —
   `docs/records/2026-11-02-backlog-sweep-report.md`.
 
 ### Нативная сторона

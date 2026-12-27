@@ -10,8 +10,8 @@ import 'tracker_task_view.dart' show trackerTabItem;
 
 /// The block of the panel whose colour the tracker's item whose tab is
 /// [path] wears: the one it stands in, by the rule that lays the items out
-/// in the blocks ([TrackerPlacing]): In progress, the Backlog (the To Do's
-/// block), the Deferred, the Releases or the Archive. A task under way
+/// in the blocks ([TrackerPlacing]): In progress, the Backlog,
+/// the Deferred, the Releases or the Archive. A task under way
 /// stands in In progress, apart from its epic too. A task closed, in the
 /// list still or archived, wears the Archive's at once, though the panel
 /// stands it under its live epic as well: «закрытая задача цвета архива,
@@ -39,7 +39,7 @@ CompactBlockKind? trackerItemBlock(TrackerBook? book, String path) {
       );
       if (block != null) return block;
     }
-    return CompactBlockKind.todo;
+    return CompactBlockKind.trackerBacklog;
   }
   // What a task changed wears its task's colour (task 452).
   if (trackerChangesTabOf(path) case (:final project, :final number)?) {
@@ -86,7 +86,7 @@ SectionPaint trackerItemPaint(
 
 CompactBlockKind _blockOf(TrackerShelf? shelf) => switch (shelf) {
   null || TrackerShelf.working => CompactBlockKind.trackerWorking,
-  TrackerShelf.backlog => CompactBlockKind.todo,
+  TrackerShelf.backlog => CompactBlockKind.trackerBacklog,
   TrackerShelf.deferred => CompactBlockKind.trackerDeferred,
   TrackerShelf.archive => CompactBlockKind.trackerArchive,
 };

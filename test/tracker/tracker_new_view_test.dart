@@ -1605,7 +1605,7 @@ void main() {
     // a task's feed (codex review of task 217).
     expect(find.text(words.trackerNewBodyHint), findsOneWidget);
     expect(words.trackerNewBodyHint, isNot(contains('task')));
-    expect(words.trackerNewBodyHint, words.todoTrackerRequestHint);
+    expect(words.trackerNewBodyHint, words.trackerRequestHint);
     await tester.enterText(_key('tracker-new-title'), 'Payments');
     await tester.enterText(_key('tracker-new-body'), 'Cards and refunds.');
     await tester.pump();
@@ -2436,7 +2436,9 @@ void main() {
         await tester.pumpWidget(
           BlockColoursScope(
             chosen: const {
-              CompactBlockKind.todo: DrawerColour.hue(SectionHue.green),
+              CompactBlockKind.trackerBacklog: DrawerColour.hue(
+                SectionHue.green,
+              ),
             },
             onChoose: (_, _) {},
             session: null,
@@ -2462,7 +2464,7 @@ void main() {
       await tester.pumpWidget(
         BlockColoursScope(
           chosen: const {
-            CompactBlockKind.todo: DrawerColour.hue(SectionHue.green),
+            CompactBlockKind.trackerBacklog: DrawerColour.hue(SectionHue.green),
             CompactBlockKind.trackerRoutine: DrawerColour.hue(
               SectionHue.orange,
             ),

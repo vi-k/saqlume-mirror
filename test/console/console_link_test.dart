@@ -883,7 +883,7 @@ void main() {
   });
 
   test('a task file opens with the system, not the code editor', () async {
-    final folder = Directory.systemTemp.createTempSync('saqlume-todo-open');
+    final folder = Directory.systemTemp.createTempSync('saqlume-file-open');
     addTearDown(() => folder.deleteSync(recursive: true));
     final file = File('${folder.path}/TODO.md')..createSync();
     final opened = <Uri>[];
@@ -907,7 +907,7 @@ void main() {
 
   test('a task file or a folder the system did not open gives the no, '
       'and the journal says so without the path', () async {
-    final folder = Directory.systemTemp.createTempSync('saqlume-todo-unopened');
+    final folder = Directory.systemTemp.createTempSync('saqlume-file-unopened');
     addTearDown(() => folder.deleteSync(recursive: true));
     final file = File('${folder.path}/TODO.md')..createSync();
     final opened = <Uri>[];
@@ -932,9 +932,9 @@ void main() {
 
   /// `docs/backlog.md`, To Do: «„Показать в Finder“ открывает папку,
   /// а не выделяет файл».
-  test('«Show in Finder» of the To Do selects the task file in its folder, '
+  test('«Show in Finder» selects the file in its folder, '
       'and a file gone, or not shown, gives the no', () async {
-    final folder = Directory.systemTemp.createTempSync('saqlume-todo-select');
+    final folder = Directory.systemTemp.createTempSync('saqlume-file-select');
     addTearDown(() => folder.deleteSync(recursive: true));
     final file = File('${folder.path}/TODO.md')..createSync();
     final selected = <String>[];

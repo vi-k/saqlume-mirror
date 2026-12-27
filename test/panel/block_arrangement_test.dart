@@ -34,7 +34,7 @@ void main() {
         'agents',
         'processes',
         'devices',
-        'todo',
+        'trackerBacklog',
         'worktrees',
         'changes',
         'git',
@@ -50,6 +50,7 @@ void main() {
         'trackerRoutineManual',
         'trackerRoutineOnce',
         'trackerRoutineArchive',
+        'queues',
       ]);
       expect(ids(arrangedChartRows(rows)), [
         'charts1',
@@ -79,7 +80,7 @@ void main() {
         'charts',
         'processes',
         'devices',
-        'todo',
+        'trackerBacklog',
         'worktrees',
         'changes',
         'git',
@@ -95,6 +96,7 @@ void main() {
         'trackerRoutineManual',
         'trackerRoutineOnce',
         'trackerRoutineArchive',
+        'queues',
       ]);
       expect(arrangedRows(rows), rows);
     },
@@ -162,11 +164,12 @@ void main() {
 
   // «чтобы у каждого проекта было своё состояние блоков ToDo, Git и
   // Explorer» (the owner, 2026-12-25, task 521).
-  test('the blocks of a project are those of its four tabs', () {
+  test('the blocks of a project are those of its five tabs', () {
     expect(CompactBlockKind.values.where(blockOfProject).toSet(), {
       for (final tab in [
-        PanelTab.todo,
+        PanelTab.tracker,
         PanelTab.routines,
+        PanelTab.queues,
         PanelTab.source,
         PanelTab.explorer,
       ])
@@ -202,7 +205,7 @@ void main() {
 
     const before = [
       CompactBlockChoice(id: 'trackerPeriodic', shown: false),
-      CompactBlockChoice(id: 'todo', shown: true),
+      CompactBlockChoice(id: 'trackerBacklog', shown: true),
     ];
     final rows = arrangedRows(before);
     final ids = [for (final row in rows) row.id];
@@ -224,6 +227,33 @@ void main() {
       expect(blockFoldsAsked(routine, folded: folded), [
         (name: 'block:trackerRoutine', folded: folded),
         (name: 'block:trackerPeriodic', folded: false),
+      ]);
+    }
+  });
+
+  // A build before task 584 kept the Backlog as To Do.
+  test('the Backlog is read under the name To Do a build before wrote', () {
+    const backlog = CompactBlockKind.trackerBacklog;
+    expect(compactBlockNamed('todo'), backlog);
+    expect(compactBlockNamed('trackerBacklog'), backlog);
+
+    const before = [
+      CompactBlockChoice(id: 'todo', shown: false),
+      CompactBlockChoice(id: 'git', shown: true),
+    ];
+    final rows = arrangedRows(before);
+    expect(rows.first.id, 'trackerBacklog', reason: 'its place is kept');
+    expect(rows.first.shown, isFalse, reason: 'and so is its hiding');
+    expect([
+      for (final row in writtenArrangement(before, rows)) row.id,
+    ], isNot(contains('todo')));
+
+    expect(blockFolded(const ['block:todo'], backlog), isTrue);
+    expect(blockFolded(const ['block:trackerBacklog'], backlog), isTrue);
+    for (final folded in [false, true]) {
+      expect(blockFoldsAsked(backlog, folded: folded), [
+        (name: 'block:trackerBacklog', folded: folded),
+        (name: 'block:todo', folded: false),
       ]);
     }
   });

@@ -92,6 +92,7 @@ extension LiveHelperDaemon {
         await retryTelegramWhileStoreLocked()
         await sampleOnce()
         await settleSettingSessions()
+        await settleQueueSessions()
         // Monitoring on or off: the first cycle starts the load desk's grace,
         // and a waiter back from the helper before is served after it
         // whether or not sessions are watched.
@@ -2517,6 +2518,7 @@ extension LiveHelperDaemon {
         )
         .marking(reviewing: trackerState.reviewHolders, changes: sessionChanges.marks)
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
+        .showing(queues: queuesShown, proposals: queueAsks.shown)
         .showing(presence: lastPresence.map {
             SnapshotPresence(away: $0.away, why: $0.why, since: $0.since, hold: lastAwayGate?.hold)
         })

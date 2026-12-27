@@ -45,6 +45,12 @@ struct QueueDescription: Codable, Equatable, Sendable {
         let at: Date
         /// The session that passed them on, as the window names it.
         let session: String?
+        /// They pressed the button in the window: there are no words (task
+        /// 544). Nil in the files of words.
+        var pressed: Bool? = nil
+        /// The session was the owner's. Nil when it was not, or in a file from
+        /// before it was written.
+        var own: Bool? = nil
     }
 
     static let maximumPlaces = 16

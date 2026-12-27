@@ -198,6 +198,9 @@ struct LoadDeskHolder: Codable, Equatable, Sendable {
     /// It was given a place beyond the usual number, the machine being free
     /// (task 570); nil on the wire else.
     var extra: Bool? = nil
+    /// In a project's queue on Linux: the command of a session that is not
+    /// the owner's (task 544).
+    var foreign: Bool? = nil
 }
 
 /// A run that stands without a place (task 152): its tree is stopped, its
@@ -249,6 +252,8 @@ struct LoadDeskWaiter: Codable, Equatable, Sendable {
     /// of it, and the owner's order does not cross that line (task 526). Nil
     /// on the wire else.
     var passedBy: Bool? = nil
+    /// As a holder's.
+    var foreign: Bool? = nil
 }
 
 /// A place whose file is locked by a run the desk does not count: a perl

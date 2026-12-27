@@ -254,7 +254,10 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
           controller.hideRemovedThread(thread);
           JobRemoval? removal;
           try {
-            return removal = await host.removeThread(thread);
+            return removal = await host.removeThread(
+              thread,
+              project: projectOf(session),
+            );
           } finally {
             if (removal is! JobRemoved) controller.showUnremovedThread(thread);
           }

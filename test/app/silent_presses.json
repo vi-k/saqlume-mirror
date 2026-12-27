@@ -94,7 +94,7 @@
     "FilledButton.tonal.onPressed: able && !bad ? () => unawaited(_save()) : null"
   ],
   "lib/dashboard/project/project_tracker_cards.dart": [
-    "FilledButton.tonal.onPressed: connected && known && !_starting ? () => unawaited(_start()) : null"
+    "FilledButton.tonal.onPressed: start.onPressed"
   ],
   "lib/dashboard/settings/settings_page.dart": [
     "FilledButton.onPressed: () => Navigator.of(context) .pop(_UninstallChoice(deleteLocalData: _de…",
@@ -124,12 +124,12 @@
     "CompactRow.onTap: () {}",
     "CompactRow.onTap: renamed == null ? () => _press(row) : () {}"
   ],
-  "lib/panel/blocks/load_desk_block.dart": [
+  "lib/panel/blocks/load_desk_rows.dart": [
     "CompactRow.onTap: _openSession(known)",
     "CompactRow.onTap: routine != null ? _openTask(routine) : _openSession(known)"
   ],
-  "lib/panel/blocks/todo_block.dart": [
-    "MenuItemButton.onPressed: tracker.connected ? () => unawaited( _startTracker( project, (tracker,…"
+  "lib/panel/blocks/tracker_backlog_block.dart": [
+    "TextButton.onPressed: start.onPressed"
   ],
   "lib/panel/blocks/tracker_routine_block.dart": [
     "RowAction.sign.onPressed: () => unawaited(_run(tracker, task))",
@@ -173,20 +173,6 @@
   ],
   "lib/shared/waiting_pictures.dart": [
     "PlainPress.onPressed: onTap"
-  ],
-  "lib/todo/todo_offer.dart": [
-    "TextButton.onPressed: tracker"
-  ],
-  "lib/todo/todo_row_parts.dart": [
-    "PlainPress.onPressed: onPressed"
-  ],
-  "lib/todo/todo_rows.dart": [
-    "BlockAction.sign.onPressed: () => _send(send, words, item)",
-    "BlockAction.sign.onPressed: () => _remove(item, place)",
-    "InkWell.onTap: () => _turn(what, step)",
-    "BlockAction.sign.onPressed: () => menu.isOpen ? menu.close() : menu.open()",
-    "TodoBox.onPressed: ready ? () => _toggle(item, place) : null",
-    "TodoNoteField.onPressed: ready && !item.noteFixed ? (at, event) { if (_otherPressDown(event)) r…"
   ],
   "lib/tracker/tracker_analytics_charts.dart": [
     "InkWell.onTap: openTask == null ? null : () => openTask(number)"

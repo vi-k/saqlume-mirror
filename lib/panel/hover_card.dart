@@ -25,8 +25,7 @@ import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
-import 'blocks/load_desk_block.dart'
-    show loadCores, loadMemory, loadShareMemory;
+import 'blocks/load_desk_rows.dart' show loadCores, loadMemory, loadShareMemory;
 import 'blocks/session_sections.dart' show sessionNameColour;
 import 'blocks/vendor_mark.dart';
 import 'compact_block.dart';
@@ -2778,6 +2777,7 @@ class LoadRunHoverCard extends StatelessWidget {
     this.waitsForHold = false,
     this.lowered = false,
     this.awayReturn = AwayReturn.lower,
+    this.ofQueue = false,
     this.who,
     this.session,
     this.link,
@@ -2803,6 +2803,10 @@ class LoadRunHoverCard extends StatelessWidget {
 
   /// What a run for while the owner is away does once the owner is back.
   final AwayReturn awayReturn;
+
+  /// Whether the row is a command in a project's queue (task 544), not a
+  /// heavy run.
+  final bool ofQueue;
 
   /// The session's name as the window calls it.
   final String? who;
@@ -2895,6 +2899,9 @@ class LoadRunHoverCard extends StatelessWidget {
                 routine.run ?? '',
               ),
             ),
+            null when ofQueue && who == null => line(
+              run.foreign ? words.queueCardForeign : words.queueCardTerminal,
+            ),
             null => whose(run.session, null),
           },
           line(formatHomePath(run.cwd, home: home), style: quiet),
@@ -2936,6 +2943,8 @@ class LoadRunHoverCard extends StatelessWidget {
                   line(
                     run.yielding
                         ? words.loadRunYielding
+                        : ofQueue
+                        ? words.queueCardStopping
                         : words.loadCardStopping,
                     style: plain?.copyWith(color: theme.colorScheme.error),
                   ),
@@ -2944,9 +2953,10 @@ class LoadRunHoverCard extends StatelessWidget {
                 ...idle,
                 // What the tree uses and the share of its place are one
                 // group, apart from the place and its time.
-                if (uses(cores) != null || share != null) gap,
+                // A queue's wrapper gives its command no share.
+                if (uses(cores) != null || share != null && !ofQueue) gap,
                 if (uses(cores) case final uses?) line(uses),
-                if (share != null) ...[
+                if (share != null && !ofQueue) ...[
                   line(
                     words.loadCardShare(
                       share.cpus,
@@ -3026,7 +3036,10 @@ class LoadRunHoverCard extends StatelessWidget {
           ),
           gap,
           line(words.loadCardOutside(place)),
-          line(words.loadCardOutsideNote, style: quiet),
+          line(
+            ofQueue ? words.queueCardOutsideNote : words.loadCardOutsideNote,
+            style: quiet,
+          ),
         ],
         // A session's heavy run past the queue (task 150): what it runs,
         // whose, where, why, what it uses and how long; no buttons, as it

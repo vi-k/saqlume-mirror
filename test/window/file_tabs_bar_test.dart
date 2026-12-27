@@ -801,7 +801,7 @@ void main() {
     // Backlog green, Deferred muted sky, Releases red, the Archive grey.
     const blocks = {
       CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.yellow),
-      CompactBlockKind.todo: DrawerColour.hue(SectionHue.green),
+      CompactBlockKind.trackerBacklog: DrawerColour.hue(SectionHue.green),
       CompactBlockKind.trackerDeferred: DrawerColour.hue(SectionHue.mutedSky),
       CompactBlockKind.trackerReleases: DrawerColour.hue(SectionHue.red),
     };

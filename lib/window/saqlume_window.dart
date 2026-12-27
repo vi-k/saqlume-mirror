@@ -3,7 +3,7 @@ import 'dart:io' show Directory, File, Platform;
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -73,20 +73,20 @@ import '../panel/blocks/agents_block.dart'
         panelLabel,
         sessionMark;
 import '../panel/blocks/git_block.dart' show gitFolderOf;
+import '../panel/blocks/queues_block.dart' show commandsWaitingIn;
 import '../panel/blocks/session_sections.dart';
-import '../panel/blocks/todo_block.dart';
 import '../panel/blocks/tracker_routine_block.dart'
     show routinesWaitingForOwner;
 import '../panel/compact_block.dart' show quietedFurther;
 import '../panel/compact_panel.dart';
 import '../panel/panel_host.dart';
+import '../project/git_ignore_offers.dart';
 import '../project/git_watch.dart';
+import '../project/watched_file.dart';
 import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/open_menus.dart';
+import '../shared/path_names.dart';
 import '../shared/side_divider.dart';
-import '../todo/todo_book.dart';
-import '../todo/todo_pane.dart';
-import '../todo/todo_text.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
     show
@@ -97,6 +97,7 @@ import '../tracker/tracker_model.dart'
         trackerPageOf,
         trackerTabOf;
 import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
+import '../tracker/tracker_remove.dart';
 import '../tracker/tracker_row_parts.dart' show trackerItemMark;
 import '../tracker/tracker_saving.dart';
 import '../tracker/tracker_task_view.dart';
@@ -119,6 +120,7 @@ import 'quit_plaque.dart';
 import 'recent_stops.dart';
 import 'run_session_teller.dart';
 import 'session_ender.dart';
+import 'shown_project.dart';
 import 'sleeper_waker.dart';
 import 'status_bar.dart';
 import 'stop_switcher.dart';
@@ -146,7 +148,9 @@ class SaqlumeWindow extends StatefulWidget {
     required this.consoles,
     required this.links,
     required this.bottoms,
-    required this.todo,
+    required this.shownProject,
+    required this.watchedFiles,
+    required this.gitIgnore,
     required this.launches,
     required this.chooseFolder,
     this.watchGit,
@@ -163,7 +167,7 @@ class SaqlumeWindow extends StatefulWidget {
 
   /// The saving of the centre's project's tracker to its repository, on the
   /// status bar (task 88): told the project of the console the centre shows
-  /// ([TodoBook.shownProject]); none in the tests of the rest.
+  /// ([ShownProject.project]); none in the tests of the rest.
   final TrackerSaving? trackerSaving;
 
   /// Asks for the logins' limits, told here whether the window is in sight:
@@ -179,7 +183,9 @@ class SaqlumeWindow extends StatefulWidget {
   final BottomMemory bottoms;
 
   /// The task files the consoles show, written at Cmd-Q.
-  final TodoBook todo;
+  final ShownProject shownProject;
+  final WatchedFiles watchedFiles;
+  final GitIgnoreOffers gitIgnore;
 
   /// What a new session is launched with and remembered by, and how it
   /// asks for a folder.
@@ -204,8 +210,8 @@ class SaqlumeWindow extends StatefulWidget {
   /// line.
   final AgentVersions? agentVersions;
 
-  /// What Cmd-Q does with the keys before the files are written: a To Do
-  /// row's field lets them go and puts its words in. Not a picker's card's:
+  /// What Cmd-Q does with the keys: a field that sends its words as they
+  /// leave it, the title of a tracker's item, sends them. Not a picker's card's:
   /// its draft keeps the field to give them back to after the restart,
   /// «курсор в консоли» (the owner, 2026-12-02).
   static void letTheKeysGoForQuit() {
@@ -251,18 +257,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// as long as it is built; this one runs while the window does.
   late final GitWatch _git = (widget.watchGit ?? GitWatch.new)();
 
-  /// The window's task files, which the To Do count is read from.
-  late final ValueListenable<Map<String, String?>> _todoFiles = widget.window
-      .watch((layout) => layout.todoFiles);
-
-  /// The task file of the project the centre shows, which the To Do count
-  /// is read from; none while it shows none, or the project has no file.
-  /// Opened here, never by the column's build: [TodoBook.open] makes the
-  /// document and starts watching its file.
-  final _todoDocument = ValueNotifier<TodoDocument?>(null);
-
-  /// The task trackers of the window's projects, which the To Do block
-  /// shows and the To Do count is read from for a project that has one.
+  /// The task trackers of the window's projects, which the
+  /// panels' blocks show and the count of the tracker's tab is read from.
   late final TrackerBook _tracker = TrackerBook(
     widget.controller,
     drafts: widget.consoles.trackerDrafts,
@@ -292,7 +288,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       codex: codexInCentre(widget.controller, widget.consoles),
     ),
     projectShown: () {
-      final shown = widget.todo.shownProject;
+      final shown = widget.shownProject.project;
       if (shown == null) return null;
       // The tracker's project, as the block's.
       return _tracker.list(shown)?.project ?? projectOf(shown);
@@ -425,29 +421,22 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// [TrackerBook.watch], once each.
   final _trackersWatched = <String>{};
 
-  TodoDocument? _shownTodoDocument() {
-    final project = widget.todo.shownProject;
+  /// Keeps the tracker of the project shown current. After the frame if one
+  /// is being built, as [_followPlace] does.
+  void _watchTracker() {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _watchTracker();
+      });
+      return;
+    }
+    final project = widget.shownProject.project;
     if (project != null &&
         _tracker.hasFolder(project) &&
         _trackersWatched.add(project)) {
       unawaited(_tracker.watch(project));
     }
-    final path = project == null ? null : _todoFiles.value[project];
-    return path == null ? null : widget.todo.open(path);
-  }
-
-  /// The centre went to another project, or the window to another file of
-  /// its own: the count follows. After the frame if one is being built, as
-  /// [_followPlace] does: the column listens to what is set.
-  void _followTodoFile() {
-    if (SchedulerBinding.instance.schedulerPhase ==
-        SchedulerPhase.persistentCallbacks) {
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _followTodoFile();
-      });
-      return;
-    }
-    _todoDocument.value = _shownTodoDocument();
   }
 
   /// Control-Tab's order of what the centre has shown: see [RecentStops].
@@ -473,13 +462,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _codeEditors,
     isText: widget.native.isTextFile,
     context: () => mounted ? context : null,
-  );
-
-  /// «Choose file…» and «Create…» of the tasks: the host's panels.
-  late final TodoChooser _chooseTodo = (
-    file: (startingAt) => widget.native.chooseTodoFile(startingAt: startingAt),
-    newFile: (startingAt, name) =>
-        widget.native.chooseNewTodoFile(startingAt: startingAt, name: name),
   );
 
   /// «+» on a side and the «File» menu both start here: one flow, so a
@@ -570,10 +552,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// Whether «View → Panels → Changes» was told to be available last.
   bool? _toldChangesMenu;
-
-  /// «New task» of the To Do block in the right panel: the window holds
-  /// it, so that ⌃⌘T, opening the To Do tab, hands the field the keys.
-  final _newTask = FocusNode(debugLabel: 'new-task');
 
   /// The About panel's lines as the host was last told them; null when the
   /// host did not take them, so the next change tells them again. None
@@ -669,20 +647,19 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _paintTerminals();
     widget.window.addListener(_followWindow);
     widget.consoles.addListener(_followConsoles);
-    widget.todo.addListener(_followPlace);
-    widget.todo.addListener(_followCheckout);
+    widget.shownProject.addListener(_followPlace);
+    widget.shownProject.addListener(_followCheckout);
     _followCheckout();
-    widget.todo.addListener(_followTodoFile);
-    widget.todo.addListener(_tellTrackerMenu);
-    widget.todo.addListener(_showSaving);
+    widget.shownProject.addListener(_watchTracker);
+    widget.shownProject.addListener(_tellTrackerMenu);
+    widget.shownProject.addListener(_showSaving);
     _showSaving();
     _tracker
       ..addListener(_tellTrackerMenu)
       ..addListener(_announceStageStops)
       ..addListener(_keepStops)
       ..addListener(_ender.follow);
-    _todoFiles.addListener(_followTodoFile);
-    _todoDocument.value = _shownTodoDocument();
+    _watchTracker();
     widget.launches.addListener(_tellRecentFolders);
     widget.controller.runs?.addListener(_tellConsentPlaque);
     widget.controller.beforeLocalDataGoes(
@@ -741,7 +718,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// shows, whose item the status bar shows.
   void _tellLimits() => widget.limits?.visible = _windowInSight.value;
 
-  void _showSaving() => widget.trackerSaving?.show(widget.todo.shownProject);
+  void _showSaving() => widget.trackerSaving?.show(widget.shownProject.project);
 
   @override
   void dispose() {
@@ -760,19 +737,17 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.consoles
       ..removeListener(_reportTtyLeaders)
       ..removeListener(_followConsoles);
-    widget.todo.removeListener(_followPlace);
-    widget.todo.removeListener(_followCheckout);
-    widget.todo.removeListener(_followTodoFile);
-    widget.todo.removeListener(_tellTrackerMenu);
-    widget.todo.removeListener(_showSaving);
+    widget.shownProject.removeListener(_followPlace);
+    widget.shownProject.removeListener(_followCheckout);
+    widget.shownProject.removeListener(_watchTracker);
+    widget.shownProject.removeListener(_tellTrackerMenu);
+    widget.shownProject.removeListener(_showSaving);
     _tracker
       ..removeListener(_tellTrackerMenu)
       ..removeListener(_announceStageStops)
       ..removeListener(_keepStops)
       ..removeListener(_ender.follow);
     _ender.dispose();
-    _todoFiles.removeListener(_followTodoFile);
-    _todoDocument.dispose();
     _trackerTabs.dispose();
     _heldTabs.dispose();
     _tracker.dispose();
@@ -783,7 +758,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     }
     _codeEditors.dispose();
     _windowInSight.dispose();
-    _newTask.dispose();
     _quitPlacesWatch?.cancel();
     // A window gone answers its question: the quit is not left waiting.
     _quitAsking
@@ -964,63 +938,50 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// and tells no one, so it is safe while a frame is built.
   void _followCheckout() => _git.follow(
     gitFolderOf(
-      widget.todo,
+      widget.shownProject,
       widget.controller.agentRows,
       Platform.environment['HOME'] ?? '',
     ),
   );
 
   /// What the buttons of the column count: the changes of the console's
-  /// checkout, and the open tasks of its project.
+  /// checkout, the open tasks of its project, its routines that wait for the
+  /// owner and the commands that wait in its queues.
   Widget _rail(Widget Function(Map<PanelTab, int> counts) build) =>
       ListenableBuilder(
-        // The book too: the centre may go to a project with a tracker while
-        // the file shown stays none.
-        listenable: Listenable.merge([
-          _git,
-          _todoDocument,
-          _tracker,
-          widget.todo,
-        ]),
+        listenable: Listenable.merge([_git, _tracker, widget.shownProject]),
         builder: (context, _) {
-          final document = _todoDocument.value;
-          final project = widget.todo.shownProject;
-          Widget counted() {
-            final items = switch (document?.state) {
-              TodoReady() || TodoConflict() => todoItems(document!.text),
-              _ => null,
-            };
-            return AppScope.over(
-              widget.controller,
-              builder: (context) => AppSelector(
-                select: (controller) => routinesWaitingForOwner(
+          final project = widget.shownProject.project;
+          return AppScope.over(
+            widget.controller,
+            builder: (context) => AppSelector(
+              select: (controller) => (
+                routines: routinesWaitingForOwner(
                   _tracker,
                   controller.routineTasks,
                   project,
                 ),
-                builder: (context, routines) => build({
-                  PanelTab.source: _git.facts.status?.length ?? 0,
-                  PanelTab.todo: project != null && _tracker.hasFolder(project)
-                      ? _tracker.list(project)?.openCount() ?? 0
-                      : items?.where((item) => !item.done).length ?? 0,
-                  PanelTab.routines: routines,
-                }),
+                queues: commandsWaitingIn(
+                  controller.projectQueues,
+                  widget.shownProject.queueProject,
+                ),
               ),
-            );
-          }
-
-          return document == null
-              ? counted()
-              : ListenableBuilder(
-                  listenable: document,
-                  builder: (context, _) => counted(),
-                );
+              builder: (context, waiting) => build({
+                PanelTab.source: _git.facts.status?.length ?? 0,
+                PanelTab.tracker: project != null && _tracker.hasFolder(project)
+                    ? _tracker.list(project)?.openCount() ?? 0
+                    : 0,
+                PanelTab.routines: waiting.routines,
+                PanelTab.queues: waiting.queues,
+              }),
+            ),
+          );
         },
       );
 
   /// Each place of the centre keeps the right panel's tab and fold apart:
   /// the project of the console shown, or a centre with none. The layout is
-  /// told where the centre is; the project comes from the book of tasks, which
+  /// told where the centre is; the project comes from the [ShownProject], which
   /// the console tells after its frame. The owner's word of 2026-11-06,
   /// «вкладку теперь надо будет хранить отдельно для каждого проекта […]».
   void _followPlace() {
@@ -1031,7 +992,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       });
       return;
     }
-    final place = widget.todo.shownProject ?? noProjectPlace;
+    final place = widget.shownProject.project ?? noProjectPlace;
     widget.window.showPlace(
       place,
       blocks: _blocksPlaceOf(place),
@@ -1490,8 +1451,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final controller = widget.controller;
     final rows = controller.agentRows;
     final muted = SessionSectionsScope.mutedOf(context);
-    // The colour of a mark that asks nothing, as the To Do rows draw a
-    // session's.
+    // The colour of a mark that asks nothing, as the tracker's rows
+    // draw a session's.
     final still = quietedFurther(theme, theme.textTheme.bodySmall)?.color;
     String? lastPart(String? path) =>
         switch (path?.split('/').where((part) => part.isNotEmpty).lastOrNull) {
@@ -1999,10 +1960,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         '${two(now.hour)}${two(now.minute)}.jsonl.gz';
     final String? path;
     try {
-      path = await widget.native.chooseNewTodoFile(
-        startingAt: home,
-        name: name,
-      );
+      path = await widget.native.chooseNewFile(startingAt: home, name: name);
     } on PlatformException {
       return;
     } on MissingPluginException {
@@ -3405,9 +3363,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   /// The project the window shows, when it has a tracker «Tools → Delete
-  /// the Tracker of …» can delete: the To Do tab's ([TodoBook.shownProject]).
+  /// the Tracker of …» can delete: the Tracker tab's ([ShownProject.project]).
   String? get _trackerProject {
-    final project = widget.todo.shownProject;
+    final project = widget.shownProject.project;
     if (project == null) return null;
     return _tracker.hasFolder(project) ? project : null;
   }
@@ -3426,7 +3384,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       title: project == null
           ? null
           : AppLocalizations.of(context)!
-                .menuRemoveTrackerOf(todoBaseName(projectOf(project))),
+                .menuRemoveTrackerOf(pathBaseName(projectOf(project))),
     );
     if (told == _toldTrackerMenu) return;
     _toldTrackerMenu = told;
@@ -3449,7 +3407,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       dialog: ActOf.removeTrackerFailed,
       context: context,
       builder: (context) => AppDialog(
-        title: words.todoTrackerRemove,
+        title: words.trackerRemove,
         actions: [
           FilledButton(
             autofocus: true,
@@ -3562,7 +3520,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // A tab of changes shown or left is a change of the layout alone; told,
     // the layout calls here again.
     _followPlace();
-    _letNewTaskGo();
     _noteSoon();
     _keepStops();
     // A tab put over the centre's terminal, or taken off it.
@@ -3608,47 +3565,14 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
-  /// What the right panel showed when the layout was last heard.
-  TabMemory? _panelWas;
-
-  /// The tab with «New task» gone from the right panel while the field has
-  /// the keys, by a tab pressed or by the changes opened over the project's
-  /// panel: the console in the centre takes them, before the frame that
-  /// takes the field away. Losing the keys while it is still there adds what
-  /// was typed in it.
-  void _letNewTaskGo() {
-    final was = _panelWas;
-    final layout = widget.window.layout;
-    final now = _panelWas = layout.memoryHere;
-    if (was == null || was == now || was.folded || !_newTask.hasFocus) return;
-    if (layout.tabOf(CompactBlockKind.todo) == was.tab) {
-      widget.consoles.focusShown?.call();
-    }
-  }
-
   /// ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S or ⌃⌘C of «View → Panels», or [tab]'s
   /// button in the column: [tab] opened with the panel unfolded, or the panel
   /// folded if it is the one open.
-  /// The changes' is nothing while the centre shows none. ⌃⌘T opening the
-  /// To Do tab hands «New task» the keys, or the offer of files standing in its
-  /// place ([TodoNewTaskFocus]). A tracker's block has neither, and the
-  /// keys stay where they are: opening the tab opens no new task, which is
-  /// the block's «+» («при переключении на вкладку трекера всегда
-  /// открывается новая задача», task 67 of the tracker). The To Do tab
-  /// going while either has them gives them back to the console in the
-  /// centre; keys elsewhere stay where they are.
-  void _toggleTab(PanelTab tab) {
-    widget.window.toggleTab(tab);
-    final memory = widget.window.layout.memoryHere;
-    final todoShown = !memory.folded && memory.tab == PanelTab.todo;
-    if (tab != PanelTab.todo || !todoShown) return;
-    // After the frame that builds the tab. The node has a parent only while
-    // its field is there: the To Do block may stand in another tab, or say
-    // that there are no tasks to add to.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _newTask.parent != null) _newTask.requestFocus();
-    });
-  }
+  /// The changes' is nothing while the centre shows none. The keys stay where
+  /// they are: opening the tracker's tab opens no new task, which is the
+  /// block's «+» («при переключении на вкладку трекера всегда открывается
+  /// новая задача», task 67 of the tracker).
+  void _toggleTab(PanelTab tab) => widget.window.toggleTab(tab);
 
   /// The divider of [side] let go: one line of the journal for the whole
   /// drag.
@@ -3702,9 +3626,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // lost, and the quit goes on all the same.
     if (call.method == 'beforeQuit' && _dataGoes) {
       // The data went to the Trash: no screen or draft is kept, or
-      // the folder would come back with them. The owner's projects keep
-      // what was typed into them.
-      await widget.todo.flushAll().onError((_, _) {});
+      // the folder would come back with them.
       return null;
     }
     if (call.method == 'beforeQuit') {
@@ -3714,9 +3636,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // typed: «можно не сохранять на каждой правке, а только при выходе?»
       // (the owner's task 119, 2026-12-05). Once more as the consoles let
       // go: a prompt one never typed comes back into its draft then, at
-      // once, not after the task files are written, which may outlast
-      // the host's three seconds (the review of task 119, finding
-      // 2).
+      // once (the review of task 119, finding 2).
       final prompts = widget.consoles.promptDrafts;
       conversationPromptDrafts.saveTo(prompts);
       // What a task's tab left unsent waits on the disk, nothing goes:
@@ -3726,10 +3646,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // or none: the host asks nothing without them and comes straight here
       // (the owner's task 336).
       _tracker.saveDrafts();
-      // The keys leave the fields of the To Do rows: what they hold goes to
-      // the files before they are written, «New task» too (the owner's word
-      // of 2026-11-01, «сохраняй сразу при выходе»). The focus moves in a
-      // microtask, and the rows put the words in after it.
+      // The keys leave the field that has them, which sends its words (the
+      // owner's word of 2026-11-01, «сохраняй сразу при выходе»). The focus
+      // moves in a microtask, and the words go after it.
       SaqlumeWindow.letTheKeysGoForQuit();
       await Future<void>.value();
       await Future<void>.value();
@@ -3737,8 +3656,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       conversationPromptDrafts.saveTo(prompts);
       await (
         released,
-        // A conflict is written too, both sides between markers.
-        widget.todo.flushAll().onError((_, _) {}),
         _within(actionLog.flush()),
         // The html tabs' pages close their profile, its cookies and storage
         // written (task 410); nothing runs on the Mac.
@@ -4383,24 +4300,21 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 side(
                   WindowSide.right,
                   widths.right,
-                  TodoNewTaskFocus(
-                    node: _newTask,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (memory.tab == PanelTab.health) ?_oldVersions(),
-                        Expanded(
-                          child: switch (memory.tab) {
-                            PanelTab.changes => _changesList(),
-                            final tab => _blocks(
-                              WindowSide.right,
-                              layout,
-                              tab: tab,
-                            ),
-                          },
-                        ),
-                      ],
-                    ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (memory.tab == PanelTab.health) ?_oldVersions(),
+                      Expanded(
+                        child: switch (memory.tab) {
+                          PanelTab.changes => _changesList(),
+                          final tab => _blocks(
+                            WindowSide.right,
+                            layout,
+                            tab: tab,
+                          ),
+                        },
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -4517,7 +4431,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           conductor: widget.consoles,
           links: widget.links,
           bottoms: widget.bottoms,
-          todo: widget.todo,
+          shownProject: widget.shownProject,
+          watchedFiles: widget.watchedFiles,
           tracker: _tracker,
           launches: widget.launches,
           chooseFolder: widget.chooseFolder,
@@ -4631,10 +4546,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       ),
       side: side,
       tab: tab,
-      todo: (
-        book: widget.todo,
+      sources: (
+        shown: widget.shownProject,
         window: widget.window,
-        choose: _chooseTodo,
+        ignore: widget.gitIgnore,
         links: widget.links,
         git: _git,
         tracker: _tracker,

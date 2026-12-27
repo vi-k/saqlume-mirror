@@ -1495,7 +1495,7 @@ final class ConsoleLinks {
     await _openOrSay(Uri.directory(folder), 'folder');
   }
 
-  /// «Open in editor» of the To Do: the file at [path] in the program the
+  /// «Open in editor» of a file's tab: the file at [path] in the program the
   /// Finder would choose, never the window's code editor; the beep when it
   /// is gone, or the system did not open it.
   Future<void> openFile(String path) async {
@@ -1552,7 +1552,7 @@ final class ConsoleLinks {
     await _openOrSay(Uri.file(path), 'file');
   }
 
-  /// «Show in Finder» of the To Do: the file at [path] selected in its
+  /// «Show in Finder» of a file: the file at [path] selected in its
   /// folder; the beep when it is gone, or the system did not show it, and
   /// the journal then says so without the path.
   Future<void> revealFile(String path) async {

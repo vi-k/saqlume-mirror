@@ -132,21 +132,7 @@ final class LoadDesk {
       };
 
   /// The same desk, held or let go as the owner pressed it.
-  LoadDesk withHeld(bool held) => held == this.held
-      ? this
-      : LoadDesk(
-          held: held,
-          places: places,
-          share: share,
-          files: files,
-          holders: holders,
-          waiting: waiting,
-          outside: outside,
-          standing: standing,
-          cpus: cpus,
-          orders: orders,
-          busy: held ? null : busy,
-        );
+  LoadDesk withHeld(bool held) => held == this.held ? this : _with(held: held);
 
   /// The waiting, in the order the helper serves them.
   List<LoadWaiter> get queue =>
@@ -184,20 +170,11 @@ final class LoadDesk {
     if (waiting.every((w) => (places[w.token] ?? w.position) == w.position)) {
       return this;
     }
-    return LoadDesk(
-      held: held,
-      places: this.places,
-      share: share,
-      files: files,
-      holders: holders,
+    return _with(
       waiting: List.unmodifiable([
         for (final waiter in waiting)
           waiter.at(places[waiter.token] ?? waiter.position),
       ]),
-      outside: outside,
-      standing: standing,
-      cpus: cpus,
-      orders: orders,
     );
   }
 
@@ -231,17 +208,29 @@ final class LoadDesk {
   LoadDesk _withRuns(
     LoadHolder Function(LoadHolder holder) holderOf,
     LoadStanding Function(LoadStanding run) standingOf,
-  ) => LoadDesk(
-    held: held,
+  ) => _with(
+    holders: List.unmodifiable(holders.map(holderOf)),
+    standing: List.unmodifiable(standing.map(standingOf)),
+  );
+
+  /// One held says no other reason why a free place is not given.
+  LoadDesk _with({
+    bool? held,
+    List<LoadHolder>? holders,
+    List<LoadWaiter>? waiting,
+    List<LoadStanding>? standing,
+  }) => LoadDesk(
+    held: held ?? this.held,
     places: places,
     share: share,
     files: files,
-    holders: List.unmodifiable(holders.map(holderOf)),
-    waiting: waiting,
+    holders: holders ?? this.holders,
+    waiting: waiting ?? this.waiting,
     outside: outside,
-    standing: List.unmodifiable(standing.map(standingOf)),
+    standing: standing ?? this.standing,
     cpus: cpus,
     orders: orders,
+    busy: held == true ? null : busy,
   );
 
   @override
@@ -249,6 +238,7 @@ final class LoadDesk {
       other is LoadDesk &&
       other.cpus == cpus &&
       other.orders == orders &&
+      other.busy == busy &&
       other.held == held &&
       other.places == places &&
       other.share == share &&
@@ -270,6 +260,7 @@ final class LoadDesk {
     Object.hashAll(standing),
     cpus,
     orders,
+    busy,
   );
 }
 
@@ -350,6 +341,10 @@ sealed class LoadRun extends LoadDeskRow {
   /// The periodic task whose run it is, if it is one.
   LoadRunRoutine? get routine;
 
+  /// In a project's queue on Linux: the command of a session that is not the
+  /// owner's, which the helper does not name (task 544).
+  bool get foreign => false;
+
   @override
   String get key => loadRunKey(token);
 }
@@ -426,11 +421,24 @@ final class LoadBusyCores extends LoadBusy {
 
   final int cores;
   final int of;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LoadBusyCores && other.cores == cores && other.of == of;
+
+  @override
+  int get hashCode => Object.hash(cores, of);
 }
 
 /// The memory is short.
 final class LoadBusyMemory extends LoadBusy {
   const LoadBusyMemory();
+
+  @override
+  bool operator ==(Object other) => other is LoadBusyMemory;
+
+  @override
+  int get hashCode => (LoadBusyMemory).hashCode;
 }
 
 /// A run given a place.
@@ -454,6 +462,7 @@ final class LoadHolder extends LoadRun {
     this.pausing = false,
     this.share,
     this.extra = false,
+    this.foreign = false,
   });
 
   @override
@@ -469,6 +478,8 @@ final class LoadHolder extends LoadRun {
   /// It was given its place beyond the usual number: the computer was free
   /// (task 570).
   final bool extra;
+  @override
+  final bool foreign;
   @override
   final bool idle;
   @override
@@ -534,6 +545,7 @@ final class LoadHolder extends LoadRun {
     pausing: json['pausing'] == true,
     share: LoadShare.tryFromJson(json['share']),
     extra: json['extra'] == true,
+    foreign: json['foreign'] == true,
   );
 
   static LoadHolder? tryFromJson(Object? json) {
@@ -568,12 +580,16 @@ final class LoadHolder extends LoadRun {
         pausable: pausable,
         pausing: pausing ?? this.pausing,
         share: share,
+        extra: extra,
+        foreign: foreign,
       );
 
   @override
   bool operator ==(Object other) =>
       other is LoadHolder &&
       other.share == share &&
+      other.extra == extra &&
+      other.foreign == foreign &&
       other.token == token &&
       other.place == place &&
       other.session == session &&
@@ -609,6 +625,8 @@ final class LoadHolder extends LoadRun {
     stoppingBy,
     pausable,
     pausing,
+    extra,
+    foreign,
   );
 }
 
@@ -626,6 +644,7 @@ final class LoadWaiter extends LoadRun {
     this.idle = false,
     this.routine,
     this.passedBy = false,
+    this.foreign = false,
   });
 
   @override
@@ -637,6 +656,8 @@ final class LoadWaiter extends LoadRun {
   /// It may not go now though a place be free: those that may stand ahead of
   /// it (task 526).
   final bool passedBy;
+  @override
+  final bool foreign;
   @override
   final bool idle;
   @override
@@ -667,6 +688,7 @@ final class LoadWaiter extends LoadRun {
     idle: _idle(json),
     routine: LoadRunRoutine.tryFromJson(json['routine']),
     passedBy: json['passed_by'] == true,
+    foreign: json['foreign'] == true,
   );
 
   /// Whether the owner may change the places of this run and [other].
@@ -686,6 +708,7 @@ final class LoadWaiter extends LoadRun {
     idle: idle,
     routine: routine,
     passedBy: passedBy,
+    foreign: foreign,
   );
 
   static LoadWaiter? tryFromJson(Object? json) {
@@ -709,7 +732,8 @@ final class LoadWaiter extends LoadRun {
       other.since == since &&
       other.idle == idle &&
       other.routine == routine &&
-      other.passedBy == passedBy;
+      other.passedBy == passedBy &&
+      other.foreign == foreign;
 
   @override
   int get hashCode => Object.hash(
@@ -724,6 +748,7 @@ final class LoadWaiter extends LoadRun {
     idle,
     routine,
     passedBy,
+    foreign,
   );
 }
 

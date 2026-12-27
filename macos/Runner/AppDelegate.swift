@@ -777,14 +777,6 @@ class AppDelegate: FlutterAppDelegate {
         guard let self else { return done(nil) }
         self.folders.choose(hidden: hidden, startingAt: startingAt, done)
       },
-      chooseTodoFile: { [weak self] startingAt, done in
-        guard let self else { return done(nil) }
-        self.folders.chooseFile(startingAt: startingAt, done)
-      },
-      chooseNewTodoFile: { [weak self] startingAt, name, done in
-        guard let self else { return done(nil) }
-        self.folders.chooseNewFile(startingAt: startingAt, name: name, done)
-      },
       chooseCommandFile: { [weak self] startingAt, done in
         guard let self else { return done(nil) }
         self.folders.chooseAnyFile(startingAt: startingAt, done)

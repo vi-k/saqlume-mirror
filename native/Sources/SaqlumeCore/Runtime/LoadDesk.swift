@@ -1030,6 +1030,13 @@ actor LoadDesk {
         (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(StoredState.self, from: $0) }
     }
 
+    /// Whether the owner holds the desk that keeps its state in `directory`,
+    /// for a wrapper with no helper to ask. A state that does not read holds
+    /// nothing, as for the desk itself.
+    static func storedHold(in directory: URL) -> Bool {
+        readState(from: directory.appendingPathComponent(stateFileName))?.held ?? false
+    }
+
     private func writeState() throws {
         try FileManager.default.createDirectory(
             at: stateFile.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -25,6 +25,7 @@ import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
 import '../core/model/load_desk.dart';
 import '../core/model/own_rules.dart';
+import '../core/model/project_queue.dart';
 import '../core/model/routine_task.dart' show RoutineKind;
 import '../core/model/settings.dart';
 import '../core/model/snapshot.dart';
@@ -37,10 +38,10 @@ import '../shared/charts/chart_cursor.dart';
 import '../shared/charts/machine_lanes.dart';
 import '../shared/dialogs/busy_dialog.dart';
 import '../shared/dialogs/load_stop_dialog.dart';
+import '../shared/dialogs/queue_remove_dialog.dart';
 import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/dialogs/stop_dialog.dart';
 import '../shared/whole_commands.dart' show CopiedAsWritten;
-import '../todo/todo_rows.dart' show TodoSessions;
 import '../tracker/tracker_filter.dart' show TrackerShelf;
 import '../window/panel_tab.dart';
 import '../window/window_layout.dart';
@@ -61,7 +62,8 @@ import 'blocks/incidents_block.dart';
 import 'blocks/load_desk_block.dart';
 import 'blocks/machine_block.dart';
 import 'blocks/open_files_block.dart';
-import 'blocks/todo_block.dart';
+import 'blocks/queues_block.dart';
+import 'blocks/tracker_backlog_block.dart';
 import 'blocks/tracker_releases_block.dart';
 import 'blocks/tracker_routine_block.dart';
 import 'blocks/tracker_shelf_block.dart';
@@ -102,7 +104,7 @@ class CompactPanel extends StatefulWidget {
     this.blockMenu,
     this.side = WindowSide.left,
     this.tab,
-    this.todo,
+    this.sources,
     this.carry,
   });
 
@@ -134,7 +136,7 @@ class CompactPanel extends StatefulWidget {
 
   /// What the Tasks block shows and changes; without it the block draws
   /// nothing, as in a case that has no window.
-  final TodoBlockSources? todo;
+  final TrackerBlockSources? sources;
 
   @override
   State<CompactPanel> createState() => _CompactPanelState();
@@ -843,7 +845,10 @@ class _CompactPanelState extends State<CompactPanel>
     }
     // The card of a run stands still under the pointer: its buttons move the
     // row, and the next press has to find them where they were (task 526).
-    final held = _onCard && LoadDeskBlock.ownsKey(_hoveredSection);
+    final held =
+        _onCard &&
+        (LoadDeskBlock.ownsKey(_hoveredSection) ||
+            QueuesBlock.ownsKey(_hoveredSection));
     if (!held && (seen.height <= 0 || seen.width <= 0)) {
       _closeCard();
       return;
@@ -1424,9 +1429,9 @@ class _CompactPanelState extends State<CompactPanel>
 
   /// The way a card reaches the row of a session it names: the sign of the
   /// session's program ([_programMarkOf]) and the press of its row, as the
-  /// To Do rows press it ([_todoSessions]). See [sessionNameSpan].
+  /// agents block presses it. See [sessionNameSpan].
   SessionRowLink get _sessionLink =>
-      (markOf: _programMarkOf, open: _todoSessions.open);
+      (markOf: _programMarkOf, open: _openSession);
 
   /// The sign of the program of the session with row [id] — Claude's spark in
   /// its own colour, OpenAI's knot halfway between the card's text and its
@@ -1448,7 +1453,7 @@ class _CompactPanelState extends State<CompactPanel>
     );
     if (session == null) return null;
     if (!VendorMark.draws(session.vendor)) {
-      return _todoSessions.markOf(context, id);
+      return _signOf(context, id);
     }
     return VendorMark(
       session.vendor,
@@ -1646,6 +1651,43 @@ class _CompactPanelState extends State<CompactPanel>
     await widget.controller.stopLoadRun(run.token, kill: kill);
   }
 
+  /// The same for a command of a project's queue (task 544).
+  Future<void> _stopQueued(
+    ProjectQueue queue,
+    LoadRun run, {
+    required bool kill,
+  }) async {
+    _closeCard();
+    final words = AppLocalizations.of(context)!;
+    final row = switch (run.session) {
+      final id? => _sessionRow(id),
+      null => null,
+    };
+    final agreed = await askLoadStop(
+      context,
+      run: run,
+      who: switch (row) {
+        final row? => panelLabel(row),
+        null when run.foreign => words.queueForeignSession,
+        null => run.sessionName ?? words.queueTerminal,
+      },
+      places: queue.desk.places,
+      kill: kill,
+      now: clock.now(),
+      ofQueue: true,
+    );
+    if (!agreed || !mounted) return;
+    await widget.controller.queuePresses(queue).stop(run.token, kill: kill);
+  }
+
+  /// Takes a project's queue away once the owner says so.
+  Future<void> _removeQueue(ProjectQueue queue) async {
+    _closeCard();
+    final agreed = await askQueueRemove(context, name: queue.name);
+    if (!agreed || !mounted) return;
+    await widget.controller.removeQueue(queue);
+  }
+
   /// The side's blocks under a scope of the controller, each built again
   /// only when what it is built from changes ([_dependsOn]).
   ///
@@ -1702,7 +1744,7 @@ class _CompactPanelState extends State<CompactPanel>
               waiting: side.waiting,
               heldOff: side.heldOff,
               unread: side.unread,
-              // Source Control and To Do are about the project of the
+              // Source Control and Tracker are about the project of the
               // console in the centre, and their blocks leave its name to
               // the console, as the Project's panel beside it did: see
               // [BlockNamesProject].
@@ -1711,8 +1753,9 @@ class _CompactPanelState extends State<CompactPanel>
                 child: BlockNamesProject(
                   names:
                       widget.tab != PanelTab.source &&
-                      widget.tab != PanelTab.todo &&
+                      widget.tab != PanelTab.tracker &&
                       widget.tab != PanelTab.routines &&
+                      widget.tab != PanelTab.queues &&
                       widget.tab != PanelTab.explorer,
                   child: Opacity(
                     opacity: side.stale ? _staleOpacity : 1,
@@ -1733,7 +1776,7 @@ class _CompactPanelState extends State<CompactPanel>
   /// Whether the block of [kind] is drawn as its heading alone: with a tall
   /// block on the side, every other one, and as the owner left it otherwise.
   bool _drawnFolded(CompactBlockKind kind) => switch (_tall) {
-    null => blockLeftFolded(widget.controller, widget.todo?.window, kind),
+    null => blockLeftFolded(widget.controller, widget.sources?.window, kind),
     final tall => tall != kind,
   };
 
@@ -1743,7 +1786,7 @@ class _CompactPanelState extends State<CompactPanel>
   /// main checkout's files, gone while the session works there, come back
   /// tall.
   CompactBlockKind? get _tall {
-    final kind = widget.todo?.window.layout.tallOn(widget.tab);
+    final kind = widget.sources?.window.layout.tallOn(widget.tab);
     return kind != null &&
             widget.blocks.contains(kind) &&
             _shows(kind) &&
@@ -1756,7 +1799,7 @@ class _CompactPanelState extends State<CompactPanel>
   /// room it would take. The agents are none: they take what they need as
   /// before.
   bool get _offersTall =>
-      widget.todo != null &&
+      widget.sources != null &&
       widget.blocks.where((kind) => _folds(kind) && _shows(kind)).length > 1;
 
   /// Whether the block of [kind] draws anything here: the main checkout's
@@ -1774,23 +1817,23 @@ class _CompactPanelState extends State<CompactPanel>
 
   void _listenForCheckout() {
     _checkoutTold?.removeListener(_followMainBeside);
-    final todo = widget.todo;
+    final sources = widget.sources;
     _checkoutTold =
-        todo == null || !widget.blocks.contains(CompactBlockKind.mainFiles)
+        sources == null || !widget.blocks.contains(CompactBlockKind.mainFiles)
         ? null
-        : Listenable.merge([todo.book, todo.git, widget.controller]);
+        : Listenable.merge([sources.shown, sources.git, widget.controller]);
     _checkoutTold?.addListener(_followMainBeside);
     _mainBeside = _readMainBeside();
   }
 
   /// Follows the console's checkout as the blocks do, and asks.
   bool _readMainBeside() {
-    final todo = widget.todo;
-    final git = todo?.git;
-    if (todo == null || git == null) return true;
+    final sources = widget.sources;
+    final git = sources?.git;
+    if (sources == null || git == null) return true;
     git.follow(
       gitFolderOf(
-        todo.book,
+        sources.shown,
         widget.controller.agentRows,
         Platform.environment['HOME'] ?? '',
       ),
@@ -1932,54 +1975,36 @@ class _CompactPanelState extends State<CompactPanel>
     return true;
   }
 
-  /// What the To Do rows are told of the sessions: the one the centre shows,
-  /// which a task goes to, by the rule its row is lit by ([showsInCentre]);
-  /// the sign each row wears, as the agents block draws it ([sessionMark]),
-  /// and the press of the row.
-  late final _todoSessions = TodoSessions(
-    shown: () {
-      final centre = widget.controller.centreShows;
-      final session = _sessionRows()
-          .where(
-            (session) => showsInCentre(
-              session,
-              job: centre.job,
-              row: centre.row,
-              tty: centre.tty,
-            ),
-          )
-          .firstOrNull;
-      return session == null
-          ? null
-          : (id: session.id, name: panelLabel(session));
-    },
-    markOf: (context, id) {
-      final session = _sessionRow(id);
-      if (session == null) return null;
-      final theme = Theme.of(context);
-      final muted = widget.controller.settings.mutedSessions.toSet();
-      final still = quietIn(
-        theme,
-        theme.textTheme.bodySmall,
-        null,
-        further: true,
-      )?.color;
-      return sessionMark(
-            session,
-            theme,
-            isMuted: muted.contains(id),
-            unseen: isCalling(session, muted: muted),
-            still: still,
-            mutedAccent: quietIn(theme, theme.textTheme.bodySmall, null)?.color,
-          ) ??
-          AgentMark(AgentSign.cup, color: still);
-    },
-    open: (id) {
-      if (_sessionRow(id) case final session?) {
-        unawaited(activateSession(session));
-      }
-    },
-  );
+  /// The sign the row of the session [id] wears, as the agents block draws it
+  /// ([sessionMark]); null once the panel has no row for it.
+  Widget? _signOf(BuildContext context, String id) {
+    final session = _sessionRow(id);
+    if (session == null) return null;
+    final theme = Theme.of(context);
+    final muted = widget.controller.settings.mutedSessions.toSet();
+    final still = quietIn(
+      theme,
+      theme.textTheme.bodySmall,
+      null,
+      further: true,
+    )?.color;
+    return sessionMark(
+          session,
+          theme,
+          isMuted: muted.contains(id),
+          unseen: isCalling(session, muted: muted),
+          still: still,
+          mutedAccent: quietIn(theme, theme.textTheme.bodySmall, null)?.color,
+        ) ??
+        AgentMark(AgentSign.cup, color: still);
+  }
+
+  /// Brings up what the row of the session [id] brings up when pressed.
+  void _openSession(String id) {
+    if (_sessionRow(id) case final session?) {
+      unawaited(activateSession(session));
+    }
+  }
 
   /// The rows of sessions the agents block shows: the helper's, or before
   /// it says anything Claude Code's own list.
@@ -2046,7 +2071,7 @@ class _CompactPanelState extends State<CompactPanel>
 
   /// [build] again each time the window's trackers change; once with none.
   Widget _followingTrackers(WidgetBuilder build) =>
-      switch (widget.todo?.tracker) {
+      switch (widget.sources?.tracker) {
         final tracker? => ListenableBuilder(
           listenable: tracker,
           builder: (context, _) => build(context),
@@ -2069,7 +2094,7 @@ class _CompactPanelState extends State<CompactPanel>
 
   /// Whether the window's trackers know one in [folder] (task 41).
   bool _keepsTracker(String folder) =>
-      switch ((widget.todo?.tracker, _wholeFolder(folder))) {
+      switch ((widget.sources?.tracker, _wholeFolder(folder))) {
         (final tracker?, final path?) => tracker.hasFolder(path),
         _ => false,
       };
@@ -2421,21 +2446,48 @@ class _CompactPanelState extends State<CompactPanel>
         tasks: widget.controller.routineTasks,
         awayReturn: widget.controller.settings.awayReturn,
         onOpenTask: (project, number) =>
-            widget.todo?.links?.pressItem?.call(project, number),
+            widget.sources?.links?.pressItem?.call(project, number),
         onDismissProblem: widget.controller.dismissLoadProblem,
         onHover: _hoverSection,
         cardFor: _hoveredSection,
         onCardChanged: _refreshCard,
         onCloseCard: _closeCard,
       ),
-      CompactBlockKind.todo => switch (widget.todo) {
-        final todo? => TodoBlock(
-          book: todo.book,
-          window: todo.window,
-          choose: todo.choose,
-          links: todo.links,
-          sessions: _todoSessions,
-          tracker: todo.tracker,
+      CompactBlockKind.queues => switch (widget.sources) {
+        final sources? => QueuesBlock(
+          shown: sources.shown,
+          queues: widget.controller.projectQueues,
+          proposals: widget.controller.queueProposals,
+          problems: widget.controller.queueProblems,
+          presses: widget.controller.queuePresses,
+          beat: widget.controller.loadDeskBeat,
+          sessionOf: _sessionRow,
+          link: _sessionLink,
+          home: Platform.environment['HOME'] ?? '',
+          answered: widget.controller.queueProposalAnswered,
+          leaving: widget.controller.queueLeaving,
+          onAnswer: (proposal, {required allow}) => unawaited(
+            widget.controller.answerQueueProposal(proposal, allow: allow),
+          ),
+          onStop: (queue, run, {required kill}) =>
+              unawaited(_stopQueued(queue, run, kill: kill)),
+          onRemove: (queue) => unawaited(_removeQueue(queue)),
+          onDismissProblem: widget.controller.dismissQueueProblem,
+          armDelay: widget.controller.settings.consentArmDelay,
+          onHover: _hoverSection,
+          cardFor: _hoveredSection,
+          onCardChanged: _refreshCard,
+          onCloseCard: _closeCard,
+        ),
+        null => const SizedBox.shrink(),
+      },
+      CompactBlockKind.trackerBacklog => switch (widget.sources) {
+        final sources? => TrackerBacklogBlock(
+          shown: sources.shown,
+          window: sources.window,
+          ignore: sources.ignore,
+          links: sources.links,
+          tracker: sources.tracker,
           onHover: _hoverSection,
           cardFor: _hoveredSection,
           onCardChanged: _refreshCard,
@@ -2444,12 +2496,12 @@ class _CompactPanelState extends State<CompactPanel>
         null => const SizedBox.shrink(),
       },
       // The tasks at work of the tracker of the same project.
-      CompactBlockKind.trackerWorking => switch (widget.todo) {
-        final todo? => TrackerWorkingBlock(
-          book: todo.book,
-          window: todo.window,
-          links: todo.links,
-          tracker: todo.tracker,
+      CompactBlockKind.trackerWorking => switch (widget.sources) {
+        final sources? => TrackerWorkingBlock(
+          shown: sources.shown,
+          window: sources.window,
+          links: sources.links,
+          tracker: sources.tracker,
           onHover: _hoverSection,
           cardFor: _hoveredSection,
           onCardChanged: _refreshCard,
@@ -2459,15 +2511,15 @@ class _CompactPanelState extends State<CompactPanel>
       },
       // The deferred and the closed tasks of the tracker of the same project.
       CompactBlockKind.trackerDeferred ||
-      CompactBlockKind.trackerArchive => switch (widget.todo) {
-        final todo? => TrackerShelfPanelBlock(
+      CompactBlockKind.trackerArchive => switch (widget.sources) {
+        final sources? => TrackerShelfPanelBlock(
           shelf: kind == CompactBlockKind.trackerDeferred
               ? TrackerShelf.deferred
               : TrackerShelf.archive,
-          book: todo.book,
-          window: todo.window,
-          links: todo.links,
-          tracker: todo.tracker,
+          shown: sources.shown,
+          window: sources.window,
+          links: sources.links,
+          tracker: sources.tracker,
           onHover: _hoverSection,
           cardFor: _hoveredSection,
           onCardChanged: _refreshCard,
@@ -2479,40 +2531,40 @@ class _CompactPanelState extends State<CompactPanel>
       // (task 84), a block for each kind (task 522).
       CompactBlockKind.trackerRoutineManual ||
       CompactBlockKind.trackerRoutineOnce ||
-      CompactBlockKind.trackerRoutine => switch (widget.todo) {
-        final todo? => TrackerRoutineBlock(
+      CompactBlockKind.trackerRoutine => switch (widget.sources) {
+        final sources? => TrackerRoutineBlock(
           kind: switch (kind) {
             CompactBlockKind.trackerRoutineManual => RoutineKind.manual,
             CompactBlockKind.trackerRoutineOnce => RoutineKind.once,
             _ => RoutineKind.periodic,
           },
-          book: todo.book,
+          shown: sources.shown,
           tasks: widget.controller.routineTasks,
           awayHold: widget.controller.snapshot?.presence?.hold,
-          links: todo.links,
-          tracker: todo.tracker,
-          window: todo.window,
-          terminals: todo.routineTerminals,
+          links: sources.links,
+          tracker: sources.tracker,
+          window: sources.window,
+          terminals: sources.routineTerminals,
           onCloseCard: _closeCard,
         ),
         null => const SizedBox.shrink(),
       },
       // Its closed routines (task 522).
-      CompactBlockKind.trackerRoutineArchive => switch (widget.todo) {
-        final todo? => TrackerRoutineArchiveBlock(
-          book: todo.book,
-          links: todo.links,
-          tracker: todo.tracker,
+      CompactBlockKind.trackerRoutineArchive => switch (widget.sources) {
+        final sources? => TrackerRoutineArchiveBlock(
+          shown: sources.shown,
+          links: sources.links,
+          tracker: sources.tracker,
         ),
         null => const SizedBox.shrink(),
       },
       // The releases of the tracker of the same project.
-      CompactBlockKind.trackerReleases => switch (widget.todo) {
-        final todo? => TrackerReleasesBlock(
-          book: todo.book,
-          window: todo.window,
-          links: todo.links,
-          tracker: todo.tracker,
+      CompactBlockKind.trackerReleases => switch (widget.sources) {
+        final sources? => TrackerReleasesBlock(
+          shown: sources.shown,
+          window: sources.window,
+          links: sources.links,
+          tracker: sources.tracker,
           onHover: _hoverSection,
           cardFor: _hoveredSection,
           onCardChanged: _refreshCard,
@@ -2521,9 +2573,9 @@ class _CompactPanelState extends State<CompactPanel>
         null => const SizedBox.shrink(),
       },
       // Following the tasks' project: the book says whose console is shown.
-      CompactBlockKind.worktrees => switch (widget.todo) {
-        final todo? => WorktreesBlock(
-          book: todo.book,
+      CompactBlockKind.worktrees => switch (widget.sources) {
+        final sources? => WorktreesBlock(
+          shown: sources.shown,
           sessions: widget.controller.agentRows,
           home: Platform.environment['HOME'] ?? '',
           onHover: _hoverSection,
@@ -2540,34 +2592,34 @@ class _CompactPanelState extends State<CompactPanel>
       },
       // The checkout the console's session is in: the book says which
       // console, the helper's row where its session works now.
-      CompactBlockKind.git => switch (widget.todo) {
-        final todo? => GitBlock(
-          book: todo.book,
+      CompactBlockKind.git => switch (widget.sources) {
+        final sources? => GitBlock(
+          shown: sources.shown,
           sessions: widget.controller.agentRows,
           home: Platform.environment['HOME'] ?? '',
           onHover: _hoverSection,
           cardFor: _hoveredSection,
           onCardChanged: _refreshCard,
           onOpenUrl: (url) => widget.host.openAddress(Uri.parse(url)),
-          shared: todo.git,
+          shared: sources.git,
           pulls: commitPulls,
         ),
         null => const SizedBox.shrink(),
       },
       // The same checkout's changed paths, from the same watch.
-      CompactBlockKind.changes => switch (widget.todo) {
-        final todo? => ChangesBlock(
-          book: todo.book,
+      CompactBlockKind.changes => switch (widget.sources) {
+        final sources? => ChangesBlock(
+          shown: sources.shown,
           sessions: widget.controller.agentRows,
           home: Platform.environment['HOME'] ?? '',
           onHover: _hoverSection,
           cardFor: _hoveredSection,
           onCardChanged: _refreshCard,
           onOpenInEditor: openSessionFolderInEditor,
-          links: todo.links,
-          shared: todo.git,
-          tracker: todo.tracker,
-          window: todo.window,
+          links: sources.links,
+          shared: sources.git,
+          tracker: sources.tracker,
+          window: sources.window,
         ),
         null => const SizedBox.shrink(),
       },
@@ -2575,25 +2627,25 @@ class _CompactPanelState extends State<CompactPanel>
       // beside a worktree.
       // The session's checkout, and the main one beside a worktree.
       CompactBlockKind.files ||
-      CompactBlockKind.mainFiles => switch (widget.todo) {
-        final todo? => FilesBlock(
-          book: todo.book,
+      CompactBlockKind.mainFiles => switch (widget.sources) {
+        final sources? => FilesBlock(
+          shown: sources.shown,
           sessions: widget.controller.agentRows,
           home: Platform.environment['HOME'] ?? '',
-          window: todo.window,
-          links: todo.links,
-          shared: todo.git,
+          window: sources.window,
+          links: sources.links,
+          shared: sources.git,
           main: kind == CompactBlockKind.mainFiles,
         ),
         null => const SizedBox.shrink(),
       },
       // The tabs open beside the console in the centre.
-      CompactBlockKind.openFiles => switch (widget.todo) {
-        final todo? => OpenFilesBlock(
-          book: todo.book,
-          window: todo.window,
-          links: todo.links,
-          tracker: todo.tracker,
+      CompactBlockKind.openFiles => switch (widget.sources) {
+        final sources? => OpenFilesBlock(
+          shown: sources.shown,
+          window: sources.window,
+          links: sources.links,
+          tracker: sources.tracker,
         ),
         null => const SizedBox.shrink(),
       },
@@ -2608,14 +2660,14 @@ class _CompactPanelState extends State<CompactPanel>
             folded: _drawnFolded(kind),
             onFold: ({required folded}) => leaveBlockFolded(
               widget.controller,
-              widget.todo?.window,
+              widget.sources?.window,
               kind,
               folded: folded,
             ),
             tall: _tall == kind,
             sideTall: _tall != null,
             onTall: _offersTall
-                ? ({required tall}) => widget.todo?.window.setTall(
+                ? ({required tall}) => widget.sources?.window.setTall(
                     widget.tab,
                     tall ? kind : null,
                   )
@@ -2667,9 +2719,9 @@ class _CompactPanelState extends State<CompactPanel>
   List<Object?> _dependsOn(CompactBlockKind kind, AppController controller) {
     final settings = controller.settings;
     final snapshot = controller.snapshot;
-    // What the rows of the To Do, the worktrees, Git and the changes are
+    // What the rows of the tracker, the worktrees, Git and the changes are
     // told of the sessions: their rows, which the centre shows, and their
-    // signs ([_todoSessions], [_sessionLink]).
+    // signs ([_sessionLink]).
     List<Object?> sessions() => [
       _sessionRows(),
       controller.centreConsole,
@@ -2773,7 +2825,37 @@ class _CompactPanelState extends State<CompactPanel>
                 (panelLabel(row), row.vendor),
           ],
         ],
-        CompactBlockKind.todo ||
+        CompactBlockKind.queues => [
+          controller.projectQueues,
+          controller.queueProposals,
+          controller.queueProblems,
+          controller.loadDeskBeat,
+          settings.consentArmDelay,
+          for (final proposal in controller.queueProposals) ...[
+            controller.queueProposalAnswered(proposal.id),
+            if (proposal.session case final id?)
+              if (_sessionRow(id) case final row?)
+                (panelLabel(row), row.vendor),
+          ],
+          // What waits for an answer, what a press could not do, and the name
+          // and the sign of each command's session.
+          for (final queue
+              in controller.projectQueues ?? const <ProjectQueue>[]) ...[
+            controller.queueLeaving(queue.id),
+            controller.queuePresses(queue).problems,
+            controller.queuePresses(queue).underWay(loadDeskHoldKey),
+            for (final run in <LoadRun>[
+              ...queue.desk.holders,
+              ...queue.desk.waiting,
+            ]) ...[
+              controller.queuePresses(queue).underWay(run.token),
+              if (run.session case final id?)
+                if (_sessionRow(id) case final row?)
+                  (panelLabel(row), row.vendor),
+            ],
+          ],
+        ],
+        CompactBlockKind.trackerBacklog ||
         CompactBlockKind.trackerWorking ||
         CompactBlockKind.trackerReleases ||
         CompactBlockKind.trackerDeferred ||

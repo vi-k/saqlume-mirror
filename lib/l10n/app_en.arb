@@ -1164,16 +1164,11 @@
   },
   "projectPageTrackerNone": "The project's tasks, epics and scenarios. They live in the .tracker folder, and git keeps their history.",
   "@projectPageTrackerNone": {
-    "description": "The sentence under projectPageTracker in a project with no tracker and no task file; todoTrackerStart is the button."
+    "description": "The sentence under projectPageTracker in a project with no tracker and no task file; trackerStart is the button."
   },
   "projectPageTrackerFrom": "The project's tasks, epics and scenarios. The open tasks of {file} move into the tracker; the file itself does not change.",
   "@projectPageTrackerFrom": {
-    "description": "The sentence under projectPageTracker in a project with no tracker and a task file, by its name; todoTrackerMove is the button.",
-    "placeholders": {"file": {"type": "String"}}
-  },
-  "projectPageTrackerFileOff": "{file} cannot be read or its edits conflict: see To Do in the right panel.",
-  "@projectPageTrackerFileOff": {
-    "description": "Under the button todoTrackerMove on a project's page, which is off: the project's task file is gone, is not UTF-8, or was changed outside on the lines the owner is editing.",
+    "description": "The sentence under projectPageTracker in a project with no tracker and a task file, by its name; trackerMove is the button.",
     "placeholders": {"file": {"type": "String"}}
   },
   "projectPageCreateTask": "Task",
@@ -2484,355 +2479,85 @@
   "@viewPanels": {
     "description": "Item of the app's View menu whose submenu holds the right panel's tabs, each on its key."
   },
-  "todoConflict": "The file changed outside",
-  "@todoConflict": {
-    "description": "Line above the task editor when the task file was changed by another program on the lines the owner is editing too."
-  },
-  "todoTakeOutside": "Take the file",
-  "@todoTakeOutside": {
-    "description": "Button of the conflict line: drop the owner's unsaved edit and show the file as changed outside."
-  },
-  "todoKeepMine": "Keep mine",
-  "@todoKeepMine": {
-    "description": "Button of the conflict line: keep the owner's text and write it over the file's."
-  },
-  "todoFound": "Found {path}. Keep the tasks in it?",
-  "@todoFound": {
-    "description": "Offer shown for each task file found in the project the first time its tasks are opened. The path is relative to the project.",
+  "trackerImportFileMissing": "File not found: {path}",
+  "@trackerImportFileMissing": {
+    "description": "Line over the offer to start a tracker when the task file the owner chose in 0.5.0 or before is not there; the path is relative to the project's folder.",
     "placeholders": {
       "path": {
         "type": "String"
       }
     }
   },
-  "todoTake": "Take",
-  "@todoTake": {
-    "description": "Button next to a found task file: keep the project's tasks in it."
-  },
-  "todoMoveToTodoFile": "Move to TODO.md",
-  "@todoMoveToTodoFile": {
-    "description": "Button next to a found task file, and item of the To Do block's ⋯: the file becomes TODO.md in the project's root, its plain list items made tasks, and the old file is deleted. TODO.md is a file name and stays as it is."
-  },
-  "todoMoveKeptBoth": "Moved to TODO.md, but {path} could not be deleted: both files are there now",
-  "@todoMoveKeptBoth": {
-    "description": "Line above the tasks after a move to TODO.md that wrote TODO.md but could not delete the old file. The path is relative to the project when it lies in it.",
-    "placeholders": {
-      "path": {
-        "type": "String"
-      }
-    }
-  },
-  "todoMoveChanged": "Moved to TODO.md, but {path} changed meanwhile, so it was kept: both files are there now",
-  "@todoMoveChanged": {
-    "description": "Line above the tasks after a move to TODO.md that wrote TODO.md, but found the old file changed by another program meanwhile and did not delete it. The path is relative to the project when it lies in it.",
-    "placeholders": {
-      "path": {
-        "type": "String"
-      }
-    }
-  },
-  "todoMoveTaken": "{path} was not moved: TODO.md is there already",
-  "@todoMoveTaken": {
-    "description": "Line above the tasks or the offer after Move to TODO.md was pressed while a TODO.md already stood in the project's root as another file. The path is relative to the project when it lies in it.",
-    "placeholders": {
-      "path": {
-        "type": "String"
-      }
-    }
-  },
-  "todoMoveFailed": "{path} could not be moved to TODO.md",
-  "@todoMoveFailed": {
-    "description": "Line above the tasks or the offer after a move to TODO.md that changed nothing: the file could not be read as text, TODO.md could not be written, or the file is kept by another project. The path is relative to the project when it lies in it.",
-    "placeholders": {
-      "path": {
-        "type": "String"
-      }
-    }
-  },
-  "todoNoFile": "{project} has no task file.",
-  "@todoNoFile": {
-    "description": "Line of the task file offer when no task file was found in the project. The project is its folder name.",
-    "placeholders": {
-      "project": {
-        "type": "String"
-      }
-    }
-  },
-  "todoChoose": "Choose file…",
-  "@todoChoose": {
-    "description": "Button of the task file offer that opens a panel to choose any file for the project's tasks."
-  },
-  "todoCreate": "Create…",
-  "@todoCreate": {
-    "description": "Button of the task file offer that opens a panel to name a new task file."
-  },
-  "todoDecline": "Close",
-  "@todoDecline": {
-    "description": "Button of the task file offer: the project needs no tasks, and the file is not offered again."
-  },
-  "todoChangeCancel": "Cancel",
-  "@todoChangeCancel": {
-    "description": "Last button of the task file offer under «Change file…», in place of Close: back to the file the project has, as it was."
-  },
-  "todoFileMissing": "File not found: {path}",
-  "@todoFileMissing": {
-    "description": "Notice above the task file offer when the chosen task file is gone.",
-    "placeholders": {
-      "path": {
-        "type": "String"
-      }
-    }
-  },
-  "todoNotUtf8": "{name} is not UTF-8 and cannot be opened here",
-  "@todoNotUtf8": {
-    "description": "Notice above the task file offer when the chosen task file is not UTF-8 text.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "todoWriteFailed": "{name} could not be written: {why}. The edits are kept here and go to the file with the next one.",
-  "@todoWriteFailed": {
-    "description": "Notice above the tasks when the task file is there but could not be written, for instance read-only; why is the system's message.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "why": {
-        "type": "String"
-      }
-    }
-  },
-  "todoTodoTxt": "{name} is a todo.txt file, not a Markdown checklist: it will have no boxes.",
-  "@todoTodoTxt": {
-    "description": "Notice when the task file is written in the todo.txt format, whose lines Saqlume does not show as boxes.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "todoChangeFile": "Change file…",
-  "@todoChangeFile": {
-    "description": "Item of the To Do block's ⋯: shows the offer of task files again, to keep the project's tasks in another file."
-  },
-  "todoOpenInEditor": "Open in editor",
-  "@todoOpenInEditor": {
-    "description": "Item of the To Do block's ⋯: the task file itself, in the application the Mac opens it with; the window shows only its tasks."
-  },
-  "todoRevealInFinder": "Show in Finder",
-  "@todoRevealInFinder": {
-    "description": "Item of the To Do block's ⋯: the folder of the task file, in a Finder window."
-  },
-  "todoRevealInFinderLinux": "Show in File Manager",
-  "@todoRevealInFinderLinux": {
-    "description": "On Linux, todoRevealInFinder with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
-  },
-  "todoNoTasksHere": "Don't keep tasks in this project",
-  "@todoNoTasksHere": {
-    "description": "Item of the To Do block's ⋯: the project needs no tasks, as Close in the offer; the block says so and the file is not offered again."
-  },
-  "todoIgnoreOffer": "{file} is neither in git nor in .gitignore",
-  "@todoIgnoreOffer": {
-    "description": "Line above the tasks of the To Do block while git neither tracks the task file nor ignores it; Add to .gitignore and Don't offer stand under it.",
+  "gitIgnoreOffer": "{file} is neither in git nor in .gitignore",
+  "@gitIgnoreOffer": {
+    "description": "Line above the tasks of the Backlog block while git neither tracks the .tracker folder nor ignores it; Add to .gitignore and Don't offer stand under it.",
     "placeholders": {
       "file": {
         "type": "String"
       }
     }
   },
-  "todoIgnoreAdd": "Add to .gitignore",
-  "@todoIgnoreAdd": {
-    "description": "Button of the line about a task file git neither tracks nor ignores, and item of the To Do block's ⋯ meanwhile: appends the file to the .gitignore at the top of its repository."
+  "gitIgnoreAdd": "Add to .gitignore",
+  "@gitIgnoreAdd": {
+    "description": "Button of the line about a .tracker folder git neither tracks nor ignores, and item of the Backlog block's ⋯ meanwhile: adds the folder to the .gitignore at the top of its repository."
   },
-  "todoIgnoreDismiss": "Don't offer",
-  "@todoIgnoreDismiss": {
-    "description": "Button of the line about a task file git neither tracks nor ignores: the line goes until the app is opened again."
+  "gitIgnoreDismiss": "Don't offer",
+  "@gitIgnoreDismiss": {
+    "description": "Button of the line about a .tracker folder git neither tracks nor ignores: the line goes until the app is opened again."
   },
-  "todoIgnoreFailed": ".gitignore could not be written for {file}",
-  "@todoIgnoreFailed": {
-    "description": "The line about a task file git neither tracks nor ignores, after Add to .gitignore could not write the file.",
+  "gitIgnoreFailed": ".gitignore could not be written for {file}",
+  "@gitIgnoreFailed": {
+    "description": "The line about a .tracker folder git neither tracks nor ignores, after Add to .gitignore could not write the file.",
     "placeholders": {
       "file": {
         "type": "String"
       }
     }
   },
-  "todoBlockProject": "To Do · {project}",
-  "@todoBlockProject": {
-    "description": "Heading of the panel's To Do block before its file is read: the name of the project whose console is shown, or was shown last.",
-    "placeholders": {
-      "project": {
-        "type": "String"
-      }
-    }
-  },
-  "todoBlockProjectOpen": "To Do · {project} · {count}",
-  "@todoBlockProjectOpen": {
-    "description": "Heading of the panel's To Do block: the project's name and how many of its tasks are open.",
-    "placeholders": {
-      "project": {
-        "type": "String"
-      },
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "todoBlockOpen": "To Do · {count}",
-  "@todoBlockOpen": {
-    "description": "Heading of the To Do block in the right panel's To Do or Source Control tab, where the console in the centre names the project: how many of its tasks are open.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "todoBlockNoConsole": "No session is open",
-  "@todoBlockNoConsole": {
-    "description": "The one line of the To Do block while the centre shows no session, neither an agent's console nor a codex in a terminal, but a page or a plain terminal: it shows only the tasks of the project of the session open in the centre."
-  },
-  "todoBlockDeclined": "{project} keeps no tasks",
-  "@todoBlockDeclined": {
-    "description": "The one line of the To Do block for a project whose owner closed the task file offer.",
-    "placeholders": {
-      "project": {
-        "type": "String"
-      }
-    }
+  "blockNoConsole": "No session is open",
+  "@blockNoConsole": {
+    "description": "The one line of a block of a project (Backlog, In progress, Git, Files and others) while the centre shows no session, neither an agent's console nor a codex in a terminal, but a page or a plain terminal: such a block shows only the project of the session open in the centre."
   },
   "trackerAllHidden": "Every task is hidden by the filter",
   "@trackerAllHidden": {
     "description": "The line of the tracker block when its filter hides every task: the funnel and the count of the hidden in its heading say how."
   },
-  "todoBlockNoTasks": "No tasks",
-  "@todoBlockNoTasks": {
-    "description": "The line of the To Do block when the project's task file has no tasks; the New task field stands under it."
+  "trackerNoTasks": "No tasks",
+  "@trackerNoTasks": {
+    "description": "The line of a block of the tracker's tasks when it has none to show."
   },
-  "todoBlockDone": "Done ({count})",
-  "@todoBlockDone": {
-    "description": "The row of the To Do block that folds the done tasks away and opens them again.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
+  "trackerNeedsHelper": "The task tracker needs the helper",
+  "@trackerNeedsHelper": {
+    "description": "The one line of the Backlog block for a project with a task tracker (.tracker folder) while the helper is not connected: the window reads and changes the tracker only through it."
   },
-  "todoBlockNew": "New task",
-  "@todoBlockNew": {
-    "description": "The field at the foot of the To Do block: Enter adds what is typed as a task at the end of the file."
+  "trackerStart": "Start a tracker",
+  "@trackerStart": {
+    "description": "Button of the offer to keep a tracker, in the Backlog block and on the project's page, for a project with no task file: makes the project's task tracker, the .tracker folder, empty. .tracker is a folder name and stays as it is."
   },
-  "todoRemoveTask": "Remove the task",
-  "@todoRemoveTask": {
-    "description": "Tooltip of the × on a To Do row under the pointer: takes the task, with the lines that continue it, out of the file."
+  "trackerMove": "Move to a tracker",
+  "@trackerMove": {
+    "description": "Button of the offer to keep a tracker, in the Backlog block and on the project's page, for a project with a task file: makes the project's task tracker, the .tracker folder, and copies the file's open tasks into it, its sections as epics. The file itself stays as it is."
   },
-  "todoNoteTask": "Comment on the task",
-  "@todoNoteTask": {
-    "description": "Tooltip of the speech bubble beside the × on a To Do row under the pointer: opens the task's comment to write or change it."
-  },
-  "todoSendTask": "Send to the session; ⌘-click to put into the prompt on a line of its own: gather several and send them at once",
-  "@todoSendTask": {
-    "description": "Tooltip of the triangle on the tab over a To Do row under the pointer, beside a session's console and in the panel's block: types the task, its words after todoSentTask and its comment below, into the session open in the centre, its console or its codex, and sends it."
-  },
-  "todoSendTaskLinux": "Send to the session; Ctrl-click to put into the prompt on a line of its own: gather several and send them at once",
-  "@todoSendTaskLinux": {
-    "description": "On Linux, todoSendTask with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
-  },
-  "todoSentTask": "A task from {file}:",
-  "@todoSentTask": {
-    "description": "What opens a task sent from To Do into the session's console, its words following on the same line and its comment's paragraphs below, so that the agent takes it for a task from the file.",
-    "placeholders": {
-      "file": {
-        "type": "String"
-      }
-    }
-  },
-  "todoSentTo": "Sent to “{name}”, {time}",
-  "@todoSentTo": {
-    "description": "Under the pointer on the sign of the session a To Do task was sent to: the session's name then, and when. A press brings up its console.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "todoSentGone": "Sent to “{name}”, {time}. The session is gone",
-  "@todoSentGone": {
-    "description": "As todoSentTo, for a session the panel no longer has.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "todoSentAt": "Sent to the session, {time}",
-  "@todoSentAt": {
-    "description": "As todoSentTo, for a task sent when the panel had no row for the session shown.",
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
-  "todoMoveTask": "Drag to move the task, or ⌥↑ ⌥↓ while editing it",
-  "@todoMoveTask": {
-    "description": "Tooltip of the grip, two rows of dots, at the left of the tab over a To Do row under the pointer: the task is carried up and down by it, with its comment and the tasks nested under it, to stand before or after another of its level. In an open words or comment field Option-Up and Option-Down move it one place."
-  },
-  "todoMoveTaskLinux": "Drag to move the task, or Alt+↑ Alt+↓ while editing it",
-  "@todoMoveTaskLinux": {
-    "description": "On Linux, todoMoveTask with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
-  },
-  "todoSectionNew": "New section",
-  "@todoSectionNew": {
-    "description": "The field under «New task» in the To Do: Enter puts a heading of what is typed at the end of the file, a section of its own."
-  },
-  "todoSectionAdd": "Add a task to the section",
-  "@todoSectionAdd": {
-    "description": "Tooltip of the + on a To Do section's heading under the pointer: it opens a field under the section's tasks, whose Enter adds a task last among them."
-  },
-  "todoSectionMove": "Drag to move the section with its tasks",
-  "@todoSectionMove": {
-    "description": "Tooltip of the grip on a To Do section's heading under the pointer: the section is carried up and down by it, with its tasks and the sections under it, to stand before or after another of its level."
-  },
-  "todoTrackerNeedsHelper": "The task tracker needs the helper",
-  "@todoTrackerNeedsHelper": {
-    "description": "The one line of the To Do block for a project with a task tracker (.tracker folder) while the helper is not connected: the window reads and changes the tracker only through it."
-  },
-  "todoTrackerStart": "Start a tracker",
-  "@todoTrackerStart": {
-    "description": "Button of the To Do block's offer of task files, and item of its ⋯ for a project that keeps no task file: makes the project's task tracker, the .tracker folder, empty. .tracker is a folder name and stays as it is."
-  },
-  "todoTrackerMove": "Move to a tracker",
-  "@todoTrackerMove": {
-    "description": "Item of the To Do block's ⋯ over a project's task file: makes the project's task tracker, the .tracker folder, and copies the file's open tasks into it, its sections as epics. The file itself stays as it is."
-  },
-  "todoTrackerStartFailed": "The tracker could not be started: {why}",
-  "@todoTrackerStartFailed": {
-    "description": "Line of the To Do block after the helper refused to make the project's tracker; the reason is the helper's own words.",
+  "trackerStartFailed": "The tracker could not be started: {why}",
+  "@trackerStartFailed": {
+    "description": "Line of the Backlog block after the helper refused to make the project's tracker; the reason is the helper's own words.",
     "placeholders": {
       "why": {
         "type": "String"
       }
     }
   },
-  "todoTrackerImportFailed": "The tracker was made, but not every task came over: {why}",
-  "@todoTrackerImportFailed": {
-    "description": "Line of the To Do block after the helper made the project's tracker but refused part of the tasks of its task file; some of them may be in the tracker already, the file is as it was. The reason is the helper's own words.",
+  "trackerImportFailed": "The tracker was made, but not every task came over: {why}",
+  "@trackerImportFailed": {
+    "description": "Line of the Backlog block after the helper made the project's tracker but refused part of the tasks of its task file; some of them may be in the tracker already, the file is as it was. The reason is the helper's own words.",
     "placeholders": {
       "why": {
         "type": "String"
       }
     }
   },
-  "todoTrackerStatus": "{status, select, open{Open} working{In work} review{Waiting to be shown} returned{Returned} done{Done} dropped{Dropped} deferred{Deferred} waiting{Waiting} other{Unknown status}}",
-  "@todoTrackerStatus": {
+  "trackerStatus": "{status, select, open{Open} working{In work} review{Waiting to be shown} returned{Returned} done{Done} dropped{Dropped} deferred{Deferred} waiting{Waiting} other{Unknown status}}",
+  "@trackerStatus": {
     "description": "Tooltip of the status mark of a task in the task tracker: its status in words. The keys are the statuses the task file keeps.",
     "placeholders": {
       "status": {
@@ -2960,17 +2685,17 @@
       }
     }
   },
-  "todoTrackerCloseUnderWay": "A session is working on the task. Close it anyway?",
-  "@todoTrackerCloseUnderWay": {
+  "trackerCloseUnderWay": "A session is working on the task. Close it anyway?",
+  "@trackerCloseUnderWay": {
     "description": "Title of the question asked when the owner sets done or dropped on a tracker task a session is working on, on the card's status pill: that would close it."
   },
-  "todoTrackerClose": "Close",
-  "@todoTrackerClose": {
+  "trackerClose": "Close",
+  "@trackerClose": {
     "description": "Button of the question about closing a tracker task that is under way: closes it (marks it done)."
   },
-  "todoTrackerEpicCount": "{done}/{total}",
-  "@todoTrackerEpicCount": {
-    "description": "Beside an epic's title in the To Do block of a task tracker: how many of its tasks are done, of all it has but the dropped ones.",
+  "trackerEpicCount": "{done}/{total}",
+  "@trackerEpicCount": {
+    "description": "Beside an epic's title in the Backlog block of a task tracker: how many of its tasks are done, of all it has but the dropped ones.",
     "placeholders": {
       "done": {
         "type": "int"
@@ -2980,20 +2705,20 @@
       }
     }
   },
-  "todoTrackerMore": "More",
-  "@todoTrackerMore": {
-    "description": "Tooltip of the ⋯ on a task's tab and in the hover card of an epic of the task tracker in the To Do block."
+  "trackerMore": "More",
+  "@trackerMore": {
+    "description": "Tooltip of the ⋯ on a task's tab and in the hover card of an epic of the task tracker in the Backlog block."
   },
-  "todoTrackerDeleteTask": "Delete the task…",
-  "@todoTrackerDeleteTask": {
+  "trackerDeleteTask": "Delete the task…",
+  "@trackerDeleteTask": {
     "description": "Item of a tracker task's ⋯ menu: asks, then deletes the task with its folder."
   },
-  "todoTrackerDeleteEpic": "Delete the epic…",
-  "@todoTrackerDeleteEpic": {
+  "trackerDeleteEpic": "Delete the epic…",
+  "@trackerDeleteEpic": {
     "description": "Tooltip of the bin in the hover card of a tracker epic: asks, then deletes the epic; one with tasks asks whether they go with it."
   },
-  "todoTrackerDeleteTitle": "Delete {what, select, epic{epic} release{release} other{task}} {number} “{title}”?",
-  "@todoTrackerDeleteTitle": {
+  "trackerDeleteTitle": "Delete {what, select, epic{epic} release{release} other{task}} {number} “{title}”?",
+  "@trackerDeleteTitle": {
     "description": "Title of the dialog that asks before a tracker task, epic or release is deleted. what: epic, release or task; a release's title is its name.",
     "placeholders": {
       "what": {"type": "String"},
@@ -3001,38 +2726,38 @@
       "title": {"type": "String"}
     }
   },
-  "todoTrackerDeleteBody": "Its folder goes, with the conversation, the pictures and the agents' files. {kept, select, yes{The tracker's history keeps it.} other{It cannot be brought back.}}",
-  "@todoTrackerDeleteBody": {
+  "trackerDeleteBody": "Its folder goes, with the conversation, the pictures and the agents' files. {kept, select, yes{The tracker's history keeps it.} other{It cannot be brought back.}}",
+  "@trackerDeleteBody": {
     "description": "Body of the dialog before a tracker task or an epic with no tasks is deleted. kept: yes when the tracker keeps its history in git, else no.",
     "placeholders": {
       "kept": {"type": "String"}
     }
   },
-  "todoTrackerDeleteEpicBody": "“Only the epic” leaves its tasks where it stood, out of any epic. “The epic with its tasks” deletes the tasks too, with their conversations and files. {kept, select, yes{The tracker's history keeps what goes.} other{What goes cannot be brought back.}}",
-  "@todoTrackerDeleteEpicBody": {
-    "description": "Body of the dialog before a tracker epic with tasks is deleted; the quoted names are the dialog's buttons todoTrackerDeleteEpicOnly and todoTrackerDeleteEpicAll. kept: yes when the tracker keeps its history in git, else no.",
+  "trackerDeleteEpicBody": "“Only the epic” leaves its tasks where it stood, out of any epic. “The epic with its tasks” deletes the tasks too, with their conversations and files. {kept, select, yes{The tracker's history keeps what goes.} other{What goes cannot be brought back.}}",
+  "@trackerDeleteEpicBody": {
+    "description": "Body of the dialog before a tracker epic with tasks is deleted; the quoted names are the dialog's buttons trackerDeleteEpicOnly and trackerDeleteEpicAll. kept: yes when the tracker keeps its history in git, else no.",
     "placeholders": {
       "kept": {"type": "String"}
     }
   },
-  "todoTrackerDeleteConfirm": "Delete",
-  "@todoTrackerDeleteConfirm": {
+  "trackerDeleteConfirm": "Delete",
+  "@trackerDeleteConfirm": {
     "description": "Button of the dialog that deletes a tracker task or an epic with no tasks."
   },
-  "todoTrackerDeleteEpicOnly": "Only the epic",
-  "@todoTrackerDeleteEpicOnly": {
+  "trackerDeleteEpicOnly": "Only the epic",
+  "@trackerDeleteEpicOnly": {
     "description": "Button of the dialog that deletes a tracker epic and leaves its tasks, out of any epic."
   },
-  "todoTrackerDeleteEpicAll": "The epic with its tasks",
-  "@todoTrackerDeleteEpicAll": {
+  "trackerDeleteEpicAll": "The epic with its tasks",
+  "@trackerDeleteEpicAll": {
     "description": "Button of the dialog that deletes a tracker epic and its tasks."
   },
-  "todoTrackerCloseEpic": "Close the epic",
-  "@todoTrackerCloseEpic": {
+  "trackerCloseEpic": "Close the epic",
+  "@trackerCloseEpic": {
     "description": "Tooltip of the tick in the hover card of an open epic of the task tracker, pressable once its tasks are all closed or on review: the epic closes and goes into the archive; while not, the tick is grey and says trackerEpicCantClose."
   },
-  "todoTrackerOpenEpic": "Reopen the epic",
-  "@todoTrackerOpenEpic": {
+  "trackerOpenEpic": "Reopen the epic",
+  "@trackerOpenEpic": {
     "description": "Tooltip of the tick in the hover card of a closed epic of the task tracker: it comes back among the open ones."
   },
   "trackerFilterTip": "Filter",
@@ -3073,7 +2798,7 @@
     "description": "Tooltip of the cross on the heading of a block of the tracker while its filter hides tasks: it shows every kind again, unticks the tags and empties the search."
   },
   "blockTrackerWorking": "In Progress",
-  "@blockTrackerWorking": {"description": "Name of the panel's block, over the tracker block in the To Do tab, that lists the tasks at work, waiting for the owner and returned, and the epics and releases waiting at a gate."},
+  "@blockTrackerWorking": {"description": "Name of the panel's block, over the tracker block in the Tracker tab, that lists the tasks at work, waiting for the owner and returned, and the epics and releases waiting at a gate."},
   "trackerWorkingBlock": "In Progress · {count}",
   "@trackerWorkingBlock": {"description": "The heading of the In Progress block: how many tasks, epics and releases it holds, those waiting for the owner too.", "placeholders": {"count": {"type": "int"}}},
   "trackerWorkingFold": "In progress · {count}",
@@ -3092,10 +2817,18 @@
   "@trackerWorkingNone": {"description": "The In Progress block's one line while no task is at work and nothing waits at a gate."},
   "trackerWorkingNoneWaiting": "Nobody is waiting for you",
   "@trackerWorkingNoneWaiting": {"description": "The In Progress block's one line while it keeps only those waiting for the owner and none waits."},
+  "trackerNotAtHome": "No tracker can be kept here: this is the home folder",
+  "@trackerNotAtHome": {
+    "description": "The one line of the Backlog block of the tracker's tab when the folder shown is the home folder, where no tracker may be kept."
+  },
+  "trackerNotAtRoot": "No tracker can be kept here: this is the root of the disk",
+  "@trackerNotAtRoot": {
+    "description": "As trackerNotAtHome, for the root of the disk."
+  },
   "trackerWorkingNoTracker": "The project has no tracker",
   "@trackerWorkingNoTracker": {"description": "The In Progress block's one line while the project of the console shown has no task tracker."},
   "blockTrackerReleases": "Releases",
-  "@blockTrackerReleases": {"description": "Name of the panel's block, over the tracker block in the To Do tab, that lists the project's releases."},
+  "@blockTrackerReleases": {"description": "Name of the panel's block, over the tracker block in the Tracker tab, that lists the project's releases."},
   "trackerReleasesBlock": "Releases · {count}",
   "@trackerReleasesBlock": {"description": "The heading of the Releases block: how many releases are open.", "placeholders": {"count": {"type": "int"}}},
   "trackerReleasesShowAll": "Show the closed releases too",
@@ -3431,8 +3164,8 @@
       "count": {"type": "int"}
     }
   },
-  "todoTrackerNewEpic": "New epic",
-  "@todoTrackerNewEpic": {
+  "trackerNewEpic": "New epic",
+  "@trackerNewEpic": {
     "description": "The item of the tracker block's ⋯ that opens the tab of a new epic."
   },
   "trackerGitMissing": "The tracker needs git. Install Apple's developer tools (xcode-select --install) or git from Homebrew.",
@@ -3702,66 +3435,66 @@
       }
     }
   },
-  "todoTrackerAddToEpic": "Add a task to the epic",
-  "@todoTrackerAddToEpic": {
+  "trackerAddToEpic": "Add a task to the epic",
+  "@trackerAddToEpic": {
     "description": "Tooltip of the + in the hover card of an epic of the task tracker: it opens the tab of a new task in the epic."
   },
   "trackerOutOfEpics": "Out of the epics",
   "@trackerOutOfEpics": {
     "description": "The band over the first epic of the task tracker while a task of an epic is carried and no task stands outside the epics: a task let go on it is taken out of its epic."
   },
-  "todoTrackerTwoFolders": "two folders",
-  "@todoTrackerTwoFolders": {
+  "trackerTwoFolders": "two folders",
+  "@trackerTwoFolders": {
     "description": "Mark beside a tracker task whose number two folders of the tracker carry: nothing is written to either until one is renamed or removed by hand."
   },
-  "todoTrackerHeaderBroken": "header unreadable",
-  "@todoTrackerHeaderBroken": {
+  "trackerHeaderBroken": "header unreadable",
+  "@trackerHeaderBroken": {
     "description": "Mark beside a tracker task whose task.md header cannot be read: its title comes from the folder's name, and its title and status cannot be changed until the file is fixed."
   },
-  "todoTrackerTitleHint": "Title",
-  "@todoTrackerTitleHint": {
+  "trackerTitleHint": "Title",
+  "@trackerTitleHint": {
     "description": "Hint of the title field at the top of a tracker task's tab, changed in place."
   },
-  "todoTrackerRequestHint": "What needs doing",
-  "@todoTrackerRequestHint": {
+  "trackerRequestHint": "What needs doing",
+  "@trackerRequestHint": {
     "description": "Hint of the request field of a tracker task's tab: the words of the task and its description, changed in place."
   },
-  "todoTrackerFiles": "Files:",
-  "@todoTrackerFiles": {
+  "trackerFiles": "Files:",
+  "@trackerFiles": {
     "description": "Label before the links to the other files of a tracker task's folder, each opening in a tab of the window."
   },
-  "todoTrackerNoteCreated": "{kind, select, epic{epic created} release{release created} other{task created}}",
-  "@todoTrackerNoteCreated": {
+  "trackerNoteCreated": "{kind, select, epic{epic created} release{release created} other{task created}}",
+  "@trackerNoteCreated": {
     "description": "A service entry of a tracker task's feed (note created in the file): the task was made at the entry's time. Shown on the left of the feed, as the agents' messages are. {kind} is epic, release or task (task 361).",
     "placeholders": {
       "kind": {"type": "String"}
     }
   },
-  "todoTrackerNoteTaken": "session {name} took the task",
-  "@todoTrackerNoteTaken": {
+  "trackerNoteTaken": "session {name} took the task",
+  "@trackerNoteTaken": {
     "description": "A service entry of a tracker task's feed (note taken by in the file): the session named {name} took the task. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteReview": "session {name} handed the {kind, select, epic{epic} release{release} other{task}} in for review",
-  "@todoTrackerNoteReview": {
+  "trackerNoteHandedOver": "session {name} handed the {kind, select, epic{epic} release{release} other{task}} in for review",
+  "@trackerNoteHandedOver": {
     "description": "A service entry of a tracker task's feed (note ready for review by in the file): the session named {name} handed the task in for review. Shown on the left of the feed, as the agents' messages are. {kind} is epic, release or task (task 361).",
     "placeholders": {
       "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteDone": "session {name} closed the {kind, select, epic{epic} release{release} other{task}}",
-  "@todoTrackerNoteDone": {
+  "trackerNoteDone": "session {name} closed the {kind, select, epic{epic} release{release} other{task}}",
+  "@trackerNoteDone": {
     "description": "A service entry of a tracker task's feed (note done by in the file): the session named {name}, an epic's lead working on its own, closed the task as done. {kind} is epic, release or task (task 361).",
     "placeholders": {
       "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteDoneQuoting": "session {name} closed the {kind, select, epic{epic} release{release} other{task}} on the owner's words: “{quote}”",
-  "@todoTrackerNoteDoneQuoting": {
+  "trackerNoteDoneQuoting": "session {name} closed the {kind, select, epic{epic} release{release} other{task}} on the owner's words: “{quote}”",
+  "@trackerNoteDoneQuoting": {
     "description": "A service entry of a tracker task's feed (note done by … on the owner's word: in the file): the session named {name} closed the task as done, reading the owner's words {quote}, which it quoted, as approval. The owner sees what the session took for approval. {kind} is epic, release or task (task 361).",
     "placeholders": {
       "kind": {"type": "String"},
@@ -3769,47 +3502,47 @@
       "quote": {"type": "String"}
     }
   },
-  "todoTrackerNotePlannedQuoting": "session {name} put the task back in the plan on the owner's words: “{quote}”",
-  "@todoTrackerNotePlannedQuoting": {
+  "trackerNotePlannedQuoting": "session {name} put the task back in the plan on the owner's words: “{quote}”",
+  "@trackerNotePlannedQuoting": {
     "description": "A service entry of a tracker task's feed (note put back in the plan by … on the owner's word: in the file): the session named {name} made the deferred task open again, reading the owner's words {quote}, which it quoted, as their order to. The owner sees what the session took for the order.",
     "placeholders": {
       "name": {"type": "String"},
       "quote": {"type": "String"}
     }
   },
-  "todoTrackerNoteReleased": "session {name} put the task back",
-  "@todoTrackerNoteReleased": {
+  "trackerNoteReleased": "session {name} put the task back",
+  "@trackerNoteReleased": {
     "description": "A service entry of a tracker task's feed (note released by in the file): the session named {name} put the task back among the open ones. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteAdded": "session {name} added the {kind, select, epic{epic} release{release} other{task}}",
-  "@todoTrackerNoteAdded": {
+  "trackerNoteAdded": "session {name} added the {kind, select, epic{epic} release{release} other{task}}",
+  "@trackerNoteAdded": {
     "description": "A service entry of a tracker task's feed (note added by in the file): the session named {name} made the task. Shown on the left of the feed, as the agents' messages are. {kind} is epic, release or task (task 361).",
     "placeholders": {
       "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteAddedFrom": "session {name} added the task from the project {project}",
-  "@todoTrackerNoteAddedFrom": {
+  "trackerNoteAddedFrom": "session {name} added the task from the project {project}",
+  "@trackerNoteAddedFrom": {
     "description": "A service entry of a tracker task's feed (note added from ... by in the file): the session named {name}, working in another project, made the task in this project's tracker. {project} is the name of that project's folder. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
       "name": {"type": "String"},
       "project": {"type": "String"}
     }
   },
-  "todoTrackerNoteAddedQuoting": "session {name} added the task on the owner's words: “{quote}”",
-  "@todoTrackerNoteAddedQuoting": {
+  "trackerNoteAddedQuoting": "session {name} added the task on the owner's words: “{quote}”",
+  "@trackerNoteAddedQuoting": {
     "description": "A service entry of a tracker task's feed (note added by … on the owner's word: in the file): the session named {name} made the task, deferred, on the owner's words {quote}, which it quoted: a session makes a task for later only when the owner asks for it. The owner sees what the session took for his word.",
     "placeholders": {
       "name": {"type": "String"},
       "quote": {"type": "String"}
     }
   },
-  "todoTrackerNoteAddedFromQuoting": "session {name} added the task from the project {project} on the owner's words: “{quote}”",
-  "@todoTrackerNoteAddedFromQuoting": {
+  "trackerNoteAddedFromQuoting": "session {name} added the task from the project {project} on the owner's words: “{quote}”",
+  "@trackerNoteAddedFromQuoting": {
     "description": "A service entry of a tracker task's feed (note added from … by … on the owner's word: in the file): the session named {name}, working in another project, made the task in this project's tracker on the owner's words {quote}, which it quoted. {project} is the name of that project's folder. The owner sees what the session took for his word.",
     "placeholders": {
       "name": {"type": "String"},
@@ -3881,130 +3614,114 @@
       "offer": {"type": "int"}
     }
   },
-  "todoTrackerNoteFile": "session {name} put the file {file}",
-  "@todoTrackerNoteFile": {
+  "trackerNoteFile": "session {name} put the file {file}",
+  "@trackerNoteFile": {
     "description": "A service entry of a tracker task's feed (note file by in the file): the session named {name} put the file {file} into the task's folder. Shown on the left of the feed, as the agents' messages are.",
     "placeholders": {
       "name": {"type": "String"},
       "file": {"type": "String"}
     }
   },
-  "todoTrackerAuthorAccepted": "accepted",
-  "@todoTrackerAuthorAccepted": {
+  "trackerAuthorAccepted": "accepted",
+  "@trackerAuthorAccepted": {
     "description": "The owner's verdict «accept» on a tracker task (verdict accepted in the file): the first word of its entry in the task's feed."
   },
-  "todoTrackerAuthorReturned": "returned",
-  "@todoTrackerAuthorReturned": {
+  "trackerAuthorReturned": "returned",
+  "@trackerAuthorReturned": {
     "description": "The owner's verdict «return» on a tracker task (verdict returned in the file): the first word of its entry in the task's feed."
   },
-  "todoTrackerVerdictSays": "{verdict}: {text}",
-  "@todoTrackerVerdictSays": {
+  "trackerVerdictSays": "{verdict}: {text}",
+  "@trackerVerdictSays": {
     "description": "An entry of a tracker task's feed that the owner's verdict wrote: the verdict's word, then the owner's words with it.",
     "placeholders": {
       "verdict": {"type": "String", "example": "returned"},
       "text": {"type": "String", "example": "Too wide"}
     }
   },
-  "todoTrackerCommentHint": "Comment: Enter sends, Shift-Enter breaks the line",
-  "@todoTrackerCommentHint": {
+  "trackerCommentHint": "Comment: Enter sends, Shift-Enter breaks the line",
+  "@trackerCommentHint": {
     "description": "Hint of the comment field at the bottom of a tracker task's tab; Command-V there pastes a picture too."
   },
-  "todoTrackerDeleteComment": "Delete comment",
-  "@todoTrackerDeleteComment": {
-    "description": "Item of the ⋯ beside an entry of a tracker task's feed: asks todoTrackerDeleteCommentTitle, then deletes the entry."
+  "trackerDeleteCommentTitle": "Delete the comment?",
+  "@trackerDeleteCommentTitle": {
+    "description": "Title of the dialog trackerDeleteComment opens."
   },
-  "todoTrackerDeleteCommentTitle": "Delete the comment?",
-  "@todoTrackerDeleteCommentTitle": {
-    "description": "Title of the dialog todoTrackerDeleteComment opens."
+  "trackerDeleteCommentBody": "It leaves the task's file, with the pictures no other entry shows.",
+  "@trackerDeleteCommentBody": {
+    "description": "Text of the dialog trackerDeleteComment opens."
   },
-  "todoTrackerDeleteCommentBody": "It leaves the task's file, with the pictures no other entry shows.",
-  "@todoTrackerDeleteCommentBody": {
-    "description": "Text of the dialog todoTrackerDeleteComment opens."
+  "trackerDeleteCommentConfirm": "Delete",
+  "@trackerDeleteCommentConfirm": {
+    "description": "Button of the dialog trackerDeleteComment opens: deletes the entry."
   },
-  "todoTrackerDeleteCommentConfirm": "Delete",
-  "@todoTrackerDeleteCommentConfirm": {
-    "description": "Button of the dialog todoTrackerDeleteComment opens: deletes the entry."
-  },
-  "todoTrackerReply": "Reply",
-  "@todoTrackerReply": {
-    "description": "Item of the ⋯ beside an entry of a tracker task's feed: the next comment answers it, with a quote of it."
-  },
-  "todoTrackerEdit": "Edit",
-  "@todoTrackerEdit": {
-    "description": "Item of the ⋯ beside the owner's entry of a tracker task's feed: its words and pictures go into the comment field to be changed."
-  },
-  "todoTrackerEditing": "Editing",
-  "@todoTrackerEditing": {
+  "trackerEditing": "Editing",
+  "@trackerEditing": {
     "description": "Line over the comment field of a tracker task while it edits an entry."
   },
-  "todoTrackerEditingRequest": "Editing what the task asks for",
-  "@todoTrackerEditingRequest": {
+  "trackerEditingRequest": "Editing what the task asks for",
+  "@trackerEditingRequest": {
     "description": "Line over the comment field of a tracker task while it edits the task's request, the first entry of its feed."
   },
-  "todoTrackerReplyingTo": "Reply to {sign}",
-  "@todoTrackerReplyingTo": {
+  "trackerReplyingTo": "Reply to {sign}",
+  "@trackerReplyingTo": {
     "description": "Line over the comment field of a tracker task while the next comment answers an entry. The entry's writer is named by its sign, as the feed draws it before the entry: ❯ the owner, ⏺ a session, ◇ the tracker.",
     "placeholders": {
       "sign": {"type": "String", "example": "⏺"}
     }
   },
-  "todoTrackerPicture": "Picture",
-  "@todoTrackerPicture": {
+  "trackerPicture": "Picture",
+  "@trackerPicture": {
     "description": "What a quote of an entry with pictures and no words says."
   },
-  "todoTrackerNoteFileGone": "session {name} put the file {file} (deleted)",
-  "@todoTrackerNoteFileGone": {
-    "description": "todoTrackerNoteFile for a file no longer in the task's folder: its name is plain, not a link.",
+  "trackerNoteFileGone": "session {name} put the file {file} (deleted)",
+  "@trackerNoteFileGone": {
+    "description": "trackerNoteFile for a file no longer in the task's folder: its name is plain, not a link.",
     "placeholders": {
       "name": {"type": "String"},
       "file": {"type": "String"}
     }
   },
-  "todoTrackerDeleteFile": "Delete the file",
-  "@todoTrackerDeleteFile": {
-    "description": "Tooltip of the × after a file in a tracker task's heading, and on the picture a session put into the feed: asks todoTrackerDeleteFileTitle, then deletes the file."
+  "trackerDeleteFile": "Delete the file",
+  "@trackerDeleteFile": {
+    "description": "Tooltip of the × after a file in a tracker task's heading, and on the picture a session put into the feed: asks trackerDeleteFileTitle, then deletes the file."
   },
-  "todoTrackerDeleteFileTitle": "Delete {file}?",
-  "@todoTrackerDeleteFileTitle": {
-    "description": "Title of the dialog todoTrackerDeleteFile opens, and the Delete of a feed's entry that says a session put {file}.",
+  "trackerDeleteFileTitle": "Delete {file}?",
+  "@trackerDeleteFileTitle": {
+    "description": "Title of the dialog trackerDeleteFile opens, and the Delete of a feed's entry that says a session put {file}.",
     "placeholders": {
       "file": {"type": "String"}
     }
   },
-  "todoTrackerDeleteFileBodyKept": "It leaves the task's folder, its heading and the entries of the feed that say it was put. The tracker's history keeps it.",
-  "@todoTrackerDeleteFileBodyKept": {
-    "description": "Text of the dialog todoTrackerDeleteFileTitle names: every tracker keeps its history in a git of its own, and the file can be brought back from there."
+  "trackerDeleteFileBodyKept": "It leaves the task's folder, its heading and the entries of the feed that say it was put. The tracker's history keeps it.",
+  "@trackerDeleteFileBodyKept": {
+    "description": "Text of the dialog trackerDeleteFileTitle names: every tracker keeps its history in a git of its own, and the file can be brought back from there."
   },
-  "todoTrackerRemoveImageTitle": "Delete the picture?",
-  "@todoTrackerRemoveImageTitle": {
+  "trackerRemoveImageTitle": "Delete the picture?",
+  "@trackerRemoveImageTitle": {
     "description": "Title of the dialog the × of a picture in a tracker task's feed opens."
   },
-  "todoTrackerRemoveImageBody": "It leaves the comment, and the task's folder unless another entry shows it. A comment left with nothing is deleted.",
-  "@todoTrackerRemoveImageBody": {
+  "trackerRemoveImageBody": "It leaves the comment, and the task's folder unless another entry shows it. A comment left with nothing is deleted.",
+  "@trackerRemoveImageBody": {
     "description": "Text of the dialog the × of a picture in a tracker task's feed opens."
   },
-  "todoTrackerRemoveImage": "Remove the picture",
-  "@todoTrackerRemoveImage": {
+  "trackerRemoveImage": "Remove the picture",
+  "@trackerRemoveImage": {
     "description": "Tooltip of the × on a picture pasted into the comment field of a tracker task: it does not go with the comment."
   },
-  "todoTrackerOpenImage": "Open",
-  "@todoTrackerOpenImage": {
-    "description": "The first item of the menu a click on a picture of a tracker task's feed opens: it opens the picture beside the tab."
-  },
-  "todoTrackerImageTooLarge": "The picture is larger than 20 MB: it cannot go into a comment",
-  "@todoTrackerImageTooLarge": {
+  "trackerImageTooLarge": "The picture is larger than 20 MB: it cannot go into a comment",
+  "@trackerImageTooLarge": {
     "description": "Line under the comment field of a tracker task when the picture pasted is too large for the tracker."
   },
-  "todoTrackerImageShrink": "Make it smaller",
-  "@todoTrackerImageShrink": {
-    "description": "Button beside todoTrackerImageTooLarge: the picture refused is made smaller, as a JPEG under 20 MB, and waits for the comment."
+  "trackerImageShrink": "Make it smaller",
+  "@trackerImageShrink": {
+    "description": "Button beside trackerImageTooLarge: the picture refused is made smaller, as a JPEG under 20 MB, and waits for the comment."
   },
-  "todoTrackerImageShrinkFailed": "The picture could not be made smaller",
-  "@todoTrackerImageShrinkFailed": {
-    "description": "Line under the comment field of a tracker task when todoTrackerImageShrink could not make the picture small enough or read it."
+  "trackerImageShrinkFailed": "The picture could not be made smaller",
+  "@trackerImageShrinkFailed": {
+    "description": "Line under the comment field of a tracker task when trackerImageShrink could not make the picture small enough or read it."
   },
-  "todoTrackerTooManyPictures": "A comment holds {count} pictures at most: the rest were not added",
-  "@todoTrackerTooManyPictures": {
+  "trackerTooManyPictures": "A comment holds {count} pictures at most: the rest were not added",
+  "@trackerTooManyPictures": {
     "description": "Line under the comment field of a tracker task when more pictures were pasted or dropped than a comment holds.",
     "placeholders": {
       "count": {
@@ -4012,12 +3729,12 @@
       }
     }
   },
-  "todoTrackerRemoveWaitingFile": "Remove the file",
-  "@todoTrackerRemoveWaitingFile": {
+  "trackerRemoveWaitingFile": "Remove the file",
+  "@trackerRemoveWaitingFile": {
     "description": "Tooltip of the × after a file waiting under the comment field of a tracker task: it does not go with the comment; the file itself stays where it is."
   },
-  "todoTrackerFileTooLarge": "Larger than 20 MB, cannot go into a comment: {files}",
-  "@todoTrackerFileTooLarge": {
+  "trackerFileTooLarge": "Larger than 20 MB, cannot go into a comment: {files}",
+  "@trackerFileTooLarge": {
     "description": "Line under the comment field of a tracker task when files pasted or dropped are larger than the tracker takes; files are their names, joined by commas.",
     "placeholders": {
       "files": {
@@ -4025,8 +3742,8 @@
       }
     }
   },
-  "todoTrackerTooManyFiles": "A comment holds {count} files at most: the rest were not added",
-  "@todoTrackerTooManyFiles": {
+  "trackerTooManyFiles": "A comment holds {count} files at most: the rest were not added",
+  "@trackerTooManyFiles": {
     "description": "Line under the comment field of a tracker task when more files were pasted or dropped than a comment holds.",
     "placeholders": {
       "count": {
@@ -4034,8 +3751,8 @@
       }
     }
   },
-  "todoTrackerFileGone": "{file} (deleted)",
-  "@todoTrackerFileGone": {
+  "trackerFileGone": "{file} (deleted)",
+  "@trackerFileGone": {
     "description": "A link of a tracker task's feed to a file of its folder that is no longer there: its name, plain, marked deleted.",
     "placeholders": {
       "file": {
@@ -4043,63 +3760,31 @@
       }
     }
   },
-  "todoTrackerRemove": "Delete tracker…",
-  "@todoTrackerRemove": {
+  "trackerRemove": "Delete tracker…",
+  "@trackerRemove": {
     "description": "Item of the app's Tools menu while the window shows no project with a tracker, unavailable then (menuRemoveTrackerOf names the project otherwise); the title of a failure's dialog too. It asks, then moves the project's .tracker folder to the Trash, for a tracker made by mistake."
   },
-  "todoTrackerRemoveTitle": "Delete the tracker of {project}?",
-  "@todoTrackerRemoveTitle": {
-    "description": "Title of the dialog todoTrackerRemove opens.",
+  "trackerRemoveTitle": "Delete the tracker of {project}?",
+  "@trackerRemoveTitle": {
+    "description": "Title of the dialog trackerRemove opens.",
     "placeholders": {
       "project": {"type": "String", "example": "saqlume"}
     }
   },
-  "todoTrackerRemoveBody": "Its .tracker folder, every task and comment in it, goes to the Trash. It can be put back from there.",
-  "@todoTrackerRemoveBody": {
-    "description": "Text of the dialog todoTrackerRemove opens."
+  "trackerRemoveBody": "Its .tracker folder, every task and comment in it, goes to the Trash. It can be put back from there.",
+  "@trackerRemoveBody": {
+    "description": "Text of the dialog trackerRemove opens."
   },
-  "todoTrackerRemoveConfirm": "Move to Trash",
-  "@todoTrackerRemoveConfirm": {
-    "description": "The button of the dialog todoTrackerRemove opens that deletes the tracker."
+  "trackerRemoveConfirm": "Move to Trash",
+  "@trackerRemoveConfirm": {
+    "description": "The button of the dialog trackerRemove opens that deletes the tracker."
   },
-  "todoTrackerRemoveFailed": "The tracker was not deleted: {reason}",
-  "@todoTrackerRemoveFailed": {
-    "description": "Line over the To Do block when the .tracker folder could not be moved to the Trash.",
+  "trackerRemoveFailed": "The tracker was not deleted: {reason}",
+  "@trackerRemoveFailed": {
+    "description": "Line over the Backlog block when the .tracker folder could not be moved to the Trash.",
     "placeholders": {
       "reason": {"type": "String", "example": "No tracker folder at /x/.tracker."}
     }
-  },
-  "todoSectionRemove": "Remove the section",
-  "@todoSectionRemove": {
-    "description": "Tooltip of the × on a To Do section's heading under the pointer: a section with nothing under its heading goes at once, and one with tasks opens a menu of todoSectionRemoveHeading and todoSectionRemoveAll."
-  },
-  "todoSectionRemoveHeading": "Remove the heading only",
-  "@todoSectionRemoveHeading": {
-    "description": "Item of the menu of the × on a To Do section's heading: the heading's line goes, and its tasks stay where they stood, in the section above."
-  },
-  "todoSectionRemoveAll": "Remove the section with its tasks",
-  "@todoSectionRemoveAll": {
-    "description": "Item of the menu of the × on a To Do section's heading: the heading goes with every task under it and the sections under it."
-  },
-  "todoUndo": "Undo",
-  "@todoUndo": {
-    "description": "Tooltip of the button with the anticlockwise round arrow at the top left of the To Do rows: takes the last change made to the task file in the app back."
-  },
-  "todoRedo": "Redo",
-  "@todoRedo": {
-    "description": "Tooltip of the button with the clockwise round arrow beside the undo button of the To Do rows: makes the last change taken back again."
-  },
-  "todoUndoRefused": "Can't: the file has since been changed on the same lines",
-  "@todoUndoRefused": {
-    "description": "Note under the undo and redo buttons of the To Do rows when the change could not be taken back or made again, because the task file was changed outside the app on the same lines since. The change is then forgotten."
-  },
-  "todoNoteHint": "Comment",
-  "@todoNoteHint": {
-    "description": "Hint of the empty field of a task's comment in the To Do rows: Shift-Enter starts a new paragraph, Enter or the keys going elsewhere put it in the file, Escape leaves it as it was."
-  },
-  "todoBlockConflict": "The file changed outside: choose in the To Do by the console",
-  "@todoBlockConflict": {
-    "description": "The line of the To Do block in place of the New task field while the task file has an outside change on the lines the owner edits; the choice is made above the editor by the console."
   },
   "menuBarAbout": "About saqlume",
   "@menuBarAbout": {
@@ -5318,10 +5003,6 @@
     "description": "The tooltip of the arrow that moves a row of the charts block one place down, in Settings → Chart rows."
   },
   "blockDevices": "Devices",
-  "blockTodo": "To Do",
-  "@blockTodo": {
-    "description": "The name of the panel's To Do block."
-  },
   "compactNoDevices": "No devices",
   "compactNoIncidents": "No incidents",
   "@compactNoIncidents": {
@@ -5833,6 +5514,10 @@
   "sessionEndDraft": "A message is left in the field: send it or clear it.",
   "@sessionEndDraft": {
     "description": "Under sessionEndYes in place of what it does, while the owner's words not sent yet stand in the session's prompt: the answer cannot be pressed."
+  },
+  "sessionEndListed": "Codex shows a list in the console, or a message is left there: close the list, or send or clear the message.",
+  "@sessionEndListed": {
+    "description": "Under sessionEndYes in place of what it does, while Codex's screen shows a numbered entry where its input line is: a list of its own, or the owner's words that open with a number. The answer cannot be pressed."
   },
   "sessionKeepOldHelper": "The helper is older than the app and did not save your choice. Register it again in Settings → Helper service.",
   "@sessionKeepOldHelper": {
@@ -7158,7 +6843,7 @@
   },
   "menuRemoveTrackerOf": "Delete the Tracker of {project}…",
   "@menuRemoveTrackerOf": {
-    "description": "Item of the app's Tools menu while the window shows a project with a tracker: asks, then moves the project's .tracker folder to the Trash. Without such a project the item reads todoTrackerRemove and is unavailable.",
+    "description": "Item of the app's Tools menu while the window shows a project with a tracker: asks, then moves the project's .tracker folder to the Trash. Without such a project the item reads trackerRemove and is unavailable.",
     "placeholders": {
       "project": {"type": "String", "example": "saqlume"}
     }
@@ -7322,7 +7007,7 @@
   },
   "worktreesBlockCount": "Worktree · {count}",
   "@worktreesBlockCount": {
-    "description": "Heading of the Worktree block in the right panel's Source Control or To Do tab, where the console in the centre names the project: how many checkouts it has, the main one with them.",
+    "description": "Heading of the Worktree block in the right panel's Source Control or Tracker tab, where the console in the centre names the project: how many checkouts it has, the main one with them.",
     "placeholders": {
       "count": {
         "type": "int"
@@ -7902,8 +7587,8 @@
   "@tabSourceControl": {
     "description": "The tab of the right panel with the worktrees and the git of the console's project, as VS Code names its own. In Russian it is «Git», the owner's word of 2026-11-07."
   },
-  "tabTodo": "To Do",
-  "@tabTodo": {
+  "tabTracker": "Tracker",
+  "@tabTracker": {
     "description": "The tab of the right panel with the tasks of the console's project."
   },
   "tabRoutines": "Routines",
@@ -7918,7 +7603,7 @@
   },
   "blockMenuToTab": "To the {tab} tab",
   "@blockMenuToTab": {
-    "description": "An item of a block's ⋯ menu: the block goes last in the tab of the right panel named {tab}, one of tabHealth, tabSourceControl, tabTodo.",
+    "description": "An item of a block's ⋯ menu: the block goes last in the tab of the right panel named {tab}, one of tabHealth, tabSourceControl, tabTracker.",
     "placeholders": {
       "tab": {
         "type": "String"
@@ -8119,7 +7804,7 @@
   },
   "trackerArchivedForgetEpicBody": "Tasks of the epic in the archive: {count}. “Only the epic” leaves them there, out of any epic. “The epic with its tasks” deletes them too. It all stays in the git history.",
   "@trackerArchivedForgetEpicBody": {
-    "description": "Body of the dialog trackerArchivedForget opens for an archived epic with tasks in the archive; the quoted names are the dialog's buttons todoTrackerDeleteEpicOnly and todoTrackerDeleteEpicAll. count: how many of its tasks the archive's index holds.",
+    "description": "Body of the dialog trackerArchivedForget opens for an archived epic with tasks in the archive; the quoted names are the dialog's buttons trackerDeleteEpicOnly and trackerDeleteEpicAll. count: how many of its tasks the archive's index holds.",
     "placeholders": {
       "count": {"type": "int"}
     }
@@ -8225,7 +7910,7 @@
   },
   "trackerSessionHint": "Message to the session: Enter sends, Shift-Enter breaks the line",
   "@trackerSessionHint": {
-    "description": "Hint of the comment field of a tracker task's tab, in place of todoTrackerCommentHint, while a live session works on the task: what is written goes to that session."
+    "description": "Hint of the comment field of a tracker task's tab, in place of trackerCommentHint, while a live session works on the task: what is written goes to that session."
   },
   "trackerReplies": "{count, plural, =1{1 reply} other{{count} replies}}",
   "@trackerReplies": {
@@ -8437,7 +8122,7 @@
   },
   "conversationPromptImageTooLarge": "The picture is larger than 20 MB: it cannot go into a prompt",
   "@conversationPromptImageTooLarge": {
-    "description": "Over History's own prompt, in the console's red, when a picture pasted or dropped there is larger than 20 MB; «Make it smaller» (todoTrackerImageShrink) stands beside it."
+    "description": "Over History's own prompt, in the console's red, when a picture pasted or dropped there is larger than 20 MB; «Make it smaller» (trackerImageShrink) stands beside it."
   },
   "conversationPromptTooManyPictures": "A prompt holds {count} pictures at most: the rest were not added",
   "@conversationPromptTooManyPictures": {
@@ -8629,14 +8314,14 @@
   },
   "trackerReleaseCount": "{count, plural, =0{no tasks} =1{1 task} other{{count} tasks}}",
   "@trackerReleaseCount": {
-    "description": "Under a tracker release's name in the To Do block: how many tasks it has, live and archived, the dropped ones not counted.",
+    "description": "Under a tracker release's name in the Backlog block: how many tasks it has, live and archived, the dropped ones not counted.",
     "placeholders": {
       "count": {"type": "int"}
     }
   },
   "trackerReleasesOff": "releases off",
   "@trackerReleasesOff": {
-    "description": "Under a tracker release's name in the To Do block and on its card, in small quiet letters: the project's workflow has releases turned off, and the release is frozen as it was; nothing on it can be pressed."
+    "description": "Under a tracker release's name in the Backlog block and on its card, in small quiet letters: the project's workflow has releases turned off, and the release is frozen as it was; nothing on it can be pressed."
   },
   "trackerReleaseMoveUnfinished": "Move the unfinished to the next",
   "@trackerReleaseMoveUnfinished": {
@@ -9144,38 +8829,38 @@
       "epic": {"type": "int"}
     }
   },
-  "todoTrackerNoteLed": "session {name} leads the {kind, select, epic{epic} release{release} other{task}}",
-  "@todoTrackerNoteLed": {
+  "trackerNoteLed": "session {name} leads the {kind, select, epic{epic} release{release} other{task}}",
+  "@trackerNoteLed": {
     "description": "A service entry of a tracker epic's feed (note led by in the file): the session named {name} took the epic to lead it. Shown on the left of the feed, as the agents' messages are. {kind} is epic, release or task (task 361).",
     "placeholders": {
       "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteLetGo": "session {name} let the {kind, select, epic{epic} release{release} other{task}} go",
-  "@todoTrackerNoteLetGo": {
+  "trackerNoteLetGo": "session {name} let the {kind, select, epic{epic} release{release} other{task}} go",
+  "@trackerNoteLetGo": {
     "description": "A service entry of a tracker epic's feed (note released by in the file): the session named {name} stopped leading the epic. {kind} is epic, release or task (task 361).",
     "placeholders": {
       "kind": {"type": "String"},
       "name": {"type": "String"}
     }
   },
-  "todoTrackerNoteDeferred": "the owner deferred the task",
-  "@todoTrackerNoteDeferred": {
+  "trackerNoteDeferred": "the owner deferred the task",
+  "@trackerNoteDeferred": {
     "description": "A service entry of a tracker feed (note deferred by the owner in the file): the owner put the task off; no session takes it till it is back in the plan."
   },
-  "todoTrackerNotePlanned": "the owner put the task back in the plan",
-  "@todoTrackerNotePlanned": {
+  "trackerNotePlanned": "the owner put the task back in the plan",
+  "@trackerNotePlanned": {
     "description": "A service entry of a tracker feed (note put back in the plan by the owner in the file): the owner made a deferred task open again."
   },
-  "todoTrackerNoteReleasedByOwner": "the owner released the session",
-  "@todoTrackerNoteReleasedByOwner": {
+  "trackerNoteReleasedByOwner": "the owner released the session",
+  "@trackerNoteReleasedByOwner": {
     "description": "A service entry of a tracker feed (note released by owner in the file): the owner let the epic, and this task of it, go of the session that held it."
   },
-  "todoTrackerNoteSessionRemoved": "the owner deleted the session: {kind, select, epic{the epic is let go} release{the release is let go} other{the task is let go}}",
-  "@todoTrackerNoteSessionRemoved": {"description": "A service entry of a tracker feed (note session removed by owner in the file): the owner deleted the session that held the task, epic or release, and it was let go (task 193).", "placeholders": {"kind": {"type": "String"}}},
-  "todoTrackerNoteMode": "the owner set the mode: {mode, select, auto{on its own} other{with me}}",
-  "@todoTrackerNoteMode": {
+  "trackerNoteSessionRemoved": "the owner deleted the session: {kind, select, epic{the epic is let go} release{the release is let go} other{the task is let go}}",
+  "@trackerNoteSessionRemoved": {"description": "A service entry of a tracker feed (note session removed by owner in the file): the owner deleted the session that held the task, epic or release, and it was let go (task 193).", "placeholders": {"kind": {"type": "String"}}},
+  "trackerNoteMode": "the owner set the mode: {mode, select, auto{on its own} other{with me}}",
+  "@trackerNoteMode": {
     "description": "A service entry of a tracker epic's feed (note mode interactive by owner or mode auto by owner in the file): the owner changed how the epic's session works.",
     "placeholders": {
       "mode": {"type": "String"}
@@ -9727,9 +9412,9 @@
     "description": "Said under the list of tasks for {task} to wait on, when {other} of it waits on {task} itself (task 361).",
     "placeholders": {"other": {"type": "String"}, "task": {"type": "String"}}
   },
-  "todoTrackerFileUnread": "the task file did not read. Check that it is there, opens and is in UTF-8.",
-  "@todoTrackerFileUnread": {
-    "description": "Why a tracker was not started from a project's task file, after todoTrackerStartFailed: the file could not be read (task 361)."
+  "trackerFileUnread": "the task file did not read. Check that it is there, opens and is in UTF-8.",
+  "@trackerFileUnread": {
+    "description": "Why a tracker was not started from a project's task file, after trackerStartFailed: the file could not be read (task 361)."
   },
   "trackerOffersOpenRefused": "Decide each finding of the task first: they wait in its feed.",
   "@trackerOffersOpenRefused": {
@@ -12416,6 +12101,100 @@
   "@failureLoadNothingSignalled": {
     "description": "After «Stop the run» when the helper signalled no process while the run still holds its place."
   },
+  "failureQueueCommandEnded": "The command has already ended",
+  "@failureQueueCommandEnded": {"description": "Under a queue's command after «Stop»: the helper has no command under its token any more (task 544)."},
+  "failureQueueBusy": "A command stands in queue {queue} or holds its place",
+  "@failureQueueBusy": {"description": "In the Queues tab after «Remove» or «Allow»: only an empty queue is changed or removed.", "placeholders": {"queue": {"type": "String"}}},
+  "failureQueueUnknown": "There is no queue {queue} any more",
+  "@failureQueueUnknown": {"description": "In the Queues tab after a press on a queue that is gone.", "placeholders": {"queue": {"type": "String"}}},
+  "failureQueueProposalGone": "What was proposed for queue {queue} no longer stands: nothing has changed",
+  "@failureQueueProposalGone": {"description": "In the Queues tab after «Allow» or «Decline»: the session took the proposal back, proposed something else, or the queue is another one now.", "placeholders": {"queue": {"type": "String"}}},
+  "failureQueueNotWritten": "Queue {queue} is as it was: its file could not be written",
+  "@failureQueueNotWritten": {"description": "In the Queues tab after «Remove» or «Allow».", "placeholders": {"queue": {"type": "String"}}},
+  "tabQueues": "Queues",
+  "@tabQueues": {"description": "Name of the tab of the right panel with the project's queues (task 544)."},
+  "blockQueues": "Queues",
+  "@blockQueues": {"description": "The heading of the block of the project's queues (task 544)."},
+  "queuesOf": "Queues · {project}",
+  "@queuesOf": {"description": "The heading of the block of the project's queues carried to a tab that is not about the project of the console.", "placeholders": {"project": {"type": "String"}}},
+  "queuesNone": "The project has no queues",
+  "@queuesNone": {"description": "The Queues tab of a project with no queue."},
+  "queuesOldHelper": "The helper is of an older version: it shows no queues",
+  "@queuesOldHelper": {"description": "The Queues tab while the helper that runs is older than the window."},
+  "queueNoFiles": "The queue's folder can't be read: places are handed out without files, and commands past the helper are not seen",
+  "@queueNoFiles": {"description": "A row of a queue whose folder the helper cannot use."},
+  "queueHold": "Hold the queue: new commands get no place, running ones finish",
+  "@queueHold": {"description": "Tooltip of the button that holds a project's queue."},
+  "queueRelease": "Let the queue go: the first waiting command gets the free place",
+  "@queueRelease": {"description": "Tooltip of the button that lets a held queue go."},
+  "queueHeldHint": "You hold the queue: new commands get no place, running ones finish. The hold survives a restart of the helper and the window.",
+  "@queueHeldHint": {"description": "Under the pointer on «held» of a project's queue, and on its card."},
+  "queueStopCommand": "Stop the command",
+  "@queueStopCommand": {"description": "Tooltip of the stop of a queue's command."},
+  "queueKillCommand": "Kill the command: KILL to each of its processes",
+  "@queueKillCommand": {"description": "Tooltip of the stop of a queue's command that did not exit after TERM."},
+  "queueTerminal": "terminal",
+  "@queueTerminal": {"description": "In place of the session's name in the row of a command started in a terminal and by no session."},
+  "queueForeignSession": "someone else's session",
+  "@queueForeignSession": {"description": "In place of the session's name in the row of a command whose session is not the owner's (Linux)."},
+  "queueCardTerminal": "Started in a terminal",
+  "@queueCardTerminal": {"description": "On the card of a queue's command of no session."},
+  "queueCardForeign": "Started by someone else's session",
+  "@queueCardForeign": {"description": "On the card of a queue's command whose session is not the owner's (Linux)."},
+  "queueCardStopping": "Stopped by you; the place holds until the wrapper exits",
+  "@queueCardStopping": {"description": "On the card of a queue's command that is stopping."},
+  "queueCardOutsideNote": "The command took its place without the helper: from a sandbox, or while the helper did not answer. It cannot be stopped from here.",
+  "@queueCardOutsideNote": {"description": "Under the place on the card of a queue's place taken past the helper."},
+  "queueStopTitle": "Stop the command?",
+  "@queueStopTitle": {"description": "Title of the question before a queue's command is stopped."},
+  "queueStopStepTell": "Tell the wrapper that you stopped the command.",
+  "@queueStopStepTell": {"description": "A step of the stop of a queue's command."},
+  "queueStopStepTerm": "Send TERM to the command and all its processes.",
+  "@queueStopStepTerm": {"description": "A step of the stop of a queue's command."},
+  "queueStopSessionStays": "The session is not stopped: its command ends with code 143, and the session sees that the owner stopped it.",
+  "@queueStopSessionStays": {"description": "In the question before a queue's command of a session is stopped."},
+  "queueStopTerminalStays": "The terminal stays: the command in it ends with code 143.",
+  "@queueStopTerminalStays": {"description": "In the question before a queue's command started in a terminal is stopped."},
+  "queueKillTitle": "Kill the command?",
+  "@queueKillTitle": {"description": "Title of the question before a queue's command is killed."},
+  "queueKillBody": "The command did not exit after TERM. saqlume will send KILL to each of its processes.",
+  "@queueKillBody": {"description": "In the question before a queue's command is killed."},
+  "queueKillWarning": "KILL cannot be caught or put off. Whatever the command's processes have not written yet is lost.",
+  "@queueKillWarning": {"description": "In the question before a queue's command is killed."},
+  "queueRemove": "Remove the queue",
+  "@queueRemove": {"description": "Tooltip of the bin on a queue's card, and the button of its question."},
+  "queueRemoveBusy": "The queue can be removed once nobody stands in it",
+  "@queueRemoveBusy": {"description": "Tooltip of the bin on the card of a queue with commands in it."},
+  "queueRemoveTitle": "Remove queue {name}?",
+  "@queueRemoveTitle": {"description": "Title of the question before a queue is removed.", "placeholders": {"name": {"type": "String"}}},
+  "queueRemoveBody": "A command started with --queue {name} will be refused. The queue comes back only when a session proposes it again and you allow it.",
+  "@queueRemoveBody": {"description": "In the question before a queue is removed.", "placeholders": {"name": {"type": "String"}}},
+  "queueCardPlaces": "Places taken: {taken} of {places}",
+  "@queueCardPlaces": {"description": "On a queue's card.", "placeholders": {"taken": {"type": "int"}, "places": {"type": "int"}}},
+  "queueCardFree": "{places, plural, =1{Places: 1, free} other{Places: {places}, all free}}",
+  "@queueCardFree": {"description": "On the card of a queue nobody holds a place of.", "placeholders": {"places": {"type": "int"}}},
+  "queueCardAllowed": "Allowed {when}",
+  "@queueCardAllowed": {"description": "On a queue's card, over the owner's words that allowed it.", "placeholders": {"when": {"type": "String"}}},
+  "queueCardPressed": "Allowed by the button {when}",
+  "@queueCardPressed": {"description": "On the card of a queue the owner allowed with «Allow» in the window.", "placeholders": {"when": {"type": "String"}}},
+  "queueCardWords": "“{words}”",
+  "@queueCardWords": {"description": "The owner's words that allowed a queue, on its card.", "placeholders": {"words": {"type": "String"}}},
+  "queueCardAsked": "Asked for by session {who}",
+  "@queueCardAsked": {"description": "Whose proposal a queue was, on its card.", "placeholders": {"who": {"type": "String"}}},
+  "queueAskTitle": "{kind, select, make{Add {name}} change{Change {name}} other{Remove {name}}}",
+  "@queueAskTitle": {"description": "The heading of what a session proposes to do with a queue, in the Queues tab.", "placeholders": {"kind": {"type": "String"}, "name": {"type": "String"}}},
+  "queueAskWhat": "{places, plural, one{{places} place} other{{places} places}} · {purpose}",
+  "@queueAskWhat": {"description": "What the queue a session proposes would be, or is when it is to be removed.", "placeholders": {"places": {"type": "int"}, "purpose": {"type": "String"}}},
+  "queueAskPlaces": "places: {was} → {places} · {purpose}",
+  "@queueAskPlaces": {"description": "What a session proposes to change in a queue: its places, and what it is for.", "placeholders": {"was": {"type": "int"}, "places": {"type": "int"}, "purpose": {"type": "String"}}},
+  "queueAskWas": "It was: {purpose}",
+  "@queueAskWas": {"description": "Under what a session proposes: what the queue was for before.", "placeholders": {"purpose": {"type": "String"}}},
+  "queueAskUnknown": "a session",
+  "@queueAskUnknown": {"description": "In place of the name of the session that proposes something about a queue, when the helper does not say it."},
+  "queueAllow": "Allow",
+  "@queueAllow": {"description": "The button that allows what a session proposes about a queue."},
+  "queueDecline": "Decline",
+  "@queueDecline": {"description": "The button that declines what a session proposes about a queue."},
   "loadStopTitle": "Stop the run?",
   "@loadStopTitle": {
     "description": "Title of the question before a run is stopped."

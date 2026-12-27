@@ -13,7 +13,7 @@ import '../../project/commit_pulls.dart';
 import '../../project/git_watch.dart';
 import '../../project/worktree_facts.dart';
 import '../../project/worktree_list.dart';
-import '../../todo/todo_book.dart';
+import '../../window/shown_project.dart';
 import '../block_fold.dart';
 import '../compact_block.dart';
 import '../hover_card.dart';
@@ -37,9 +37,9 @@ String _whole(String text) => text.replaceAll(' ', '\u00a0');
 /// Where the session of the console in the centre works: its row's folder
 /// when the helper has one for the console's job, otherwise the folder the
 /// console read; null with no console of a project.
-String? gitFolderOf(TodoBook book, List<AgentSession> rows, String home) {
-  if (book.shownProject == null) return null;
-  final job = book.shownJob;
+String? gitFolderOf(ShownProject shown, List<AgentSession> rows, String home) {
+  if (shown.project == null) return null;
+  final job = shown.job;
   if (job != null) {
     for (final session in rows) {
       if (session.jobId != job || session.parentSessionId != null) continue;
@@ -50,7 +50,7 @@ String? gitFolderOf(TodoBook book, List<AgentSession> rows, String home) {
       }
     }
   }
-  return book.shownFolder ?? book.shownProject;
+  return shown.folder ?? shown.project;
 }
 
 /// The checkout the session of the console in the centre is in, in depth:
@@ -63,7 +63,7 @@ String? gitFolderOf(TodoBook book, List<AgentSession> rows, String home) {
 /// The folder is the session's as the helper says it ([AgentSession.cwd] of
 /// the row of the console's job): after `EnterWorktree` it is the
 /// worktree's. Until the helper knows the session, the console's own folder
-/// ([TodoBook.shownFolder]). See
+/// ([ShownProject.folder]). See
 /// `docs/records/2026-11-06-git-block-design.md`.
 ///
 /// The block keeps its own [GitWatch], which asks git only while the block
@@ -71,7 +71,7 @@ String? gitFolderOf(TodoBook book, List<AgentSession> rows, String home) {
 class GitBlock extends StatefulWidget {
   const GitBlock({
     super.key,
-    required this.book,
+    required this.shown,
     required this.sessions,
     required this.home,
     this.onHover,
@@ -84,7 +84,7 @@ class GitBlock extends StatefulWidget {
   });
 
   /// Whose console is in the centre, and its folder and job.
-  final TodoBook book;
+  final ShownProject shown;
 
   /// The helper's rows: the one of the console's job says where its session
   /// works now.
@@ -165,11 +165,11 @@ class _GitBlockState extends State<GitBlock> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.book, _watch]),
+    listenable: Listenable.merge([widget.shown, _watch]),
     builder: (context, _) {
       // Told while building: [GitWatch.follow] reads the files at once and
       // tells nobody until git answers.
-      _watch.follow(gitFolderOf(widget.book, widget.sessions, widget.home));
+      _watch.follow(gitFolderOf(widget.shown, widget.sessions, widget.home));
       return _block(context);
     },
   );
@@ -180,7 +180,7 @@ class _GitBlockState extends State<GitBlock> {
     if (folder == null) {
       return CompactBlock(
         title: words.blockGit,
-        empty: words.todoBlockNoConsole,
+        empty: words.blockNoConsole,
         rows: const [],
       );
     }

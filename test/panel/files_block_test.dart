@@ -16,12 +16,11 @@ import 'package:saqlume/panel/side_fit.dart';
 import 'package:saqlume/project/file_tree.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/project/tree_files.dart';
-import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/action_log_heard.dart';
 import '../support/list_memory.dart';
-import '../support/todo_io.dart';
 import '../support/window_consoles.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
@@ -31,7 +30,7 @@ void main() {
   late String home;
   late String project;
   late String near;
-  late TodoBook book;
+  late ShownProject shownProject;
   late WindowController window;
   late ConsoleLinks links;
 
@@ -64,7 +63,8 @@ void main() {
     File('$admin/commondir').writeAsStringSync('../..\n');
     Directory(near).createSync(recursive: true);
     File('$near/.git').writeAsStringSync('gitdir: $admin\n');
-    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
+    shownProject = ShownProject();
+    addTearDown(shownProject.dispose);
     window = WindowController(memory: ListMemory());
     previews = [];
     shown = null;
@@ -128,7 +128,7 @@ void main() {
   FilesBlock filesBlock({bool main = false}) => FilesBlock(
     key: ValueKey(('files', main)),
     main: main,
-    book: book,
+    shown: shownProject,
     sessions: const [],
     home: home,
     window: window,
@@ -266,7 +266,7 @@ void main() {
       'block, the folder its heading, the branch its first row', (
     tester,
   ) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester, kinds: [true, false]);
     // The headings, and no row of the root under them.
     expect(inBlock(true, row('saqlume')), findsOneWidget);
@@ -295,7 +295,7 @@ void main() {
 
   testWidgets('a session in the main checkout: the main block goes, its '
       'own shows the main checkout', (tester) async {
-    book.showProject(project, folder: project);
+    shownProject.show(project, folder: project);
     await pumpBlock(tester, kinds: [true, false]);
     expect(inBlock(true, find.byType(CompactBlock)), findsNothing);
     expect(inBlock(false, row('saqlume')), findsOneWidget);
@@ -310,7 +310,7 @@ void main() {
   // press, and the side lays itself out anew once it is.
   testWidgets('a folder opened under the pointer shows its files at once, '
       'the block under it giving the room', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     final slots = [FitSlot(FitRole.shared), FitSlot(FitRole.shared)];
     Future<void> pump() => tester.pumpWidget(
       MaterialApp(
@@ -370,7 +370,7 @@ void main() {
 
   testWidgets('a folder pressed opens, is remembered, and pressed again '
       'closes', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await tester.tap(row('lib'));
     await tester.pumpAndSettle();
@@ -384,7 +384,7 @@ void main() {
 
   testWidgets('git marks a changed file by its letter and a folder holding '
       'one by a dot', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     expect(find.byKey(ValueKey('files-dot:$near/lib')), findsOneWidget);
     expect(find.byKey(ValueKey('files-dot:$near/docs')), findsOneWidget);
@@ -419,7 +419,7 @@ void main() {
       '',
     ].join('\u0000');
     disk['$near/lib'] = ['a.dart', 'b.dart', 'c.dart'];
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await tester.tap(row('lib'));
     await tester.pumpAndSettle();
@@ -455,7 +455,7 @@ void main() {
   testWidgets('a file pressed opens fleeting, pressed again at once is kept', (
     tester,
   ) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await tester.tap(row('README.md'));
     await tester.pump();
@@ -472,7 +472,7 @@ void main() {
   testWidgets('the file a tab shows is lit, the folders down to it open, '
       'in its own checkout only', (tester) async {
     shown = '$near/lib/b.dart';
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester, kinds: [true, false]);
     expect(inBlock(false, row('b.dart')), findsOneWidget);
     expect(window.layout.explorerOpen[near], ['', 'lib']);
@@ -486,7 +486,7 @@ void main() {
     tester,
   ) async {
     // The owner, 2026-11-29: "убери фокус с блока файлов. клавиши отмени".
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     final before = FocusManager.instance.primaryFocus;
     await tester.tap(row('lib'));
@@ -503,7 +503,7 @@ void main() {
     tester,
   ) async {
     shown = '$near/lib/b.dart';
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await tester.tap(find.byKey(const ValueKey('files-collapse-all')));
     await tester.pumpAndSettle();
@@ -515,7 +515,7 @@ void main() {
   testWidgets('a root remembered closed opens anyway: it has no row to '
       'open it by', (tester) async {
     window.setExplorerOpen(near, const {});
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     expect(row('README.md'), findsOneWidget);
   }, variant: _macOS);
@@ -523,7 +523,7 @@ void main() {
   testWidgets('many files share the side: the block scrolls inside itself, '
       'the block under it in sight', (tester) async {
     disk[near] = [for (var i = 0; i < 40; i++) 'f$i.md'];
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpSide(tester);
     expect(
       tester.getBottomLeft(find.byKey(const ValueKey('other'))).dy,
@@ -546,24 +546,24 @@ void main() {
   ) async {
     disk[near] = [for (var i = 0; i < 40; i++) 'f$i.md'];
     disk[project] = [for (var i = 0; i < 40; i++) 'm$i.md'];
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpSide(tester);
     final here = find.byKey(const ValueKey('here-fit'));
     scrollOf(tester, here).position.jumpTo(200);
     await tester.pump();
 
-    book.showProject(project, folder: project);
+    shownProject.show(project, folder: project);
     await tester.pumpAndSettle();
     expect(row('m0.md'), findsOneWidget);
     expect(scrollOf(tester, here).position.pixels, 0);
     scrollOf(tester, here).position.jumpTo(60);
     await tester.pump();
 
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await tester.pumpAndSettle();
     expect(row('f0.md'), findsOneWidget);
     expect(scrollOf(tester, here).position.pixels, 200);
-    book.showProject(project, folder: project);
+    shownProject.show(project, folder: project);
     await tester.pumpAndSettle();
     expect(scrollOf(tester, here).position.pixels, 60);
   }, variant: _macOS);
@@ -573,7 +573,7 @@ void main() {
   testWidgets('opened after a fold, the tree stands scrolled where it was, '
       'and the filter holds its words', (tester) async {
     disk[near] = [for (var i = 0; i < 40; i++) 'f$i.md'];
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     final fold = ValueNotifier(false);
     addTearDown(fold.dispose);
     await pumpSide(tester, fold: fold);
@@ -606,7 +606,7 @@ void main() {
       'scrolling on its own', (tester) async {
     disk[near] = [for (var i = 0; i < 40; i++) 'f$i.md'];
     disk[project] = [for (var i = 0; i < 40; i++) 'm$i.md'];
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpSide(tester, height: 500, kinds: [true, false]);
     expect(
       tester.getBottomLeft(find.byKey(const ValueKey('other'))).dy,
@@ -676,7 +676,7 @@ void main() {
   // «да, всё по рекомендации» — the name typed in the row, as in VS Code.
   testWidgets('a rename types the new name in the row, the name before its '
       'extension chosen; Enter gives it, and the keys back', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     final keys = FocusNode(debugLabel: 'console');
     addTearDown(keys.dispose);
     await pumpBlock(tester, keys: keys);
@@ -701,7 +701,7 @@ void main() {
 
   testWidgets('a new file goes first in its folder, opens kept, and a name '
       'taken there beeps and keeps the field', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await fromMenu(tester, 'lib', 'New File…');
     // The folder opened, the field first in it.
@@ -727,7 +727,7 @@ void main() {
 
   testWidgets('a new folder beside a file, in the file\'s folder; Esc leaves '
       'the field with nothing done', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await fromMenu(tester, 'README.md', 'New Folder…');
     await tester.enterText(field(), 'notes');
@@ -747,7 +747,7 @@ void main() {
   }, variant: _macOS);
 
   testWidgets('delete sends the file to the Trash at once', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await fromMenu(tester, 'README.md', 'Delete');
     expect(files.done, ['trash $near/README.md']);
@@ -756,7 +756,7 @@ void main() {
 
   testWidgets('a row dragged onto a folder of its tree moves there; onto a '
       'file, into the file\'s folder', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await tester.tap(row('lib'));
     await tester.pumpAndSettle();
@@ -788,7 +788,7 @@ void main() {
     disk[near]!.add('company.rs/');
     disk['$near/company.rs'] = [];
     Directory('$near/company.rs').createSync(recursive: true);
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     final said = actionsHeard();
     await tester.tap(row('company.rs'), buttons: kSecondaryButton);
@@ -829,7 +829,7 @@ void main() {
       'through the whole root, their folders open; Esc gives the tree back', (
     tester,
   ) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     final keys = FocusNode(debugLabel: 'console');
     addTearDown(keys.dispose);
     await pumpBlock(tester, keys: keys);
@@ -980,7 +980,7 @@ void main() {
   // в фильтре».
   testWidgets('under the filter the arrows pick a file found and Enter '
       'opens it; typing picks the best again', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await tester.tap(find.byKey(const ValueKey('files-filter')));
     await tester.pumpAndSettle();
@@ -1073,7 +1073,7 @@ void main() {
 
   testWidgets('Command chooses rows one by one and opens none; Delete takes '
       'them all to the Trash', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await pressWith(tester, LogicalKeyboardKey.metaLeft, 'README.md');
     await pressWith(tester, LogicalKeyboardKey.metaLeft, 'lib');
@@ -1096,7 +1096,7 @@ void main() {
 
   testWidgets('Shift chooses the rows from the one pressed last; a plain '
       'press lets them go', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await tester.tap(row('docs'), kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();
@@ -1115,7 +1115,7 @@ void main() {
 
   testWidgets('the rows chosen go together onto a folder and onto a '
       'console', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     await tester.tap(row('lib'), kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();

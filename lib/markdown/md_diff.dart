@@ -23,8 +23,8 @@ const mdDiffLimit = 10000;
 /// 27's design, finding 9).
 ///
 /// The texts are compared with Myers' algorithm after their common start
-/// and end are cut, in linear room: `mergeTodo`'s table of the longest
-/// common lines takes N·M cells. See [mdDiffLimit].
+/// and end are cut, in linear room: a table of the longest common
+/// lines takes N·M cells. See [mdDiffLimit].
 final class MdDiff {
   MdDiff._({
     required this.text,

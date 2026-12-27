@@ -19,6 +19,7 @@ import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
+import 'package:saqlume/panel/blocks/load_desk_rows.dart';
 import 'package:saqlume/panel/compact_block.dart' show panelSidePadding;
 import 'package:saqlume/panel/hover_card.dart'
     show HoverCardButtons, LoadRunHoverCard;

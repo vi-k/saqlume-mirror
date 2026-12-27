@@ -2769,7 +2769,7 @@ bool endsOnlyInCentre(
     !showsInCentre(session, job: centre.job, row: centre.row, tty: centre.tty);
 
 /// The mark of [session]'s row: what it is doing, as the mark column of the
-/// agents block draws it, and the To Do rows on a task taken to it. Null for
+/// agents block draws it, and the tracker's rows on a task taken to it. Null for
 /// a state word this build cannot name. [still] is the colour of the
 /// quietest word on the row, and [mutedAccent] the line of one he stopped
 /// watching, both leaning to the row's section.

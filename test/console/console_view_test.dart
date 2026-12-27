@@ -64,18 +64,13 @@ import 'package:saqlume/markdown/md_doc.dart' show MdLook;
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
-import 'package:saqlume/panel/block_arrangement.dart';
-import 'package:saqlume/panel/block_menu.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/session_sections.dart';
-import 'package:saqlume/panel/blocks/todo_block.dart';
 import 'package:saqlume/panel/compact_block.dart' show headingBand;
-import 'package:saqlume/todo/todo_book.dart';
-import 'package:saqlume/todo/todo_pane.dart';
-import 'package:saqlume/todo/todo_rows.dart';
 import 'package:saqlume/tracker/tracker_answer.dart';
 import 'package:saqlume/window/edit_menu.dart';
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:xterm2/xterm.dart';
 
@@ -86,7 +81,6 @@ import '../support/fake_bottom_store.dart';
 import '../support/fake_console_pty.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 const _meta = LogicalKeyboardKey.metaLeft;
@@ -138,20 +132,12 @@ final class _Rig {
   );
   late final bottoms = BottomMemory(store: FakeBottomStore());
 
-  /// The window's task files: it writes only when told, as the cases close
-  /// it inside themselves.
-  late final todo = TodoBook(
-    settle: const Duration(hours: 1),
-    finder: findTodoAtOnce,
-  );
+  /// What the console tells the panel of its project.
+  late final shownProject = ShownProject();
+
   late final window = WindowController(memory: ListMemory());
   var _windowTorn = false;
 
-  /// The owner cancels every panel of a task file.
-  final TodoChooser chooseTodo = (
-    file: (_) async => null,
-    newFile: (_, _) async => null,
-  );
   late final links = ConsoleLinks(
     opener: opener,
     home: '/Users/owner',
@@ -166,13 +152,6 @@ final class _Rig {
     beep: () => beeps++,
     find: (root, tail) => projectFiles(root, tail),
   );
-
-  /// Whether the To Do block stands beside the console, as the right
-  /// panel's To Do tab does in the window.
-  var panel = false;
-
-  /// «New task» of the block beside the console.
-  late final newTask = FocusNode(debugLabel: 'new task');
 
   /// The row of the console's job, as the centre finds it in the snapshot.
   AgentSession? session;
@@ -240,7 +219,7 @@ final class _Rig {
     // Once, for a case that pumps twice.
     if (!_windowTorn) {
       addTearDown(window.dispose);
-      addTearDown(newTask.dispose);
+      addTearDown(shownProject.dispose);
       addTearDown(promptKeys.dispose);
     }
     _windowTorn = true;
@@ -264,7 +243,7 @@ final class _Rig {
           links: links,
           bottoms: bottoms,
           beside: beside,
-          todo: todo,
+          shownProject: shownProject,
           onCloseLaunch: () => closes++,
           session: session,
         ),
@@ -323,37 +302,6 @@ final class _Rig {
     centre = ConsoleFont(style: consoleTextStyleFor(font), child: centre);
     if (sections case final sections?) {
       centre = SessionSectionsScope(notifier: sections, child: centre);
-    }
-    if (panel) {
-      centre = Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(child: centre),
-          SizedBox(
-            key: const Key('tasks-beside'),
-            width: 300,
-            child: TodoNewTaskFocus(
-              node: newTask,
-              child: ListView(
-                children: [
-                  BlockMenuSlot(
-                    button: BlockMenuButton(
-                      kind: CompactBlockKind.todo,
-                      window: window,
-                    ),
-                    child: TodoBlock(
-                      book: todo,
-                      window: window,
-                      choose: chooseTodo,
-                      links: links,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
     }
     if (size != null) {
       centre = Align(
@@ -2699,7 +2647,7 @@ void main() {
     expect(sentPrompts.of(key).map((sent) => sent.text), ['onetwo', 'three']);
     await tester.pump(const Duration(seconds: 1));
 
-    // The second review of 2026-12-05: To Do's paste waits for its Return,
+    // The second review of 2026-12-05: the tracker's paste waits for its Return,
     // History's goes with it, and nothing of History's before.
     expect(rig.codex!.sendTask('four'), isTrue);
     await tester.pump(const Duration(milliseconds: 100));
@@ -2712,7 +2660,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(shell.written.where((each) => each == '\r'), hasLength(3));
 
-    // The third review of 2026-12-05: History's paste, To Do's after it,
+    // The third review of 2026-12-05: History's paste, the tracker's after it,
     // the book keeps both as one; the words as they went in, a new line a
     // space without bracketed paste.
     expect(chosenWays.sendPrompt(id, 'six\nsix', onDropped: () {}), isTrue);
@@ -6196,442 +6144,67 @@ void main() {
     }, variant: _macOS);
   });
 
-  /// The console with the project's To Do block beside it, as the right
-  /// panel's To Do tab stands by it in the window: the console tells the
-  /// book its project, and takes the tasks the block sends. The console's
-  /// own panel of blocks went with the tabs, the design of 2026-11-06. See
-  /// `docs/records/2026-11-06-right-panel-tabs-design.md`.
-  group('the tasks', () {
-    const centre = Size(800, 600);
+  /// What the console tells the right panel beside it: its project, folder
+  /// and job, and the way to put a task's words into its agent.
+  group('the panel beside', () {
     const job = 'aaaaaaaa';
-
-    late Directory root;
     late String project;
-    late String file;
 
     setUp(() {
-      root = Directory.systemTemp.createTempSync('console_view_tasks');
+      final root = Directory.systemTemp.createTempSync('console_view_tasks');
+      addTearDown(() => root.deleteSync(recursive: true));
       project = root.resolveSymbolicLinksSync();
-      file = '$project/todo.md';
-      File(file).writeAsStringSync('- [ ] a\n- [ ] b\n');
     });
 
-    tearDown(() => root.deleteSync(recursive: true));
-
-    /// A few frames: the press, the focus after the frame.
-    Future<void> frames(WidgetTester tester) async {
+    /// The console of [job], at work in [project], in the centre.
+    Future<_Rig> open(WidgetTester tester) async {
+      final rig = _Rig();
+      rig.world.folders[job] = project;
+      rig.folders.add(project);
+      await rig.pump(tester, size: const Size(800, 600));
+      await rig.open(tester, job);
       for (var frame = 0; frame < 4; frame++) {
         await tester.pump();
       }
+      return rig;
     }
 
-    /// A case on a console of [job] in [project], the To Do beside it; the
-    /// book is closed at the end inside the case, its file
-    /// work being real I/O.
-    void tasksTest(
-      String description,
-      Future<void> Function(WidgetTester tester, _Rig rig) body, {
-      Object? tags,
-    }) {
-      testWidgets(description, tags: tags, (tester) async {
-        final rig = _Rig()..panel = true;
-        rig.world.folders[job] = project;
-        rig.folders.add(project);
-        try {
-          await body(tester, rig);
-        } finally {
-          if (rig.conductor.shown case final shown?) {
-            await rig.conductor
-                .existingBottomOf(shown)
-                ?.release(quitting: true);
-          }
-          await closeTodoBook(tester, rig.todo);
-        }
-      }, variant: _macOS);
-    }
+    testWidgets('is told the project, the folder and the job', (tester) async {
+      final rig = await open(tester);
 
-    /// The console of [job] in the centre with [file] as its project's
-    /// tasks, the bottom terminal open or not, and the file read.
-    Future<void> open(
-      WidgetTester tester,
-      _Rig rig, {
-      bool terminal = false,
-      Size size = centre,
-    }) async {
-      rig.window.setTodoFile(project, file);
-      rig.bottoms.remember(job, open: terminal);
-      await rig.pump(tester, size: size);
-      await rig.open(tester, job);
-      await frames(tester);
-      await settleTodoIo(
-        tester,
-        () => rig.todo.open(file).state is! TodoLoading,
-      );
-      await frames(tester);
-    }
-
-    bool rowsFocused() =>
-        FocusManager.instance.primaryFocus?.context
-            ?.findAncestorWidgetOfExactType<TodoRows>() !=
-        null;
-
-    /// The block's ⋯ opened and [item] pressed.
-    Future<void> menu(WidgetTester tester, String item) async {
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      await tester.tap(find.widgetWithText(MenuItemButton, item));
-      await frames(tester);
-    }
-
-    tasksTest('the console tells the book its project, folder and job, and '
-        'the tasks beside it are rows', (tester, rig) async {
-      await open(tester, rig, terminal: true);
-
-      expect(rig.todo.shownProject, project);
+      expect(rig.shownProject.project, project);
       // The Git block's: the console's own folder and job.
-      expect(rig.todo.shownFolder, project);
-      expect(rig.todo.shownJob, job);
-      for (final task in ['a', 'b']) {
-        expect(
-          find.descendant(of: _todoRows, matching: find.text(task)),
-          findsOneWidget,
-          reason: 'the tasks are rows',
-        );
-      }
-    });
+      expect(rig.shownProject.folder, project);
+      expect(rig.shownProject.job, job);
+    }, variant: _macOS);
 
-    tasksTest("a declined project's block says so, and «Change file…» offers "
-        'the files again', (tester, rig) async {
-      rig.window.setTodoFile(project, null);
-      await rig.pump(tester, size: centre);
-      await rig.open(tester, job);
-      await frames(tester);
-      final name = project.substring(project.lastIndexOf('/') + 1);
-      final declined = find.text('$name keeps no tasks');
-
-      expect(declined, findsOneWidget);
-      expect(_todoRows, findsNothing);
-
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      expect(find.text('Open in editor'), findsNothing, reason: 'no file');
-      await tester.tap(find.widgetWithText(MenuItemButton, 'Change file…'));
-      await frames(tester);
-      expect(find.text('Found todo.md. Keep the tasks in it?'), findsOneWidget);
-
-      await tester.tap(find.text('Close'));
-      await frames(tester);
-      expect(declined, findsOneWidget);
-      expect(rig.window.layout.todoFiles, {project: null});
-    });
-
-    tasksTest('a task sent from a row is pasted into the console and sent', (
-      tester,
-      rig,
-    ) async {
-      await open(tester, rig);
+    testWidgets("a task's words are pasted into the console and sent, or "
+        'only put in', (tester) async {
+      final rig = await open(tester);
       final pty = rig.world.ptys.single;
       pty.say(claudePrompt);
       await tester.pump(const Duration(seconds: 1));
       pty.written.clear();
+      Future<void> pasted() async {
+        for (var turn = 0; turn < 3; turn++) {
+          await tester.pump(const Duration(milliseconds: 300));
+        }
+      }
 
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      addTearDown(mouse.removePointer);
-      await mouse.addPointer(location: Offset.zero);
-      await mouse.moveTo(
-        tester.getCenter(
-          find.descendant(of: _todoRows, matching: find.text('b')),
-        ),
-      );
-      await frames(tester);
-      await tester.tap(find.byKey(const Key('todo-send-1')));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(pty.written, ['\x1b[200~A task from todo.md: b\x1b[201~', '\r']);
-      expect(rig.todo.open(file).text, '- [ ] a\n- [ ] b\n');
-
-      // A block elsewhere sends to the same console.
-      expect(rig.todo.shownProject, project);
-      pty.written.clear();
-      expect(rig.todo.shownSend!('from the panel', send: true), isTrue);
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump(const Duration(milliseconds: 300));
+      final send = rig.shownProject.send!;
+      expect(send('from the panel', send: true), isTrue);
+      await pasted();
       expect(pty.written, ['\x1b[200~from the panel\x1b[201~', '\r']);
 
       // A Command-click only puts a task in, and the next one joins it:
       // «без Enter, но с переводом строки, чтобы потом вставить следующую
       // задачу» (the owner, 2026-11-15).
       pty.written.clear();
-      expect(rig.todo.shownSend!('first\n', send: false), isTrue);
-      expect(rig.todo.shownSend!('second\n', send: false), isTrue);
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump(const Duration(milliseconds: 300));
+      expect(send('first\n', send: false), isTrue);
+      expect(send('second\n', send: false), isTrue);
+      await pasted();
       expect(pty.written, ['\x1b[200~first\nsecond\n\x1b[201~']);
-    });
-
-    tasksTest("a task's words, edited by the terminals, keep the keys", (
-      tester,
-      rig,
-    ) async {
-      await open(tester, rig, terminal: true);
-      final edit = find.byKey(const Key('todo-edit'));
-      final console = tester.widget<TerminalView>(_consoleView).focusNode!;
-      final terminal = tester.widget<TerminalView>(_bottomView).focusNode!;
-      bool editing() => tester.widget<TextField>(edit).focusNode!.hasFocus;
-      Future<void> key(LogicalKeyboardKey key, {bool shift = false}) async {
-        if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-        await tester.sendKeyEvent(key);
-        if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-        await frames(tester);
-      }
-
-      Future<void> pressWords(int line) async {
-        await tester.tap(
-          find.descendant(
-            of: _todoRows,
-            matching: find.byKey(Key('todo-item-$line')),
-          ),
-        );
-        await frames(tester);
-      }
-
-      await pressWords(0);
-      expect(editing(), isTrue);
-      await key(LogicalKeyboardKey.tab);
-      expect(editing(), isTrue, reason: 'Tab');
-      await key(LogicalKeyboardKey.tab, shift: true);
-      expect(editing(), isTrue, reason: 'Shift-Tab');
-
-      await tester.enterText(edit, 'aye');
-      await key(LogicalKeyboardKey.enter);
-      expect(edit, findsNothing);
-      expect(rig.todo.open(file).text, '- [ ] aye\n- [ ] b\n');
-      expect(rowsFocused(), isTrue, reason: 'Enter');
-      expect(console.hasFocus || terminal.hasFocus, isFalse);
-      await key(LogicalKeyboardKey.tab);
-      await key(LogicalKeyboardKey.tab, shift: true);
-      expect(rowsFocused(), isTrue, reason: 'Tab and Shift-Tab after Enter');
-      Future<void> arrows(String after) async {
-        for (final arrow in [
-          LogicalKeyboardKey.arrowDown,
-          LogicalKeyboardKey.arrowUp,
-          LogicalKeyboardKey.arrowLeft,
-          LogicalKeyboardKey.arrowRight,
-        ]) {
-          await key(arrow);
-          expect(
-            rowsFocused(),
-            isTrue,
-            reason: '${arrow.debugName} after $after',
-          );
-          expect(console.hasFocus || terminal.hasFocus, isFalse);
-        }
-      }
-
-      await arrows('Enter');
-
-      await pressWords(1);
-      await tester.enterText(edit, 'bee');
-      await key(LogicalKeyboardKey.escape);
-      expect(edit, findsNothing);
-      expect(rig.todo.open(file).text, '- [ ] aye\n- [ ] b\n');
-      expect(rowsFocused(), isTrue, reason: 'Escape');
-      expect(console.hasFocus || terminal.hasFocus, isFalse);
-      await key(LogicalKeyboardKey.tab, shift: true);
-      await key(LogicalKeyboardKey.tab);
-      expect(rowsFocused(), isTrue, reason: 'Tab and Shift-Tab after Escape');
-      await arrows('Escape');
-
-      // The keys taken back to the console, as the window does when the
-      // panel folds away from them: the words are written first.
-      await pressWords(1);
-      await tester.enterText(edit, 'bee');
-      rig.conductor.focusShown!();
-      await frames(tester);
-      expect(rig.todo.open(file).text, '- [ ] aye\n- [ ] bee\n');
-      expect(FocusManager.instance.primaryFocus, console);
-    });
-
-    tasksTest("the block's ⋯ changes the file, shows it and drops it", (
-      tester,
-      rig,
-    ) async {
-      await open(tester, rig);
-
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      rig.folders.add(file);
-      await tester.tap(find.text('Show in Finder'));
-      await frames(tester);
-      expect(rig.opener.selected, [file], reason: 'the file, in its folder');
-      expect(rig.opener.opened, isEmpty);
-
-      rig.todo.open(file).edit('- [x] a\n- [ ] b\n');
-      await menu(tester, 'Open in editor');
-      await settleTodoIo(tester, () => rig.opener.opened.length == 1);
-      expect(rig.opener.opened.last, Uri.file(file));
-      expect(
-        File(file).readAsStringSync(),
-        '- [x] a\n- [ ] b\n',
-        reason: 'the pending edit written before the editor sees the file',
-      );
-
-      await menu(tester, 'Change file…');
-      expect(find.text('Found todo.md. Keep the tasks in it?'), findsOneWidget);
-      expect(_todoRows, findsNothing, reason: 'the offer over the file');
-      await tester.tap(find.text('Take'));
-      await frames(tester);
-      expect(_todoRows, findsOneWidget);
-
-      await menu(tester, "Don't keep tasks in this project");
-      expect(_todoRows, findsNothing);
-      expect(rig.window.layout.todoFiles, {project: null});
-    });
-
-    /// The owner's word of 2026-11-13: «воспринимать обычный список как
-    /// пункты».
-    tasksTest('a plain list is its tasks, and nothing offers boxes', (
-      tester,
-      rig,
-    ) async {
-      File(file).writeAsStringSync('- a\n- b\n');
-      await open(tester, rig);
-      expect(
-        find.descendant(of: _todoRows, matching: find.text('b')),
-        findsOneWidget,
-      );
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      expect(find.text('Make the items tasks'), findsNothing);
-      expect(rig.todo.open(file).text, '- a\n- b\n');
-    });
-
-    /// The names in [folder], but `docs`.
-    List<String> names(String folder) => [
-      for (final entity in Directory(folder).listSync())
-        if (entity.path.substring(folder.length + 1) case final name
-            when name != 'docs')
-          name,
-    ];
-
-    tasksTest("the block's ⋯ moves the root todo.md to TODO.md by its case", (
-      tester,
-      rig,
-    ) async {
-      final todo = '$project/TODO.md';
-      expect(File(todo).existsSync(), isTrue, reason: 'a disk without case');
-      await open(tester, rig);
-      rig.todo.open(file).edit('- [ ] a\n- [ ] b\n- c\n');
-      await frames(tester);
-
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      await tester.tap(find.widgetWithText(MenuItemButton, 'Move to TODO.md'));
-      await settleTodoIo(
-        tester,
-        () =>
-            rig.window.layout.todoFiles[project] == todo &&
-            rig.todo.open(todo).state is TodoReady &&
-            File(todo).readAsStringSync() == '- [ ] a\n- [ ] b\n- c\n',
-      );
-      await frames(tester);
-
-      expect(names(project), ['TODO.md']);
-      expect(
-        find.descendant(of: _todoRows, matching: find.text('c')),
-        findsOneWidget,
-      );
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      expect(find.text('Move to TODO.md'), findsNothing, reason: 'it is');
-      expect(find.text('Open in editor'), findsOneWidget);
-    }, tags: 'macos');
-
-    tasksTest("the block's ⋯ moves a file in a folder once TODO.md is free", (
-      tester,
-      rig,
-    ) async {
-      Directory('$project/docs').createSync();
-      final todo = '$project/TODO.md';
-      final root = File(file);
-      file = '$project/docs/tasks.md';
-      File(file).writeAsStringSync('- a\n');
-      await open(tester, rig);
-      rig.todo.open(file).edit('- a\n- b\n');
-      await frames(tester);
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      expect(
-        find.text('Move to TODO.md'),
-        findsNothing,
-        reason: 'the root todo.md is TODO.md',
-      );
-      await tester.tapAt(Offset.zero);
-      await frames(tester);
-
-      // Nothing builds the block again: the ⋯ asks the disk as it opens.
-      root.deleteSync();
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      await tester.tap(find.widgetWithText(MenuItemButton, 'Move to TODO.md'));
-      await settleTodoIo(
-        tester,
-        () =>
-            rig.window.layout.todoFiles[project] == todo &&
-            rig.todo.open(todo).state is TodoReady &&
-            !File(file).existsSync(),
-      );
-      await frames(tester);
-
-      expect(File(todo).readAsStringSync(), '- a\n- b\n');
-      expect(File(file).existsSync(), isFalse);
-      expect(Directory('$project/docs').listSync(), isEmpty);
-      expect(
-        find.descendant(of: _todoRows, matching: find.text('b')),
-        findsOneWidget,
-      );
-    }, tags: 'macos');
-
-    tasksTest("a move the ⋯ could not make leaves the block's file live", (
-      tester,
-      rig,
-    ) async {
-      Directory('$project/docs').createSync();
-      File(file).deleteSync();
-      file = '$project/docs/tasks.md';
-      File(file).writeAsStringSync('- [ ] a\n');
-      rig.folders.add(file);
-      await open(tester, rig);
-      Process.runSync('chmod', ['555', project]);
-      addTearDown(() => Process.runSync('chmod', ['755', project]));
-
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      await tester.tap(find.widgetWithText(MenuItemButton, 'Move to TODO.md'));
-      const says = 'docs/tasks.md could not be moved to TODO.md';
-      await settleTodoIo(tester, () => find.text(says).evaluate().isNotEmpty);
-      expect(find.text(says), findsOneWidget, reason: 'over the rows');
-      expect(rig.window.layout.todoFiles[project], file);
-
-      rig.todo.open(file).edit('- [ ] a\n- [ ] b\n');
-      await frames(tester);
-      await menu(tester, 'Open in editor');
-      await settleTodoIo(tester, () => rig.opener.opened.isNotEmpty);
-      expect(
-        File(file).readAsStringSync(),
-        '- [ ] a\n- [ ] b\n',
-        reason: 'the block flushed the live document',
-      );
-
-      Process.runSync('chmod', ['755', project]);
-      await tester.tap(_todoMenu);
-      await frames(tester);
-      expect(find.text('Move to TODO.md'), findsOneWidget, reason: 'again');
-      await tester.tapAt(Offset.zero);
-      await frames(tester);
-    });
+    }, variant: _macOS);
   });
 }
 
@@ -6639,18 +6212,6 @@ final _bottomView = find.byKey(const Key('bottom-terminal'));
 final _strip = find.byKey(const Key('bottom-strip'));
 final _shadow = find.byKey(const Key('bottom-shadow'));
 final _handle = find.byKey(const Key('bottom-handle'));
-final _tasksBeside = find.byKey(const Key('tasks-beside'));
-final _todoRows = find.descendant(
-  of: _tasksBeside,
-  matching: find.byType(TodoRows),
-);
-final _todoMenu = find.byKey(const Key('block-menu-todo'));
-
-/// The console's own view, not the bottom terminal's.
-final _consoleView = find.byWidgetPredicate(
-  (widget) =>
-      widget is TerminalView && widget.key != const Key('bottom-terminal'),
-);
 
 const _control = LogicalKeyboardKey.controlLeft;
 const _yo = LogicalKeyboardKey(0x0451);

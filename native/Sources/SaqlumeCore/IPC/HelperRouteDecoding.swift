@@ -80,6 +80,8 @@ extension HelperRouteKind {
              .routineRun, .routineAnnounced, .limitCallsAnnounced, .settingsProblemsAnnounced,
              // A press that takes off a lock of the owner's.
              .answerSettingAsk,
+             // And on a project's queue.
+             .removeQueue, .answerQueueProposal,
              // The owner's presses on a review the app runs (task 390).
              .reviewStop, .reviewAgain,
              // The window's taking of a session's notes and giving them back:
@@ -605,18 +607,19 @@ extension HelperRouteRequest {
             try requireKeys(payload, kind: kind, required: ["token"])
             return .loadPlaceMissed(token: try loadToken(payload["token"]))
         case .setLoadHold:
-            try requireKeys(payload, kind: kind, required: ["held"])
-            return .setLoadHold(held: try flag(payload["held"]))
+            try requireKeys(payload, kind: kind, required: ["held"], optional: ["queue"])
+            return .setLoadHold(held: try flag(payload["held"]), queue: try nullable(payload["queue"], queueKey))
         case .setLoadOrder:
-            try requireKeys(payload, kind: kind, required: ["order"])
+            try requireKeys(payload, kind: kind, required: ["order"], optional: ["queue"])
             guard case let .array(raw)? = payload["order"], raw.count <= 1_000
             else { throw HelperRouteValidationError.invalidPayload }
             let tokens = try raw.map { try loadToken($0) }
             guard Set(tokens).count == tokens.count else { throw HelperRouteValidationError.invalidPayload }
-            return .setLoadOrder(tokens: tokens)
+            return .setLoadOrder(tokens: tokens, queue: try nullable(payload["queue"], queueKey))
         case .stopLoadRun:
-            try requireKeys(payload, kind: kind, required: ["token"])
-            return .stopLoadRun(token: try loadToken(payload["token"]))
+            try requireKeys(payload, kind: kind, required: ["token"], optional: ["queue"])
+            return .stopLoadRun(
+                token: try loadToken(payload["token"]), queue: try nullable(payload["queue"], queueKey))
         case .pauseLoadRun:
             try requireKeys(payload, kind: kind, required: ["token", "paused"])
             return .pauseLoadRun(token: try loadToken(payload["token"]), paused: try flag(payload["paused"]))
@@ -651,6 +654,12 @@ extension HelperRouteRequest {
         case .describeQueues:
             try requireEmpty(payload, kind: kind)
             return .describeQueues
+        case .removeQueue:
+            try requireKeys(payload, kind: kind, required: ["project", "name"])
+            return .removeQueue(project: try projectPath(payload["project"]), name: try queueName(payload["name"]))
+        case .answerQueueProposal:
+            try requireKeys(payload, kind: kind, required: ["id", "allow"])
+            return .answerQueueProposal(id: try string(payload["id"], maximum: 128), allow: try flag(payload["allow"]))
         case .describeSettings:
             try requireKeys(payload, kind: kind, required: [], optional: ["keys", "changes"])
             return .describeSettings(SettingsQuestion(
@@ -1589,6 +1598,20 @@ extension HelperRouteRequest {
         guard ChangeOwner.isSession(session) else { throw HelperRouteValidationError.invalidPayload }
         guard hasRecord else { return (.session(session, record: nil), ["session"]) }
         return (.session(session, record: try string(payload["record"], maximum: 16)), ["session", "record"])
+    }
+
+    /// A project's queue as the snapshot names it.
+    private static func queueKey(_ value: JSONValue?) throws -> QueueKey {
+        guard case let .object(fields)? = value, Set(fields.keys) == ["project", "name"] else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return .project(root: try projectPath(fields["project"]), name: try queueName(fields["name"]))
+    }
+
+    private static func queueName(_ value: JSONValue?) throws -> String {
+        let name = try string(value, maximum: 128)
+        guard QueueDescription.isName(name) else { throw HelperRouteValidationError.invalidPayload }
+        return name
     }
 
     private static func projectPath(_ value: JSONValue?) throws -> String {

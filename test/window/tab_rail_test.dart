@@ -18,7 +18,7 @@ void main() {
     List<PanelTab> tabs = const [
       PanelTab.health,
       PanelTab.source,
-      PanelTab.todo,
+      PanelTab.tracker,
     ],
     PanelTab? open = PanelTab.health,
     ValueChanged<PanelTab>? onPress,
@@ -62,7 +62,7 @@ void main() {
   testWidgets('a count shows on a button, zero shows nothing', (tester) async {
     await drawRail(
       tester,
-      counts: {PanelTab.source: 12, PanelTab.todo: 0, PanelTab.health: 0},
+      counts: {PanelTab.source: 12, PanelTab.tracker: 0, PanelTab.health: 0},
     );
 
     Finder badge(PanelTab tab) => find.descendant(
@@ -74,7 +74,7 @@ void main() {
       find.descendant(of: badge(PanelTab.source), matching: find.text('12')),
       findsOneWidget,
     );
-    expect(badge(PanelTab.todo), findsNothing);
+    expect(badge(PanelTab.tracker), findsNothing);
     expect(badge(PanelTab.health), findsNothing);
     // The badge stays inside the button, which keeps its size.
     final button = tester.getRect(find.byKey(const Key('tab-source')));
@@ -94,7 +94,7 @@ void main() {
 
     expect(fillOf(tester, PanelTab.source), panel);
     expect(fillOf(tester, PanelTab.health), isNull);
-    expect(fillOf(tester, PanelTab.todo), isNull);
+    expect(fillOf(tester, PanelTab.tracker), isNull);
     // Up to the column's left line, grown into the panel.
     expect(
       tester.getSize(find.byKey(const Key('tab-source'))).width,
@@ -103,7 +103,7 @@ void main() {
 
     // A folded panel has no tab open.
     await drawRail(tester, open: null);
-    for (final tab in [PanelTab.health, PanelTab.source, PanelTab.todo]) {
+    for (final tab in [PanelTab.health, PanelTab.source, PanelTab.tracker]) {
       expect(fillOf(tester, tab), isNull, reason: tab.name);
     }
   });
@@ -139,11 +139,11 @@ void main() {
     final pressed = <PanelTab>[];
     await drawRail(tester, onPress: pressed.add);
 
-    await tester.tap(find.byKey(const Key('tab-todo')));
+    await tester.tap(find.byKey(const Key('tab-tracker')));
     await tester.tap(find.byKey(const Key('tab-health')));
     await tester.pump();
 
-    expect(pressed, [PanelTab.todo, PanelTab.health]);
+    expect(pressed, [PanelTab.tracker, PanelTab.health]);
   });
 
   /// The design of 2026-11-06, «Колонка кнопок»: the tooltip is the tab's
@@ -161,7 +161,7 @@ void main() {
           ),
         )
         .message!;
-    expect(tip(PanelTab.todo), 'To Do ⌃⌘T');
+    expect(tip(PanelTab.tracker), 'Tracker ⌃⌘T');
     expect(tip(PanelTab.health), 'Health ⌃⌘H');
     expect(tip(PanelTab.source), 'Source Control ⌃⌘G');
     expect(tip(PanelTab.changes), 'Changes ⌃⌘C');
@@ -248,15 +248,15 @@ void main() {
     ) async {
       final told = await drawWithBlock(tester);
 
-      final mouse = await carryTo(tester, PanelTab.todo);
-      expect(aimed(PanelTab.todo), findsOneWidget);
+      final mouse = await carryTo(tester, PanelTab.tracker);
+      expect(aimed(PanelTab.tracker), findsOneWidget);
       expect(aimed(PanelTab.source), findsNothing);
       await mouse.up();
       await tester.pump();
 
-      expect(told.dropped, [(carried, PanelTab.todo)]);
+      expect(told.dropped, [(carried, PanelTab.tracker)]);
       expect(told.sprung, isEmpty);
-      expect(aimed(PanelTab.todo), findsNothing);
+      expect(aimed(PanelTab.tracker), findsNothing);
     });
 
     testWidgets('lights no button whose tab it would not change, and let go '
@@ -300,12 +300,14 @@ void main() {
       expect(told.sprung, isEmpty);
 
       // Let go before the time is up, it opens nothing either.
-      await mouse.moveTo(tester.getCenter(find.byKey(const Key('tab-todo'))));
+      await mouse.moveTo(
+        tester.getCenter(find.byKey(const Key('tab-tracker'))),
+      );
       await tester.pump(const Duration(milliseconds: 300));
       await mouse.up();
       await tester.pump(TabRail.springDelay);
       expect(told.sprung, isEmpty);
-      expect(told.dropped, [(carried, PanelTab.todo)]);
+      expect(told.dropped, [(carried, PanelTab.tracker)]);
     });
 
     /// The rail goes — the window narrowed past it, say — while a block

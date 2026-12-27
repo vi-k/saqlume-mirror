@@ -749,6 +749,10 @@ extension LiveHelperDaemon {
             return try await setQueue(asked, context: context)
         case .describeQueues:
             return try await describeQueues(context: context)
+        case let .removeQueue(project, name):
+            return try await removeQueue(project: project, name: name, context: context)
+        case let .answerQueueProposal(id, allow):
+            return try await answerQueueProposal(id, allow: allow, context: context)
         case let .describeSettings(asked):
             return try await describeSettings(asked, context: context)
         case let .setSetting(asked):

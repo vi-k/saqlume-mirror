@@ -118,7 +118,8 @@ abstract interface class PanelHost {
   /// good. For the row of a codex window, [tty] is its terminal's: a
   /// terminal of the window opened for codex there closes once the thread
   /// is gone, and when it was the one in the centre, the centre shows the
-  /// page of [project] (task 342).
+  /// page of [project] (task 342). Without [tty] it is the terminal just
+  /// opened to resume the thread, if there is one.
   Future<JobRemoval> removeThread(
     String threadId, {
     String? project,
@@ -333,13 +334,7 @@ final class WindowPanelHost implements PanelHost {
   /// ([resumesInOwnTerminal]).
   @override
   void resumeThread(String folder, String thread) {
-    final resuming = _consoles.shellTerminals
-        .where(
-          (terminal) =>
-              terminal.resuming == thread ||
-              (terminal.forCodex && terminal.resumed == thread),
-        )
-        .firstOrNull;
+    final resuming = _resuming(thread);
     if (resuming != null) return _controller.showTerminal(resuming.id);
     final path = absoluteFolder(folder, home: _consoles.home);
     final command = resumeThreadCommand(thread);
@@ -351,6 +346,15 @@ final class WindowPanelHost implements PanelHost {
     terminal.shell.runAtPrompt(command);
     _controller.showTerminal(terminal.id);
   }
+
+  /// The terminal opened to resume [thread], while codex is in it.
+  ShellTerminal? _resuming(String thread) => _consoles.shellTerminals
+      .where(
+        (terminal) =>
+            terminal.resuming == thread ||
+            (terminal.forCodex && terminal.resumed == thread),
+      )
+      .firstOrNull;
 
   @override
   void openSection(
@@ -412,7 +416,7 @@ final class WindowPanelHost implements PanelHost {
   /// [typing] goes in only where codex shows its composer: a key typed into
   /// one of its lists chooses, and the `n` of `/rename` closes codex on its
   /// folder screen ([showsCodexComposer]). With [send] it goes as a task of
-  /// To Do does, pasted and sent ([ShellTerminal.sendTask]).
+  /// the tracker does, pasted and sent ([ShellTerminal.sendTask]).
   /// [onDropped] is called if [typing] went nowhere.
   bool showTerminalOn(
     String tty, {
@@ -623,17 +627,29 @@ final class WindowPanelHost implements PanelHost {
   /// ([AppController.holdCodexWindow]). When the centre still showed it, the
   /// centre shows the page of the session's [project]; with none, what it
   /// showed before the terminal, as its «×» goes.
+  ///
+  /// With no [tty] the row is the conversation's own, and the terminal
+  /// opened from it may already resume it, a cycle or two before the helper
+  /// sees the window (the review of task 583, finding 3): it closes the
+  /// same, and is held here while codex deletes.
   @override
   Future<JobRemoval> removeThread(
     String threadId, {
     String? project,
     String? tty,
   }) async {
-    final removal = await _consoles.removeThread(threadId);
+    final held = tty == null ? _resuming(threadId)?.shell.tty : null;
+    if (held != null) _controller.holdCodexWindow(held);
+    final JobRemoval removal;
+    try {
+      removal = await _consoles.removeThread(threadId);
+    } finally {
+      if (held != null) _controller.letCodexWindowGo(held);
+    }
     if (removal is! JobRemoved) return removal;
     final left = _rowLeft('thread:$threadId');
     final terminal = tty == null
-        ? null
+        ? _resuming(threadId)
         : _consoles.shellTerminals
               .where((terminal) => terminal.forCodex)
               .where((terminal) => terminal.shell.tty == tty)

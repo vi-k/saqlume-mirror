@@ -5,15 +5,15 @@ import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
+import '../../shared/path_names.dart';
+import '../../shared/row_parts.dart';
 import '../../shared/search_field.dart';
-import '../../todo/todo_book.dart';
-import '../../todo/todo_rows.dart' show TodoNote;
-import '../../todo/todo_text.dart' show todoBaseName;
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_filter.dart';
 import '../../tracker/tracker_filter_menu.dart';
 import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_rows.dart';
+import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
 import '../block_fold.dart' show BlockFold, BlockNamesProject, BlockTab;
@@ -39,7 +39,7 @@ class TrackerShelfBlock extends StatefulWidget {
     super.key,
     required this.shelf,
     required this.project,
-    required this.book,
+    required this.shown,
     required this.tracker,
     required this.window,
     this.links,
@@ -58,7 +58,7 @@ class TrackerShelfBlock extends StatefulWidget {
   final String project;
 
   /// Takes a task's ▶ to the console the centre shows.
-  final TodoBook book;
+  final ShownProject shown;
   final TrackerBook tracker;
   final WindowController window;
 
@@ -167,7 +167,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
     final words = AppLocalizations.of(context)!;
     final project = widget.project;
     final tracker = widget.tracker;
-    final name = todoBaseName(project);
+    final name = pathBaseName(project);
     final list = tracker.list(project);
     final main = list?.project ?? project;
     final archive = tracker.archive(main)?.rows ?? const <TrackerArchiveRow>[];
@@ -348,23 +348,19 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
               ),
             ),
           KeyedSubtree(
-            key: ValueKey(
-              _shelf == TrackerShelf.backlog
-                  ? 'todo-block-tracker'
-                  : 'tracker-block-${_shelf.name}',
-            ),
+            key: ValueKey('tracker-block-${_shelf.name}'),
             child:
                 widget.instead ??
                 (!tracker.connected
-                    ? TodoNote(words.todoTrackerNeedsHelper)
+                    ? BlockNote(words.trackerNeedsHelper)
                     : list?.git == TrackerGitState.missing
-                    ? TodoNote(
+                    ? BlockNote(
                         keysAreLinux
                             ? words.trackerGitMissingLinux
                             : words.trackerGitMissing,
                       )
                     : list?.git == TrackerGitState.inProjectGit
-                    ? TodoNote(words.trackerInProjectGit)
+                    ? BlockNote(words.trackerInProjectGit)
                     : TrackerRows(
                         project: project,
                         book: tracker,
@@ -374,9 +370,8 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
                             ? null
                             : (epic) => openNew(epic: epic),
                         // «To the current session» of a task's ▶: the
-                        // console the centre shows, as To Do's ▶ takes it
-                        // there.
-                        onSend: widget.book.shownSend,
+                        // console the centre shows.
+                        onSend: widget.shown.send,
                         // At its place in the centre: beside the console
                         // holding it, on its epic's page or on its own
                         // (task 125); the holding session's Conversation
@@ -404,7 +399,7 @@ class TrackerShelfPanelBlock extends StatelessWidget {
   const TrackerShelfPanelBlock({
     super.key,
     required this.shelf,
-    required this.book,
+    required this.shown,
     required this.window,
     this.links,
     this.tracker,
@@ -417,7 +412,7 @@ class TrackerShelfPanelBlock extends StatelessWidget {
   final TrackerShelf shelf;
 
   /// Says whose console the centre shows, and takes a task's ▶ there.
-  final TodoBook book;
+  final ShownProject shown;
   final WindowController window;
   final ConsoleLinks? links;
 
@@ -437,29 +432,29 @@ class TrackerShelfPanelBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([book, ?tracker]),
+    listenable: Listenable.merge([shown, ?tracker]),
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
-      final project = book.shownProject;
+      final project = shown.project;
       final tracker = this.tracker;
       // As In progress says it: no console, no helper, no tracker.
       final note = project == null
-          ? words.todoBlockNoConsole
+          ? words.blockNoConsole
           : tracker == null || !tracker.connected
-          ? words.todoTrackerNeedsHelper
+          ? words.trackerNeedsHelper
           : !tracker.hasFolder(project)
           ? words.trackerWorkingNoTracker
           : null;
       if (note != null || project == null || tracker == null) {
         return CompactBlock.body(
           title: words.trackerShelfBlock(_shelfName(context, shelf)),
-          body: TodoNote(note!),
+          body: BlockNote(note!),
         );
       }
       return TrackerShelfBlock(
         shelf: shelf,
         project: project,
-        book: book,
+        shown: shown,
         tracker: tracker,
         window: window,
         links: links,
@@ -473,7 +468,7 @@ class TrackerShelfPanelBlock extends StatelessWidget {
 }
 
 /// [shelf] as the words of its block's heading know it: the Archive out of the
-/// To Do tab says whose it is, «Task Archive» (task 522).
+/// Tracker tab says whose it is, «Task Archive» (task 522).
 String _shelfName(BuildContext context, TrackerShelf shelf) =>
     shelf == TrackerShelf.archive &&
         !BlockTab.isHome(context, CompactBlockKind.trackerArchive)

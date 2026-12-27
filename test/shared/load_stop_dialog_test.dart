@@ -28,6 +28,7 @@ void main() {
     required bool kill,
     String locale = 'ru',
     LoadRun? run,
+    bool ofQueue = false,
   }) async {
     final answers = <bool>[];
     await tester.pumpWidget(
@@ -47,6 +48,7 @@ void main() {
                   places: 2,
                   kill: kill,
                   now: now,
+                  ofQueue: ofQueue,
                 ),
               ),
               child: const Text('open'),
@@ -210,5 +212,43 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Kill'));
     await tester.pumpAndSettle();
     expect(answers, [true]);
+  });
+
+  group('a command of a project\'s queue (task 544)', () {
+    testWidgets('is a command, not a run, and its terminal stays', (
+      tester,
+    ) async {
+      await open(tester, kill: false, ofQueue: true);
+      expect(find.text('Остановить команду?'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Остановить команду'), findsOne);
+      expect(find.textContaining('Терминал останется'), findsOneWidget);
+      expect(find.textContaining('прогон'), findsNothing);
+    });
+
+    testWidgets('of a session says that the session goes on', (tester) async {
+      await open(
+        tester,
+        kill: false,
+        ofQueue: true,
+        run: LoadHolder(
+          token: 't1',
+          place: 1,
+          sessionName: 'app-12',
+          cwd: '/p/app',
+          label: 'land',
+          command: const ['scripts/land.sh'],
+          since: DateTime.utc(2026, 8, 20),
+          heldSince: DateTime.utc(2026, 8, 20),
+        ),
+      );
+      expect(find.textContaining('Сессию это не останавливает'), findsOne);
+      expect(find.textContaining('Терминал останется'), findsNothing);
+    });
+
+    testWidgets('is killed as a command', (tester) async {
+      await open(tester, kill: true, ofQueue: true);
+      expect(find.text('Убить команду?'), findsOneWidget);
+      expect(find.textContaining('прогон'), findsNothing);
+    });
   });
 }

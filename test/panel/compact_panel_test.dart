@@ -39,6 +39,7 @@ import 'package:saqlume/panel/blocks/consumers_block.dart';
 import 'package:saqlume/panel/blocks/devices_block.dart';
 import 'package:saqlume/panel/blocks/incidents_block.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
+import 'package:saqlume/panel/blocks/queues_block.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/session_sections.dart';
 import 'package:saqlume/panel/blocks/tracker_routine_block.dart';
@@ -55,13 +56,13 @@ import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/charts/state_chart.dart';
 import 'package:saqlume/shared/dialogs/show_session_dialog.dart';
 import 'package:saqlume/shared/sign_beside.dart';
-import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerReleaseCard, TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_holding.dart';
 import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/edit_menu.dart';
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../support/action_log_heard.dart';
@@ -69,7 +70,6 @@ import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/panel_app.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 
 /// The panel the owner keeps open while he works. Everything here is said in a
 /// column 280 points wide, which is the whole point of it: a case at a
@@ -126,8 +126,8 @@ void main() {
     /// left out.
     TrackerBook Function(AppController controller)? tracker,
 
-    /// The To Do the trackers come with: the app's own when left out.
-    TodoBook? todo,
+    /// The project the trackers' blocks show: none when left out.
+    ShownProject? shownProject,
 
     /// What the centre shows once the snapshot is in: the console of this
     /// job, or a terminal of the window on this tty. A card's unload and bin
@@ -162,7 +162,7 @@ void main() {
     final app = PanelApp(
       controller: controller,
       tracker: book,
-      todo: todo,
+      shownProject: shownProject,
       host: host,
       madeUpCharts: madeUpCharts,
       withCentre: withCentre,
@@ -339,7 +339,7 @@ void main() {
       final signs = {
         for (final kind in CompactBlockKind.values) ?blockSign(kind),
       };
-      expect(signs, hasLength(19));
+      expect(signs, hasLength(20));
       expect(blockSign(CompactBlockKind.agents), isNull);
 
       await open(tester, snapshot: snapshotJson(), side: WindowSide.right);
@@ -3707,10 +3707,7 @@ void main() {
         'notes': null,
       };
       helper.reply('tracker_list', list);
-      final todo = TodoBook(
-        settle: const Duration(hours: 1),
-        finder: findTodoAtOnce,
-      );
+      final shownProject = ShownProject();
       Map<String, Object?> routine(int number, String status) => {
         'project': project,
         'key': 'p$number',
@@ -3719,72 +3716,66 @@ void main() {
         'runner': 'command',
         'rule': 'every 30m',
       };
-      try {
-        await open(
-          tester,
-          tracker: TrackerBook.new,
-          todo: todo,
-          snapshot: {
-            ...snapshotJson(
-              settings: settingsJson(
-                compactBlocks: [
-                  for (final kind in CompactBlockKind.values)
-                    compactBlockJson(
-                      kind.name,
-                      shown:
-                          kind == CompactBlockKind.trackerRoutine ||
-                          kind == CompactBlockKind.processes,
-                    ),
-                ],
-              ),
-              topConsumers: [
-                for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+      await open(
+        tester,
+        tracker: TrackerBook.new,
+        shownProject: shownProject,
+        snapshot: {
+          ...snapshotJson(
+            settings: settingsJson(
+              compactBlocks: [
+                for (final kind in CompactBlockKind.values)
+                  compactBlockJson(
+                    kind.name,
+                    shown:
+                        kind == CompactBlockKind.trackerRoutine ||
+                        kind == CompactBlockKind.processes,
+                  ),
               ],
             ),
-            'routine_tasks': [
-              routine(1, 'open'),
-              for (var number = 2; number < 8; number++)
-                routine(number, 'paused'),
+            topConsumers: [
+              for (var i = 0; i < 30; i++) process('p$i', 100 + i),
             ],
-          },
-        );
-        tester.view.physicalSize = const Size(280, 420);
-        todo.showProject(project);
-        await tester.runAsync(pumpEventQueue);
-        await tester.pumpAndSettle();
-        final group = find.byKey(
-          const ValueKey('tracker-routine-paused-periodic'),
-        );
-        expect(group, findsOneWidget);
-        final routineBlock = find.byType(TrackerRoutineBlock);
-        final processes = find.byKey(
-          const ValueKey(CompactBlockKind.processes),
-        );
-        await onto(tester, 'Periodic 1');
-        final before = tester.getSize(routineBlock).height;
-        final processesBefore = tester.getSize(processes).height;
+          ),
+          'routine_tasks': [
+            routine(1, 'open'),
+            for (var number = 2; number < 8; number++)
+              routine(number, 'paused'),
+          ],
+        },
+      );
+      tester.view.physicalSize = const Size(280, 420);
+      shownProject.show(project);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      final group = find.byKey(
+        const ValueKey('tracker-routine-paused-periodic'),
+      );
+      expect(group, findsOneWidget);
+      final routineBlock = find.byType(TrackerRoutineBlock);
+      final processes = find.byKey(const ValueKey(CompactBlockKind.processes));
+      await onto(tester, 'Periodic 1');
+      final before = tester.getSize(routineBlock).height;
+      final processesBefore = tester.getSize(processes).height;
 
-        await tester.tap(group);
-        await tester.pump();
-        await tester.pump();
+      await tester.tap(group);
+      await tester.pump();
+      await tester.pump();
 
-        expect(
-          tester.getSize(routineBlock).height,
-          greaterThan(before),
-          reason: 'took the room the paused ones need at once',
-        );
-        expect(tester.getSize(processes).height, lessThan(processesBefore));
-        expect(find.text('Periodic 7'), findsOneWidget);
-      } finally {
-        await closeTodoBook(tester, todo);
-      }
+      expect(
+        tester.getSize(routineBlock).height,
+        greaterThan(before),
+        reason: 'took the room the paused ones need at once',
+      );
+      expect(tester.getSize(processes).height, lessThan(processesBefore));
+      expect(find.text('Periodic 7'), findsOneWidget);
     });
 
     // Offer 4 of task 325, task 339: the folds of an epic in the Backlog and
     // In progress held the block as the paused group did, the rows unfolded
     // cut under its edge until the pointer left the panel.
     for (final kind in [
-      CompactBlockKind.todo,
+      CompactBlockKind.trackerBacklog,
       CompactBlockKind.trackerWorking,
     ]) {
       for (final fold in ['epic', 'working', 'pending', 'closed']) {
@@ -3839,77 +3830,69 @@ void main() {
             'aliases': <String, Object?>{},
             'notes': null,
           });
-          final todo = TodoBook(
-            settle: const Duration(hours: 1),
-            finder: findTodoAtOnce,
-          );
-          try {
-            await open(
-              tester,
-              tracker: TrackerBook.new,
-              todo: todo,
-              snapshot: snapshotJson(
-                settings: settingsJson(
-                  compactBlocks: [
-                    for (final shown in CompactBlockKind.values)
-                      compactBlockJson(
-                        shown.name,
-                        shown:
-                            shown == kind ||
-                            shown == CompactBlockKind.processes,
-                      ),
-                  ],
-                ),
-                topConsumers: [
-                  for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+          final shownProject = ShownProject();
+          await open(
+            tester,
+            tracker: TrackerBook.new,
+            shownProject: shownProject,
+            snapshot: snapshotJson(
+              settings: settingsJson(
+                compactBlocks: [
+                  for (final shown in CompactBlockKind.values)
+                    compactBlockJson(
+                      shown.name,
+                      shown:
+                          shown == kind || shown == CompactBlockKind.processes,
+                    ),
                 ],
               ),
+              topConsumers: [
+                for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+              ],
+            ),
+          );
+          tester.view.physicalSize = const Size(280, 420);
+          shownProject.show(project);
+          await tester.runAsync(pumpEventQueue);
+          await tester.pumpAndSettle();
+          final press = find.byKey(
+            ValueKey(switch (fold) {
+              'epic' => 'tracker-fold-1-epic',
+              'closed' => 'tracker-closed-fold-1-epic',
+              _ => 'tracker-group-fold-$fold-1-epic',
+            }),
+          );
+          expect(press, findsOneWidget);
+          // Folded first, by a touch that stands on nothing: the epic, its
+          // group of tasks open, is shown at first.
+          if (fold == 'epic') {
+            await tester.tap(
+              find.byKey(const ValueKey('tracker-group-fold-working-1-epic')),
             );
-            tester.view.physicalSize = const Size(280, 420);
-            todo.showProject(project);
-            await tester.runAsync(pumpEventQueue);
             await tester.pumpAndSettle();
-            final press = find.byKey(
-              ValueKey(switch (fold) {
-                'epic' => 'tracker-fold-1-epic',
-                'closed' => 'tracker-closed-fold-1-epic',
-                _ => 'tracker-group-fold-$fold-1-epic',
-              }),
-            );
-            expect(press, findsOneWidget);
-            // Folded first, by a touch that stands on nothing: the epic, its
-            // group of tasks open, is shown at first.
-            if (fold == 'epic') {
-              await tester.tap(
-                find.byKey(const ValueKey('tracker-group-fold-working-1-epic')),
-              );
-              await tester.pumpAndSettle();
-              await tester.tap(press);
-              await tester.pumpAndSettle();
-            }
-            expect(find.text('Task 7'), findsNothing);
-            final block = find.byKey(ValueKey(kind));
-            final processes = find.byKey(
-              const ValueKey(CompactBlockKind.processes),
-            );
-            await onto(tester, 'Storage');
-            final before = tester.getSize(block).height;
-            final processesBefore = tester.getSize(processes).height;
-
             await tester.tap(press);
-            await tester.pump();
-            await tester.pump();
-
-            expect(
-              tester.getSize(block).height,
-              greaterThan(before),
-              reason: 'took the room the rows unfolded need at once',
-            );
-            expect(tester.getSize(processes).height, lessThan(processesBefore));
-            expect(find.text('Task 7'), findsOneWidget);
-          } finally {
-            await closeTodoBook(tester, todo);
+            await tester.pumpAndSettle();
           }
+          expect(find.text('Task 7'), findsNothing);
+          final block = find.byKey(ValueKey(kind));
+          final processes = find.byKey(
+            const ValueKey(CompactBlockKind.processes),
+          );
+          await onto(tester, 'Storage');
+          final before = tester.getSize(block).height;
+          final processesBefore = tester.getSize(processes).height;
+
+          await tester.tap(press);
+          await tester.pump();
+          await tester.pump();
+
+          expect(
+            tester.getSize(block).height,
+            greaterThan(before),
+            reason: 'took the room the rows unfolded need at once',
+          );
+          expect(tester.getSize(processes).height, lessThan(processesBefore));
+          expect(find.text('Task 7'), findsOneWidget);
         });
       }
     }
@@ -3919,7 +3902,6 @@ void main() {
     /// helper's snapshot names one.
     Future<
       ({
-        TodoBook todo,
         Future<void> Function(int revision) to,
         Finder Function(String title) row,
       })
@@ -3980,18 +3962,15 @@ void main() {
               {'project': project, 'revision': revision},
             ];
       helper.reply('tracker_list', listed(1));
-      final todo = TodoBook(
-        settle: const Duration(hours: 1),
-        finder: findTodoAtOnce,
-      );
+      final shownProject = ShownProject();
       await open(
         tester,
         tracker: TrackerBook.new,
-        todo: todo,
+        shownProject: shownProject,
         snapshot: now(1),
       );
       tester.view.physicalSize = Size(280, height);
-      todo.showProject(project);
+      shownProject.show(project);
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
       Future<void> to(int revision) async {
@@ -4005,7 +3984,7 @@ void main() {
 
       Finder row(String title) =>
           find.descendant(of: find.byType(SideFit), matching: find.text(title));
-      return (todo: todo, to: to, row: row);
+      return (to: to, row: row);
     }
 
     Map<String, Object?> trackerItem(
@@ -4048,7 +4027,7 @@ void main() {
         'goes', (tester) async {
       final side = await trackerSide(
         tester,
-        CompactBlockKind.todo,
+        CompactBlockKind.trackerBacklog,
         (revision) => [
           trackerItem(1, 'Task one'),
           if (revision == 1) ...[
@@ -4059,25 +4038,21 @@ void main() {
             trackerItem(number, 'Task $number'),
         ],
       );
-      try {
-        final card = find.byType(TrackerTaskCard);
-        await ontoCard(tester, side.row('Task 4'), card);
-        final before = tester.getRect(side.row('Task 4'));
-        final beside = tester.getTopLeft(card).dy - before.top;
+      final card = find.byType(TrackerTaskCard);
+      await ontoCard(tester, side.row('Task 4'), card);
+      final before = tester.getRect(side.row('Task 4'));
+      final beside = tester.getTopLeft(card).dy - before.top;
 
-        await side.to(2);
+      await side.to(2);
 
-        expect(side.row('The epic'), findsNothing, reason: 'gone');
-        expect(tester.getRect(side.row('Task 4')).top, lessThan(before.top));
-        expect(card, findsOneWidget);
-        expect(
-          tester.getTopLeft(card).dy - tester.getRect(side.row('Task 4')).top,
-          moreOrLessEquals(beside, epsilon: 0.5),
-          reason: 'the card went up with its task',
-        );
-      } finally {
-        await closeTodoBook(tester, side.todo);
-      }
+      expect(side.row('The epic'), findsNothing, reason: 'gone');
+      expect(tester.getRect(side.row('Task 4')).top, lessThan(before.top));
+      expect(card, findsOneWidget);
+      expect(
+        tester.getTopLeft(card).dy - tester.getRect(side.row('Task 4')).top,
+        moreOrLessEquals(beside, epsilon: 0.5),
+        reason: 'the card went up with its task',
+      );
     });
 
     // Round 3, finding 2: a release's row was matched by its place, and the
@@ -4094,26 +4069,21 @@ void main() {
           trackerItem(42, 'Release C', status: null, isRelease: true),
         ],
       );
-      try {
-        final card = find.byType(TrackerReleaseCard);
-        await ontoCard(tester, side.row('Release B'), card);
-        final before = tester.getRect(side.row('Release B'));
-        final beside = tester.getTopLeft(card).dy - before.top;
+      final card = find.byType(TrackerReleaseCard);
+      await ontoCard(tester, side.row('Release B'), card);
+      final before = tester.getRect(side.row('Release B'));
+      final beside = tester.getTopLeft(card).dy - before.top;
 
-        await side.to(2);
+      await side.to(2);
 
-        expect(side.row('Release A'), findsNothing, reason: 'closed');
-        expect(tester.getRect(side.row('Release B')).top, lessThan(before.top));
-        expect(card, findsOneWidget);
-        expect(
-          tester.getTopLeft(card).dy -
-              tester.getRect(side.row('Release B')).top,
-          moreOrLessEquals(beside, epsilon: 0.5),
-          reason: 'the card went up with its release',
-        );
-      } finally {
-        await closeTodoBook(tester, side.todo);
-      }
+      expect(side.row('Release A'), findsNothing, reason: 'closed');
+      expect(tester.getRect(side.row('Release B')).top, lessThan(before.top));
+      expect(card, findsOneWidget);
+      expect(
+        tester.getTopLeft(card).dy - tester.getRect(side.row('Release B')).top,
+        moreOrLessEquals(beside, epsilon: 0.5),
+        reason: 'the card went up with its release',
+      );
     });
 
     // Round 3, finding 3: the row was measured by its height as the card
@@ -4142,34 +4112,30 @@ void main() {
             ),
         ],
       );
-      try {
-        final line = find.byKey(const ValueKey('tracker-review-row-3'));
-        expect(line, findsOneWidget);
-        final list = find.descendant(
-          of: find.byKey(const ValueKey(CompactBlockKind.trackerWorking)),
-          matching: find.byType(Scrollable),
-        );
-        final window = tester.getRect(list.first);
-        final position = tester.state<ScrollableState>(list.first).position;
-        // Task 3 runs off the top but for its line of review, and less.
-        final bottom = tester.getRect(line).bottom;
-        position.jumpTo(position.pixels + bottom - window.top - 3);
-        await tester.pumpAndSettle();
-        expect(tester.getRect(line).bottom, moreOrLessEquals(window.top + 3));
-        final card = find.byType(TrackerTaskCard);
-        await ontoCardAt(tester, card, window.top + 1.5);
-        expect(
-          find.descendant(of: card, matching: find.text('Task 3')),
-          findsOneWidget,
-        );
+      final line = find.byKey(const ValueKey('tracker-review-row-3'));
+      expect(line, findsOneWidget);
+      final list = find.descendant(
+        of: find.byKey(const ValueKey(CompactBlockKind.trackerWorking)),
+        matching: find.byType(Scrollable),
+      );
+      final window = tester.getRect(list.first);
+      final position = tester.state<ScrollableState>(list.first).position;
+      // Task 3 runs off the top but for its line of review, and less.
+      final bottom = tester.getRect(line).bottom;
+      position.jumpTo(position.pixels + bottom - window.top - 3);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(line).bottom, moreOrLessEquals(window.top + 3));
+      final card = find.byType(TrackerTaskCard);
+      await ontoCardAt(tester, card, window.top + 1.5);
+      expect(
+        find.descendant(of: card, matching: find.text('Task 3')),
+        findsOneWidget,
+      );
 
-        await side.to(2);
+      await side.to(2);
 
-        expect(line, findsNothing, reason: 'the review is over');
-        expect(card, findsNothing, reason: 'its row is out of sight');
-      } finally {
-        await closeTodoBook(tester, side.todo);
-      }
+      expect(line, findsNothing, reason: 'the review is over');
+      expect(card, findsNothing, reason: 'its row is out of sight');
     });
 
     // The review of task 427, round 2: the rows of the lazy window were
@@ -4213,9 +4179,9 @@ void main() {
           snapshotJson(
               settings: settingsJson(
                 compactBlocks: [
-                  compactBlockJson(CompactBlockKind.todo.name),
+                  compactBlockJson(CompactBlockKind.trackerBacklog.name),
                   for (final kind in CompactBlockKind.values)
-                    if (kind != CompactBlockKind.todo)
+                    if (kind != CompactBlockKind.trackerBacklog)
                       compactBlockJson(kind.name, shown: false),
                 ],
               ),
@@ -4224,48 +4190,41 @@ void main() {
               {'project': project, 'revision': revision},
             ];
       helper.reply('tracker_list', listed(1));
-      final todo = TodoBook(
-        settle: const Duration(hours: 1),
-        finder: findTodoAtOnce,
+      final shownProject = ShownProject();
+      await open(
+        tester,
+        tracker: TrackerBook.new,
+        shownProject: shownProject,
+        snapshot: now(1),
       );
-      try {
-        await open(
-          tester,
-          tracker: TrackerBook.new,
-          todo: todo,
-          snapshot: now(1),
-        );
-        tester.view.physicalSize = const Size(280, 420);
-        todo.showProject(project);
-        await tester.runAsync(pumpEventQueue);
-        await tester.pumpAndSettle();
-        Finder task(int number) => find.descendant(
-          of: find.byType(SideFit),
-          matching: find.text('Task $number'),
-        );
-        final card = find.byType(TrackerTaskCard);
-        await ontoCard(tester, task(3), card);
-        final before = tester.getRect(task(3));
-        final beside = tester.getTopLeft(card).dy - before.top;
+      tester.view.physicalSize = const Size(280, 420);
+      shownProject.show(project);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      Finder task(int number) => find.descendant(
+        of: find.byType(SideFit),
+        matching: find.text('Task $number'),
+      );
+      final card = find.byType(TrackerTaskCard);
+      await ontoCard(tester, task(3), card);
+      final before = tester.getRect(task(3));
+      final beside = tester.getTopLeft(card).dy - before.top;
 
-        helper.reply('tracker_list', listed(2));
-        helper.publish(now(2));
-        await tester.runAsync(pumpEventQueue);
-        await tester.pump();
-        await tester.pump();
-        await tester.pump();
+      helper.reply('tracker_list', listed(2));
+      helper.publish(now(2));
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
 
-        expect(task(2), findsNothing, reason: 'gone from the list');
-        expect(tester.getRect(task(3)).top, lessThan(before.top));
-        expect(card, findsOneWidget);
-        expect(
-          tester.getTopLeft(card).dy - tester.getRect(task(3)).top,
-          moreOrLessEquals(beside, epsilon: 0.5),
-          reason: 'the card went up with its task',
-        );
-      } finally {
-        await closeTodoBook(tester, todo);
-      }
+      expect(task(2), findsNothing, reason: 'gone from the list');
+      expect(tester.getRect(task(3)).top, lessThan(before.top));
+      expect(card, findsOneWidget);
+      expect(
+        tester.getTopLeft(card).dy - tester.getRect(task(3)).top,
+        moreOrLessEquals(beside, epsilon: 0.5),
+        reason: 'the card went up with its task',
+      );
     });
 
     // The owner on the trial of task 427, 2026-12-21: «не сжимается при
@@ -4307,93 +4266,79 @@ void main() {
         'aliases': <String, Object?>{},
         'notes': null,
       });
-      final todo = TodoBook(
-        settle: const Duration(hours: 1),
-        finder: findTodoAtOnce,
-      );
-      try {
-        await open(
-          tester,
-          tracker: TrackerBook.new,
-          todo: todo,
-          snapshot: snapshotJson(
-            settings: settingsJson(
-              compactBlocks: [
-                compactBlockJson(CompactBlockKind.trackerWorking.name),
-                compactBlockJson(CompactBlockKind.processes.name),
-                for (final kind in CompactBlockKind.values)
-                  if (kind != CompactBlockKind.trackerWorking &&
-                      kind != CompactBlockKind.processes)
-                    compactBlockJson(kind.name, shown: false),
-              ],
-            ),
-            topConsumers: [
-              for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+      final shownProject = ShownProject();
+      await open(
+        tester,
+        tracker: TrackerBook.new,
+        shownProject: shownProject,
+        snapshot: snapshotJson(
+          settings: settingsJson(
+            compactBlocks: [
+              compactBlockJson(CompactBlockKind.trackerWorking.name),
+              compactBlockJson(CompactBlockKind.processes.name),
+              for (final kind in CompactBlockKind.values)
+                if (kind != CompactBlockKind.trackerWorking &&
+                    kind != CompactBlockKind.processes)
+                  compactBlockJson(kind.name, shown: false),
             ],
           ),
-        );
-        tester.view.physicalSize = const Size(280, 420);
-        todo.showProject(project);
-        await tester.runAsync(pumpEventQueue);
-        await tester.pumpAndSettle();
-        final working = find.byKey(
-          const ValueKey(CompactBlockKind.trackerWorking),
-        );
-        final processes = find.byKey(
-          const ValueKey(CompactBlockKind.processes),
-        );
-        expect(
-          tester.getTopLeft(working).dy,
-          lessThan(tester.getTopLeft(processes).dy),
-          reason: 'In progress over the processes',
-        );
-        List<Rect> side() => [
-          tester.getRect(working),
-          tester.getRect(processes),
-        ];
-        final before = side();
-        // On the heading's words, away from its button and any row's card.
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        await mouse.addPointer(location: Offset.zero);
-        addTearDown(mouse.removePointer);
-        await mouse.moveTo(tester.getTopLeft(working) + const Offset(60, 10));
-        await tester.pumpAndSettle();
-        expect(side(), before, reason: 'the pointer alone moves nothing');
-        final window = tester
-            .widget<TrackerWorkingBlock>(find.byType(TrackerWorkingBlock))
-            .window;
+          topConsumers: [for (var i = 0; i < 30; i++) process('p$i', 100 + i)],
+        ),
+      );
+      tester.view.physicalSize = const Size(280, 420);
+      shownProject.show(project);
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
+      final working = find.byKey(
+        const ValueKey(CompactBlockKind.trackerWorking),
+      );
+      final processes = find.byKey(const ValueKey(CompactBlockKind.processes));
+      expect(
+        tester.getTopLeft(working).dy,
+        lessThan(tester.getTopLeft(processes).dy),
+        reason: 'In progress over the processes',
+      );
+      List<Rect> side() => [tester.getRect(working), tester.getRect(processes)];
+      final before = side();
+      // On the heading's words, away from its button and any row's card.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getTopLeft(working) + const Offset(60, 10));
+      await tester.pumpAndSettle();
+      expect(side(), before, reason: 'the pointer alone moves nothing');
+      final window = tester
+          .widget<TrackerWorkingBlock>(find.byType(TrackerWorkingBlock))
+          .window;
 
-        window.setTrackerWaitingOnly(true);
-        await tester.pump();
-        await tester.pump();
-        expect(find.text('Task 2'), findsNothing);
-        final shrunk = side();
-        expect(shrunk.first.height, lessThan(before.first.height));
-        expect(
-          shrunk.last.height,
-          greaterThan(before.last.height),
-          reason: 'the processes took the room at once',
-        );
+      window.setTrackerWaitingOnly(true);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Task 2'), findsNothing);
+      final shrunk = side();
+      expect(shrunk.first.height, lessThan(before.first.height));
+      expect(
+        shrunk.last.height,
+        greaterThan(before.last.height),
+        reason: 'the processes took the room at once',
+      );
 
-        window.setTrackerWaitingOnly(false);
-        await tester.pump();
-        await tester.pump();
-        expect(find.text('Task 2'), findsOneWidget);
-        expect(side(), before, reason: 'back as it stood');
+      window.setTrackerWaitingOnly(false);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Task 2'), findsOneWidget);
+      expect(side(), before, reason: 'back as it stood');
 
-        window.setTrackerWaitingOnly(true);
-        await tester.pump();
-        await tester.pump();
-        await mouse.moveTo(const Offset(270, 415));
-        await tester.pumpAndSettle();
-        await mouse.removePointer();
-        await tester.pumpAndSettle();
-        expect(side(), shrunk, reason: 'the pointer gone, nothing moves');
-        window.setTrackerWaitingOnly(false);
-        await tester.pumpAndSettle();
-      } finally {
-        await closeTodoBook(tester, todo);
-      }
+      window.setTrackerWaitingOnly(true);
+      await tester.pump();
+      await tester.pump();
+      await mouse.moveTo(const Offset(270, 415));
+      await tester.pumpAndSettle();
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      expect(side(), shrunk, reason: 'the pointer gone, nothing moves');
+      window.setTrackerWaitingOnly(false);
+      await tester.pumpAndSettle();
     });
 
     // The owner, 2026-12-19: «блок выпуска не расширяется, когда
@@ -4481,79 +4426,72 @@ void main() {
             ],
             'next': null,
           });
-        final todo = TodoBook(
-          settle: const Duration(hours: 1),
-          finder: findTodoAtOnce,
-        );
-        try {
-          await open(
-            tester,
-            tracker: TrackerBook.new,
-            todo: todo,
-            snapshot: snapshotJson(
-              settings: settingsJson(
-                compactBlocks: [
-                  for (final shown in CompactBlockKind.values)
-                    compactBlockJson(
-                      shown.name,
-                      shown:
-                          shown == CompactBlockKind.trackerReleases ||
-                          shown == CompactBlockKind.processes,
-                    ),
-                ],
-              ),
-              topConsumers: [
-                for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+        final shownProject = ShownProject();
+        await open(
+          tester,
+          tracker: TrackerBook.new,
+          shownProject: shownProject,
+          snapshot: snapshotJson(
+            settings: settingsJson(
+              compactBlocks: [
+                for (final shown in CompactBlockKind.values)
+                  compactBlockJson(
+                    shown.name,
+                    shown:
+                        shown == CompactBlockKind.trackerReleases ||
+                        shown == CompactBlockKind.processes,
+                  ),
               ],
             ),
-          );
-          tester.view.physicalSize = const Size(280, 420);
-          todo.showProject(project);
-          await tester.runAsync(pumpEventQueue);
-          await tester.pumpAndSettle();
-          final block = find.byKey(
-            const ValueKey(CompactBlockKind.trackerReleases),
-          );
-          final processes = find.byKey(
-            const ValueKey(CompactBlockKind.processes),
-          );
-          expect(find.text('Old 1'), findsNothing);
-          await onto(tester, 'Next');
-          final before = tester.getSize(block).height;
-          final processesBefore = tester.getSize(processes).height;
+            topConsumers: [
+              for (var i = 0; i < 30; i++) process('p$i', 100 + i),
+            ],
+          ),
+        );
+        tester.view.physicalSize = const Size(280, 420);
+        shownProject.show(project);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+        final block = find.byKey(
+          const ValueKey(CompactBlockKind.trackerReleases),
+        );
+        final processes = find.byKey(
+          const ValueKey(CompactBlockKind.processes),
+        );
+        expect(find.text('Old 1'), findsNothing);
+        await onto(tester, 'Next');
+        final before = tester.getSize(block).height;
+        final processesBefore = tester.getSize(processes).height;
 
-          final tick = find.byKey(const Key('tracker-releases-all'));
-          if (byKey) {
-            Focus.of(
-              tester.element(
-                find.descendant(of: tick, matching: find.byType(AgentMark)),
-              ),
-            ).requestFocus();
-            await tester.pump();
-            await tester.sendKeyEvent(LogicalKeyboardKey.space);
-          } else {
-            await tester.tap(tick);
-          }
+        final tick = find.byKey(const Key('tracker-releases-all'));
+        if (byKey) {
+          Focus.of(
+            tester.element(
+              find.descendant(of: tick, matching: find.byType(AgentMark)),
+            ),
+          ).requestFocus();
           await tester.pump();
-          await tester.pump();
-          if (late) {
-            expect(find.text('Old 1'), findsNothing, reason: 'not read yet');
-            helper.letGo('tracker_archive');
-            await tester.runAsync(pumpEventQueue);
-            await tester.pump();
-            await tester.pump();
-          }
-
-          expect(
-            tester.getSize(block).height,
-            greaterThan(before),
-            reason: 'took the room the closed ones need at once',
-          );
-          expect(tester.getSize(processes).height, lessThan(processesBefore));
-          expect(find.text('Old 1'), findsOneWidget);
-        } finally {
-          await closeTodoBook(tester, todo);
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        } else {
+          await tester.tap(tick);
         }
+        await tester.pump();
+        await tester.pump();
+        if (late) {
+          expect(find.text('Old 1'), findsNothing, reason: 'not read yet');
+          helper.letGo('tracker_archive');
+          await tester.runAsync(pumpEventQueue);
+          await tester.pump();
+          await tester.pump();
+        }
+
+        expect(
+          tester.getSize(block).height,
+          greaterThan(before),
+          reason: 'took the room the closed ones need at once',
+        );
+        expect(tester.getSize(processes).height, lessThan(processesBefore));
+        expect(find.text('Old 1'), findsOneWidget);
       });
     }
 
@@ -5673,7 +5611,7 @@ void main() {
         'charts3',
         'agents',
         'devices',
-        'todo',
+        'trackerBacklog',
         'worktrees',
         'changes',
         'git',
@@ -5689,6 +5627,7 @@ void main() {
         'trackerRoutineManual',
         'trackerRoutineOnce',
         'trackerRoutineArchive',
+        'queues',
       ]);
     });
 
@@ -5748,7 +5687,7 @@ void main() {
         'alerts',
         'processes',
         'devices',
-        'todo',
+        'trackerBacklog',
         'worktrees',
         'changes',
         'git',
@@ -5764,6 +5703,7 @@ void main() {
         'trackerRoutineManual',
         'trackerRoutineOnce',
         'trackerRoutineArchive',
+        'queues',
       ]);
     });
 
@@ -5790,7 +5730,7 @@ void main() {
         'alerts',
         'processes',
         'devices',
-        'todo',
+        'trackerBacklog',
         'worktrees',
         'changes',
         'git',
@@ -5806,6 +5746,7 @@ void main() {
         'trackerRoutineManual',
         'trackerRoutineOnce',
         'trackerRoutineArchive',
+        'queues',
       ]);
     });
 
@@ -6119,7 +6060,7 @@ void main() {
         'alerts',
         'processes',
         'devices',
-        'todo',
+        'trackerBacklog',
         'worktrees',
         'changes',
         'git',
@@ -6135,6 +6076,7 @@ void main() {
         'trackerRoutineManual',
         'trackerRoutineOnce',
         'trackerRoutineArchive',
+        'queues',
       ]);
     });
   });
@@ -9498,7 +9440,7 @@ void main() {
         );
         for (final (to, line) in [
           // Before the one after it: where it stands, so no copy shows there
-          // (the owner's word of 2026-11-01 for the To Do, «если раздел или
+          // (the owner's word of 2026-11-01 for the task list, «если раздел или
           // задачу нельзя положить в это место, то его/её копия и не должна
           // там появляться»).
           (
@@ -23338,6 +23280,134 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(controller.operationError, isNull);
+    });
+  });
+
+  /// A project's queue, in the tab of its own (task 544): its presses go
+  /// through the panel to the helper, a stop and a removal after a question.
+  group('queues', () {
+    const id = '/p/app\u0000landing';
+
+    Map<String, Object?> holder({bool stopping = false}) => {
+      'token': 't1',
+      'place': 1,
+      'cwd': '/p/app',
+      'label': 'land.sh',
+      'command': ['scripts/land.sh'],
+      'since': fixedCapturedAt,
+      'held_since': fixedCapturedAt,
+      'stopping': stopping,
+    };
+
+    /// The panel with every block of it, the centre on a console of `/p/app`.
+    Future<AppController> openQueues(
+      WidgetTester tester, {
+      List<Object?> queues = const [],
+      List<Object?> proposals = const [],
+    }) async {
+      final shownProject = ShownProject()..show('/p/app');
+      addTearDown(shownProject.dispose);
+      final controller = await open(
+        tester,
+        withCentre: true,
+        shownProject: shownProject,
+        snapshot: snapshotJson(queues: queues, queueProposals: proposals),
+      );
+      // Every block shares the side here, and squeezed among them this one
+      // shows its heading alone; in the window it has its tab to itself.
+      tester.view.physicalSize = const Size(1200, 2000);
+      await tester.pumpAndSettle();
+      return controller;
+    }
+
+    List<Map<String, Object?>> asked(String type) => [
+      for (final request in helper.requests)
+        if (request.type == type) request.payload,
+    ];
+
+    Future<void> press(WidgetTester tester, Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a command is stopped after a question about a command', (
+      tester,
+    ) async {
+      helper.reply('stop_load_run', {'signalled': true});
+      await openQueues(
+        tester,
+        queues: [
+          queueJson(holders: [holder()]),
+        ],
+      );
+      await press(tester, find.byTooltip('Stop the command'));
+      expect(find.text('Stop the command?'), findsOneWidget);
+      expect(
+        find.text('The terminal stays: the command in it ends with code 143.'),
+        findsOneWidget,
+      );
+      expect(asked('stop_load_run'), isEmpty);
+      await press(
+        tester,
+        find.widgetWithText(FilledButton, 'Stop the command'),
+      );
+      expect(asked('stop_load_run'), [
+        {
+          'token': 't1',
+          'queue': {'project': '/p/app', 'name': 'landing'},
+        },
+      ]);
+    });
+
+    testWidgets('a queue is removed from its card, after a question', (
+      tester,
+    ) async {
+      helper.reply('remove_queue', <String, Object?>{});
+      await openQueues(tester, queues: [queueJson()]);
+      final name = find.text('landing');
+      await tester.ensureVisible(name);
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(name));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byType(QueueHoverCard), findsOneWidget);
+      await tester.tap(find.byKey(const Key('queue-remove-$id')));
+      await tester.pumpAndSettle();
+      expect(find.byType(QueueHoverCard), findsNothing);
+      expect(find.text('Remove queue landing?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(asked('remove_queue'), isEmpty);
+
+      await mouse.moveTo(Offset.zero);
+      await tester.pumpAndSettle();
+      await mouse.moveTo(tester.getCenter(name));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('queue-remove-$id')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove the queue'));
+      await tester.pumpAndSettle();
+      expect(asked('remove_queue'), [
+        {'project': '/p/app', 'name': 'landing'},
+      ]);
+    });
+
+    testWidgets('what a session asks is answered from the block', (
+      tester,
+    ) async {
+      helper.reply('answer_queue_proposal', <String, Object?>{});
+      await openQueues(tester, proposals: [queueProposalJson()]);
+      await tester.pump(const Duration(seconds: 1));
+      await press(tester, find.byKey(const Key('queue-allow-ask-1')));
+      expect(asked('answer_queue_proposal'), [
+        {'id': 'ask-1', 'allow': true},
+      ]);
     });
   });
 

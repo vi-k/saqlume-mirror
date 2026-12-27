@@ -4,8 +4,9 @@ import Foundation
 // line of the settings file proposes, and the owner's press on the plaque
 // answers either. Nothing changes before it.
 
-/// The owner's answer on its way to the session that asked.
-struct SettingWord: Equatable, Sendable {
+/// The owner's answer on its way to the session that asked: about a setting,
+/// or about a queue (task 544).
+struct OwnerAnswer: Equatable, Sendable {
     enum Stage: Equatable, Sendable {
         case none
         case boxed(SessionNote)
@@ -114,7 +115,7 @@ extension LiveHelperDaemon {
         for ask in settingAsks.settle({ HelperSettings.field($0)?.get(settings) }) {
             tell(ask, "\(ask.key) is already \(ask.value.literal): nothing is left to ask.")
         }
-        sayAboutSettings()
+        sayAnswers()
         return settingAsks != before
     }
 
@@ -168,7 +169,7 @@ extension LiveHelperDaemon {
         await publishIncidentSnapshot()
         // Now, not at the next cycle: monitoring turned off by this very press
         // leaves no session to tell then.
-        sayAboutSettings()
+        sayAnswers()
         return HelperRouteResponse(type: "setting_ask_answered", payload: ["changed": .bool(change)])
     }
 
@@ -232,7 +233,7 @@ extension LiveHelperDaemon {
         settingAsks.follow { asked in
             Self.asker(asked.holder, row: asked.row, among: sessions, shape: shape).flatMap { isOwn($0) ? $0.id : nil }
         }
-        settingWords.removeAll { Self.asker($0.holder, row: $0.row, among: sessions, shape: shape) == nil }
+        ownerAnswers.removeAll { Self.asker($0.holder, row: $0.row, among: sessions, shape: shape) == nil }
         if watching, !settingLocks.refused.isEmpty {
             let registry = sessionRegistry
             let live = Set(Self.liveHolders(
@@ -244,12 +245,12 @@ extension LiveHelperDaemon {
                 return !live.contains(refused.holder)
             }
         }
-        sayAboutSettings()
+        sayAnswers()
         if settingAsks != before { await publishIncidentSnapshot() }
     }
 
     /// The session that asked as `holder` from `row`, where it is now.
-    private static func asker(
+    static func asker(
         _ holder: String, row: String, among sessions: [TrackedAgentSession], shape: ProcessTreeShape
     ) -> TrackedAgentSession? {
         if case let .session(.codex, thread)? = trackerHolder(holder) {
@@ -260,18 +261,18 @@ extension LiveHelperDaemon {
 
     private func tell(_ ask: SettingAsk, _ words: String) {
         guard let session = ask.session else { return }
-        settingWords.append(SettingWord(
+        ownerAnswers.append(OwnerAnswer(
             id: UUID(), row: session.row, holder: session.holder, text: Self.windowsMark + words))
     }
 
     /// Brings the owner's answers to the sessions: a note while the turn goes,
     /// the window's words once it is over, a note not read by then among them.
-    func sayAboutSettings() {
-        guard !settingWords.isEmpty else { return }
+    func sayAnswers() {
+        guard !ownerAnswers.isEmpty else { return }
         let (sessions, shape) = sessionRegistry.sessionsAndShape()
         let box = settingNoticeBox
         let now = dependencies.clock()
-        for var word in settingWords {
+        for var word in ownerAnswers {
             guard let session = Self.asker(word.holder, row: word.row, among: sessions, shape: shape) else { continue }
             // A codex thread stays who asked; another agent's session goes on
             // under a new id after `/clear`, and its notes with it.
@@ -283,14 +284,16 @@ extension LiveHelperDaemon {
                 let moved = SessionNote(text: boxed.text, holder: holder, process: boxed.process)
                 word.stage = .boxed(moved)
                 guard isWaiting(moved, in: box) else {
-                    settingWords.removeAll { $0.id == word.id }
+                    ownerAnswers.removeAll { $0.id == word.id }
                     continue
                 }
                 note = moved
             }
             // One that waits for a permission reads a note with its next call,
             // and after monitoring is turned off there is no later to wait for.
-            let ear = session.state == .waitingPermission ? .note : session.state.ear
+            // The window types into no session that is not the owner's.
+            let ear = session.state == .waitingPermission || (session.state != .ended && !isOwn(session))
+                ? .note : session.state.ear
             switch (word.stage, ear) {
             case (.sending, _), (_, .shut), (.boxed, .note): break
             case (.none, .note):
@@ -301,32 +304,32 @@ extension LiveHelperDaemon {
                 }
             case (_, .console):
                 if let note, !takeBack(note, from: box) {
-                    settingWords.removeAll { $0.id == word.id }
+                    ownerAnswers.removeAll { $0.id == word.id }
                     continue
                 }
                 word.stage = .none
                 if let refused = word.refusedAt, now.timeIntervalSince(refused) < Self.sessionAskAgain { break }
                 word.stage = .sending
                 let (id, text, process) = (word.id, word.text, session.ownProcess)
-                settingSaying[id] = Task { [weak self] in
+                answerSaying[id] = Task { [weak self] in
                     guard let self else { return }
                     let answer = await self.askWindowToTell(holder, process: process, text)
-                    await self.settingSaid(id, answer)
+                    await self.answerSaid(id, answer)
                 }
             }
-            if let place = settingWords.firstIndex(where: { $0.id == word.id }) { settingWords[place] = word }
+            if let place = ownerAnswers.firstIndex(where: { $0.id == word.id }) { ownerAnswers[place] = word }
         }
     }
 
-    private func settingSaid(_ id: UUID, _ answer: SessionSaying) {
-        settingSaying[id] = nil
-        guard let place = settingWords.firstIndex(where: { $0.id == id }) else { return }
+    private func answerSaid(_ id: UUID, _ answer: SessionSaying) {
+        answerSaying[id] = nil
+        guard let place = ownerAnswers.firstIndex(where: { $0.id == id }) else { return }
         guard answer == .refused else {
-            settingWords.remove(at: place)
+            ownerAnswers.remove(at: place)
             return
         }
-        settingWords[place].stage = .none
-        settingWords[place].refusedAt = dependencies.clock()
+        ownerAnswers[place].stage = .none
+        ownerAnswers[place].refusedAt = dependencies.clock()
     }
 
     /// The box of the owner's answers about settings, taken by the session's

@@ -49,9 +49,9 @@ import 'l10n/app_localizations.dart';
 import 'launch/claude_trust.dart';
 import 'launch/launch_controller.dart';
 import 'launch/limits_poller.dart';
+import 'project/git_ignore_offers.dart';
+import 'project/watched_file.dart';
 import 'project/worktree_facts.dart' show findGit, gitRunner;
-import 'todo/todo_book.dart';
-import 'todo/todo_ignore.dart';
 import 'tracker/tracker_push.dart';
 import 'tracker/tracker_saving.dart';
 import 'tracker/tracker_task_view.dart' show trackerFeedLog;
@@ -60,6 +60,7 @@ import 'window/consent_plaque.dart';
 import 'window/linux_pages.dart';
 import 'window/native_window_memory.dart';
 import 'window/saqlume_app.dart';
+import 'window/shown_project.dart';
 import 'window/window_controller.dart';
 import 'window/window_settings_sync.dart';
 
@@ -524,8 +525,10 @@ Future<void> main() async {
           browse: native.openInBrowser,
         ),
         bottoms: bottoms,
-        // For the app's life: Cmd-Q writes what it holds.
-        todo: TodoBook(ignore: TodoIgnore()),
+        // For the app's life.
+        shownProject: ShownProject(),
+        watchedFiles: WatchedFiles(),
+        gitIgnore: GitIgnoreOffers(),
         launches: launches,
         chooseFolder: native.chooseFolder,
         trackerSaving: trackerSaving,

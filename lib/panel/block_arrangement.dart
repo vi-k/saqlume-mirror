@@ -130,10 +130,11 @@ List<({String name, bool folded})> blockFoldsAsked(
 ];
 
 /// The folds blocks were kept under by builds before their names changed:
-/// the routines' was the periodic tasks' (task 393). Read as the block's
-/// own, let go with it.
+/// the routines' was the periodic tasks' (task 393), the Backlog's was To
+/// Do's (task 584). Read as the block's own, let go with it.
 const _blockFoldsBefore = {
   CompactBlockKind.trackerRoutine: 'block:trackerPeriodic',
+  CompactBlockKind.trackerBacklog: 'block:todo',
 };
 
 bool _foldedFirst(CompactBlockKind kind) => kind == CompactBlockKind.mainFiles;
@@ -143,7 +144,7 @@ bool _foldedFirst(CompactBlockKind kind) => kind == CompactBlockKind.mainFiles;
 /// is carried; not the machine's, which stand the same whatever the centre
 /// shows (task 521).
 bool blockOfProject(CompactBlockKind kind) => switch (kind) {
-  CompactBlockKind.todo ||
+  CompactBlockKind.trackerBacklog ||
   CompactBlockKind.worktrees ||
   CompactBlockKind.changes ||
   CompactBlockKind.git ||
@@ -155,6 +156,7 @@ bool blockOfProject(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.trackerRoutineOnce ||
   CompactBlockKind.trackerRoutine ||
   CompactBlockKind.trackerRoutineArchive ||
+  CompactBlockKind.queues ||
   CompactBlockKind.trackerReleases ||
   CompactBlockKind.trackerDeferred ||
   CompactBlockKind.trackerArchive => true,
@@ -194,7 +196,7 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.charts => AgentSign.chart,
   CompactBlockKind.processes => AgentSign.chip,
   CompactBlockKind.devices => AgentSign.phone,
-  CompactBlockKind.todo => AgentSign.checklist,
+  CompactBlockKind.trackerBacklog => AgentSign.checklist,
   CompactBlockKind.worktrees => AgentSign.tree,
   CompactBlockKind.changes => AgentSign.plusMinus,
   CompactBlockKind.git => AgentSign.branch,
@@ -211,6 +213,7 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.trackerArchive => AgentSign.tickRing,
   CompactBlockKind.mainFiles => AgentSign.folder,
   CompactBlockKind.loadDesk => AgentSign.gauge,
+  CompactBlockKind.queues => AgentSign.queue,
   _ => null,
 };
 
@@ -242,7 +245,7 @@ enum CompactBlockKind {
   /// The open items of the task file of the project whose console is shown.
   /// Last by declaration, which is where a new block starts in the panel
   /// until the owner moves it; no page in the big window either.
-  todo(),
+  trackerBacklog(),
 
   /// The worktrees of the same project, as `git worktree list` names them:
   /// first in the Source Control tab by default. See
@@ -277,7 +280,7 @@ enum CompactBlockKind {
   mainFiles(),
 
   /// The tasks at work of the console's project and the epics and releases
-  /// waiting at a gate, over the tracker block in the To Do tab (task 82).
+  /// waiting at a gate, over the tracker block in the Tracker tab (task 82).
   /// See `docs/records/2026-12-04-tracker-blocks-and-filters-design.md`.
   trackerWorking(),
 
@@ -287,16 +290,16 @@ enum CompactBlockKind {
   trackerRoutine(),
 
   /// The releases of the console's project, open and, chosen, closed, first
-  /// in the To Do tab, over In progress (tasks 82 and 125).
+  /// in the Tracker tab, over In progress (tasks 82 and 125).
   trackerReleases(),
 
   /// The deferred tasks of the console's project, under the Backlog in the
-  /// To Do tab (task 125). See
+  /// Tracker tab (task 125). See
   /// `docs/records/2026-12-05-tracker-tab-rework-design.md`.
   trackerDeferred(),
 
   /// The closed tasks of the console's project, archived or not yet, under
-  /// the Deferred in the To Do tab (task 125).
+  /// the Deferred in the Tracker tab (task 125).
   trackerArchive(),
 
   /// The heavy runs the helper's load desk hands places to, under the
@@ -314,7 +317,10 @@ enum CompactBlockKind {
   trackerRoutineOnce(),
 
   /// Its closed routines, last in the Routines tab (task 522).
-  trackerRoutineArchive();
+  trackerRoutineArchive(),
+
+  /// The queues of the console's project, alone in the Queues tab (task 544).
+  queues();
 
   const CompactBlockKind([this.section]);
   final DashboardSection? section;
@@ -339,7 +345,7 @@ enum CompactBlockKind {
     CompactBlockKind.alerts => words.sectionAlerts,
     CompactBlockKind.processes => words.blockProcesses,
     CompactBlockKind.devices => words.blockDevices,
-    CompactBlockKind.todo => words.blockTodo,
+    CompactBlockKind.trackerBacklog => words.trackerShelfBlock('backlog'),
     CompactBlockKind.worktrees => words.blockWorktrees,
     CompactBlockKind.changes => words.blockChanges,
     CompactBlockKind.git => words.blockGit,
@@ -363,6 +369,7 @@ enum CompactBlockKind {
     CompactBlockKind.trackerArchive => words.trackerShelfBlock('archiveAway'),
     CompactBlockKind.mainFiles => words.blockMainFiles,
     CompactBlockKind.loadDesk => words.blockLoadDesk,
+    CompactBlockKind.queues => words.blockQueues,
     _ => words.compactChartsRow(chartRowNumber!),
   };
 }
@@ -391,8 +398,8 @@ CompactChartChoice? defaultCharts(CompactBlockKind kind) => switch (kind) {
 CompactBlockKind? _kindNamed(String id) => compactBlockNamed(id);
 
 /// The block named [name] in the settings, under its name or one a build
-/// before wrote: the routines were the periodic tasks (task 393). Null for
-/// a name this build does not know.
+/// before wrote: the routines were the periodic tasks (task 393), the Backlog
+/// was To Do (task 584). Null for a name this build does not know.
 CompactBlockKind? compactBlockNamed(Object? name) {
   for (final kind in compactBlockOrder) {
     if (kind.name == name) return kind;
@@ -402,7 +409,10 @@ CompactBlockKind? compactBlockNamed(Object? name) {
 
 /// The names of blocks a build before wrote, read as the blocks they are
 /// now: see [compactBlockNamed].
-const _blocksNamedBefore = {'trackerPeriodic': CompactBlockKind.trackerRoutine};
+const _blocksNamedBefore = {
+  'trackerPeriodic': CompactBlockKind.trackerRoutine,
+  'todo': CompactBlockKind.trackerBacklog,
+};
 
 // Retired chart blocks are replaced by the six new rows on first read. They
 // must not return as unknown blocks on the next settings write.

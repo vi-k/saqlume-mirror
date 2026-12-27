@@ -1241,7 +1241,7 @@ class TrackerFeedState extends State<TrackerFeed> {
     // header's neither.
     final removes = entry.canDelete;
     String tip() =>
-        entry.note ? words.todoTrackerDeleteFile : words.todoTrackerRemoveImage;
+        entry.note ? words.trackerDeleteFile : words.trackerRemoveImage;
     void remove(int at) => widget.onRemovePicture(
       _nameOf(entry),
       entry.pictures[at],
@@ -1354,7 +1354,7 @@ class TrackerFeedState extends State<TrackerFeed> {
           press: () => widget.onReply(
             name,
             entry.caption.isEmpty && entry.pictures.isNotEmpty
-                ? words.todoTrackerPicture
+                ? words.trackerPicture
                 : entry.caption,
           ),
         ),

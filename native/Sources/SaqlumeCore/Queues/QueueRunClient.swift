@@ -293,13 +293,24 @@ final class QueueRunClient {
             case let .failure(refusal): return .refused(refusal.reason)
             }
             var holders: [String] = []
-            for number in 1...now.places {
+            var kept = isKept
+            for number in 1...now.places where !kept {
                 let (taken, result) = lock(number, token: LoadToken.random())
                 if let result { return result }
-                if let taken { return .held(taken) }
-                if let label = files.record(number)?.label { holders.append(label) }
+                if let taken {
+                    // The owner may have held the queue since.
+                    kept = isKept
+                    guard kept else { return .held(taken) }
+                    taken.lock.finish()
+                } else if let label = files.record(number)?.label {
+                    holders.append(label)
+                }
             }
-            let taken = holders.isEmpty ? "no place is free yet" : "taken by " + holders.joined(separator: ", ")
+            let taken = if kept {
+                "the owner holds the queue"
+            } else {
+                holders.isEmpty ? "no place is free yet" : "taken by " + holders.joined(separator: ", ")
+            }
             guard !isInsideAPlace else {
                 return .refused("inside another place already, \(taken), and no helper to tell a wait from a circle")
             }
@@ -449,6 +460,10 @@ final class QueueRunClient {
                 : "\(project) has no queue \(name); its queues: \(names.joined(separator: ", "))"))
         }
     }
+
+    /// Whether the owner holds the queue: with no helper to say so, its own
+    /// note of it does.
+    private var isKept: Bool { LoadDesk.storedHold(in: settings.store.folder(project: project, name: name)) }
 
     /// Whether this process is inside the command of the place taken under
     /// `token`; nil when no place is.

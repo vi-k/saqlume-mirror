@@ -259,8 +259,7 @@ void chosen(GtkNativeDialog* dialog, gint response, gpointer data) {
 // The portal's chooser — under Plasma, KDE's own dialog — answered when the
 // owner closes it, however long that is; the window goes on meanwhile.
 void choose(FlMethodCall* call, GtkFileChooserAction action,
-            const gchar* starting_at, gboolean hidden, const gchar* name,
-            gboolean tasks) {
+            const gchar* starting_at, gboolean hidden, const gchar* name) {
   GtkFileChooserNative* chooser = gtk_file_chooser_native_new(
       nullptr, control_state->window, action, nullptr, nullptr);
   GtkFileChooser* file_chooser = GTK_FILE_CHOOSER(chooser);
@@ -273,20 +272,6 @@ void choose(FlMethodCall* call, GtkFileChooserAction action,
     gtk_file_chooser_set_do_overwrite_confirmation(file_chooser, TRUE);
     gtk_file_chooser_set_create_folders(file_chooser, TRUE);
     if (name != nullptr) gtk_file_chooser_set_current_name(file_chooser, name);
-  }
-  if (tasks) {
-    // A task file is `md`, `markdown`, `txt` or has no extension, as on the
-    // Mac; a pattern cannot say «no extension», so all files stay a choice.
-    GtkFileFilter* filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "Markdown, text");
-    gtk_file_filter_add_pattern(filter, "*.md");
-    gtk_file_filter_add_pattern(filter, "*.markdown");
-    gtk_file_filter_add_pattern(filter, "*.txt");
-    gtk_file_chooser_add_filter(file_chooser, filter);
-    GtkFileFilter* all = gtk_file_filter_new();
-    gtk_file_filter_set_name(all, "*");
-    gtk_file_filter_add_pattern(all, "*");
-    gtk_file_chooser_add_filter(file_chooser, all);
   }
   auto* choice = g_new0(Choice, 1);
   choice->call = FL_METHOD_CALL(g_object_ref(call));
@@ -534,7 +519,7 @@ gboolean before_quit_late(gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
-// Dart writes the drafts, the To Do files and the journal; the window goes when it
+// Dart writes the drafts and the journal; the window goes when it
 // says so, or after three seconds.
 void ask_before_quit() {
   const guint step = ++control_state->quit_step;
@@ -915,20 +900,17 @@ void method_called(FlMethodChannel* channel, FlMethodCall* call,
   if (strcmp(method, "chooseFolder") == 0) {
     choose(call, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
            string_argument(arguments, "startingAt"),
-           bool_argument(arguments, "hidden"), nullptr, FALSE);
+           bool_argument(arguments, "hidden"), nullptr);
   } else if (strcmp(method, "keyboardLayouts") == 0) {
     g_autoptr(FlValue) layouts = keyboard_layouts(keyboard_group());
     respond(call, layouts);
-  } else if (strcmp(method, "chooseTodoFile") == 0) {
-    choose(call, GTK_FILE_CHOOSER_ACTION_OPEN,
-           string_argument(arguments, "startingAt"), FALSE, nullptr, TRUE);
   } else if (strcmp(method, "chooseCommandFile") == 0) {
     choose(call, GTK_FILE_CHOOSER_ACTION_OPEN,
-           string_argument(arguments, "startingAt"), FALSE, nullptr, FALSE);
-  } else if (strcmp(method, "chooseNewTodoFile") == 0) {
+           string_argument(arguments, "startingAt"), FALSE, nullptr);
+  } else if (strcmp(method, "chooseNewFile") == 0) {
     choose(call, GTK_FILE_CHOOSER_ACTION_SAVE,
            string_argument(arguments, "startingAt"), FALSE,
-           string_argument(arguments, "name"), FALSE);
+           string_argument(arguments, "name"));
   } else if (strcmp(method, "clipboardFiles") == 0) {
     gtk_clipboard_request_uris(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD),
                                files_received, g_object_ref(call));

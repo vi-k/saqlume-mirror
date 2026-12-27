@@ -4,8 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../l10n/app_localizations.dart';
-import '../../todo/todo_book.dart';
-import '../../todo/todo_rows.dart' show TodoNote;
+import '../../shared/row_parts.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_filter.dart';
 import '../../tracker/tracker_filter_menu.dart';
@@ -13,6 +12,7 @@ import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_row_entries.dart';
 import '../../tracker/tracker_rows.dart';
 import '../../tracker/tracker_sessions.dart' show trackerHeardLive;
+import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
 import '../block_menu.dart';
@@ -37,7 +37,7 @@ import 'tracker_new_hidden.dart';
 class TrackerWorkingBlock extends StatefulWidget {
   const TrackerWorkingBlock({
     super.key,
-    required this.book,
+    required this.shown,
     required this.window,
     this.links,
     this.tracker,
@@ -48,7 +48,7 @@ class TrackerWorkingBlock extends StatefulWidget {
   });
 
   /// Says whose console the centre shows, and takes a task's ▶ there.
-  final TodoBook book;
+  final ShownProject shown;
   final WindowController window;
 
   /// Opens a row's tab beside the console.
@@ -104,27 +104,27 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      widget.book,
+      widget.shown,
       _waitingOnly,
       _byDay,
       ?widget.tracker,
     ]),
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
-      final project = widget.book.shownProject;
+      final project = widget.shown.project;
       final tracker = widget.tracker;
       // As the tracker block says it: no console, no helper, no tracker.
       final note = project == null
-          ? words.todoBlockNoConsole
+          ? words.blockNoConsole
           : tracker == null || !tracker.connected
-          ? words.todoTrackerNeedsHelper
+          ? words.trackerNeedsHelper
           : !tracker.hasFolder(project)
           ? words.trackerWorkingNoTracker
           : null;
       if (note != null || project == null || tracker == null) {
         return CompactBlock.body(
           title: words.blockTrackerWorking,
-          body: TodoNote(note!),
+          body: BlockNote(note!),
         );
       }
       return _block(context, words, project, tracker);
@@ -232,7 +232,7 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
           KeyedSubtree(
             key: const Key('tracker-working-rows'),
             child: none
-                ? TodoNote(
+                ? BlockNote(
                     filter.narrows && !nothing(const TrackerFilter())
                         ? words.trackerAllHidden
                         : only
@@ -259,7 +259,7 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
                               ),
                             );
                           },
-                    onSend: widget.book.shownSend,
+                    onSend: widget.shown.send,
                     // At its place in the centre: the console of the session at
                     // work on it (task 125), its Conversation first (task 238).
                     onOpen: (number) => widget.links?.pressNumber(

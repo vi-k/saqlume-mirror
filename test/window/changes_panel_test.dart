@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,7 +5,6 @@ import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/changes/changes_side.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_view.dart';
-import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart' show trackerChangesTabPath;
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/tab_rail.dart';
@@ -19,7 +16,6 @@ import '../support/fake_native_host.dart';
 import '../support/right_fold.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/task_changes_fakes.dart';
-import '../support/todo_io.dart';
 import '../support/window_app.dart';
 
 /// The changes of a task or a session over the whole centre, and their list
@@ -65,7 +61,6 @@ void main() {
     WidgetTester tester, {
     WindowLayout? layout,
     Size size = const Size(1700, 900),
-    TodoBook? todo,
   }) async {
     final opened = await openWindow(
       tester,
@@ -77,7 +72,6 @@ void main() {
       ),
       snapshot: snapshotJson(),
       world: world,
-      todo: todo,
     );
     await settle(tester);
     return opened;
@@ -152,8 +146,8 @@ void main() {
     book.choose(const ChangesStretches(2, 2));
     await settle(tester);
 
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    expect(openTab(tester), PanelTab.todo);
+    await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+    expect(openTab(tester), PanelTab.tracker);
     expect(diff, findsOneWidget);
     await hostSays(tester, 'toggleTab', {'tab': 'changes'});
     expect(list, findsOneWidget);
@@ -253,36 +247,5 @@ void main() {
         await opened.consoles.conductor.releaseAll();
       });
     }
-  });
-
-  testWidgets('a task typed in the To Do tab is added as they open over it, '
-      'and the console has the keys', (tester) async {
-    final root = Directory.systemTemp.createTempSync('window_changes_todo');
-    addTearDown(() => root.deleteSync(recursive: true));
-    final folder = root.resolveSymbolicLinksSync();
-    final file = File('$folder/todo.md')..writeAsStringSync('- [ ] a\n');
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
-    world.folders[job] = folder;
-    final opened = await open(tester, todo: book);
-    opened.window.setTodoFile(folder, file.path);
-    final document = book.open(file.path);
-    await settleTodoIo(tester, () => document.state is TodoReady);
-    await tester.pump();
-    await hostSays(tester, 'toggleTab', {'tab': 'todo'});
-    final newTask = find.byKey(const Key('todo-new'));
-    expect(
-      tester.widget<TextField>(newTask).focusNode!.hasPrimaryFocus,
-      isTrue,
-    );
-    await tester.enterText(newTask, 'b');
-
-    await changes(tester, opened);
-    expect(openTab(tester), PanelTab.changes);
-    expect(document.text, '- [ ] a\n- b\n');
-    await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
   });
 }

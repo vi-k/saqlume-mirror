@@ -161,7 +161,7 @@ final class ConsentPanel {
   private let clock: () -> TimeInterval
   /// The sound of a press that came before [armDelay] was out: it answers
   /// nothing, and the owner hears that it did not. The owner's choice of
-  /// 2026-11-03, the error sound the To Do rows already make.
+  /// 2026-11-03, the error sound.
   private let beep: () -> Void
   /// When a press starts to count; never while the panel is down.
   private var armedAt = TimeInterval.infinity

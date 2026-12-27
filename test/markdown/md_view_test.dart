@@ -15,9 +15,9 @@ import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart';
 import 'package:saqlume/markdown/md_layout.dart';
 import 'package:saqlume/markdown/md_view.dart';
-import 'package:saqlume/todo/todo_book.dart';
+import 'package:saqlume/project/watched_file.dart';
 
-import '../support/todo_io.dart';
+import '../support/real_io.dart';
 import 'md_grid_helpers.dart';
 
 void main() {
@@ -27,7 +27,7 @@ void main() {
   late List<String> tabbed;
   late List<Uri> opened;
   late ConsoleLinks links;
-  late TodoBook book;
+  late WatchedFiles files;
   final grid = find.byType(MdGridView);
 
   setUp(() {
@@ -48,25 +48,25 @@ void main() {
             tabbed.add(path);
             return true;
           };
-    book = TodoBook(settle: Duration.zero);
+    files = WatchedFiles();
+    addTearDown(files.dispose);
   });
 
   tearDown(() => room.deleteSync(recursive: true));
 
-  /// A case over the view of `a.md`; the book is closed at the end inside
-  /// the case, its file work being real I/O.
+  /// A case over the view of `a.md`.
   void viewTest(
     String description,
     Future<void> Function(WidgetTester) body, {
     TestVariant<Object?> variant = const DefaultTestVariant(),
   }) {
     testWidgets(description, variant: variant, (tester) async {
-      await closingTodoBook(tester, () => book, () => body(tester));
+      await body(tester);
     });
   }
 
   /// The view of `a.md` holding [text], in a window of [size], once read.
-  Future<TodoDocument> show(
+  Future<WatchedFile> show(
     WidgetTester tester,
     String text, {
     Size size = const Size(600, 400),
@@ -85,7 +85,7 @@ void main() {
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final document = book.open(path);
+    final document = files.hold(path);
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('en'),
@@ -109,7 +109,7 @@ void main() {
         ),
       ),
     );
-    await settleTodoIo(tester, () => document.state is TodoReady);
+    await settleIo(tester, () => document.state == WatchedFileState.ready);
     await tester.pump();
     return document;
   }
@@ -139,7 +139,7 @@ void main() {
     /// against [base].
     Future<void> again(
       WidgetTester tester,
-      TodoDocument document, {
+      WatchedFile document, {
       required MdLook look,
       String? base,
       ValueChanged<int>? onPlace,
@@ -420,7 +420,7 @@ void main() {
       for (final i in [20, 72, 78]) {
         lines[i - 1] = 'new $i';
       }
-      final document = TodoDocument.fixed(path, '${lines.join('\n')}\n');
+      final document = WatchedFile.fixed(path, '${lines.join('\n')}\n');
       final told = <(int, int)>[];
       final places = <int>[];
       Future<void> go(({int index, int number})? change) async {
@@ -501,7 +501,7 @@ void main() {
       );
       expect(mdGridUnder(tester, grid).numbers, ['1  ', '2  ']);
       File(path).writeAsStringSync('a\nB\n');
-      await settleTodoIo(tester, () => document.text == 'a\nB\n');
+      await settleIo(tester, () => document.text == 'a\nB\n');
       await tester.pump();
       expect(drawn(tester), ['a', 'b', 'B']);
       expect(mdGridUnder(tester, grid).numbers, ['1  ', '  -', '2 +']);
@@ -519,7 +519,7 @@ void main() {
         File(path).writeAsStringSync('x\ny\n');
       };
       File(path).writeAsStringSync('x\n');
-      await settleTodoIo(tester, () => document.text == 'x\ny\n');
+      await settleIo(tester, () => document.text == 'x\ny\n');
       await tester.pump();
       expect(drawn(tester), ['x', 'y']);
     });
@@ -760,7 +760,7 @@ void main() {
     const second = 'var a = 1;\nvar c = 3;\n';
     final before = document.reads;
     File(path).writeAsStringSync(second);
-    await settleTodoIo(tester, () => document.reads > before);
+    await settleIo(tester, () => document.reads > before);
     await tester.pump();
     expect(asked.map((ask) => ask.$1), ['dart: $first', 'dart: $second']);
     expect(drawn(tester), ['var a = 1;', 'var c = 3;']);
@@ -930,7 +930,7 @@ void main() {
       ..renameSync(path);
     // The `.tmp` written is a change in the folder too: its re-read can come
     // before the rename and read the old text.
-    await settleTodoIo(tester, () => document.text == recoloured);
+    await settleIo(tester, () => document.text == recoloured);
     await tester.pump();
     expect(drawn(tester), ['ok green']);
     expect(foregroundAt(3), 1);
@@ -999,7 +999,7 @@ void main() {
       jump: (line: 3, anchor: null, number: 1),
       onPlace: places.add,
     );
-    Future<void> readAway(String first) => settleTodoIo(
+    Future<void> readAway(String first) => settleIo(
       tester,
       () => drawn(tester).isNotEmpty && drawn(tester).first.startsWith(first),
     );
@@ -1029,7 +1029,7 @@ void main() {
     File('$path.tmp')
       ..writeAsStringSync(again)
       ..renameSync(path);
-    await settleTodoIo(tester, () => document.text == again);
+    await settleIo(tester, () => document.text == again);
     await readAway('row');
     expect(drawn(tester), isNotEmpty);
     expect(
@@ -1053,7 +1053,7 @@ void main() {
     ].join('\n\n');
     expect(text.length, greaterThan(mdReadAwayFrom));
     await show(tester, text, size: const Size(1000, 400), look: MdLook.text);
-    await settleTodoIo(
+    await settleIo(
       tester,
       () => drawn(tester).isNotEmpty && drawn(tester).first == 'Part 0',
     );
@@ -1084,7 +1084,7 @@ void main() {
         look: MdLook.text,
         plain: plain,
       );
-      await settleTodoIo(
+      await settleIo(
         tester,
         () => drawn(tester).isNotEmpty && drawn(tester).first.startsWith(first),
       );
@@ -1114,7 +1114,7 @@ void main() {
     File('$path.tmp')
       ..writeAsStringSync('new\n')
       ..renameSync(path);
-    await settleTodoIo(tester, () => document.text == 'new\n');
+    await settleIo(tester, () => document.text == 'new\n');
     await tester.pump();
     expect(drawn(tester), ['new']);
   });
@@ -1122,7 +1122,7 @@ void main() {
   viewTest('a deleted file keeps its last text under a note', (tester) async {
     final document = await show(tester, 'kept\n');
     File(path).deleteSync();
-    await settleTodoIo(tester, () => document.state is TodoMissing);
+    await settleIo(tester, () => document.state == WatchedFileState.missing);
     await tester.pump();
     expect(drawn(tester), ['kept']);
     expect(

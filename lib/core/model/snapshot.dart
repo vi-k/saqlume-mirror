@@ -5,6 +5,7 @@ import 'host_sample.dart';
 import 'incident.dart';
 import 'limit_call.dart';
 import 'load_desk.dart';
+import 'project_queue.dart';
 import 'protocol_values.dart';
 import 'rate_limits.dart';
 import 'routine_task.dart';
@@ -362,6 +363,8 @@ class Snapshot {
     this.settingAsks = const [],
     this.settingAsksMore = 0,
     this.loadDesk,
+    this.queues,
+    this.queueProposals = const [],
     this.presence,
   });
 
@@ -531,6 +534,14 @@ class Snapshot {
   /// the desk is up, and when this build cannot read it. See [LoadDesk].
   final LoadDesk? loadDesk;
 
+  /// The projects' queues, by project and name (task 544). Null from a helper
+  /// that shows none: it would take a press on a queue for one on the runs'
+  /// desk, so nothing is offered then.
+  final List<ProjectQueue>? queues;
+
+  /// What sessions ask the owner about queues, the oldest first.
+  final List<QueueProposal> queueProposals;
+
   /// Whether the owner is at the Mac and why runs for while he is away do
   /// not go (task 152); none while no task waits for that, and from a
   /// helper that predates it.
@@ -607,6 +618,8 @@ class Snapshot {
       settingAsks: settingAsks,
       settingAsksMore: settingAsksMore,
       loadDesk: loadDesk,
+      queues: queues,
+      queueProposals: queueProposals,
       presence: presence,
     );
   }
@@ -788,6 +801,16 @@ class Snapshot {
       _ => 0,
     },
     loadDesk: LoadDesk.tryFromJson(json['load_desk']),
+    queues: switch (json['queues']) {
+      final List<Object?> queues => List.unmodifiable([
+        for (final queue in queues) ?ProjectQueue.tryFromJson(queue),
+      ]),
+      _ => null,
+    },
+    queueProposals: List.unmodifiable([
+      if (json['queue_proposals'] case final List<Object?> proposals)
+        for (final proposal in proposals) ?QueueProposal.tryFromJson(proposal),
+    ]),
     presence: OwnerPresence.tryFromJson(json['presence']),
   );
 

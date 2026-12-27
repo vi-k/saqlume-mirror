@@ -11,7 +11,7 @@ import '../../l10n/app_localizations.dart';
 import '../../project/worktree_list.dart';
 import '../../project/worktree_watch.dart';
 import '../../shared/dialogs/worktree_remove_dialog.dart';
-import '../../todo/todo_book.dart';
+import '../../window/shown_project.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
 import '../block_fold.dart' show BlockNamesProject;
 import '../compact_block.dart';
@@ -70,7 +70,7 @@ bool isFreshWorktree(Worktree worktree) {
 }
 
 /// The checkouts of the project whose console is in the centre
-/// ([TodoBook.shownProject]), as `git worktree list` names them: the main
+/// ([ShownProject.project]), as `git worktree list` names them: the main
 /// checkout first, then each worktree wherever its folder is.
 ///
 /// A row says the folder's name, the branch when the name does not say it,
@@ -88,7 +88,7 @@ bool isFreshWorktree(Worktree worktree) {
 class WorktreesBlock extends StatefulWidget {
   const WorktreesBlock({
     super.key,
-    required this.book,
+    required this.shown,
     required this.sessions,
     required this.home,
     this.onHover,
@@ -104,7 +104,7 @@ class WorktreesBlock extends StatefulWidget {
   });
 
   /// Whose project is in the centre.
-  final TodoBook book;
+  final ShownProject shown;
 
   /// The sessions whose folders are matched to the checkouts.
   final List<AgentSession> sessions;
@@ -187,11 +187,11 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.book, _watch]),
+    listenable: Listenable.merge([widget.shown, _watch]),
     builder: (context, _) {
       // Told while building: [WorktreeWatch.follow] reads the list at once
       // and tells nobody until git answers.
-      _watch.follow(widget.book.shownProject);
+      _watch.follow(widget.shown.project);
       return _block(context);
     },
   );
@@ -203,7 +203,7 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
     if (project == null) {
       return CompactBlock(
         title: words.blockWorktrees,
-        empty: words.todoBlockNoConsole,
+        empty: words.blockNoConsole,
         rows: const [],
       );
     }

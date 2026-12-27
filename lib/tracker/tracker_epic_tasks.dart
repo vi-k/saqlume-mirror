@@ -12,7 +12,7 @@ import '../panel/blocks/agents_block.dart' show markCalling;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart' show BlockFoldMark;
 import '../shared/app_buttons.dart' show HoverGround, PlainPress;
-import '../todo/todo_text.dart' show todoBaseName;
+import '../shared/path_names.dart';
 import '../window/project_page_layout.dart';
 import 'tracker_book.dart';
 import 'tracker_done.dart';
@@ -161,8 +161,8 @@ class TrackerPlates {
     );
     return [
       for (final (wrong, says) in [
-        (item.duplicate, words.todoTrackerTwoFolders),
-        (item.headerBroken, words.todoTrackerHeaderBroken),
+        (item.duplicate, words.trackerTwoFolders),
+        (item.headerBroken, words.trackerHeaderBroken),
       ])
         if (wrong)
           Text(
@@ -282,7 +282,7 @@ class TrackerPlates {
       switch (book.archiveProblem(project)) {
         final problem? => Text(
           [
-            if (named) todoBaseName(project),
+            if (named) pathBaseName(project),
             words.trackerArchiveProblem(trackerRefusalReason(words, problem)),
           ].join(': '),
           key: ValueKey('tracker-working-archive-problem:$project'),
@@ -323,7 +323,7 @@ class TrackerPlates {
                   // соответствующих блоков» (the owner, 2026-12-26).
                   block: item.status == TrackerStatus.deferred
                       ? CompactBlockKind.trackerDeferred
-                      : CompactBlockKind.todo,
+                      : CompactBlockKind.trackerBacklog,
                   epic: paint,
                   brief: true,
                 ),

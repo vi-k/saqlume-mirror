@@ -762,6 +762,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     nonisolated let loadDeskWiring = LoadDeskWiring()
     /// The desk as it last changed, shown by every snapshot published.
     var loadDeskShown: LoadDeskState?
+    /// The projects' queues as they last changed (task 544), and what sessions
+    /// ask of the owner about them.
+    var queuesShown: [ProjectQueueState]?
+    var queueAsks = QueueAsks()
     /// What the last cycle measured of heavy runs, laid over the desk by
     /// every snapshot published (task 150): its own field, as every grant
     /// replaces `loadDeskShown` with the desk's bare state.
@@ -889,12 +893,13 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var settingLocks = SettingLocks()
     /// Why the line of one of them could not be written, once told.
     var settingLinesTrouble: String?
-    /// The changes of them that wait for the owner's press, and what the
-    /// sessions that asked are yet to be told.
+    /// The changes of them that wait for the owner's press.
     var settingAsks = SettingAsks(mark: String(UUID().uuidString.prefix(8)).lowercased())
-    var settingWords: [SettingWord] = []
+    /// The owner's answers on their way to the sessions: about settings and
+    /// about queues (task 544).
+    var ownerAnswers: [OwnerAnswer] = []
     /// What the window is asked to type of them now.
-    var settingSaying: [UUID: Task<Void, Never>] = [:]
+    var answerSaying: [UUID: Task<Void, Never>] = [:]
     /// What follows a change of the settings, one after another
     /// (`followUp`), and the keys that wait for it.
     var followingUp: Task<Void, Never>?

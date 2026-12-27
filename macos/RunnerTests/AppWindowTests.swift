@@ -269,7 +269,7 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertEqual(items.prefix(3).map(\.keyEquivalent), ["1", "2", ""])
     // The right panel's tabs in a submenu of their own, the owner's word of
     // 2026-11-02 «давай выделим отдельный раздел Панели».
-    XCTAssertEqual(items[2].submenu?.items.count, 6)
+    XCTAssertEqual(items[2].submenu?.items.count, 7)
     XCTAssertTrue(items[7].isSeparatorItem)
     XCTAssertEqual(items[8].title, "Enter Full Screen")
     // Under ⌘ alone, the owner's word of 2026-10-28: the pages on ⌘1 and
@@ -285,8 +285,8 @@ final class ViewMenuTests: XCTestCase {
 
   /// The right panel's tabs under «Panels», in the order of their buttons,
   /// each on a letter under ⌃⌘: ⌃⌘H Health, first by the owner's task 29,
-  /// ⌃⌘E Explorer, ⌃⌘G Source Control, ⌃⌘T To Do, ⌃⌘S Routines,
-  /// ⌃⌘C Changes. Letters to remember them by, under two
+  /// ⌃⌘E Explorer, ⌃⌘G Source Control, ⌃⌘T Tracker, ⌃⌘S Routines,
+  /// ⌃⌘U Queues, ⌃⌘C Changes. Letters to remember them by, under two
   /// modifiers so that a slip of the hand never meets ⌘Q or ⌘W: the owner's word of
   /// 2026-11-06 «клавиши надо поменять. думаю, сделать буквенные […] опасно
   /// делать с одним Cmd», and of 2026-11-07 «ставь клавиши как
@@ -299,8 +299,8 @@ final class ViewMenuTests: XCTestCase {
 
     XCTAssertEqual(
       panels.map(\.title),
-      ["Health", "Explorer", "Source Control", "To Do", "Routines", "Changes"])
-    XCTAssertEqual(panels.map(\.keyEquivalent), ["h", "e", "g", "t", "s", "c"])
+      ["Health", "Explorer", "Source Control", "Tracker", "Routines", "Queues", "Changes"])
+    XCTAssertEqual(panels.map(\.keyEquivalent), ["h", "e", "g", "t", "s", "u", "c"])
     XCTAssertTrue(
       panels.allSatisfy { $0.keyEquivalentModifierMask == [.control, .command] })
     for item in panels {
@@ -328,7 +328,7 @@ final class ViewMenuTests: XCTestCase {
       XCTAssertTrue(menu.validateMenuItem(item), item.title)
       _ = item.target?.perform(item.action, with: item)
     }
-    XCTAssertEqual(toggled, ["health", "explorer", "source", "todo", "routines", "changes"])
+    XCTAssertEqual(toggled, ["health", "explorer", "source", "tracker", "routines", "queues", "changes"])
   }
 
   /// The bottom terminal's item stands after «Panels», on ⌘J as in VS
@@ -612,7 +612,7 @@ final class ViewMenuTests: XCTestCase {
     let panels = try XCTUnwrap(items[2].submenu?.items)
     XCTAssertEqual(
       panels.map(\.title),
-      ["Здоровье", "Explorer", "Source Control", "To Do", "Routines", "Changes"])
+      ["Здоровье", "Explorer", "Source Control", "Tracker", "Routines", "Queues", "Changes"])
     XCTAssertEqual(items[5].title, "Animation")
     XCTAssertEqual(items[6].title, "Signs")
   }
@@ -896,8 +896,8 @@ final class ViewMenuTests: XCTestCase {
         animation: "Анимация", signs: "Значки",
         robots: "Роботы", cups: "Чашки",
         openInEditor: "Открыть в редакторе кода", revealInFinder: "Показать в Finder",
-        explorer: "Проводник", source: "Source Control", todo: "To Do",
-        routines: "Сценарии", changesTab: "Изменения", panels: "Панели"))
+        explorer: "Проводник", source: "Source Control", tracker: "Трекер",
+        routines: "Сценарии", queues: "Очереди", changesTab: "Изменения", panels: "Панели"))
 
     let items = try XCTUnwrap(main.items[2].submenu?.items)
     XCTAssertEqual(
@@ -906,7 +906,7 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertEqual(items[2].submenu?.title, "Панели")
     XCTAssertEqual(
       items[2].submenu?.items.map(\.title),
-      ["Здоровье", "Проводник", "Source Control", "To Do", "Сценарии", "Изменения"])
+      ["Здоровье", "Проводник", "Source Control", "Трекер", "Сценарии", "Очереди", "Изменения"])
     let signs = try XCTUnwrap(items[6])
     XCTAssertEqual(signs.title, "Значки")
     XCTAssertEqual(signs.submenu?.items.map(\.title), ["Роботы", "Чашки"])
@@ -1038,50 +1038,6 @@ final class FolderChooserTests: XCTestCase {
     chooser.choose(hidden: false) { answers.append($0) }
 
     XCTAssertEqual(answers, ["/Users/owner/.claude-auth-1", nil])
-  }
-}
-
-/// The task file panels: what they let the owner pick and name.
-extension FolderChooserTests {
-  func testTheTaskFilePanelChoosesOneFileOfTheRightKinds() throws {
-    var panels: [NSOpenPanel] = []
-    let chooser = FolderChooser(present: { panel, _ in panels.append(panel) })
-
-    chooser.chooseFile(startingAt: "/Applications") { _ in }
-
-    let panel = try XCTUnwrap(panels.first)
-    XCTAssertTrue(panel.canChooseFiles)
-    XCTAssertFalse(panel.canChooseDirectories)
-    XCTAssertFalse(panel.allowsMultipleSelection)
-    XCTAssertEqual(panel.directoryURL?.path, "/Applications")
-    let filter = try XCTUnwrap(panel.delegate as? FolderChooser.TodoFileFilter)
-    let base = URL(fileURLWithPath: "/nowhere", isDirectory: true)
-    for name in ["todo.md", "TODO.MD", "a.markdown", "notes.txt", "TODO"] {
-      XCTAssertTrue(filter.panel(panel, shouldEnable: base.appendingPathComponent(name)), name)
-    }
-    for name in ["main.dart", "a.png", "x.md.bak"] {
-      XCTAssertFalse(filter.panel(panel, shouldEnable: base.appendingPathComponent(name)), name)
-    }
-    XCTAssertTrue(filter.panel(panel, shouldEnable: URL(fileURLWithPath: "/Applications")))
-  }
-
-  func testTheNewTaskFilePanelOffersTheNameInTheFolder() throws {
-    var panels: [NSSavePanel] = []
-    var answers: [String?] = []
-    let chooser = FolderChooser(
-      present: { _, _ in },
-      presentSave: { panel, done in
-        panels.append(panel)
-        done(URL(fileURLWithPath: "/Applications/TODO.md"))
-      })
-
-    chooser.chooseNewFile(startingAt: "/Applications", name: "TODO.md") { answers.append($0) }
-
-    let panel = try XCTUnwrap(panels.first)
-    XCTAssertFalse(panel is NSOpenPanel)
-    XCTAssertEqual(panel.nameFieldStringValue, "TODO.md")
-    XCTAssertEqual(panel.directoryURL?.path, "/Applications")
-    XCTAssertEqual(answers, ["/Applications/TODO.md"])
   }
 }
 

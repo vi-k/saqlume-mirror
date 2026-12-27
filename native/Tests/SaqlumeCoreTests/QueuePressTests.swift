@@ -1,0 +1,340 @@
+import Foundation
+import XCTest
+
+@testable import SaqlumeCore
+
+/// The Queues tab's side of the helper (task 544): what the snapshot shows of
+/// the projects' queues, and what the owner's presses do.
+final class QueuePressTests: QueueDaemonCase {
+    // MARK: - The snapshot
+
+    func testTheSnapshotShowsTheQueuesAndWhoStandsInThem() async throws {
+        let before = await queues()
+        XCTAssertEqual(before, [], "none yet is not a helper that shows none")
+        try await make()
+        let made = try await shownOne()
+        XCTAssertEqual([made.project, made.name, made.purpose], [key, "landing", "Merges, one at a time"])
+        XCTAssertEqual(made.places, 1)
+        XCTAssertEqual(made.allowed.words, "заводи landing")
+        XCTAssertEqual(made.allowed.sessionName, "lead")
+        XCTAssertEqual(made.desk.holders, [])
+
+        let holder = connected(700)
+        _ = try await take(holder)
+        _ = try await take(connected(4_344))
+        try await eventually { $0.desk.holders.count == 1 && $0.desk.waiting.map(\.sessionName) == ["second"] }
+        await running.daemon.connectionClosed(try XCTUnwrap(holder.connection))
+        try await eventually { $0.desk.holders.map(\.sessionName) == ["second"] && $0.desk.waiting.isEmpty }
+    }
+
+    /// An empty queue changes nothing by itself: the helper shows it before
+    /// anything does.
+    func testAHelperStartedAgainShowsAQueueNobodyStandsIn() async throws {
+        try await make()
+        _ = try await press(.setLoadHold(held: true, queue: queueKey))
+        await running.runtime.shutdown()
+        running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let shown = try await shownOne()
+        XCTAssertEqual(shown.name, "landing")
+        XCTAssertTrue(shown.desk.held)
+    }
+
+    func testWhatIsAsItWasIsNotShownAgain() async throws {
+        try await make()
+        let told = Told()
+        let hall = QueueHall(
+            store: store, placesRoot: fixture.root.appendingPathComponent("other-places").path, runs: nil,
+            clock: { Date(timeIntervalSince1970: 2_000_000_000) })
+        await hall.watch({ _ in }, show: { await told.hear($0) })
+        for _ in 0..<3 { await hall.cycle() }
+        try await hall.desk(queueKey)?.setHeld(true)
+        for _ in 0..<200 where await told.all.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<3 { await hall.cycle() }
+        try await Task.sleep(for: .milliseconds(100))
+        let all = await told.all
+        XCTAssertEqual(all.map { $0.map(\.desk.held) }, [[false], [true]])
+    }
+
+    private actor Told {
+        private(set) var all: [[ProjectQueueState]] = []
+        func hear(_ queues: [ProjectQueueState]) { all.append(queues) }
+    }
+
+    // MARK: - The desk
+
+    func testAPressOnAQueueLeavesTheRunsAlone() async throws {
+        try await make()
+        let held = try await press(.setLoadHold(held: true, queue: queueKey))
+        XCTAssertEqual(held.payload["changed"], .bool(true))
+        try await eventually { $0.desk.held }
+        let runs = await running.daemon.loadDeskWiring.desk?.state().held
+        XCTAssertEqual(runs, false)
+        _ = try await take(connected(700))
+        try await eventually { $0.desk.holders.isEmpty && $0.desk.waiting.count == 1 }
+        let read = try await describe(4_142)
+        guard case let .array(rows)? = read.payload["queues"], case let .object(row)? = rows.first
+        else { return XCTFail("\(read.payload)") }
+        XCTAssertEqual(row["held_by_owner"], .bool(true))
+
+        _ = try await take(connected(4_344))
+        try await eventually { $0.desk.waiting.count == 2 }
+        let tokens = try await shownOne().desk.waiting.map(\.token)
+        _ = try await press(.setLoadOrder(tokens: tokens.reversed(), queue: queueKey))
+        try await eventually { $0.desk.waiting.map(\.token) == tokens.reversed() }
+
+        _ = try await press(.setLoadHold(held: false, queue: queueKey))
+        try await eventually { $0.desk.holders.map(\.token) == [tokens[1]] }
+        try await refused("unknown_load_run") { try await self.press(.stopLoadRun(token: tokens[1])) }
+        _ = try await press(.stopLoadRun(token: tokens[1], queue: queueKey))
+        try await eventually { $0.desk.holders.map(\.stopping) == [true] }
+        try await refused("queue_unknown") {
+            try await self.press(.setLoadHold(held: true, queue: .project(root: self.key, name: "stand")))
+        }
+    }
+
+    func testOnlyTheWindowPresses() async throws {
+        try await make()
+        try await refused("queue_owner_word") { try await self.set("stand") }
+        let id = try await proposedOne().id
+        for pid in [Int32(4_142), 700] {
+            for request in [
+                HelperRouteRequest.setLoadHold(held: true, queue: queueKey),
+                .setLoadOrder(tokens: [], queue: queueKey), .stopLoadRun(token: "t", queue: queueKey),
+                .removeQueue(project: key, name: "landing"), .answerQueueProposal(id: id, allow: true),
+            ] {
+                do {
+                    _ = try await running.daemon.handle(request, context: caller(pid))
+                    XCTFail("\(request) by \(pid)")
+                } catch is any HelperRouteFailure {}
+            }
+        }
+        XCTAssertEqual(store.all().map(\.name), ["landing"])
+    }
+
+    func testTheOwnerRemovesAnEmptyQueue() async throws {
+        try await make()
+        let holder = connected(700)
+        _ = try await take(holder)
+        try await refused("queue_busy") { try await self.press(.removeQueue(project: self.key, name: "landing")) }
+        await running.daemon.connectionClosed(try XCTUnwrap(holder.connection))
+        _ = try await press(.removeQueue(project: key, name: "landing"))
+        XCTAssertEqual(store.all(), [])
+        try await queues(0)
+        try await refused("queue_unknown") { try await self.press(.removeQueue(project: self.key, name: "landing")) }
+    }
+
+    // MARK: - Proposals
+
+    func testAPressAllowsWhatASessionAsked() async throws {
+        try await own("lead")
+        // In a turn, so that the answer comes as a note.
+        fixture.clock.advance(by: 5)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "PreToolUse", sessionID: Self.first, cwdBasename: "app",
+            timestamp: fixture.clock.now())), context: .inProcess)
+        await running.daemon.runSamplingCycle()
+        try await refused("queue_owner_word") { try await self.set("landing", places: 2) }
+        var asked = try await proposedOne()
+        XCTAssertEqual(asked.kind, .make)
+        XCTAssertEqual([asked.name, asked.purpose, asked.sessionName], ["landing", "Merges, one at a time", "lead"])
+        XCTAssertEqual([asked.places, asked.placesWas], [2, nil])
+        XCTAssertNil(asked.foreign)
+        // The same again is the same ask.
+        try await refused("queue_owner_word") { try await self.set("landing", places: 2) }
+        let again = try await proposedOne()
+        XCTAssertEqual(again, asked)
+
+        _ = try await answer(asked, true)
+        let queue = try XCTUnwrap(store.all().first)
+        XCTAssertEqual([queue.allowed.words, queue.allowed.session], ["", "lead"])
+        XCTAssertEqual(queue.allowed.pressed, true)
+        let told = await note()
+        XCTAssertTrue(told?.contains("the owner allowed it: queue landing is made, 2 places.") == true, told ?? "nil")
+        let none = await proposals()
+        XCTAssertEqual(none, [])
+        let shown = try await shownOne()
+        XCTAssertNil(shown.allowed.words)
+
+        try await refused("queue_owner_word") { try await self.set("landing", places: 1) }
+        asked = try await proposedOne()
+        XCTAssertEqual(asked.kind, .change)
+        XCTAssertEqual([asked.places, asked.placesWas], [1, 2])
+        _ = try await answer(asked, true)
+        XCTAssertEqual(store.all().map(\.places), [1])
+
+        try await refused("queue_owner_word") { try await self.remove("landing", quote: "нет таких слов") }
+        asked = try await proposedOne()
+        XCTAssertEqual(asked.kind, .remove)
+        XCTAssertEqual(asked.placesWas, 1)
+        XCTAssertEqual(asked.purposeWas, "Merges, one at a time")
+        _ = try await answer(asked, true)
+        XCTAssertEqual(store.all(), [])
+    }
+
+    /// Two sessions speak of one queue: the owner allows one, and the other's
+    /// words are of a queue that is no more (the design of task 544, round 1,
+    /// finding 2).
+    func testAPressDoesNotUndoWhatTheOwnerAllowedSince() async throws {
+        try await make()
+        try await refused("queue_owner_word") { try await self.remove("landing", quote: "нет таких слов") }
+        let removal = try await proposedOne()
+        try await refused("queue_owner_word") { try await self.set("landing", places: 3, by: 4_344) }
+        let change = try await XCTUnwrapLast(proposals())
+        _ = try await answer(change, true)
+        try await refused("queue_proposal_gone") { try await self.answer(removal, true) }
+        XCTAssertEqual(store.all().map(\.places), [3])
+        let told = await note()
+        XCTAssertTrue(told?.contains("has changed since you proposed") == true, told ?? "nil")
+    }
+
+    func testAnAskOfABusyQueueWaitsOn() async throws {
+        try await make()
+        let holder = connected(700)
+        _ = try await take(holder)
+        try await refused("queue_owner_word") { try await self.set("landing", places: 2) }
+        let asked = try await proposedOne()
+        try await refused("queue_busy") { try await self.answer(asked, true) }
+        let still = try await proposedOne()
+        XCTAssertEqual(still, asked)
+        await running.daemon.connectionClosed(try XCTUnwrap(holder.connection))
+        _ = try await answer(asked, true)
+        XCTAssertEqual(store.all().map(\.places), [2])
+    }
+
+    func testADeclinedAskIsNotRepeatedTillTheOwnerWrites() async throws {
+        try await hear("landing бы нам завести когда-нибудь")
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        fixture.clock.advance(by: 5)
+        _ = try await answer(try await proposedOne(), false)
+        let told = await note()
+        XCTAssertTrue(told?.contains("the owner declined") == true, told ?? "nil")
+        let none = await proposals()
+        XCTAssertEqual(none, [])
+        try await refused("queue_declined") { try await self.set("landing") }
+        // What the owner said before they declined allows nothing.
+        try await refused("queue_declined") { try await self.set("landing", quote: "landing бы нам завести") }
+        // Another shape is another ask, and does not bring the first back.
+        try await refused("queue_owner_word") { try await self.set("landing", places: 2, quote: "landing бы нам") }
+        XCTAssertEqual(store.all(), [])
+        try await refused("queue_declined") { try await self.set("landing") }
+
+        try await hear("ладно, заводи")
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        try await hear("да")
+        _ = try await set("landing", quote: "да")
+        XCTAssertEqual(store.all().map(\.name), ["landing"])
+    }
+
+    /// The window types into no session that is not the owner's: it is told to
+    /// ask for words, and the press is left for its next call.
+    func testASessionTheWindowCannotWakeIsToldSo() async throws {
+        do {
+            _ = try await set("landing")
+        } catch let refusal as any HelperRouteFailure {
+            XCTAssertTrue(refusal.routeFailureMessage.contains("does not wake this session"), refusal.routeFailureMessage)
+        }
+        let asked = try await proposedOne()
+        XCTAssertEqual(asked.foreign, true)
+        let window = try await FixtureWindow.open(on: running.daemon, answering: [:])
+        _ = try await answer(asked, true)
+        await running.daemon.runSamplingCycle()
+        await said()
+        let calls = await window.calls
+        XCTAssertEqual(calls.map(\.name), [])
+        await window.close()
+        let told = await note()
+        XCTAssertNotNil(told)
+        await running.daemon.runSamplingCycle()
+        let left = await running.daemon.ownerAnswers
+        XCTAssertEqual(left, [])
+        // Its call again finds the queue there.
+        let again = try await set("landing")
+        XCTAssertEqual(again.payload["changed"], .bool(false))
+    }
+
+    func testAnOwnSessionIsToldThePressComesByItself() async throws {
+        try await own("lead")
+        do {
+            _ = try await set("landing")
+        } catch let refusal as any HelperRouteFailure {
+            XCTAssertTrue(refusal.routeFailureMessage.contains("comes to you by itself"), refusal.routeFailureMessage)
+        }
+        XCTAssertNil(SaqlumeTools.advice(for: "queue_owner_word"), "the refusal says what to do itself")
+    }
+
+    func testAnAskGoesWithItsSession() async throws {
+        try await refused("queue_owner_word") { try await self.set("landing", by: 4_344) }
+        let asked = await proposals()
+        XCTAssertEqual(asked.map(\.sessionName), ["second"])
+        fixture.processProvider.list(machine().filter { $0.identity.pid != 4_343 && $0.identity.pid != 4_344 })
+        for _ in 0..<5 {
+            fixture.clock.advance(by: 30)
+            await running.daemon.runSamplingCycle()
+        }
+        let left = await proposals()
+        XCTAssertEqual(left, [])
+    }
+
+    // MARK: - Parts
+
+    private var queueKey: QueueKey { .project(root: key, name: "landing") }
+
+    private func make() async throws {
+        try await hear("заводи landing")
+        _ = try await set("landing", quote: "заводи landing")
+    }
+
+    @discardableResult
+    private func press(_ request: HelperRouteRequest) async throws -> HelperRouteResponse {
+        try await running.daemon.handle(request, context: caller(7_171))
+    }
+
+    @discardableResult
+    private func answer(_ asked: QueueProposalShown, _ allow: Bool) async throws -> HelperRouteResponse {
+        try await press(.answerQueueProposal(id: asked.id, allow: allow))
+    }
+
+    private func queues() async -> [ProjectQueueState]? { await running.daemon.shared.snapshot()?.queues }
+    private func proposals() async -> [QueueProposalShown] {
+        await running.daemon.shared.snapshot()?.queueProposals ?? []
+    }
+
+    /// The snapshot once it shows so many: a telling under way takes the next
+    /// change with it, a moment after the route has answered.
+    @discardableResult
+    private func queues(_ count: Int, line: UInt = #line) async throws -> [ProjectQueueState] {
+        for _ in 0..<300 {
+            if let all = await queues(), all.count == count { return all }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let last = await queues()
+        XCTFail("not \(count): \(String(describing: last))", line: line)
+        return []
+    }
+
+    private func shownOne(line: UInt = #line) async throws -> ProjectQueueState {
+        let all = try await queues(1, line: line)
+        return try XCTUnwrap(all.first, line: line)
+    }
+
+    private func proposedOne(line: UInt = #line) async throws -> QueueProposalShown {
+        let all = await proposals()
+        XCTAssertEqual(all.count, 1, line: line)
+        return try XCTUnwrap(all.first, line: line)
+    }
+
+    private func XCTUnwrapLast(_ all: [QueueProposalShown]) async throws -> QueueProposalShown {
+        try XCTUnwrap(all.last)
+    }
+
+    /// The desk's change reaches the snapshot by a stream of its own.
+    private func eventually(line: UInt = #line, _ holds: (ProjectQueueState) -> Bool) async throws {
+        for _ in 0..<300 {
+            if let one = await queues()?.first, holds(one) { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let last = await queues()
+        XCTFail("\(String(describing: last))", line: line)
+    }
+}

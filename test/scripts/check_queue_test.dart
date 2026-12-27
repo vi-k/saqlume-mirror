@@ -271,22 +271,18 @@ esac
     // free, a place is not.
     File(places).writeAsStringSync('2\n');
     await holding([2, 3]);
-    final started = DateTime.now();
-    final waiting = take({'FAKE_ANSWER': 'outside'});
-    await Future<void>.delayed(const Duration(seconds: 5));
-    File(places).writeAsStringSync('3\n');
-    final output = await waiting;
-    expect(
-      output,
-      contains(
-        'waiting for a check slot: all 2 are taken by\n  run 2\n  run 3\n',
-      ),
+    const waits =
+        'waiting for a check slot: all 2 are taken by\n  run 2\n  run 3\n';
+    // The number changes once the run says it waits, not after a time: on a
+    // busy Mac it came to the queue later than that and never waited.
+    final output = await take(
+      {'FAKE_ANSWER': 'outside'},
+      heard: (said) {
+        if (said.contains(waits)) File(places).writeAsStringSync('3\n');
+      },
     );
+    expect(output, contains(waits));
     expect(output, contains('check slot 1 of 3 taken after '));
-    expect(
-      DateTime.now().difference(started),
-      greaterThan(const Duration(seconds: 5)),
-    );
     expect(
       Directory(queue).listSync().map((file) => file.uri.pathSegments.last),
       unorderedEquals(['1', '2', '3']),

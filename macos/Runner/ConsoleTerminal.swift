@@ -350,7 +350,7 @@ struct QuitOffTheKey {
 /// and end it first — his word of 2026-11-13, «дай возможность и окно
 /// оставить на экране, и перейти в сессию/терминал, чтобы завершить
 /// работу». Then Dart writes the
-/// drafts, the To Do files and the journal, and lets every viewer
+/// drafts and the journal, and lets every viewer
 /// go — Ctrl+Z to all of them at once, SIGHUP a second later to whoever
 /// stayed. Without consoles there is no question, and the writing is all Dart
 /// has to see to. AppKit is answered exactly once: when Dart says it is done,

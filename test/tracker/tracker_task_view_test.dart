@@ -1016,14 +1016,14 @@ void main() {
           'item': mine,
         },
       );
-      expect(find.text(_en.todoTrackerCommentHint), findsOneWidget);
+      expect(find.text(_en.trackerCommentHint), findsOneWidget);
       expect(entryFrames(tester).single.aside, isNot(contains('sent')));
 
       await leaveTab(tester);
       tab.book.sessions = fakeSessions(live: {'claude lead'});
       await showTab(tester, tab.book);
       expect(find.text(_en.trackerSessionHint), findsOneWidget);
-      expect(find.text(_en.todoTrackerCommentHint), findsNothing);
+      expect(find.text(_en.trackerCommentHint), findsNothing);
       expect(
         entryFrames(tester).single.aside,
         startsWith('sent to the session · '),
@@ -1033,7 +1033,7 @@ void main() {
       await leaveTab(tester);
       tab.book.sessions = fakeSessions();
       await showTab(tester, tab.book);
-      expect(find.text(_en.todoTrackerCommentHint), findsOneWidget);
+      expect(find.text(_en.trackerCommentHint), findsOneWidget);
     });
   });
 
@@ -1776,20 +1776,20 @@ void main() {
     clipboard(tester, tooLarge: true);
     await commandV(tester);
 
-    expect(find.text(words.todoTrackerImageTooLarge), findsOneWidget);
+    expect(find.text(words.trackerImageTooLarge), findsOneWidget);
     expect(_key('tracker-pasted'), findsOneWidget);
     expect(File(pasted).existsSync(), isTrue);
 
     await tester.enterText(_key('tracker-comment'), 'see');
     await tester.pump();
-    expect(find.text(words.todoTrackerImageTooLarge), findsNothing);
+    expect(find.text(words.trackerImageTooLarge), findsNothing);
 
     clipboard(tester, tooLarge: true);
     await commandV(tester);
-    expect(find.text(words.todoTrackerImageTooLarge), findsOneWidget);
+    expect(find.text(words.trackerImageTooLarge), findsOneWidget);
     await tester.tap(_key('tracker-pasted-remove-0'));
     await tester.pumpAndSettle();
-    expect(find.text(words.todoTrackerImageTooLarge), findsNothing);
+    expect(find.text(words.trackerImageTooLarge), findsNothing);
     expect(File(pasted).existsSync(), isFalse);
   });
 
@@ -1999,10 +1999,7 @@ void main() {
     });
     await tester.pumpAndSettle();
 
-    expect(
-      find.text(words.todoTrackerFileTooLarge('huge.bin')),
-      findsOneWidget,
-    );
+    expect(find.text(words.trackerFileTooLarge('huge.bin')), findsOneWidget);
     expect(_key('tracker-file-waiting-0'), findsOneWidget);
     expect(_key('tracker-file-waiting-1'), findsNothing);
     expect(fieldText(tester, 'tracker-comment'), '');
@@ -2196,7 +2193,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     });
     await tester.pumpAndSettle();
-    expect(find.text(words.todoTrackerImageTooLarge), findsOneWidget);
+    expect(find.text(words.trackerImageTooLarge), findsOneWidget);
     expect(_key('tracker-pasted'), findsNothing);
 
     await tester.tap(_key('tracker-image-shrink'));
@@ -2228,7 +2225,7 @@ void main() {
     expect(asked, [
       {'folder': pastes},
     ]);
-    expect(find.text(words.todoTrackerImageShrinkFailed), findsOneWidget);
+    expect(find.text(words.trackerImageShrinkFailed), findsOneWidget);
     expect(_key('tracker-image-shrink'), findsNothing);
     expect(_key('tracker-pasted'), findsNothing);
   });
@@ -2328,7 +2325,7 @@ void main() {
     await tester.tap(_key('tracker-comment'));
     await commandV(tester);
 
-    expect(find.text(words.todoTrackerImageTooLarge), findsOneWidget);
+    expect(find.text(words.trackerImageTooLarge), findsOneWidget);
     expect(_key('tracker-pasted'), findsNothing);
     expect(File(pasted).existsSync(), isFalse);
     expect(changes(), isEmpty);
@@ -2367,7 +2364,7 @@ void main() {
   // «добавить задачам теги. при нажатии на тег, показывать все задачи по
   // этому тегу» (task 30 of the tracker, 2026-11-30).
   testWidgets('the tags stand after the folder, changed in place, a press '
-      'on one narrows To Do to it', (tester) async {
+      'on one narrows the panel to it', (tester) async {
     final tab = await pumpTab(
       tester,
       answer: {
@@ -4441,7 +4438,7 @@ void main() {
       answer: task(status: 'open')..['body'] = '',
     );
     final page = feedOf(tester).page!;
-    expect(feedText(tester), startsWith(words.todoTrackerRequestHint));
+    expect(feedText(tester), startsWith(words.trackerRequestHint));
     final hint = pageOf(tester).frames[page.request!.frame].spans.single;
     expect(hint.ink, MdInk.quiet);
     expect(page.request!.canReply, isFalse);
@@ -4470,7 +4467,7 @@ void main() {
         answer: task(status: status)..['body'] = '',
       );
       expect(feedOf(tester).page!.request, isNull);
-      expect(feedText(tester), isNot(contains(words.todoTrackerRequestHint)));
+      expect(feedText(tester), isNot(contains(words.trackerRequestHint)));
     });
   }
 
@@ -4483,7 +4480,7 @@ void main() {
         answer: task(status: status)..['body'] = '',
       );
       expect(feedOf(tester).page!.request, isNotNull);
-      expect(feedText(tester), startsWith(words.todoTrackerRequestHint));
+      expect(feedText(tester), startsWith(words.trackerRequestHint));
     });
   }
 
@@ -4518,7 +4515,7 @@ void main() {
       fieldText(tester, 'tracker-comment'),
       'Pictures in the feed, please.',
     );
-    expect(find.text(words.todoTrackerEditingRequest), findsOneWidget);
+    expect(find.text(words.trackerEditingRequest), findsOneWidget);
     await tester.enterText(_key('tracker-comment'), 'More pictures.');
     await answered(tester, () => enter(tester));
 
@@ -4793,8 +4790,8 @@ void main() {
     final words = lookupAppLocalizations(const Locale('en'));
     await pumpTab(tester, answer: task(headerBroken: true, duplicate: true));
 
-    expect(find.text(words.todoTrackerHeaderBroken), findsOneWidget);
-    expect(find.text(words.todoTrackerTwoFolders), findsOneWidget);
+    expect(find.text(words.trackerHeaderBroken), findsOneWidget);
+    expect(find.text(words.trackerTwoFolders), findsOneWidget);
     expect(tester.widget<TextField>(_key('tracker-task-title')).readOnly, true);
     // Its request is neither answered nor changed.
     final request = feedOf(tester).page!.request!;
@@ -10474,7 +10471,9 @@ void main() {
           CompactBlockKind.trackerWorking: const DrawerColour.hue(
             SectionHue.red,
           ),
-          CompactBlockKind.todo: const DrawerColour.hue(SectionHue.green),
+          CompactBlockKind.trackerBacklog: const DrawerColour.hue(
+            SectionHue.green,
+          ),
         },
       );
       expect(rule(), sectionHueColour(SectionHue.red, brightness));

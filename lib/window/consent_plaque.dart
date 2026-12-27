@@ -135,8 +135,7 @@ class _PlaqueState extends State<_Plaque> {
   }
 
   /// A press before the plaque is armed answers nothing and says so by the
-  /// error sound, the one the To Do rows make: the owner's choice of
-  /// 2026-11-03.
+  /// error sound: the owner's choice of 2026-11-03.
   void _answer(bool allow, {bool forSession = false}) {
     if (!_armed) {
       unawaited(SystemSound.play(SystemSoundType.alert));

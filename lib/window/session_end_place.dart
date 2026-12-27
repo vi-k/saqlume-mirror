@@ -52,6 +52,7 @@ class SessionEndPlace extends StatefulWidget {
 typedef _Facts = ({
   bool asks,
   bool drafted,
+  bool listed,
   bool busy,
   HelperProtocolException? refusal,
 });
@@ -102,11 +103,18 @@ class _SessionEndPlaceState extends State<SessionEndPlace>
     final session = widget.session;
     final ender = widget.ender;
     if (session == null || ender == null || !ender.of(session)) {
-      return (asks: false, drafted: false, busy: false, refusal: null);
+      return (
+        asks: false,
+        drafted: false,
+        listed: false,
+        busy: false,
+        refusal: null,
+      );
     }
     return (
       asks: true,
       drafted: ender.drafted(session),
+      listed: ender.listed(session),
       busy: _ending.contains(session.id),
       refusal: ender.refusal(session),
     );
@@ -123,7 +131,11 @@ class _SessionEndPlaceState extends State<SessionEndPlace>
     final now = widget.controller.agentRows
         .where((row) => row.id == session.id)
         .firstOrNull;
-    if (ender == null || now == null || !ender.of(now) || ender.drafted(now)) {
+    if (ender == null ||
+        now == null ||
+        !ender.of(now) ||
+        ender.drafted(now) ||
+        ender.listed(now)) {
       _look();
       return;
     }
@@ -157,6 +169,7 @@ class _SessionEndPlaceState extends State<SessionEndPlace>
         number: session.ending?.finishedNumber,
         codex: session.vendor == AgentVendor.codex,
         drafted: facts.drafted,
+        listed: facts.listed,
         busy: facts.busy,
         held: holding == null
             ? null

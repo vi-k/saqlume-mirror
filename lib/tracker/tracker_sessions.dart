@@ -68,6 +68,11 @@ abstract interface class TrackerSessionInput {
   /// ended with a message left in it (tasks 530 and 583).
   bool get unsentMessage;
 
+  /// Whether codex shows a numbered entry where its composer was: a list of
+  /// its own, or the owner's words that open with a number, which its screen
+  /// does not tell apart. False for Claude Code.
+  bool get listOrMessage;
+
   /// Shows the session in the centre, on its Conversation where it has one
   /// (task 157).
   void open();

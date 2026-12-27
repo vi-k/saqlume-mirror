@@ -1,4 +1,3 @@
-import '../core/model/protocol_values.dart';
 import '../panel/block_arrangement.dart';
 import 'panel_tab.dart';
 
@@ -19,7 +18,8 @@ final List<CompactBlockKind> movableBlocks = List.unmodifiable([
 
 /// The blocks of each tab before the owner moves any: the machine's in
 /// Health, the incidents first, the console's project's checkouts in Source
-/// Control, its tasks in To Do, its routines in Routines.
+/// Control, its tasks in Tracker, its routines in Routines, its queues in
+/// Queues.
 const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   PanelTab.health: [
     CompactBlockKind.alerts,
@@ -40,10 +40,10 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   ],
   // «порядок блоков: Выпуски, В работе, Бэклог, Отложенные, Архив» (the
   // owner's task 125).
-  PanelTab.todo: [
+  PanelTab.tracker: [
     CompactBlockKind.trackerReleases,
     CompactBlockKind.trackerWorking,
-    CompactBlockKind.todo,
+    CompactBlockKind.trackerBacklog,
     CompactBlockKind.trackerDeferred,
     CompactBlockKind.trackerArchive,
   ],
@@ -55,6 +55,7 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
     CompactBlockKind.trackerRoutine,
     CompactBlockKind.trackerRoutineArchive,
   ],
+  PanelTab.queues: [CompactBlockKind.queues],
 };
 
 /// The blocks under the agents on the left, and those of each tab that
@@ -85,7 +86,7 @@ typedef TabBlocks = ({
 /// run, new to every layout written before task 522, stand over the periodic
 /// ones wherever those are, their archive under them. The Deferred and the Archive, new
 /// to every layout written before task 125, stand under the Backlog (the
-/// tracker block, [CompactBlockKind.todo]) wherever it is; such a layout
+/// tracker block, [CompactBlockKind.trackerBacklog]) wherever it is; such a layout
 /// also has its Releases and In progress put in the order of task 125 over
 /// the Backlog, once, when the three stand on one side — the Deferred it
 /// does not name is the sign of it ([_trackerInNewOrder]). None of the rest
@@ -116,10 +117,10 @@ TabBlocks arrangedBlocks(
       // Under the Backlog, the Archive under the Deferred, wherever they
       // stand.
       final after = switch (kind) {
-        CompactBlockKind.trackerDeferred => [CompactBlockKind.todo],
+        CompactBlockKind.trackerDeferred => [CompactBlockKind.trackerBacklog],
         CompactBlockKind.trackerArchive => [
           CompactBlockKind.trackerDeferred,
-          CompactBlockKind.todo,
+          CompactBlockKind.trackerBacklog,
         ],
         CompactBlockKind.trackerRoutineArchive => [
           CompactBlockKind.trackerRoutine,
@@ -140,7 +141,7 @@ TabBlocks arrangedBlocks(
       final over = switch (kind) {
         CompactBlockKind.mainFiles => [CompactBlockKind.files],
         CompactBlockKind.trackerWorking ||
-        CompactBlockKind.trackerReleases => [CompactBlockKind.todo],
+        CompactBlockKind.trackerReleases => [CompactBlockKind.trackerBacklog],
         CompactBlockKind.trackerRoutineManual ||
         CompactBlockKind.trackerRoutineOnce => [
           CompactBlockKind.trackerRoutine,
@@ -186,26 +187,27 @@ void _trackerInNewOrder(List<List<CompactBlockKind>> sides) {
     CompactBlockKind.trackerWorking,
   ];
   for (final side in sides) {
-    if (!side.contains(CompactBlockKind.todo) || !over.every(side.contains)) {
+    if (!side.contains(CompactBlockKind.trackerBacklog) ||
+        !over.every(side.contains)) {
       continue;
     }
     side.removeWhere(over.contains);
-    side.insertAll(side.indexOf(CompactBlockKind.todo), over);
+    side.insertAll(side.indexOf(CompactBlockKind.trackerBacklog), over);
     return;
   }
 }
 
-/// [tabs] of a layout written before task 522 with the routines out of the To
-/// Do tab, for the tab of their own: once ([WindowLayout.fromJson]), by the
+/// [tabs] of a layout written before task 522 with the routines out of the
+/// Tracker tab, for the tab of their own: once ([WindowLayout.fromJson]), by the
 /// owner's «сделай отдельную вкладку для сценариев». On the left or in any
 /// other tab they were put by the owner and stay.
-Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> routinesOutOfTodo(
+Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> routinesOutOfTracker(
   Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs,
 ) => [
   for (final MapEntry(key: tab, value: blocks) in tabs)
     MapEntry(tab, [
       for (final kind in blocks)
-        if (tab != PanelTab.todo || kind != CompactBlockKind.trackerRoutine)
+        if (tab != PanelTab.tracker || kind != CompactBlockKind.trackerRoutine)
           kind,
     ]),
 ];
@@ -262,8 +264,7 @@ Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>>? tabsFromJson(
   final tabs = [
     for (final entry in stored)
       if (entry case {'id': final Object? id, 'blocks': final List names})
-        if (enumFromWireName(id, PanelTab.values) case final tab?
-            when tab.holdsBlocks)
+        if (panelTabNamed(id) case final tab? when tab.holdsBlocks)
           MapEntry(tab, [for (final name in names) ?movableNamed(name)]),
   ];
   return tabs.isEmpty ? null : tabs;

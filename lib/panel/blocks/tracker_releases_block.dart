@@ -4,13 +4,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../l10n/app_localizations.dart';
-import '../../todo/todo_book.dart';
-import '../../todo/todo_rows.dart' show TodoNote;
+import '../../shared/row_parts.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import '../../tracker/tracker_release_parts.dart' show trackerAskReleaseName;
 import '../../tracker/tracker_rows.dart';
+import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../compact_block.dart';
 import 'agent_marks.dart';
@@ -27,7 +27,7 @@ import 'agent_marks.dart';
 class TrackerReleasesBlock extends StatefulWidget {
   const TrackerReleasesBlock({
     super.key,
-    required this.book,
+    required this.shown,
     required this.window,
     this.links,
     this.tracker,
@@ -38,7 +38,7 @@ class TrackerReleasesBlock extends StatefulWidget {
   });
 
   /// Says whose console the centre shows.
-  final TodoBook book;
+  final ShownProject shown;
   final WindowController window;
 
   /// Opens a row's tab beside the console.
@@ -82,23 +82,23 @@ class _TrackerReleasesBlockState extends State<TrackerReleasesBlock> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.book, _all, ?widget.tracker]),
+    listenable: Listenable.merge([widget.shown, _all, ?widget.tracker]),
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
-      final project = widget.book.shownProject;
+      final project = widget.shown.project;
       final tracker = widget.tracker;
       // As the tracker block says it: no console, no helper, no tracker.
       final note = project == null
-          ? words.todoBlockNoConsole
+          ? words.blockNoConsole
           : tracker == null || !tracker.connected
-          ? words.todoTrackerNeedsHelper
+          ? words.trackerNeedsHelper
           : !tracker.hasFolder(project)
           ? words.trackerWorkingNoTracker
           : null;
       if (note != null || project == null || tracker == null) {
         return CompactBlock.body(
           title: words.blockTrackerReleases,
-          body: TodoNote(note!),
+          body: BlockNote(note!),
         );
       }
       return _block(context, words, project, tracker);
@@ -183,13 +183,13 @@ class _TrackerReleasesBlockState extends State<TrackerReleasesBlock> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (refused != null) TodoNote(refused),
-          if (list != null && !on) TodoNote(words.trackerReleasesOffNote),
+          if (refused != null) BlockNote(refused),
+          if (list != null && !on) BlockNote(words.trackerReleasesOffNote),
           // The rows stand before the list comes: they are what asks the
           // book for it ([TrackerBook.watch]).
           if (list != null && open.isEmpty && closed == 0) ...[
             // Off, the line above says why there is none.
-            if (on) TodoNote(words.trackerReleasesNone),
+            if (on) BlockNote(words.trackerReleasesNone),
           ] else
             TrackerRows(
               project: project,

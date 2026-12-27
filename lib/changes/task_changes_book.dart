@@ -7,10 +7,10 @@ import 'package:flutter/foundation.dart';
 
 import '../console/console_link.dart' show consoleLinkIsImage;
 import '../project/folder_watcher.dart';
+import '../project/text_bytes.dart';
+import '../project/watched_file.dart';
 import '../project/worktree_facts.dart' show findGit;
 import '../project/worktree_watch.dart' show FolderWatch;
-import '../todo/todo_book.dart' show TodoDocument;
-import '../todo/todo_text.dart' show readTodoBytes;
 import 'changes_stand.dart';
 import 'picture_place.dart';
 import 'task_changes.dart';
@@ -81,7 +81,7 @@ final class ShownChange {
   final String? base;
 
   /// Its text after, empty for a deleted one.
-  final TodoDocument? document;
+  final WatchedFile? document;
 
   /// A picture on both sides, in place of the texts.
   final ChangedPicture? picture;
@@ -661,7 +661,7 @@ class TaskChangesBook extends ChangeNotifier {
     return ShownChange(
       file,
       base: old.text,
-      document: TodoDocument.fixed('$folder/${file.path}', now.text!),
+      document: WatchedFile.fixed('$folder/${file.path}', now.text!),
     );
   }
 
@@ -704,7 +704,7 @@ class TaskChangesBook extends ChangeNotifier {
     }
     if (bytes == null) return (text: null, gap: ChangeGap.unread);
     if (bytes.length > largestText) return (text: null, gap: ChangeGap.large);
-    final text = readTodoBytes(bytes)?.text;
+    final text = readTextBytes(bytes)?.text;
     if (!_texts.containsKey(id)) {
       _texts[id] = text;
       _textsSize += text?.length ?? 0;

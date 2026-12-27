@@ -40,12 +40,12 @@ void main() {
     memory = ListMemory(arranged.encode());
     store = FakeLaunchStore();
     notes = [];
-    file = (jsonDecode(
+    file = jsonDecode(
       jsonEncode({
         for (final setting in WindowSetting.all)
           setting.key: setting.read((layout: arranged, pollLimits: true)),
       }),
-    ) as Map<String, Object?>);
+    ) as Map<String, Object?>;
     helper
       ..replyBy('settle_window_settings', (payload) {
         for (final press in payload['owed']! as List) {
@@ -198,7 +198,7 @@ void main() {
     await pumpEventQueue();
     // Written, and the last snapshot is of before: any other change of the
     // window must not lay it again.
-    window.setTodoDoneOpen(true);
+    window.setTrackerWaitingOnly(!window.layout.trackerWaitingOnly);
     await pumpEventQueue();
     expect(window.layout.signStyle, SignStyle.cups);
   });

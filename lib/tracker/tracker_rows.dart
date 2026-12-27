@@ -22,11 +22,10 @@ import '../panel/blocks/section_colours.dart' show SectionPaint, paintSections;
 import '../panel/compact_block.dart';
 import '../panel/hover_card.dart' show HoverCardSurface;
 import '../panel/side_fit.dart' show FitRows;
-import '../todo/todo_book.dart' show TodoSend;
-import '../todo/todo_row_parts.dart';
-import '../todo/todo_rows.dart' show TodoNote;
+import '../shared/row_parts.dart';
 import '../window/window_controller.dart';
 import '../window/window_layout.dart' show WindowLayout;
+import 'task_send.dart';
 import 'tracker_book.dart';
 import 'tracker_card.dart';
 import 'tracker_comments_first.dart';
@@ -82,7 +81,7 @@ enum TrackerRowsView {
   /// The block of the panel the rows stand in, on whose ground in its
   /// colour those of no section stand ([TrackerRows]).
   CompactBlockKind get block => switch (this) {
-    backlog => CompactBlockKind.todo,
+    backlog => CompactBlockKind.trackerBacklog,
     deferred => CompactBlockKind.trackerDeferred,
     archive => CompactBlockKind.trackerArchive,
     working => CompactBlockKind.trackerWorking,
@@ -234,10 +233,10 @@ class TrackerRows extends StatefulWidget {
   /// epic's card. Without it the card has no «+».
   final void Function(int epic)? onAdd;
 
-  /// Takes a task to the session the centre shows, as the ▶ of To Do does
-  /// ([TodoBook.shownSend]): «To the current session» of a task's ▶. When
+  /// Takes a task to the session the centre shows
+  /// ([ShownProject.send]): «To the current session» of a task's ▶. When
   /// null, ▶ has no menu and starts a new session at once (task 157).
-  final TodoSend? onSend;
+  final TaskSend? onSend;
 
   /// The panel's card beside a task's row or an epic's heading, as on the
   /// rows of the worktrees: the row's id ([rowId], [epicId]), its card and its
@@ -339,7 +338,7 @@ class TrackerHeldCards extends StatefulWidget {
   final String? project;
 
   /// «To the current session» of a task's ▶ ([TrackerRows.onSend]).
-  final TodoSend? onSend;
+  final TaskSend? onSend;
 
   /// Opens the tab of a new task in [epic] of the main checkout [project]:
   /// the «+» of an epic's card.
@@ -384,7 +383,7 @@ class _TrackerHeldCardsState extends State<TrackerHeldCards>
   String get _main => _book.list(_project)?.project ?? _project;
 
   @override
-  TodoSend? get _send => widget.onSend;
+  TaskSend? get _send => widget.onSend;
 
   @override
   void Function(int epic)? get _add => switch (widget.onAdd) {
@@ -553,7 +552,7 @@ final class TrackerCardsScope extends InheritedWidget {
   /// and a task's page built before kept the old one's ▶ in its bar: the
   /// owner's words went to a console not shown (the review of task 157,
   /// finding 1). A new one tells those under it, as new cards do.
-  final TodoSend? send;
+  final TaskSend? send;
 
   /// The cards over [context]; none without a book or a project, or with
   /// no [TrackerHeldCards] over it.
@@ -621,7 +620,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
 
   /// Takes a task to the session the centre shows: «To the current session»
   /// of a task's ▶ ([TrackerRows.onSend]).
-  TodoSend? get _send;
+  TaskSend? get _send;
 
   /// Opens the tab of a new task in the epic of a number
   /// ([TrackerRows.onAdd]).
@@ -980,7 +979,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           key: ValueKey('tracker-epic-more-${epic.folder}'),
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        tooltip: words.todoTrackerMore,
+        tooltip: words.trackerMore,
         act: null,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),
@@ -1129,7 +1128,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
                 what: ActOf.toCurrent,
               ),
               () async {
-                // ⌘ puts it into the prompt to finish, as To Do's ▶.
+                // ⌘ puts it into the prompt to finish.
                 final now = !primaryHeld();
                 final typed = words.trackerDoTaskPrompt(
                   item.number,
@@ -1344,7 +1343,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
       dialog: ActOf.itemDelete,
       context: context,
       builder: (context) => AppDialog(
-        title: words.todoTrackerDeleteTitle(
+        title: words.trackerDeleteTitle(
           item.isEpic
               ? 'epic'
               : item.isRelease
@@ -1363,26 +1362,26 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
             FilledButton(
               key: const Key('tracker-remove-confirm'),
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text(words.todoTrackerDeleteConfirm),
+              child: Text(words.trackerDeleteConfirm),
             )
           else ...[
             TextButton(
               key: const Key('tracker-remove-epic-all'),
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text(words.todoTrackerDeleteEpicAll),
+              child: Text(words.trackerDeleteEpicAll),
             ),
             FilledButton(
               key: const Key('tracker-remove-epic-only'),
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text(words.todoTrackerDeleteEpicOnly),
+              child: Text(words.trackerDeleteEpicOnly),
             ),
           ],
         ],
         children: [
           Text(
             hasTasks
-                ? words.todoTrackerDeleteEpicBody(kept)
-                : words.todoTrackerDeleteBody(kept),
+                ? words.trackerDeleteEpicBody(kept)
+                : words.trackerDeleteBody(kept),
           ),
         ],
       ),
@@ -1527,7 +1526,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
             key: ValueKey('tracker-epic-add-${epic.folder}'),
             color: inCard,
           ),
-          tooltip: words.todoTrackerAddToEpic,
+          tooltip: words.trackerAddToEpic,
           act: Act(OwnerAction.itemNew, what: ActOf.task, item: epic.number),
           onPressed: () {
             _closeCard?.call();
@@ -1539,14 +1538,14 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           key: ValueKey('tracker-card-epic-tick-${epic.folder}'),
           sign: AgentMark(AgentSign.tick, color: inCard),
           tooltip: !isOpen
-              ? words.todoTrackerOpenEpic
+              ? words.trackerOpenEpic
               : going > 0
               ? words.trackerEpicCantClose(going)
               : waiting > 0
               ? words.trackerEpicCantCloseWaiting(waiting)
               : deferred > 0
               ? words.trackerEpicCantCloseDeferred(deferred)
-              : words.todoTrackerCloseEpic,
+              : words.trackerCloseEpic,
           // Closed, it goes into the archive, and its card with it
           // ([_closeCardOfHidden]).
           act: null,
@@ -1569,7 +1568,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           list,
           epic,
           'tracker-card-epic-remove',
-          words.todoTrackerDeleteEpic,
+          words.trackerDeleteEpic,
         ),
       ?_epicMore(context, words, list, epic, mode: card),
     ];
@@ -1716,7 +1715,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           list,
           item,
           'tracker-card-remove',
-          words.todoTrackerDeleteTask,
+          words.trackerDeleteTask,
         ),
       // A task of an epic works in the epic's mode, changed on the epic.
       // Its page sets the mode in its «Mode ▾» and has no ⋯ (task 115).
@@ -1763,7 +1762,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           key: ValueKey('tracker-task-more-${item.number}'),
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        tooltip: words.todoTrackerMore,
+        tooltip: words.trackerMore,
         act: null,
         onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       ),
@@ -1930,7 +1929,7 @@ class _TrackerRowsState extends State<TrackerRows>
   String get _project => widget.project;
 
   @override
-  TodoSend? get _send => widget.onSend;
+  TaskSend? get _send => widget.onSend;
 
   @override
   void Function(int epic)? get _add => widget.onAdd;
@@ -2768,10 +2767,10 @@ class _TrackerRowsState extends State<TrackerRows>
           archive.any((row) => placing.holdsArchived(_shelf, row));
       return (
         entries: entries,
-        none: TodoNote(
+        none: BlockNote(
           filter.narrows && some
               ? words.trackerAllHidden
-              : words.todoBlockNoTasks,
+              : words.trackerNoTasks,
         ),
         unfolded: unfolded,
       );
@@ -3044,7 +3043,7 @@ class _TrackerRowsState extends State<TrackerRows>
                 ),
               ),
               SizedBox(
-                width: todoMarkWidth,
+                width: rowMarkWidth,
                 height: rowActionHeight,
                 child: Center(
                   child: found
@@ -3283,7 +3282,7 @@ class _TrackerRowsState extends State<TrackerRows>
                     ),
                   ),
                   SizedBox(
-                    width: todoMarkWidth,
+                    width: rowMarkWidth,
                     height: rowActionHeight,
                     child: !foldable
                         ? null
@@ -3332,7 +3331,7 @@ class _TrackerRowsState extends State<TrackerRows>
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        words.todoTrackerEpicCount(done, total),
+                        words.trackerEpicCount(done, total),
                         key: ValueKey('tracker-epic-count-${epic.folder}'),
                         style: theme.textTheme.bodySmall
                             ?.merge(trackerPillStyle)
@@ -3424,13 +3423,13 @@ class _TrackerRowsState extends State<TrackerRows>
         if (epic.duplicate)
           _flagLine(
             context,
-            words.todoTrackerTwoFolders,
+            words.trackerTwoFolders,
             ValueKey('tracker-two-folders-${epic.folder}'),
           ),
         if (epic.headerBroken)
           _flagLine(
             context,
-            words.todoTrackerHeaderBroken,
+            words.trackerHeaderBroken,
             ValueKey('tracker-header-broken-${epic.folder}'),
           ),
       ],
@@ -3661,13 +3660,13 @@ class _TrackerRowsState extends State<TrackerRows>
         if (release.duplicate)
           _flagLine(
             context,
-            words.todoTrackerTwoFolders,
+            words.trackerTwoFolders,
             ValueKey('tracker-two-folders-${release.folder}'),
           ),
         if (release.headerBroken)
           _flagLine(
             context,
-            words.todoTrackerHeaderBroken,
+            words.trackerHeaderBroken,
             ValueKey('tracker-header-broken-${release.folder}'),
           ),
       ],
@@ -3888,13 +3887,13 @@ class _TrackerRowsState extends State<TrackerRows>
         if (item.duplicate)
           _flagLine(
             context,
-            words.todoTrackerTwoFolders,
+            words.trackerTwoFolders,
             ValueKey('tracker-two-folders-${item.number}'),
           ),
         if (item.headerBroken)
           _flagLine(
             context,
-            words.todoTrackerHeaderBroken,
+            words.trackerHeaderBroken,
             ValueKey('tracker-header-broken-${item.number}'),
           ),
       ],

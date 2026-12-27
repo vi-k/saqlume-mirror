@@ -63,6 +63,22 @@ final class QueueRunAloneTests: XCTestCase {
         XCTAssertEqual(lines("log"), ["second"])
     }
 
+    /// A command with no way to the helper goes by the files alone: the
+    /// owner's hold is one of them (the design of task 544, round 1, finding 1).
+    func testAQueueTheOwnerHoldsLetsNobodyIn() async throws {
+        try stand.add("landing")
+        try await stand.hold("landing", true)
+        let run = try stand.run("echo in >> \"$T/log\"")
+        XCTAssertTrue(stand.wait { run.said.contains("waiting for a place: the owner holds the queue") }, run.said)
+        usleep(1_200_000)
+        XCTAssertEqual(lines("log"), [])
+        XCTAssertNil(stand.files("landing").record(1)?.command)
+
+        try await stand.hold("landing", false)
+        XCTAssertEqual(run.finish(), 0, run.said)
+        XCTAssertEqual(lines("log"), ["in"])
+    }
+
     func testAKilledWaiterKeepsNobodyBack() throws {
         try stand.add("landing")
         let holder = try stand.run("while [ ! -e \"$T/go\" ]; do sleep 0.02; done")

@@ -370,6 +370,49 @@ void main() {
     expect(stopping.waiting, one.waiting);
   });
 
+  test('a press on the order or a stop keeps why no place is given, and who '
+      'went beyond', () {
+    final one = read({
+      ...desk(holders: [holder()..['extra'] = true]),
+      'busy': {'cores': 9, 'of': 14},
+    })!;
+    for (final pressed in [
+      one.ordered(['w1']),
+      one.stopping({'t1'}),
+      one.pausing({'t1': true}),
+    ]) {
+      expect(pressed.busy, const LoadBusyCores(9, 14));
+      expect(pressed.extra, 1);
+    }
+    expect(one.withHeld(false).busy, isNotNull);
+  });
+
+  test('desks that differ in why no place is given, who went beyond or whose '
+      'session it is are not equal', () {
+    Map<String, Object?> busy(int cores) => {
+      ...desk(),
+      'busy': {'cores': cores, 'of': 14},
+    };
+    expect(read(busy(9)), read(busy(9)));
+    expect(read(busy(9)), isNot(read(busy(10))));
+    expect(read(busy(9)), isNot(read(desk())));
+    expect(
+      read(desk(holders: [holder()])),
+      isNot(read(desk(holders: [holder()..['extra'] = true]))),
+    );
+    final foreign = read(
+      desk(
+        holders: [holder()..['foreign'] = true],
+        waiting: [waiter()..['foreign'] = true],
+      ),
+    )!;
+    expect(foreign.holders.single.foreign, isTrue);
+    expect(foreign.stopping({'t1'}).holders.single.foreign, isTrue);
+    expect(foreign.ordered(['w1']).waiting.single.foreign, isTrue);
+    expect(foreign, isNot(read(desk(waiting: [waiter()..['foreign'] = true]))));
+    expect(foreign, isNot(read(desk(holders: [holder()..['foreign'] = true]))));
+  });
+
   group('the order of the waiting (task 526)', () {
     /// A letter a run: small may go and are of the default class, capital
     /// are idle, and after «|» stand those passed by.

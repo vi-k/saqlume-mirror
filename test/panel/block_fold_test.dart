@@ -76,12 +76,12 @@ void main() {
     await tester.pumpWidget(
       app(
         folding(
-          const CompactBlock.body(title: 'To Do', body: Text('a task')),
+          const CompactBlock.body(title: 'Backlog', body: Text('a task')),
           folded: true,
         ),
       ),
     );
-    expect(find.text('To Do'), findsOneWidget);
+    expect(find.text('Backlog'), findsOneWidget);
     expect(find.text('a task'), findsNothing);
   });
 

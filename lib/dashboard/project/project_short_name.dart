@@ -7,7 +7,7 @@ import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../l10n/app_localizations.dart';
 import '../../panel/compact_block.dart' show flaggedColour;
-import '../../todo/todo_text.dart';
+import '../../shared/path_names.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_directory.dart';
 import '../../tracker/tracker_model.dart';
@@ -282,7 +282,7 @@ class _ShortNameState extends State<_ShortName> {
   );
 
   Widget _field(BuildContext context, AppLocalizations words) {
-    final folder = todoBaseName(widget.list.project);
+    final folder = pathBaseName(widget.list.project);
     final able = widget.enabled && !_saving;
     return ListenableBuilder(
       listenable: _text,

@@ -559,9 +559,9 @@ void main() {
     // The breakdown of the rest, in the words of the statuses, small
     // letters, no zero.
     final breakdown =
-        '${words.todoTrackerStatus('working').toLowerCase()} 1 · '
-        '${words.todoTrackerStatus('review').toLowerCase()} 1 · '
-        '${words.todoTrackerStatus('open').toLowerCase()} 2';
+        '${words.trackerStatus('working').toLowerCase()} 1 · '
+        '${words.trackerStatus('review').toLowerCase()} 1 · '
+        '${words.trackerStatus('open').toLowerCase()} 2';
     expect(find.text(breakdown), findsOneWidget);
     expect(
       find.text(
@@ -614,10 +614,10 @@ void main() {
     expect(find.text(words.trackerCardEpicDone(3, 8)), findsOneWidget);
     expect(
       find.text(
-        '${words.todoTrackerStatus('working').toLowerCase()} 1 · '
-        '${words.todoTrackerStatus('review').toLowerCase()} 1 · '
-        '${words.todoTrackerStatus('returned').toLowerCase()} 1 · '
-        '${words.todoTrackerStatus('open').toLowerCase()} 2',
+        '${words.trackerStatus('working').toLowerCase()} 1 · '
+        '${words.trackerStatus('review').toLowerCase()} 1 · '
+        '${words.trackerStatus('returned').toLowerCase()} 1 · '
+        '${words.trackerStatus('open').toLowerCase()} 2',
       ),
       findsOneWidget,
     );

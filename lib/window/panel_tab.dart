@@ -17,12 +17,16 @@ enum PanelTab {
   /// `docs/records/2026-11-29-explorer-design.md`.
   explorer,
   source,
-  todo,
+  tracker,
 
   /// The routines of the console's project and those closed, a block for each
   /// kind: the owner's word of 2026-12-26, «сделай отдельную вкладку для
   /// сценариев» (task 522).
   routines,
+
+  /// The queues of the console's project (task 544), the owner's word of
+  /// 2026-12-26: «со своей вкладкой, как у сценариев».
+  queues,
 
   /// The stretches, the files and the comments of the changes the centre
   /// shows, while it shows them (task 483): last, so that its button comes
@@ -38,16 +42,17 @@ enum PanelTab {
   ///
   /// On Linux Control-Shift with the F key of the tab's number, as
   /// `panelTabs` puts the items there: the owner's word of 2026-12-18,
-  /// task 111, question 9 («Ctrl+Shift+F1…F5»). The changes keep F7, which
-  /// they had while a tab stood before them.
+  /// task 111, question 9 («Ctrl+Shift+F1…F5»).
   String get menuKey => keysAreLinux
-      ? 'Ctrl+Shift+F${this == changes ? 7 : index + 1}'
+      ? 'Ctrl+Shift+F${index + 1}'
       : switch (this) {
           explorer => '⌃⌘E',
           health => '⌃⌘H',
           source => '⌃⌘G',
-          todo => '⌃⌘T',
+          tracker => '⌃⌘T',
           routines => '⌃⌘S',
+          // ⌃⌘Q is the system's, for the lock of the screen.
+          queues => '⌃⌘U',
           // ⌃⌘D is the system's, for a word in the dictionary.
           changes => '⌃⌘C',
         };
@@ -68,15 +73,16 @@ enum PanelTab {
     CompactBlockKind.worktrees ||
     CompactBlockKind.changes ||
     CompactBlockKind.git => source,
-    CompactBlockKind.todo ||
+    CompactBlockKind.trackerBacklog ||
     CompactBlockKind.trackerWorking ||
     CompactBlockKind.trackerReleases ||
     CompactBlockKind.trackerDeferred ||
-    CompactBlockKind.trackerArchive => todo,
+    CompactBlockKind.trackerArchive => tracker,
     CompactBlockKind.trackerRoutineManual ||
     CompactBlockKind.trackerRoutineOnce ||
     CompactBlockKind.trackerRoutine ||
     CompactBlockKind.trackerRoutineArchive => routines,
+    CompactBlockKind.queues => queues,
     CompactBlockKind.files ||
     CompactBlockKind.openFiles ||
     CompactBlockKind.mainFiles => explorer,
@@ -98,11 +104,17 @@ Map<String, Object?> tabMemoryJson(TabMemory memory) => {
   'folded': memory.folded,
 };
 
+/// The tab named [name] in the settings, under its name or one a build
+/// before wrote: the Tracker was To Do (task 584). Null for a name this
+/// build does not know.
+PanelTab? panelTabNamed(Object? name) =>
+    name == 'todo' ? PanelTab.tracker : enumFromWireName(name, PanelTab.values);
+
 /// The stored memory of the right panel; null for a tab this build does not
 /// know.
 TabMemory? tabMemoryFromJson(Object? value) {
   if (value is! Map) return null;
-  final tab = enumFromWireName(value['tab'], PanelTab.values);
+  final tab = panelTabNamed(value['tab']);
   return tab == null ? null : (tab: tab, folded: value['folded'] == true);
 }
 
@@ -117,7 +129,8 @@ String tabName(AppLocalizations words, PanelTab tab) => switch (tab) {
   PanelTab.explorer => words.tabExplorer,
   PanelTab.health => words.tabHealth,
   PanelTab.source => words.tabSourceControl,
-  PanelTab.todo => words.tabTodo,
+  PanelTab.tracker => words.tabTracker,
   PanelTab.routines => words.tabRoutines,
+  PanelTab.queues => words.tabQueues,
   PanelTab.changes => words.tabChanges,
 };

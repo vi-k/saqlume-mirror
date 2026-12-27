@@ -36,6 +36,7 @@ import '../core/model/load_desk.dart';
 import '../core/model/load_pause.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/pending_picker.dart';
+import '../core/model/project_queue.dart';
 import '../core/model/release_status.dart';
 import '../core/model/rule_catalogue.dart';
 import '../core/model/setting_ask.dart';
@@ -60,6 +61,7 @@ import 'dashboard_section.dart';
 import 'fallback_agents.dart';
 import 'formatting.dart';
 import 'helper_absence_said.dart';
+import 'load_desk_presses.dart';
 import 'phrases.dart';
 
 /// Everything the windows read, and the only thing that talks to the helper.
@@ -77,6 +79,9 @@ typedef Ticker = void Function() Function(
   Duration period,
   void Function() tick,
 );
+
+/// What a press on a project's queue could not do, and whose queue it is.
+typedef QueueProblem = ({String project, String said});
 
 /// What the session holding a phone was told when the owner took the phone
 /// or asked for it back: the [notice] for the panel to type, and whose box
@@ -1695,7 +1700,7 @@ final class AppController extends ChangeNotifier {
     required bool paused,
   }) async {
     final key = _routineRunKey(project, routine, run);
-    _loadPressesAnswered.remove(key)?.call();
+    _routinePressesAnswered.remove(key)?.call();
     final asked = (paused: paused, at: _clock(), answered: false);
     _routinePausesAsked[key] = asked;
     _notify();
@@ -1719,7 +1724,14 @@ final class AppController extends ChangeNotifier {
     // The snapshot that shows it may be in already, and the mark gone.
     if (!identical(_routinePausesAsked[key], asked)) return;
     _routinePausesAsked[key] = (paused: paused, at: asked.at, answered: true);
-    _waitForLoadSnapshot(key);
+    _routinePressesAnswered.remove(key)?.call();
+    _routinePressesAnswered[key] = _ticker(LoadDeskPresses.snapshotLimit, () {
+      _routinePressesAnswered.remove(key)?.call();
+      if (_routinePausesAsked[key]?.answered ?? false) {
+        _routinePausesAsked.remove(key);
+      }
+      _notify();
+    });
     _notify();
   }
 
@@ -3751,44 +3763,31 @@ final class AppController extends ChangeNotifier {
 
   // --- The load desk (task 151) ---------------------------------------------
 
-  /// The key the hold's press, and its refusal, go by; a stop's go by its
-  /// run's token.
-  static const loadHoldKey = loadDeskHoldKey;
-
   /// How often the runs' time moves on screen with no new snapshot (R14).
   static const loadDeskBeatPeriod = Duration(seconds: 30);
 
-  /// The hold the owner pressed, until the snapshot shows it, the answer says
-  /// it changed nothing, it was refused, or [leaseSnapshotLimit] passed since
-  /// the answer.
-  ({bool held, bool answered})? _loadHoldAsked;
+  /// The owner's presses on the runs' desk.
+  late final _loadPresses = _pressesOn(
+    () => _snapshot?.loadDesk,
+    describe: _describeLoad,
+  );
 
-  /// The stops the owner pressed, by token. A soft one is taken off by the
-  /// snapshot that shows its run stopping or gone; a kill by its answer, the
-  /// snapshot having nothing to show of it.
-  final Map<String, ({bool kill, bool answered})> _loadStopsAsked = {};
-
-  /// By a run's token, the pause pressed or the going on (task 152): laid over
-  /// the desk until a snapshot shows it.
-  final Map<String, ({bool paused, bool answered})> _loadPausesAsked = {};
-
-  /// What the answered order waits by in [_loadPressesAnswered]; no token is
-  /// so short.
-  static const _loadOrderKey = 'order';
-
-  /// The order of the waiting the owner pressed (task 526), whole, and the
-  /// run pressed last: laid over the desk until a snapshot from after it.
-  /// Which one is, the count of the orders says ([LoadDesk.orders]), `after`
-  /// once the helper answered, and not the order it shows: one from before
-  /// the press may show the very order a second press went back to.
-  ({List<String> order, String token, int? after})? _loadOrderAsked;
-
-  /// Whether an order is on its way: the next one pressed waits for its
-  /// answer, so that no order overtakes a later one.
-  var _loadOrderSending = false;
-
-  /// The run whose row says what the last order could not do.
-  String? _loadOrderProblem;
+  /// The owner's presses on a desk, a project's queue's with its [queue].
+  LoadDeskPresses _pressesOn(
+    LoadDesk? Function() shown, {
+    required String Function(Object error) describe,
+    Map<String, Object?>? queue,
+  }) => LoadDeskPresses(
+    shown: shown,
+    ask: (type, payload) => _client.request<Map<String, Object?>>(
+      type: type,
+      payload: {...payload, 'queue': ?queue},
+    ),
+    changed: _notify,
+    after: _ticker,
+    words: () => lookupAppLocalizations(resolvedLocale),
+    describe: describe,
+  );
 
   /// By a periodic task's run ([_routineRunKey]), the pause pressed in its
   /// tab or the going on (task 152), and when: laid over its summary until a
@@ -3799,35 +3798,16 @@ final class AppController extends ChangeNotifier {
   static String _routineRunKey(String project, String routine, String run) =>
       '${trackerTabPath(project, TrackerRoutineKey(routine))}@$run';
 
-  /// What the last press of each key could not do: [loadHoldKey] or a run's
-  /// token. It stands until the owner takes it away or presses the same again
-  /// — not until its row goes, as a phone's does: «the run has already
-  /// ended» comes exactly when the row is gone.
-  final Map<String, String> _loadProblems = {};
-
-  /// The answered presses waiting for their snapshot, by key, each with the
-  /// way to stop its limit.
-  final Map<String, void Function()> _loadPressesAnswered = {};
+  /// The answered pauses of [_routinePausesAsked] waiting for their snapshot,
+  /// by key, each with the way to stop its limit.
+  final Map<String, void Function()> _routinePressesAnswered = {};
 
   var _loadDeskBeat = 0;
   void Function()? _stopLoadDeskBeat;
 
-  /// The desk as the screen shows it: the snapshot's, with the owner's
-  /// presses laid over it — the hold pressed, the order given to the
-  /// waiting, and the runs stopped shown stopping at once. Null when the
-  /// helper keeps no desk.
-  LoadDesk? get loadDesk {
-    final desk = _snapshot?.loadDesk;
-    if (desk == null) return null;
-    final hold = _loadHoldAsked;
-    final held = hold == null ? desk : desk.withHeld(hold.held);
-    final order = _loadOrderAsked?.order;
-    final shown = order == null ? held : held.ordered(order);
-    return shown.stopping(_loadStopsAsked.keys.toSet()).pausing({
-      for (final MapEntry(:key, :value) in _loadPausesAsked.entries)
-        key: value.paused,
-    });
-  }
+  /// The runs' desk as the screen shows it, with the owner's presses laid
+  /// over it ([LoadDeskPresses.desk]). Null when the helper keeps no desk.
+  LoadDesk? get loadDesk => _loadPresses.desk;
 
   /// The periodic tasks as the screen shows them: the snapshot's, with the
   /// owner's presses on their runs laid over them.
@@ -3876,258 +3856,28 @@ final class AppController extends ChangeNotifier {
       ? task.paused?.by.contains(LoadPauseBy.owner) ?? false
       : task.paused?.by.isEmpty ?? true;
 
-  /// Whether the press of [key] — [loadHoldKey] or a run's token — waits for
-  /// its answer: its button stands still until then.
-  bool loadPressUnderWay(String key) => key == loadHoldKey
-      ? _loadHoldAsked?.answered == false
-      : _loadStopsAsked[key]?.answered == false ||
-            _loadPausesAsked[key]?.answered == false;
+  /// See [LoadDeskPresses.underWay].
+  bool loadPressUnderWay(String key) => _loadPresses.underWay(key);
 
-  /// What the presses on the desk could not do, by key: see [_loadProblems].
-  Map<String, String> get loadDeskProblems => Map.unmodifiable(_loadProblems);
+  /// See [LoadDeskPresses.problems].
+  Map<String, String> get loadDeskProblems => _loadPresses.problems;
 
   /// Moves every [loadDeskBeatPeriod] while runs hold or wait, so that the
   /// block their time is drawn in is drawn again with no new snapshot.
   int get loadDeskBeat => _loadDeskBeat;
 
-  void dismissLoadProblem(String key) {
-    if (_loadProblems.remove(key) != null) _notify();
-  }
+  void dismissLoadProblem(String key) => _loadPresses.dismissProblem(key);
 
-  /// Holds the queue, or lets it go: shown at once, then `set_load_hold`.
-  Future<void> setLoadHold(bool held) async {
-    _loadProblems.remove(loadHoldKey);
-    _loadPressesAnswered.remove(loadHoldKey)?.call();
-    final asked = (held: held, answered: false);
-    _loadHoldAsked = asked;
-    _notify();
-    final words = lookupAppLocalizations(resolvedLocale);
-    try {
-      final answer = await _client.request<Map<String, Object?>>(
-        type: 'set_load_hold',
-        payload: {'held': held},
-      );
-      if (answer['saved'] == false) {
-        _loadProblems[loadHoldKey] = held
-            ? words.failureLoadHoldNotSaved
-            : words.failureLoadReleaseNotSaved;
-      }
-      if (identical(_loadHoldAsked, asked)) {
-        // The desk was so already: no snapshot will bring a change, and the
-        // one that showed it may be in.
-        if (answer['changed'] == false || _snapshot?.loadDesk?.held == held) {
-          _loadHoldAsked = null;
-        } else {
-          _loadHoldAsked = (held: held, answered: true);
-          _waitForLoadSnapshot(loadHoldKey);
-        }
-      }
-    } catch (error) {
-      if (identical(_loadHoldAsked, asked)) _loadHoldAsked = null;
-      _loadProblems[loadHoldKey] = _describeLoad(error);
-    }
-    _notify();
-  }
+  Future<void> setLoadHold(bool held) => _loadPresses.setHold(held);
 
-  /// Stops the run of [token]: shown stopping at once, then `stop_load_run`,
-  /// which a second time over sends KILL ([kill]).
-  Future<void> stopLoadRun(String token, {required bool kill}) async {
-    _loadProblems.remove(token);
-    _loadPressesAnswered.remove(token)?.call();
-    _loadPausesAsked.remove(token);
-    final asked = (kill: kill, answered: false);
-    _loadStopsAsked[token] = asked;
-    _notify();
-    try {
-      final answer = await _client.request<Map<String, Object?>>(
-        type: 'stop_load_run',
-        payload: {'token': token},
-      );
-      final holds = _holdsAPlace(token);
-      // Signals went to nobody while the run holds its place: its processes
-      // are out and its wrapper about to let the place go. Said only of a
-      // run that is still there; one gone has nothing to explain.
-      if (answer['signalled'] == 0 && holds) {
-        _loadProblems[token] = lookupAppLocalizations(resolvedLocale)
-            .failureLoadNothingSignalled;
-      }
-      if (identical(_loadStopsAsked[token], asked)) {
-        if (kill ||
-            answer['kill'] == true ||
-            _stopShown(_snapshot?.loadDesk, token)) {
-          _loadStopsAsked.remove(token);
-        } else {
-          _loadStopsAsked[token] = (kill: kill, answered: true);
-          _waitForLoadSnapshot(token);
-        }
-      }
-    } catch (error) {
-      if (identical(_loadStopsAsked[token], asked)) {
-        _loadStopsAsked.remove(token);
-      }
-      _loadProblems[token] = _describeLoad(error);
-    }
-    _notify();
-  }
+  Future<void> stopLoadRun(String token, {required bool kill}) =>
+      _loadPresses.stop(token, kill: kill);
 
-  /// Pauses the run of [token], or lets it go on (task 152): shown at once,
-  /// then `pause_load_run`, which answers once its processes stand.
-  Future<void> pauseLoadRun(String token, {required bool paused}) async {
-    _loadProblems.remove(token);
-    _loadPressesAnswered.remove(token)?.call();
-    final asked = (paused: paused, answered: false);
-    _loadPausesAsked[token] = asked;
-    _notify();
-    try {
-      await _client.request<Map<String, Object?>>(
-        type: 'pause_load_run',
-        payload: {'token': token, 'paused': paused},
-      );
-      if (identical(_loadPausesAsked[token], asked)) {
-        if (_pauseShown(_snapshot?.loadDesk, token, paused: paused)) {
-          _loadPausesAsked.remove(token);
-        } else {
-          _loadPausesAsked[token] = (paused: paused, answered: true);
-          _waitForLoadSnapshot(token);
-        }
-      }
-    } catch (error) {
-      if (identical(_loadPausesAsked[token], asked)) {
-        _loadPausesAsked.remove(token);
-      }
-      _loadProblems[token] = _describeLoad(error);
-    }
-    _notify();
-  }
+  Future<void> pauseLoadRun(String token, {required bool paused}) =>
+      _loadPresses.pause(token, paused: paused);
 
-  /// Moves the waiting run of [token] one up in the queue, or one down (task
-  /// 526): shown at once, then `set_load_order` with the whole order, one at
-  /// a time — of presses made while one is on its way the last alone is sent.
-  /// Nothing while there is nobody to change places with.
-  Future<void> moveLoadRun(String token, {required bool up}) async {
-    final desk = loadDesk;
-    final other = desk?.neighbour(token, up: up)?.token;
-    if (desk == null || other == null) return;
-    if (_loadOrderProblem case final said?) _loadProblems.remove(said);
-    _loadOrderProblem = null;
-    _loadProblems.remove(token);
-    _loadPressesAnswered.remove(_loadOrderKey)?.call();
-    _loadOrderAsked = (
-      order: [
-        for (final waiter in desk.queue)
-          switch (waiter.token) {
-            final each when each == token => other,
-            final each when each == other => token,
-            final each => each,
-          },
-      ],
-      token: token,
-      after: null,
-    );
-    _notify();
-    if (_loadOrderSending) return;
-    _loadOrderSending = true;
-    try {
-      while (true) {
-        final asked = _loadOrderAsked;
-        if (asked == null || asked.after != null) break;
-        final answer = await _client.request<Map<String, Object?>>(
-          type: 'set_load_order',
-          payload: {'order': asked.order},
-        );
-        if (!identical(_loadOrderAsked, asked)) continue;
-        if (answer['saved'] == false) {
-          _loadOrderRefused(
-            asked.token,
-            lookupAppLocalizations(resolvedLocale).failureLoadOrderNotSaved,
-          );
-        }
-        final after = switch (answer['orders']) {
-          final int orders => orders,
-          _ => 0,
-        };
-        if (_orderShown(_snapshot?.loadDesk, after)) {
-          _loadOrderAsked = null;
-        } else {
-          _loadOrderAsked = (
-            order: asked.order,
-            token: asked.token,
-            after: after,
-          );
-          _waitForLoadSnapshot(_loadOrderKey);
-        }
-      }
-    } catch (error) {
-      _loadOrderRefused(_loadOrderAsked?.token ?? token, _describeLoad(error));
-      _loadOrderAsked = null;
-    } finally {
-      _loadOrderSending = false;
-    }
-    _notify();
-  }
-
-  void _loadOrderRefused(String token, String said) {
-    _loadProblems[token] = said;
-    _loadOrderProblem = token;
-  }
-
-  /// Whether [desk] is from after the order the helper counted as [after].
-  static bool _orderShown(LoadDesk? desk, int after) =>
-      desk == null || (desk.orders ?? after) >= after;
-
-  /// Whether [desk] shows the run of [token] stopping, or has it no more.
-  static bool _stopShown(LoadDesk? desk, String token) => desk == null
-      ? true
-      : desk.holders.every((run) => run.token != token || run.stopping) &&
-            desk.standing.every((run) => run.token != token || run.stopping);
-
-  /// Whether [desk] shows the run of [token] [paused] or let go on, or has it
-  /// no more.
-  static bool _pauseShown(
-    LoadDesk? desk,
-    String token, {
-    required bool paused,
-  }) => desk == null
-      ? true
-      : paused
-      ? desk.holders.every((run) => run.token != token || run.pausing) &&
-            desk.standing.every(
-              (run) => run.token != token || run.by.isNotEmpty,
-            )
-      : desk.standing.every((run) => run.token != token || run.by.isEmpty);
-
-  bool _holdsAPlace(String token) =>
-      _snapshot?.loadDesk?.holders.any((holder) => holder.token == token) ??
-      false;
-
-  /// An answered press waits [leaseSnapshotLimit] for the snapshot that
-  /// shows it, as a lease's does: a helper gone between the answer and the
-  /// publishing must not leave the mark standing for good.
-  void _waitForLoadSnapshot(String key) {
-    _loadPressesAnswered.remove(key)?.call();
-    _loadPressesAnswered[key] = _ticker(
-      leaseSnapshotLimit,
-      () => _endLoadWait(key),
-    );
-  }
-
-  void _endLoadWait(String key) {
-    _loadPressesAnswered.remove(key)?.call();
-    if (key == loadHoldKey) {
-      if (_loadHoldAsked?.answered ?? false) _loadHoldAsked = null;
-    } else if (key == _loadOrderKey) {
-      if (_loadOrderAsked?.after != null) _loadOrderAsked = null;
-    } else {
-      if (_loadStopsAsked[key]?.answered ?? false) _loadStopsAsked.remove(key);
-      if (_loadPausesAsked[key]?.answered ?? false) {
-        _loadPausesAsked.remove(key);
-      }
-      if (_routinePausesAsked[key]?.answered ?? false) {
-        _routinePausesAsked.remove(key);
-      }
-    }
-    _notify();
-  }
+  Future<void> moveLoadRun(String token, {required bool up}) =>
+      _loadPresses.move(token, up: up);
 
   /// Takes off the pauses pressed in a task's tab that [tasks] show, or whose
   /// run is gone.
@@ -4143,46 +3893,36 @@ final class AppController extends ChangeNotifier {
           .firstOrNull;
       final done =
           task == null || _routinePauseShown(task, paused: asked.paused);
-      if (done) _loadPressesAnswered.remove(key)?.call();
+      if (done) _routinePressesAnswered.remove(key)?.call();
       return done;
     });
   }
 
-  /// Takes off the marks [desk] shows, or that cannot be shown any more, and
-  /// keeps the beat while runs hold or wait.
-  void _acceptLoadDesk(LoadDesk? desk) {
-    if (_loadHoldAsked case (:final held, answered: _)
-        when desk == null || desk.held == held) {
-      _loadHoldAsked = null;
-      _loadPressesAnswered.remove(loadHoldKey)?.call();
-    }
-    if (_loadOrderAsked?.after case final after?
-        when _orderShown(desk, after)) {
-      _loadOrderAsked = null;
-      _loadPressesAnswered.remove(_loadOrderKey)?.call();
-    }
-    _loadStopsAsked.removeWhere((token, asked) {
-      // A kill has nothing to show until the run is gone.
-      final gone =
-          desk == null ||
-          (desk.holders.every((run) => run.token != token) &&
-              desk.standing.every((run) => run.token != token));
-      final done = gone || (!asked.kill && _stopShown(desk, token));
-      if (done) _loadPressesAnswered.remove(token)?.call();
-      return done;
+  /// Takes off the presses the desks of [snapshot] show, and keeps the beat
+  /// while anybody holds or waits on one of them.
+  void _acceptLoadDesks(Snapshot snapshot) {
+    _loadPresses.accept(snapshot.loadDesk);
+    final queues = {
+      for (final queue in snapshot.queues ?? const <ProjectQueue>[])
+        queue.id: queue.desk,
+    };
+    _queuePresses.removeWhere((id, presses) {
+      presses.accept(queues[id]);
+      if (queues.containsKey(id)) return false;
+      presses.dispose();
+      return true;
     });
-    _loadPausesAsked.removeWhere((token, asked) {
-      final done = _pauseShown(desk, token, paused: asked.paused);
-      if (done) _loadPressesAnswered.remove(token)?.call();
-      return done;
-    });
+    _proposalsAnswered.removeWhere(
+      (id) => !snapshot.queueProposals.any((asked) => asked.id == id),
+    );
     // A session's run past the queue has its time on its row too (task 150).
-    final moving =
-        desk != null &&
-        (desk.holders.isNotEmpty ||
-            desk.waiting.isNotEmpty ||
-            desk.standing.isNotEmpty ||
-            desk.bypassing > 0);
+    final moving = [?snapshot.loadDesk, ...queues.values].any(
+      (desk) =>
+          desk.holders.isNotEmpty ||
+          desk.waiting.isNotEmpty ||
+          desk.standing.isNotEmpty ||
+          desk.bypassing > 0,
+    );
     if (moving && _stopLoadDeskBeat == null) {
       _stopLoadDeskBeat = _ticker(loadDeskBeatPeriod, () {
         _loadDeskBeat += 1;
@@ -4195,12 +3935,136 @@ final class AppController extends ChangeNotifier {
   }
 
   void _endLoadWaits() {
-    for (final stop in _loadPressesAnswered.values) {
+    _loadPresses.dispose();
+    for (final presses in _queuePresses.values) {
+      presses.dispose();
+    }
+    for (final stop in _routinePressesAnswered.values) {
       stop();
     }
-    _loadPressesAnswered.clear();
+    _routinePressesAnswered.clear();
     _stopLoadDeskBeat?.call();
     _stopLoadDeskBeat = null;
+  }
+
+  // --- The projects' queues (task 544) --------------------------------------
+
+  /// The owner's presses on each queue, by [ProjectQueue.id].
+  final Map<String, LoadDeskPresses> _queuePresses = {};
+
+  /// The queues whose removal waits for its answer, by id.
+  final Set<String> _queuesLeaving = {};
+
+  /// The proposals the owner has answered, until a snapshot without them; a
+  /// refusal brings one back.
+  final Set<String> _proposalsAnswered = {};
+
+  /// What a removal could not do, by the queue's id, and what an answer could
+  /// not, by the proposal's. It stands until the owner takes it away or
+  /// presses the same again: «no longer stands» comes as the proposal goes,
+  /// and one that only went would read as allowed.
+  final Map<String, QueueProblem> _queueProblems = {};
+
+  /// The queues as the screen shows them, the owner's presses laid over
+  /// their desks; null from a helper that shows none.
+  List<ProjectQueue>? get projectQueues => switch (_snapshot?.queues) {
+    final queues? => [
+      for (final queue in queues)
+        switch (_queuePresses[queue.id]?.desk) {
+          final desk? => queue.withDesk(desk),
+          null => queue,
+        },
+    ],
+    null => null,
+  };
+
+  /// What sessions ask about queues, the oldest first.
+  List<QueueProposal> get queueProposals =>
+      _snapshot?.queueProposals ?? const [];
+
+  Map<String, QueueProblem> get queueProblems =>
+      Map.unmodifiable(_queueProblems);
+
+  /// The owner's presses on [queue]'s desk.
+  LoadDeskPresses queuePresses(ProjectQueue queue) =>
+      _queuePresses[queue.id] ??= _pressesOn(
+        () => _snapshot?.queues
+            ?.where((each) => each.id == queue.id)
+            .firstOrNull
+            ?.desk,
+        describe: (error) => _describeQueue(error, queue.name),
+        queue: {'project': queue.project, 'name': queue.name},
+      );
+
+  bool queueLeaving(String id) => _queuesLeaving.contains(id);
+  bool queueProposalAnswered(String id) => _proposalsAnswered.contains(id);
+
+  void dismissQueueProblem(String id) {
+    if (_queueProblems.remove(id) != null) _notify();
+  }
+
+  /// Takes [queue] away; only an empty one goes.
+  Future<void> removeQueue(ProjectQueue queue) async {
+    if (!_queuesLeaving.add(queue.id)) return;
+    _queueProblems.remove(queue.id);
+    _notify();
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'remove_queue',
+        payload: {'project': queue.project, 'name': queue.name},
+      );
+    } catch (error) {
+      _queueProblems[queue.id] = (
+        project: queue.project,
+        said: _describeQueue(error, queue.name),
+      );
+    }
+    _queuesLeaving.remove(queue.id);
+    _notify();
+  }
+
+  /// The owner's answer to what a session asks about a queue.
+  Future<void> answerQueueProposal(
+    QueueProposal proposal, {
+    required bool allow,
+  }) async {
+    final id = proposal.id;
+    if (!_proposalsAnswered.add(id)) return;
+    _queueProblems.remove(id);
+    _notify();
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'answer_queue_proposal',
+        payload: {'id': id, 'allow': allow},
+      );
+      // The snapshot without it may be in already.
+      if (!queueProposals.any((asked) => asked.id == id)) {
+        _proposalsAnswered.remove(id);
+      }
+    } catch (error) {
+      _proposalsAnswered.remove(id);
+      _queueProblems[id] = (
+        project: proposal.project,
+        said: _describeQueue(error, proposal.name),
+      );
+    }
+    _notify();
+  }
+
+  /// A queue's refusals in the owner's words: it holds commands, not runs.
+  String _describeQueue(Object error, String queue) {
+    final words = lookupAppLocalizations(resolvedLocale);
+    return switch (error) {
+      HelperProtocolException(:final code) => switch (code) {
+        'unknown_load_run' => words.failureQueueCommandEnded,
+        'queue_busy' => words.failureQueueBusy(queue),
+        'queue_unknown' => words.failureQueueUnknown(queue),
+        'queue_proposal_gone' => words.failureQueueProposalGone(queue),
+        'queue_not_written' => words.failureQueueNotWritten(queue),
+        _ => _describeLoad(error),
+      },
+      _ => _describe(error),
+    };
   }
 
   /// The desk's refusals in the owner's words; the rest as [_describe] says
@@ -5417,7 +5281,7 @@ final class AppController extends ChangeNotifier {
     // the lease on those rows is drawn as it now stands, so their presses
     // stand again.
     if (_leasePressesAnswered.isNotEmpty) _endLeaseWaits();
-    _acceptLoadDesk(snapshot.loadDesk);
+    _acceptLoadDesks(snapshot);
     _acceptRoutinePauses(snapshot.routineTasks);
     _heardFromHelper(snapshot);
     if (_sectionsAsked.isNotEmpty) {
@@ -6617,13 +6481,14 @@ final class AppController extends ChangeNotifier {
                   : words.menuRevealInFinder,
               explorer: words.tabExplorer,
               source: words.tabSourceControl,
-              todo: words.tabTodo,
+              tracker: words.tabTracker,
               routines: words.tabRoutines,
+              queues: words.tabQueues,
               changesTab: words.tabChanges,
               panels: words.viewPanels,
               tools: words.menuTools,
               agentVersions: words.menuAgentVersions,
-              removeTracker: words.todoTrackerRemove,
+              removeTracker: words.trackerRemove,
               saveLog: words.menuSaveLog,
               revealLog: _onLinux
                   ? words.menuRevealLogInFileManager

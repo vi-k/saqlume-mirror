@@ -6,12 +6,12 @@ import '../../console/console_file_menu.dart';
 import '../../console/console_link.dart';
 import '../../console/dragged_files.dart';
 import '../../l10n/app_localizations.dart';
-import '../../todo/todo_book.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_model.dart';
 import '../../tracker/tracker_row_parts.dart'
     show trackerRoutineColour, trackerRoutineSign;
 import '../../tracker/tracker_task_view.dart';
+import '../../window/shown_project.dart';
 import '../../window/tab_act.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
@@ -33,15 +33,15 @@ import 'files_block.dart' show fileKindSign;
 class OpenFilesBlock extends StatefulWidget {
   const OpenFilesBlock({
     super.key,
-    required this.book,
+    required this.shown,
     required this.window,
     required this.links,
     this.tracker,
   });
 
-  /// The To Do's book, which follows the project of the console in the
+  /// What follows the project of the console in the
   /// centre: the block is built again as the centre changes.
-  final TodoBook book;
+  final ShownProject shown;
   final WindowController window;
   final ConsoleLinks? links;
 
@@ -62,7 +62,7 @@ class _OpenFilesBlockState extends State<OpenFilesBlock> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      widget.book,
+      widget.shown,
       _tabs,
       ?widget.tracker,
       ?widget.links?.openFilesChanged,
@@ -78,7 +78,7 @@ class _OpenFilesBlockState extends State<OpenFilesBlock> {
     if (links == null || open == null) {
       return CompactBlock(
         title: words.blockOpenFiles,
-        empty: words.todoBlockNoConsole,
+        empty: words.blockNoConsole,
         rows: const [],
       );
     }

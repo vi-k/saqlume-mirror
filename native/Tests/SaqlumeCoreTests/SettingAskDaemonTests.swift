@@ -356,7 +356,7 @@ final class SettingAskDaemonTests: XCTestCase {
             await said()
             let calls = await window.calls
             XCTAssertEqual(calls.count, wasRead ? 0 : 1)
-            let words = await running.daemon.settingWords
+            let words = await running.daemon.ownerAnswers
             XCTAssertEqual(words, [])
             let note = try await readNote()
             XCTAssertNil(note)
@@ -433,7 +433,7 @@ final class SettingAskDaemonTests: XCTestCase {
     }
 
     private func said() async {
-        for saying in await running.daemon.settingSaying.values { await saying.value }
+        for saying in await running.daemon.answerSaying.values { await saying.value }
     }
 
     private func edit(_ text: String) async throws {

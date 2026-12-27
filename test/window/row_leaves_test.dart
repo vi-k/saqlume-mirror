@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/panel/compact_block.dart';
-import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/recent_stops.dart';
@@ -18,7 +17,6 @@ import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 import '../support/window_app.dart';
 
 /// Task 234: «не закрывать окно задачи при завершении сессии». A session
@@ -117,7 +115,7 @@ void main() {
     ],
   };
 
-  Future<(WindowCase, TodoBook)> openOn(
+  Future<WindowCase> openOn(
     WidgetTester tester,
     WindowLayout layout, {
     List<Map<String, Object?>>? agents,
@@ -138,11 +136,9 @@ void main() {
           'conversation': <Object?>[],
         },
       );
-    final book = TodoBook(settle: Duration.zero);
     final opened = await openWindow(
       tester,
       helper,
-      todo: book,
       world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
       layout: layout,
       snapshot: snapshot(
@@ -153,7 +149,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    return (opened, book);
+    return opened;
   }
 
   CentrePages centre(WidgetTester tester) =>
@@ -178,13 +174,8 @@ void main() {
     }
   }
 
-  Future<void> done(
-    WindowCase opened,
-    WidgetTester tester,
-    TodoBook book,
-  ) async {
+  Future<void> done(WindowCase opened) async {
     await opened.consoles.conductor.releaseAll();
-    await closeTodoBook(tester, book);
   }
 
   WindowLayout onConsole() =>
@@ -197,7 +188,7 @@ void main() {
   testWidgets("deleted on its row: a task of the epic it led goes to the "
       "epic's page, not shown, and lasts a restart", (tester) async {
     // «Удалить» stands on a conversation with no process.
-    final (opened, book) = await openOn(
+    final opened = await openOn(
       tester,
       onConsole(),
       agents: const [],
@@ -245,14 +236,14 @@ void main() {
     expect(opened.controller.centreItem, isNull);
     final restarted = WindowLayout.decode(opened.window.layout.encode())!;
     expect(restarted.fileTabs[trackerPageKey(ten)]?.files, [thirteen]);
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirement 2: the centre goes with the tab it shows, the comment in
   // hand, rather than to «Overview».
   testWidgets("a lead ended while its task's tab is shown: the centre goes "
       "with it to the epic's page, the comment focused again", (tester) async {
-    final (opened, book) = await openOn(tester, onConsole());
+    final opened = await openOn(tester, onConsole());
     centre(tester).links.trackerItem!(project, TrackerNumber(13));
     await tester.pumpAndSettle();
     expect(opened.window.layout.fileTabs[job]?.shown, thirteen);
@@ -275,14 +266,14 @@ void main() {
     );
     expect(field.controller.text, 'half a thought');
     expect(field.focusNode.hasFocus, isTrue);
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirement 5: the epic the lead held stays held, its row gone: its
   // tab shown goes to the epic's page, the centre with it.
   testWidgets("a lead ended on its epic's tab: the centre goes to the epic's "
       'page', (tester) async {
-    final (opened, book) = await openOn(tester, onConsole());
+    final opened = await openOn(tester, onConsole());
     opened.window.openFileTab(job, ten);
     await tester.pumpAndSettle();
 
@@ -290,14 +281,14 @@ void main() {
 
     expect(opened.controller.centreJob, isNull);
     expect(opened.controller.centreItem, ten);
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirement 1: a task of no epic goes to its own page, the centre on
   // it with it.
   testWidgets('a task of no epic shown beside a lead ended: the centre goes '
       'to its own page', (tester) async {
-    final (opened, book) = await openOn(tester, onConsole());
+    final opened = await openOn(tester, onConsole());
     // As a task made in a new task's tab there stands.
     opened.window.openFileTab(job, fourteen);
     await tester.pumpAndSettle();
@@ -321,13 +312,13 @@ void main() {
     );
     expect(field.controller.text, 'half a thought');
     expect(field.focusNode.hasFocus, isTrue);
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirement 1: the epic led by another row: a task's tab goes there.
   testWidgets("a task's tab beside a row deleted goes to the row leading its "
       'epic', (tester) async {
-    final (opened, book) = await openOn(
+    final opened = await openOn(
       tester,
       onConsole().withFileOpened(job, thirteen).withFileShown(job, null),
       agents: [rowA(), rowB()],
@@ -342,14 +333,14 @@ void main() {
       opened.window.layout.fileTabs[job]?.files ?? const <String>[],
       isNot(contains(thirteen)),
     );
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirements 1 to 3: a new task's words go with its tab to its
   // project's page, its field in hand.
   testWidgets("a new task shown beside a row deleted: to its project's page "
       'with its words and its field', (tester) async {
-    final (opened, book) = await openOn(tester, onConsole());
+    final opened = await openOn(tester, onConsole());
     final tracker = centre(tester).tracker!;
     final path = trackerNewTabPath(project, tracker.newDraftId());
     opened.window.openFileTab(job, path);
@@ -373,13 +364,13 @@ void main() {
       find.descendant(of: title, matching: find.byType(EditableText)),
     );
     expect(field.focusNode.hasFocus, isTrue);
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirement 3: a minute missed by the lists takes no words with it.
   testWidgets("a new task of the epic beside a row missed for a minute: to "
       "the epic's page, its words kept", (tester) async {
-    final (opened, book) = await openOn(tester, onConsole());
+    final opened = await openOn(tester, onConsole());
     final tracker = centre(tester).tracker!;
     final path = trackerNewTabPath(project, tracker.newDraftId(), epic: 10);
     opened.window
@@ -394,7 +385,7 @@ void main() {
     expect(opened.window.layout.fileTabs[job], isNull);
     expect(opened.window.layout.fileTabs[trackerPageKey(ten)]?.files, [path]);
     expect(tracker.newDraft(path)?.body, 'words');
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirement 6: the files go with the row, as ever; a tracker's tab
@@ -403,7 +394,7 @@ void main() {
       "tab to the epic's page", (tester) async {
     final notes = '${room.path}/notes.md';
     File(notes).writeAsStringSync('# Notes\n');
-    final (opened, book) = await openOn(
+    final opened = await openOn(
       tester,
       onConsole().withFileOpened(job, notes).withFileOpened(job, thirteen),
     );
@@ -418,14 +409,14 @@ void main() {
       opened.window.layout.fileTabs[trackerPageKey(ten)],
       FileTabs(files: [thirteen]),
     );
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirement 4: while the row is missed, a link and a press go to the
   // item's place without it, not to its console.
   testWidgets('a link and a press while the row is missed go to the place '
       'without it', (tester) async {
-    final (opened, book) = await openOn(tester, onConsole());
+    final opened = await openOn(tester, onConsole());
     opened.controller.openSection(DashboardSection.overview);
     await tester.pumpAndSettle();
     helper.publish(snapshot(1, later(5), agents: const []));
@@ -442,14 +433,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened.controller.centreJob, isNull);
     expect(opened.controller.centreItem, ten);
-    await done(opened, tester, book);
+    await done(opened);
   });
 
   // Requirement 7: Control-Tab's stop of the tab moved is its new place,
   // once.
   testWidgets("Control-Tab to a task's tab moved goes to its new place, "
       'which the list names once', (tester) async {
-    final (opened, book) = await openOn(tester, onConsole());
+    final opened = await openOn(tester, onConsole());
     centre(tester).links.trackerItem!(project, TrackerNumber(13));
     await tester.pumpAndSettle();
     opened.controller.openSection(DashboardSection.overview);
@@ -482,12 +473,12 @@ void main() {
     }
     expect(opened.controller.centreItem, ten);
     expect(opened.window.layout.fileTabs[trackerPageKey(ten)]?.shown, thirteen);
-    await done(opened, tester, book);
+    await done(opened);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   // Requirement 8: a soft end leaves the row and its tabs.
   testWidgets('a row unloaded keeps its tabs', (tester) async {
-    final (opened, book) = await openOn(
+    final opened = await openOn(
       tester,
       onConsole().withFileOpened(job, thirteen).withFileShown(job, null),
     );
@@ -510,7 +501,7 @@ void main() {
 
     expect(opened.window.layout.fileTabs[job]?.files, contains(thirteen));
     expect(opened.window.layout.fileTabs[trackerPageKey(ten)], isNull);
-    await done(opened, tester, book);
+    await done(opened);
   });
 }
 

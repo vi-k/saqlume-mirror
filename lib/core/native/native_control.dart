@@ -251,8 +251,9 @@ final class NativeControl {
       'viewRevealInFinder': view.revealInFinder,
       'viewExplorer': view.explorer,
       'viewSource': view.source,
-      'viewTodo': view.todo,
+      'viewTracker': view.tracker,
       'viewRoutines': view.routines,
+      'viewQueues': view.queues,
       'viewChangesTab': view.changesTab,
       'viewPanels': view.panels,
       'viewTools': view.tools,
@@ -349,14 +350,6 @@ final class NativeControl {
         'startingAt': ?startingAt,
       });
 
-  /// A task file the owner picks in `NSOpenPanel`: one file, text with the
-  /// extension `md`, `markdown` or `txt` or with none. The panel opens on
-  /// [startingAt]. Null: cancelled.
-  ///
-  /// Answered when the panel closes, however long the owner keeps it open.
-  Future<String?> chooseTodoFile({required String startingAt}) => _channel
-      .invokeMethod<String>('chooseTodoFile', {'startingAt': startingAt});
-
   /// A periodic task's command (task 84): any one file the owner picks in
   /// `NSOpenPanel`, the panel open on [startingAt]. Null: cancelled.
   ///
@@ -364,15 +357,15 @@ final class NativeControl {
   Future<String?> chooseCommandFile({required String startingAt}) => _channel
       .invokeMethod<String>('chooseCommandFile', {'startingAt': startingAt});
 
-  /// A place for a new task file, in `NSSavePanel`: it opens on [startingAt]
-  /// with [name] typed in. Null: cancelled.
+  /// A place for a new file, on Linux: the chooser opens on [startingAt] with
+  /// [name] typed in. Null: cancelled.
   ///
-  /// The panel itself asks about a file that is there; on «Replace» the file
-  /// is returned as it is and the panel does not write in it.
-  Future<String?> chooseNewTodoFile({
+  /// The chooser itself asks about a file that is there; on «Replace» the
+  /// file is returned as it is and nothing is written in it.
+  Future<String?> chooseNewFile({
     required String startingAt,
     required String name,
-  }) => _channel.invokeMethod<String>('chooseNewTodoFile', {
+  }) => _channel.invokeMethod<String>('chooseNewFile', {
     'startingAt': startingAt,
     'name': name,
   });
@@ -1251,8 +1244,9 @@ class ViewMenuLabels {
     required this.revealInFinder,
     required this.explorer,
     required this.source,
-    required this.todo,
+    required this.tracker,
     required this.routines,
+    required this.queues,
     required this.changesTab,
     required this.panels,
     required this.tools,
@@ -1267,12 +1261,13 @@ class ViewMenuLabels {
   final String alerts;
 
   /// The right panel's tabs under «Panels», in the order of their buttons
-  /// and in their words: ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S and ⌃⌘C.
+  /// and in their words: ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S, ⌃⌘U and ⌃⌘C.
   final String explorer;
   final String health;
   final String source;
-  final String todo;
+  final String tracker;
   final String routines;
+  final String queues;
   final String changesTab;
 
   /// The app menu's «Settings…», the item ⌘, stands on.
@@ -1309,7 +1304,7 @@ class ViewMenuLabels {
   final String revealInFinder;
 
   /// The item whose submenu holds the right panel's tabs, [explorer],
-  /// [health], [source], [todo], [routines] and [changesTab].
+  /// [health], [source], [tracker], [routines], [queues] and [changesTab].
   final String panels;
 
   /// The «Tools» menu the host puts after «View», and its item that runs

@@ -24,14 +24,13 @@ import 'package:saqlume/panel/compact_block.dart'
 import 'package:saqlume/panel/lazy_tail.dart';
 import 'package:saqlume/project/commit_pulls.dart';
 import 'package:saqlume/project/git_watch.dart';
-import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/window/shown_project.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
 
@@ -40,7 +39,7 @@ void main() {
   late String home;
   late String project;
   late String near;
-  late TodoBook book;
+  late ShownProject shownProject;
 
   /// What git says, by the checkout's folder name and the command.
   late Map<String, Map<String, String>> said;
@@ -60,7 +59,8 @@ void main() {
     File('$admin/commondir').writeAsStringSync('../..\n');
     Directory(near).createSync(recursive: true);
     File('$near/.git').writeAsStringSync('gitdir: $admin\n');
-    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
+    shownProject = ShownProject();
+    addTearDown(shownProject.dispose);
     asked = [];
     said = {
       'near': {
@@ -215,7 +215,7 @@ void main() {
                   children: [
                     if (changes)
                       ChangesBlock(
-                        book: book,
+                        shown: shownProject,
                         sessions: sessions,
                         home: home,
                         watch: watch,
@@ -226,7 +226,7 @@ void main() {
                       )
                     else
                       GitBlock(
-                        book: book,
+                        shown: shownProject,
                         sessions: sessions,
                         home: home,
                         watch: watch,
@@ -261,7 +261,7 @@ void main() {
 
   void blockTest(String description, Future<void> Function(WidgetTester) body) {
     testWidgets(description, (tester) async {
-      await closingTodoBook(tester, () => book, () => body(tester));
+      await body(tester);
     }, variant: _macOS);
   }
 
@@ -363,7 +363,7 @@ void main() {
     File('$project/.git/config').writeAsStringSync(
       '[remote "origin"]\n\turl = git@github.com:vi-k/saqlume.git\n',
     );
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(
       tester,
       pulls: pullsDouble(
@@ -408,7 +408,7 @@ void main() {
   blockTest('a folder outside git says so', (tester) async {
     final plain = '$home/plain';
     Directory(plain).createSync();
-    book.showProject(plain, folder: plain);
+    shownProject.show(plain, folder: plain);
     await pumpBlock(tester);
     expect(find.text('plain is not in git'), findsOneWidget);
     expect(asked, isEmpty);
@@ -416,7 +416,7 @@ void main() {
 
   blockTest("follows the worktree the console's session moved to, as the "
       'helper says it, over the folder the console read', (tester) async {
-    book.showProject(project, folder: project, job: 'aaaaaaaa');
+    shownProject.show(project, folder: project, job: 'aaaaaaaa');
     await pumpBlock(
       tester,
       sessions: [
@@ -452,26 +452,26 @@ void main() {
   /// A worktree's name is not the project's: it says which of them.
   blockTest("by the project's console the heading leaves the project's name "
       "to it and keeps a worktree's", (tester) async {
-    book.showProject(project, folder: project, job: 'aaaaaaaa');
+    shownProject.show(project, folder: project, job: 'aaaaaaaa');
     await pumpBlock(tester, namesProject: false);
     expect(find.text('Git'), findsOneWidget);
     expect(find.text('Git · saqlume'), findsNothing);
 
-    book.showProject(project, folder: near, job: 'aaaaaaaa');
+    shownProject.show(project, folder: near, job: 'aaaaaaaa');
     await pumpBlock(tester, namesProject: false);
     expect(find.text('Git · near'), findsOneWidget);
   });
 
   blockTest('without the helper knowing the session, the folder the console '
       'read', (tester) async {
-    book.showProject(project, folder: near, job: 'aaaaaaaa');
+    shownProject.show(project, folder: near, job: 'aaaaaaaa');
     await pumpBlock(tester);
     expect(find.text('Git · near'), findsOneWidget);
   });
 
   blockTest('the main checkout says its upstream and nothing against '
       'itself', (tester) async {
-    book.showProject(project, folder: project, job: 'aaaaaaaa');
+    shownProject.show(project, folder: project, job: 'aaaaaaaa');
     await pumpBlock(tester);
     expect(find.text('Git · saqlume'), findsOneWidget);
     expect(rowTexts(tester, 'git-branch'), ['main', '↑2', '↓1']);
@@ -487,7 +487,7 @@ void main() {
   /// отдельным блоком».
   blockTest('the changes stand in a block of their own, its count by its '
       'name', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester, changes: true);
     expect(find.text('Changes'), findsOneWidget);
     expect(countOf(tester), '5');
@@ -574,7 +574,7 @@ void main() {
     final row = find.byKey(const ValueKey('changes-task-22'));
 
     // Its folder has nothing uncommitted: said under the row.
-    book.showProject(project, folder: project);
+    shownProject.show(project, folder: project);
     await pumpBlock(tester, changes: true, links: links, tracker: tracker);
     expect(rowTexts(tester, 'changes-task-22'), ['Changes of #22']);
     expect(find.byKey(const ValueKey('changes-task-23')), findsNothing);
@@ -587,7 +587,7 @@ void main() {
     expect(asked, [(project, 22, null)]);
 
     // Above the files, and none of their count.
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester, changes: true, links: links, tracker: tracker);
     expect(countOf(tester), '5');
     expect(
@@ -621,7 +621,7 @@ void main() {
           ..centreSession = (() => session)
           ..sessionChanges = (key, {from, packet}) => opened.add(key);
     final row = find.byKey(const ValueKey('changes-session'));
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester, changes: true, links: links);
     expect(rowTexts(tester, 'changes-session'), ['Session changes']);
     expect(countOf(tester), '5', reason: 'none of the files');
@@ -676,7 +676,7 @@ void main() {
       await pumpEventQueue();
     });
     final row = find.byKey(const ValueKey('changes-lost-comments'));
-    book.showProject(project, folder: project);
+    shownProject.show(project, folder: project);
     await pumpBlock(tester, changes: true, tracker: tracker);
     await tester.runAsync(pumpEventQueue);
     await tester.pump();
@@ -693,7 +693,7 @@ void main() {
 
   blockTest('a press on a path opens it in the editor; a deleted one '
       'opens nothing', (tester) async {
-    book.showProject(project, folder: near, job: 'aaaaaaaa');
+    shownProject.show(project, folder: near, job: 'aaaaaaaa');
     await pumpBlock(tester, changes: true);
     await tester.tap(find.byKey(const ValueKey('changes-path-lib/a.dart')));
     await tester.tap(find.byKey(const ValueKey('changes-path-docs/')));
@@ -717,7 +717,7 @@ void main() {
             previews.add((path, keep, changes));
             return true;
           };
-    book.showProject(project, folder: near, job: 'aaaaaaaa');
+    shownProject.show(project, folder: near, job: 'aaaaaaaa');
     await pumpBlock(tester, changes: true, links: links);
     await tester.tap(find.byKey(const ValueKey('changes-path-lib/a.dart')));
     await tester.tap(find.byKey(const ValueKey('changes-path-docs/')));
@@ -738,7 +738,7 @@ void main() {
       beep: () {},
     )..tab = (path, {line, at}) => true;
     File('$near/lib/a.dart').createSync(recursive: true);
-    book.showProject(project, folder: near, job: 'aaaaaaaa');
+    shownProject.show(project, folder: near, job: 'aaaaaaaa');
     await pumpBlock(tester, changes: true, links: links);
     await tester.tap(
       find.byKey(const ValueKey('changes-path-lib/gone.dart')),
@@ -757,7 +757,7 @@ void main() {
   });
 
   blockTest('no editor, and a path is no press', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester, changes: true, editor: false);
     await tester.tap(find.byKey(const ValueKey('changes-path-lib/a.dart')));
     expect(opened, isEmpty);
@@ -772,7 +772,7 @@ void main() {
       'UU clash.dart',
       '',
     ].join('\u0000');
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester, changes: true);
     List<String> paths() => [
       for (final widget in tester.widgetList(
@@ -807,7 +807,7 @@ void main() {
     Directory('$project/.git/logs/refs').createSync(recursive: true);
     File('$project/.git/logs/refs/stash').writeAsStringSync('a\nb\nc\n');
     said['near']!['status'] = 'UU lib/a.dart\u0000';
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     expect(rowTexts(tester, 'git-operation'), ['rebase 2/4', 'conflicts: 1']);
     expect(find.byKey(const ValueKey('git-conflicts')), findsNothing);
@@ -832,7 +832,7 @@ void main() {
     File('$project/.git/config').writeAsStringSync(
       '[remote "origin"]\n\turl = git@github.com:vi-k/saqlume.git\n',
     );
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester, changes: true);
     await hover(tester, 'changes-path-lib/renamed.dart');
     expect(find.text('In the index: renamed'), findsOneWidget);
@@ -1048,7 +1048,7 @@ void main() {
   });
 
   blockTest('without git, the files still speak', (tester) async {
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await tester.pumpWidget(const SizedBox());
     final noGit = GitWatch(
       findGit: () => null,
@@ -1063,7 +1063,7 @@ void main() {
           child: SizedBox(
             width: 300,
             child: GitBlock(
-              book: book,
+              shown: shownProject,
               sessions: const [],
               home: home,
               watch: () => noGit,
@@ -1083,7 +1083,7 @@ void main() {
   blockTest('every commit of the branch, a page asked as the list nears its '
       'end', (tester) async {
     history = [for (var i = 120; i > 0; i--) 'c$i'];
-    book.showProject(project, folder: near);
+    shownProject.show(project, folder: near);
     await pumpBlock(tester);
     int shown() => find
         .byWidgetPredicate(

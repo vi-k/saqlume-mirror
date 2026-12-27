@@ -217,10 +217,6 @@ final class WindowController extends ChangeNotifier {
     _change(next.owing(setting.key, _clock()));
   }
 
-  /// [file] as [project]'s task file; null for «no todo for this project».
-  void setTodoFile(String project, String? file) =>
-      _change(_layout.withTodoFile(project, file));
-
   /// The project's block of [kind] folded or opened in the project in the
   /// centre ([WindowLayout.withBlockShut]).
   void setBlockShut(CompactBlockKind kind, {required bool shut}) =>
@@ -233,9 +229,6 @@ final class WindowController extends ChangeNotifier {
 
   /// No other block tall where [kind] stands ([WindowLayout.withRoomFor]).
   void makeRoomFor(CompactBlockKind kind) => _change(_layout.withRoomFor(kind));
-
-  /// «Done (N)» in the Tasks block, opened or folded.
-  void setTodoDoneOpen(bool open) => _change(_layout.withTodoDoneOpen(open));
 
   /// Whether the In progress block keeps only those waiting for the owner
   /// ([WindowLayout.trackerWaitingOnly]).
@@ -268,9 +261,6 @@ final class WindowController extends ChangeNotifier {
   /// [colour] for the block of [kind], or none for its grey.
   void setBlockColour(CompactBlockKind kind, DrawerColour? colour) =>
       _change(_layout.withBlockColour(kind, colour));
-
-  void setTodoFolded(String file, String words, {required bool folded}) =>
-      _change(_layout.withTodoFolded(file, words, folded: folded));
 
   /// The epic [epic] folded or open in the block of the tracker kept by
   /// [block] ([TrackerShelf.keyOf]).
@@ -335,10 +325,6 @@ final class WindowController extends ChangeNotifier {
   /// every kind and every period shown ([WindowLayout.withTrackerFilterUsual]).
   void setTrackerFilterUsual(String block) =>
       _change(_layout.withTrackerFilterUsual(block));
-
-  /// The marks of the tasks of [file] taken to a session, all of them.
-  void setTodoSent(String file, TodoMarks sent) =>
-      _change(_layout.withTodoSent(file, sent));
 
   /// The place the centre is at: the folder of its console's project, or
   /// [noProjectPlace]. The right panel draws the tab remembered there, and the panels the blocks as they were left in the

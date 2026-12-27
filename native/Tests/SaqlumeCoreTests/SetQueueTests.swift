@@ -5,50 +5,7 @@ import XCTest
 
 /// `set_queue` and `describe_queues` (task 543): a queue is made, changed and
 /// removed on the owner's words alone, and only empty.
-final class SetQueueTests: XCTestCase {
-    private static let now = Date(timeIntervalSince1970: 2_000_000_000)
-    private static let first = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"
-    private static let second = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a66"
-
-    private var project = ""
-    private var fixture: DaemonFixture!
-    private var running: RunningDaemon!
-    private var nextConnection: UInt64 = 5_000
-
-    override func setUp() async throws {
-        project = testTemporaryRoot + "/sq-" + UUID().uuidString.prefix(8).lowercased() + "/app"
-        // The second session stands in a worktree of the same project.
-        let copy = project + "/.claude/worktrees/w"
-        let own = project + "/.git/worktrees/w"
-        for folder in [own, copy] {
-            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        }
-        try "../..\n".write(toFile: own + "/commondir", atomically: true, encoding: .utf8)
-        try "gitdir: \(own)\n".write(toFile: copy + "/.git", atomically: true, encoding: .utf8)
-
-        let claude = "/private/home/.local/share/claude/versions/2.1.300"
-        fixture = try DaemonFixture(
-            clock: FixtureClock(Self.now), settings: Settings(sleepMode: .off, monitoringEnabled: true),
-            processes: [[
-                Self.process(4_141, 1, claude, project), Self.process(4_142, 4_141, "/bin/python3", project),
-                Self.process(4_343, 1, claude, copy), Self.process(4_344, 4_343, "/bin/python3", copy),
-                Self.process(700, 1, "/bin/zsh", project), Self.process(7_171, 1, DaemonFixture.windowPath, "/"),
-            ]], signalsRetireProcesses: false)
-        fixture.sessionMetadataByPID = [
-            4_141: AgentSessionMetadata(name: "lead", reportedState: nil, sessionID: Self.first),
-            4_343: AgentSessionMetadata(name: "second", reportedState: nil, sessionID: Self.second),
-        ]
-        running = try await fixture.start()
-        await running.daemon.runSamplingCycle()
-        fixture.clock.advance(by: LoadBook.grace + 1)
-    }
-
-    override func tearDown() async throws {
-        await running?.runtime.shutdown()
-        fixture?.remove()
-        try? FileManager.default.removeItem(atPath: (project as NSString).deletingLastPathComponent)
-    }
-
+final class SetQueueTests: QueueDaemonCase {
     // MARK: - Words
 
     func testTheQueueIsNamedOnlyAsAWordOfItsOwn() {
@@ -220,76 +177,5 @@ final class SetQueueTests: XCTestCase {
         XCTAssertEqual(waiter["session_name"], .string("second"))
         XCTAssertEqual(waiter["yours"], .bool(true))
         XCTAssertEqual(mine.count, 1)
-    }
-
-    // MARK: - Parts
-
-    private var key: String { QueueProject.root(of: project) }
-    private var store: QueueStore { QueueStore(data: fixture.root) }
-
-    private func hear(_ words: String) async throws {
-        fixture.clock.advance(by: 5)
-        _ = try await running.daemon.handle(.hookEvent(HookEvent(
-            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.first, cwdBasename: "app",
-            timestamp: fixture.clock.now(), prompt: words)), context: .unknown)
-        fixture.clock.advance(by: 5)
-    }
-
-    @discardableResult
-    private func set(
-        _ name: String, places: Int? = 1, purpose: String = "Merges, one at a time", quote: String? = nil,
-        by pid: Int32 = 4_142
-    ) async throws -> HelperRouteResponse {
-        try await running.daemon.handle(
-            .setQueue(QueueChangeRequest(name: name, places: places, purpose: purpose, quote: quote)),
-            context: caller(pid))
-    }
-
-    @discardableResult
-    private func remove(_ name: String, quote: String) async throws -> HelperRouteResponse {
-        try await running.daemon.handle(
-            .setQueue(QueueChangeRequest(name: name, remove: true, quote: quote)), context: caller(4_142))
-    }
-
-    private func describe(_ pid: Int32) async throws -> HelperRouteResponse {
-        try await running.daemon.handle(.describeQueues, context: caller(pid))
-    }
-
-    private func take(_ context: RequestContext) async throws -> HelperRouteResponse {
-        try await running.daemon.handle(
-            .takeQueuePlace(QueuePlaceRequest(
-                project: key, queue: "landing", label: "land", command: ["true"], cwd: project)),
-            context: context)
-    }
-
-    private func refused(
-        _ code: String, line: UInt = #line, _ body: () async throws -> HelperRouteResponse
-    ) async throws {
-        do {
-            let answer = try await body()
-            XCTFail("not refused: \(answer.payload)", line: line)
-        } catch let refusal as any HelperRouteFailure {
-            XCTAssertEqual(refusal.routeFailureCode, code, line: line)
-        }
-    }
-
-    private func caller(_ pid: Int32) -> RequestContext { RequestContext(callerIdentity: Self.identity(pid)) }
-
-    private func connected(_ pid: Int32) -> RequestContext {
-        nextConnection += 1
-        running.daemon.connectionOpened(nextConnection)
-        return RequestContext(callerIdentity: Self.identity(pid), connection: nextConnection)
-    }
-
-    private static func identity(_ pid: Int32) -> ProcessIdentity {
-        ProcessIdentity(
-            pid: pid, startTime: UInt64(now.addingTimeInterval(-600).timeIntervalSince1970 * 1_000_000), uid: getuid())
-    }
-
-    private static func process(_ pid: Int32, _ parent: Int32, _ path: String, _ cwd: String) -> ProcessSnapshot {
-        let name = path.contains("/claude/") ? "claude" : (path as NSString).lastPathComponent
-        return ProcessSnapshot(
-            identity: identity(pid), parentPID: parent, resolvedExecutablePath: path, cwd: cwd,
-            cpuPercent: MachineCPUShare(percent: 0), residentBytes: 1_024, basename: name)
     }
 }

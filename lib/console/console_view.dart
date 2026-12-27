@@ -13,8 +13,8 @@ import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import '../shared/picture_intake.dart';
-import '../todo/todo_book.dart';
 import '../window/edit_menu.dart';
+import '../window/shown_project.dart';
 import 'agent_frame.dart';
 import 'bottom_memory.dart';
 import 'chosen_ways.dart';
@@ -60,7 +60,7 @@ final class ConsoleView extends StatefulWidget {
     required this.links,
     required this.bottoms,
     this.beside = const [],
-    required this.todo,
+    required this.shownProject,
     this.onCloseLaunch,
     this.session,
     this.takesKeys = false,
@@ -83,7 +83,7 @@ final class ConsoleView extends StatefulWidget {
 
   /// The window's task files, one document each: told the console's project,
   /// and how a task is sent to it.
-  final TodoBook todo;
+  final ShownProject shownProject;
 
   /// «Закрыть» under a failed launch: the centre's to say where it goes.
   final VoidCallback? onCloseLaunch;
@@ -398,14 +398,14 @@ final class _ConsoleViewState extends State<ConsoleView> {
     return project;
   }
 
-  /// Tells the book which project's console is shown, and where its tasks
+  /// Tells the panel which project's console is shown, and where its tasks
   /// go: none until the console has a job and its project is known, as for
   /// a launch.
   void _showProject() {
     if (!mounted) return;
     final console = widget.console;
     final project = console.job == null ? null : _project();
-    widget.todo.showProject(
+    widget.shownProject.show(
       project,
       folder: console.folder ?? console.launch?.folder,
       job: console.job,
@@ -413,8 +413,8 @@ final class _ConsoleViewState extends State<ConsoleView> {
     );
   }
 
-  /// A task from the To Do tab, pasted into the console and
-  /// sent ([TodoRows.onSend]), or with [send] false only put into its prompt
+  /// A task from the Tracker tab, pasted into the console and
+  /// sent ([TrackerRows.onSend]), or with [send] false only put into its prompt
   /// after the ones put there before, as the session's suggestions gather.
   /// Always taken: the console types it once its agent is quiet, or says
   /// it never did ([onDropped]).
@@ -481,8 +481,8 @@ final class _ConsoleViewState extends State<ConsoleView> {
   }
 
   /// A prompt written in History's own field over the whole console, sent
-  /// as the owner's: typed once the agent is quiet, as a task from To Do
-  /// is ([ConsoleSession.type]), [onDropped] told if it never is. Not while
+  /// as the owner's: typed once the agent is quiet, as a task from the
+  /// tracker is ([ConsoleSession.type]), [onDropped] told if it never is. Not while
   /// another text waits, whose place it would take. The keys stay in the
   /// field.
   ///

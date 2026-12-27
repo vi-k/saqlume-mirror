@@ -674,7 +674,7 @@ class _TrackerNewViewState extends State<TrackerNewView> {
                   // A tab of a new item is opened to write in it.
                   autofocus: _title.text.isEmpty,
                   style: title,
-                  hint: words.todoTrackerTitleHint,
+                  hint: words.trackerTitleHint,
                   hintStyle: hint,
                   ground: ground,
                   onSubmitted: (_) => _submit(),

@@ -421,10 +421,10 @@ enum SaqlumeTools {
             "set_queue",
             "Makes a queue of this project, changes its places or purpose, or removes it (remove: true), only on "
                 + "the owner's words, which quote repeats. They count when they name the queue, or answer your "
-                + "proposal. To propose, call it without quote: it is refused with queue_owner_word and "
-                + "remembered; tell the owner the name, the places and the purpose, wait for their answer, and call "
-                + "it again the same with their words. Do not make a queue nobody needs. Only an empty queue is "
-                + "changed or removed.",
+                + "proposal. To propose, call it without quote: it is refused with queue_owner_word, and the owner "
+                + "sees it in the Queues tab of saqlume's window; tell them the name, the places and the purpose, and "
+                + "do as the refusal says. Do not make a queue nobody needs. Only an empty queue is changed or "
+                + "removed.",
             properties: [
                 "name": .object([
                     "type": .string("string"), "pattern": .string("^[a-z][a-z0-9-]{0,39}$"),
@@ -2855,9 +2855,6 @@ enum SaqlumeTools {
     static func advice(for code: String) -> String? {
         switch code {
         case "awaiting_owner": "Tell the owner you are waiting and ask again later."
-        case "queue_owner_word":
-            "Tell the owner the queue's name, its places and what it is for, wait for their answer, then call "
-                + "set_queue again the same with their words in quote."
         case "queue_busy": "Try again once describe_queues shows it empty; stop nobody's command for it."
         case "setting_owner_word":
             "Ask the owner whether to change it, saying what it is now and what it would be, and call set_setting "

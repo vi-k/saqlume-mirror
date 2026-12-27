@@ -37,7 +37,6 @@ import 'panel_tab.dart';
 import 'project_page_layout.dart';
 import 'session_panes.dart';
 import 'tab_blocks.dart';
-import 'todo_sent.dart';
 
 export 'file_tabs.dart'
     show
@@ -50,7 +49,6 @@ export 'file_tabs.dart'
 export 'history_drawer_place.dart';
 export 'project_page_layout.dart';
 export 'session_panes.dart' show SessionPanes;
-export 'todo_sent.dart';
 
 /// A terminal of the window as the layout keeps it: its id, the folder its
 /// shell stood in last, and the routine it was opened for.
@@ -114,14 +112,12 @@ final class WindowLayout {
     int? consoleWeight,
     int? consoleBold,
     Map<String, String?> todoFiles = const {},
-    bool doneOpenAtFirst = false,
     bool waitingOnlyAtFirst = false,
     KeptBlocks keptBlocks = const KeptBlocks(),
     Set<String> trackerAllReleases = const {},
     Set<String> trackerArchiveByNumber = const {},
     Map<String, String> trackerRowOrder = const {},
     Set<String> trackerRoutinePausedShown = const {},
-    Map<String, List<String>> todoFolded = const {},
     Map<String, Set<int>> trackerFolded = const {},
     Map<String, Set<int>> trackerGroupsShown = const {},
     Map<String, Set<int>> trackerEpicTalks = const {},
@@ -129,7 +125,6 @@ final class WindowLayout {
     Map<String, Set<TrackerTypeKey?>> trackerHiddenTypes = const {},
     Map<String, Map<String, Set<TrackerDatePeriod>>> trackerHiddenPeriods =
         const {},
-    Map<String, TodoMarks> todoSent = const {},
     Map<PanelTab, List<CompactBlockKind>> tabs = initialTabBlocks,
     Map<String, TabMemory> tabMemory = const {},
     String place = noProjectPlace,
@@ -175,21 +170,18 @@ final class WindowLayout {
       consoleWeight: consoleWeight,
       consoleBold: consoleBold,
       todoFiles: todoFiles,
-      doneOpenAtFirst: doneOpenAtFirst,
       waitingOnlyAtFirst: waitingOnlyAtFirst,
       keptBlocks: keptBlocks,
       trackerAllReleases: trackerAllReleases,
       trackerArchiveByNumber: trackerArchiveByNumber,
       trackerRowOrder: trackerRowOrder,
       trackerRoutinePausedShown: trackerRoutinePausedShown,
-      todoFolded: todoFolded,
       trackerFolded: trackerFolded,
       trackerGroupsShown: trackerGroupsShown,
       trackerEpicTalks: trackerEpicTalks,
       projectPages: projectPages,
       trackerHiddenTypes: trackerHiddenTypes,
       trackerHiddenPeriods: trackerHiddenPeriods,
-      todoSent: todoSent,
       tabMemory: tabMemory,
       place: place,
       blocksPlace: blocksPlace,
@@ -231,21 +223,18 @@ final class WindowLayout {
     required this.consoleWeight,
     required this.consoleBold,
     required this.todoFiles,
-    required this.doneOpenAtFirst,
     required this.waitingOnlyAtFirst,
     required this.keptBlocks,
     required this.trackerAllReleases,
     required this.trackerArchiveByNumber,
     required this.trackerRowOrder,
     required this.trackerRoutinePausedShown,
-    required this.todoFolded,
     required this.trackerFolded,
     required this.trackerGroupsShown,
     required this.trackerEpicTalks,
     required this.projectPages,
     required this.trackerHiddenTypes,
     required this.trackerHiddenPeriods,
-    required this.todoSent,
     required this.tabMemory,
     required this.place,
     required this.blocksPlace,
@@ -289,7 +278,7 @@ final class WindowLayout {
   /// What this build writes: 2 since the tabs, whose builds write neither
   /// the sides nor their folds; 3 since task 326; 4 since task 522, whose
   /// builds have a tab for the routines. Read for that alone
-  /// ([routinesOutOfTodo]): a later build that adds a field leaves
+  /// ([routinesOutOfTracker]): a later build that adds a field leaves
   /// everything this one knows where it was.
   static const version = 4;
 
@@ -468,23 +457,19 @@ final class WindowLayout {
   /// [consoleWeight].
   final int? consoleBold;
 
-  /// The task file of each project, by the project's folder. A null value is
-  /// the owner's «no todo for this project», and is kept as such: a project
-  /// missing from the map is one he was not asked about.
+  /// The task file the owner chose for each project, by the project's folder,
+  /// in a build that kept tasks in files (0.5.0 and before), whose tasks a new
+  /// tracker takes along ([TrackerStartOffer]). A null value is their «no todo
+  /// for this project». Only read and kept: no build after chooses one.
   final Map<String, String?> todoFiles;
 
-  /// What [todoDoneOpen] and [trackerWaitingOnly] are in a project where the
-  /// owner has not chosen: his one choice for the window of the builds
-  /// before each project kept its own (task 521).
-  final bool doneOpenAtFirst;
+  /// What [trackerWaitingOnly] is in a project where the owner has not
+  /// chosen: his one choice for the window of the builds before each project
+  /// kept its own (task 521).
   final bool waitingOnlyAtFirst;
 
   /// The blocks as the owner left them in each project, and the tall ones.
   final KeptBlocks keptBlocks;
-
-  /// Whether the Tasks block shows its done items under «Done (N)» at
-  /// [blocksPlace]. Not a fold of [KeptBlocks]: this one starts folded.
-  bool get todoDoneOpen => _here.doneOpen ?? doneOpenAtFirst;
 
   /// Whether the In progress block keeps only those waiting for the owner
   /// at [blocksPlace], «ждут меня», or shows all at work (task 82).
@@ -531,11 +516,6 @@ final class WindowLayout {
   /// отдельной сворачиваемой группой как закрытые в эпике» (the owner).
   final Set<String> trackerRoutinePausedShown;
 
-  /// The words of the folded sections of each task file, by its path: the
-  /// owner's word of 2026-10-31, «сделать разделы». A section renamed is
-  /// open again.
-  final Map<String, List<String>> todoFolded;
-
   /// The numbers of the folded epics of each block of a project's task
   /// tracker, by the block's key ([TrackerShelf.keyOf]) of the project's
   /// main checkout: an epic folded in the archive is open in the backlog.
@@ -572,12 +552,6 @@ final class WindowLayout {
   /// is kept, for its field may come back. The Archive has none
   /// ([trackerPeriodsOf]).
   final Map<String, Map<String, Set<TrackerDatePeriod>>> trackerHiddenPeriods;
-
-  /// The tasks of each task file taken to a session's console, by the
-  /// file's path, each mark at its task's line: the owner's word of
-  /// 2026-11-03, «придумай способ помечать задачу ToDo после отправки
-  /// агенту».
-  final Map<String, TodoMarks> todoSent;
 
   /// The blocks of each tab of the right panel that holds blocks, top to
   /// bottom, the tabs in the order of [PanelTab.values]. A block stands in
@@ -1183,11 +1157,6 @@ final class WindowLayout {
   /// [id] remembered as the editor to open with, or nothing to be asked.
   WindowLayout withCodeEditor(String? id) => copyWith(codeEditor: () => id);
 
-  /// [file] remembered as [project]'s task file; null is «no todo for this
-  /// project», which is kept, not dropped.
-  WindowLayout withTodoFile(String project, String? file) =>
-      copyWith(todoFiles: Map.unmodifiable({...todoFiles, project: file}));
-
   /// [job] among [unmarkedLaunches] until its mark is taken, or out of them
   /// once it is. The oldest go first past [unmarkedLaunchesKept].
   WindowLayout withUnmarkedLaunch(String job, {required bool unmarked}) {
@@ -1202,9 +1171,6 @@ final class WindowLayout {
         : rest;
     return copyWith(unmarkedLaunches: List.unmodifiable(kept));
   }
-
-  WindowLayout withTodoDoneOpen(bool open) =>
-      _withHere(_here.withDoneOpen(open));
 
   WindowLayout withTrackerWaitingOnly(bool only) =>
       _withHere(_here.withWaitingOnly(only));
@@ -1843,29 +1809,6 @@ final class WindowLayout {
     );
   }
 
-  /// The section [words] of the task file [file] [folded] or open; a file
-  /// with no folded section left is dropped.
-  WindowLayout withTodoFolded(
-    String file,
-    String words, {
-    required bool folded,
-  }) {
-    final kept = todoFolded[file] ?? const <String>[];
-    if (folded == kept.contains(words)) return this;
-    final now = [
-      for (final other in kept)
-        if (other != words) other,
-      if (folded) words,
-    ];
-    return copyWith(
-      todoFolded: Map.unmodifiable({
-        for (final MapEntry(:key, :value) in todoFolded.entries)
-          if (key != file) key: value,
-        if (now.isNotEmpty) file: List<String>.unmodifiable(now),
-      }),
-    );
-  }
-
   /// The epic [epic] of the tracker of [project] [folded] or open; a project
   /// with no folded epic left is dropped.
   WindowLayout withTrackerFolded(
@@ -2057,17 +2000,6 @@ final class WindowLayout {
     );
   }
 
-  /// The marks of the tasks of [file] taken to a session ([todoSent]),
-  /// [sent] in place of those it had; a file with none left is dropped.
-  WindowLayout withTodoSent(String file, TodoMarks sent) => copyWith(
-    todoSent: Map.unmodifiable({
-      for (final MapEntry(:key, :value) in todoSent.entries)
-        if (key != file) key: value,
-      if (sent.marks.isNotEmpty)
-        file: TodoMarks(text: sent.text, marks: List.unmodifiable(sent.marks)),
-    }),
-  );
-
   /// The dividers and the column of tab buttons: what stands in the row
   /// beside the areas.
   double get _between =>
@@ -2199,14 +2131,12 @@ final class WindowLayout {
     Set<String>? trackerArchiveByNumber,
     Map<String, String>? trackerRowOrder,
     Set<String>? trackerRoutinePausedShown,
-    Map<String, List<String>>? todoFolded,
     Map<String, Set<int>>? trackerFolded,
     Map<String, Set<int>>? trackerGroupsShown,
     Map<String, Set<int>>? trackerEpicTalks,
     Map<String, ProjectPageLayout>? projectPages,
     Map<String, Set<TrackerTypeKey?>>? trackerHiddenTypes,
     Map<String, Map<String, Set<TrackerDatePeriod>>>? trackerHiddenPeriods,
-    Map<String, TodoMarks>? todoSent,
     Map<String, TabMemory>? tabMemory,
     String? place,
     String? blocksPlace,
@@ -2255,7 +2185,6 @@ final class WindowLayout {
           : consoleWeight(),
       consoleBold: consoleBold == null ? this.consoleBold : consoleBold(),
       todoFiles: todoFiles ?? this.todoFiles,
-      doneOpenAtFirst: doneOpenAtFirst,
       waitingOnlyAtFirst: waitingOnlyAtFirst,
       keptBlocks: keptBlocks ?? this.keptBlocks,
       trackerAllReleases: trackerAllReleases ?? this.trackerAllReleases,
@@ -2264,14 +2193,12 @@ final class WindowLayout {
       trackerRowOrder: trackerRowOrder ?? this.trackerRowOrder,
       trackerRoutinePausedShown:
           trackerRoutinePausedShown ?? this.trackerRoutinePausedShown,
-      todoFolded: todoFolded ?? this.todoFolded,
       trackerFolded: trackerFolded ?? this.trackerFolded,
       trackerGroupsShown: trackerGroupsShown ?? this.trackerGroupsShown,
       trackerEpicTalks: trackerEpicTalks ?? this.trackerEpicTalks,
       projectPages: projectPages ?? this.projectPages,
       trackerHiddenTypes: trackerHiddenTypes ?? this.trackerHiddenTypes,
       trackerHiddenPeriods: trackerHiddenPeriods ?? this.trackerHiddenPeriods,
-      todoSent: todoSent ?? this.todoSent,
       tabMemory: tabMemory ?? this.tabMemory,
       place: place ?? this.place,
       blocksPlace: blocksPlace ?? this.blocksPlace,
@@ -2328,7 +2255,6 @@ final class WindowLayout {
     'console_bold': ?consoleBold,
     // Null values are written: they are the owner's «no todo here».
     'todo_files': todoFiles,
-    'todo_done_open': doneOpenAtFirst,
     if (waitingOnlyAtFirst) 'tracker_waiting_only': true,
     'kept_blocks': keptBlocks.toJson(),
     if (trackerAllReleases.isNotEmpty)
@@ -2338,7 +2264,6 @@ final class WindowLayout {
     if (trackerRowOrder.isNotEmpty) 'tracker_row_order': trackerRowOrder,
     if (trackerRoutinePausedShown.isNotEmpty)
       'tracker_routine_paused_shown': [...trackerRoutinePausedShown]..sort(),
-    if (todoFolded.isNotEmpty) 'todo_folded': todoFolded,
     if (trackerFolded.isNotEmpty)
       'tracker_folded': {
         for (final MapEntry(key: project, value: epics)
@@ -2409,13 +2334,6 @@ final class WindowLayout {
         for (final MapEntry(key: row, value: tabs) in fileTabs.entries)
           row: tabs.toJson(),
       },
-    // Under a name of its own: the builds before 2026-11-06 wrote
-    // `todo_sent`, the marks by their words, which is still read.
-    if (todoSent.isNotEmpty)
-      'todo_marks': {
-        for (final MapEntry(key: file, value: marks) in todoSent.entries)
-          file: marks.toJson(),
-      },
     // A list rather than a map, so that the tabs keep an order of their own
     // once there are more of them. Its presence says the sides of before
     // have been read into it.
@@ -2474,14 +2392,14 @@ final class WindowLayout {
 
     final left = blocks(value['left']);
     var tabs = tabsFromJson(value['tabs']);
-    // Written before task 522: the routines in To Do go to their own tab,
+    // Written before task 522: the routines in Tracker go to their own tab,
     // once.
     if (tabs != null &&
         switch (value['version']) {
           final int written => written < 4,
           _ => true,
         }) {
-      tabs = routinesOutOfTodo(tabs);
+      tabs = routinesOutOfTracker(tabs);
     }
     if (tabs == null) {
       final right = blocks(value['right']);
@@ -2491,8 +2409,8 @@ final class WindowLayout {
       // умолчанию пусть там будет только один блок ToDo»; and from it to
       // their tab.
       if (value['console'] is! List) {
-        left.remove(CompactBlockKind.todo);
-        right.remove(CompactBlockKind.todo);
+        left.remove(CompactBlockKind.trackerBacklog);
+        right.remove(CompactBlockKind.trackerBacklog);
       }
       final hidden = <CompactBlockKind>{
         if (value['hidden'] case final List names)
@@ -2702,7 +2620,6 @@ final class WindowLayout {
             if (project is String && (file == null || file is String))
               project: file as String?,
       }),
-      doneOpenAtFirst: value['todo_done_open'] == true,
       waitingOnlyAtFirst: value['tracker_waiting_only'] == true,
       keptBlocks: KeptBlocks.fromJson(value['kept_blocks']),
       trackerAllReleases: Set.unmodifiable({
@@ -2726,14 +2643,6 @@ final class WindowLayout {
                 value['tracker_periodic_paused_shown']
             case final List stored)
           ...stored.whereType<String>(),
-      }),
-      todoFolded: Map.unmodifiable({
-        if (value['todo_folded'] case final Map stored)
-          for (final MapEntry(key: file, value: words) in stored.entries)
-            if (file is String && words is List)
-              if ([...words.whereType<String>()] case final kept
-                  when kept.isNotEmpty)
-                file: List<String>.unmodifiable(kept),
       }),
       trackerFolded: Map.unmodifiable({
         if (value['tracker_folded'] case final Map stored)
@@ -2805,22 +2714,6 @@ final class WindowLayout {
                   }
                   case final kept when kept.isNotEmpty)
                 project: Set<TrackerTypeKey?>.unmodifiable(kept),
-      }),
-      todoSent: Map.unmodifiable({
-        if (value['todo_sent'] case final Map stored)
-          for (final MapEntry(key: file, value: tasks) in stored.entries)
-            if (file is String && tasks is Map)
-              if ([
-                    for (final MapEntry(key: words, value: sent)
-                        in tasks.entries)
-                      if (words is String)
-                        ?TodoSent.fromJson(sent, words: words),
-                  ]
-                  case final kept when kept.isNotEmpty)
-                file: TodoMarks(marks: List.unmodifiable(kept)),
-        if (value['todo_marks'] case final Map stored)
-          for (final MapEntry(key: file, value: marks) in stored.entries)
-            if (file is String) file: ?TodoMarks.fromJson(marks),
       }),
     );
   }

@@ -50,7 +50,7 @@ extension LiveHelperDaemon {
         let hall = QueueHall(
             store: QueueStore(data: foundation.paths.baseDirectory), placesRoot: dependencies.queuePlacesRoot,
             runs: desk, clock: dependencies.clock, holding: Self.holding(scans: processScans, openFiles: openFiles))
-        await hall.watch { await wiring.routine?.busy($0) }
+        await hall.watch({ await wiring.routine?.busy($0) }, show: { [weak self] in await self?.showQueues($0) })
         loadDeskWiring.set(
             desk: desk,
             freezer: dependencies.runHands.freezer(holdsPlace: { process in
@@ -107,6 +107,7 @@ extension LiveHelperDaemon {
         loadFreezeWatch?.cancel()
         loadFreezeWatch = nil
         loadDeskWiring.set(desk: nil, freezer: nil)
+        queuesShown = nil
         clearLoadRuns()
     }
 
@@ -115,6 +116,13 @@ extension LiveHelperDaemon {
     /// reading the last snapshot and publishing the new one.
     func showLoadDesk(_ state: LoadDeskState) async {
         loadDeskShown = state
+        guard let current = shared.snapshot() else { return }
+        await publish(current)
+    }
+
+    /// The same for the projects' queues (task 544).
+    func showQueues(_ queues: [ProjectQueueState]) async {
+        queuesShown = queues
         guard let current = shared.snapshot() else { return }
         await publish(current)
     }
@@ -179,10 +187,10 @@ extension LiveHelperDaemon {
             let (desk, connection) = try loadDeskAndConnection(context)
             let counted = await desk.parked(token, connection: connection)
             return HelperRouteResponse(type: "load_place_paused", payload: ["counted": .bool(counted)])
-        case let .setLoadHold(held):
-            return try await setLoadHold(held, context: context)
-        case let .setLoadOrder(tokens):
-            return try await setLoadOrder(tokens, context: context)
+        case let .setLoadHold(held, queue):
+            return try await setLoadHold(held, of: queue, context: context)
+        case let .setLoadOrder(tokens, queue):
+            return try await setLoadOrder(tokens, of: queue, context: context)
         case let .pauseLoadRun(token, paused):
             return try await pauseLoadRun(token, paused, context: context)
         case let .routinePauseRun(project, _, run, paused):
@@ -199,8 +207,8 @@ extension LiveHelperDaemon {
             await settleFreeze()
             await noteRoutineSummary()
             return HelperRouteResponse(type: "routine_return_answered", payload: ["answer": .string(answer.rawValue)])
-        case let .stopLoadRun(token):
-            return try await stopLoadRun(token, context: context)
+        case let .stopLoadRun(token, queue):
+            return try await stopLoadRun(token, of: queue, context: context)
         case .describeLoad:
             return try await describeLoad(context: context)
         case let .checkHeavyRun(check):
@@ -488,12 +496,21 @@ extension LiveHelperDaemon {
         return id
     }
 
+    /// The desk the owner's press is of: a project's queue, or the heavy
+    /// runs'. Only for his window.
+    private nonisolated func ownersDesk(_ queue: QueueKey?, context: RequestContext) async throws -> LoadDesk {
+        guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
+        guard let runs = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        guard case let .project(_, name)? = queue, let queue else { return runs }
+        guard let desk = await loadDeskWiring.hall?.desk(queue) else { throw QueueRefusal.unknown(name) }
+        return desk
+    }
+
     /// The owner holds the queue or lets it go; only from his window.
     private nonisolated func setLoadHold(
-        _ held: Bool, context: RequestContext
+        _ held: Bool, of queue: QueueKey?, context: RequestContext
     ) async throws -> HelperRouteResponse {
-        guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
-        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        let desk = try await ownersDesk(queue, context: context)
         let was = await desk.state().held
         var saved = true
         do {
@@ -512,10 +529,9 @@ extension LiveHelperDaemon {
     /// only from the window. A run gone or given its place since the press is
     /// passed over, and the snapshot shows the order that came of it.
     private nonisolated func setLoadOrder(
-        _ tokens: [String], context: RequestContext
+        _ tokens: [String], of queue: QueueKey?, context: RequestContext
     ) async throws -> HelperRouteResponse {
-        guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
-        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        let desk = try await ownersDesk(queue, context: context)
         var changed = true
         var saved = true
         do {
@@ -552,10 +568,9 @@ extension LiveHelperDaemon {
     /// holds, pid and start time, so a pid that went to another process since
     /// an older table is not among them.
     private nonisolated func stopLoadRun(
-        _ token: String, context: RequestContext
+        _ token: String, of queue: QueueKey?, context: RequestContext
     ) async throws -> HelperRouteResponse {
-        guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
-        guard let desk = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
+        let desk = try await ownersDesk(queue, context: context)
         guard let stopping = await desk.stopping(token) else { throw LoadDeskRefusal.unknownRun }
         let (told, signalled) = try await signalStop(stopping)
         return HelperRouteResponse(type: "load_run_stopped", payload: [

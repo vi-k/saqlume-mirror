@@ -198,6 +198,25 @@ final class SettingsFileGuardTests: XCTestCase {
         assertRefused(["rm settings.conf", "cp ~/project/new.conf ./settings.conf"], in: data)
     }
 
+    /// A shell sets the variables of one command left to right. Many names,
+    /// as an order taken from a dictionary is right by chance for a few.
+    func testAVariableSetFromTheOneBeforeItIsFollowed() {
+        for number in 0..<24 {
+            assertRefused([
+                "D\(number)='DATA' F=\"$D\(number)/settings.conf\"; echo x > \"$F\"",
+                "D\(number)='DATA' F=\"$D\(number)/settings.conf\" sh -c 'echo x > \"$F\"'",
+            ])
+        }
+    }
+
+    func testAHeredocThatNeverClosesTakesTheRest() {
+        assertGoes([
+            "cat <<END-A; cat <<END-B\none\nEND-A\ntwo\nEND-B",
+            "cat <<A; cat <<B; cat <<C",
+        ])
+        assertRefused(["cat <<A > BARE/settings.conf; cat <<B\none"])
+    }
+
     func testTheProgramsThatWriteAreRefused() {
         assertRefused([
             "tee -a BARE/settings.conf < new.conf",

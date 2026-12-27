@@ -12,24 +12,23 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/open_files_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
-import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerRoutineColour;
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 import '../support/window_consoles.dart';
 
 void main() {
   late Directory root;
   late String project;
-  late TodoBook book;
+  late ShownProject shownProject;
   late WindowController window;
   late ConsoleLinks links;
 
@@ -44,7 +43,8 @@ void main() {
     project = '$home/saqlume';
     Directory('$project/.git').createSync(recursive: true);
     Directory('$project/lib/panel').createSync(recursive: true);
-    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
+    shownProject = ShownProject();
+    addTearDown(shownProject.dispose);
     window = WindowController(memory: ListMemory());
     shownPresses = [];
     closed = [];
@@ -86,7 +86,7 @@ void main() {
                   child: ListView(
                     children: [
                       OpenFilesBlock(
-                        book: book,
+                        shown: shownProject,
                         window: window,
                         links: links,
                         tracker: tracker,

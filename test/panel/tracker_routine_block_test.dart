@@ -19,7 +19,6 @@ import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/agents_block.dart' show markCalling;
 import 'package:saqlume/panel/blocks/tracker_routine_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
-import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
     show TrackerRoutineKey, trackerNewTabOf, trackerTabPath;
@@ -27,13 +26,13 @@ import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerRoutineColour;
 import 'package:saqlume/window/panel_tab.dart';
+import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 import '../support/window_consoles.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
@@ -65,7 +64,7 @@ Map<String, Object?> _workflow({bool on = true}) => {
 void main() {
   late Directory root;
   late String project;
-  late TodoBook book;
+  late ShownProject shownProject;
   late WindowController window;
   late FakeHelper helper;
   final words = lookupAppLocalizations(const Locale('en'));
@@ -74,7 +73,8 @@ void main() {
     root = Directory.systemTemp.createTempSync('tracker_routine_block_test');
     project = root.resolveSymbolicLinksSync();
     Directory('$project/.git').createSync();
-    book = TodoBook(settle: const Duration(hours: 1), finder: findTodoAtOnce);
+    shownProject = ShownProject();
+    addTearDown(shownProject.dispose);
     window = WindowController(memory: ListMemory());
     helper = FakeHelper();
   });
@@ -86,7 +86,7 @@ void main() {
 
   void blockTest(String description, Future<void> Function(WidgetTester) body) {
     testWidgets(description, (tester) async {
-      await closingTodoBook(tester, () => book, () => body(tester));
+      await body(tester);
     }, variant: _macOS);
   }
 
@@ -173,7 +173,7 @@ void main() {
                           kind ??
                           tasks.firstOrNull?.kind ??
                           RoutineKind.periodic,
-                      book: book,
+                      shown: shownProject,
                       tasks: tasks,
                       links: links,
                       tracker: tracker,
@@ -205,7 +205,7 @@ void main() {
       const [],
       routineArchive: routineArchive,
     );
-    book.showProject(project);
+    shownProject.show(project);
     await pumpBlock(
       tester,
       tracker: tracker,
@@ -883,7 +883,7 @@ void main() {
             child: ListView(
               children: [
                 TrackerRoutineArchiveBlock(
-                  book: book,
+                  shown: shownProject,
                   links: linksTo(tabs),
                   tracker: tracker,
                 ),
@@ -915,7 +915,7 @@ void main() {
     expect(tabs, [
       'place ${trackerTabPath(project, const TrackerRoutineKey('stub'))}',
     ]);
-    for (final away in [PanelTab.todo, null]) {
+    for (final away in [PanelTab.tracker, null]) {
       await pumpArchive(away);
       expect(head(tester).title, 'Routine Archive · 2');
     }
@@ -956,7 +956,7 @@ void main() {
               reason: '$number in ${kind.name}',
             );
           }
-          for (final tab in [PanelTab.todo, null]) {
+          for (final tab in [PanelTab.tracker, null]) {
             await pumpBlock(
               tester,
               tracker: tracker,

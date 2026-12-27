@@ -159,7 +159,9 @@ void main() {
       'name, leaves it grey', (tester) async {
     await show(
       tester,
-      chosen: {CompactBlockKind.todo: const DrawerColour.hue(SectionHue.red)},
+      chosen: {
+        CompactBlockKind.trackerBacklog: const DrawerColour.hue(SectionHue.red),
+      },
     );
     wears(tester, defaultSectionPaint);
 
@@ -199,7 +201,7 @@ void main() {
             child: const Column(
               children: [
                 _Wearer(CompactBlockKind.git),
-                _Wearer(CompactBlockKind.todo),
+                _Wearer(CompactBlockKind.trackerBacklog),
                 _Wearer(CompactBlockKind.files),
                 _Wearer(CompactBlockKind.alerts),
               ],
@@ -210,7 +212,7 @@ void main() {
     );
     const chosen = {
       CompactBlockKind.git: DrawerColour.hue(SectionHue.red),
-      CompactBlockKind.todo: DrawerColour.session(),
+      CompactBlockKind.trackerBacklog: DrawerColour.session(),
       CompactBlockKind.alerts: DrawerColour.machine(),
     };
     const red = SectionPaint(hue: SectionHue.red, step: 0, byOwner: true);
@@ -219,22 +221,22 @@ void main() {
     await scope(chosen, 's1');
     expect(_painted, {
       CompactBlockKind.git: red,
-      CompactBlockKind.todo: violet,
+      CompactBlockKind.trackerBacklog: violet,
       CompactBlockKind.files: defaultSectionPaint,
       CompactBlockKind.alerts: grey,
     });
     expect(_builds, {
       CompactBlockKind.git: 1,
-      CompactBlockKind.todo: 1,
+      CompactBlockKind.trackerBacklog: 1,
       CompactBlockKind.files: 1,
       CompactBlockKind.alerts: 1,
     });
 
     await scope(chosen, 's2');
-    expect(_painted[CompactBlockKind.todo], defaultSectionPaint);
+    expect(_painted[CompactBlockKind.trackerBacklog], defaultSectionPaint);
     expect(_builds, {
       CompactBlockKind.git: 1,
-      CompactBlockKind.todo: 2,
+      CompactBlockKind.trackerBacklog: 2,
       CompactBlockKind.files: 1,
       CompactBlockKind.alerts: 1,
     }, reason: 'the centre moved: only the block wearing the session');
@@ -249,7 +251,7 @@ void main() {
     );
     expect(_builds, {
       CompactBlockKind.git: 2,
-      CompactBlockKind.todo: 2,
+      CompactBlockKind.trackerBacklog: 2,
       CompactBlockKind.files: 1,
       CompactBlockKind.alerts: 1,
     }, reason: 'the git block\'s colour changed: only it');
@@ -268,7 +270,7 @@ void main() {
     );
     expect(_builds, {
       CompactBlockKind.git: 2,
-      CompactBlockKind.todo: 2,
+      CompactBlockKind.trackerBacklog: 2,
       CompactBlockKind.files: 1,
       CompactBlockKind.alerts: 2,
     }, reason: 'the machine\'s state changed: only the block wearing it');
@@ -280,25 +282,28 @@ void main() {
     test('round trip, and none put back drops the key', () {
       final chosen = layout()
           .withBlockColour(kind, const DrawerColour.hue(SectionHue.blue))
-          .withBlockColour(CompactBlockKind.todo, const DrawerColour.session())
+          .withBlockColour(
+            CompactBlockKind.trackerBacklog,
+            const DrawerColour.session(),
+          )
           .withBlockColour(
             CompactBlockKind.charts,
             const DrawerColour.machine(),
           );
       expect(chosen.toJson()['block_colours'], {
         'git': 'blue',
-        'todo': 'session',
+        'trackerBacklog': 'session',
         'charts': 'machine',
       });
       final read = WindowLayout.decode(chosen.encode())!;
       expect(read.blockColours, {
         kind: const DrawerColour.hue(SectionHue.blue),
-        CompactBlockKind.todo: const DrawerColour.session(),
+        CompactBlockKind.trackerBacklog: const DrawerColour.session(),
         CompactBlockKind.charts: const DrawerColour.machine(),
       });
       final back = read.withBlockColour(kind, null);
       expect(back.blockColours.keys, [
-        CompactBlockKind.todo,
+        CompactBlockKind.trackerBacklog,
         CompactBlockKind.charts,
       ]);
       expect(
@@ -334,14 +339,16 @@ void main() {
           'git': 'plum',
           'shelf': 'red',
           'agents': 'red',
-          'todo': 'sky',
+          'trackerBacklog': 'sky',
           'files': 7,
           'processes': 'mutedTeal',
           'changes': 'machine',
           'alerts': 'machine',
         }),
         {
-          CompactBlockKind.todo: const DrawerColour.hue(SectionHue.sky),
+          CompactBlockKind.trackerBacklog: const DrawerColour.hue(
+            SectionHue.sky,
+          ),
           CompactBlockKind.processes: const DrawerColour.hue(
             SectionHue.mutedTeal,
           ),
@@ -355,6 +362,13 @@ void main() {
         "tasks' block is theirs (task 393)", () {
       expect(blockColoursFromJson({'trackerPeriodic': 'sky'}), {
         CompactBlockKind.trackerRoutine: const DrawerColour.hue(SectionHue.sky),
+      });
+    });
+
+    test("the Backlog's colour a build before kept under To Do is its "
+        'own (task 584)', () {
+      expect(blockColoursFromJson({'todo': 'sky'}), {
+        CompactBlockKind.trackerBacklog: const DrawerColour.hue(SectionHue.sky),
       });
     });
   });

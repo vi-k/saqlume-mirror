@@ -1518,7 +1518,7 @@ void main() {
           final dropped = <String>[];
           console.type('/rename ooo', onDropped: () => dropped.add('name'));
           console.typeOnceAnswered('one', onDropped: () => dropped.add('one'));
-          // A task from To Do, and a way pressed on the strip.
+          // A task from the tracker, and a way pressed on the strip.
           console.type('two', send: true, onDropped: () => dropped.add('two'));
           console.type('three', send: true, after: true);
           async.elapse(const Duration(minutes: 1));
@@ -2833,7 +2833,7 @@ void main() {
           pty.say(claudePrompt);
           async.flushMicrotasks();
 
-          // The To Do sends while the owner goes to the list and picks
+          // The tracker sends while the owner goes to the list and picks
           // another conversation.
           final outcome = given(console);
           console.terminal.keyInput(TerminalKey.arrowLeft);

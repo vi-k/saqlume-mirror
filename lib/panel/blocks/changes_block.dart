@@ -14,10 +14,10 @@ import '../../l10n/app_localizations.dart';
 import '../../project/git_watch.dart';
 import '../../project/worktree_facts.dart';
 import '../../project/worktree_list.dart';
-import '../../todo/todo_book.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_model.dart' show trackerTabOf;
 import '../../tracker/tracker_task_view.dart' show trackerTabItem;
+import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
 import '../compact_block.dart';
@@ -47,7 +47,7 @@ const changesPage = 50;
 class ChangesBlock extends StatefulWidget {
   const ChangesBlock({
     super.key,
-    required this.book,
+    required this.shown,
     required this.sessions,
     required this.home,
     this.onHover,
@@ -62,7 +62,7 @@ class ChangesBlock extends StatefulWidget {
   });
 
   /// Whose console is in the centre, and its folder and job.
-  final TodoBook book;
+  final ShownProject shown;
 
   /// The helper's rows: the one of the console's job says where its session
   /// works now.
@@ -179,7 +179,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      widget.book,
+      widget.shown,
       _watch,
       ?_tabs,
       ?widget.tracker,
@@ -187,7 +187,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
     ]),
     builder: (context, _) {
       // Told while building, as the Git block is: see [GitWatch.follow].
-      _watch.follow(gitFolderOf(widget.book, widget.sessions, widget.home));
+      _watch.follow(gitFolderOf(widget.shown, widget.sessions, widget.home));
       _lookForLost();
       return _block(context);
     },
@@ -222,7 +222,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
             ),
     );
     final folder = _watch.folder;
-    if (folder == null) return says(words.todoBlockNoConsole);
+    if (folder == null) return says(words.blockNoConsole);
     final checkout = _watch.checkout;
     if (checkout == null) {
       return says(words.worktreesNotGit(_name(folder)));

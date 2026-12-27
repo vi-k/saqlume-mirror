@@ -42,7 +42,7 @@ import 'package:saqlume/panel/compact_block.dart'
 import 'package:saqlume/panel/hover_card.dart'
     show HoverCardButtons, HoverCardSurface;
 import 'package:saqlume/panel/side_fit.dart';
-import 'package:saqlume/todo/todo_book.dart' show TodoSend;
+import 'package:saqlume/tracker/task_send.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_filter.dart';
@@ -367,7 +367,7 @@ void main() {
     WidgetTester tester,
     List<Map<String, Object?>> items, {
     TrackerSessions? sessions,
-    TodoSend? onSend,
+    TaskSend? onSend,
     double width = 300,
     ScrollController? scroll,
     ValueListenable<bool>? rowsShown,
@@ -502,7 +502,7 @@ void main() {
                       behavior: const MaterialScrollBehavior(),
                       child: (side == null ? listed : sided)([
                         // The blocks over the main one, sharing its panel as
-                        // the To Do tab's In progress and Releases share it
+                        // the Tracker tab's In progress and Releases share it
                         // with the tracker block (task 82).
                         for (final view in above)
                           TrackerRows(
@@ -738,7 +738,7 @@ void main() {
       code: 'tracker_busy',
       message: 'The tracker is busy; try again.',
     );
-    await tester.tap(find.text(words.todoTrackerClose));
+    await tester.tap(find.text(words.trackerClose));
     await tester.pumpAndSettle();
     expect(changes(), hasLength(sent + 1));
     expect(refused, findsNothing);
@@ -760,7 +760,7 @@ void main() {
     heldAt.value = null;
     await tester.pump();
     expect(rows.cards(), isNull);
-    await tester.tap(find.text(words.todoTrackerClose));
+    await tester.tap(find.text(words.trackerClose));
     await tester.pumpAndSettle();
     expect(changes(), hasLength(sent + 1), reason: 'nothing sent');
     expect(tester.takeException(), isNull);
@@ -870,7 +870,7 @@ void main() {
   group('the words on the ground of their block or section', () {
     const colours = {
       CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.violet),
-      CompactBlockKind.todo: DrawerColour.hue(SectionHue.teal),
+      CompactBlockKind.trackerBacklog: DrawerColour.hue(SectionHue.teal),
       CompactBlockKind.trackerReleases: DrawerColour.hue(SectionHue.orange),
     };
     Color hue(SectionHue hue, Brightness brightness) =>
@@ -1047,7 +1047,7 @@ void main() {
   group('an epic a section inside its block, its tasks rows on it', () {
     const colours = {
       CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.violet),
-      CompactBlockKind.todo: DrawerColour.hue(SectionHue.teal),
+      CompactBlockKind.trackerBacklog: DrawerColour.hue(SectionHue.teal),
       CompactBlockKind.trackerArchive: DrawerColour.hue(SectionHue.orange),
     };
 
@@ -1692,7 +1692,7 @@ void main() {
 
     final bar = _key('tracker-epic-bar-1-epic');
     final count = _key('tracker-epic-count-1-epic');
-    expect(tester.widget<Text>(count).data, words.todoTrackerEpicCount(1, 2));
+    expect(tester.widget<Text>(count).data, words.trackerEpicCount(1, 2));
     expect(
       tester.getTopLeft(count).dx,
       greaterThan(tester.getTopRight(bar).dx),
@@ -1774,7 +1774,7 @@ void main() {
 
     expect(
       tester.widget<Text>(_key('tracker-epic-count-1-epic')).data,
-      words.todoTrackerEpicCount(1, 2),
+      words.trackerEpicCount(1, 2),
       reason: 'one done of two, the dropped one not counted',
     );
     expect(
@@ -1821,7 +1821,7 @@ void main() {
     expect(_key('tracker-epic-bar-1-epic'), findsOneWidget);
     expect(
       tester.widget<Text>(_key('tracker-epic-count-1-epic')).data,
-      words.todoTrackerEpicCount(1, 1),
+      words.trackerEpicCount(1, 1),
     );
     final fold = _key('tracker-closed-fold-1-epic');
     expect(
@@ -2194,7 +2194,7 @@ void main() {
 
     expect(
       tester.widget<Text>(_key('tracker-epic-count-1-epic')).data,
-      words.todoTrackerEpicCount(3, 4),
+      words.trackerEpicCount(3, 4),
     );
     expect(
       tester
@@ -2352,7 +2352,7 @@ void main() {
         ],
         brightness: b,
         colours: const {
-          CompactBlockKind.todo: DrawerColour.hue(SectionHue.green),
+          CompactBlockKind.trackerBacklog: DrawerColour.hue(SectionHue.green),
         },
       );
       final head = _key('tracker-epic-head-1-epic');
@@ -3050,7 +3050,7 @@ void main() {
     expect(find.text('Task 4'), findsOneWidget);
     expect(
       tester.widget<Text>(_key('tracker-epic-count-1-epic')).data,
-      words.todoTrackerEpicCount(1, 3),
+      words.trackerEpicCount(1, 3),
     );
     expect(
       tester
@@ -3101,7 +3101,7 @@ void main() {
     expect(_key('tracker-epic-pill-3'), findsNothing);
 
     await mouseOver(tester, _key('tracker-epic-head-3-epic'));
-    await tester.tap(button(words.todoTrackerCloseEpic));
+    await tester.tap(button(words.trackerCloseEpic));
     await tester.pumpAndSettle();
     expect(changes().last, {
       'kind': 'set_status',
@@ -3111,7 +3111,7 @@ void main() {
     });
 
     await mouseOver(tester, _key('tracker-epic-head-1-epic'));
-    await tester.tap(button(words.todoTrackerOpenEpic));
+    await tester.tap(button(words.trackerOpenEpic));
     await tester.pumpAndSettle();
     expect(changes().last, {
       'kind': 'set_status',
@@ -3128,8 +3128,8 @@ void main() {
       _item(8, headerBroken: true, title: '8-broken'),
     ]);
 
-    expect(find.text(words.todoTrackerTwoFolders), findsNWidgets(2));
-    expect(find.text(words.todoTrackerHeaderBroken), findsOneWidget);
+    expect(find.text(words.trackerTwoFolders), findsNWidgets(2));
+    expect(find.text(words.trackerHeaderBroken), findsOneWidget);
 
     await tester.tap(find.text('8-broken'));
     await tester.pumpAndSettle();
@@ -3596,7 +3596,7 @@ void main() {
     await tester.tap(_key('tracker-card-status-done'));
     await tester.pumpAndSettle();
     expect(shown.panel.closed, 1, reason: 'the card goes before the dialog');
-    expect(find.text(words.todoTrackerCloseUnderWay), findsOneWidget);
+    expect(find.text(words.trackerCloseUnderWay), findsOneWidget);
     await tester.tap(find.text(words.stopCancel));
     await tester.pumpAndSettle();
     expect(changes(), isEmpty, reason: 'asked, not sent');
@@ -3605,7 +3605,7 @@ void main() {
     await mouseOver(tester, find.text('Login'));
     await tester.tap(_key('tracker-card-status-done'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(words.todoTrackerClose));
+    await tester.tap(find.text(words.trackerClose));
     await tester.pumpAndSettle();
     expect(changes().last, {
       'kind': 'set_status',
@@ -3630,7 +3630,7 @@ void main() {
     await mouseOver(tester, find.text('Shown'));
     await tester.tap(_key('tracker-card-status-done'));
     await tester.pumpAndSettle();
-    expect(find.text(words.todoTrackerCloseUnderWay), findsNothing);
+    expect(find.text(words.trackerCloseUnderWay), findsNothing);
     expect(changes().last, {
       'kind': 'set_status',
       'number': 7,
@@ -3851,8 +3851,8 @@ void main() {
       // No «open»: a press on the row opens it (the owner's task 125).
       final tips = [
         words.trackerStartTask,
-        words.todoTrackerDeleteTask,
-        words.todoTrackerMore,
+        words.trackerDeleteTask,
+        words.trackerMore,
       ];
       for (final tip in tips) {
         expect(button(tip), findsOneWidget, reason: tip);
@@ -3869,8 +3869,8 @@ void main() {
       await mouseOver(tester, find.text('Task 2'));
       expect(shown.panel.id, 'tracker:1-epic/2-task');
       expect(button(words.trackerStartTask), findsNothing);
-      expect(button(words.todoTrackerDeleteTask), findsOneWidget);
-      expect(button(words.todoTrackerMore), findsNothing);
+      expect(button(words.trackerDeleteTask), findsOneWidget);
+      expect(button(words.trackerMore), findsNothing);
     });
 
     // Task 78 of the tracker: a loose task's mode is changed as an epic's,
@@ -3920,7 +3920,7 @@ void main() {
         // The card shown is this row's, or no ⋯ would say nothing (review
         // of task 78, finding 4).
         expect(shown.panel.id, startsWith(id), reason: title);
-        expect(button(words.todoTrackerMore), findsNothing, reason: title);
+        expect(button(words.trackerMore), findsNothing, reason: title);
       }
     });
 
@@ -4402,18 +4402,18 @@ void main() {
 
       Future<void> ask() async {
         await mouseOver(tester, find.text('Login'));
-        await tester.tap(button(words.todoTrackerDeleteTask));
+        await tester.tap(button(words.trackerDeleteTask));
         await tester.pumpAndSettle();
       }
 
       await ask();
       expect(shown.panel.closed, 1, reason: 'the card goes before the dialog');
       expect(
-        find.text(words.todoTrackerDeleteTitle('task', 4, 'Login')),
+        find.text(words.trackerDeleteTitle('task', 4, 'Login')),
         findsOneWidget,
       );
       // The tracker's own git keeps what goes.
-      expect(find.text(words.todoTrackerDeleteBody('yes')), findsOneWidget);
+      expect(find.text(words.trackerDeleteBody('yes')), findsOneWidget);
       await tester.tap(find.text(words.stopCancel));
       await tester.pumpAndSettle();
       expect(changes(), isEmpty);
@@ -4443,7 +4443,7 @@ void main() {
         for (final tip in [
           words.trackerStartTask,
           words.rowActionRevealInFinder,
-          words.todoTrackerDeleteTask,
+          words.trackerDeleteTask,
         ]) {
           expect(button(tip), findsNothing, reason: '$title: $tip');
         }
@@ -4488,7 +4488,7 @@ void main() {
     for (final folder in ['7-a', '7-b']) {
       expect(
         tester.widget<Text>(_key('tracker-epic-count-$folder')).data,
-        words.todoTrackerEpicCount(0, 2),
+        words.trackerEpicCount(0, 2),
       );
     }
     expect(_key('tracker-two-folders-7-a'), findsOneWidget);
@@ -4498,15 +4498,15 @@ void main() {
     // Two folders or a broken header: nothing the helper would write to
     // the epic; two folders take no new task either.
     await mouseOver(tester, _key('tracker-epic-head-7-a'));
-    expect(button(words.todoTrackerAddToEpic), findsNothing);
+    expect(button(words.trackerAddToEpic), findsNothing);
     for (final folder in ['7-a', '4-broken']) {
       await mouseOver(tester, _key('tracker-epic-head-$folder'));
       expect(shown.panel.id, 'tracker-epic:$folder');
       for (final tip in [
         words.rowActionRevealInFinder,
-        words.todoTrackerCloseEpic,
-        words.todoTrackerDeleteEpic,
-        words.todoTrackerMore,
+        words.trackerCloseEpic,
+        words.trackerDeleteEpic,
+        words.trackerMore,
       ]) {
         expect(button(tip), findsNothing, reason: '$folder: $tip');
       }
@@ -4657,11 +4657,11 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(
-      tester.getTopLeft(find.text(words.todoTrackerTwoFolders)).dy,
+      tester.getTopLeft(find.text(words.trackerTwoFolders)).dy,
       greaterThanOrEqualTo(tester.getBottomLeft(find.text('One')).dy),
     );
     expect(
-      tester.getTopLeft(find.text(words.todoTrackerHeaderBroken)).dy,
+      tester.getTopLeft(find.text(words.trackerHeaderBroken)).dy,
       greaterThanOrEqualTo(tester.getBottomLeft(find.text('8-broken')).dy),
     );
   });
@@ -4709,11 +4709,11 @@ void main() {
       // tracker).
       final tips = [
         words.trackerStartEpic,
-        words.todoTrackerAddToEpic,
+        words.trackerAddToEpic,
         // Its task is open: the close is grey and says why.
         words.trackerEpicCantClose(1),
-        words.todoTrackerDeleteEpic,
-        words.todoTrackerMore,
+        words.trackerDeleteEpic,
+        words.trackerMore,
       ];
       for (final tip in tips) {
         expect(button(tip), findsOneWidget, reason: tip);
@@ -4745,7 +4745,7 @@ void main() {
       ]);
 
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
-      await tester.tap(button(words.todoTrackerAddToEpic));
+      await tester.tap(button(words.trackerAddToEpic));
       await tester.pumpAndSettle();
       expect(shown.added, [1]);
       expect(shown.panel.closed, 1, reason: 'the card goes first');
@@ -4819,7 +4819,7 @@ void main() {
           _item(3, isEpic: true, title: 'Other'),
         ], revision: 4),
       );
-      await tester.tap(button(words.todoTrackerCloseEpic));
+      await tester.tap(button(words.trackerCloseEpic));
       await tester.pumpAndSettle();
       expect(changes().last, {
         'kind': 'set_status',
@@ -4850,10 +4850,10 @@ void main() {
       await tester.pumpAndSettle();
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
       expect(panel.id, 'tracker-epic@archive:1-epic');
-      expect(button(words.todoTrackerCloseEpic), findsNothing);
-      expect(button(words.todoTrackerAddToEpic), findsNothing);
+      expect(button(words.trackerCloseEpic), findsNothing);
+      expect(button(words.trackerAddToEpic), findsNothing);
       expect(button(words.trackerStartEpic), findsNothing);
-      await tester.tap(button(words.todoTrackerOpenEpic));
+      await tester.tap(button(words.trackerOpenEpic));
       await tester.pumpAndSettle();
       expect(changes().last, {
         'kind': 'set_status',
@@ -4901,7 +4901,7 @@ void main() {
       RowAction closeOf(String folder) =>
           tester.widget<RowAction>(_key('tracker-card-epic-tick-$folder'));
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
-      expect(button(words.todoTrackerCloseEpic), findsOneWidget);
+      expect(button(words.trackerCloseEpic), findsOneWidget);
       expect(closeOf('1-epic').onPressed, isNotNull);
 
       await mouseOver(tester, _key('tracker-epic-head-4-epic'));
@@ -4961,17 +4961,17 @@ void main() {
 
       Future<void> ask(int epic) async {
         await mouseOver(tester, _key('tracker-epic-head-$epic-epic'));
-        await tester.tap(button(words.todoTrackerDeleteEpic));
+        await tester.tap(button(words.trackerDeleteEpic));
         await tester.pumpAndSettle();
       }
 
       await ask(1);
       expect(shown.panel.closed, 1, reason: 'the card goes before the dialog');
       expect(
-        find.text(words.todoTrackerDeleteTitle('epic', 1, 'Epic 1')),
+        find.text(words.trackerDeleteTitle('epic', 1, 'Epic 1')),
         findsOneWidget,
       );
-      expect(find.text(words.todoTrackerDeleteEpicBody('yes')), findsOneWidget);
+      expect(find.text(words.trackerDeleteEpicBody('yes')), findsOneWidget);
       expect(_key('tracker-remove-confirm'), findsNothing);
       await tester.tap(_key('tracker-remove-epic-only'));
       await tester.pumpAndSettle();
@@ -4993,7 +4993,7 @@ void main() {
 
       // An empty epic is only asked about.
       await ask(3);
-      expect(find.text(words.todoTrackerDeleteBody('yes')), findsOneWidget);
+      expect(find.text(words.trackerDeleteBody('yes')), findsOneWidget);
       expect(_key('tracker-remove-epic-only'), findsNothing);
       await tester.tap(_key('tracker-remove-confirm'));
       await tester.pumpAndSettle();
@@ -5007,10 +5007,7 @@ void main() {
       // done or dropped, by the list's counts.
       for (final epic in [4, 5]) {
         await ask(epic);
-        expect(
-          find.text(words.todoTrackerDeleteEpicBody('yes')),
-          findsOneWidget,
-        );
+        expect(find.text(words.trackerDeleteEpicBody('yes')), findsOneWidget);
         expect(_key('tracker-remove-epic-only'), findsOneWidget);
         await tester.tap(_key('tracker-remove-epic-all'));
         await tester.pumpAndSettle();
@@ -5288,7 +5285,7 @@ void main() {
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
       final actions = shown.panel.actions!;
       expect(actions.keepsOpen!(), isFalse);
-      expect(button(words.todoTrackerMore), findsOneWidget);
+      expect(button(words.trackerMore), findsOneWidget);
       await tester.tap(_key('tracker-epic-more-1-epic'));
       await tester.pumpAndSettle();
       expect(actions.keepsOpen!(), isTrue, reason: 'its menu is open');
@@ -5929,7 +5926,7 @@ void main() {
       await mouseOver(tester, find.text('Login'));
       await tester.tap(_key('tracker-card-status-done'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(words.todoTrackerClose));
+      await tester.tap(find.text(words.trackerClose));
       await tester.pumpAndSettle();
       expect(changes().last['kind'], 'set_status');
       expect(changes().last['number'], 4);
@@ -5971,7 +5968,7 @@ void main() {
       ], workflow: _workflow);
 
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
-      await tester.tap(button(words.todoTrackerCloseEpic));
+      await tester.tap(button(words.trackerCloseEpic));
       await tester.pumpAndSettle();
       expect(find.text(words.trackerCloseEpicOffLast), findsOneWidget);
       expect(find.text('#2 Design it · Design'), findsOneWidget);
@@ -5988,9 +5985,9 @@ void main() {
       expect(changes(), isEmpty);
 
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
-      await tester.tap(button(words.todoTrackerCloseEpic));
+      await tester.tap(button(words.trackerCloseEpic));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(words.todoTrackerClose));
+      await tester.tap(find.text(words.trackerClose));
       await tester.pumpAndSettle();
       final sent = changes().last;
       expect(sent['kind'], 'set_status');
@@ -6022,7 +6019,7 @@ void main() {
       ], workflow: _workflow);
 
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
-      await tester.tap(button(words.todoTrackerCloseEpic));
+      await tester.tap(button(words.trackerCloseEpic));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing);
       expect(changes().last['status'], 'done');
@@ -6033,7 +6030,7 @@ void main() {
         _item(6, isEpic: true, title: 'Empty'),
       ], workflow: _workflow);
       await mouseOver(tester, _key('tracker-epic-head-6-epic'));
-      await tester.tap(button(words.todoTrackerCloseEpic));
+      await tester.tap(button(words.trackerCloseEpic));
       await tester.pumpAndSettle();
       expect(changes().last['number'], 6);
       expect(changes().last['seen'], isEmpty, reason: 'none, said so');
@@ -6052,7 +6049,7 @@ void main() {
       ]);
 
       await mouseOver(tester, _key('tracker-epic-head-1-epic'));
-      await tester.tap(button(words.todoTrackerCloseEpic));
+      await tester.tap(button(words.trackerCloseEpic));
       await tester.pumpAndSettle();
       expect(changes().last, {
         'kind': 'set_status',
@@ -6091,7 +6088,7 @@ void main() {
         'Задача на этапе «Сборка», и над ней работает сессия. '
         'Всё равно закрыть?',
       );
-      await tester.tap(find.text(words.todoTrackerClose));
+      await tester.tap(find.text(words.trackerClose));
       await tester.pumpAndSettle();
       expect(find.byType(Dialog), findsNothing, reason: 'asked once');
       expect(changes().last['status'], 'done');
@@ -6662,7 +6659,7 @@ void main() {
   });
 
   // Critical 1 of the final review of task 82: the In progress, Releases
-  // and tracker blocks of the To Do tab share the panel and its card, and
+  // and tracker blocks of the Tracker tab share the panel and its card, and
   // each closed the card of a row it did not draw — the others' — a frame
   // after it opened.
   group('blocks sharing the panel', () {
@@ -7220,10 +7217,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(shown.panel.closed, 1, reason: 'the card goes before the dialog');
       expect(
-        find.text(words.todoTrackerDeleteTitle('release', 9, '0.6')),
+        find.text(words.trackerDeleteTitle('release', 9, '0.6')),
         findsOneWidget,
       );
-      expect(find.text(words.todoTrackerDeleteBody('yes')), findsOneWidget);
+      expect(find.text(words.trackerDeleteBody('yes')), findsOneWidget);
       expect(_key('tracker-remove-epic-only'), findsNothing);
       await tester.tap(_key('tracker-remove-confirm'));
       await tester.pumpAndSettle();
@@ -7239,13 +7236,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          words.todoTrackerDeleteTitle('release', 12, words.trackerReleaseNext),
+          words.trackerDeleteTitle('release', 12, words.trackerReleaseNext),
         ),
         findsOneWidget,
       );
       expect(
         lookupAppLocalizations(const Locale('ru'))
-            .todoTrackerDeleteTitle('release', 12, '0.6'),
+            .trackerDeleteTitle('release', 12, '0.6'),
         'Удалить выпуск 12 «0.6»?',
       );
     });
@@ -7468,7 +7465,7 @@ void main() {
       ]);
 
       expect(find.text(words.trackerAllHidden), findsOneWidget);
-      expect(find.text(words.todoBlockNoTasks), findsNothing);
+      expect(find.text(words.trackerNoTasks), findsNothing);
       expect(
         lookupAppLocalizations(const Locale('ru')).trackerAllHidden,
         'Все задачи спрятаны фильтром',

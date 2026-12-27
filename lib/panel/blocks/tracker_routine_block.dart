@@ -8,9 +8,7 @@ import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../core/model/routine_task.dart';
 import '../../l10n/app_localizations.dart';
-import '../../todo/todo_book.dart';
-import '../../todo/todo_row_parts.dart' show todoMarkWidth;
-import '../../todo/todo_rows.dart' show TodoNote;
+import '../../shared/row_parts.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_item_block.dart' show routineBlockOf;
 import '../../tracker/tracker_model.dart'
@@ -25,6 +23,7 @@ import '../../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import '../../tracker/tracker_pill.dart';
 import '../../tracker/tracker_routine_words.dart';
 import '../../tracker/tracker_row_parts.dart';
+import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
 import '../block_fold.dart' show BlockTab;
@@ -57,7 +56,7 @@ class TrackerRoutineBlock extends StatefulWidget {
   const TrackerRoutineBlock({
     super.key,
     required this.kind,
-    required this.book,
+    required this.shown,
     required this.tasks,
     this.awayHold,
     this.links,
@@ -71,7 +70,7 @@ class TrackerRoutineBlock extends StatefulWidget {
   final RoutineKind kind;
 
   /// Says whose console the centre shows.
-  final TodoBook book;
+  final ShownProject shown;
 
   /// The routines of every project, of any kind, as the last snapshot says them.
   final List<RoutineTaskSummary> tasks;
@@ -199,7 +198,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
-      widget.book,
+      widget.shown,
       ?widget.tracker,
       ?_pausedShown,
       ?widget.window?.trackerShown,
@@ -207,7 +206,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
     ]),
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
-      final project = widget.book.shownProject;
+      final project = widget.shown.project;
       final tracker = widget.tracker;
       final kind = widget.kind;
       final name = _blockName(context, kind.name, routineBlockOf(kind));
@@ -215,7 +214,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
       if (note != null || project == null || tracker == null) {
         return CompactBlock.body(
           title: words.trackerRoutineBlock(name),
-          body: TodoNote(note!),
+          body: BlockNote(note!),
         );
       }
       // The tracker's project: a worktree's console reads the main
@@ -267,7 +266,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
               )
             : null,
         body: tasks.isEmpty
-            ? TodoNote(words.trackerRoutineNone)
+            ? BlockNote(words.trackerRoutineNone)
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -338,7 +337,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
               ),
             ),
             SizedBox(
-              width: todoMarkWidth,
+              width: rowMarkWidth,
               height: rowActionHeight,
               child: Center(
                 child: BlockFoldMark(
@@ -574,13 +573,13 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
 class TrackerRoutineArchiveBlock extends StatefulWidget {
   const TrackerRoutineArchiveBlock({
     super.key,
-    required this.book,
+    required this.shown,
     this.links,
     this.tracker,
   });
 
   /// Says whose console the centre shows.
-  final TodoBook book;
+  final ShownProject shown;
 
   /// Opens a row's tab beside the console.
   final ConsoleLinks? links;
@@ -600,10 +599,10 @@ class _TrackerRoutineArchiveBlockState
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.book, ?widget.tracker]),
+    listenable: Listenable.merge([widget.shown, ?widget.tracker]),
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
-      final project = widget.book.shownProject;
+      final project = widget.shown.project;
       final tracker = widget.tracker;
       final name = _blockName(
         context,
@@ -614,7 +613,7 @@ class _TrackerRoutineArchiveBlockState
       if (note != null || project == null || tracker == null) {
         return CompactBlock.body(
           title: words.trackerRoutineBlock(name),
-          body: TodoNote(note!),
+          body: BlockNote(note!),
         );
       }
       final list = tracker.list(project);
@@ -623,7 +622,7 @@ class _TrackerRoutineArchiveBlockState
       return CompactBlock.body(
         title: words.trackerRoutineBlockCount(name, closed.length),
         body: closed.isEmpty
-            ? TodoNote(words.trackerRoutineArchiveNone)
+            ? BlockNote(words.trackerRoutineArchiveNone)
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
@@ -715,9 +714,9 @@ String _blockName(BuildContext context, String name, CompactBlockKind block) =>
 
 /// Why a block of routines has no rows to show, or null when it may.
 String? _noRows(AppLocalizations words, String? project, TrackerBook? tracker) {
-  if (project == null) return words.todoBlockNoConsole;
+  if (project == null) return words.blockNoConsole;
   if (tracker == null || !tracker.connected) {
-    return words.todoTrackerNeedsHelper;
+    return words.trackerNeedsHelper;
   }
   return tracker.hasFolder(project) ? null : words.trackerWorkingNoTracker;
 }

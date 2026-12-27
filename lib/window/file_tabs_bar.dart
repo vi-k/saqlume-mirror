@@ -1175,7 +1175,7 @@ class _FileTabState extends State<_FileTab> {
       shown: widget.shown,
       slanted: widget.fleeting,
       onPressed: acted(tabAct(OwnerAction.tabOpen, path), widget.onShow)!,
-      // Lit under the pointer, as the buttons of the To Do are: the
+      // Lit under the pointer, as the buttons of the panel are: the
       // owner's word of 2026-11-11, «у кнопки закрытия сделай
       // выделение при наведении». The ink of its own InkWell goes
       // under the ground of the tab shown.

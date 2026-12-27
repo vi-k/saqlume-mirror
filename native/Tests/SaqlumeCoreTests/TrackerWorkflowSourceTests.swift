@@ -138,9 +138,10 @@ final class TrackerWorkflowSourceTests: XCTestCase {
     // and a task with no type the stages and texts the task cycle of
     // version 38 gave them, in either language, as the source chooses it,
     // as the standard choice has it and as the desk takes it with no
-    // workflow given, but for the texts of 40 and 41
+    // workflow given, but for the texts of 40, 41 and 42
     // (`TrackerWorkflowStandard38.asToday`). Its epic and release are those
-    // of 38, but for the release's Changes of 40.
+    // of 38, but for the release's Changes of 40 and the epic's Plan and Work
+    // of 42.
     func testTheStandardsTypesGoAsTheTaskCycleOfVersion38() throws {
         for language in AppLanguage.Resolved.allCases {
             let old = try TrackerWorkflow.parse(TrackerWorkflowStandard38.asToday(language)).get()
@@ -179,7 +180,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
     // own: the feature's full, with its sign and colour, the bug's and the
     // tech debt's over the feature.
     func testTheStandardsWorkflowFileListsItsTypesAndEachHasAFile() throws {
-        XCTAssertEqual(TrackerWorkflowStandard.version, 41)
+        XCTAssertEqual(TrackerWorkflowStandard.version, 42)
         for language in AppLanguage.Resolved.allCases {
             let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
             XCTAssertNil(workflow.cycles[.task], "\(language)")
@@ -207,7 +208,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
 
     // A copy of the standard is one full file, the feature's of its level:
     // version 38's word for word but for its version, the list on its task
-    // heading and the texts of 40 and 41 (`TrackerWorkflowStandard38.asToday`).
+    // heading and the texts of 40 to 42 (`TrackerWorkflowStandard38.asToday`).
     // As the user's file it applies, is not old, and gives the types the
     // standard's cycles.
     func testACopyOfTheStandardIsTheFeaturesFullFile() throws {
@@ -216,7 +217,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
             let copy = try String(contentsOf: try source.materializeStandard(language), encoding: .utf8)
             let heading = language == .en ? "# Task" : "# Задача"
             let old = TrackerWorkflowStandard38.asToday(language)
-                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 41 -->")
+                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 42 -->")
                 .replacingOccurrences(of: "\n\(heading)\n", with: "\n\(heading) {types: feature bug debt}\n")
             XCTAssertEqual(copy, old, "\(language)")
 

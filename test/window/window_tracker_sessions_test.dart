@@ -1169,6 +1169,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
     expect(input.unsentMessage, isFalse);
+    expect(input.listOrMessage, isFalse);
 
     expect(input.send('Saqlume: wrap up'), isTrue);
     world.ptys.last.say('Saqlume: wrap up');
@@ -1178,6 +1179,52 @@ void main() {
     expect(input.unsentMessage, isFalse);
     shell.terminal.onOutput!('x');
     expect(input.unsentMessage, isTrue, reason: 'their key waits after it');
+    await hostAsks(tester, 'beforeQuit');
+  });
+
+  // The review of task 583, round 2, finding 2: tcsh marks no commands, and
+  // words that open with a number were not seen in it.
+  testWidgets('words that open with a number are seen in codex of a shell '
+      'that marks no commands', (tester) async {
+    final world = FakeConsoleWorld();
+    addTearDown(world.cleanUp);
+    final opened = await openWindow(tester, helper, world: world);
+    final host = tester
+        .widget<CompactPanel>(find.byType(CompactPanel).first)
+        .host;
+    final conductor = opened.consoles.conductor;
+    host.resumeThread('~', thread);
+    await settle(tester);
+    final terminal = conductor.shellTerminals.single;
+    for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    helper.publish(
+      snapshotJson(
+        capturedAt: '2026-08-24T08:01:00.000Z',
+        agents: [
+          agentSessionJson(
+            id: 'run',
+            pid: 222,
+            tty: terminal.shell.tty,
+            threadId: thread,
+            own: true,
+          ),
+        ],
+      ),
+    );
+    await settle(tester);
+    final input = windowRowInput(
+      opened.controller.agentRows.singleWhere((row) => row.id == 'run'),
+      opened.controller,
+      conductor,
+      host,
+      const NativeControl(),
+    )!;
+    world.ptys.last.say('\x1b[2J\x1b[H› 1. Check the build\r\n');
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(terminal.shell.commandSince, isNull);
+    expect(input.listOrMessage, isTrue);
     await hostAsks(tester, 'beforeQuit');
   });
 

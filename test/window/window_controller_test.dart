@@ -17,33 +17,33 @@ Settings panelSaid(List<CompactBlockChoice> blocks) =>
     Settings(sleepMode: SleepMode.agentsOnly, compactBlocks: blocks);
 
 void main() {
-  /// `docs/backlog.md`, To Do: «Блок перестраивается на каждое изменение
-  /// `WindowController`».
   test('a part of the layout tells its listeners when it changes, and only '
       'then', () {
     final controller = WindowController(memory: ListMemory());
     addTearDown(controller.dispose);
-    final files = controller.watch((layout) => layout.todoFiles);
+    final byNumber = controller.watch(
+      (layout) => layout.trackerArchiveByNumber,
+    );
     var told = 0;
     void hear() => told++;
-    files.addListener(hear);
+    byNumber.addListener(hear);
 
     controller.toggleTab(PanelTab.health);
     controller.resize(WindowSide.right, 420, windowWidth: 3000);
-    controller.setTodoDoneOpen(!controller.layout.todoDoneOpen);
-    expect(told, 0, reason: 'nothing of the files changed');
-    expect(files.value, isEmpty);
+    controller.setTrackerWaitingOnly(!controller.layout.trackerWaitingOnly);
+    expect(told, 0, reason: 'nothing of the Archive changed');
+    expect(byNumber.value, isEmpty);
 
-    controller.setTodoFile('/p', '/p/TODO.md');
+    controller.setTrackerArchiveByNumber('/p', true);
     expect(told, 1);
-    expect(files.value, {'/p': '/p/TODO.md'});
-    controller.setTodoFile('/p', '/p/TODO.md');
-    expect(told, 1, reason: 'the same file again');
+    expect(byNumber.value, {'/p'});
+    controller.setTrackerArchiveByNumber('/p', true);
+    expect(told, 1, reason: 'the same order again');
 
-    files.removeListener(hear);
-    controller.setTodoFile('/q', null);
+    byNumber.removeListener(hear);
+    controller.setTrackerArchiveByNumber('/q', true);
     expect(told, 1);
-    expect(files.value, {'/p': '/p/TODO.md', '/q': null}, reason: 'read now');
+    expect(byNumber.value, {'/p', '/q'}, reason: 'read now');
   });
 
   test('loads what the memory holds', () async {
@@ -82,7 +82,7 @@ void main() {
       before: true,
     );
     window.carryBlockToLeft(CompactBlockKind.processes);
-    window.carryBlockToTab(CompactBlockKind.charts, PanelTab.todo);
+    window.carryBlockToTab(CompactBlockKind.charts, PanelTab.tracker);
     window.toggleTab(PanelTab.health);
     window.showCentre(DashboardSection.settings);
     await pumpEventQueue();
@@ -95,10 +95,10 @@ void main() {
       CompactBlockKind.devices,
       CompactBlockKind.loadDesk,
     ]);
-    expect(last.blocksOf(PanelTab.todo), [
+    expect(last.blocksOf(PanelTab.tracker), [
       CompactBlockKind.trackerReleases,
       CompactBlockKind.trackerWorking,
-      CompactBlockKind.todo,
+      CompactBlockKind.trackerBacklog,
       CompactBlockKind.trackerDeferred,
       CompactBlockKind.trackerArchive,
       CompactBlockKind.charts,
@@ -251,23 +251,6 @@ void main() {
       ],
       [800],
     );
-  });
-
-  test('the todo choices are changed and written down', () async {
-    final memory = ListMemory();
-    final window = WindowController(memory: memory);
-    var told = 0;
-    window.addListener(() => told += 1);
-
-    window.setTodoFile('/p', '/p/todo.md');
-    window.setTodoDoneOpen(true);
-    await pumpEventQueue();
-
-    expect(told, 2);
-    expect(memory.writes, hasLength(2));
-    final last = WindowLayout.decode(memory.writes.last)!;
-    expect(last.todoFiles, {'/p': '/p/todo.md'});
-    expect(last.todoDoneOpen, isTrue);
   });
 
   /// Review fix: a block moved onto a folded side vanished with no sign of
@@ -435,11 +418,11 @@ void main() {
     addTearDown(window.dispose);
     window.toggleTab(PanelTab.health);
 
-    window.openTab(PanelTab.todo);
-    window.openTab(PanelTab.todo);
+    window.openTab(PanelTab.tracker);
+    window.openTab(PanelTab.tracker);
     await pumpEventQueue();
 
-    expect(window.layout.memoryHere, (tab: PanelTab.todo, folded: false));
+    expect(window.layout.memoryHere, (tab: PanelTab.tracker, folded: false));
     expect(memory.writes, hasLength(2), reason: 'the second changed nothing');
   });
 

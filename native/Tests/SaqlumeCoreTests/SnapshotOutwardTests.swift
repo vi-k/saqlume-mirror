@@ -164,6 +164,32 @@ final class SnapshotOutwardTests: XCTestCase {
         XCTAssertEqual(own.loadDesk?.holders.first?.session, "mine")
     }
 
+    /// A project's queue goes by the desk's rule, and its card names no session
+    /// that is not the owner's, nor one written before that was (task 544).
+    func testAQueueNamesOnlyTheOwnersSessions() throws {
+        func queue(_ holder: String, own: Bool?) throws -> ProjectQueueState {
+            ProjectQueueState(
+                try XCTUnwrap(QueueDescription(
+                    project: "/p", name: "landing", places: 1, purpose: "Merges",
+                    allowed: .init(words: "yes", at: Self.now, session: "its name", own: own))),
+                desk: desk(holder))
+        }
+        func ask(_ session: String) -> QueueProposalShown {
+            QueueProposalShown(
+                id: session, kind: .make, project: "/p", name: "stand", places: 1, purpose: "Phone", session: session,
+                sessionName: "its name", at: Self.now)
+        }
+        let shown = try snapshot()
+            .showing(queues: [queue("mine", own: true), queue("foreign", own: nil)], proposals: [ask("mine"), ask("foreign")])
+            .ownSessionsOnly()
+        XCTAssertEqual(shown.queues?.map(\.allowed.sessionName), ["its name", nil])
+        XCTAssertEqual(shown.queues?.map(\.desk.holders.first?.sessionName), ["its name", nil])
+        XCTAssertEqual(shown.queues?.map(\.desk.holders.first?.foreign), [nil, true])
+        XCTAssertEqual(shown.queueProposals?.map(\.id), ["mine", "foreign"])
+        XCTAssertEqual(shown.queueProposals?.map(\.sessionName), ["its name", nil])
+        XCTAssertEqual(shown.queueProposals?.map(\.session), ["mine", nil])
+    }
+
     /// A phone a foreign session holds is still held; who holds it is not said.
     func testAForeignHolderIsNotNamed() throws {
         let shown = try snapshot().ownSessionsOnly()

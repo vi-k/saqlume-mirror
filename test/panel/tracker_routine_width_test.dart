@@ -18,14 +18,13 @@ import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/tracker_routine_block.dart';
 import 'package:saqlume/panel/compact_block.dart' show panelSidePadding;
-import 'package:saqlume/todo/todo_book.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_routine_words.dart';
+import 'package:saqlume/window/shown_project.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/snapshot_fixtures.dart';
-import '../support/todo_io.dart';
 
 /// SF itself, the face the window sets its words in, under the names the
 /// framework's macOS text asks for: whether a row's line fits the panel is a
@@ -91,48 +90,43 @@ void main() {
       await pumpEventQueue();
     });
     final tasks = tasksOf(project);
-    final book = TodoBook(
-      settle: const Duration(hours: 1),
-      finder: findTodoAtOnce,
-    );
+    final shownProject = ShownProject();
     tester.view.physicalSize = const Size(800, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await closingTodoBook(tester, () => book, () async {
-      book.showProject(project);
-      await withClock(Clock.fixed(now), () async {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: saqlumeTheme,
-            locale: Locale(language),
-            localizationsDelegates: localizationDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Material(
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: 260 - 2 * panelSidePadding,
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: [
-                      TrackerRoutineBlock(
-                        kind: tasks.first.kind,
-                        book: book,
-                        tasks: tasks,
-                        tracker: tracker,
-                      ),
-                    ],
-                  ),
+    shownProject.show(project);
+    await withClock(Clock.fixed(now), () async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: saqlumeTheme,
+          locale: Locale(language),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 260 - 2 * panelSidePadding,
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    TrackerRoutineBlock(
+                      kind: tasks.first.kind,
+                      shown: shownProject,
+                      tasks: tasks,
+                      tracker: tracker,
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-        );
-        await tester.runAsync(pumpEventQueue);
-        await tester.pumpAndSettle();
-      });
-      check(tasks);
+        ),
+      );
+      await tester.runAsync(pumpEventQueue);
+      await tester.pumpAndSettle();
     });
+    check(tasks);
   }
 
   /// The one line of task [number] whose words [has] takes.

@@ -1360,7 +1360,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   final _fieldsSent = <String, Object?>{};
   final _fieldsGoing = <String, int>{};
 
-  /// The tag To Do was narrowed to when the tab was last drawn: the tab
+  /// The tag the panel was narrowed to when the tab was last drawn: the tab
   /// marks it among the task's tags.
   Set<String> _tagsShown = const {};
   final _comment = TextEditingController();
@@ -3560,9 +3560,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     name,
                     _requestOf(_requestBodyOf(task)),
                     const [],
-                    words.todoTrackerEditingRequest,
+                    words.trackerEditingRequest,
                   )
-                : _startEdit(name, caption, pictures, words.todoTrackerEditing),
+                : _startEdit(name, caption, pictures, words.trackerEditing),
             onDelete: (name) => unawaited(_deleteEntry(name)),
             onRemovePicture: (name, picture, pictures) =>
                 unawaited(_removePicture(name, picture, pictures)),
@@ -3792,18 +3792,18 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             FilledButton(
               key: const Key('tracker-forget-confirm'),
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text(words.todoTrackerDeleteConfirm),
+              child: Text(words.trackerDeleteConfirm),
             )
           else ...[
             TextButton(
               key: const Key('tracker-forget-epic-all'),
               onPressed: () => Navigator.of(context).pop(true),
-              child: Text(words.todoTrackerDeleteEpicAll),
+              child: Text(words.trackerDeleteEpicAll),
             ),
             FilledButton(
               key: const Key('tracker-forget-epic-only'),
               onPressed: () => Navigator.of(context).pop(false),
-              child: Text(words.todoTrackerDeleteEpicOnly),
+              child: Text(words.trackerDeleteEpicOnly),
             ),
           ],
         ],
@@ -5043,7 +5043,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       style: style,
       hint: item.isRelease
           ? trackerReleaseName(words, item)
-          : words.todoTrackerTitleHint,
+          : words.trackerTitleHint,
       hintStyle: hint,
       cursor: look.loud,
       wraps: wraps,
@@ -5406,7 +5406,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// A task's tags on the bar after its sign, each a word whose press
-  /// narrows To Do to the tasks of it ([TrackerBook.showTag]), framed in
+  /// narrows the panel to the tasks of it ([TrackerBook.showTag]), framed in
   /// the accent while it does; «+» after them opens the field of the tags
   /// in their place ([_openTags]). None for a task with none that the tab
   /// does not change.
@@ -5964,8 +5964,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           sign: Icons.info_outline,
           key: const ValueKey('tracker-task-problem'),
         ),
-      if (item.duplicate) flag(words.todoTrackerTwoFolders),
-      if (item.headerBroken) flag(words.todoTrackerHeaderBroken),
+      if (item.duplicate) flag(words.trackerTwoFolders),
+      if (item.headerBroken) flag(words.trackerHeaderBroken),
     ];
   }
 
@@ -6202,7 +6202,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       key: const ValueKey('tracker-files'),
       spacing: grid.cell.width,
       children: [
-        Text(words.todoTrackerFiles, style: label, strutStyle: grid.strut),
+        Text(words.trackerFiles, style: label, strutStyle: grid.strut),
         for (final file in task.files)
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -6222,7 +6222,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               ),
               if (_writable && !shown.contains(file) && _takesName(file))
                 Tooltip(
-                  message: words.todoTrackerDeleteFile,
+                  message: words.trackerDeleteFile,
                   child: PlainPress(
                     key: ValueKey('tracker-file-delete-$file'),
                     // Asked about first, and the tracker's book writes it down.
@@ -6270,7 +6270,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final shown = _shownFiles(task);
     final across = math.max(1, columns);
     var rows = 1;
-    var at = trackerCellsOf(words.todoTrackerFiles);
+    var at = trackerCellsOf(words.trackerFiles);
     for (final file in task.files) {
       final cross = _writable && !shown.contains(file) && _takesName(file)
           ? 2
@@ -6506,8 +6506,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (_putFileOf(named) case final file?) return _deleteFile(file);
     final words = AppLocalizations.of(context)!;
     final deletes = await _confirm(
-      title: words.todoTrackerDeleteCommentTitle,
-      body: words.todoTrackerDeleteCommentBody,
+      title: words.trackerDeleteCommentTitle,
+      body: words.trackerDeleteCommentBody,
     );
     if (!deletes || !mounted) return false;
     return _change(
@@ -6547,8 +6547,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final words = AppLocalizations.of(context)!;
     // Every tracker keeps its history now: the file stays in it.
     final deletes = await _confirm(
-      title: words.todoTrackerDeleteFileTitle(name),
-      body: words.todoTrackerDeleteFileBodyKept,
+      title: words.trackerDeleteFileTitle(name),
+      body: words.trackerDeleteFileBodyKept,
     );
     if (!deletes || !mounted) return false;
     return _change(TrackerDeleteFile(ref: widget.ref, name: name));
@@ -6570,8 +6570,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     }
     final words = AppLocalizations.of(context)!;
     final removes = await _confirm(
-      title: words.todoTrackerRemoveImageTitle,
-      body: words.todoTrackerRemoveImageBody,
+      title: words.trackerRemoveImageTitle,
+      body: words.trackerRemoveImageBody,
     );
     if (!removes || !mounted) return;
     await _change(
@@ -6619,7 +6619,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           FilledButton(
             key: const Key('tracker-entry-delete-confirm'),
             onPressed: () => Navigator.of(context).pop(true),
-            child: Text(words.todoTrackerDeleteCommentConfirm),
+            child: Text(words.trackerDeleteCommentConfirm),
           ),
         ],
         children: [Text(body)],
@@ -6687,7 +6687,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                       _ => inks.session,
                     };
                     return _signed(
-                      words.todoTrackerReplyingTo(sign),
+                      words.trackerReplyingTo(sign),
                       sign,
                       grid.sign(grid.text.copyWith(color: ink)),
                     );
@@ -6789,7 +6789,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                       prefix: 'tracker',
                       sizes: _sizes,
                       rows: thumbsRows,
-                      removeTip: words.todoTrackerRemoveImage,
+                      removeTip: words.trackerRemoveImage,
                       colour: foreground,
                       quiet: quiet,
                       groups: [
@@ -6869,7 +6869,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                                 key: ValueKey(
                                   'tracker-file-waiting-remove-$index',
                                 ),
-                                tooltip: words.todoTrackerRemoveWaitingFile,
+                                tooltip: words.trackerRemoveWaitingFile,
                                 colour: foreground,
                                 onTap: acted(
                                   const Act(
@@ -6895,7 +6895,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   Padding(
                     padding: EdgeInsets.only(left: lead),
                     child: Text(
-                      words.todoTrackerFileTooLarge(_filesTooLarge.join(', ')),
+                      words.trackerFileTooLarge(_filesTooLarge.join(', ')),
                       key: const ValueKey('tracker-file-too-large'),
                       style: error,
                       strutStyle: grid.strut,
@@ -6905,7 +6905,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   Padding(
                     padding: EdgeInsets.only(left: lead),
                     child: Text(
-                      words.todoTrackerTooManyFiles(trackerMostFiles),
+                      words.trackerTooManyFiles(trackerMostFiles),
                       key: const ValueKey('tracker-file-too-many'),
                       style: error,
                       strutStyle: grid.strut,
@@ -6923,17 +6923,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                       tooLarge: !_tooLarge
                           ? null
                           : _shrinkFailed
-                          ? words.todoTrackerImageShrinkFailed
-                          : words.todoTrackerImageTooLarge,
-                      shrink: words.todoTrackerImageShrink,
+                          ? words.trackerImageShrinkFailed
+                          : words.trackerImageTooLarge,
+                      shrink: words.trackerImageShrink,
                       onShrink: _shrinkFailed || _tooLargeSources.isEmpty
                           ? null
                           : () => unawaited(_shrink()),
                       shrinking: _shrinking,
                       tooMany: _tooMany
-                          ? words.todoTrackerTooManyPictures(
-                              trackerMostPictures,
-                            )
+                          ? words.trackerTooManyPictures(trackerMostPictures)
                           : null,
                       unwritten: _unwritten ? words.pictureUnwritten : null,
                     ),
@@ -6970,7 +6968,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 style: grid.text.copyWith(color: foreground),
                 hint: _toSession(task)
                     ? words.trackerSessionHint
-                    : words.todoTrackerCommentHint,
+                    : words.trackerCommentHint,
                 hintStyle: quiet,
                 ground: consoleTheme(brightness).background,
                 maintainHintSize: false,

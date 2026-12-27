@@ -442,7 +442,7 @@ void main() {
     expect(controller.memory.lastAgent, AgentVendor.codex);
     expect(
       LaunchMemory.decode(store.writes.last).launches.single.folder,
-      ('$home/p'),
+      '$home/p',
     );
   });
 }

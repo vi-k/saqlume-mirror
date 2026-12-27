@@ -301,6 +301,8 @@ Map<String, Object?> snapshotJson({
   Map<String, Object?>? windowSettings,
   List<Object?>? settingAsks,
   Map<String, Object?>? loadDesk,
+  List<Object?>? queues,
+  List<Object?>? queueProposals,
 }) => {
   'captured_at': capturedAt,
   'host': host ?? hostSampleJson(capturedAt: capturedAt),
@@ -327,6 +329,70 @@ Map<String, Object?> snapshotJson({
   'window_settings': ?windowSettings,
   'setting_asks': ?settingAsks,
   'load_desk': ?loadDesk,
+  'queues': ?queues,
+  'queue_proposals': ?queueProposals,
+};
+
+/// A project's queue (task 544), with [holders] and [waiting] as the desk of
+/// the heavy runs has them.
+Map<String, Object?> queueJson({
+  String project = '/p/app',
+  String name = 'landing',
+  int places = 1,
+  String purpose = 'Вливание в main, по одному',
+  String? words = 'да, заводи',
+  String? sessionName = 'app-12',
+  bool held = false,
+  List<Object?> holders = const [],
+  List<Object?> waiting = const [],
+  List<Object?> outside = const [],
+}) => {
+  'project': project,
+  'name': name,
+  'places': places,
+  'purpose': purpose,
+  'allowed': {
+    'words': ?words,
+    'at': fixedCapturedAt,
+    'session_name': ?sessionName,
+  },
+  'desk': {
+    'held': held,
+    'places': places,
+    'files': true,
+    'holders': holders,
+    'waiting': waiting,
+    'outside': outside,
+    'orders': 0,
+  },
+};
+
+/// What a session asks about a queue (task 544).
+Map<String, Object?> queueProposalJson({
+  String id = 'ask-1',
+  String kind = 'make',
+  String project = '/p/app',
+  String name = 'landing',
+  int? places = 1,
+  String? purpose = 'Вливание в main, по одному',
+  int? placesWas,
+  String? purposeWas,
+  String? session,
+  String? sessionName = 'app-12',
+  bool foreign = false,
+}) => {
+  'id': id,
+  'kind': kind,
+  'project': project,
+  'name': name,
+  'places': ?places,
+  'purpose': ?purpose,
+  'places_was': ?placesWas,
+  'purpose_was': ?purposeWas,
+  'session': ?session,
+  'session_name': ?sessionName,
+  if (foreign) 'foreign': true,
+  'at': fixedCapturedAt,
 };
 
 /// A change of a setting only the owner allows, waiting for their press: a

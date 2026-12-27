@@ -3737,7 +3737,7 @@ void main() {
     // The right panel's tabs in the words of their buttons.
     expect(lastWords()['viewHealth'], 'Здоровье');
     expect(lastWords()['viewSource'], 'Git');
-    expect(lastWords()['viewTodo'], 'To Do');
+    expect(lastWords()['viewTracker'], 'Трекер');
     expect(lastWords()['viewPreferences'], 'Настройки…');
     expect(lastWords()['viewFile'], 'Файл');
     expect(lastWords()['viewNewSession'], 'Новая сессия…');

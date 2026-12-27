@@ -18,6 +18,8 @@ actor QueueHall {
         case done
         /// Somebody stands in the queue, or may.
         case busy
+        /// The queue is another than the one the change is of.
+        case moved
         /// Nothing was written, and why.
         case failed(String)
     }
@@ -46,11 +48,11 @@ actor QueueHall {
     private var watches: [QueueKey: Task<Void, Never>] = [:]
     private var pinning = false
     private var pinAgain = false
-    /// What each session asked last of each queue, and when first: the owner's
-    /// words after that answer it. Forgotten with the helper, as the words
-    /// are.
-    private var proposals: [String: (proposal: QueueProposal, at: Date)] = [:]
-    private static let proposalsKept = 500
+    private var tellShown: @Sendable ([ProjectQueueState]) async -> Void = { _ in }
+    /// The queues as they were last shown; nil before the first time.
+    private var shown: [ProjectQueueState]?
+    private var showing = false
+    private var showAgain = false
     private var unwinding = false
     private var unwindAgain = false
 
@@ -73,17 +75,28 @@ actor QueueHall {
     }
 
     /// From now on `tell` hears of every change of `busy`, after the desk of
-    /// runs.
-    func watch(_ tell: @escaping @Sendable (Set<ProcessIdentity>) async -> Void) async {
+    /// runs, and `show` of every change of what the window shows of the
+    /// queues, and how they are now: a queue nobody stands in changes nothing
+    /// by itself.
+    func watch(
+        _ tell: @escaping @Sendable (Set<ProcessIdentity>) async -> Void,
+        show: @escaping @Sendable ([ProjectQueueState]) async -> Void
+    ) async {
         tellBusy = tell
+        tellShown = show
         for (key, desk) in desks { await watch(key, desk) }
+        await self.show()
     }
 
     private func watch(_ key: QueueKey, _ desk: LoadDesk) async {
         let changes = await desk.changes()
         watches[key]?.cancel()
         watches[key] = Task { [weak self] in
-            for await _ in changes { await self?.pin() }
+            // A desk has one stream of its changes: both hang on it.
+            for await _ in changes {
+                await self?.pin()
+                await self?.show()
+            }
         }
     }
 
@@ -115,34 +128,13 @@ actor QueueHall {
 
     // MARK: - Changing
 
-    /// When `session` first proposed this very thing; nil when it did not, or
-    /// proposed another since.
-    func proposedAt(_ proposal: QueueProposal, by session: String) -> Date? {
-        proposals[Self.asked(session, proposal.project, proposal.name)].flatMap {
-            $0.proposal == proposal ? $0.at : nil
-        }
-    }
-
-    /// The same proposed again keeps its time: the owner may have answered.
-    func propose(_ proposal: QueueProposal, by session: String) {
-        guard proposedAt(proposal, by: session) == nil else { return }
-        if proposals.count >= Self.proposalsKept { proposals.removeAll() }
-        proposals[Self.asked(session, proposal.project, proposal.name)] = (proposal, clock())
-    }
-
-    /// The proposal is done: words said after it answer no other.
-    func answered(by session: String, project: String, name: String) {
-        proposals[Self.asked(session, project, name)] = nil
-    }
-
-    private static func asked(_ session: String, _ project: String, _ name: String) -> String {
-        "\(session)\n\(project)\n\(name)"
-    }
-
     /// Makes queue `name` of `project` be `queue`, or none. Only an empty one:
     /// a wrapper reads the description under its place's lock, and with every
     /// lock in hand here nobody has read what is about to change.
-    func change(project: String, name: String, to queue: QueueDescription?) async -> Changed {
+    /// With `was`, only while the queue is still that.
+    func change(
+        project: String, name: String, to queue: QueueDescription?, was: QueueProposal.Shape?? = nil
+    ) async -> Changed {
         let key = QueueKey.project(root: project, name: name)
         guard !changing.contains(key), (coming[key] ?? 0) == 0 else { return .busy }
         changing.insert(key)
@@ -165,6 +157,11 @@ actor QueueHall {
             case let .refused(reason): return .failed(reason)
             }
         }
+        if let was {
+            let now: QueueProposal.Shape? =
+                if case let .queue(found) = store.read(project: project, name: name) { found.shape } else { nil }
+            guard now == was else { return .moved }
+        }
         do {
             if let queue {
                 try store.write(queue)
@@ -179,7 +176,33 @@ actor QueueHall {
             Self.makeDesk($0, store: store, placesRoot: placesRoot, settled: true, clock: clock)
         }
         if let desk = desks[key] { await watch(key, desk) }
+        await show()
         return .done
+    }
+
+    // MARK: - The window
+
+    /// Tells the window's side how the queues are, when that is not what it
+    /// was told. One telling at a time, so an older one never comes last.
+    private func show() async {
+        guard !showing else {
+            showAgain = true
+            return
+        }
+        showing = true
+        defer { showing = false }
+        repeat {
+            showAgain = false
+            var now: [ProjectQueueState] = []
+            for queue in store.all() {
+                guard let desk = desks[queue.key] else { continue }
+                now.append(ProjectQueueState(queue, desk: await desk.state()))
+            }
+            now.sort { ($0.project, $0.name) < ($1.project, $1.name) }
+            guard now != shown else { continue }
+            shown = now
+            await tellShown(now)
+        } while showAgain
     }
 
     // MARK: - Pauses

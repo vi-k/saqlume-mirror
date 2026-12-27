@@ -21,9 +21,9 @@ import '../panel/compact_block.dart';
 import '../panel/hover_card.dart'
     show SessionName, linkCursor, programMarkColour;
 import '../shared/button_shape.dart' show smallButtonCorners;
+import '../shared/row_parts.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
-import '../todo/todo_row_parts.dart';
 import 'tracker_bar.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_model.dart';
@@ -385,7 +385,7 @@ Future<bool> trackerCloseUnderWay(
   int lapsing = 0,
 }) => _trackerCloseAsk(
   context,
-  title: (words) => words.todoTrackerCloseUnderWay,
+  title: (words) => words.trackerCloseUnderWay,
   lines: [item.title],
   lapsing: lapsing,
 );
@@ -450,7 +450,7 @@ Future<bool> _trackerCloseAsk(
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: Text(words.todoTrackerClose),
+            child: Text(words.trackerClose),
           ),
         ],
         children: [
@@ -485,7 +485,7 @@ EdgeInsets trackerWordsPadding(BuildContext context, TextStyle? style) {
   )..layout();
   final room = max(0.0, (rowActionHeight - painter.height) / 2);
   painter.dispose();
-  return EdgeInsets.only(top: room, bottom: room, right: todoCaretRoom);
+  return EdgeInsets.only(top: room, bottom: room, right: caretRoom);
 }
 
 /// The colour of a grey section of the Agents block: the quiet words of a
@@ -523,7 +523,7 @@ Color trackerHereTint(ThemeData theme) =>
 BoxDecoration trackerLitRow(ThemeData theme, {required bool lit}) =>
     BoxDecoration(
       color: lit ? theme.hoverColor : null,
-      borderRadius: const BorderRadius.all(Radius.circular(todoTabRadius)),
+      borderRadius: const BorderRadius.all(Radius.circular(rowTabRadius)),
     );
 
 /// How far every quiet colour inside a tracker's coloured plate goes toward
