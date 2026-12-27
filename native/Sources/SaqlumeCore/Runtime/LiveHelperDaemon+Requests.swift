@@ -362,6 +362,8 @@ extension LiveHelperDaemon {
             return try await updateSettings(sent, context: context)
         case let .changeSetting(asked):
             return try await changeSetting(asked, context: context)
+        case let .settleWindowSettings(report):
+            return try await settleWindowSettings(report, context: context)
         case let .answerSettingAsk(id, change):
             return try await answerSettingAsk(id, change: change, context: context)
         case let .queryHistory(query):

@@ -14,6 +14,7 @@ struct SettingsProblems: Codable, Equatable, Sendable {
         var to: Double?
         var options: [String]?
         var longest: Int?
+        var step: Int?
 
         init(_ allowed: SettingKind) {
             switch allowed {
@@ -30,6 +31,17 @@ struct SettingsProblems: Codable, Equatable, Sendable {
             case let .text(longest):
                 kind = "text"
                 self.longest = longest
+            case let .steps(range, step):
+                kind = "steps"
+                (from, to) = (Double(range.lowerBound), Double(range.upperBound))
+                self.step = step
+            case let .parts(names, _):
+                kind = "parts"
+                options = names
+            case let .chartRows(charts, rows):
+                kind = "chart_rows"
+                options = charts
+                to = Double(rows.count)
             }
         }
     }

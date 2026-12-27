@@ -64,6 +64,13 @@ void main() {
   });
   tearDown(() => actionLog.writeTo(null));
 
+  /// A case with the view's clock at [now], as its rows are dated: what is
+  /// done stands for a day, and on the Mac's own clock the rows aged.
+  void testAtNow(String name, WidgetTesterCallback body) => testWidgets(
+    name,
+    (tester) => withClock(Clock(() => now), () => body(tester)),
+  );
+
   Map<String, Object?> item(
     int number, {
     String status = 'working',
@@ -236,8 +243,9 @@ void main() {
       .widgetList<HeldTaskPlate>(find.byType(HeldTaskPlate))
       .singleWhere((plate) => plate.keyed.task.number == number);
 
-  testWidgets('by number, an epic whole: its tasks at work, those pending, '
-      'the deferred last, and those done but not dropped', (tester) async {
+  testAtNow('by number, an epic whole: its tasks at work, those pending, '
+      'the deferred last, and those done but not dropped, the first '
+      'closed first', (tester) async {
     await show(
       tester,
       items: [
@@ -257,12 +265,12 @@ void main() {
       ],
     );
 
-    expect(drawn(tester), [5, 10, 11, 12, 15, 13, 21, 20, 40]);
+    expect(drawn(tester), [5, 10, 11, 12, 15, 13, 20, 21, 40]);
     expect(find.text(words.trackerPendingFold(2)), findsOneWidget);
     expect(find.text(words.trackerClosedFold(2)), findsOneWidget);
   });
 
-  testWidgets('each group stands in the colour of its block', (tester) async {
+  testAtNow('each group stands in the colour of its block', (tester) async {
     await show(
       tester,
       items: [
@@ -282,7 +290,7 @@ void main() {
     expect(of(30), CompactBlockKind.trackerArchive);
   });
 
-  testWidgets('a group folds by a press, kept in the layout and told to the '
+  testAtNow('a group folds by a press, kept in the layout and told to the '
       'journal', (tester) async {
     await show(
       tester,
@@ -313,7 +321,7 @@ void main() {
     expect(page, const ProjectPageLayout(tab: ProjectPageTab.working));
   });
 
-  testWidgets('a press on a number opens its item', (tester) async {
+  testAtNow('a press on a number opens its item', (tester) async {
     await show(
       tester,
       items: [item(10, isEpic: true), item(11, epic: 10)],
@@ -327,7 +335,7 @@ void main() {
   });
 
   // The review of task 532, finding 4: only the number and the title did.
-  testWidgets('a press anywhere on a plate or a heading opens its item once', (
+  testAtNow('a press anywhere on a plate or a heading opens its item once', (
     tester,
   ) async {
     final items = [
@@ -399,7 +407,7 @@ void main() {
   });
 
   // Its finding 6: a release had none.
-  testWidgets('a release and an epic wear their signs before the number', (
+  testAtNow('a release and an epic wear their signs before the number', (
     tester,
   ) async {
     for (final view in HeldView.values) {
@@ -420,7 +428,7 @@ void main() {
     }
   });
 
-  testWidgets('what the session does now stands in the full view alone', (
+  testAtNow('what the session does now stands in the full view alone', (
     tester,
   ) async {
     page = page.copyWith(view: HeldView.full);
@@ -441,7 +449,7 @@ void main() {
 
   // Each view draws the stage now its own way, and the card is of what is
   // drawn (task 542).
-  testWidgets('the card of a stage opens over the stage now in each view, '
+  testAtNow('the card of a stage opens over the stage now in each view, '
       'and not over the number', (tester) async {
     final items = [item(10, isEpic: true), item(11, epic: 10)];
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -486,7 +494,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   });
 
-  testWidgets('a task whose wait ended says it may go on, in each view', (
+  testAtNow('a task whose wait ended says it may go on, in each view', (
     tester,
   ) async {
     final items = [
@@ -504,9 +512,7 @@ void main() {
     }
   });
 
-  testWidgets('how much waits for the owner stands by its task', (
-    tester,
-  ) async {
+  testAtNow('how much waits for the owner stands by its task', (tester) async {
     final items = [
       item(
         7,
@@ -536,7 +542,7 @@ void main() {
     }
   });
 
-  testWidgets('two folders of one number both stand, each saying so', (
+  testAtNow('two folders of one number both stand, each saying so', (
     tester,
   ) async {
     await show(
@@ -551,7 +557,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a task done stands with the stages it went by, an epic closed '
+  testAtNow('a task done stands with the stages it went by, an epic closed '
       'as a section, each with when it closed', (tester) async {
     page = page.copyWith(view: HeldView.full);
     await show(
@@ -563,13 +569,13 @@ void main() {
       ],
     );
     expect(find.text(words.projectPageNothingWorking), findsOneWidget);
-    expect(drawn(tester), [30, 31]);
+    expect(drawn(tester), [31, 30]);
     expect(find.byType(TrackerStagePills), findsNWidgets(2));
     expect(find.text('10:45'), findsOneWidget);
     expect(find.text(words.yesterdayAt('23:00')), findsOneWidget);
   });
 
-  testWidgets('an epic stands wider apart from what is round it than tasks '
+  testAtNow('an epic stands wider apart from what is round it than tasks '
       'from one another', (tester) async {
     await show(
       tester,
@@ -587,7 +593,7 @@ void main() {
     expect(at('held-5-plate').top - at('held-3-section').bottom, 8);
   });
 
-  testWidgets('what is done goes when its day is over, by itself', (
+  testAtNow('what is done goes when its day is over, by itself', (
     tester,
   ) async {
     var at = now;
@@ -599,7 +605,7 @@ void main() {
           row(31, ago: const Duration(hours: 1)),
         ],
       );
-      expect(drawn(tester), [31, 30]);
+      expect(drawn(tester), [30, 31]);
       at = at.add(const Duration(minutes: 10));
       await tester.pump(const Duration(minutes: 10));
       await tester.pump();
@@ -608,7 +614,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an archive that cannot be read says why', (tester) async {
+  testAtNow('an archive that cannot be read says why', (tester) async {
     await show(tester, items: [item(7)], archiveFails: true);
     expect(
       find.byWidgetPredicate(
@@ -624,7 +630,7 @@ void main() {
     expect(drawn(tester), [7]);
   });
 
-  testWidgets('in the narrowest centre nothing overflows', (tester) async {
+  testAtNow('in the narrowest centre nothing overflows', (tester) async {
     for (final view in HeldView.values) {
       page = page.copyWith(view: view);
       await show(

@@ -211,6 +211,173 @@ final class LoadDeskTests: XCTestCase {
         XCTAssertEqual(watched.wouldGo, 0)
     }
 
+    // MARK: - The machine (task 570)
+
+    /// Looks every five seconds for `seconds`, each of the runs that have a
+    /// place as it is taken: so many cores theirs, so many the others'.
+    private func watch(
+        _ desk: LoadDesk, _ seconds: Int = 185, runs: Double = 0, others: Double, pressure: MemoryPressureLevel = .normal
+    ) async {
+        for _ in 0..<(seconds / 5) {
+            let since = clock.now
+            clock.advance(5)
+            let measured = await desk.toMeasure()
+            await desk.look(
+                MachineLook(
+                    at: clock.now, cores: runs + others, runs: .init(since: since, used: runs * 5), pressure: pressure,
+                    availableMemory: 16 << 30),
+                of: measured.lineup, quiet: LoadQuiet())
+        }
+    }
+
+    private func take(_ desk: LoadDesk, _ labels: [String]) async -> [AsyncStream<LoadEvent>] {
+        var streams: [AsyncStream<LoadEvent>] = []
+        for label in labels {
+            let connection = LoadConnection(UInt64(label.unicodeScalars.first!.value))
+            let (answer, events) = await desk.take(LoadTake(ask: ask(label)), connection: connection)
+            if case .granted(let given) = answer { await desk.locked(given.token, connection: connection) }
+            streams.append(events)
+        }
+        return streams
+    }
+
+    /// The line says why the free place is not given, once for one reason, and
+    /// the number of cores in it stays what it was.
+    func testAWaiterIsToldTheMachineIsBusy() async throws {
+        let desk = await readyDesk()
+        await watch(desk, others: 6)
+        let streams = await take(desk, ["a", "b"])
+        await watch(desk, 30, others: 7)
+        var state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.label), ["a"])
+        XCTAssertEqual(state.busy, LoadBusy(.cores(6), of: 8))
+        await watch(desk, 180, others: 7)
+        state = await desk.state()
+        XCTAssertEqual(state.busy, LoadBusy(.cores(7), of: 8))
+        await watch(desk, 5, others: 7, pressure: .critical)
+        await watch(desk, 250, others: 1)
+        state = await desk.state()
+        XCTAssertNil(state.busy)
+        XCTAssertEqual(state.holders.map(\.label), ["a", "b"])
+
+        let events = await told(desk, LoadConnection(98), streams[1])
+        let reasons = events.map { event -> LoadBusy?? in
+            if case .queued(let line) = event { line.busy } else { nil }
+        }
+        XCTAssertEqual(
+            reasons, [.some(LoadBusy(.memory, of: 8)), .some(LoadBusy(.cores(5), of: 8)), nil],
+            "the memory for a minute after, then what the others still take on average")
+        guard case .granted? = events.last else { return XCTFail("\(events)") }
+    }
+
+    func testTheFirstLineOfAWaiterSaysTheMachineIsBusy() async throws {
+        let desk = await readyDesk()
+        await watch(desk, others: 6)
+        _ = await take(desk, ["a"])
+        let (answer, _) = await desk.take(LoadTake(ask: ask("b")), connection: two)
+        guard case .queued(let line) = answer else { return XCTFail("\(answer)") }
+        XCTAssertEqual(line.busy, LoadBusy(.cores(6), of: 8))
+        let standings = await desk.standings()
+        XCTAssertTrue(standings.free, "the place is there: nobody waits for it for ever")
+        _ = try await desk.setHeld(true)
+        let state = await desk.state()
+        XCTAssertNil(state.busy, "it is the owner who keeps it")
+    }
+
+    func testAMachineNobodyLooksAtGoesByThePlaces() async throws {
+        let desk = await readyDesk()
+        await watch(desk, others: 6)
+        _ = await take(desk, ["a", "b"])
+        clock.advance(31)
+        await desk.poll()
+        let state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.label), ["a", "b"])
+        XCTAssertNil(state.busy)
+    }
+
+    func testAThirdRunGoesOnAFreeMachineWithWhatIsFree() async throws {
+        let desk = await readyDesk()
+        await desk.setExtra(1)
+        _ = await take(desk, ["a", "b"])
+        await watch(desk, runs: 3, others: 2)
+        var (answer, _) = await desk.take(LoadTake(ask: ask("c")), connection: three)
+        XCTAssertEqual(
+            answer, .granted(LoadGranted(
+                token: HandTokens.name(3), place: 3, places: 2, share: LoadShare(cpus: 3, memoryMB: 4096))))
+        var state = await desk.state()
+        XCTAssertEqual(state.extra, 1)
+        XCTAssertEqual(state.holders.map(\.extra), [nil, nil, true])
+        await watch(desk, others: 0)
+        (answer, _) = await desk.take(LoadTake(ask: ask("d")), connection: LoadConnection(4))
+        guard case .queued = answer else { return XCTFail("a fourth went: \(answer)") }
+        await desk.setExtra(2)
+        state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.place), [1, 2, 3, 4])
+    }
+
+    /// A run of the file queue began after the last look: the machine is no
+    /// longer free for one more.
+    func testARunPastTheDeskTakesWhatWasFree() async throws {
+        let files = HandPlaceFiles()
+        let desk = await readyDesk(files: files)
+        await desk.setExtra(2)
+        _ = await take(desk, ["a", "b"])
+        await watch(desk, others: 1)
+        files.take(3, label: "perl")
+        let (answer, _) = await desk.take(LoadTake(ask: ask("c")), connection: three)
+        guard case .queued = answer else { return XCTFail("\(answer)") }
+        await watch(desk, others: 1)
+        let state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.place), [1, 2, 4])
+    }
+
+    /// Whoever came or went while the cycle read the processes, or since the
+    /// one before, has some of its time in the others'.
+    func testALookOfOtherRunsIsNotMeasured() async throws {
+        let files = HandPlaceFiles()
+        let desk = await readyDesk(files: files)
+        await watch(desk, 20, others: 1)
+        func looks() async -> Int { await desk.room.looks }
+        var before = await looks()
+        XCTAssertEqual(before, 3, "the first is the beginning")
+        files.take(1, label: "perl")
+        await watch(desk, 5, others: 1)
+        var after = await looks()
+        XCTAssertEqual(after, before, "one came since the last look")
+        await watch(desk, 5, others: 1)
+        before = await looks()
+        XCTAssertEqual(before, after + 1)
+
+        let measured = await desk.toMeasure()
+        files.free(1)
+        let since = clock.now
+        clock.advance(5)
+        await desk.look(
+            MachineLook(at: clock.now, cores: 1, runs: .init(since: since, used: 0), pressure: .normal, availableMemory: nil),
+            of: measured.lineup)
+        after = await looks()
+        XCTAssertEqual(after, before, "one went while the processes were read")
+    }
+
+    /// The wrapper says nothing of the mark, and the number is by the files.
+    func testARunBeyondComesBackToANewHelper() async throws {
+        let desk = makeDesk(files: HandPlaceFiles())
+        await desk.setExtra(1)
+        for place in 1...3 {
+            var take = LoadTake(ask: ask("r\(place)"))
+            take.holding = .init(place: place, token: HandTokens.name(90 + place))
+            _ = await desk.take(take, connection: LoadConnection(UInt64(place)))
+        }
+        await desk.cycle()
+        clock.advance(LoadBook.grace)
+        await watch(desk, others: 0)
+        let (answer, _) = await desk.take(LoadTake(ask: ask("d")), connection: LoadConnection(4))
+        guard case .queued = answer else { return XCTFail("\(answer)") }
+        let state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.place), [1, 2, 3])
+        XCTAssertEqual(state.holders.map(\.extra), [nil, nil, nil])
+    }
+
     /// The roots of every run the desk counts, by token (task 150): the
     /// holder's, the waiter's, and a `--hold` holder's, which is its owner.
     /// A run re-registered with no root names none.

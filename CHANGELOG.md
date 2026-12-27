@@ -14,14 +14,17 @@ and this project uses
   should be otherwise, and it finds the setting, changes it on your words and
   tells you what that does, at once and with no restart. It works for how many
   heavy runs go at once (two until now, any number up to that of the cores from
-  now on), sleep, Telegram, the language, the theme, the check for updates and
-  how readily each incident calls. Whether agents may run commands and take
-  pictures, monitoring, and how long the buttons of a plaque wait, change only
-  at your press: a session asks, and a plaque says who asks and why, what is
-  now and what will be, with **Change** and **Keep as is**. What you changed,
-  and what you chose not to, a session can tell you. What you changed is in
-  `settings.conf` in saqlume's folder, which you can edit by hand too; a wrong
-  line keeps the value from before and calls you with a notification.
+  now on), sleep, Telegram, the language, the theme, the check for updates, how
+  readily each incident calls, and the look of the window: the consoles' font
+  and weights, the signs, the status bar, the rows of the charts, the code
+  editor, the delay of sending, the journal of your actions and the check of
+  the limits. Whether agents may run commands and take pictures, monitoring,
+  and how long the buttons of a plaque wait, change only at your press: a
+  session asks, and a plaque says who asks and why, what is now and what will
+  be, with **Change** and **Keep as is**. What you changed, and what you chose
+  not to, a session can tell you. What you changed is in `settings.conf` in
+  saqlume's folder, which you can edit by hand too; a wrong line keeps the
+  value from before and calls you with a notification.
 
 - **A session says what it waits for.** A session whose build, check or
   subagent still runs tells saqlume whether it waits for that or for you.
@@ -383,17 +386,18 @@ and this project uses
 
 - **The tasks a session finished, in its Conversation.** At the foot of the
   tasks over a session's Conversation, under **Done**, stand those it held when
-  they closed: all of them, however long ago, the latest first. The section is
-  open until you fold it. The done tasks of an epic shown are under the epic's
-  own **Done**. A task the session let go of and another closed is not among
-  them, nor is one dropped. When there are many, the summary takes half of the
-  Conversation's height at most and scrolls there. A file the Conversation
-  names by its name alone is now found in the folders of the tasks the session
-  let go of, closed by another or not, and of those it closed too, after the
-  tasks it holds now; the menu to choose among several offers them all. The
-  tracker remembers who held a task when it closed, who held it before and in
-  what order a session's tasks closed, the archive too, and after `/clear` the
-  session's new id takes them over in every tracker the app has open.
+  they closed: all of them, however long ago, the first done at the top. The
+  section is open until you fold it. The done tasks of an epic shown are under
+  the epic's own **Done**. A task the session let go of and another closed is
+  not among them, nor is one dropped. When there are many, the summary takes
+  half of the Conversation's height at most and scrolls there. A file the
+  Conversation names by its name alone is now found in the folders of the tasks
+  the session let go of, closed by another or not, and of those it closed too,
+  after the tasks it holds now; the menu to choose among several offers them
+  all. The tracker remembers who held a task when it closed, who held it before
+  and in what order a session's tasks closed, the archive too, and after
+  `/clear` the session's new id takes them over in every tracker the app has
+  open.
 
 - **Limits of a stage.** A stage of the tracker's workflow may limit its
   rounds and its time (`rounds: 3`, `limit: 2h`; the standard Review has
@@ -705,6 +709,20 @@ and this project uses
 
 ### Changed
 
+- **Files keep a tab each and go past the edge.** The files no longer go into
+  one tab, **Files N**, where they do not fit: the tasks and the files stand in
+  one strip that scrolls sideways, with a trackpad or the mouse wheel. The tab
+  shown scrolls into sight by itself and stays there as the window narrows,
+  and closing another leaves the strip where it is, so several can be closed
+  in a row. A file's name is cut only where its tab is wider than the strip. A
+  tab carried to the edge turns the strip and stays where you let it go.
+- **A task a session takes opens no tab.** The tabs over a session's console
+  were filled by themselves, one for each task, epic and release the session
+  took. Now you open the ones you want: by a click in the panel or over the
+  Conversation, or by a link such as `#13`. What is open stays open: the task
+  you are looking at as a session takes it, and a tab that goes with its task
+  from one session to another. The tabs opened by themselves before the update
+  stay until you close them.
 - **The top of the Conversation is the In progress tab of the session.** What a
   session holds stands over its Conversation as in the project's **In
   progress** tab: its tasks and epics by number, an epic with every task of it,
@@ -961,16 +979,15 @@ and this project uses
   done in its band's words: its green sank into a green, a yellow or a sky
   block.
 - **Each task a tab of its own.** Every task, epic and release open over the
-  centre is a tab of its own with a close, named by its number alone:
-  **#13**, **Epic #10**, **Release #5**; the pointer on it shows its title and
-  stage. The **Tasks N** and **Done N** groups are gone: an epic's other tasks
-  open from the panel. Where the tabs do not fit, the files go into **Files N**
-  at the right and the tasks' tabs scroll sideways, never cut. A task's tab
-  wears the colour of the block its task stands in, grey while the block has
-  none, and its close the colour of the tab's words; the tab's own colour in
-  its menu is gone. A task done or dropped wears the Archive's colour at once,
-  on its tab and on its page's heading, even while its epic is open; the
-  epic's band over it keeps the epic's.
+  centre is a tab of its own with a close, named by its number alone: **#13**,
+  **Epic #10**, **Release #5**; the pointer on it shows its title and stage.
+  The **Tasks N** and **Done N** groups are gone: an epic's other tasks open
+  from the panel. Where the tabs do not fit, they scroll sideways, those of the
+  tasks never cut. A task's tab wears the colour of the block its task stands
+  in, grey while the block has none, and its close the colour of the tab's
+  words; the tab's own colour in its menu is gone. A task done or dropped wears
+  the Archive's colour at once, on its tab and on its page's heading, even
+  while its epic is open; the epic's band over it keeps the epic's.
 
 - **A click on a task shows its session's Conversation first.** A click on a
   task, an epic or a release in the panel, or on its banner, shows the

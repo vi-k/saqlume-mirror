@@ -45,6 +45,29 @@ void main() {
     expect(WindowMemoryFile(file.path).string(WindowMemoryFile.layout), isNull);
   });
 
+  /// Empty and not read are not the same: the settings file would take the
+  /// defaults of an unread memory for the owner's choice (task 561).
+  test('a file the disk does not give is not written over', () async {
+    final file = File('${root.path}/window.json')
+      ..writeAsStringSync('{"windowLayout": "kept"}');
+    Process.runSync('chmod', ['000', file.path]);
+    final memory = WindowMemoryFile(file.path);
+    expect(
+      () => memory.kept(WindowMemoryFile.layout),
+      throwsA(isA<FileSystemException>()),
+    );
+    await memory.set(WindowMemoryFile.theme, 'dark');
+    expect(memory.string(WindowMemoryFile.theme), 'dark');
+    Process.runSync('chmod', ['600', file.path]);
+    expect(file.readAsStringSync(), '{"windowLayout": "kept"}');
+    expect(WindowMemoryFile(file.path).kept(WindowMemoryFile.layout), 'kept');
+
+    final none = WindowMemoryFile('${root.path}/none.json');
+    expect(none.kept(WindowMemoryFile.layout), isNull);
+    file.writeAsStringSync('[1, 2');
+    expect(WindowMemoryFile(file.path).kept(WindowMemoryFile.layout), isNull);
+  });
+
   test('the size reads back whole, or not at all', () async {
     final path = '${root.path}/window.json';
     await WindowMemoryFile(path)

@@ -14,7 +14,9 @@ import Foundation
 /// The names agents read are kept for good: `holders`, `waiting`,
 /// `position`, `yours`, `you`, `runs` with its `queued`, `at_once`,
 /// `not_known_yet`, `reason`, `ahead`, `session_name`, `held_by_owner`,
-/// `outside`, `places`, `share`, `files`, `standing` with its `by`. A field may be added, none renamed.
+/// `outside`, `places`, `share`, `files`, `standing` with its `by`,
+/// `extra_places`, `extra` of a holder, `busy_elsewhere`. A field may be
+/// added, none renamed.
 enum LoadDeskReading {
     static let type = "load_desk"
 
@@ -52,7 +54,7 @@ enum LoadDeskReading {
                 cwd: LiveHelperDaemon.homeRelative(holder.cwd, home: home),
                 since: holder.since, heldSince: holder.heldSince, stopping: holder.stopping,
                 yours: yours(holder.session), class: holder.class, routine: holder.routine.map(OfTask.init),
-                stoppingBy: holder.stoppingBy)
+                stoppingBy: holder.stoppingBy, extra: holder.extra)
         }
         let waiting = state.waiting.map { waiter in
             Waiter(
@@ -92,8 +94,8 @@ enum LoadDeskReading {
             runs: word, reason: reason, sessionName: myName, waiting: mineWaiting,
             holding: holders.filter(\.yours).map { MyHold(place: $0.place, label: $0.label) })
         let reading = Reading(
-            places: state.places, share: state.share, heldByOwner: state.held, files: state.files,
-            holders: holders, waiting: waiting, standing: standing.isEmpty ? nil : standing,
+            places: state.places, extraPlaces: state.extra ?? 0, busyElsewhere: state.busy, share: state.share,
+            heldByOwner: state.held, files: state.files, holders: holders, waiting: waiting, standing: standing.isEmpty ? nil : standing,
             outside: state.outside.map { Taken(place: $0.place, label: $0.label) }, you: you)
         return (try? ProtocolCodec.encodeDomain(reading)) ?? [:]
     }
@@ -102,6 +104,10 @@ enum LoadDeskReading {
 
     private struct Reading: Encodable {
         let places: Int
+        /// Task 570: how many runs may go beyond `places` on a free machine,
+        /// and why a free place is given to nobody now.
+        let extraPlaces: Int
+        let busyElsewhere: LoadBusy?
         let share: LoadShare
         let heldByOwner: Bool
         let files: Bool
@@ -127,6 +133,8 @@ enum LoadDeskReading {
         let `class`: LoadClass?
         let routine: OfTask?
         let stoppingBy: LoadStopBy?
+        /// It went beyond `places`, the machine being free.
+        let extra: Bool?
     }
 
     /// The routine a run is of, by its key and title (task 426).

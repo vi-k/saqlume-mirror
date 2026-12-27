@@ -7925,10 +7925,10 @@ void main() {
         epicTalk: false,
       );
       expect(tester.takeException(), isNull);
-      expect(_key('held-14-plate').hitTestable(), findsNothing);
+      expect(_key('held-413-plate').hitTestable(), findsNothing);
 
       await tester.scrollUntilVisible(
-        _key('held-14-plate'),
+        _key('held-413-plate'),
         2000,
         scrollable: find.descendant(
           of: find.byType(TrackerEpicTasks),
@@ -7936,9 +7936,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(_key('held-14-plate'));
+      await tester.tap(_key('held-413-plate'));
       await tester.pumpAndSettle();
-      expect(opened, [14]);
+      expect(opened, [413]);
     });
 
     // The same finding: a long unsent comment scrolls in its block, and

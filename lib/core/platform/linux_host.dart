@@ -357,10 +357,10 @@ class LinuxHost {
   String? rememberedTheme() => memory.string(WindowMemoryFile.theme);
   Future<void> rememberTheme(AppTheme theme) =>
       memory.set(WindowMemoryFile.theme, theme.name);
-  String? windowLayout() => memory.string(WindowMemoryFile.layout);
+  String? windowLayout() => memory.kept(WindowMemoryFile.layout);
   Future<void> rememberWindowLayout(String layout) =>
       memory.set(WindowMemoryFile.layout, layout);
-  String? launchMemory() => memory.string(WindowMemoryFile.launches);
+  String? launchMemory() => memory.kept(WindowMemoryFile.launches);
   Future<void> rememberLaunchMemory(String text) =>
       memory.set(WindowMemoryFile.launches, text);
   String? bottomTerminals() => memory.string(WindowMemoryFile.bottomTerminals);

@@ -220,7 +220,51 @@ final class SettingAskDaemonTests: XCTestCase {
         try await refused("monitoring_off") { try await self.ask("app.theme", .string("dark")) }
     }
 
+    /// A session that waits for a permission as monitoring is turned off is
+    /// left the answer: no later cycle would find it.
+    func testASessionWaitingForAPermissionIsLeftANote() async throws {
+        try await ask("agents.watch", .bool(false))
+        fixture.clock.advance(by: 5)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "PermissionRequest", sessionID: Self.first, cwdBasename: "app",
+            timestamp: fixture.clock.now(), askedTool: "Bash", askedWhat: "git add *")), context: .inProcess)
+        await running.daemon.runSamplingCycle()
+        let state = try await row("lead").state
+        XCTAssertEqual(state, AgentSessionState.waitingPermission.rawValue)
+        try await press(try await shownOne().id, true)
+        await running.daemon.runSamplingCycle()
+        let note = try await readNote()
+        XCTAssertEqual(note, "Saqlume: the owner agreed: agents.watch is now false (it was true).")
+    }
+
     // MARK: - The file
+
+    /// `state.json` says the settings were moved out of `settings.json`: what
+    /// the owner refuses before they are writes none (task 559).
+    func testARefusalBeforeTheSettingsAreMovedDoesNotEndTheMove() async throws {
+        await running.runtime.shutdown()
+        let files = HelperStateFile(data: fixture.root)
+        var chosen = Settings(sleepMode: .always, monitoringEnabled: true)
+        chosen.theme = .light
+        try FileManager.default.removeItem(at: files.url)
+        try? FileManager.default.removeItem(at: file)
+        try JSONEncoder().encode(chosen).write(to: files.formerURL)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        try await own("lead", true)
+        try await ask(commands, .string("allow"))
+        try await press(try await shownOne().id, false)
+        try await refused("setting_refused") { try await self.ask(self.commands, .string("allow")) }
+        await running.runtime.shutdown()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.url.path))
+
+        try FileManager.default.removeItem(at: file)
+        running = try await fixture.start()
+        let settings = await running.daemon.shared.settings()
+        XCTAssertEqual(settings.theme, .light)
+        XCTAssertEqual(settings.sleepMode, .always)
+    }
 
     func testALineOfTheFileWaitsForThePress() async throws {
         try await edit("# mine\nagents.run_commands = \"allow\"\n")

@@ -19,17 +19,19 @@ import 'window_controller.dart';
 import 'window_layout.dart';
 import 'window_tracker_sessions.dart';
 
-/// Pins each session's current tasks beside its console: the tracker's
-/// tasks and epics it holds ([TrackerItem.session]), as tabs right of the
-/// console with no cross, in the order taken ([WindowLayout.withTasksHeld]).
-/// A task let go leaves the row. Task 62 of the tracker; see
+/// Keeps by each session's row the tracker's tasks and epics it holds
+/// ([TrackerItem.session]), in the order taken
+/// ([WindowLayout.withTasksHeld]): their tabs stand first, right of the
+/// console, once the owner opens them; taken, an item opens none by itself
+/// (task 576). A task let go leaves the row. Task 62 of the tracker; see
 /// `docs/records/2026-12-02-task-tab-pinned-design.md`.
 ///
 /// The centre follows the item it shows at its place ([trackerPlaceOf]):
-/// taken, to the console of its holder; let go, to its epic's page or its
-/// own; moved to another epic, to that epic's place. A task's tab on an
-/// epic's page goes with the task to its new epic. Task 125, see
-/// `docs/records/2026-12-05-tracker-tab-rework-design.md`, «Страница
+/// taken, to the console of its holder, from a tab on the project's page too;
+/// with no console of its in the window, it stays (task 576). Let go, to its
+/// epic's page or its own; moved to another epic, to that epic's place. A
+/// task's tab on an epic's page goes with the task to its new epic. Task 125,
+/// see `docs/records/2026-12-05-tracker-tab-rework-design.md`, «Страница
 /// задачи».
 ///
 /// It keeps current the trackers of the projects the window's live sessions
@@ -119,11 +121,33 @@ final class TrackerHeldTabs {
             trackerPlaceOf(shown.path, window.layout, book, away: _away()) ==
                 shown.key ||
             _leftItsLead(shown.key, shown.path));
-    window.holdTrackerTabs(now.held, unsure: now.unsure);
+    window.holdTrackerTabs(
+      now.held,
+      unsure: now.unsure,
+      read: shown == null
+          ? null
+          : (
+              key: shown.key,
+              path: shown.path,
+              stays: now.held.entries.any(
+                (taken) =>
+                    taken.value.contains(shown.path) &&
+                    !_shows(taken.key, rows),
+              ),
+            ),
+    );
+    // Off a page that is no item's, the tab read leaves only for the console
+    // of the session that took it ([WindowLayout.withTasksHeld]).
+    final left =
+        shown != null &&
+        isPageTabsKey(shown.key) &&
+        trackerPageOf(shown.key) == null &&
+        !(window.layout.fileTabs[shown.key]?.files.contains(shown.path) ??
+            false);
     _keepClosed(rows, terminals);
-    _followEpics();
+    _followEpics(rows);
     _seeEpics();
-    if (!follows || _placing) return;
+    if (!follows && !left || _placing) return;
     final to = trackerPlaceOf(shown.path, window.layout, book, away: _away());
     if (to == shown.key || !_shows(to, rows)) return;
     final item = trackerTabOf(shown.path)!;
@@ -278,9 +302,11 @@ final class TrackerHeldTabs {
   /// The tabs of tasks on an epic's page, or beside the console of the row
   /// leading it ([_leftItsLead]), whose task went to another epic, or out
   /// of epics: to the place it has now; a task of no epic has its own page,
-  /// and its tab only leaves.
-  void _followEpics() {
+  /// and its tab only leaves. The one the centre shows stays while the
+  /// centre does not follow it there ([_shows]).
+  void _followEpics(List<AgentSession> rows) {
     final layout = window.layout;
+    final shown = _shownItem();
     for (final MapEntry(:key, value: tabs) in layout.fileTabs.entries) {
       final page = trackerPageOf(key) != null;
       for (final path in tabs.files) {
@@ -290,6 +316,9 @@ final class TrackerHeldTabs {
         if (!page && !_leftItsLead(key, path)) continue;
         final to = trackerPlaceOf(path, layout, book, away: _away());
         if (to == key) continue;
+        if (shown?.key == key && shown?.path == path && !_shows(to, rows)) {
+          continue;
+        }
         if (to == trackerPageKey(path)) {
           window.closeFileTab(key, path);
         } else {

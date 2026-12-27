@@ -3,10 +3,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/scheduler.dart';
 
+import '../../console/console_fonts.dart';
 import '../../core/ipc/app_call.dart';
 import '../../core/ipc/helper_client.dart';
 import '../../core/ipc/routine_calls.dart';
 import '../../core/model/settings.dart';
+import '../../core/native/native_control.dart' show CodeEditor, MonospaceFont;
 import 'capture_book.dart';
 import 'privacy_prompt.dart';
 import 'run_book.dart';
@@ -104,6 +106,8 @@ final class AgentDesk {
     this._privacyPrompts,
     this._desktop,
     this._desktopWait = CaptureBook.wait,
+    this._fonts = _noFonts,
+    this._editors = _noEditors,
     RoutineCalls? Function()? routine,
     Future<void> Function()? settled,
   }) : _routine = routine ?? _noRoutine,
@@ -121,6 +125,14 @@ final class AgentDesk {
   static const _ownNames = {'saqlume', 'app.saqlume'};
 
   static RoutineCalls? _noRoutine() => null;
+
+  static Future<List<MonospaceFont>> _noFonts() async => const [];
+  static Future<List<CodeEditor>> _noEditors() async => const [];
+
+  /// The console's fonts and the code editors this computer has: what a
+  /// session may name in the settings (task 561).
+  final Future<List<MonospaceFont>> Function() _fonts;
+  final Future<List<CodeEditor>> Function() _editors;
 
   /// What starts and ends a periodic run's session (task 84): the window,
   /// while it is up; none, and the helper hears `no_window`.
@@ -183,6 +195,8 @@ final class AgentDesk {
     switch (call.name) {
       case 'capture':
         answer = await _captureFor(call.arguments);
+      case 'installed':
+        answer = await _installed(call.arguments);
       case 'describe_app':
         answer = (result: _facts.toJson(), error: null);
       case 'run':
@@ -224,6 +238,52 @@ final class AgentDesk {
       // it to catch it.
       _note('agent desk: ${call.name} answer lost: $error');
     }
+  }
+
+  /// `installed`: `{fonts}`, the standard one first under no name, or
+  /// `{editors}`. A host that finds nothing answers `request_failed`: a list
+  /// of none would refuse every font there is.
+  Future<({Map<String, Object?>? result, String? error})> _installed(
+    Map<String, Object?> arguments,
+  ) async {
+    try {
+      switch (arguments['kind']) {
+        case 'fonts':
+          final fonts = await _fonts();
+          if (fonts.isEmpty) break;
+          return (
+            result: {
+              'fonts': [
+                for (final (:family, :faces) in [
+                  (family: '', faces: facesOfFont(fonts, standardConsoleFont)),
+                  ...fonts,
+                ])
+                  {
+                    'family': family,
+                    'faces': [
+                      for (final face in faces)
+                        {'weight': face.weight, 'name': face.name},
+                    ],
+                  },
+              ],
+            },
+            error: null,
+          );
+        case 'editors':
+          return (
+            result: {
+              'editors': [
+                for (final editor in await _editors())
+                  {'id': editor.id, 'name': editor.name},
+              ],
+            },
+            error: null,
+          );
+      }
+    } on Object catch (error) {
+      _note('agent desk: what is installed not found: $error');
+    }
+    return (result: null, error: 'request_failed');
   }
 
   /// `routine_launch`: `{}` once the session is under way, `{refused}`

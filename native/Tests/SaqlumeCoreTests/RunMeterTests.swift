@@ -168,6 +168,9 @@ final class RunMeterTests: XCTestCase {
         meter.look(at: Self.at(5), members: [Self.root: RunTimes(own: 4, reaped: 0)], running: { _ in true })
 
         XCTAssertEqual(meter.used, 0)
+        XCTAssertTrue(meter.fellShort)
+        meter.look(at: Self.at(10), members: [Self.root: RunTimes(own: 4, reaped: 0)], running: { _ in true })
+        XCTAssertFalse(meter.fellShort)
     }
 
     /// The average is over the window asked, from the look nearest its

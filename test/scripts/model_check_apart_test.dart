@@ -53,11 +53,18 @@ void main() {
         () => edit('check_mutant.sh', '# edit\n'),
         {'mutants/flip'},
       ),
-      'what the models share': (
+      'what checks the worlds of every model': (
+        () =>
+            File('${root.path}/tla/model_world.sh')
+                .writeAsStringSync('# edit\n', mode: FileMode.append),
+        all.toSet(),
+      ),
+      // Task 578: four lines of the queue cost a night of every model.
+      'what orders the runs of every model': (
         () =>
             File('${root.path}/tla/model_check.sh')
                 .writeAsStringSync('# edit\n', mode: FileMode.append),
-        all.toSet(),
+        <String>{},
       ),
       'a comment in the model\'s script': (
         () => edit('check.sh', '# edit\n'),
@@ -433,7 +440,7 @@ void trackerRun() {
         ..createSync(recursive: true)
         ..writeAsStringSync('TLC\n');
       final sum = await Process.run('shasum', ['-a', '256', jar.path]);
-      final library = File('$tool/tla/model_check.sh');
+      final library = File('$tool/tla/model_world.sh');
       library.writeAsStringSync(
         library.readAsStringSync().replaceFirst(
           RegExp(r'^TLC_SHA256=.*$', multiLine: true),
@@ -542,10 +549,16 @@ echo '100 states generated, 42 distinct states found, 0 states left on queue.'
           {'stages_l'},
         ),
         (
+          'model_world.sh',
+          () => edit('../tla/model_world.sh'),
+          both,
+          everything,
+        ),
+        (
           'model_check.sh',
           () => edit('../tla/model_check.sh'),
           both,
-          everything,
+          <String>{},
         ),
       ];
       for (final (what, change, again, checked) in edits) {

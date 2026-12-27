@@ -317,7 +317,139 @@ final class SetSettingTests: XCTestCase {
         XCTAssertEqual(again?.announced, false, "made anew, it is told anew")
     }
 
+    // MARK: - The window's own (task 561)
+
+    /// Two sessions read one list: the second would undo what the first was
+    /// asked for, and is told what the list is now.
+    func testAListIsChangedWholeAndFromWhatItIs() async throws {
+        let key = "status_bar.right"
+        guard case let .list(shipped)? = SettingCatalog()[key]?.byDefault(.current) else { return XCTFail(key) }
+        func hiding(_ parts: String...) -> JSONValue {
+            .array(shipped.map { .string((parts.contains($0) ? "-" : "") + $0) })
+        }
+        func change(_ value: JSONValue, from: JSONValue?, preview: Bool = false) async throws -> HelperRouteResponse {
+            try await self.ask(SettingChangeRequest(
+                key: key, value: value, from: from, preview: preview, quote: "убери процессор и память"))
+        }
+        try await hear("убери процессор и память")
+        let asShipped = hiding()
+        for value in [JSONValue.array([.string("-processor")]), .string("[\"-processor\"]")] {
+            try await refused("setting_not_allowed") { try await change(value, from: asShipped) }
+        }
+        try await refused("setting_no_from") { try await change(hiding("processor"), from: nil) }
+        let made = try await change(hiding("processor"), from: asShipped)
+        XCTAssertEqual(made.payload["now"], hiding("processor"))
+
+        for preview in [true, false] {
+            do {
+                _ = try await change(hiding("memory"), from: asShipped, preview: preview)
+                XCTFail("undone")
+            } catch let refusal as SettingRefusal {
+                XCTAssertEqual(refusal.routeFailureCode, "setting_moved_on")
+                XCTAssertTrue(refusal.routeFailureMessage.contains("\"-processor\""), refusal.routeFailureMessage)
+            }
+        }
+        let both = try await change(hiding("processor", "memory"), from: hiding("processor"))
+        XCTAssertEqual(both.payload["changed"], .bool(true))
+        // Back to the default is made from nothing.
+        let back = try await ask(SettingChangeRequest(key: key, reset: true, quote: "убери процессор и память"))
+        XCTAssertEqual(back.payload["now"], asShipped)
+        // And beside a plain setting it does no harm.
+        let plain = try await ask(SettingChangeRequest(
+            key: "signs.move", value: .bool(false), from: .bool(true), quote: "убери процессор"))
+        XCTAssertEqual(plain.payload["now"], .bool(false))
+    }
+
+    /// A list no login of which is shown is asked for by nobody.
+    func testHiddenLimitsAreNotCheckedAndTheSettingSaysSo() async throws {
+        try Data("status_bar.right = [\"-claude_limits\", \"-codex_limits\"]\n".utf8).write(to: file)
+        let told = try await describe(SettingsQuestion(keys: ["limits.check"]))
+        guard case let .array(rows)? = told.payload["settings"], case let .object(row)? = rows.first else {
+            return XCTFail("\(told.payload)")
+        }
+        XCTAssertNotNil(row["no_effect"])
+    }
+
+    func testAFontAndAnEditorAreOnesThisComputerHas() async throws {
+        let window = try await answeringWindow()
+        defer { window.cancel() }
+        try await hear("поставь Fira Code пожирнее и открывай в Zed")
+        func set(_ key: String, _ value: JSONValue, preview: Bool = false) async throws -> HelperRouteResponse {
+            try await self.ask(SettingChangeRequest(key: key, value: value, preview: preview, quote: "поставь Fira Code"))
+        }
+        func note(_ answer: HelperRouteResponse) -> String {
+            if case let .string(note)? = answer.payload["note"] { note } else { "" }
+        }
+        do {
+            _ = try await set("console.font", .string("Comic Mono"), preview: true)
+            XCTFail("taken")
+        } catch let refusal as SettingRefusal {
+            XCTAssertEqual(refusal.routeFailureCode, "setting_not_installed")
+            XCTAssertTrue(refusal.routeFailureMessage.hasSuffix("It has: Fira Code, Menlo."), refusal.routeFailureMessage)
+        }
+        // The standard font has two faces, and Fira Code no bold.
+        try await refused("setting_not_installed") { try await set("console.weight", .number(300)) }
+        _ = try await set("console.bold_weight", .number(700))
+        let font = try await set("console.font", .string("fira code"))
+        XCTAssertEqual(font.payload["now"], .string("Fira Code"))
+        XCTAssertTrue(note(font).contains("console.bold_weight"), note(font))
+        let weight = try await set("console.weight", .number(300))
+        XCTAssertFalse(note(weight).contains("weight in"), note(weight))
+        try await refused("setting_not_installed") { try await set("console.weight", .number(700)) }
+        _ = try await set("console.weight", .number(400))
+        let editor = try await set("code.editor", .string("Zed"))
+        XCTAssertEqual(editor.payload["now"], .string("zed"))
+        try await refused("setting_not_installed") { try await set("code.editor", .string("emacs")) }
+
+        let told = try await describe(SettingsQuestion(keys: ["console.weight", "code.editor"]))
+        guard case let .object(installed)? = told.payload["installed"], case let .array(fonts)? = installed["fonts"]
+        else { return XCTFail("\(told.payload)") }
+        XCTAssertEqual(fonts.count, 3)
+        XCTAssertNotNil(installed["editors"])
+        let whole = try await describe()
+        XCTAssertNil(whole.payload["installed"], "the whole list asks the window for nothing")
+    }
+
+    /// With the window closed there is nobody to ask, and the change is made.
+    func testWithNoWindowNobodyChecksAndTheSessionIsTold() async throws {
+        try await hear("поставь Fira Code")
+        let made = try await ask(SettingChangeRequest(
+            key: "console.font", value: .string("Fira Code"), quote: "поставь Fira Code"))
+        XCTAssertEqual(made.payload["changed"], .bool(true))
+        guard case let .string(note)? = made.payload["note"] else { return XCTFail("\(made.payload)") }
+        XCTAssertTrue(note.contains("nobody knows whether this computer has it"), note)
+        let told = try await describe(SettingsQuestion(keys: ["console.font"]))
+        guard case let .object(installed)? = told.payload["installed"], case .string? = installed["fonts"] else {
+            return XCTFail("\(told.payload)")
+        }
+    }
+
     // MARK: - Parts
+
+    /// A window that has three font families, the standard one first, and two
+    /// editors.
+    private func answeringWindow() async throws -> Task<Void, Never> {
+        func font(_ family: String, _ faces: [Int]) -> JSONValue {
+            .object(["family": .string(family), "faces": .array(faces.map {
+                .object(["weight": .number(Double($0)), "name": .string("face \($0)")])
+            })])
+        }
+        let answers: [String: [String: JSONValue]] = [
+            "fonts": ["fonts": .array([font("", [400, 700]), font("Fira Code", [300, 400, 500]), font("Menlo", [400, 700])])],
+            "editors": ["editors": .array(["vscode", "zed"].map { .object(["id": .string($0), "name": .string($0)]) })],
+        ]
+        let daemon = try XCTUnwrap(running).daemon
+        let started = await daemon.socket
+        let events = await (try XCTUnwrap(started)).router.appCallEvents()
+        return Task {
+            for await event in events {
+                guard case let .string(call)? = event.payload["call_id"],
+                      case let .object(asked)? = event.payload["arguments"],
+                      case let .string(kind)? = asked["kind"] else { continue }
+                _ = try? await daemon.handle(.appCallDone(callID: call, result: answers[kind], error: nil))
+            }
+        }
+    }
 
     private var file: URL { fixture.root.appendingPathComponent(SettingsFile.name) }
 

@@ -89,32 +89,30 @@ after **Console** and, for an agent's session, its **Conversation**: first the
 epics the session holds or leads and its other tasks and releases, then the
 other tasks open, such as one done, then the files. Each task, epic and release
 is a tab of its own with a close, named by its number: **#13**, **Epic #10**,
-**Release #5**; the pointer on it shows its title and stage. Where they do not
-fit, the files go into one tab at the right, **Files 5: notes.md**, and past
-that long file names are cut; the pointer on that tab lists its files, to show
-one or close it. The tabs of tasks are never cut nor put into a group: where
-they do not fit, they scroll sideways between the Conversation and the files,
-with a trackpad or the mouse wheel, and fade out at an edge with more past it.
-The tab shown scrolls into sight by itself. Over a page of the window, such as
+**Release #5**; the pointer on it shows its title and stage. A task a session
+takes opens no tab by itself: click it in the panel or over the session's
+Conversation, or click its number in a text, to open one. Tabs that do not fit
+go past the edge: the tasks and the files scroll sideways together, with a
+trackpad or the mouse wheel, and fade out at an edge with more past it. The tab
+shown scrolls into sight by itself. Over a page of the window, such as
 Settings, files open in tabs of the page's own, the first of them named after
-the page in place of **Console**.
-Names wear the colours of their git state, and the tree opens down to the file
-shown. While the session works in a worktree, a second block shows the main
-checkout. The tree takes no keys: they stay with the console. Drag a row onto a
-console, or a file from the Finder, and its path is typed at the prompt, from
-the console's folder when the file lies in it. Right-click a row for **New
-File…**, **New Folder…**, **Rename…** and **Delete**: a name is typed in the
-row itself, Enter or a click elsewhere gives it, Esc takes it back, and Delete
-puts the file in the Trash at once, where it can be put back from. Drag a row
-onto a folder to move it there. The magnifier in the heading filters the tree
-by file names, through the whole folder, not only what is open: in a git
-repository what git keeps and does not ignore. As in VS Code's Go to File, the
-letters typed need only come in their order, so `capbook` finds
-`capture_book.dart`; they are marked in the names found, and the file matched
-best is lit. ↑ and ↓ move between the files found and Enter opens the one lit;
-the × beside the field clears and closes it, as Esc does. ⌘-click chooses rows
-one by one and ⇧-click a run of them; dragged or deleted, the rows chosen go
-together.
+the page in place of **Console**. Names wear the colours of their git state,
+and the tree opens down to the file shown. While the session works in a
+worktree, a second block shows the main checkout. The tree takes no keys: they
+stay with the console. Drag a row onto a console, or a file from the Finder,
+and its path is typed at the prompt, from the console's folder when the file
+lies in it. Right-click a row for **New File…**, **New Folder…**, **Rename…**
+and **Delete**: a name is typed in the row itself, Enter or a click elsewhere
+gives it, Esc takes it back, and Delete puts the file in the Trash at once,
+where it can be put back from. Drag a row onto a folder to move it there. The
+magnifier in the heading filters the tree by file names, through the whole
+folder, not only what is open: in a git repository what git keeps and does not
+ignore. As in VS Code's Go to File, the letters typed need only come in their
+order, so `capbook` finds `capture_book.dart`; they are marked in the names
+found, and the file matched best is lit. ↑ and ↓ move between the files found
+and Enter opens the one lit; the × beside the field clears and closes it, as
+Esc does. ⌘-click chooses rows one by one and ⇧-click a run of them; dragged or
+deleted, the rows chosen go together.
 
 **A file's changes.** A click on a file in the **Changes** block opens it in a
 tab as its changes since the last commit: the whole file, the lines added on
@@ -1400,30 +1398,30 @@ each: a stage passed with a green tick, one skipped with a red cross and the
 pointer on it saying why, the stage now solid, those ahead in a contour; a task
 that waits for you has its stage now in the calling colour. At the foot stand
 the tasks and epics the session held when they closed, under **Done**: all of
-them, however long ago, the latest first. That section is open at first, and
-folded it stays so for the session. The done tasks of an epic shown are in its
-own **Done** instead, and one dropped is in the Archive alone. A button in the
-bar of tabs, there while the Conversation is shown, turns between two views, as
-in **In progress**: **In full**, as above; and **Compact**, each task in one
-line: the stages as small cells after the title with the stage now named, and a
-pill only when it says more than that the task is at work, a title too long for
-the line cut and the pointer on it showing the whole of it. A session starts in
-full while its tasks are of no epic, and compact with an epic; the view you
-turn to is kept for the session. A task the session let go of and another
-closed is not under **Done**. A file the Conversation names by its name alone
-is looked for in the folders of the tasks the session holds, then of those it
-let go of and those it closed; when several have it, a Command-click on it
-offers a menu of them. From the second answer on, `answers: 3` stands under
-them, and a click takes the Conversation to the first answer since your last
-message. The summary is there whenever the Conversation is shown, even before
-the session has said anything. At the end of a turn the agent may leave
-suggestions, messages you might send it next. Under the console they stand on
-the **Terminal** strip: a click sends one as it is, and a Command-click puts it
-into the console's prompt for you to finish. In the Conversation they stand
-under the agent's answer: a click sends one at once, after what you have
-written in the Conversation's prompt, and a Command-click puts it into that
-prompt. A draft the session left for you to finish (marked ✎ in the
-Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
+them, however long ago, the first done at the top. That section is open at
+first, and folded it stays so for the session. The done tasks of an epic shown
+are in its own **Done** instead, and one dropped is in the Archive alone. A
+button in the bar of tabs, there while the Conversation is shown, turns between
+two views, as in **In progress**: **In full**, as above; and **Compact**, each
+task in one line: the stages as small cells after the title with the stage now
+named, and a pill only when it says more than that the task is at work, a title
+too long for the line cut and the pointer on it showing the whole of it. A
+session starts in full while its tasks are of no epic, and compact with an
+epic; the view you turn to is kept for the session. A task the session let go
+of and another closed is not under **Done**. A file the Conversation names by
+its name alone is looked for in the folders of the tasks the session holds,
+then of those it let go of and those it closed; when several have it, a
+Command-click on it offers a menu of them. From the second answer on,
+`answers: 3` stands under them, and a click takes the Conversation to the first
+answer since your last message. The summary is there whenever the Conversation
+is shown, even before the session has said anything. At the end of a turn the
+agent may leave suggestions, messages you might send it next. Under the console
+they stand on the **Terminal** strip: a click sends one as it is, and a
+Command-click puts it into the console's prompt for you to finish. In the
+Conversation they stand under the agent's answer: a click sends one at once,
+after what you have written in the Conversation's prompt, and a Command-click
+puts it into that prompt. A draft the session left for you to finish (marked ✎
+in the Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
 agent alone: while one is in the Conversation's prompt or on its way, the other
 suggestions there take no click, and while the prompt holds anything else, the
 commands take none. A session may suggest a command for you to run, written
@@ -2217,6 +2215,17 @@ smaller number stops nothing: the runs under way finish, and the next one
 starts once fewer go than you allow. The number is one of saqlume's settings,
 see **Settings you ask for** below.
 
+**When the Mac is busy, or free.** That number is the usual one. While
+something else keeps the Mac busy, such as an emulator, a simulator or another
+program, saqlume holds a free place back: with over half the cores taken for
+the last three minutes, or memory running out, the next run starts only once no
+other run is at work. The Runs block says so over the runs that wait, with how
+many cores are taken, and a waiting session reads the same. While at least a
+third of the cores and enough memory have been free for three minutes, one more
+run may start beyond the usual number; it is marked "extra" and gets no more
+cores than are free. Tell a session how many may go beyond, "never" included.
+An emulator counts as something else even when a run started it.
+
 **Changing the order.** Runs wait in the order they came. To let one go sooner
 or later, point at its row under "waiting" in the Runs block and press **Up in
 the queue** or **Down in the queue** on its card. The card stays where it is
@@ -2335,9 +2344,19 @@ or in Codex, what should be otherwise. It finds the setting by its description,
 changes it and tells you what it was, what it is now and what that does. The
 change applies at once. This works for how many heavy runs go at once, for what
 a routine's run does once you are back, for sleep, Telegram, the language, the
-theme, the check for updates, the length of the panel's list of
-processes and how readily each incident calls. All but the first you can change
-in the window too. The other settings of the window are only there so far.
+theme, the check for updates, the length of the panel's list of processes and
+how readily each incident calls. All but the first you can change in the window
+too.
+
+The look and the ways of the window are asked for in the same manner: the font
+of the consoles and its weights, the signs of the sessions and whether they
+move, what the status bar shows and in what order, the rows of the **Charts**
+block, how long a message waits before it is sent, the editor files open in,
+the journal of your actions and the check of the limits. A font or an editor
+this computer does not have is refused, with the names of those it has. What
+you press in the window goes to the same file, and with the helper stopped the
+window works by your settings all the same and writes them down once it is
+back.
 
 Four settings change only at your press: whether agents may run commands,
 whether they may take pictures, monitoring, and how long the buttons of a

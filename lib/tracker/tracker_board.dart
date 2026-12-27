@@ -133,7 +133,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
     final done = [
       for (final (:part, :plates) in drawn)
         for (final each in part.done(now)) (plates: plates, done: each),
-    ]..sort((a, b) => TrackerDone.latestFirst(a.done, b.done));
+    ]..sort((a, b) => TrackerDone.earliestFirst(a.done, b.done));
     _turnAt(
       trackerDoneTurns(
         [for (final each in done) each.done],

@@ -28,6 +28,24 @@ final class SettingAsksTests: XCTestCase {
         XCTAssertEqual(asks.waiting(of: "a"), next)
     }
 
+    /// A Codex thread is itself on whatever row, and the next thread of its
+    /// window is another session on the row it left.
+    func testACodexThreadTakesItsAskToAnotherRow() {
+        func thread(_ id: String, on row: String) -> SettingAsk.Session {
+            SettingAsk.Session(row: row, name: nil, cwd: nil, holder: "codex \(id)", process: nil)
+        }
+        var asks = SettingAsks(mark: "m")
+        let old = asks.ask(commands, to: .text("allow"), by: thread("old", on: "window"), why: "one", at: now)
+        let new = asks.ask(commands, to: .text("allow"), by: thread("new", on: "window"), why: "two", at: now + 1)
+        XCTAssertNotEqual(new.id, old.id)
+        XCTAssertEqual(new.why, "two")
+        asks.follow { $0.holder == "codex old" ? "server" : $0.row }
+        XCTAssertEqual(asks.all.map(\.id), [old.id, new.id])
+        XCTAssertEqual(asks.all.map { $0.session?.row }, ["server", "window"])
+        let again = asks.ask(commands, to: .text("allow"), by: thread("old", on: "server"), why: "three", at: now + 2)
+        XCTAssertEqual(again.id, old.id)
+    }
+
     func testALineWrittenOtherwiseIsAnotherAsk() {
         var asks = SettingAsks(mark: "m")
         asks.offer([commands: .text("allow"), pictures: .text("deny")], keys: keys, at: now)
@@ -76,7 +94,7 @@ final class SettingAsksTests: XCTestCase {
         XCTAssertEqual(asks.settle { _ in .text("allow") }, [first])
         XCTAssertEqual(asks.all, [second])
         asks.offer([pictures: .text("deny")], keys: keys, at: now)
-        asks.keep { $0.row == "a" }
+        asks.follow { $0.row == "a" ? "a" : nil }
         XCTAssertEqual(asks.all.map(\.key), [pictures])
     }
 

@@ -298,6 +298,7 @@ Map<String, Object?> snapshotJson({
   Map<String, Object?>? codexRateLimits,
   List<Object?>? limitCalls,
   Map<String, Object?>? settingsProblems,
+  Map<String, Object?>? windowSettings,
   List<Object?>? settingAsks,
   Map<String, Object?>? loadDesk,
 }) => {
@@ -323,6 +324,7 @@ Map<String, Object?> snapshotJson({
   'codex_rate_limits': ?codexRateLimits,
   'limit_calls': ?limitCalls,
   'settings_problems': ?settingsProblems,
+  'window_settings': ?windowSettings,
   'setting_asks': ?settingAsks,
   'load_desk': ?loadDesk,
 };

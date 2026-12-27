@@ -391,8 +391,9 @@ enum SaqlumeTools {
                 + "yours stand. holders and waiting give each run's session_name, label, command, cwd "
                 + "and since; yours: true marks your own runs. you says whether your runs queue (runs: "
                 + "queued) or go at once and why, and, for a run of yours that waits, its position and "
-                + "the runs ahead of it: tell the owner whom you wait behind. A run under saqlume-run is "
-                + "told SAQLUME_RUN_STATE (held, nested, outside, unqueued) and, with a place, "
+                + "the runs ahead of it: tell the owner whom you wait behind. busy_elsewhere says why a free "
+                + "place is given to nobody now; extra marks a run that got a place beyond places. "
+                + "A run under saqlume-run is told SAQLUME_RUN_STATE (held, nested, outside, unqueued) and, with a place, "
                 + "SAQLUME_RUN_CPUS and SAQLUME_RUN_MEMORY_MB: its share of \(HostWords.current.theMachine), for shards and "
                 + "workers. Its exit code is the command's, 128+n on a signal, 143 when the owner "
                 + "stopped it. saqlume-run inside a run that holds a place takes no second one. "
@@ -461,7 +462,8 @@ enum SaqlumeTools {
                 + "at once, no_effect says why one does nothing now. owner_confirms: true is one that limits the agents: "
                 + "you ask with set_setting and the owner's press decides, or they change it themselves in where; "
                 + "asked is your ask that waits, refused what they chose not to change for you. Look here when the owner asks for saqlume to behave "
-                + "otherwise: find the setting by what it does; they need not know its key. problems are lines of the "
+                + "otherwise: find the setting by what it does; they need not know its key. With console.font, its weights or "
+                + "code.editor in keys, installed is what this computer has. problems are lines of the "
                 + "settings file that are wrong; other, keys this version does not know.",
             properties: [
                 "keys": .object([
@@ -493,7 +495,13 @@ enum SaqlumeTools {
                     "type": .string("string"), "description": .string("As describe_settings names it: runs.at_once."),
                 ]),
                 "value": .object([
-                    "description": .string("The new value, a number, true or false, or a string. Not with reset."),
+                    "description": .string(
+                        "The new value: a number, true or false, a string, or a list of strings. Not with reset."),
+                ]),
+                "from": .object([
+                    "description": .string(
+                        "For a list: the value describe_settings gave you, which you changed what was asked for in. "
+                            + "value then names every part, those hidden too."),
                 ]),
                 "reset": .object([
                     "type": .string("boolean"), "description": .string("true to go back to the default."),

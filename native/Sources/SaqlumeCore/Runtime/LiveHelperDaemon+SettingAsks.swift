@@ -74,10 +74,13 @@ extension LiveHelperDaemon {
         func text(_ key: String) -> String? {
             if case let .string(text)? = session[key] { text } else { nil }
         }
+        // Another Codex thread may follow in the same process.
+        let isCodex = agent.holder.hasPrefix("\(AgentVendor.codex.rawValue) ")
         let ask = settingAsks.ask(
             spec.key, to: wanted,
             by: SettingAsk.Session(
-                row: row, name: text("name"), cwd: text("cwd"), holder: agent.holder, process: agent.process),
+                row: row, name: text("name"), cwd: text("cwd"), holder: agent.holder,
+                process: isCodex ? nil : agent.process),
             why: why, at: dependencies.clock())
         await publishIncidentSnapshot()
         payload["state"] = .string("awaiting_owner")
@@ -223,15 +226,17 @@ extension LiveHelperDaemon {
     func settleSettingSessions() async {
         let watching = shared.settings().monitoringEnabled
         guard !watching || sessionRegistry.hasCycled else { return }
-        let sessions = watching ? sessionRegistry.sessionsAndShape().sessions : []
-        let rows = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let (tracked, shape) = sessionRegistry.sessionsAndShape()
+        let sessions = watching ? tracked : []
         let before = settingAsks
-        settingAsks.keep { asked in rows[asked.row].map(isOwn) ?? false }
-        settingWords.removeAll { rows[$0.row] == nil }
+        settingAsks.follow { asked in
+            Self.asker(asked.holder, row: asked.row, among: sessions, shape: shape).flatMap { isOwn($0) ? $0.id : nil }
+        }
+        settingWords.removeAll { Self.asker($0.holder, row: $0.row, among: sessions, shape: shape) == nil }
         if watching, !settingLocks.refused.isEmpty {
             let registry = sessionRegistry
             let live = Set(Self.liveHolders(
-                sessions: sessions, shape: registry.sessionsAndShape().shape, rows: shared.snapshot()?.agents ?? []))
+                sessions: sessions, shape: shape, rows: shared.snapshot()?.agents ?? []))
             dropRefusals { refused in
                 if let process = refused.process.flatMap(ProcessIdentity.init(written:)) {
                     return !registry.running(process)
@@ -241,6 +246,16 @@ extension LiveHelperDaemon {
         }
         sayAboutSettings()
         if settingAsks != before { await publishIncidentSnapshot() }
+    }
+
+    /// The session that asked as `holder` from `row`, where it is now.
+    private static func asker(
+        _ holder: String, row: String, among sessions: [TrackedAgentSession], shape: ProcessTreeShape
+    ) -> TrackedAgentSession? {
+        if case let .session(.codex, thread)? = trackerHolder(holder) {
+            return tracked(.codex, thread, sessions: sessions, shape: shape)
+        }
+        return sessions.first { $0.id == row }
     }
 
     private func tell(_ ask: SettingAsk, _ words: String) {
@@ -253,12 +268,11 @@ extension LiveHelperDaemon {
     /// the window's words once it is over, a note not read by then among them.
     func sayAboutSettings() {
         guard !settingWords.isEmpty else { return }
-        let sessions = Dictionary(
-            sessionRegistry.sessionsAndShape().sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let (sessions, shape) = sessionRegistry.sessionsAndShape()
         let box = settingNoticeBox
         let now = dependencies.clock()
         for var word in settingWords {
-            guard let session = sessions[word.row] else { continue }
+            guard let session = Self.asker(word.holder, row: word.row, among: sessions, shape: shape) else { continue }
             // A codex thread stays who asked; another agent's session goes on
             // under a new id after `/clear`, and its notes with it.
             let holder = session.vendor == .codex
@@ -274,7 +288,10 @@ extension LiveHelperDaemon {
                 }
                 note = moved
             }
-            switch (word.stage, session.state.ear) {
+            // One that waits for a permission reads a note with its next call,
+            // and after monitoring is turned off there is no later to wait for.
+            let ear = session.state == .waitingPermission ? .note : session.state.ear
+            switch (word.stage, ear) {
             case (.sending, _), (_, .shut), (.boxed, .note): break
             case (.none, .note):
                 guard let owner = Self.trackerHolder(holder) else { break }

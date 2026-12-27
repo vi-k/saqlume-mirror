@@ -7,8 +7,13 @@ struct Setting<Value: Sendable>: Sendable {
 }
 
 extension Setting where Value == Int {
-    /// How many heavy runs go at once: the places of the load desk.
+    /// How many heavy runs usually go at once: the places of the load desk.
     static let runsAtOnce = Setting(key: "runs.at_once") { value in
+        if case let .integer(number) = value { number } else { nil }
+    }
+
+    /// How many more may go while the machine is free (task 570).
+    static let runsExtra = Setting(key: "runs.extra") { value in
         if case let .integer(number) = value { number } else { nil }
     }
 }
@@ -28,13 +33,14 @@ struct SettingCatalog: Sendable {
 
     subscript(key: String) -> SettingSpec? { byKey[key] }
 
-    static let all: [SettingSpec] = runs + sleep + general + incidents + ofTheOwner
+    static let all: [SettingSpec] = runs + sleep + general + incidents + ofTheOwner + ofWindow
 
     private static let runs: [SettingSpec] = [
         SettingSpec(
             key: Setting.runsAtOnce.key,
-            what: "How many heavy runs (full test suites, builds, model checks) go at once on this computer; the "
-                + "rest wait in the queue. More runs at once give each fewer cores and less memory.",
+            what: "How many heavy runs (full test suites, builds, model checks) usually go at once on this computer; "
+                + "the rest wait in the queue. More runs at once give each fewer cores and less memory. Fewer go "
+                + "while other programs keep the computer busy, more while it is free (\(Setting.runsExtra.key)).",
             unit: "runs",
             applies: .atOnce,
             kind: { .integer(1...max(1, $0.cores)) },
@@ -44,6 +50,14 @@ struct SettingCatalog: Sendable {
                 let share = LoadShare.of(ncpu: host.cores, memsize: host.memoryBytes, places: places)
                 return "each new run gets \(share.cpus) cores and \(share.memoryMB) MB"
             }),
+        SettingSpec(
+            key: Setting.runsExtra.key,
+            what: "How many heavy runs may go beyond the usual number (\(Setting.runsAtOnce.key)) while the computer "
+                + "has had free cores and memory for some minutes; 0 for never.",
+            unit: "runs",
+            applies: .atOnce,
+            kind: { .integer(0...max(1, $0.cores)) },
+            byDefault: { _ in .integer(1) }),
     ]
 }
 

@@ -1420,6 +1420,98 @@ void main() {
         expect(window.layout.fileTabs['job:975e0f1b'], isNull);
       });
 
+      // Task 577, requirement 4: «И тогда, когда он уже был показан, а его
+      // вкладку увели прокруткой».
+      testWidgets('or its link, is brought into sight when its tab, shown '
+          'already, was scrolled away', (tester) async {
+        final (_, consoles) = await console(tester);
+        const job = 'job:975e0f1b';
+        await press(consoles, tester, a, keep: true);
+        for (var i = 0; i < 20; i++) {
+          window.openFileTab(job, '$a-$i.md');
+        }
+        window.showFileTab(job, a);
+        await tester.pumpAndSettle();
+        final scroll = tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byKey(const ValueKey('file-tabs-strip')),
+                matching: find.byType(Scrollable),
+              ),
+            )
+            .position;
+        for (final (name, ask) in [
+          ('a press', () => consoles.links.preview!(a, keep: false)),
+          ('a link', () => consoles.links.tab!(a)),
+        ]) {
+          scroll.jumpTo(scroll.maxScrollExtent);
+          await tester.pumpAndSettle();
+          expect(scroll.pixels, greaterThan(0), reason: name);
+          expect(ask(), isTrue, reason: name);
+          await tester.pumpAndSettle();
+          expect(scroll.pixels, 0, reason: name);
+        }
+      });
+
+      // The review of task 577, round 2, finding 1: asked for and shown in
+      // one frame, the tab was brought into sight twice, and past it.
+      testWidgets('or its link, or its row in Open Files, brings a tab far '
+          'past the edge into sight, not past it', (tester) async {
+        final (_, consoles) = await console(tester);
+        const job = 'job:975e0f1b';
+        final files = [for (var i = 0; i < 21; i++) '$a-$i.md'];
+        for (final path in files) {
+          window.openFileTab(job, path);
+        }
+        await tester.pumpAndSettle();
+        final strip = find.byKey(const ValueKey('file-tabs-strip'));
+        final scroll = tester
+            .state<ScrollableState>(
+              find.descendant(of: strip, matching: find.byType(Scrollable)),
+            )
+            .position;
+        for (final (name, ask) in [
+          ('a press', (path) => consoles.links.preview!(path, keep: false)),
+          ('a link', (path) => consoles.links.tab!(path)),
+          ('Open Files', (path) => consoles.links.showOpenFile!(path)),
+        ]) {
+          for (final path in [
+            for (final i in [3, 6, 8, 10, 12, 19]) files[i],
+          ]) {
+            for (final from in [files.first, files.last]) {
+              window.showFileTab(job, from);
+              await tester.pumpAndSettle();
+              expect(
+                scroll.pixels,
+                from == files.first ? 0 : scroll.maxScrollExtent,
+              );
+              ask(path);
+              await tester.pumpAndSettle();
+              expect(window.layout.fileTabs[job]?.shown, path);
+              final view = tester.getRect(strip);
+              final tab = tester.getRect(
+                find.descendant(
+                  of: strip,
+                  matching: find.byKey(ValueKey(path), skipOffstage: false),
+                  skipOffstage: false,
+                ),
+              );
+              final reason = '$name, $path from $from';
+              expect(
+                tab.left,
+                greaterThanOrEqualTo(view.left - 0.5),
+                reason: reason,
+              );
+              expect(
+                tab.right,
+                lessThanOrEqualTo(view.right + 0.5),
+                reason: reason,
+              );
+            }
+          }
+        }
+      });
+
       testWidgets('kept, is a tab like any, and the next press opens one '
           'of its own', (tester) async {
         final (_, consoles) = await console(tester);
@@ -4103,9 +4195,9 @@ void main() {
       final header = tester.getRect(
         find.byKey(const ValueKey('session-words-scroll')),
       );
-      // The latest first.
-      final first = find.byKey(const ValueKey('held-122-plate'));
-      final last = find.byKey(const ValueKey('held-1-plate'));
+      // The first closed first.
+      final first = find.byKey(const ValueKey('held-1-plate'));
+      final last = find.byKey(const ValueKey('held-122-plate'));
       expect(first, findsOne);
       expect(header.bottom, lessThanOrEqualTo(page.top));
       // Half of History at most, the window 360 high.
@@ -4844,7 +4936,6 @@ void main() {
         // the others open from the panel (task 238, requirement 5; the
         // group of task 125 till then).
         expect(find.text('Tasks 2'), findsNothing);
-        expect(find.byKey(const ValueKey('file-tabs-list')), findsNothing);
         expect(
           find.descendant(
             of: find.byType(FileTabsBar),
@@ -5139,7 +5230,8 @@ void main() {
           ..holdTrackerTabs({
             job: [feed, card],
           })
-          ..closeFileTab(job, card);
+          ..openFileTab(job, feed)
+          ..showFileTab(job, null);
         await tester.pumpAndSettle();
         expect(window.layout.fileTabs[job]?.files, [feed]);
         expect(window.layout.fileTabs[job]?.held, [feed, card]);
@@ -5281,7 +5373,7 @@ void main() {
       ScrollPosition itemsScroll(WidgetTester tester) => tester
           .state<ScrollableState>(
             find.descendant(
-              of: find.byKey(const ValueKey('file-tabs-items')),
+              of: find.byKey(const ValueKey('file-tabs-strip')),
               matching: find.byType(Scrollable),
             ),
           )
@@ -5304,9 +5396,11 @@ void main() {
             trackerTabPath(project, TrackerNumber(number)),
         ];
         await show(tester, controller, consoles, '975e0f1b');
-        window
-          ..holdTrackerTabs({job: paths})
-          ..showFileTab(job, paths.first);
+        window.holdTrackerTabs({job: paths});
+        for (final path in paths) {
+          window.openFileTab(job, path);
+        }
+        window.showFileTab(job, paths.first);
         await tester.pumpAndSettle();
         final scroll = itemsScroll(tester);
         expect(scroll.maxScrollExtent, greaterThan(0), reason: 'no room');
@@ -5347,7 +5441,7 @@ void main() {
             itemOf(number, 'Item', status: 'working'),
         ]);
         await show(tester, controller, consoles, '975e0f1b');
-        window.holdTrackerTabs({
+        final held = {
           job: [
             for (final number in mine)
               trackerTabPath(project, TrackerNumber(number)),
@@ -5356,7 +5450,14 @@ void main() {
             for (final number in theirs)
               trackerTabPath(project, TrackerNumber(number)),
           ],
-        });
+        };
+        window.holdTrackerTabs(held);
+        for (final MapEntry(:key, value: paths) in held.entries) {
+          for (final path in paths) {
+            window.openFileTab(key, path);
+          }
+          window.showFileTab(key, null);
+        }
         await tester.pumpAndSettle();
         final scroll = itemsScroll(tester);
         expect(scroll.maxScrollExtent, greaterThan(0), reason: 'no room');
@@ -5383,6 +5484,7 @@ void main() {
           ..holdTrackerTabs({
             job: [path],
           })
+          ..openFileTab(job, path)
           ..closeFileTab(job, path);
         controller.openSection(DashboardSection.overview);
         await tester.pumpAndSettle();
@@ -5410,7 +5512,8 @@ void main() {
           ..holdTrackerTabs({
             job: [task, epic],
           })
-          ..showFileTab(job, task);
+          ..openFileTab(job, epic)
+          ..openFileTab(job, task);
         await tester.pumpAndSettle();
         expect(window.layout.fileTabs[job]?.files.first, task);
 

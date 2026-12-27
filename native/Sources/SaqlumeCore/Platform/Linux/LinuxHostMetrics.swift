@@ -46,6 +46,7 @@ struct LinuxHostCounters: Sendable {
             compressedPages: 0,
             swapOutPages: swappedOutKiB,
             memoryTotalBytes: memory.totalKiB &* 1024,
+            memoryAvailableBytes: memory.availableKiB &* 1024,
             memoryPressure: Self.pressure(proc.text("pressure/memory")),
             thermalState: LinuxThermalZones(root: system + "/class/thermal").level(),
             diskFreeBytes: space.freeBytes,

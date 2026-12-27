@@ -67,6 +67,22 @@ final class QueueRunClientTests: XCTestCase {
         for run in [holder, second, third] { XCTAssertEqual(run.finish(), 0, run.said) }
     }
 
+    /// The free place is kept back while the computer is busy (task 570); a
+    /// reason this wrapper does not know leaves the line as it was.
+    func testTheReasonAFreePlaceIsNotGivenIsSaid() {
+        for (busy, said) in [
+            (["cores": .number(9), "of": .number(14)], "the computer is busy beside the runs, 9 of 14 cores"),
+            (["memory": .bool(true)], "the computer is short of memory"),
+            (["heat": .bool(true)], "taken by m0"), (["cores": .number(9)], "taken by m0"),
+        ] as [([String: JSONValue], String)] {
+            XCTAssertEqual(
+                LoadRunClient.waitingLine([
+                    "position": .number(1), "holders": .array([.object(["label": .string("m0")])]), "busy": .object(busy),
+                ]),
+                "waiting for a place: \(said); 1st in the queue")
+        }
+    }
+
     /// A long queue names the nearest alone, and the queue of the machine's
     /// runs says what it said.
     func testALongQueueIsNamedInPart() {

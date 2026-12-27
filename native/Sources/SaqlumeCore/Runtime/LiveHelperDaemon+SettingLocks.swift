@@ -66,7 +66,10 @@ extension LiveHelperDaemon {
 
     /// The debt is kept with the state. One that was not written down is
     /// written again with the next change, and a line paid twice is the same.
+    /// Not before the settings are moved: a state file says they were
+    /// (`moveSettings`), and the move writes these with it.
     func keepLocks(in files: HelperStateFile) {
+        guard !settingsStayBehind else { return }
         do {
             try files.write(shared.settings(), locks: settingLocks)
         } catch {

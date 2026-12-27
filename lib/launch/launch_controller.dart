@@ -75,10 +75,17 @@ final class LaunchController extends ChangeNotifier {
     this._claudeTrust = _trustUnknown,
     this._trustClaude = _trustNotWritten,
     this._realFolder = realFolder,
+    this._owePollLimits = _oweNothing,
   });
+
+  static void _oweNothing() {}
 
   final LaunchStore _store;
   final String _home;
+
+  /// Told before the press on [setPollLimits] is written: the switch is a
+  /// setting of the settings file too (`WindowController.owePollLimits`).
+  final void Function() _owePollLimits;
 
   /// Names of the directories in [_home], dot ones included.
   final Future<List<String>> Function() _listHome;
@@ -104,6 +111,10 @@ final class LaunchController extends ChangeNotifier {
 
   LaunchMemory _memory = const LaunchMemory();
   bool _writes = true;
+
+  /// Whether the memory was read: when it was not, what stands here is
+  /// nobody's choice.
+  bool get remembers => _writes;
 
   /// Reads the memory; once ever, seeds the logins from the home and writes.
   /// A store that throws leaves an empty memory, seeded in this run only.
@@ -218,6 +229,13 @@ final class LaunchController extends ChangeNotifier {
 
   /// The owner's switch of [LaunchMemory.pollLimits].
   void setPollLimits(bool polls) {
+    if (_memory.pollLimits == polls) return;
+    _owePollLimits();
+    _change(_memory.pollingLimits(polls));
+  }
+
+  /// The same as the settings file has it: nobody's press.
+  void takePollLimits(bool polls) {
     if (_memory.pollLimits != polls) _change(_memory.pollingLimits(polls));
   }
 

@@ -358,6 +358,7 @@ class Snapshot {
     this.codexRateLimits,
     this.limitCalls = const [],
     this.settingsProblems,
+    this.windowSettings,
     this.settingAsks = const [],
     this.settingAsksMore = 0,
     this.loadDesk,
@@ -516,6 +517,10 @@ class Snapshot {
   /// is, and from a helper that keeps none.
   final SettingsProblems? settingsProblems;
 
+  /// The settings the window lives by, each as it is in force (task 561);
+  /// null from a helper that predates them.
+  final Map<String, Object?>? windowSettings;
+
   /// The changes of the settings under the owner's lock that wait for their
   /// press, the oldest first, and how many more there are.
   final List<SettingAsk> settingAsks;
@@ -598,6 +603,7 @@ class Snapshot {
       codexRateLimits: codexRateLimits,
       limitCalls: limitCalls,
       settingsProblems: settingsProblems,
+      windowSettings: windowSettings,
       settingAsks: settingAsks,
       settingAsksMore: settingAsksMore,
       loadDesk: loadDesk,
@@ -769,6 +775,10 @@ class Snapshot {
         ?LimitCall.tryFromJson(item),
     ]),
     settingsProblems: SettingsProblems.tryFromJson(json['settings_problems']),
+    windowSettings: switch (json['window_settings']) {
+      final Map<String, Object?> values => values,
+      _ => null,
+    },
     settingAsks: List.unmodifiable([
       if (json['setting_asks'] case final List<Object?> asks)
         for (final ask in asks) ?SettingAsk.tryFromJson(ask),

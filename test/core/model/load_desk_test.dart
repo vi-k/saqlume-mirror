@@ -102,6 +102,41 @@ void main() {
     expect(got.free, 1);
   });
 
+  test('why a free place is kept and who went beyond are read (task 570)', () {
+    final plain = read(desk())!;
+    expect(plain.busy, isNull);
+    expect(plain.extra, 0);
+    final got = read({
+      ...desk(
+        holders: [
+          holder(),
+          holder(token: 't3', place: 3)..['extra'] = true,
+        ],
+      ),
+      'busy': {'cores': 9, 'of': 14},
+    })!;
+    expect(got.extra, 1);
+    expect(got.holders.last.extra, isTrue);
+    expect(
+      got.busy,
+      isA<LoadBusyCores>()
+          .having((busy) => busy.cores, 'cores', 9)
+          .having((busy) => busy.of, 'of', 14),
+    );
+    // The owner's hold is why no place is given then.
+    expect(got.withHeld(true).busy, isNull);
+    LoadBusy? busy(Object? json) => read({...desk(), 'busy': json})!.busy;
+    expect(busy({'memory': true}), isA<LoadBusyMemory>());
+    for (final odd in [
+      {'heat': true},
+      {'cores': 9},
+      <String, Object?>{},
+      7,
+    ]) {
+      expect(busy(odd), isNull, reason: '$odd');
+    }
+  });
+
   test('the runs that stand are read, and a press is laid over them '
       '(task 152)', () {
     final got = read({

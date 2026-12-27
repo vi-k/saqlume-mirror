@@ -14,6 +14,7 @@ import 'package:saqlume/agents/desk/screen_capture.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/ipc/routine_calls.dart';
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/native/native_control.dart';
 
 import '../../support/fake_helper.dart';
 
@@ -69,6 +70,8 @@ void main() {
     RoutineCalls? routine,
     DesktopPictures? desktop,
     Duration desktopWait = const Duration(seconds: 120),
+    List<MonospaceFont> fonts = const [],
+    List<CodeEditor> editors = const [],
   }) {
     final desk = AgentDesk(
       client: client,
@@ -94,6 +97,8 @@ void main() {
       desktop: desktop,
       desktopWait: desktopWait,
       routine: () => routine,
+      fonts: () async => fonts,
+      editors: () async => editors,
     );
     desk.start();
     addTearDown(desk.dispose);
@@ -110,6 +115,52 @@ void main() {
       'started_at': '2026-10-19T09:15:00.250Z',
       'build_at': '2026-10-19T09:14:02.000Z',
       'version': '0.4.1',
+    });
+  });
+
+  test(
+    'installed says the fonts, the standard one first, and the editors',
+    () async {
+      deskWith(
+        fonts: const [
+          (family: 'Fira Code', faces: [(weight: 300, name: 'Light')]),
+          (family: 'Menlo', faces: [(weight: 700, name: 'Bold')]),
+        ],
+        editors: const [CodeEditor(id: 'zed', name: 'Zed', app: '/Zed.app')],
+      );
+
+      expect(await helper.callTheWindow('installed', {'kind': 'fonts'}), {
+        'fonts': [
+          for (final (family, weight, name) in [
+            ('', 700, 'Bold'),
+            ('Fira Code', 300, 'Light'),
+            ('Menlo', 700, 'Bold'),
+          ])
+            {
+              'family': family,
+              'faces': [
+                {'weight': weight, 'name': name},
+              ],
+            },
+        ],
+      });
+      expect(await helper.callTheWindow('installed', {'kind': 'editors'}), {
+        'editors': [
+          {'id': 'zed', 'name': 'Zed'},
+        ],
+      });
+      expect(await helper.callTheWindow('installed', {'kind': 'pets'}), {
+        'error': 'request_failed',
+      });
+    },
+  );
+
+  /// A host that did not answer is not a computer without fonts: every font
+  /// there is would be refused.
+  test('no fonts found is no list of none', () async {
+    deskWith();
+    expect(await helper.callTheWindow('installed', {'kind': 'fonts'}), {
+      'error': 'request_failed',
     });
   });
 

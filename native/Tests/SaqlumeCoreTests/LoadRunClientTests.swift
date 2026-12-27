@@ -211,6 +211,16 @@ final class LoadRunClientTests: XCTestCase {
         XCTAssertEqual(helper.requests.map(\.type), ["take_load_place", "load_place_locked"])
     }
 
+    func testARunBeyondTheUsualNumberSaysSo() {
+        helper.reply { request in
+            request.type == "take_load_place" ? .payload(Self.granted(place: 3)) : .payload(["counted": .bool(true)])
+        }
+        let run = start(["--", "true"])
+        XCTAssertEqual(run.finish(), 0)
+        XCTAssertTrue(
+            run.lines.contains { $0.contains("place 3, beyond the usual 2: the computer is free; after ") }, "\(run.lines)")
+    }
+
     /// A file somebody outside the desk locked in the gap is reported
     /// missed, and the next grant is taken.
     func testAFileTakenInTheGapIsReportedMissed() throws {

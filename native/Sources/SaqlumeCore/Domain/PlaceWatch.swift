@@ -32,18 +32,10 @@ struct WatchedPlace: Equatable, Sendable {
 struct PlaceWatch: Equatable, Sendable {
     /// How long a place is held before anybody is told.
     static let patience: TimeInterval = 30 * 60
-    /// Over how long a run's asking is averaged.
-    static let idleWindow: TimeInterval = 10 * 60
-    /// A run asking for no more than this many cores is idle. One thread at
-    /// work asks for one on any machine.
-    static let idleCores = 0.5
-    /// A longer time between two looks is the machine's sleep.
-    static let sleepGap: TimeInterval = 60
     /// The desk times a place by its own clock and hears the wrapper's after a
     /// restart, a moment earlier. A later time than this is another hold: the
     /// run stood and took a place again.
     static let clockSlack: TimeInterval = 60
-    static let pointEvery: TimeInterval = 30
     /// How long a place nobody shows is remembered: its wrapper may not be
     /// back at a new helper yet.
     static let keptFor: TimeInterval = 24 * 3_600
@@ -68,18 +60,13 @@ struct PlaceWatch: Equatable, Sendable {
         let told: Bool
     }
 
-    private struct Point: Equatable, Sendable {
-        let at: Date
-        let wanted: TimeInterval
-    }
-
     private struct Record: Equatable, Sendable {
         var heldSince: Date
         /// How much of the hold does not count.
         var excluded: TimeInterval = 0
         var seen: Date
         var words = Words.none
-        var points: [Point] = []
+        var quiet = RunQuiet()
     }
 
     private var records: [String: Record] = [:]
@@ -126,15 +113,15 @@ struct PlaceWatch: Equatable, Sendable {
             if place.heldSince.timeIntervalSince(record.heldSince) > Self.clockSlack {
                 record.heldSince = place.heldSince
                 record.excluded = 0
-                record.points = []
+                record.quiet.forget()
             }
-            if gap > Self.sleepGap || place.waitsInside {
+            if gap > RunQuiet.sleepGap || place.waitsInside {
                 record.excluded += min(gap, max(0, now.timeIntervalSince(record.heldSince)))
             }
             // The time asleep would thin what the run asked for.
-            if gap > Self.sleepGap { record.points = [] }
+            if gap > RunQuiet.sleepGap { record.quiet.forget() }
             record.seen = now
-            let asksLittle = Self.asksLittle(&record.points, place, now: now)
+            let asksLittle = record.quiet.look(wanted: place.isGoing ? place.wanted : nil, at: now)
             records[place.token] = record
             guard place.isGoing, place.waiting > 0, !place.waitsInside,
                   now.timeIntervalSince(record.heldSince) - record.excluded >= Self.patience,
@@ -145,26 +132,6 @@ struct PlaceWatch: Equatable, Sendable {
         // After those held are seen: the machine may have slept for days.
         records = records.filter { now.timeIntervalSince($0.value.seen) < Self.keptFor }
         return idle
-    }
-
-    /// Whether the run asked for next to no processor for the whole window. A
-    /// run not measured, or not for so long yet, did not.
-    private static func asksLittle(_ points: inout [Point], _ place: WatchedPlace, now: Date) -> Bool {
-        guard place.isGoing, let wanted = place.wanted else {
-            points = []
-            return false
-        }
-        // The run was out of sight for a while, or its meter began anew.
-        if let last = points.last,
-           now.timeIntervalSince(last.at) > pointEvery + sleepGap || wanted < last.wanted {
-            points = []
-        }
-        if points.last.map({ now.timeIntervalSince($0.at) >= pointEvery }) ?? true {
-            points.append(Point(at: now, wanted: wanted))
-        }
-        guard let first = points.lastIndex(where: { now.timeIntervalSince($0.at) >= idleWindow }) else { return false }
-        points.removeFirst(first)
-        return (wanted - points[0].wanted) / now.timeIntervalSince(points[0].at) <= idleCores
     }
 
     /// The places held in `queues`, each with who waits for it. `wanted` is
@@ -188,7 +155,7 @@ struct PlaceWatch: Equatable, Sendable {
 
 extension LoadEntry {
     /// It shows the place's token and is under the place's command.
-    fileprivate func isInside(_ holder: LoadEntry) -> Bool {
+    func isInside(_ holder: LoadEntry) -> Bool {
         guard ask.within.contains(holder.token) else { return false }
         guard let root = holder.ask.root else { return true }
         return ask.ancestry.contains(root) || ask.keeper == root

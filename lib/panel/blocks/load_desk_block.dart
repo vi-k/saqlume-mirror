@@ -64,6 +64,12 @@ String loadRowLength(AppLocalizations words, Duration length) {
   return words.durationDays(minutes ~/ Duration.minutesPerDay);
 }
 
+/// Why a free place is not given, for the block and the card of a waiter.
+String loadBusyWords(AppLocalizations words, LoadBusy busy) => switch (busy) {
+  LoadBusyCores(:final cores, :final of) => words.loadDeskBusy(cores, of),
+  LoadBusyMemory() => words.loadDeskBusyMemory,
+};
+
 /// How a place's number is drawn in the mark column of the runs block.
 enum LoadPlaceKind {
   /// A run holds the place and runs: solid green.
@@ -370,7 +376,13 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
                   desk.standing.isEmpty &&
                   !desk.held
               ? words.loadDeskFree(desk.free, desk.places)
-              : words.loadDeskTaken(desk.taken, desk.places) +
+              : (desk.extra > 0
+                        ? words.loadDeskTakenExtra(
+                            desk.taken,
+                            desk.places,
+                            desk.extra,
+                          )
+                        : words.loadDeskTaken(desk.taken, desk.places)) +
                     (desk.waiting.isEmpty
                         ? ''
                         : words.loadDeskWaiting(desk.waiting.length))) +
@@ -464,6 +476,10 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     final theme = Theme.of(context);
     final drawn = {for (final entry in shown) entry.row.key};
     final problems = widget.problems;
+    final firstWaiting = shown
+        .map((entry) => entry.row)
+        .whereType<LoadWaiter>()
+        .firstOrNull;
     return [
       if (!desk.files)
         CompactRow(
@@ -484,7 +500,30 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
         if (key != loadDeskHoldKey && !drawn.contains(loadRunKey(key)))
           _problem(context, key, value),
       for (final entry in shown) ...[
-        _row(context, words, desk, entry.row, entry.group),
+        if (desk.busy case final busy? when entry.row == firstWaiting)
+          CompactRow(
+            key: const ValueKey('load-busy-elsewhere'),
+            label: loadBusyWords(words, busy),
+            wraps: true,
+            dimmed: true,
+            startsGroup: true,
+            groupLabel: entry.group == _Group.idle
+                ? words.loadDeskIdleGroup
+                : words.loadDeskWaitingGroup,
+            mark: AgentMark(
+              AgentSign.info,
+              size: 12,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        // The reason stands under the line of the waiting, over them all.
+        _row(
+          context,
+          words,
+          desk,
+          entry.row,
+          desk.busy != null && entry.row == firstWaiting ? null : entry.group,
+        ),
         if (entry.row case LoadRun(:final token) when problems[token] != null)
           _problem(context, token, problems[token]!),
       ],
@@ -759,6 +798,8 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
           ? words.loadRunLoweredTag
           : run.idle
           ? words.loadRunIdleTag
+          : run.extra
+          ? words.loadRunExtraTag
           : null,
       label: routine != null
           ? '${routine.title} · ${_what(words, run)}'
@@ -1101,6 +1142,10 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       places: desk.places,
       cpus: desk.cpus,
       waitsForHold: desk.held && desk.free > 0,
+      busy: switch (desk.busy) {
+        final busy? => loadBusyWords(words, busy),
+        null => null,
+      },
       lowered: task?.lowered ?? false,
       awayReturn: task?.onReturn ?? widget.awayReturn,
       who: switch (row) {

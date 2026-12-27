@@ -205,6 +205,10 @@ final class LoadDeskRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    private static func host() throws -> HostSample {
+        try HostSample(capturedAt: now, cpuPercent: MachineCPUShare(percent: 0), memoryUsedBytes: 0, memoryTotalBytes: 1)
+    }
+
     /// A session no cycle has seen yet is looked for on the next ones; one
     /// found is not lost when its row goes.
     func testARunNotNamedByOneCycleIsNamedByALaterAndKeepsItsName() async throws {
@@ -214,18 +218,18 @@ final class LoadDeskRouteTests: XCTestCase {
         _ = try await running.daemon.handle(
             Self.place(since: Self.now, holding: LoadTake.Holding(place: 1, token: String(repeating: "ab", count: 16))),
             context: caller(Self.wrapper, running))
-        func watch(_ sessions: [TrackedAgentSession], _ rows: [AgentSession]) async -> [String?] {
+        func watch(_ sessions: [TrackedAgentSession], _ rows: [AgentSession]) async throws -> [String?] {
             await running.daemon.watchLoadRuns(
-                sessions: sessions, rows: rows, processes: Self.table, shape: ProcessTreeShape(), buildDaemons: [:], at: Self.now)
+                sessions: sessions, rows: rows, processes: Self.table, shape: ProcessTreeShape(), buildDaemons: [:], host: try Self.host())
             return await desk.state().holders.map(\.session)
         }
 
-        let unseen = await watch([], [])
+        let unseen = try await watch([], [])
         await running.daemon.runSamplingCycle()
         let tracked = await running.daemon.sessionRegistry.sessionsAndShape().sessions
         let rows = await running.daemon.shared.snapshot()?.agents ?? []
-        let seen = await watch(tracked, rows)
-        let gone = await watch([], [])
+        let seen = try await watch(tracked, rows)
+        let gone = try await watch([], [])
 
         XCTAssertEqual(unseen, [nil])
         XCTAssertEqual(seen, rows.map(\.id))
@@ -255,7 +259,7 @@ final class LoadDeskRouteTests: XCTestCase {
             shape: ProcessTreeShape(
                 detached: [server.identity], threadServers: [server.identity],
                 rootByThread: [thread: Self.agent.identity]),
-            buildDaemons: [:], at: Self.now)
+            buildDaemons: [:], host: try Self.host())
 
         let named = await desk.state().holders.map(\.session)
         XCTAssertEqual(rows.count, 1)
@@ -284,10 +288,10 @@ final class LoadDeskRouteTests: XCTestCase {
         let second = TrackedAgentSession(
             id: "codex-other", agentSessionID: nil, vendor: .codex, rootIdentity: other.identity,
             state: .working, stateSource: .process, cwdBasename: "project", lastSeenAt: Self.now)
-        func shown(on shape: ProcessTreeShape) async -> String? {
+        func shown(on shape: ProcessTreeShape) async throws -> String? {
             await running.daemon.watchLoadRuns(
                 sessions: tracked + [second], rows: rows, processes: Self.table + [server, run, other],
-                shape: shape, buildDaemons: [:], at: Self.now)
+                shape: shape, buildDaemons: [:], host: try Self.host())
             return await desk.state().holders.first?.session
         }
         func shape(
@@ -297,12 +301,12 @@ final class LoadDeskRouteTests: XCTestCase {
                 detached: [server.identity], threadServers: [server.identity], rootByThread: window, rowByThread: row)
         }
 
-        let first = await shown(on: shape(window: [thread: Self.agent.identity]))
-        let nowhere = await shown(on: shape())
+        let first = try await shown(on: shape(window: [thread: Self.agent.identity]))
+        let nowhere = try await shown(on: shape())
         // The window shows the next thread, and this one has no row.
-        let left = await shown(on: shape(window: ["019a1b2c-0000-7000-8000-000000000000": Self.agent.identity]))
-        let apart = await shown(on: shape(row: [thread: other.identity]))
-        let back = await shown(on: shape(window: [thread: Self.agent.identity]))
+        let left = try await shown(on: shape(window: ["019a1b2c-0000-7000-8000-000000000000": Self.agent.identity]))
+        let apart = try await shown(on: shape(row: [thread: other.identity]))
+        let back = try await shown(on: shape(window: [thread: Self.agent.identity]))
 
         XCTAssertEqual(first, window.id)
         XCTAssertEqual(nowhere, window.id)
@@ -562,6 +566,46 @@ final class LoadDeskRouteTests: XCTestCase {
         }
         guard case let .object(strangerYou)? = stranger.payload["you"] else { return XCTFail("no you") }
         XCTAssertNil(strangerYou["session_name"])
+        await running.runtime.shutdown()
+    }
+
+    /// The machine is busy with others, and a run goes beyond the usual number
+    /// (task 570).
+    func testDescribeLoadSaysWhyAFreePlaceIsKeptAndWhoWentBeyond() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        func take(_ n: UInt64) async {
+            _ = await desk.take(
+                LoadTake(ask: LoadAsk(label: "r\(n)", command: ["x"], cwd: "/", session: nil)), connection: LoadConnection(900 + n))
+        }
+        func look(_ cores: Double, pressure: MemoryPressureLevel = .normal) async {
+            for _ in 0..<40 {
+                let since = fixture.clock.now()
+                fixture.clock.advance(by: 5)
+                let lineup = await desk.toMeasure().lineup
+                await desk.look(
+                    MachineLook(
+                        at: fixture.clock.now(), cores: cores, runs: .init(since: since, used: 0), pressure: pressure,
+                        availableMemory: 1 << 50),
+                    of: lineup)
+            }
+        }
+        await take(1)
+        await take(2)
+        await look(0)
+        await take(3)
+        var read = try await describeLoad(caller(Self.command, running), running).payload
+        XCTAssertEqual(read["extra_places"], .number(1))
+        XCTAssertNil(read["busy_elsewhere"])
+        XCTAssertEqual(Self.objects(read["holders"]).map { $0["extra"] }, [nil, nil, .bool(true)])
+
+        for n in [1, 2] as [UInt64] { await desk.leave(LoadConnection(900 + n)) }
+        await look(0, pressure: .critical)
+        await take(4)
+        read = try await describeLoad(caller(Self.command, running), running).payload
+        XCTAssertEqual(read["busy_elsewhere"], .object(["memory": .bool(true)]))
+        XCTAssertEqual(Self.objects(read["holders"]).map { $0["extra"] }, [nil], "it is one of the usual now")
         await running.runtime.shutdown()
     }
 

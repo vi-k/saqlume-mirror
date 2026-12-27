@@ -31,11 +31,10 @@ final class FileTabs {
 
   /// The tracker's items the row's session holds, in the order it took them
   /// (`WindowLayout.withTasksHeld`), whether their tabs are open or not: an
-  /// item here and not among [files] had its tab closed, and it stays
-  /// closed while the session holds the item, after a restart too (task
+  /// item taken opens none by itself (task 576), and here and not among
+  /// [files] it stays so till the owner opens it, after a restart too (task
   /// 238, requirement 8). Those open stand first among [files], right of
-  /// the console, as task 62 of the tracker put them: «показывать её
-  /// вкладкой на ряду с консолью, сразу справа от неё».
+  /// the console, as task 62 of the tracker put them.
   final List<String> held;
 
   /// The items of [held] whose tabs are open, in [held]'s order.
@@ -147,6 +146,18 @@ bool isFileTabsKey(String key) {
     _ => false,
   };
 }
+
+/// The tracker's item the centre shows on a tab: the [key] of the tabs it
+/// stands among and its [path]. It [stays] there when a session takes it whose
+/// console the window has not to show (task 576).
+typedef ItemRead = ({String key, String path, bool stays});
+
+/// Whether [key], of [isFileTabsKey]'s shape, is a page's of the centre, a
+/// section's, an item's or a project's, with no console under its tabs.
+bool isPageTabsKey(String key) =>
+    key.startsWith('page:') ||
+    key.startsWith('project-page:') ||
+    trackerPageOf(key) != null;
 
 /// The key the files open over the page of the project in [folder] go by,
 /// as [isFileTabsKey] reads it: `project-page:<folder>` (task 41).

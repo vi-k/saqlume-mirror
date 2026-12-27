@@ -13630,6 +13630,56 @@ extension TrackerRouteTests {
         await running.runtime.shutdown()
     }
 
+    /// What a thread asked about a setting stays its own after `/new`: the
+    /// plaque opens its row, and the window's new thread asks for itself and
+    /// is not refused what the old one was (task 560).
+    func testACodexThreadLeftMidTurnKeepsWhatItAskedOfASetting() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running, _) = try await Self.startOntoTheSharedServer(project, hooks: true, midTurn: true)
+        defer { fixture.remove() }
+        let daemon = running.daemon
+        func ask(_ thread: String, _ value: String, _ why: String) async throws {
+            _ = try await daemon.handle(
+                .setSetting(SettingChangeRequest(key: "agents.run_commands", value: .string(value), why: why)),
+                context: Self.codexCaller(thread))
+        }
+        let tracked = await daemon.sessionRegistry.sessionsAndShape().sessions
+        let window = try XCTUnwrap(tracked.first { $0.rootIdentity == Self.codexWindow.identity }?.id)
+        _ = try await daemon.handle(.setSessionOwn(.session(window), own: true), context: .inProcess)
+        try await ask(Self.oldThread, "deny", "old")
+        let refused = await daemon.settingAsks.all.first?.id ?? ""
+        _ = try await daemon.handle(.answerSettingAsk(id: refused, change: false), context: Self.windowCaller)
+        try await ask(Self.oldThread, "allow", "old")
+
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300),
+            LoadedAgentThread(id: Self.newThread, cwd: nil, loadedAt: Self.now.addingTimeInterval(-30), name: nil),
+        ])
+        await daemon.runSamplingCycle()
+        fixture.sessionMetadataNow.set(loaded: [
+            Self.loaded(Self.oldThread, project, ago: 300), Self.loaded(Self.newThread, project, ago: 30),
+        ])
+        await daemon.runSamplingCycle()
+        await daemon.runSamplingCycle()
+
+        let (sessions, shape) = await daemon.sessionRegistry.sessionsAndShape()
+        let server = try XCTUnwrap(shape.rowByThread[Self.oldThread])
+        let row = try XCTUnwrap(sessions.first { $0.rootIdentity == server }?.id)
+        var asks = await daemon.settingAsks.all
+        XCTAssertEqual(asks.map { $0.session?.row }, [row], "the plaque opens the thread that asked")
+        let old = asks.first?.id
+
+        _ = try await daemon.handle(.setSessionOwn(.session(window), own: true), context: .inProcess)
+        try await ask(Self.newThread, "deny", "new")
+        try await ask(Self.newThread, "allow", "new")
+        try await ask(Self.oldThread, "allow", "old again")
+        asks = await daemon.settingAsks.all
+        XCTAssertEqual(asks.map(\.why), ["old", "new"])
+        XCTAssertEqual(asks.first?.id, old)
+        await running.runtime.shutdown()
+    }
+
     /// The window's hooks keep it on the old thread after `/new` until an
     /// event of the new one comes: the cycle sees the window on both threads
     /// and hands nothing on. The new thread asking for the epic the old one

@@ -21,7 +21,7 @@ extension HelperRouteKind {
              .prepareForceStop,
              .acknowledgeSession, .setSessionTracking, .setProcessPin,
              .setSleepChoices, .setPanelFold, .setDevicePin, .setFolderPin,
-             .setProcessRows, .changeSetting,
+             .setProcessRows, .changeSetting, .settleWindowSettings,
              .setAgentSection, .setSessionSection, .setSectionOrder,
              .setSectionColour,
              .prepareProcessStop, .prepareProcessesStop, .setOwnerTerminal,
@@ -664,9 +664,11 @@ extension HelperRouteRequest {
         case .setSetting:
             // What the setting may not be is refused by the route, in words.
             try requireKeys(
-                payload, kind: kind, required: ["key"], optional: ["value", "reset", "preview", "quote", "why"])
+                payload, kind: kind, required: ["key"],
+                optional: ["value", "from", "reset", "preview", "quote", "why"])
             return .setSetting(SettingChangeRequest(
                 key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
+                from: payload["from"].flatMap { $0 == .null ? nil : $0 },
                 reset: try nullable(payload["reset"], flag) ?? false,
                 preview: try nullable(payload["preview"], flag) ?? false,
                 quote: try nullable(payload["quote"], trackerText), why: try nullable(payload["why"], trackerText)))
@@ -678,6 +680,27 @@ extension HelperRouteRequest {
             return .changeSetting(SettingChangeRequest(
                 key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
                 reset: try nullable(payload["reset"], flag) ?? false))
+        case .settleWindowSettings:
+            try requireKeys(payload, kind: kind, required: ["owed"], optional: ["values"])
+            guard case let .array(owed)? = payload["owed"], owed.count <= 100 else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .settleWindowSettings(WindowSettingsReport(
+                values: try nullable(payload["values"]) { value in
+                    guard case let .object(values) = value, values.count <= 100 else {
+                        throw HelperRouteValidationError.invalidPayload
+                    }
+                    return values
+                },
+                owed: try owed.map { press in
+                    guard case let .object(fields) = press, let value = fields["value"],
+                          case let .number(at)? = fields["at_ms"], at >= 0 else {
+                        throw HelperRouteValidationError.invalidPayload
+                    }
+                    return WindowSettingsReport.Press(
+                        key: try string(fields["key"], maximum: 1_024), value: value,
+                        at: Date(timeIntervalSince1970: at / 1_000))
+                }))
         case .setSummary:
             try requireKeys(
                 payload, kind: kind, required: [],

@@ -2777,6 +2777,7 @@ class LoadRunHoverCard extends StatelessWidget {
     required this.row,
     required this.places,
     this.cpus,
+    this.busy,
     this.waitsForHold = false,
     this.lowered = false,
     this.awayReturn = AwayReturn.lower,
@@ -2792,6 +2793,10 @@ class LoadRunHoverCard extends StatelessWidget {
 
   /// The cores of this Mac, for what a run's tree uses (task 150).
   final int? cpus;
+
+  /// Why the free place is not given to a waiter: the computer is busy with
+  /// something else.
+  final String? busy;
 
   /// Whether a waiter waits for the owner's hold while a place is free.
   final bool waitsForHold;
@@ -2923,6 +2928,7 @@ class LoadRunHoverCard extends StatelessWidget {
                     formatClockTime(words, since),
                   ),
                 }),
+                if (run.extra) line(words.loadCardExtra),
                 if (heldSince != null && run.idle)
                   line(
                     words.loadCardWaited(
@@ -3002,6 +3008,11 @@ class LoadRunHoverCard extends StatelessWidget {
                 ),
               ),
               if (waitsForHold) line(words.loadRunWaitsForHold),
+              if (busy case final busy?) ...[
+                gap,
+                line(busy),
+                line(words.loadCardBusyNote, style: quiet),
+              ],
               ...idle,
             ],
           },

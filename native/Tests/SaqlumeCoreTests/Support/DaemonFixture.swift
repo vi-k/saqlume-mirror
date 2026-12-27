@@ -643,6 +643,7 @@ struct FixtureHostConditions {
     var diskFreeBytes: UInt64 = 100 * 1_073_741_824
     var diskFreePercent: Double = 50
     var userProcessCount: Int?
+    var memoryAvailableBytes: UInt64?
     /// An ordinary day's pool, far under every mark.
     var ptyPool: PtyPool? = PtyPool(used: 30, limit: 511)
 
@@ -657,7 +658,8 @@ struct FixtureHostConditions {
             thermalState: thermalState,
             diskFreeBytes: diskFreeBytes,
             diskFreePercent: diskFreePercent,
-            userProcessCount: userProcessCount ?? 0
+            userProcessCount: userProcessCount ?? 0,
+            memoryAvailableBytes: memoryAvailableBytes
         )
     }
 }

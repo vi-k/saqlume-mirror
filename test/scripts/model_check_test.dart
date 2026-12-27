@@ -84,11 +84,18 @@ void main() {
         ),
         all.toSet(),
       ),
-      'what the models share': (
+      'what checks the worlds of every model': (
+        () =>
+            File('${root.path}/tla/model_world.sh')
+                .writeAsStringSync('# edit\n', mode: FileMode.append),
+        all.toSet(),
+      ),
+      // Task 578: four lines of the queue cost a night of every model.
+      'what orders the runs of every model': (
         () =>
             File('${root.path}/tla/model_check.sh')
                 .writeAsStringSync('# edit\n', mode: FileMode.append),
-        all.toSet(),
+        <String>{},
       ),
       'a document': (() => write('README.md', '# Toy model\n'), <String>{}),
       'what TLC left in build/': (

@@ -278,6 +278,9 @@ struct LoadEntry: Equatable, Sendable {
     /// back from a wrapper that does not say.
     var share: LoadShare?
     var placesThen: Int?
+    /// When it was given a place beyond the usual number, while the runs going
+    /// are more than that (task 570).
+    var extraSince: Date?
     /// It came back holding its place: to a new helper its tree may stand
     /// from the one before.
     var cameBack = false
@@ -439,6 +442,22 @@ struct LoadBook: Equatable, Sendable {
     /// only the process it had. The desk keeps them in its file.
     private(set) var turns: [ProcessIdentity: LoadTurn]
 
+    // How busy the machine is (task 570). The desk of a project's queue sets
+    // none of it.
+
+    /// How many runs may go beyond `places` on a free machine.
+    private(set) var extra = 0
+    /// What the machine has room for now.
+    var machine = MachineRoom.Answer.usual
+    /// The runs with a place that do no work, by token: they ask for next to
+    /// no processor, or wait in a project's queue themselves.
+    var quiet: Set<String> = []
+    /// The places such runs hold past the book.
+    var quietPlaces: Set<Int> = []
+    /// The places the idle runs gave up to those that wait: each may be handed
+    /// on though the machine is busy, for no more runs go than before.
+    private var vacated = 0
+
     init(
         places: Int = LoadBook.defaultPlaces, held: Bool = false, turns: [ProcessIdentity: LoadTurn] = [:]
     ) {
@@ -457,6 +476,61 @@ struct LoadBook: Equatable, Sendable {
         guard places != number else { return false }
         places = number
         return true
+    }
+
+    /// Another number of runs beyond the places; false when it is no news.
+    @discardableResult
+    mutating func setExtra(_ number: Int) -> Bool {
+        let number = max(0, number)
+        guard extra != number else { return false }
+        extra = number
+        return true
+    }
+
+    /// How many runs may begin now (task 570): the free places, one beyond
+    /// them on a free machine, and on one busy with others only what leaves
+    /// no fewer runs at work than one. Below nothing when more go than there
+    /// are places.
+    func opening(freePlaces: [Int], beyond: Set<Int> = []) -> Int {
+        let room = room(freePlaces: freePlaces, beyond: beyond)
+        switch machine {
+        case .usual:
+            return room
+        case .busy:
+            guard room > 0 else { return room }
+            return min(room, max(vacated, isAnyAtWork(freePlaces: freePlaces, beyond: beyond) ? 0 : 1))
+        case .free:
+            guard room <= 0, room + extra > 0, admitted.first?.ask.loadClass == .default else { return room }
+            // An idle run gives its place up in seconds, and one more run
+            // would split the machine for nothing.
+            let gives = entries.values.contains { !$0.isWaiting && $0.ask.loadClass == .idle && !isBusy($0) }
+            return gives ? room : 1
+        }
+    }
+
+    /// Whether one of the waiters would be given a place, were one more free:
+    /// what the watch of idle places asks (task 552). On a busy machine only
+    /// when nobody else is at work: the run that holds it for nothing is not.
+    func wouldServe(freePlaces: [Int], beyond: Set<Int> = []) -> Bool {
+        guard room(freePlaces: freePlaces, beyond: beyond) >= 0 else { return false }
+        guard case .busy = machine else { return true }
+        return vacated > 0 || !isAnyAtWork(freePlaces: freePlaces, beyond: beyond)
+    }
+
+    /// Why a free place is not given to anybody; nil when none is kept back.
+    func keptBack(freePlaces: [Int], beyond: Set<Int> = [], now: Date) -> MachineRoom.Busy? {
+        guard case .busy(let why) = machine, mayGrant(now: now), room(freePlaces: freePlaces, beyond: beyond) > 0,
+              opening(freePlaces: freePlaces, beyond: beyond) <= 0
+        else { return nil }
+        return why
+    }
+
+    /// Whether a run with a place is at work. One that was told to stand and
+    /// has its lock still is: its place goes to somebody in a moment.
+    private func isAnyAtWork(freePlaces: [Int], beyond: Set<Int>) -> Bool {
+        let taken = counted
+        let past = Set((1...places).filter { !taken.contains($0) }).subtracting(freePlaces).union(beyond.subtracting(taken))
+        return !past.isSubset(of: quietPlaces) || entries.values.contains { !$0.isWaiting && !quiet.contains($0.token) }
     }
 
     /// How many places may still be handed out: the free ones, less the runs
@@ -860,6 +934,8 @@ struct LoadBook: Equatable, Sendable {
               case .holding = entry.state
         else { return false }
         entries[token]?.state = .waiting
+        entries[token]?.extraSince = nil
+        if entry.stops == 0, reasons(entry).isEmpty { vacated += 1 }
         return true
     }
 
@@ -884,6 +960,7 @@ struct LoadBook: Equatable, Sendable {
               case .granted = entry.state
         else { return false }
         entry.state = .waiting
+        entry.extraSince = nil
         entries[token] = entry
         return true
     }
@@ -903,6 +980,7 @@ struct LoadBook: Equatable, Sendable {
         let gone = entries.values.filter { $0.connection == connection }
             .sorted { $0.seq < $1.seq }
         for entry in gone { entries[entry.token] = nil }
+        vacated += gone.filter { !$0.isWaiting && $0.stopBy == .yield }.count
         return gone
     }
 
@@ -974,7 +1052,7 @@ struct LoadBook: Equatable, Sendable {
         let onTheirWay = entries.values.filter {
             !$0.isWaiting && ($0.stops > 0 || ($0.stands && !overdue($0)))
         }.count
-        let coming = room(freePlaces: freePlaces, beyond: beyond) + onTheirWay
+        let coming = opening(freePlaces: freePlaces, beyond: beyond) + onTheirWay
         let need = waiting - coming
         guard need > 0 else { return out }
         let idle = entries.values
@@ -1011,11 +1089,24 @@ struct LoadBook: Equatable, Sendable {
     /// a time, and only the first in the queue: a place is never handed past
     /// someone ahead who may go. `share` is what a run given a place now is
     /// told; one that stood goes on with its own.
+    ///
+    /// How many go now is `opening`'s to say. A run beyond the places is given
+    /// the first file past them, and one at a time: the machine is no longer
+    /// as free as it was measured.
     mutating func settle(
         now: Date, freePlaces: [Int], beyond: Set<Int> = [], share: LoadShare? = nil
     ) -> [LoadGrant] {
+        dropExtras(going: places - room(freePlaces: freePlaces, beyond: beyond))
+        if !admitted.contains(where: { $0.ask.loadClass == .default }) { vacated = 0 }
         guard mayGrant(now: now) else { return [] }
-        var free = open(freePlaces).prefix(max(0, room(freePlaces: freePlaces, beyond: beyond)))
+        let room = room(freePlaces: freePlaces, beyond: beyond)
+        let opening = max(0, opening(freePlaces: freePlaces, beyond: beyond))
+        let isExtra = opening > 0 && room <= 0
+        var share = share
+        if isExtra, case .free(let less) = machine { share = less }
+        let taken = counted.union(beyond)
+        let past = isExtra ? ((places + 1)...(places + extra)).filter { !taken.contains($0) } : []
+        var free = (open(freePlaces) + past).prefix(opening)
         var given: [LoadGrant] = []
         for waiter in admitted {
             guard !free.isEmpty else { break }
@@ -1023,9 +1114,20 @@ struct LoadBook: Equatable, Sendable {
             entries[waiter.token]?.state = .granted(place: place, at: now)
             entries[waiter.token]?.share = (waiter.stands ? waiter.share : nil) ?? share
             entries[waiter.token]?.placesThen = places
+            entries[waiter.token]?.extraSince = isExtra ? now : nil
             given.append(LoadGrant(token: waiter.token, connection: waiter.connection, place: place))
         }
+        vacated = max(0, vacated - given.count)
+        if !given.isEmpty, case .free = machine { machine = .usual }
         return given
+    }
+
+    /// No more runs are beyond the places than go past their number: with one
+    /// gone the first of them is a usual run.
+    private mutating func dropExtras(going: Int) {
+        let marked = entries.values.filter { $0.extraSince != nil }
+            .sorted { ($0.extraSince ?? .distantPast, $0.seq) < ($1.extraSince ?? .distantPast, $1.seq) }
+        for entry in marked.dropLast(max(0, going - places)) { entries[entry.token]?.extraSince = nil }
     }
 
     /// Whether a caller inside the run of `inside` goes in that run's place:

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
+import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
@@ -124,6 +125,64 @@ void main() {
       [for (final text in memory.writes) WindowLayout.decode(text)!.signsMove],
       [false, true],
     );
+  });
+
+  /// The settings file is owed each press, and only what was pressed (task
+  /// 561).
+  test('a press on a setting is owed to the settings file', () async {
+    final memory = ListMemory();
+    var now = DateTime.fromMillisecondsSinceEpoch(1000);
+    final window = WindowController(memory: memory, clock: () => now);
+    window
+      ..setSignStyle(SignStyle.robots)
+      ..toggleTab(PanelTab.health);
+    expect(window.layout.settingsOwed, isEmpty);
+
+    window.setSessionHeading(
+      window.layout.sessionHeading.withItem(StatusBarItem.heat, false),
+    );
+    expect(window.layout.settingsOwed, {'status_bar.right': 1000});
+    window
+      ..setSignStyle(SignStyle.cups)
+      ..setSignStyle(SignStyle.robots);
+    expect(
+      window.layout.settingsOwed['signs.style'],
+      1001,
+      reason: 'two presses of one moment are two',
+    );
+    expect(memory.writes, hasLength(4), reason: 'the press and its mark');
+    expect(
+      WindowLayout.decode(memory.stored)!.settingsOwed,
+      window.layout.settingsOwed,
+    );
+
+    now = DateTime.fromMillisecondsSinceEpoch(5000);
+    window
+      ..setSendDelay(Duration.zero)
+      ..takeSettings(
+        (layout) => layout.withSignsMove(false),
+        paid: {'signs.style': 1000, 'status_bar.right': 1000},
+      );
+    expect(window.layout.signsMove, isFalse);
+    expect(window.layout.settingsOwed, {
+      'signs.style': 1001,
+      'conversation.send_delay': 5000,
+    });
+  });
+
+  /// What is there may still be read by the next run, and the settings file
+  /// must not take the first layout for the owner's choice.
+  test('a memory that could not be read is not written over', () async {
+    final memory = ListMemory('{"kept": true}')..refuses = true;
+    final window = await WindowController.load(memory);
+    expect(window.remembers, isFalse);
+    memory.refuses = false;
+    window.setSignStyle(SignStyle.cups);
+    await pumpEventQueue();
+    expect(window.layout.signStyle, SignStyle.cups);
+    expect(memory.stored, '{"kept": true}');
+
+    expect((await WindowController.load(ListMemory())).remembers, isTrue);
   });
 
   test('the sign style is changed and written down', () async {

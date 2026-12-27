@@ -218,6 +218,19 @@ final class HostMetricsProviderTests: XCTestCase {
         XCTAssertEqual(system.ownedPortCount, 0)
     }
 
+    /// The share the kernel says, of this machine's memory; nothing for a
+    /// share it cannot be.
+    func testTheMemoryAvailableIsTheKernelsShare() throws {
+        for (percent, bytes) in [(73, 16_384 / 100 * 73), (0, 0), (-1, nil), (101, nil), (nil, nil)] as [(Int?, UInt64?)] {
+            let reader = makeMachReader(system: HostPortTrackingSystem(), memoryFreePercent: { percent })
+            let counters = try reader.read()
+            XCTAssertEqual(counters.memoryAvailableBytes, bytes, "\(percent as Any)")
+            let sample = try HostMetricsProvider(readCounters: { counters }).sample(previous: nil)
+            XCTAssertEqual(sample.memoryAvailableBytes, bytes)
+        }
+        XCTAssertTrue((0...100).contains(try XCTUnwrap(MachHostMetricsReader.readMemoryFreePercent())))
+    }
+
     func testMachReaderReleasesOwnedHostPortWhenHostReadFails() {
         let system = HostPortTrackingSystem(failingOperation: .memory)
         let reader = makeMachReader(system: system)
@@ -313,11 +326,14 @@ final class HostMetricsProviderTests: XCTestCase {
     }
 
     #if os(macOS)
-    private func makeMachReader(system: HostPortTrackingSystem) -> MachHostMetricsReader {
+    private func makeMachReader(
+        system: HostPortTrackingSystem, memoryFreePercent: @escaping @Sendable () -> Int? = { nil }
+    ) -> MachHostMetricsReader {
         MachHostMetricsReader(
             system: system,
             capturedAt: { Date(timeIntervalSince1970: 1_777_000_005) },
             memoryTotalBytes: { 16_384 },
+            memoryFreePercent: memoryFreePercent,
             memoryPressure: { .normal },
             thermalState: { .nominal },
             diskSpace: { DiskSpace(freeBytes: 750, totalBytes: 1_000) },

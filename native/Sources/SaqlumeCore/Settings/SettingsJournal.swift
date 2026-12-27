@@ -11,7 +11,8 @@ struct SettingChange: Equatable, Sendable {
         case window
         /// Saqlume itself, as Telegram that did not start is turned off.
         case helper
-        /// Carried over from `settings.json`, where the settings lay before.
+        /// Carried over from where the setting lay before: `settings.json`, or
+        /// the window's memory.
         case moved
     }
 

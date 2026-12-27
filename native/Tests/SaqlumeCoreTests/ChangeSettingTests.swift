@@ -73,7 +73,7 @@ final class ChangeSettingTests: XCTestCase {
             let value = try await running.daemon.askedValue(asked)
             XCTAssertEqual(value == nil, asked.reset, String(line))
         }
-        XCTAssertEqual(keys, Set(HelperSettings.fields.map(\.key)))
+        XCTAssertEqual(keys, Set((HelperSettings.fields.map(\.key) + SettingCatalog.ofWindow.map(\.key))))
     }
 
     func testWhatMayNotBeIsRefused() async throws {

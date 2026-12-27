@@ -1715,7 +1715,10 @@ final class MCPServerTests: XCTestCase {
                 XCTAssertEqual(told?.contains("describe_settings"), shown, standing)
                 XCTAssertEqual(told?.contains("run_in_app (as the window)"), standing == "own")
                 let listed = try await resultOf(server.handle(request(2, "tools/list")))
-                let names = try XCTUnwrap(listed["tools"] as? [[String: Any]]).compactMap { $0["name"] as? String }
+                let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+                let names = tools.compactMap { $0["name"] as? String }
+                let change = tools.first { $0["name"] as? String == "set_setting" }?["inputSchema"] as? [String: Any]
+                XCTAssertEqual((change?["properties"] as? [String: Any])?["from"] != nil, shown)
                 XCTAssertEqual(names.filter { SaqlumeTools.settingNames.contains($0) },
                     shown ? SaqlumeTools.settingNames : [], standing)
                 let result = try await resultOf(server.handle(call(3, "set_setting", ["key": .string("runs.at_once")])))

@@ -215,7 +215,7 @@ void main() {
     await tester.pumpAndSettle();
     opened.window.showFileTab(job, null);
     await tester.pumpAndSettle();
-    expect(opened.window.layout.fileTabs[job]?.files, [ten, thirteen]);
+    expect(opened.window.layout.fileTabs[job]?.files, [thirteen]);
     helper.reply('tracker_change', listOf(2, lead: null));
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -283,7 +283,7 @@ void main() {
   testWidgets("a lead ended on its epic's tab: the centre goes to the epic's "
       'page', (tester) async {
     final (opened, book) = await openOn(tester, onConsole());
-    opened.window.showFileTab(job, ten);
+    opened.window.openFileTab(job, ten);
     await tester.pumpAndSettle();
 
     await deleteJob(tester);
@@ -409,7 +409,7 @@ void main() {
     );
     opened.controller.openSection(DashboardSection.overview);
     await tester.pumpAndSettle();
-    expect(opened.window.layout.fileTabs[job]?.files, [ten, notes, thirteen]);
+    expect(opened.window.layout.fileTabs[job]?.files, [notes, thirteen]);
 
     await missedForAMinute(tester);
 

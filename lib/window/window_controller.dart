@@ -16,6 +16,7 @@ import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
 import '../tracker/tracker_model.dart' show TrackerDatePeriod, TrackerTypeKey;
 import 'panel_tab.dart';
 import 'window_layout.dart';
+import 'window_settings.dart';
 
 /// Where the layout is kept between launches: the app's defaults through the
 /// host in the app, a list in a case.
@@ -29,23 +30,44 @@ abstract interface class WindowMemory {
 ///
 /// Every change is written whole: one key, one string, and the last write is
 /// the layout. A write the memory refuses costs the next launch that change and
-/// nothing now — the press already moved the block.
+/// nothing now — the press already moved the block. A memory that could not
+/// be read is not written at all in that run: it may still be there.
+///
+/// The settings among it live in the settings file too (task 561): a press on
+/// one marks it owed there in the same write ([WindowLayout.settingsOwed]),
+/// and `WindowSettingsSync` takes it on.
 final class WindowController extends ChangeNotifier {
-  WindowController({required this._memory, WindowLayout? layout})
-    : _layout = layout ?? WindowLayout.initial;
+  WindowController({
+    required this._memory,
+    WindowLayout? layout,
+    this.remembers = true,
+    this._clock = DateTime.now,
+  }) : _layout = layout ?? WindowLayout.initial;
 
   /// Read once, before the first frame, so the window comes up the way it was
   /// left. A memory that fails, or holds nothing this build can read, gives
   /// the first layout.
   static Future<WindowController> load(WindowMemory memory) async {
-    final stored = await memory.read().catchError((Object _) => null);
+    String? stored;
+    var remembers = true;
+    try {
+      stored = await memory.read();
+    } catch (_) {
+      remembers = false;
+    }
     return WindowController(
       memory: memory,
       layout: WindowLayout.decode(stored),
+      remembers: remembers,
     );
   }
 
   final WindowMemory _memory;
+  final DateTime Function() _clock;
+
+  /// Whether the memory was read. When it was not, the layout is nobody's
+  /// choice, and nothing is written over what may still be there.
+  final bool remembers;
   WindowLayout _layout;
 
   WindowLayout get layout => _layout;
@@ -86,7 +108,7 @@ final class WindowController extends ChangeNotifier {
       _change(_layout.carriedToTab(kind, tab).shownTab(tab));
 
   void setChartRows(List<CompactBlockChoice> rows) =>
-      _change(_layout.withChartRows(rows));
+      _press(WindowSetting.chartRows, _layout.withChartRows(rows));
 
   /// The History drawer over the agents' consoles opened, closed or sized.
   void setHistoryDrawer(HistoryDrawerPlace drawer) =>
@@ -127,36 +149,73 @@ final class WindowController extends ChangeNotifier {
       _change(_layout.withOffersOf(key, place));
 
   /// «View → Animation».
-  void toggleSignMotion() => _change(_layout.withSignsMove(!_layout.signsMove));
+  void toggleSignMotion() => _press(
+    WindowSetting.signsMove,
+    _layout.withSignsMove(!_layout.signsMove),
+  );
 
-  void setSignStyle(SignStyle style) => _change(_layout.withSignStyle(style));
+  void setSignStyle(SignStyle style) =>
+      _press(WindowSetting.signStyle, _layout.withSignStyle(style));
 
   /// How long a send from a Conversation is held (task 317).
-  void setSendDelay(Duration delay) => _change(_layout.withSendDelay(delay));
+  void setSendDelay(Duration delay) =>
+      _press(WindowSetting.sendDelay, _layout.withSendDelay(delay));
 
   /// Whether the journal of the owner's actions is kept (task 355).
-  void setActionLog(bool on) => _change(_layout.withActionLog(on));
+  void setActionLog(bool on) =>
+      _press(WindowSetting.actionLog, _layout.withActionLog(on));
 
   /// The heading over each session's words, as set in the settings.
-  void setSessionHeading(SessionHeading heading) =>
-      _change(_layout.withSessionHeading(heading));
+  void setSessionHeading(SessionHeading heading) {
+    final was = _copy(_layout), next = _layout.withSessionHeading(heading);
+    var owed = next;
+    for (final setting in WindowSetting.ofHeading) {
+      if (setting.differs(was, _copy(next))) {
+        owed = owed.owing(setting.key, _clock());
+      }
+    }
+    _change(owed);
+  }
 
   /// The editor to open folders and files with, by the scheme it answers, or
   /// nothing to be asked each time.
-  void setCodeEditor(String? id) => _change(_layout.withCodeEditor(id));
+  void setCodeEditor(String? id) =>
+      _press(WindowSetting.codeEditor, _layout.withCodeEditor(id));
 
   /// [font] as the family the consoles are drawn in, or nothing for the
   /// default.
-  void setConsoleFont(String? font) => _change(_layout.withConsoleFont(font));
+  void setConsoleFont(String? font) =>
+      _press(WindowSetting.consoleFont, _layout.withConsoleFont(font));
 
   /// [weight], 100 to 900, as the consoles' text weight, or nothing for
   /// regular.
   void setConsoleWeight(int? weight) =>
-      _change(_layout.withConsoleWeight(weight));
+      _press(WindowSetting.consoleWeight, _layout.withConsoleWeight(weight));
 
   /// [weight], 100 to 900, as the consoles' bold weight, or nothing for
   /// three steps over their text weight.
-  void setConsoleBold(int? weight) => _change(_layout.withConsoleBold(weight));
+  void setConsoleBold(int? weight) =>
+      _press(WindowSetting.consoleBold, _layout.withConsoleBold(weight));
+
+  /// The switch of the limits is about to be pressed, whose value the launch
+  /// memory keeps: owed first, so a quit between the two writes loses nothing.
+  void owePollLimits() =>
+      _change(_layout.owing(WindowSetting.pollLimits.key, _clock()));
+
+  /// What the settings file says, laid by [lay] over the layout, and the
+  /// presses it now holds ([WindowLayout.paid]). Nobody's press.
+  void takeSettings(
+    WindowLayout Function(WindowLayout layout) lay, {
+    Map<String, int> paid = const {},
+  }) => _change(lay(_layout).paid(paid));
+
+  static WindowSettingsCopy _copy(WindowLayout layout) =>
+      (layout: layout, pollLimits: true);
+
+  void _press(WindowSetting setting, WindowLayout next) {
+    if (next.encode() == _layout.encode()) return;
+    _change(next.owing(setting.key, _clock()));
+  }
 
   /// [file] as [project]'s task file; null for «no todo for this project».
   void setTodoFile(String project, String? file) =>
@@ -426,8 +485,9 @@ final class WindowController extends ChangeNotifier {
   void holdTrackerTabs(
     Map<String, List<String>> heldNow, {
     Set<String> unsure = const {},
+    ItemRead? read,
   }) {
-    final next = _layout.withTasksHeld(heldNow, unsure: unsure);
+    final next = _layout.withTasksHeld(heldNow, unsure: unsure, read: read);
     if (!identical(next, _layout)) _change(next);
   }
 
@@ -529,6 +589,7 @@ final class WindowController extends ChangeNotifier {
   }
 
   void _write() {
+    if (!remembers) return;
     unawaited(_memory.write(_layout.encode()).catchError((Object _) {}));
   }
 }

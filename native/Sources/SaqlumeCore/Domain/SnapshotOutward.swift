@@ -50,6 +50,7 @@ extension Snapshot {
         "codexRateLimits": "kept",
         "limitCalls": "kept: they name logins, never a session",
         "settingsProblems": "kept: the owner's own file",
+        "windowSettings": "kept: the owner's own window",
         "settingAsks": "kept: only an own session may ask, and the rest is the owner's own file",
         "settingAsksMore": "kept: how many more",
         "loadDesk": "a foreign session's run keeps its place and command, not the session's id or name",
@@ -119,6 +120,7 @@ extension Snapshot {
             .showing(codexRateLimits: codexRateLimits)
             .showing(limitCalls: limitCalls)
             .showing(settingsProblems: settingsProblems)
+            .showing(windowSettings: windowSettings)
             .showing(settingAsks: settingAsks, more: settingAsksMore)
             .showing(loadDesk: loadDesk.map(own.shown))
             .showing(presence: presence)

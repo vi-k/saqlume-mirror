@@ -5,11 +5,33 @@ import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/shared/dialogs/code_editor_dialog.dart';
 import 'package:saqlume/window/code_editors.dart';
+import 'package:saqlume/window/window_controller.dart';
+
+import '../support/fake_native_host.dart';
+import '../support/list_memory.dart';
 
 /// `docs/records/2026-10-24-open-in-editor-design.md`: none, and nothing
 /// is opened; one is opened with; of several, the remembered one, or the one
 /// the owner picks and may have remembered.
 void main() {
+  /// A session chose it, or a hand in the settings file (task 561): the
+  /// settings page listens to the editors alone.
+  test('an editor chosen elsewhere is told', () {
+    FakeNativeHost();
+    final window = WindowController(memory: ListMemory());
+    final editors = CodeEditors.native(window, NativeControl());
+    var told = 0;
+    editors.addListener(() => told += 1);
+
+    window.takeSettings((layout) => layout.withCodeEditor('zed'));
+    expect(window.layout.settingsOwed, isEmpty);
+    expect(told, 1);
+
+    editors.dispose();
+    window.takeSettings((layout) => layout.withCodeEditor(null));
+    expect(told, 1);
+  });
+
   Future<BuildContext> contextOf(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox());
     return tester.element(find.byType(SizedBox));

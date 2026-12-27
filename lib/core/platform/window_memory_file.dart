@@ -13,7 +13,11 @@ import 'dart:io';
 /// leave the file with the older one, nor half written. The runner never
 /// reads it: Dart hands it the window's size before the first frame.
 class WindowMemoryFile {
-  WindowMemoryFile(this.path) : _values = _read(path);
+  WindowMemoryFile(String path) : this._(path, _read(path));
+
+  WindowMemoryFile._(this.path, Map<String, Object?>? read)
+    : _values = read ?? {},
+      unread = read == null;
 
   /// The file of the user [environment] describes.
   factory WindowMemoryFile.of(Map<String, String> environment) {
@@ -26,6 +30,10 @@ class WindowMemoryFile {
 
   final String path;
   final Map<String, Object?> _values;
+
+  /// The file is there and the disk did not give it. Nothing is written over
+  /// it in this run: what it holds may still be read by the next.
+  final bool unread;
   Future<void> _writing = Future.value();
 
   /// The key names, one place for both readers.
@@ -53,6 +61,12 @@ class WindowMemoryFile {
     _ => null,
   };
 
+  /// The same, throwing when the file could not be read: nothing remembered
+  /// and nobody knows are not the same to who writes it elsewhere.
+  String? kept(String key) => unread
+      ? throw FileSystemException('The memory could not be read', path)
+      : string(key);
+
   bool flag(String key) => _values[key] == true;
 
   /// The window's size as [size] holds it: both sides, each at least 200.
@@ -76,6 +90,7 @@ class WindowMemoryFile {
     } else {
       _values[key] = value;
     }
+    if (unread) return Future.value();
     return _writing = _writing.then((_) => _write()).catchError((Object _) {});
   }
 
@@ -87,7 +102,8 @@ class WindowMemoryFile {
     await staged.rename(path);
   }
 
-  static Map<String, Object?> _read(String path) {
+  /// Null when the file is there and cannot be read.
+  static Map<String, Object?>? _read(String path) {
     try {
       final file = File(path);
       // The file holds a few kilobytes of layout; a larger one is not ours.
@@ -95,7 +111,7 @@ class WindowMemoryFile {
       final json = jsonDecode(file.readAsStringSync());
       return json is Map<String, Object?> ? Map.of(json) : {};
     } on FileSystemException {
-      return {};
+      return null;
     } on FormatException {
       return {};
     }

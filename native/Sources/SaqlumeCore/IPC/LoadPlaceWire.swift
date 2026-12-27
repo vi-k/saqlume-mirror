@@ -88,6 +88,7 @@ enum LoadPlaceWire {
         let ahead: [Party]
         let holders: [Party]
         let held: Bool
+        let busy: LoadBusy?
 
         init(_ line: LoadQueued) {
             token = line.token
@@ -95,6 +96,7 @@ enum LoadPlaceWire {
             ahead = line.ahead.map(Party.init)
             holders = line.holders.map(Party.init)
             held = line.held
+            busy = line.busy
         }
     }
 

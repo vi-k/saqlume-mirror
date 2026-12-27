@@ -203,6 +203,13 @@ final class RuntimeRequestRouterTests: XCTestCase {
             ("set_process_rows", ["rows": .number(7)], .setProcessRows),
             ("change_setting", ["key": .string("processes.rows"), "value": .number(7)], .changeSetting),
             ("change_setting", ["key": .string("processes.rows"), "reset": .bool(true)], .changeSetting),
+            ("settle_window_settings", [
+                "values": .object(["signs.move": .bool(false)]),
+                "owed": .array([.object([
+                    "key": .string("signs.move"), "value": .bool(false), "at_ms": .number(1_800_000_000_000),
+                ])]),
+            ], .settleWindowSettings),
+            ("settle_window_settings", ["owed": .array([])], .settleWindowSettings),
             ("answer_setting_ask", ["id": .string("f-1"), "change": .bool(false)], .answerSettingAsk),
             ("set_owner_terminal", ["tty": .string("ttys041")], .setOwnerTerminal),
             ("set_owner_terminal", ["tty": .null], .setOwnerTerminal),

@@ -76,7 +76,8 @@ extension LiveHelperDaemon {
     /// owner first, and `askedBy` is who proposed what they then agreed to.
     @discardableResult
     func changeSetting(
-        _ key: String, to value: SettingValue?, askedBy: SettingChange.Asker? = nil,
+        _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
+        askedBy: SettingChange.Asker? = nil,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> SettingsDesk.Outcome {
         let desk = try requireFoundation().settings
@@ -91,7 +92,7 @@ extension LiveHelperDaemon {
             outcome = try await changeLocked(field, of: spec, to: value, askedBy: askedBy, by: author, host: catalog.host, desk: desk)
         } else {
             do {
-                outcome = try await desk.change(key, to: value, by: author)
+                outcome = try await desk.change(key, to: value, from: from, chosen: chosen, by: author)
             } catch let refusal as SettingsDesk.Refusal {
                 if case .needs(_, .telegramToken) = refusal { throw LiveHelperDaemonError.telegramTokenMissing }
                 throw SettingRefusal(refusal)
@@ -147,10 +148,13 @@ extension LiveHelperDaemon {
     /// The settings desk found the settings `keys` changed: by the window, a
     /// session or a hand in the file.
     func settingsMoved(_ keys: [String], _ values: SettingValues) {
-        // They still lie elsewhere, and are taken when they are moved.
-        guard !settingsStayBehind else { return }
-        shared.set(settings: shared.settings().taking(values))
-        followUp(keys.filter { HelperSettings.field($0) != nil })
+        windowSettingsShown = Self.windowSettings(values)
+        // The helper's own still lie elsewhere, and are taken when they are
+        // moved.
+        if !settingsStayBehind { shared.set(settings: shared.settings().taking(values)) }
+        followUp(keys.filter {
+            SettingCatalog.isOfWindow($0) || (!settingsStayBehind && HelperSettings.field($0) != nil)
+        })
     }
 
     // MARK: - What follows

@@ -447,6 +447,166 @@ final class LoadRunDaemonTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    // MARK: - The machine (task 570)
+
+    private static let qemu = process(
+        pid: 5_700, parent: 5_252, ago: 30, path: "/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64",
+        basename: "qemu-system-aarch64")
+    private static let avdLine = ["/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64", "-avd", "Pixel_9"]
+
+    /// Every core is busy for over three minutes; what the desk makes of it
+    /// says how much of that the runs were counted for.
+    private func busyDesk(
+        rates: [Int32: Double], extra: [ProcessSnapshot] = [], lines: [Int32: [String]] = [:],
+        sockets: FixedConnections? = nil, files: (any LoadPlaceFiles)? = nil, open: (any OpenFileIDReading)? = nil,
+        places: [ProcessSnapshot] = [wrapper]
+    ) async throws -> (DaemonFixture, RunningDaemon, LoadDesk) {
+        var host = FixtureHostConditions()
+        host.cpuPercent = MachineCPUShare(percent: 100)
+        let (fixture, running) = try await start(
+            extra: extra, sockets: sockets, rates: rates, lines: lines, host: host, files: files, open: open)
+        _ = try await Self.makeTheSessionOwn(running.daemon)
+        for wrapper in places { try await takePlace(running, wrapper) }
+        try await cycles(40, fixture, running)
+        return (fixture, running, try XCTUnwrap(running.daemon.loadDeskWiring.desk))
+    }
+
+    private func answer(_ desk: LoadDesk, _ fixture: DaemonFixture) async -> MachineRoom.Answer {
+        await desk.room.answer(at: fixture.clock.now(), usual: LoadShare(cpus: 1, memoryMB: 1))
+    }
+
+    func testWhatIsNotTheRunsKeepsTheMachineBusy() async throws {
+        let (fixture, running, desk) = try await busyDesk(rates: [5_353: Self.ncpu * 0.4])
+        defer { fixture.remove() }
+        let busy = await answer(desk, fixture)
+        XCTAssertEqual(busy, .busy(.cores(Int((Self.ncpu * 0.6).rounded()))))
+        times?.set(5_353, to: Self.ncpu * 0.6)
+        try await cycles(40, fixture, running)
+        let usual = await answer(desk, fixture)
+        XCTAssertEqual(usual, .usual)
+        await running.runtime.shutdown()
+    }
+
+    /// An emulator or a simulator is nobody's run, though a run started it;
+    /// another machine of `qemu` is the run's.
+    func testAnEmulatorOfARunIsNotTheRuns() async throws {
+        let simulator = Self.process(
+            pid: 5_710, parent: 5_252, ago: 30, path: "/Library/Developer/launchd_sim", basename: "launchd_sim")
+        let app = Self.process(pid: 5_711, parent: 5_710, ago: 20, path: "/sim/App", basename: "App")
+        for (extra, burning, line, isBusy) in [
+            ([Self.qemu], 5_700, Self.avdLine, true), ([Self.qemu], 5_700, ["qemu-system-aarch64", "-m", "4096"], false),
+            ([simulator, app], 5_711, [], true),
+        ] as [([ProcessSnapshot], Int32, [String], Bool)] {
+            let (fixture, running, desk) = try await busyDesk(
+                rates: [burning: Self.ncpu], extra: extra, lines: [5_700: line])
+            defer { fixture.remove() }
+            let found = await answer(desk, fixture)
+            XCTAssertEqual(found, isBusy ? .busy(.cores(Int(Self.ncpu))) : .usual, "\(extra[0].basename) \(line)")
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// Its time went to the run that started it, all at once.
+    func testTheCycleAnEmulatorEndedInIsNotMeasured() async throws {
+        let (fixture, running, desk) = try await busyDesk(
+            rates: [5_700: 1], extra: [Self.qemu], lines: [5_700: Self.avdLine])
+        defer { fixture.remove() }
+        let before = await desk.room.measuredTill
+        XCTAssertEqual(before, fixture.clock.now())
+        fixture.processProvider.list(Self.table)
+        try await cycles(1, fixture, running)
+        let last = await desk.room.measuredTill
+        XCTAssertEqual(last, before)
+        try await cycles(1, fixture, running)
+        let next = await desk.room.measuredTill
+        XCTAssertEqual(next, fixture.clock.now())
+        await running.runtime.shutdown()
+    }
+
+    /// A Kotlin daemon serves two builds: its cores are taken away once.
+    func testADaemonOfTwoRunsIsCountedOnce() async throws {
+        let second = Self.process(pid: 5_800, parent: 4_242, ago: 60, path: Self.wrapperPath, basename: "saqlume-run")
+        let step = Self.process(pid: 5_801, parent: 5_800, ago: 40, path: Self.javaPath, basename: "java")
+        let daemon = Self.process(pid: 8_000, parent: 1, ago: 9_000, path: Self.javaPath, basename: "java")
+        let sockets = FixedConnections([
+            5_555: .init(links: [.init(local: 54_200, remote: 53_800)]),
+            5_801: .init(links: [.init(local: 54_201, remote: 53_800)]),
+            8_000: .init(
+                listening: [53_800], links: [.init(local: 53_800, remote: 54_200), .init(local: 53_800, remote: 54_201)]),
+        ])
+        let (fixture, running, desk) = try await busyDesk(
+            rates: [8_000: Self.ncpu * 0.3], extra: [second, step, daemon], lines: [8_000: Self.gradleLine],
+            sockets: sockets, places: [Self.wrapper, second])
+        defer { fixture.remove() }
+        let holders = await desk.state().holders.count
+        XCTAssertEqual(holders, 2)
+        let found = await answer(desk, fixture)
+        XCTAssertEqual(found, .busy(.cores(Int((Self.ncpu * 0.7).rounded()))))
+        await running.runtime.shutdown()
+    }
+
+    /// The run of a place of the file queue is the parent of the `perl` that
+    /// holds it. While nobody is found to hold it the cycle is not measured,
+    /// and a `perl` that waited is found once it has the place.
+    func testARunOfTheFileQueueIsTheRuns() async throws {
+        let script = Self.process(pid: 9_000, parent: 1, ago: 500, path: "/bin/bash", basename: "bash")
+        let perl = Self.process(pid: 9_001, parent: 9_000, ago: 400, path: "/usr/bin/perl", basename: "perl")
+        let work = Self.process(pid: 9_002, parent: 9_000, ago: 300, path: "/usr/bin/swift", basename: "swift")
+        let files = OnePlaceTaken(place: 2)
+        let open = HandOpenFiles()
+        let (fixture, running, desk) = try await busyDesk(
+            rates: [9_002: Self.ncpu * 0.9], extra: [script, perl, work], files: files, open: open, places: [])
+        defer { fixture.remove() }
+        let unknown = await desk.room.looks
+        XCTAssertEqual(unknown, 0)
+        open.set(perl.identity, [OnePlaceTaken.file])
+        try await cycles(40, fixture, running)
+        var found = await answer(desk, fixture)
+        XCTAssertEqual(found, .usual)
+        times?.set(9_002, to: Self.ncpu * 0.1)
+        try await cycles(40, fixture, running)
+        found = await answer(desk, fixture)
+        XCTAssertEqual(found, .busy(.cores(Int((Self.ncpu * 0.9).rounded()))))
+        await running.runtime.shutdown()
+    }
+
+    /// A run that asks for nothing for ten minutes does no work, in the desk
+    /// or past it.
+    func testRunsThatDoNoWorkAreKnown() async throws {
+        let script = Self.process(pid: 9_000, parent: 1, ago: 500, path: "/bin/bash", basename: "bash")
+        let perl = Self.process(pid: 9_001, parent: 9_000, ago: 400, path: "/usr/bin/perl", basename: "perl")
+        let open = HandOpenFiles()
+        open.set(perl.identity, [OnePlaceTaken.file])
+        let (fixture, running, desk) = try await busyDesk(
+            rates: [:], extra: [script, perl], files: OnePlaceTaken(place: 2), open: open)
+        defer { fixture.remove() }
+        var quiet = await (desk.book.quiet.count, desk.book.quietPlaces)
+        XCTAssertEqual(quiet.0, 0)
+        XCTAssertEqual(quiet.1, [])
+        try await cycles(90, fixture, running)
+        quiet = await (desk.book.quiet.count, desk.book.quietPlaces)
+        XCTAssertEqual(quiet.0, 1)
+        XCTAssertEqual(quiet.1, [2])
+        await running.runtime.shutdown()
+    }
+
+    /// The machine cannot list its processes: the desk hears how memory is.
+    func testMemoryIsHeardWithNoListOfProcesses() async throws {
+        var host = FixtureHostConditions()
+        host.memoryPressure = .critical
+        let (fixture, running) = try await start(host: host)
+        defer { fixture.remove() }
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        fixture.clock.advance(by: 300)
+        let stale = await answer(desk, fixture)
+        XCTAssertEqual(stale, .usual)
+        fixture.processProvider.fail(with: SystemProcessError.couldNotRun)
+        try await cycles(1, fixture, running)
+        let heard = await answer(desk, fixture)
+        XCTAssertEqual(heard, .busy(.memory))
+        await running.runtime.shutdown()
+    }
+
     // MARK: - Helpers
 
     private static let javaPath = "/opt/homebrew/opt/openjdk/bin/java"
@@ -455,13 +615,18 @@ final class LoadRunDaemonTests: XCTestCase {
 
     private func start(
         language: AppLanguage = .en, extra: [ProcessSnapshot] = [], sockets: FixedConnections? = nil,
-        rates: [Int32: Double]? = nil, burned: [Int32: Double] = [:], lines: [Int32: [String]] = [:]
+        rates: [Int32: Double]? = nil, burned: [Int32: Double] = [:], lines: [Int32: [String]] = [:],
+        host: FixtureHostConditions = FixtureHostConditions(), files: (any LoadPlaceFiles)? = nil,
+        open: (any OpenFileIDReading)? = nil
     ) async throws -> (DaemonFixture, RunningDaemon) {
         let fixture = try DaemonFixture(
             clock: FixtureClock(Self.now),
             settings: Settings(sleepMode: .off, monitoringEnabled: true, language: language),
+            host: host,
             processes: [Self.table + extra],
             signalsRetireProcesses: false)
+        fixture.loadPlaceFiles = files
+        fixture.openFileIDs = open
         let times = BurningTimes(clock: fixture.clock, since: Self.now, rates: rates ?? [
             6_001: Self.ncpu, 5_353: Self.wrapperTree / 3, 5_555: Self.wrapperTree * 2 / 3,
         ], burned: burned)
@@ -479,10 +644,10 @@ final class LoadRunDaemonTests: XCTestCase {
     }
 
     /// The wrapper takes a place and locks it: a holder whose root is it.
-    private func takePlace(_ running: RunningDaemon) async throws {
+    private func takePlace(_ running: RunningDaemon, _ wrapper: ProcessSnapshot = wrapper) async throws {
         nextConnection += 1
         running.daemon.connectionOpened(nextConnection)
-        let context = RequestContext(callerIdentity: Self.wrapper.identity, connection: nextConnection)
+        let context = RequestContext(callerIdentity: wrapper.identity, connection: nextConnection)
         let granted = try await running.daemon.handle(.takeLoadPlace(LoadPlaceRequest(
             label: "check", command: ["scripts/check.sh"], cwd: "/private/project")), context: context)
         guard case let .string(token)? = granted.payload["token"] else { return XCTFail("\(granted.payload)") }
@@ -569,6 +734,32 @@ private final class BurningTimes: RunTimeReading, @unchecked Sendable {
         for (pid, rate) in starving { waited[pid, default: 0] += rate * elapsed }
         last = now
     }
+}
+
+/// Two places, one of them held by somebody past the desk.
+private struct OnePlaceTaken: LoadPlaceFiles {
+    static let file = LoadFileID(device: 1, inode: 570)
+
+    let place: Int
+
+    func probe(_ places: [Int]) -> LoadPlaceProbe {
+        LoadPlaceProbe(
+            available: true, free: places.filter { $0 != place },
+            taken: places.contains(place) ? [LoadTakenPlace(place: place, label: "check")] : [])
+    }
+
+    func fileIDs(_ places: [Int]) -> Set<LoadFileID> { places.contains(place) ? [Self.file] : [] }
+
+    func beyond(_ places: Int) -> [Int] { [] }
+}
+
+private final class HandOpenFiles: OpenFileIDReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var open: [ProcessIdentity: Set<LoadFileID>] = [:]
+
+    func set(_ process: ProcessIdentity, _ files: Set<LoadFileID>) { lock.withLock { open[process] = files } }
+
+    func fileIDs(of identity: ProcessIdentity) -> Set<LoadFileID> { lock.withLock { open[identity] ?? [] } }
 }
 
 /// Sockets a case made up, which it may change between cycles, and whose

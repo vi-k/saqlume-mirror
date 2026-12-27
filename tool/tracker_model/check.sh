@@ -56,10 +56,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${HERE}" || exit 2
 
 # TLC, its download, and a world that passed before on the same files:
-# ../tla/model_check.sh, loaded from a copy of its own for the run, which
-# every world of the run loads and hashes too (task 244): an edit of it
-# while the run goes is the next run's.
-mkdir -p "build/run.$$" && cp "${HERE}/../tla/model_check.sh" "build/run.$$/model_check.sh" || exit 2
+# ../tla/model_check.sh and ../tla/model_world.sh, loaded from copies of
+# their own for the run; every world of the run loads and hashes the copy
+# of model_world.sh too (tasks 244, 578): an edit of either while the run
+# goes is the next run's.
+mkdir -p "build/run.$$" && cp "${HERE}"/../tla/model_{check,world}.sh "build/run.$$/" || exit 2
 MODEL_LIB_HOME="${HERE}/../tla"
 # shellcheck source-path=SCRIPTDIR source=../tla/model_check.sh
 source "build/run.$$/model_check.sh"

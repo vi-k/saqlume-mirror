@@ -30,6 +30,8 @@ struct RawHostCounters: Equatable, Sendable {
     let compressedPages: UInt64
     let swapOutPages: UInt64
     let memoryTotalBytes: UInt64
+    /// By the system's own estimate; nil when it gives none.
+    let memoryAvailableBytes: UInt64?
     let memoryPressure: MemoryPressureLevel
     let thermalState: ThermalLevel
     let diskFreeBytes: UInt64
@@ -50,6 +52,7 @@ struct RawHostCounters: Equatable, Sendable {
         compressedPages: UInt64,
         swapOutPages: UInt64,
         memoryTotalBytes: UInt64,
+        memoryAvailableBytes: UInt64? = nil,
         memoryPressure: MemoryPressureLevel,
         thermalState: ThermalLevel,
         diskFreeBytes: UInt64,
@@ -69,6 +72,7 @@ struct RawHostCounters: Equatable, Sendable {
         self.compressedPages = compressedPages
         self.swapOutPages = swapOutPages
         self.memoryTotalBytes = memoryTotalBytes
+        self.memoryAvailableBytes = memoryAvailableBytes
         self.memoryPressure = memoryPressure
         self.thermalState = thermalState
         self.diskFreeBytes = diskFreeBytes
@@ -129,7 +133,8 @@ struct HostMetricsProvider: Sendable {
             thermalState: current.thermalState,
             diskFreeBytes: current.diskFreeBytes,
             diskFreePercent: diskFreePercent,
-            userProcessCount: current.userProcessCount
+            userProcessCount: current.userProcessCount,
+            memoryAvailableBytes: current.memoryAvailableBytes
         )
     }
 

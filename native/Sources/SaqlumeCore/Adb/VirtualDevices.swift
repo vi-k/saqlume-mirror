@@ -70,6 +70,15 @@ struct VirtualDevices: Sendable {
             .sorted()
     }
 
+    /// What the name of an emulator begins with, and the process every program
+    /// of a simulator is under.
+    static let emulatorPrefix = "qemu-system-"
+    static let simulatorRoot = "launchd_sim"
+
+    /// Whether the words are the command line of an emulator, and not of
+    /// another machine `qemu` runs.
+    static func isEmulator(_ line: [String]) -> Bool { !avdWindows(commandLines: [line]).isEmpty }
+
     /// The emulator proper is `qemu-system-<arch>`, and `-headless` when it was
     /// started with `-no-window`. The `emulator` launcher that started it stays
     /// alive with the same arguments and has no window of its own, so it is not
@@ -78,7 +87,7 @@ struct VirtualDevices: Sendable {
         var windows: [String: Bool] = [:]
         for line in commandLines {
             guard let program = line.first.map({ ($0 as NSString).lastPathComponent }),
-                  program.hasPrefix("qemu-system-"),
+                  program.hasPrefix(emulatorPrefix),
                   let flag = line.firstIndex(of: "-avd"),
                   flag + 1 < line.count else { continue }
             let headless = program.hasSuffix("-headless") || line.contains("-no-window")

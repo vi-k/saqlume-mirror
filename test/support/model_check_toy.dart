@@ -1,4 +1,5 @@
-/// The toy model the cases of `tool/tla/model_check.sh` stand: a model of
+/// The toy model the cases of `tool/tla/model_check.sh` and of
+/// `tool/tla/model_world.sh`, which it loads, stand: a model of
 /// their own in a repository of their own, with a script that checks a
 /// world by saying so instead of running TLC, a `java` that says the
 /// version a case asks for and a jar standing for TLC's (task 141).
@@ -15,6 +16,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 final library = File('tool/tla/model_check.sh').absolute.path;
+final worldLibrary = File('tool/tla/model_world.sh').absolute.path;
 late Directory root;
 late String model;
 late Map<String, String> base;
@@ -103,12 +105,13 @@ void setUpToyModel() {
     final sum = await Process.run('shasum', ['-a', '256', jar.path]);
     File('${root.path}/tla/model_check.sh')
       ..createSync(recursive: true)
-      ..writeAsStringSync(
-        File(library).readAsStringSync().replaceFirst(
-          RegExp('^TLC_SHA256=.*\$', multiLine: true),
-          'TLC_SHA256=${(sum.stdout as String).split(' ').first}',
-        ),
-      );
+      ..writeAsStringSync(File(library).readAsStringSync());
+    File('${root.path}/tla/model_world.sh').writeAsStringSync(
+      File(worldLibrary).readAsStringSync().replaceFirst(
+        RegExp('^TLC_SHA256=.*\$', multiLine: true),
+        'TLC_SHA256=${(sum.stdout as String).split(' ').first}',
+      ),
+    );
     // Java as FAKE_JAVA says, or the file .java beside the model, failing
     // when it says fail.
     final bin = Directory('${root.path}/.bin')..createSync();
@@ -206,6 +209,9 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 cd "${HERE}" || exit 2
 source "${LIB}"
+# SHELL_SET: how the run's shell is set, as an edit of the library may (task
+# 578).
+eval "${SHELL_SET:-}"
 '''
           '$_runWrappers'
           r'''model_begin "${HERE}" "$@"
@@ -334,7 +340,8 @@ void useCheckFiles() {
 set -uo pipefail
 HERE="\$(cd "\$(dirname "\$0")" && pwd)"
 cd "\${HERE}" || exit 2
-mkdir -p "build/run.\$\$" && cp "\${LIB}" "build/run.\$\$/model_check.sh" || exit 2
+mkdir -p "build/run.\$\$" &&
+  cp "\${LIB}" "\$(dirname "\${LIB}")/model_world.sh" "build/run.\$\$/" || exit 2
 MODEL_LIB_HOME="\$(dirname "\${LIB}")"
 source "build/run.\$\$/model_check.sh"
 ${_runWrappers}model_begin "\${HERE}" "\$@"
@@ -379,7 +386,7 @@ check_world() {
     case "\${DO:-}" in
       own) echo touched >>traces.jsonl ;;
       world) echo "# edited" >>"$r/toy_model/check_world.sh" ;;
-      lib) echo "LIB_EDITED=1" >>"$r/tla/model_check.sh" ;;
+      lib) echo "LIB_EDITED=1" >>"$r/tla/model_world.sh" ;;
     esac
   fi
   [[ ! -e "$r/.fail-\${1//\\//-}" ]]

@@ -15,6 +15,8 @@ struct SettingsQuestion: Equatable, Sendable {
 struct SettingChangeRequest: Equatable, Sendable {
     let key: String
     var value: JSONValue?
+    /// What a session made the new value from (task 561).
+    var from: JSONValue?
     /// Back to the default.
     var reset = false
     /// Say what it would do and change nothing.
@@ -65,7 +67,7 @@ extension LiveHelperDaemon {
         // One with no name of its own yet has asked for nothing.
         let agent = try? await trackerAgent(context)
         let waiting: SettingAsk? = if case let .object(session) = caller, case let .string(row)? = session["id"] {
-            settingAsks.waiting(of: row)
+            settingAsks.waiting(of: SettingAsk.Session.seat(row: row, holder: agent?.holder))
         } else { nil }
         await desk.look(now: true)
         let journal = await desk.journal
@@ -79,6 +81,8 @@ extension LiveHelperDaemon {
         let values = try await settingValues()
         let around = settingSurroundings()
         let catalog = values.catalog
+        // Asked of the window, so only for one who asks about these.
+        let installed = await installed(for: asked.keys ?? [])
         let specs = try asked.keys.map { keys in
             try keys.map { key in
                 guard let spec = catalog[key] else { throw SettingRefusal.unknown(key) }
@@ -125,6 +129,7 @@ extension LiveHelperDaemon {
             "other": .array(problems.filter { $0.kind == .unknown }.prefix(Self.settingProblemsShown)
                 .compactMap { $0.key.map(JSONValue.string) }),
         ]
+        payload["installed"] = installed.map(JSONValue.object)
         payload["file_trouble"] = settled.trouble.map { .string($0.words) }
         return HelperRouteResponse(type: "settings", payload: payload)
     }
@@ -140,12 +145,14 @@ extension LiveHelperDaemon {
         let catalog = await desk.values.catalog
         guard let spec = catalog[asked.key] else { throw SettingRefusal.unknown(asked.key) }
         if spec.lock != .none { return try await askForSetting(asked, spec, by: caller, context: context) }
-        let value = try await askedValue(asked)
+        let from = try wholeList(asked, spec, host: catalog.host)
+        let (value, unchecked) = try await installedValue(
+            try await askedValue(asked), of: spec, in: await desk.values)
 
         let outcome: SettingsDesk.Outcome
         do {
             if asked.preview {
-                outcome = try await desk.preview(asked.key, to: value)
+                outcome = try await desk.preview(asked.key, to: value, from: from)
             } else {
                 let agent = try await trackerAgent(context)
                 var heard = heardPrompts(heardBy: agent.holder, process: agent.process)
@@ -154,7 +161,7 @@ extension LiveHelperDaemon {
                     heard += await place.desk.heardWords(
                         heardBy: agent.holder, process: agent.process, sinceTaken: true)
                 }
-                outcome = try await changeSetting(asked.key, to: value) { [heard] last in
+                outcome = try await changeSetting(asked.key, to: value, from: from) { [heard] last in
                     SettingPermission.words(asked.quote, since: last, among: heard).map {
                         .session(
                             id: agent.holder, name: agent.title,
@@ -192,8 +199,26 @@ extension LiveHelperDaemon {
         if asked.key == Setting.runsAtOnce.key, let runs = await loadDeskWiring.desk?.state().holders.count, runs > 0 {
             note += " \(runs) \(runs == 1 ? "run" : "runs") under way go on to the end with the share they began with."
         }
+        if let more = unchecked { note += " \(more)" }
         payload["note"] = .string(note)
         return HelperRouteResponse(type: "setting_set", payload: payload)
+    }
+
+    /// What a new list was made from. A session names all of a list and says
+    /// that, or two of them would each undo what the other was asked for.
+    private func wholeList(
+        _ asked: SettingChangeRequest, _ spec: SettingSpec, host: SettingHost
+    ) throws(SettingRefusal) -> SettingValue? {
+        let kind = spec.kind(host)
+        if kind.isList, let json = asked.value {
+            guard let read = kind.read(json) else { throw .notAllowed(spec.key, kind.allowed) }
+            let missing = kind.missing(in: read.given)
+            guard missing.isEmpty else { throw .incomplete(spec.key, missing) }
+            guard asked.from != nil else { throw .noFrom(spec.key) }
+        }
+        guard let json = asked.from else { return nil }
+        guard let from = kind.reading(json) else { throw .notAllowed("from of \(spec.key)", kind.allowed) }
+        return from
     }
 
     private static func wire(_ value: JSONValue, at moment: Date) -> JSONValue {
@@ -270,6 +295,14 @@ enum SettingRefusal: Error, Equatable, Sendable {
     case notAllowed(String, String)
     case ownerWord(String)
     case ownerOnly(String)
+    /// A list that leaves these out.
+    case incomplete(String, [String])
+    /// A list, and no word of what it was made from.
+    case noFrom(String)
+    /// It is this now, and not what the new value was made from.
+    case movedOn(String, SettingValue)
+    /// This computer has none such; what it has.
+    case notInstalled(String, String)
     /// Of a setting under the owner's lock (task 560).
     case noReason(String)
     case refused(String, Date)
@@ -284,6 +317,7 @@ enum SettingRefusal: Error, Equatable, Sendable {
         case let .notAllowed(key, allowed): self = .notAllowed(key, allowed)
         case let .ownerWord(key): self = .ownerWord(key)
         case let .ownerOnly(key): self = .ownerOnly(key)
+        case let .movedOn(key, value): self = .movedOn(key, value)
         case let .needs(key, _): self = .notAllowed(key, "off until what it needs is there")
         case .file(.busy): self = .busy
         case let .file(failure): self = .file(failure.words)
@@ -299,6 +333,10 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .notAllowed: "setting_not_allowed"
         case .ownerWord: "setting_owner_word"
         case .ownerOnly: "setting_owner_only"
+        case .incomplete: "setting_not_allowed"
+        case .noFrom: "setting_no_from"
+        case .movedOn: "setting_moved_on"
+        case .notInstalled: "setting_not_installed"
         case .noReason: "setting_no_reason"
         case .refused: "setting_refused"
         case .askGone: "setting_ask_gone"
@@ -321,6 +359,18 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
                 + "this session, or in the feed of what it holds, since \(key) was last changed."
         case let .ownerOnly(key):
             "Nothing changed: \(key) limits the agents themselves, and only the owner's press changes it."
+        case let .incomplete(key, missing):
+            "Nothing changed: \(key) is a whole list, and these are not in it: \(missing.joined(separator: ", ")). "
+                + "Take the value describe_settings gives, change in it what the owner asked for and send all of it."
+        case let .noFrom(key):
+            "Nothing changed: \(key) is a list, and another session may change it too. Give in from the value "
+                + "describe_settings gave you, the one you made the new list from. If set_setting has no from here, "
+                + "this session began before Saqlume was updated, and can change lists once it is restarted."
+        case let .movedOn(key, value):
+            "Nothing changed: \(key) is no longer what you made the new value from. It is \(value.literal) now: "
+                + "make the owner's change in that and send it, with that in from."
+        case let .notInstalled(key, has):
+            "Nothing changed: this computer has no such value for \(key). It has: \(has)."
         case let .noReason(key):
             "Nothing changed: \(key) limits the agents themselves, and the owner is asked about it. Say in why, in "
                 + "their language and in one or two sentences, what you need it for: they read it beside the buttons."
@@ -365,13 +415,17 @@ extension SettingApplies {
 extension SettingKind {
     /// The value an agent gave: one that wrote a number or a flag as a string
     /// is understood, which a line of the file is not.
-    func reading(_ json: JSONValue) -> SettingValue? {
+    func reading(_ json: JSONValue) -> SettingValue? { read(json)?.taken }
+
+    /// The same, beside what was given: a list there is as short as it came.
+    func read(_ json: JSONValue) -> (given: SettingValue, taken: SettingValue)? {
         guard let value = SettingValue(json) else { return nil }
-        if let taken = taking(value) { return taken }
+        if let taken = taking(value) { return (value, taken) }
         guard case let .text(text) = value,
-              let inner = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
+              let inner = (try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))).flatMap(SettingValue.init),
+              let taken = taking(inner)
         else { return nil }
-        return SettingValue(inner).flatMap(taking)
+        return (inner, taken)
     }
 }
 

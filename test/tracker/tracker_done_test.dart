@@ -64,7 +64,7 @@ void main() {
       each.item.number,
   ];
 
-  test('what closed within a day, the latest first', () {
+  test('what closed within a day, the first closed first', () {
     expect(
       done(
         [item(3, ago: const Duration(hours: 2)), item(4, status: 'working')],
@@ -75,13 +75,13 @@ void main() {
           row(6, ago: const Duration(hours: 24)),
         ],
       ),
-      [2, 3, 1, 5],
+      [5, 1, 3, 2],
     );
   });
 
-  test('of one moment the later close first, then the greater number', () {
-    expect(done([], [row(1, closeOrder: 7), row(2, closeOrder: 6)]), [1, 2]);
-    expect(done([], [row(1), row(2)]), [2, 1]);
+  test('of one moment the earlier close first, then the lesser number', () {
+    expect(done([], [row(1, closeOrder: 7), row(2, closeOrder: 6)]), [2, 1]);
+    expect(done([], [row(2), row(1)]), [1, 2]);
   });
 
   test('no task dropped, no release, no periodic task', () {
@@ -132,7 +132,7 @@ void main() {
           row(41, epic: 40, ago: const Duration(hours: 3)),
         ],
       ),
-      [30, 21, 41],
+      [41, 21, 30],
     );
   });
 
@@ -197,9 +197,9 @@ void main() {
       ))
         each.item.number,
     ];
-    expect(mine(shown: {'20-x'}), [3, 11, 1]);
-    expect(mine(shown: const {}), [3, 11, 21, 1]);
-    expect(mine(kept: trackerDoneKept, shown: {'20-x'}), [3, 11]);
+    expect(mine(shown: {'20-x'}), [1, 11, 3]);
+    expect(mine(shown: const {}), [1, 21, 11, 3]);
+    expect(mine(kept: trackerDoneKept, shown: {'20-x'}), [11, 3]);
   });
 
   test('with no term it turns at midnight alone', () {

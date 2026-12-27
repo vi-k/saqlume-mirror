@@ -23,6 +23,8 @@ actor SettingsDesk {
         case ownerWord(String)
         /// It cannot be so until what it needs is there.
         case needs(String, SettingNeed)
+        /// It is no longer what the new value was made from, but this.
+        case movedOn(String, SettingValue)
         case file(SettingsStore.Failure)
     }
 
@@ -70,7 +72,12 @@ actor SettingsDesk {
         stood = clock()
         known = store.stamp()
         let settled = SettingsReading.settle(store.read(), before: journal.inForce(catalog), catalog: catalog)
-        Self.note(settled, in: &journal, catalog: catalog, at: clock(), trouble: trouble)
+        let now = clock()
+        // An edit made while no helper ran is as old as the file: noted as of
+        // this start, it would be newer than what the owner pressed after it.
+        Self.note(
+            settled, in: &journal, catalog: catalog, at: now,
+            edited: known.map(\.modified).flatMap { $0 <= now ? $0 : nil }, trouble: trouble)
         self.journal = journal
         self.settled = settled
         read = settled
@@ -226,14 +233,17 @@ actor SettingsDesk {
     /// Writes into the journal what the file changed and the journal lacks.
     private static func note(
         _ settled: SettingsReading.Settled, in journal: inout SettingsJournal, catalog: SettingCatalog, at now: Date,
-        trouble: (any Error) -> Void
+        edited: Date? = nil, trouble: (any Error) -> Void
     ) {
         for spec in catalog.specs where spec.lock == .none {
-            let was = journal.last(of: spec.key)?.now
+            let last = journal.last(of: spec.key)
+            let was = last?.now
             let value = settled.changed[spec.key]
             guard value != was else { continue }
+            // A file older than the change before it was put there since.
+            let at = edited.flatMap { edited in last.map { edited >= $0.at } ?? true ? edited : nil } ?? now
             do {
-                try journal.add(SettingChange(at: now, key: spec.key, was: was, now: value, by: .file))
+                try journal.add(SettingChange(at: at, key: spec.key, was: was, now: value, by: .file))
             } catch { trouble(error) }
         }
     }
@@ -281,8 +291,13 @@ actor SettingsDesk {
     /// The same by whom `author` says, given the last change of `key` somebody
     /// chose: nil is nobody allowed. Asked within the turn that writes, so no other change
     /// comes in between; not asked when there is nothing to change.
+    ///
+    /// `from` is the value the new one was made from: somebody changed it
+    /// since, and nothing is written. `chosen` is when the owner chose it,
+    /// where that was earlier than now.
     func change(
-        _ key: String, to value: SettingValue?, by author: @Sendable (SettingChange?) -> SettingChange.Author?
+        _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
+        by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> Outcome {
         let (spec, wanted) = try taking(key, value)
         let catalog = values.catalog
@@ -297,6 +312,7 @@ actor SettingsDesk {
         if stands, was == now, value != nil || values.changed[key] == nil {
             return Outcome(was: was, now: now, changed: false)
         }
+        if let from, spec.kind(catalog.host).taking(from) != was { throw Refusal.movedOn(key, was) }
         guard let author = author(journal.lastChosen(key)) else { throw Refusal.ownerWord(key) }
         do {
             try store.change { SettingsFile.replacing(key, with: wanted, in: $0) }
@@ -304,7 +320,9 @@ actor SettingsDesk {
             throw Refusal.file(error)
         }
         // A spoiled line put right to what was in force is no change of it.
-        if read.changed[key] != wanted { note(key, was: read.changed[key], now: wanted, by: author) }
+        if read.changed[key] != wanted {
+            note(key, was: read.changed[key], now: wanted, by: author, at: chosen.map { min($0, clock()) })
+        }
         await take()
         return Outcome(was: was, now: values.value(of: key) ?? now, changed: true)
     }
@@ -313,16 +331,16 @@ actor SettingsDesk {
     /// owner's lock, which the helper keeps with its state.
     func note(
         _ key: String, was: SettingValue?, now: SettingValue?, by author: SettingChange.Author,
-        askedBy: SettingChange.Asker? = nil, refused: SettingValue? = nil
+        askedBy: SettingChange.Asker? = nil, refused: SettingValue? = nil, at moment: Date? = nil
     ) {
         do {
             try journal.add(SettingChange(
-                at: clock(), key: key, was: was, now: now, by: author, askedBy: askedBy, refused: refused))
+                at: moment ?? clock(), key: key, was: was, now: now, by: author, askedBy: askedBy, refused: refused))
         } catch { trouble(error) }
     }
 
     /// Puts into the file the settings of `former` it has no line of: they
-    /// come from `settings.json` (task 559). In one writing, so an interrupted
+    /// come from `settings.json` (task 559) or the window's memory (task 561). In one writing, so an interrupted
     /// move is begun anew with nothing half done.
     func adopt(_ former: [String: SettingValue]) async throws(SettingsStore.Failure) {
         let catalog = values.catalog
@@ -340,12 +358,37 @@ actor SettingsDesk {
         await take()
     }
 
+    /// Whether the window's own settings were moved into the file. Said by a
+    /// file of its own: a helper of before writes its state anew and would
+    /// drop a field it does not know, and the move would be made again.
+    var windowMoved: Bool { FileManager.default.fileExists(atPath: Self.windowMovedURL(store).path) }
+
+    /// Moves what the window kept before the file, `former`, and marks it.
+    func moveWindow(_ former: [String: SettingValue]) async throws(SettingsStore.Failure) {
+        if !former.isEmpty { try await adopt(former) }
+        try markWindowMoved()
+    }
+
+    private func markWindowMoved() throws(SettingsStore.Failure) {
+        do {
+            try Data().write(to: Self.windowMovedURL(store), options: .atomic)
+        } catch { throw .notWritten(error.localizedDescription) }
+    }
+
+    private static func windowMovedURL(_ store: SettingsStore) -> URL {
+        store.url.deletingLastPathComponent().appendingPathComponent("window-settings-moved")
+    }
+
     /// What a change would make of `key`, with nothing changed.
-    func preview(_ key: String, to value: SettingValue?) async throws -> Outcome {
+    func preview(_ key: String, to value: SettingValue?, from: SettingValue? = nil) async throws -> Outcome {
         let (spec, wanted) = try taking(key, value)
         await look(now: true)
         let byDefault = spec.byDefault(values.catalog.host)
-        return Outcome(was: values.value(of: key) ?? byDefault, now: wanted ?? byDefault, changed: false)
+        let was = values.value(of: key) ?? byDefault
+        if let from, was != wanted ?? byDefault, spec.kind(values.catalog.host).taking(from) != was {
+            throw Refusal.movedOn(key, was)
+        }
+        return Outcome(was: was, now: wanted ?? byDefault, changed: false)
     }
 
     /// The setting and what its line would say: nil for no line.

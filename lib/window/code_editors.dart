@@ -28,14 +28,32 @@ final class CodeEditors extends ChangeNotifier {
   });
 
   /// Through the host's `CodeEditors`.
-  factory CodeEditors.native(WindowController window, NativeControl native) =>
-      CodeEditors(
-        remembered: () => window.layout.codeEditor,
-        remember: window.setCodeEditor,
-        find: native.codeEditors,
-        open: (editor, path, {line, column}) =>
-            native.openInCodeEditor(editor, path, line: line, column: column),
-      );
+  factory CodeEditors.native(WindowController window, NativeControl native) {
+    final editors = CodeEditors(
+      remembered: () => window.layout.codeEditor,
+      remember: window.setCodeEditor,
+      find: native.codeEditors,
+      open: (editor, path, {line, column}) =>
+          native.openInCodeEditor(editor, path, line: line, column: column),
+    );
+    // A session or a hand in the settings file may choose it too (task 561).
+    window
+        .watch((layout) => layout.codeEditor)
+        .addListener(editors._chosenElsewhere);
+    return editors;
+  }
+
+  void _chosenElsewhere() {
+    if (!_gone) notifyListeners();
+  }
+
+  var _gone = false;
+
+  @override
+  void dispose() {
+    _gone = true;
+    super.dispose();
+  }
 
   /// No editor at all: where nothing asks the host, as in a case that does
   /// not look at editors.

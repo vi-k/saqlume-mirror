@@ -270,11 +270,38 @@ final class PlaceWatchDaemonTests: XCTestCase {
         XCTAssertEqual(note?.contains("the project's queue \"landing\""), true, note ?? "none")
     }
 
+    /// A run waits in a project's queue, whose holder waits for a place of a
+    /// run, on a busy machine (task 570): the first does no work, so the
+    /// second goes, and nobody is refused as in a circle.
+    func testARunThatWaitsInAQueueKeepsNobodyFromABusyMachine() async throws {
+        var host = FixtureHostConditions()
+        host.cpuPercent = MachineCPUShare(percent: 100)
+        try await start(queues: ["landing"], host: host)
+        let desk = try XCTUnwrap(running.daemon.loadDeskWiring.desk)
+        await desk.setPlaces(2)
+        let run = try await hold(Self.holder)
+        try await minutes(4)
+        let landing = try await hold(Self.waiter, inQueue: "landing")
+        try await wait(Self.waiter, within: [landing])
+        try await minutes(1)
+        var state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.token), [run], "one run is at work, and the machine is busy")
+        XCTAssertNotNil(state.busy)
+
+        try await wait(Self.inner, inQueue: "landing", within: [run])
+        try await minutes(1)
+        state = await desk.state()
+        XCTAssertEqual(state.holders.map(\.place), [1, 2])
+        XCTAssertEqual(state.waiting.count, 0)
+        XCTAssertNil(state.busy)
+    }
+
     // MARK: - Parts
 
-    private func start(queues: [String] = []) async throws {
+    private func start(queues: [String] = [], host: FixtureHostConditions = FixtureHostConditions()) async throws {
         fixture = try DaemonFixture(
             clock: FixtureClock(Self.now), settings: Settings(sleepMode: .off, monitoringEnabled: true, language: .en),
+            host: host,
             processes: [[
                 vendor == .codex ? Self.agent : Self.claude, Self.holder, Self.waiter, Self.inner,
             ]],
@@ -338,7 +365,8 @@ final class PlaceWatchDaemonTests: XCTestCase {
             callerIdentity: process.identity, thread: thread, connection: nextConnection)
         let request: HelperRouteRequest = queue.map {
             .takeQueuePlace(QueuePlaceRequest(
-                project: Self.project, queue: $0, label: "x", command: ["sleep", "1"], cwd: Self.project))
+                project: Self.project, queue: $0, label: "x", command: ["sleep", "1"], cwd: Self.project,
+                within: within))
         } ?? .takeLoadPlace(LoadPlaceRequest(
             label: "x", command: ["sleep", "1"], cwd: Self.project, within: within))
         return (try await running.daemon.handle(request, context: context), context)

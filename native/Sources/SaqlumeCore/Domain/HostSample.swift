@@ -67,6 +67,12 @@ struct HostSample: Codable, Equatable, Sendable {
     /// payloads written before this fact existed.
     let hasNameService: Bool?
 
+    /// What the system says it could give away before it has to swap (task
+    /// 570); nil when it does not say. `memoryUsedBytes` cannot tell it: on
+    /// macOS the cache of files is in it. Of this cycle alone: neither stored
+    /// nor published.
+    let memoryAvailableBytes: UInt64?
+
     /// A jointly observed lid and built-in screen state; nil means unavailable.
     let lidDisplayState: LidDisplayState?
 
@@ -85,7 +91,8 @@ struct HostSample: Codable, Equatable, Sendable {
         lidHeld: Bool = false,
         lidClosed: Bool = false,
         lidDisplayState: LidDisplayState? = nil,
-        hasNameService: Bool? = nil
+        hasNameService: Bool? = nil,
+        memoryAvailableBytes: UInt64? = nil
     ) throws {
         try Self.validateByteCounts(
             memoryUsedBytes: memoryUsedBytes,
@@ -112,6 +119,7 @@ struct HostSample: Codable, Equatable, Sendable {
         self.lidClosed = lidClosed
         self.lidDisplayState = lidDisplayState
         self.hasNameService = hasNameService
+        self.memoryAvailableBytes = memoryAvailableBytes
     }
 
     /// The same measurements with the lid stamped on them.
@@ -141,6 +149,7 @@ struct HostSample: Codable, Equatable, Sendable {
             lidClosed: closed,
             lidDisplayState: lidDisplayState,
             hasNameService: hasNameService,
+            memoryAvailableBytes: memoryAvailableBytes,
             validated: ()
         )
     }
@@ -164,6 +173,7 @@ struct HostSample: Codable, Equatable, Sendable {
             lidClosed: lidClosed,
             lidDisplayState: lidDisplayState,
             hasNameService: hasNameService,
+            memoryAvailableBytes: memoryAvailableBytes,
             validated: ()
         )
     }
@@ -187,6 +197,7 @@ struct HostSample: Codable, Equatable, Sendable {
         lidClosed: Bool,
         lidDisplayState: LidDisplayState?,
         hasNameService: Bool?,
+        memoryAvailableBytes: UInt64?,
         validated: Void
     ) {
         self.capturedAt = capturedAt
@@ -204,6 +215,7 @@ struct HostSample: Codable, Equatable, Sendable {
         self.lidClosed = lidClosed
         self.lidDisplayState = lidDisplayState
         self.hasNameService = hasNameService
+        self.memoryAvailableBytes = memoryAvailableBytes
     }
 
     private static let maxByteCount = UInt64(Int64.max)
@@ -248,6 +260,7 @@ struct HostSample: Codable, Equatable, Sendable {
         lidClosed = try container.decodeIfPresent(Bool.self, forKey: .lidClosed) ?? false
         lidDisplayState = try container.decodeIfPresent(LidDisplayState.self, forKey: .lidDisplayState)
         hasNameService = try container.decodeIfPresent(Bool.self, forKey: .hasNameService)
+        memoryAvailableBytes = nil
         try Self.validateByteCounts(
             memoryUsedBytes: memoryUsedBytes,
             memoryTotalBytes: memoryTotalBytes,

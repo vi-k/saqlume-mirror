@@ -38,11 +38,33 @@ struct LoadDeskState: Codable, Equatable, Sendable {
     /// before that order or after. Nil from a helper that takes none: a window
     /// draws no buttons for one.
     var orders: Int? = nil
+    /// How many runs may go beyond the places while the machine is free (task
+    /// 570); nil for none.
+    var extra: Int? = nil
+    /// A place is free, runs wait, and others keep the machine too busy to
+    /// give it.
+    var busy: LoadBusy? = nil
+}
+
+/// What keeps a free place from the waiters, on the wire (task 570): so many
+/// cores of so many are busy beside the runs, or the memory is short. One of a
+/// kind this build does not know has none of them.
+struct LoadBusy: Codable, Equatable, Sendable {
+    var cores: Int? = nil
+    var of: Int? = nil
+    var memory: Bool? = nil
+
+    init(_ why: MachineRoom.Busy, of ncpu: Int) {
+        switch why {
+        case .cores(let busy): (cores, of) = (busy, ncpu)
+        case .memory: memory = true
+        }
+    }
 }
 
 extension LoadDeskState {
     private enum CodingKeys: String, CodingKey {
-        case held, places, share, files, holders, waiting, outside, cpus, standing, orders
+        case held, places, share, files, holders, waiting, outside, cpus, standing, orders, extra, busy
     }
 
     /// One row of `outside`: a place, a session's run, or a row of a kind
@@ -77,7 +99,9 @@ extension LoadDeskState {
             cpus: try container.decodeIfPresent(Int.self, forKey: .cpus),
             sessionRuns: outside.compactMap { if case let .run(run) = $0 { run } else { nil } },
             standing: try container.decodeIfPresent([LoadDeskStanding].self, forKey: .standing) ?? [],
-            orders: try container.decodeIfPresent(Int.self, forKey: .orders))
+            orders: try container.decodeIfPresent(Int.self, forKey: .orders),
+            extra: try container.decodeIfPresent(Int.self, forKey: .extra),
+            busy: try container.decodeIfPresent(LoadBusy.self, forKey: .busy))
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -91,6 +115,8 @@ extension LoadDeskState {
         try container.encode(waiting, forKey: .waiting)
         if !standing.isEmpty { try container.encode(standing, forKey: .standing) }
         try container.encodeIfPresent(orders, forKey: .orders)
+        try container.encodeIfPresent(extra, forKey: .extra)
+        try container.encodeIfPresent(busy, forKey: .busy)
         var rows = container.nestedUnkeyedContainer(forKey: .outside)
         for place in outside { try rows.encode(place) }
         for run in sessionRuns { try rows.encode(run) }
@@ -169,6 +195,9 @@ struct LoadDeskHolder: Codable, Equatable, Sendable {
     /// The share it was started with: another than the desk's when the number
     /// of places changed since (task 558). Nil when its wrapper did not say.
     var share: LoadShare? = nil
+    /// It was given a place beyond the usual number, the machine being free
+    /// (task 570); nil on the wire else.
+    var extra: Bool? = nil
 }
 
 /// A run that stands without a place (task 152): its tree is stopped, its

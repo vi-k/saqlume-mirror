@@ -10,6 +10,7 @@ import '../../app/app_controller.dart';
 import '../../app/app_dialog.dart';
 import '../../app/dashboard_section.dart';
 import '../../app/formatting.dart';
+import '../../console/console_fonts.dart';
 import '../../console/console_link.dart' show homeAsTilde;
 import '../../core/model/agent_session.dart';
 import '../../core/model/binding_challenge.dart';
@@ -602,11 +603,6 @@ class _ConsoleFontChoice extends StatefulWidget {
 class _ConsoleFontChoiceState extends State<_ConsoleFontChoice> {
   var _fonts = const <MonospaceFont>[];
 
-  /// The family the default is drawn in: `consoleTextStyle` asks for
-  /// `monospace`, which the Mac does not have, and its fallbacks land on
-  /// Menlo.
-  static const _standardFamily = 'Menlo';
-
   @override
   void initState() {
     super.initState();
@@ -620,16 +616,12 @@ class _ConsoleFontChoiceState extends State<_ConsoleFontChoice> {
 
   /// The upright faces of [family], or regular alone, unnamed, where the
   /// Mac named none: the menu names it in the owner's language.
-  List<({int weight, String name})> _facesOf(String family) {
-    for (final font in _fonts) {
-      if (font.family == family && font.faces.isNotEmpty) return font.faces;
-    }
-    return const [(weight: 400, name: '')];
-  }
+  List<({int weight, String name})> _facesOf(String family) =>
+      facesOfFont(_fonts, family);
 
   void _chooseFont(String? font) {
     final layout = widget.window.layout;
-    final faces = _facesOf(font ?? _standardFamily);
+    final faces = _facesOf(font ?? standardConsoleFont);
     widget.window.setConsoleFont(font);
     bool gone(int? weight) =>
         weight != null && !faces.any((face) => face.weight == weight);
@@ -651,7 +643,7 @@ class _ConsoleFontChoiceState extends State<_ConsoleFontChoice> {
       listenable: widget.window,
       builder: (context, _) {
         final chosen = widget.window.layout.consoleFont;
-        final family = chosen ?? _standardFamily;
+        final family = chosen ?? standardConsoleFont;
         final weight = widget.window.layout.consoleWeight ?? 400;
         final faces = [
           ..._facesOf(family),

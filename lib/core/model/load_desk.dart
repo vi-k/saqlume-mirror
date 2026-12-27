@@ -23,6 +23,7 @@ final class LoadDesk {
     this.standing = const [],
     this.cpus,
     this.orders,
+    this.busy,
   });
 
   /// Whether the owner holds the queue: no new run gets a place.
@@ -61,6 +62,14 @@ final class LoadDesk {
   /// count too, and a desk with a lesser one is from before it. Null from an
   /// older helper, which takes none.
   final int? orders;
+
+  /// Why a free place is not given to the runs that wait: the computer is
+  /// busy with something else (task 570). Null when it is given, and from an
+  /// older helper.
+  final LoadBusy? busy;
+
+  /// How many runs go beyond the usual number.
+  int get extra => holders.where((run) => run.extra).length;
 
   /// How many sessions' runs go past the queue.
   int get bypassing => outside.whereType<LoadSessionRun>().length;
@@ -109,6 +118,7 @@ final class LoadDesk {
           final int orders => orders,
           _ => null,
         },
+        busy: LoadBusy.tryFromJson(map['busy']),
       );
     } on FormatException {
       return null;
@@ -135,6 +145,7 @@ final class LoadDesk {
           standing: standing,
           cpus: cpus,
           orders: orders,
+          busy: held ? null : busy,
         );
 
   /// The waiting, in the order the helper serves them.
@@ -397,6 +408,31 @@ final class LoadRunRoutine {
 /// know is the default.
 bool _idle(Map<String, Object?> json) => json['class'] == 'idle';
 
+/// What keeps a free place from the runs that wait (task 570).
+sealed class LoadBusy {
+  const LoadBusy();
+
+  /// Null for none and for a reason this build does not know.
+  static LoadBusy? tryFromJson(Object? json) => switch (json) {
+    {'memory': true} => const LoadBusyMemory(),
+    {'cores': final int cores, 'of': final int of} => LoadBusyCores(cores, of),
+    _ => null,
+  };
+}
+
+/// Others than the runs take [cores] of the [of] this computer has.
+final class LoadBusyCores extends LoadBusy {
+  const LoadBusyCores(this.cores, this.of);
+
+  final int cores;
+  final int of;
+}
+
+/// The memory is short.
+final class LoadBusyMemory extends LoadBusy {
+  const LoadBusyMemory();
+}
+
 /// A run given a place.
 final class LoadHolder extends LoadRun {
   const LoadHolder({
@@ -417,6 +453,7 @@ final class LoadHolder extends LoadRun {
     this.pausable = false,
     this.pausing = false,
     this.share,
+    this.extra = false,
   });
 
   @override
@@ -428,6 +465,10 @@ final class LoadHolder extends LoadRun {
   /// What its wrapper gave its command: not the desk's share once the number
   /// of places changed (task 558). Null when the wrapper did not say.
   final LoadShare? share;
+
+  /// It was given its place beyond the usual number: the computer was free
+  /// (task 570).
+  final bool extra;
   @override
   final bool idle;
   @override
@@ -492,6 +533,7 @@ final class LoadHolder extends LoadRun {
     pausable: json['pausable'] == true,
     pausing: json['pausing'] == true,
     share: LoadShare.tryFromJson(json['share']),
+    extra: json['extra'] == true,
   );
 
   static LoadHolder? tryFromJson(Object? json) {

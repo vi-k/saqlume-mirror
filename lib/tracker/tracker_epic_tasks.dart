@@ -344,7 +344,7 @@ class TrackerPlates {
         case _:
       }
     }
-    done.sort(TrackerDone.latestFirst);
+    done.sort(TrackerDone.earliestFirst);
     final quiet = trackerQuiet(theme, heldSectionColours(theme, paint).colour);
     final n = epic.number;
     List<Widget> group(TrackerEpicGroup group, String says, List<Widget> all) {

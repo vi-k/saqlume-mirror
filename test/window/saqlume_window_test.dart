@@ -583,8 +583,9 @@ void main() {
         return (opened, book);
       }
 
-      testWidgets('stands pinned beside its console while held, and leaves '
-          'it once let go', (tester) async {
+      // «пусть не открываются» (the owner, 2026-12-27, task 576).
+      testWidgets('is here while held with no tab opened, and leaves once '
+          'let go', (tester) async {
         final (opened, book) = await openOn(
           tester,
           WindowLayout.initial.showing(
@@ -595,7 +596,14 @@ void main() {
         );
         expect(
           opened.window.layout.fileTabs[job],
-          FileTabs(files: [task], held: [task]),
+          FileTabs(files: const [], held: [task]),
+        );
+        expect(
+          find.descendant(
+            of: find.byType(FileTabsBar),
+            matching: find.text('#13'),
+          ),
+          findsNothing,
         );
         // The session's page in the centre: its task is here (task 125),
         // its tab not shown: no fold keeps it in sight (task 245's design
@@ -625,7 +633,7 @@ void main() {
           ),
           holder: 'claude conv-1',
         );
-        opened.window.showFileTab(job, task);
+        opened.window.openFileTab(job, task);
         await tester.pumpAndSettle();
         expect(opened.window.trackerShown.value, task, reason: 'its tab shown');
 
@@ -728,7 +736,7 @@ void main() {
               ),
           holder: 'claude conv-1',
         );
-        opened.window.showFileTab(job, task);
+        opened.window.openFileTab(job, task);
         await tester.pumpAndSettle();
         final line = find.descendant(
           of: find.byKey(const ValueKey('file-tabs-line')),
@@ -756,6 +764,7 @@ void main() {
             .withTasksHeld({
               job: [task],
             })
+            .withFileOpened(job, task)
             .withFileClosed(job, task);
         final (opened, book) = await openOn(
           tester,
@@ -1284,6 +1293,131 @@ void main() {
         await closeTodoBook(tester, book);
       });
 
+      // The review of task 576, finding 3: read on its epic's page, the task
+      // left the screen for a conversation the centre does not go to.
+      // Requirement 3: «Консоли сессии в окне нет — центр остаётся, где
+      // был».
+      testWidgets("read on its epic's page and taken by a codex conversation "
+          'the window runs no terminal of: it stays while it is read', (
+        tester,
+      ) async {
+        const thread = '01a163dc-9f7e-7c63-b187-b82275ddc239';
+        final epic = trackerTabPath(project, TrackerNumber(10));
+        final page = trackerPageKey(epic);
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial
+              .showing(DashboardSection.overview, item: epic)
+              .withFileOpened(page, task),
+        );
+        Map<String, Object?> inEpic(int revision, {String? holder}) {
+          final list = listOf(revision, holder: holder);
+          final item = (list['items']! as List).single as Map<String, Object?>;
+          return list
+            ..['items'] = [
+              {
+                ...item,
+                'number': 10,
+                'folder': '10-epic',
+                'is_epic': true,
+                'title': 'Epic',
+                'status': 'open',
+                'session': null,
+              },
+              {...item, 'epic': 10, 'folder': '10-epic/13-task'},
+            ];
+        }
+
+        helper.reply('tracker_list', inEpic(2));
+        helper.publish(snapshot(2, later(5)));
+        await tester.pumpAndSettle();
+        expect(opened.window.layout.fileTabs[page]?.shown, task);
+
+        final outside = {
+          'agents': [
+            agentSessionJson(
+              id: 'external',
+              name: 'outside',
+              vendor: 'codex',
+              threadId: thread,
+              cwd: project,
+              tty: '/dev/ttys055',
+            ),
+          ],
+        };
+        helper.reply('tracker_list', inEpic(3, holder: 'codex $thread'));
+        for (final seconds in [10, 15]) {
+          helper.publish({...snapshot(3, later(seconds)), ...outside});
+          await tester.pumpAndSettle();
+          expect(
+            opened.window.layout.fileTabs['thread:$thread']?.held,
+            contains(task),
+          );
+          expect(opened.controller.centreItem, epic);
+          expect(opened.window.layout.fileTabs[page]?.shown, task);
+        }
+
+        // Read no longer, it goes to its one place, open there.
+        opened.window.showFileTab(page, null);
+        helper.publish({...snapshot(3, later(20)), ...outside});
+        await tester.pumpAndSettle();
+        expect(opened.window.layout.fileTabs[page], isNull);
+        expect(opened.window.layout.fileTabs['thread:$thread']?.files, [task]);
+        expect(opened.controller.centreItem, epic);
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // The review of task 576, finding 1: an item made on the project's
+      // page is read on a tab there, and a session took it from under the
+      // centre with no tab at its console.
+      testWidgets("read on the project's page: the centre goes with it to the "
+          "console of the session that took it", (tester) async {
+        final page = projectPageKey(project);
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial.withFileOpened(page, task),
+        );
+        opened.controller.showProject(project);
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreProject, project);
+
+        helper.reply('tracker_list', listOf(2, holder: 'claude conv-1'));
+        helper.publish(snapshot(2, later(5)));
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreJob, 'aaaa0001');
+        expect(
+          opened.window.layout.fileTabs[job],
+          FileTabs(files: [task], shown: task, held: [task]),
+        );
+        expect(opened.window.layout.fileTabs[page], isNull);
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
+      // Made there, sent to a session and left for elsewhere, it opens no
+      // tab by itself: «пусть не открываются» (task 576).
+      testWidgets("on the project's page and not read: it stays there, none "
+          "opens at the session's console", (tester) async {
+        final page = projectPageKey(project);
+        final (opened, book) = await openOn(
+          tester,
+          WindowLayout.initial
+              .withFileOpened(page, task)
+              .showing(DashboardSection.overview, job: 'aaaa0001'),
+        );
+        helper.reply('tracker_list', listOf(2, holder: 'claude conv-1'));
+        helper.publish(snapshot(2, later(5)));
+        await tester.pumpAndSettle();
+        expect(
+          opened.window.layout.fileTabs[job],
+          FileTabs(files: const [], held: [task]),
+        );
+        expect(opened.window.layout.fileTabs[page]?.files, [task]);
+        await opened.consoles.conductor.releaseAll();
+        await closeTodoBook(tester, book);
+      });
+
       // The review of task 125: a file read on the item's page goes with
       // the item to the session's console, and the centre with them.
       testWidgets("taken while a file is read on its page: the centre goes "
@@ -1376,7 +1510,8 @@ void main() {
         helper.reply('tracker_list', listIn(2, 11));
         helper.publish(snapshot(2, later(5)));
         await tester.pumpAndSettle();
-        expect(opened.window.layout.fileTabs[job]?.files, [ten]);
+        expect(opened.window.layout.fileTabs[job]?.files, isEmpty);
+        expect(opened.window.layout.fileTabs[job]?.held, [ten]);
         expect(
           opened.window.layout.fileTabs[trackerPageKey(eleven)],
           FileTabs(files: [task], shown: task),
@@ -1450,7 +1585,7 @@ void main() {
       // of both beside its console; each a tab of its own, no group (task
       // 238, requirement 5).
       testWidgets('a session leading two epics has a tab for each item it '
-          'holds, no group', (tester) async {
+          'holds the owner opened, no group', (tester) async {
         Map<String, Object?> item(
           int number, {
           bool epic = false,
@@ -1495,6 +1630,14 @@ void main() {
           snapshot: snapshot(1, fixedCapturedAt),
         );
         await tester.pumpAndSettle();
+        expect(find.text('Epic #10'), findsNothing);
+        for (final number in [10, 20, 21]) {
+          opened.window.openFileTab(
+            job,
+            trackerTabPath(project, TrackerNumber(number)),
+          );
+        }
+        await tester.pumpAndSettle();
         expect(find.text('Epic #10'), findsOneWidget);
         expect(find.text('Epic #20'), findsOneWidget);
         expect(find.text('#21'), findsOneWidget);
@@ -1508,7 +1651,7 @@ void main() {
     // The review of 2026-12-02: the snapshot names only the trackers the
     // window asked of, and a session takes a task without it.
     testWidgets("a task a session took in a project the window has not read "
-        'is pinned all the same', (tester) async {
+        'is held all the same', (tester) async {
       final project = room.resolveSymbolicLinksSync();
       Directory('$project/.tracker').createSync();
       helper.reply('tracker_list', {
@@ -1554,7 +1697,7 @@ void main() {
       final task = trackerTabPath(project, TrackerNumber(13));
       expect(
         opened.window.layout.fileTabs['job:aaaa0001'],
-        FileTabs(files: [task], held: [task]),
+        FileTabs(files: const [], held: [task]),
       );
       await closeTodoBook(tester, book);
     });

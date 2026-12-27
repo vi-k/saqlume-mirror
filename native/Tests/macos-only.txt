@@ -16,6 +16,7 @@ HostMetricsProviderTests.testMemoryPressureMonitorIsUnknownOnlyWhenTheBaselineCa
 HostMetricsProviderTests.testMemoryPressureMonitorMapsSourceEventsAfterStartup — Dispatch's memory pressure source is macOS's; Linux reads PSI (LinuxHostMetricsTests)
 HostMetricsProviderTests.testMemoryPressureMonitorReadsTheRestingLevelWithoutWaitingForAnEvent — Dispatch's memory pressure source is macOS's; Linux reads PSI (LinuxHostMetricsTests)
 HostMetricsProviderTests.testMemoryPressureMonitorStartsFromPressureThatWasAlreadyThere — Dispatch's memory pressure source is macOS's; Linux reads PSI (LinuxHostMetricsTests)
+HostMetricsProviderTests.testTheMemoryAvailableIsTheKernelsShare — asks the kernel for the share of memory it can give, a sysctl of macOS's; Linux reads /proc instead (LinuxHostMetricsTests)
 HostMetricsProviderTests.testTheSystemBaselineIsAnAnswerRatherThanAnAbsence — Dispatch's memory pressure source is macOS's; Linux reads PSI (LinuxHostMetricsTests)
 HostMetricsProviderTests.testThermalMonitorMapsSystemState — ProcessInfo's thermal state is macOS's; Linux reads thermal zones (LinuxHostMetricsTests)
 HostWordsTests.testTheFallbackShellOnMacOSIsZsh — macOS falls back to zsh, its own login shell; Linux takes $SHELL or /bin/sh (testTheFallbackShellIsTheEnvironmentsThenSh)

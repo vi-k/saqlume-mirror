@@ -41,13 +41,16 @@ struct RunMeter: Equatable, Sendable {
     /// The members of the last look and what each had then.
     private var members: [ProcessIdentity: RunTimes] = [:]
     /// When the last look was, or the moment the run's processes count from.
-    private var lastLook: Date?
+    private(set) var lastLook: Date?
     private var ring: [Point] = []
 
     /// Processor seconds counted since the meter began.
     private(set) var used: TimeInterval = 0
     /// Those, and the seconds its members were ready to run and had no core.
     private(set) var wanted: TimeInterval = 0
+    /// The last look counted less than nothing: somebody outside the members
+    /// has the time of one that went.
+    private(set) var fellShort = false
 
     /// A meter of a run first seen now. With [since], the look before (the
     /// cycle that did not see the run yet): a member started after it is
@@ -82,6 +85,7 @@ struct RunMeter: Equatable, Sendable {
         for (identity, before) in members where current[identity] == nil && !running(identity) {
             grown -= before.total
         }
+        fellShort = grown < 0
         used += max(0, grown)
         wanted += max(0, grown) + waited
         members = current

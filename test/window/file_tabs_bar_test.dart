@@ -147,15 +147,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Whether the whole of [finder] stands on the bar between the console's
-  /// tab and the look's switch.
-  bool between(WidgetTester tester, Finder finder) {
-    final rect = tester.getRect(finder);
-    final left = tester.getRect(find.text('Console')).right;
-    final right = tester.getRect(find.text('Text')).left;
-    return rect.left >= left && rect.right <= right;
-  }
-
   /// The ground of the tab whose words are [text]: none on the bar's own.
   Color? fillOf(WidgetTester tester, String text) => tester
       .widget<Container>(
@@ -193,11 +184,12 @@ void main() {
   }
 
   /// A tracker of [_project] listing [items] in [_workflow], its archive
-  /// holding [archive], read.
+  /// holding [archive], read, or with its list [unread] yet.
   Future<TrackerBook> trackerOf(
     WidgetTester tester,
     List<Map<String, Object?>> items, {
     List<Map<String, Object?>> archive = const [],
+    bool unread = false,
   }) async {
     final helper = FakeHelper()
       ..reply('tracker_archive', {
@@ -229,9 +221,11 @@ void main() {
     await tester.runAsync(() async {
       await controller.start();
       await pumpEventQueue();
+      if (unread) return;
       await book.watch(_project);
       await pumpEventQueue();
     });
+    if (unread) return book;
     expect(book.list(_project)?.items, hasLength(items.length));
     return book;
   }
@@ -307,71 +301,6 @@ void main() {
     expect(find.byTooltip('~/work/docs/file-0.md'), findsOneWidget);
   });
 
-  // «табы вкладок всегда должны быть видны. при необходимости - обрезать
-  // текст. перемотка не нужна»; «на файлы места остаётся мало, поэтому
-  // предлагаю при нехватке места объединять их отдельной вкладкой файлы,
-  // при наведении на которую показывать список файлов» (the owner's task
-  // 74, 2026-12-03).
-  testWidgets('files with no room stand as one tab naming the one shown, '
-      'nothing scrolls, and the pointer on it lists them', (tester) async {
-    await show(tester, FileTabs(files: files, shown: files[19]));
-    final group = find.byKey(const ValueKey('file-tabs-files'));
-    expect(group, findsOneWidget);
-    expect(find.text('Files 20: '), findsOneWidget);
-    expect(find.text('file-19.md'), findsOneWidget);
-    expect(between(tester, group), isTrue);
-    expect(
-      find.descendant(of: bar, matching: find.byType(Scrollable)),
-      findsNothing,
-    );
-    expect(find.byKey(const ValueKey('file-tabs-list')), findsNothing);
-
-    final mouse = await hover(tester, group);
-    final list = find.byKey(const ValueKey('file-tabs-list'));
-    expect(list, findsOneWidget);
-    for (final path in files) {
-      expect(find.byKey(ValueKey('file-tabs-list-$path')), findsOneWidget);
-    }
-    expect(
-      tester.getRect(list).top,
-      tester.getRect(group).bottom,
-      reason: 'under the tab',
-    );
-    // From the tab to the list it stays; off both it goes.
-    await mouse.moveTo(
-      tester.getCenter(find.byKey(ValueKey('file-tabs-list-${files[0]}'))),
-    );
-    await tester.pump(Duration.zero);
-    expect(list, findsOneWidget);
-    await mouse.moveTo(Offset(tester.getRect(bar).right - 2, 190));
-    await tester.pump(Duration.zero);
-    expect(list, findsNothing);
-  });
-
-  testWidgets(
-    "a row of a group's list shows its tab, and its close closes it",
-    (tester) async {
-      await show(tester, FileTabs(files: files, shown: files[0]));
-      await hover(tester, find.byKey(const ValueKey('file-tabs-files')));
-      final row = find.byKey(ValueKey('file-tabs-list-${files[3]}'));
-      await tester.tap(
-        find.descendant(of: row, matching: find.byType(BlockAction)),
-        kind: PointerDeviceKind.mouse,
-      );
-      await tester.pump();
-      expect(closed, [files[3]]);
-      expect(pressed, isEmpty);
-      expect(find.byKey(const ValueKey('file-tabs-list')), findsOneWidget);
-
-      await tester.tap(row, kind: PointerDeviceKind.mouse);
-      await tester.pump();
-      expect(pressed, [files[3]]);
-      expect(find.byKey(const ValueKey('file-tabs-list')), findsNothing);
-    },
-  );
-
-  // «Мимолётная вкладка остаётся курсивом и в списке» (the design of task
-  // 74).
   // The review of task 532, finding 1: the page's three tabs and the look's
   // three left a file of a project's page no room at all.
   for (final count in [1, 3]) {
@@ -400,19 +329,13 @@ void main() {
       );
 
       expect(tester.takeException(), isNull);
-      final file = tester.getRect(
-        find.byKey(
-          count == 1
-              ? ValueKey(files.first)
-              : const ValueKey('file-tabs-files'),
-        ),
-      );
+      final file = tester.getRect(find.byKey(ValueKey(files.first)));
       final look = tester.getRect(find.byKey(const ValueKey('file-look-text')));
       final last = tester.getRect(
         find.byKey(const ValueKey('file-look-changes')),
       );
       final own = tester.getRect(find.byKey(const ValueKey('page-Analytics')));
-      expect(file.width, greaterThanOrEqualTo(56));
+      expect(file.width, greaterThanOrEqualTo(FileTabsBar.least - 1));
       expect(file.left, greaterThanOrEqualTo(own.right));
       expect(file.right, lessThanOrEqualTo(look.left));
       expect(last.right, lessThanOrEqualTo(WindowLayout.centreMinimum));
@@ -420,58 +343,20 @@ void main() {
     });
   }
 
-  testWidgets("a fleeting tab stays slanted in its group's list", (
-    tester,
-  ) async {
+  // «Мимолётная вкладка остаётся курсивом» (the design of task 74), past the
+  // edge too.
+  testWidgets('a fleeting tab is slanted, another is not', (tester) async {
     await show(
       tester,
       FileTabs(files: files, shown: files[5]),
       fleeting: {files[5]},
     );
-    await hover(tester, find.byKey(const ValueKey('file-tabs-files')));
-    final name = find.descendant(
-      of: find.byKey(ValueKey('file-tabs-list-${files[5]}')),
-      matching: find.text('file-5.md'),
-    );
-    expect(tester.widget<Text>(name).style?.fontStyle, FontStyle.italic);
-    expect(
-      tester
-          .widget<Text>(
-            find.descendant(
-              of: find.byKey(ValueKey('file-tabs-list-${files[6]}')),
-              matching: find.text('file-6.md'),
-            ),
-          )
-          .style
-          ?.fontStyle,
-      isNot(FontStyle.italic),
-    );
-  });
-
-  testWidgets('past the groups the names are cut with «…», every tab on the '
-      'bar', (tester) async {
-    String long(String name) => '/Users/owner/work/${name * 12}.md';
-    final both = [long('alpha-'), long('omega-')];
-    await show(tester, FileTabs(files: both, shown: both[0]), width: 600);
-    expect(tester.takeException(), isNull);
-    final group = find.byKey(const ValueKey('file-tabs-files'));
-    expect(group, findsOneWidget);
-    expect(between(tester, group), isTrue);
-    final name = find.descendant(
-      of: group,
-      matching: find.text(both[0].split('/').last),
-    );
-    expect(tester.widget<Text>(name).overflow, TextOverflow.ellipsis);
-    expect(
-      tester.renderObject<RenderParagraph>(name).didExceedMaxLines,
-      isTrue,
-      reason: 'cut, not whole',
-    );
-    expect(
-      tester.getRect(name).right,
-      lessThanOrEqualTo(tester.getRect(group).right),
-      reason: 'within its tab',
-    );
+    FontStyle? styleOf(String name) => tester
+        .widget<Text>(find.text(name, skipOffstage: false))
+        .style
+        ?.fontStyle;
+    expect(styleOf('file-5.md'), FontStyle.italic);
+    expect(styleOf('file-6.md'), isNot(FontStyle.italic));
   });
 
   // «беседу сделать отдельной вкладкой наравне с Консолью. всегда есть,
@@ -715,7 +600,7 @@ void main() {
       ),
     );
     expect(
-      tester.getRect(find.byKey(const ValueKey('file-tabs-files'))).left,
+      tester.getRect(find.byKey(const ValueKey('file-tabs-strip'))).left,
       greaterThanOrEqualTo(apart.right),
     );
   });
@@ -1237,8 +1122,8 @@ void main() {
 
     // «Вид», 3: «Слева закреплены Консоль и Беседа..., справа — группа
     // «Файлы N»... Между ними прокручиваются вкладки пунктов».
-    testWidgets('items with no room scroll whole between the Conversation '
-        'and the files, which go into one tab at the right', (tester) async {
+    testWidgets('items with no room scroll whole beside the Conversation, '
+        'the files after them', (tester) async {
       final book = await trackerOf(tester, [
         {..._epic(207), 'session': 'lead'},
         for (final number in [237, 238, 195, 213])
@@ -1252,25 +1137,16 @@ void main() {
       );
       await show(tester, tabs, width: 600, tracker: book, conversation: true);
       expect(tester.takeException(), isNull);
-      final strip = find.byKey(const ValueKey('file-tabs-items'));
+      final strip = find.byKey(const ValueKey('file-tabs-strip'));
       expect(strip, findsOneWidget);
       expect(
         find.descendant(of: strip, matching: find.byType(Scrollable)),
         findsOneWidget,
       );
-      final group = find.byKey(const ValueKey('file-tabs-files'));
-      expect(group, findsOneWidget);
-      expect(find.text('Files 3'), findsOneWidget);
       final view = tester.getRect(strip);
       expect(
         view.left,
         greaterThanOrEqualTo(tester.getRect(find.text('Conversation')).right),
-      );
-      expect(tester.getRect(group).left, greaterThanOrEqualTo(view.right));
-      expect(
-        tester.getRect(group).right,
-        closeTo(tester.getRect(bar).right, 1),
-        reason: 'at the right edge, nothing after it',
       );
       // Every item built is whole, none cut.
       for (final label in ['Epic #207', '#237', '#238', '#195', '#213']) {
@@ -1295,12 +1171,20 @@ void main() {
       await tester.sendEventToBinding(mouse.scroll(const Offset(0, 40)));
       await tester.pump();
       expect(scrollable.position.pixels, greaterThan(before));
+      // The fades are read off the strip laid, and drawn a frame later.
+      await tester.pump();
       expect(find.byKey(const ValueKey('file-tabs-fade-both')), findsOne);
       // As far as it goes: the fade at the left edge alone.
       await tester.sendEventToBinding(mouse.scroll(const Offset(0, 2000)));
       await tester.pump();
       expect(scrollable.position.pixels, scrollable.position.maxScrollExtent);
+      await tester.pump();
       expect(find.byKey(const ValueKey('file-tabs-fade-left')), findsOne);
+      expect(
+        tester.getRect(find.byKey(ValueKey(files[2]))).right,
+        closeTo(view.right, 0.5),
+        reason: 'the files last, in the same strip',
+      );
     });
 
     testWidgets('a trackpad turns the strip sideways', (tester) async {
@@ -1315,7 +1199,7 @@ void main() {
         width: 300,
         tracker: book,
       );
-      final strip = find.byKey(const ValueKey('file-tabs-items'));
+      final strip = find.byKey(const ValueKey('file-tabs-strip'));
       final scrollable = tester.state<ScrollableState>(
         find.descendant(of: strip, matching: find.byType(Scrollable)),
       );
@@ -1343,7 +1227,7 @@ void main() {
         for (final number in numbers) _item(number),
       ]);
       final items = [for (final number in numbers) task(number)];
-      final strip = find.byKey(const ValueKey('file-tabs-items'));
+      final strip = find.byKey(const ValueKey('file-tabs-strip'));
       Rect tabOf(String label) => tester.getRect(
         find
             .ancestor(of: find.text(label), matching: find.byType(InkWell))
@@ -1404,7 +1288,7 @@ void main() {
       final scroll = tester
           .state<ScrollableState>(
             find.descendant(
-              of: find.byKey(const ValueKey('file-tabs-items')),
+              of: find.byKey(const ValueKey('file-tabs-strip')),
               matching: find.byType(Scrollable),
             ),
           )
@@ -1434,7 +1318,7 @@ void main() {
         for (final number in numbers) _item(number),
       ]);
       final items = [for (final number in numbers) task(number)];
-      final strip = find.byKey(const ValueKey('file-tabs-items'));
+      final strip = find.byKey(const ValueKey('file-tabs-strip'));
       Rect tabOf(String label) => tester.getRect(
         find
             .ancestor(of: find.text(label), matching: find.byType(InkWell))
@@ -1633,6 +1517,333 @@ void main() {
       expect(SectionHue.pink.mutedOne, SectionHue.mutedPink);
       expect(SectionHue.grey.mutedOne, SectionHue.grey);
       expect(SectionHue.mutedTeal.mutedOne, SectionHue.mutedTeal);
+    });
+  });
+
+  // Task 577: «чтобы файлы во вкладках не группировались, пусть уезжают за
+  // край» (the owner, 2026-12-27).
+  group('files past the edge', () {
+    String task(int number) => 'tracker:/Users/owner/work#$number';
+    final strip = find.byKey(const ValueKey('file-tabs-strip'));
+    ScrollPosition scrollOf(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find.descendant(of: strip, matching: find.byType(Scrollable)),
+        )
+        .position;
+    Rect tabOf(WidgetTester tester, String path) =>
+        tester.getRect(find.byKey(ValueKey(path), skipOffstage: false));
+    void expectInSight(WidgetTester tester, String path) {
+      final view = tester.getRect(strip);
+      final tab = tabOf(tester, path);
+      expect(tab.left, greaterThanOrEqualTo(view.left - 0.5), reason: path);
+      expect(tab.right, lessThanOrEqualTo(view.right + 0.5), reason: path);
+    }
+
+    /// Files by names as wide as asked, in letters.
+    List<String> named(List<int> letters) => [
+      for (final (index, count) in letters.indexed)
+        '/Users/owner/${String.fromCharCode(97 + index) * count}.md',
+    ];
+
+    testWidgets('each stands as a tab of its own, whole, the strip scrolling', (
+      tester,
+    ) async {
+      await show(tester, FileTabs(files: files, shown: files[10]));
+      expect(tester.takeException(), isNull);
+      for (final path in files) {
+        final name = find.text(path.split('/').last, skipOffstage: false);
+        expect(name, findsOne);
+        expect(
+          tester.renderObject<RenderParagraph>(name).didExceedMaxLines,
+          isFalse,
+          reason: path,
+        );
+      }
+      expectInSight(tester, files[10]);
+      expect(find.byKey(const ValueKey('file-tabs-fade-both')), findsOne);
+      expect(find.textContaining('Files 20'), findsNothing);
+    });
+
+    testWidgets('the last, far past the edge and wider than the rest, is '
+        'brought into sight at once', (tester) async {
+      final paths = named([
+        for (var i = 0; i < 15; i++) 1,
+        for (var i = 0; i < 5; i++) 24,
+      ]);
+      await show(tester, FileTabs(files: paths, shown: paths.first));
+      await show(tester, FileTabs(files: paths, shown: paths.last));
+      expectInSight(tester, paths.last);
+      expect(scrollOf(tester).extentAfter, closeTo(0, 0.5));
+    });
+
+    testWidgets('the one shown stays in sight as the strip narrows', (
+      tester,
+    ) async {
+      final tabs = FileTabs(files: files, shown: files.last);
+      await show(tester, tabs, width: 700, changes: null);
+      expectInSight(tester, files.last);
+      // «Changes» comes up beside the looks, then the window narrows.
+      await show(tester, tabs, width: 700, changes: false);
+      expectInSight(tester, files.last);
+      await show(tester, tabs, changes: false);
+      expectInSight(tester, files.last);
+    });
+
+    // The review of task 577, finding 1: narrower in every frame, as a
+    // window's edge is carried, the strip lost the tab at once.
+    testWidgets('the one shown stays in sight as the strip narrows in every '
+        'frame', (tester) async {
+      for (final step in [1, 3, 10, 30]) {
+        await show(
+          tester,
+          FileTabs(files: files, shown: files.last),
+          width: 700,
+        );
+        for (var width = 700; width >= 460; width -= step) {
+          tester.view.physicalSize = Size(width.toDouble(), 200);
+          await tester.pump();
+          expect(
+            tabOf(tester, files.last).right - tester.getRect(strip).right,
+            lessThanOrEqualTo(step + 0.5),
+            reason: 'at $width by $step: a frame behind at the most',
+          );
+        }
+        await tester.pumpAndSettle();
+        expectInSight(tester, files.last);
+      }
+    });
+
+    // Its finding 3: an epic is «#1» till its tracker is read.
+    testWidgets('the one shown stays in sight as the tracker names the '
+        'epics', (tester) async {
+      final book = await trackerOf(tester, [
+        for (final number in [1, 2, 3]) _epic(number),
+      ], unread: true);
+      final tabs = FileTabs(
+        files: [task(1), task(2), task(3), ...files.take(8)],
+        shown: files[7],
+      );
+      await show(tester, tabs, width: 700, tracker: book);
+      expectInSight(tester, files[7]);
+      final before = tabOf(tester, task(1)).width;
+      await tester.runAsync(() async {
+        await book.watch(_project);
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+      expect(tabOf(tester, task(1)).width, greaterThan(before));
+      expectInSight(tester, files[7]);
+    });
+
+    testWidgets('one the owner scrolled away stays away as the tracker '
+        'names the epics', (tester) async {
+      final book = await trackerOf(tester, [
+        for (final number in [1, 2, 3]) _epic(number),
+      ], unread: true);
+      final tabs = FileTabs(
+        files: [task(1), task(2), task(3), ...files.take(8)],
+        shown: files[7],
+      );
+      await show(tester, tabs, width: 700, tracker: book);
+      scrollOf(tester).jumpTo(0);
+      await tester.pump();
+      await tester.runAsync(() async {
+        await book.watch(_project);
+        await pumpEventQueue();
+      });
+      await tester.pumpAndSettle();
+      expect(scrollOf(tester).pixels, 0);
+    });
+
+    testWidgets('one the owner scrolled away stays away as the strip narrows', (
+      tester,
+    ) async {
+      final tabs = FileTabs(files: files, shown: files.last);
+      await show(tester, tabs, width: 700);
+      scrollOf(tester).jumpTo(0);
+      await tester.pump();
+      await show(tester, tabs);
+      expect(scrollOf(tester).pixels, 0);
+    });
+
+    testWidgets('another closed does not turn the strip', (tester) async {
+      await show(tester, FileTabs(files: files, shown: files[3]), width: 700);
+      // The one before the tab shown is cut by the edge; it goes, and the
+      // tab shown with it past the edge.
+      final scroll = scrollOf(tester);
+      scroll.jumpTo(
+        scroll.pixels +
+            tabOf(tester, files[2]).center.dx -
+            tester.getRect(strip).left,
+      );
+      await tester.pump();
+      expectInSight(tester, files[3]);
+      final at = scroll.pixels;
+      await show(
+        tester,
+        FileTabs(files: [...files]..removeAt(2), shown: files[3]),
+        width: 700,
+      );
+      expect(scrollOf(tester).pixels, at);
+    });
+
+    testWidgets('a name is cut only where its tab is wider than the strip, '
+        'its beginning and its close in sight', (tester) async {
+      RenderParagraph name(String path) => tester.renderObject(
+        find.text(path.split('/').last, skipOffstage: false),
+      );
+      final probe = named([4, 60, 4]);
+      await show(tester, FileTabs(files: probe, shown: probe[0]), width: 900);
+      // A bar as wide as leaves the strip the first tab's width and a point.
+      final spare = 900 - tester.getRect(strip).left;
+      final rest = 900 - spare;
+      final looks = 900 - tester.getRect(find.text('Text')).left + 12 + 4;
+      final width = rest + tabOf(tester, probe[0]).width + 1 + looks;
+      final asks = ValueNotifier(0);
+      addTearDown(asks.dispose);
+      await show(
+        tester,
+        FileTabs(files: probe, shown: probe[0]),
+        width: width,
+        reveals: asks,
+      );
+      expect(name(probe[0]).didExceedMaxLines, isFalse);
+      expectInSight(tester, probe[0]);
+
+      await show(
+        tester,
+        FileTabs(files: probe, shown: probe[1]),
+        width: width,
+        reveals: asks,
+      );
+      expect(name(probe[1]).didExceedMaxLines, isTrue);
+      expectInSight(tester, probe[1]);
+      final at = scrollOf(tester).pixels;
+      asks.value++;
+      await tester.pumpAndSettle();
+      expect(scrollOf(tester).pixels, at, reason: 'asked again');
+    });
+
+    /// The mouse on the middle of [path]'s tab, carried by [by] and held.
+    Future<TestGesture> take(
+      WidgetTester tester,
+      String path,
+      double by,
+    ) async {
+      final mouse = await tester.startGesture(
+        tabOf(tester, path).center,
+        kind: PointerDeviceKind.mouse,
+      );
+      for (var step = 0; step < 10; step++) {
+        await mouse.moveBy(Offset(by / 10, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      return mouse;
+    }
+
+    testWidgets('one carried to the edge turns the strip, which stops as it '
+        'is let go, at the place it is let go', (tester) async {
+      await show(tester, FileTabs(files: files, shown: files[0]), width: 700);
+      final scroll = scrollOf(tester);
+      final mouse = await take(
+        tester,
+        files[1],
+        tester.getRect(strip).right - tabOf(tester, files[1]).center.dx,
+      );
+      for (var frame = 0; frame < 40; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(scroll.pixels, greaterThan(100));
+      final at = scroll.pixels;
+      // What stands under the tab as it is let go.
+      final edge = at + tester.getRect(strip).width;
+      final width = tabOf(tester, files[5]).width;
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(scroll.pixels, closeTo(at, 20), reason: 'the strip stopped');
+      final (path, to) = moved.single;
+      expect(path, files[1]);
+      expect(to, closeTo(edge / width - 1, 1.1));
+    });
+
+    testWidgets('a carry cut short, a tab gone meanwhile, leaves the strip '
+        'bringing the tab shown into sight', (tester) async {
+      await show(tester, FileTabs(files: files, shown: files[0]), width: 700);
+      final mouse = await take(tester, files[1], 40);
+      final left = [...files]..removeAt(3);
+      await show(tester, FileTabs(files: left, shown: files[0]), width: 700);
+      await mouse.up();
+      await tester.pumpAndSettle();
+      await show(tester, FileTabs(files: left, shown: files.last), width: 700);
+      expectInSight(tester, files.last);
+    });
+
+    // The review of task 577, finding 2: a session took task 4 meanwhile,
+    // and the tab before the one carried was the one that moved.
+    testWidgets('one carried is the one that moves, though the items held '
+        'change meanwhile', (tester) async {
+      final book = await trackerOf(tester, [
+        for (final number in [1, 2, 3, 4]) _item(number),
+      ]);
+      final free = FileTabs(
+        files: [
+          for (final number in [1, 2, 3, 4]) task(number),
+        ],
+      );
+      final taken = FileTabs(
+        files: [
+          for (final number in [4, 1, 2, 3]) task(number),
+        ],
+        held: [task(4)],
+      );
+      for (final letGoFirst in [true, false]) {
+        await show(tester, free, width: 1000, tracker: book);
+        final mouse = await take(
+          tester,
+          task(2),
+          tabOf(tester, task(3)).right - tabOf(tester, task(2)).center.dx,
+        );
+        if (letGoFirst) await mouse.up();
+        await show(tester, taken, width: 1000, tracker: book);
+        if (!letGoFirst) await mouse.up();
+        await tester.pumpAndSettle();
+        expect(
+          moved.map((move) => move.$1),
+          everyElement(task(2)),
+          reason: 'let go first: $letGoFirst',
+        );
+        if (letGoFirst) expect(moved, [(task(2), 3)]);
+      }
+    });
+
+    testWidgets('a file let go among the items goes first of the files, an '
+        'item among the files last of the items', (tester) async {
+      final book = await trackerOf(tester, [
+        for (final number in [1, 2]) _item(number),
+      ]);
+      final tabs = FileTabs(
+        files: [task(1), task(2), ...files.take(3)],
+        shown: files[0],
+      );
+      await show(tester, tabs, width: 1000, tracker: book);
+      var mouse = await take(
+        tester,
+        files[2],
+        tabOf(tester, task(1)).left - tabOf(tester, files[2]).center.dx,
+      );
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(moved, [(files[2], 2)]);
+
+      await show(tester, tabs, width: 1000, tracker: book);
+      mouse = await take(
+        tester,
+        task(1),
+        tabOf(tester, files[2]).right - tabOf(tester, task(1)).center.dx,
+      );
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(moved, [(task(1), 1)]);
     });
   });
 

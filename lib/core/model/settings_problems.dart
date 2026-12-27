@@ -143,6 +143,33 @@ final class SettingsProblems {
     {'kind': 'text', 'longest': final int longest} => words.settingsAllowedText(
       longest,
     ),
+    {
+      'kind': 'steps',
+      'from': final num from,
+      'to': final num to,
+      'step': final int step,
+    } =>
+      words.settingsAllowedSteps('${from.round()}', '${to.round()}', step),
+    {
+      'kind': 'parts',
+      'options':
+          [final String first, final String second, ...] &&
+          final List<Object?> options,
+    } =>
+      words.settingsAllowedParts(first, second, options.join(', ')),
+    {
+      'kind': 'chart_rows',
+      'options':
+          [final String left, final String right, ...] &&
+          final List<Object?> options,
+      'to': final num rows,
+    } =>
+      words.settingsAllowedChartRows(
+        rows.round(),
+        left,
+        right,
+        options.join(', '),
+      ),
     _ => words.settingsAllowedOther,
   };
 }

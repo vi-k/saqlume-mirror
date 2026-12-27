@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -63,13 +65,13 @@ typedef FileTabsPage = ({
 /// stage in its tooltip ([trackerTabShortLabel], [trackerTabTip]). The
 /// epics the session holds or leads stand first, then the other items it
 /// holds ([FileTabs.heldOpen]), then the other items open, then the files
-/// ([orderOf]). No group of tasks stands anywhere: «Групп задач «Задачи N»
-/// больше нет нигде... Задачи в группу не собираются никогда». Where they
-/// do not fit, the files stand as one tab, «Файлы N», at the bar's right,
-/// and the items' part between the Conversation's tab and the files
-/// scrolls, whole, a fade at an edge past which more stand ([TabsFit]).
-/// The tab shown is brought into sight. Task 74's «перемотка не нужна»
-/// gave way to that.
+/// ([orderOf]). Nothing on the bar goes into a group: «Групп задач «Задачи
+/// N» больше нет нигде... Задачи в группу не собираются никогда» (task
+/// 238), «чтобы файлы во вкладках не группировались, пусть уезжают за
+/// край» (task 577). Right of the Conversation's tab they are one strip,
+/// which scrolls where they do not fit, a fade at an edge past which more
+/// stand, the tab shown in sight ([_TabsStrip]). Task 74's «перемотка не
+/// нужна» gave way to that.
 ///
 /// Room ([apart]), and no line, parts the tabs pinned — the console's,
 /// History's, a page's — from the items, the items from the files and the
@@ -225,10 +227,19 @@ class FileTabsBar extends StatelessWidget {
   /// вкладками сократи до 4pt» (the owner's task 115, 2026-12-05).
   static const apart = 4.0;
 
-  /// The width of the fade at an edge of the items' part past which more
-  /// items stand, in points (task 238, «Вид», 3); a tab shown is brought
-  /// that far clear of it.
+  /// The least room a page's own tabs leave the tabs that scroll, in points:
+  /// one is read there between the fades (task 577).
+  static const least = 96.0;
+
+  /// The width of the fade at an edge of the strip past which more tabs
+  /// stand, in points (task 238, «Вид», 3); a tab shown is brought that far
+  /// clear of it where the strip has the room.
   static const fade = 24.0;
+
+  /// The width of the fade beside the tab shown where the strip has no more
+  /// room for one, in points: over the tab's empty end, clear of its name and
+  /// its close (task 577).
+  static const leastFade = 8.0;
 
   /// The line under the tabs, the whole width: in the colour of the tab
   /// shown, [colours]' line, and with none, under a file or a page, in the
@@ -507,8 +518,9 @@ class FileTabsBar extends StatelessWidget {
 
   /// The widest the names of the page's own tabs stand in a bar [width]
   /// wide, in points; null where they stand whole. They are never fewer, so
-  /// in a narrow centre they are cut to leave the tab of a file its least
-  /// room, and the [looks] of the one shown the whole of theirs.
+  /// in a narrow centre they are cut to leave the tabs that scroll their
+  /// [FileTabsBar.least] room, and the [looks] of the one shown the whole of
+  /// theirs.
   double? _pagesCap(BuildContext context, double width, List<String> looks) {
     final measure = _measurer(context);
     TabWidth own(String label) => (cut: measure(label), kept: _Tab.padding * 2);
@@ -523,27 +535,9 @@ class FileTabsBar extends StatelessWidget {
     if (pageAction != null && tabs.shown == null) {
       room -= BlockAction.size.width + 16;
     }
-    final files = [
-      for (final path in tabs.files)
-        if (!isTrackerTab(path)) path,
-    ];
-    if (files.isNotEmpty) {
-      // Two files and more go into one tab, whose count is never cut.
-      final count =
-          _Tab.padding * 2 +
-          measure(
-            '${AppLocalizations.of(context)!.fileTabsFiles(files.length)}'
-            ': ',
-          );
-      room -=
-          FileTabsBar.apart +
-          (files.length == 1 ? TabsFit.least : math.max(TabsFit.least, count));
-    }
-    // The tracker's items, which scroll.
-    if (tabs.files.length > files.length) {
-      room -= FileTabsBar.apart + TabsFit.least;
-    }
-    return TabsFit.capOf(room, [
+    // The tabs that scroll, with room for one to be read among them.
+    if (tabs.files.isNotEmpty) room -= FileTabsBar.apart + FileTabsBar.least;
+    return tabsCap(room, [
       own(page ?? AppLocalizations.of(context)!.fileTabConsole),
       for (final each in pages) own(each.label),
     ]);
@@ -557,8 +551,8 @@ class FileTabsBar extends StatelessWidget {
         trackerItemPaint(context, tracker, path),
       );
 
-  /// The items and the files in [room]: the items scrolling where they do
-  /// not fit, the files one tab where they do not ([TabsFit]).
+  /// The items and the files in [room], one strip that scrolls where they do
+  /// not fit (task 577).
   Widget _parts(BuildContext context, double room) {
     final words = AppLocalizations.of(context)!;
     final tracker = this.tracker;
@@ -570,52 +564,30 @@ class FileTabsBar extends StatelessWidget {
       ...parts[TabsGroup.items]!,
     ];
     final files = parts[TabsGroup.files]!;
+    if (items.isEmpty && files.isEmpty) return const SizedBox.shrink();
     final held = tabs.held;
     final measure = _measurer(context);
     String labelOf(String path) => isTrackerTab(path)
         ? trackerTabShortLabel(words, tracker, path)
         : path.split('/').last;
-    TabWidth widthOf(String path) => (
-      cut: measure(labelOf(path), slanted: fleeting.contains(path)),
-      kept: _Tab.closedPadding,
-    );
-    final filesShown = shown != null && files.contains(shown);
-    String filesLead() {
-      final name = words.fileTabsFiles(files.length);
-      // «во вкладках группах давай двоеточие использовать вместо средней
-      // точки» (the owner, task 125).
-      return filesShown ? '$name: ' : name;
+    final strip = math.max(0.0, room - FileTabsBar.apart);
+    // A file's name is cut only where its tab alone is wider than the strip
+    // (task 577).
+    final longest = math.max(0.0, strip - _Tab.closedPadding);
+    double widthOf(String path) {
+      final name = measure(labelOf(path), slanted: fleeting.contains(path));
+      return _Tab.closedPadding +
+          (isTrackerTab(path) ? name : math.min(name, longest));
     }
 
-    final filesGroup = (
-      cut: filesShown ? measure(labelOf(shown)) : 0.0,
-      kept: _Tab.padding * 2 + measure(filesLead()),
-    );
-    // Room after the tabs pinned, and between the items and the files.
-    final gaps =
-        (items.isNotEmpty || files.isNotEmpty ? FileTabsBar.apart : 0) +
-        (items.isNotEmpty && files.isNotEmpty ? FileTabsBar.apart : 0);
-    final fit = TabsFit.of(
-      room: room - gaps,
-      tabs: {
-        for (final MapEntry(key: part, value: paths) in parts.entries)
-          part: [for (final path in paths) widthOf(path)],
-      },
-      filesGroup: filesGroup,
-    );
-    final grouped = fit.grouped.contains(TabsGroup.files);
-    final filesWidth = grouped
-        ? fit.widthOf(filesGroup)
-        : files.fold(0.0, (sum, path) => sum + fit.widthOf(widthOf(path)));
-
-    Widget tab(String path, {double? longest}) {
+    Widget tab(String path) {
       final item = isTrackerTab(path);
       return _FileTab(
         path: path,
         colours: item ? _itemColours(context, path) : null,
         label: labelOf(path),
         tip: item ? trackerTabTip(words, tracker, path) : null,
-        longest: longest,
+        longest: item ? null : longest,
         shown: shown == path,
         fleeting: fleeting.contains(path),
         onShow: () => onShow(path),
@@ -631,80 +603,34 @@ class FileTabsBar extends StatelessWidget {
       );
     }
 
-    // The items carried by the mouse: the ones the session holds stay.
-    final loose = [
-      for (final path in items)
-        if (!held.contains(path)) path,
-    ];
-    final filesPart = <Widget>[
-      if (grouped)
-        _GroupTab(
-          key: const ValueKey('file-tabs-files'),
-          lead: filesLead(),
-          label: filesShown ? labelOf(shown) : '',
-          longest: filesShown ? fit.widest(filesGroup) : null,
-          shown: filesShown,
-          rows: [
-            for (final path in files)
-              _GroupRow(
-                path: path,
-                name: labelOf(path),
-                shown: shown == path,
-                fleeting: fleeting.contains(path),
-                onShow: () => onShow(path),
-                onClose: () => onClose(path),
-              ),
-          ],
-        )
-      else if (files.isNotEmpty)
-        // The files' tabs are carried along the bar by the mouse, the
-        // others making room: the owner's word of 2026-11-12, «сделать
-        // перенос вкладов файлов».
-        _Carried(
-          key: const ValueKey('file-tabs-files-strip'),
-          paths: files,
-          onMove: (from, to) => _move(files, from, to),
-          builder: (path) => tab(path, longest: fit.widest(widthOf(path))),
-        ),
-    ];
-    // What does not fit even cut to the least is clipped at the right, no
-    // stripes over it.
     return ClipRect(
-      child: OverflowBox(
-        alignment: Alignment.centerLeft,
-        minWidth: 0,
-        maxWidth: math.max(room, gaps + filesWidth),
-        child: Row(
-          children: [
-            if (items.isNotEmpty || files.isNotEmpty)
-              const SizedBox(
-                key: ValueKey('file-tabs-apart'),
-                width: FileTabsBar.apart,
-              ),
-            if (items.isNotEmpty)
-              Flexible(
-                child: _ItemsStrip(
-                  key: const ValueKey('file-tabs-items'),
-                  paths: items,
-                  carried: loose,
-                  widths: [
-                    for (final path in items)
-                      widthOf(path).cut + widthOf(path).kept,
-                  ],
-                  shown: shown,
-                  reveals: reveals,
-                  onMove: (from, to) => _move(loose, from, to),
-                  builder: tab,
-                ),
-              ),
-            if (items.isNotEmpty && files.isNotEmpty)
-              const SizedBox(
-                key: ValueKey('file-tabs-items-apart'),
-                width: FileTabsBar.apart,
-              ),
-            ...filesPart,
-          ],
-        ),
+      child: Row(
+        children: [
+          const SizedBox(
+            key: ValueKey('file-tabs-apart'),
+            width: FileTabsBar.apart,
+          ),
+          Flexible(
+            child: _TabsStrip(
+              key: const ValueKey('file-tabs-strip'),
+              items: items,
+              files: files,
+              // The items the session holds stay; the others are carried by
+              // the mouse, and the files, each among its own: the owner's
+              // word of 2026-11-12, «сделать перенос вкладов файлов».
+              loose: [
+                for (final path in items)
+                  if (!held.contains(path)) path,
+              ],
+              widthOf: widthOf,
+              room: strip,
+              shown: shown,
+              reveals: reveals,
+              onMove: _move,
+              builder: tab,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -735,111 +661,124 @@ class FileTabsBar extends StatelessWidget {
   }
 }
 
-/// Tabs the mouse carries along the bar, in a row that does not scroll:
-/// the files'.
-class _Carried extends StatelessWidget {
-  const _Carried({
+/// The tracker's items open on the bar and the files after them, each a tab
+/// of its own: one strip that scrolls where they do not fit, by a trackpad
+/// sideways and by a mouse's wheel too, a fade at an edge past which more
+/// stand, no bar and no arrows. Task 238, «Вид», 3, for the items; the files
+/// came in with task 577, «чтобы файлы во вкладках не группировались, пусть
+/// уезжают за край» (the owner, 2026-12-27).
+///
+/// The tab shown is brought into sight, clear of the fades, when another is
+/// shown and when asked ([reveals]), and kept there as the strip narrows and
+/// as the tabs change their words: an epic is «#13» till its tracker is read.
+/// Nothing else turns the strip but the owner: another tab closed leaves it
+/// where it stands, for the next close under the pointer.
+class _TabsStrip extends StatefulWidget {
+  const _TabsStrip({
     super.key,
-    required this.paths,
-    required this.onMove,
-    required this.builder,
-  });
-
-  final List<String> paths;
-  final void Function(int from, int to) onMove;
-  final Widget Function(String path) builder;
-
-  @override
-  Widget build(BuildContext context) => ReorderableList(
-    scrollDirection: Axis.horizontal,
-    shrinkWrap: true,
-    physics: const NeverScrollableScrollPhysics(),
-    itemCount: paths.length,
-    onReorderItem: onMove,
-    proxyDecorator: (child, index, animation) => Material(
-      color: Theme.of(context).colorScheme.surfaceContainer,
-      elevation: 2,
-      child: child,
-    ),
-    itemBuilder: (context, index) {
-      final path = paths[index];
-      return ReorderableDragStartListener(
-        key: ValueKey(path),
-        index: index,
-        child: builder(path),
-      );
-    },
-  );
-}
-
-/// The tracker's items on the bar, each a tab of its own, whole: a part
-/// that scrolls where they do not fit, by a trackpad sideways and by a
-/// mouse's wheel too, a fade at an edge past which more stand, no bar and
-/// no arrows; the tab shown brought into sight with room for the fade.
-/// Those not held are carried by the mouse among themselves. Task 238,
-/// «Вид», 3.
-class _ItemsStrip extends StatefulWidget {
-  const _ItemsStrip({
-    super.key,
-    required this.paths,
-    required this.carried,
-    required this.widths,
+    required this.items,
+    required this.files,
+    required this.loose,
+    required this.widthOf,
+    required this.room,
     required this.shown,
     this.reveals,
     required this.onMove,
     required this.builder,
   });
 
-  final List<String> paths;
+  final List<String> items;
+  final List<String> files;
 
-  /// Those of [paths] carried by the mouse; the others stay.
-  final List<String> carried;
+  /// Those of [items] carried by the mouse; the others stay.
+  final List<String> loose;
 
-  /// The width of each of [paths]' tabs, in points, as measured for the
-  /// bar.
-  final List<double> widths;
+  /// The width of a tab, in points, as measured for the bar.
+  final double Function(String path) widthOf;
+
+  /// The width the strip has, in points.
+  final double room;
   final String? shown;
 
   /// [FileTabsBar.reveals].
   final Listenable? reveals;
 
-  /// One of [carried] let go at [to] of them.
-  final void Function(int from, int to) onMove;
+  /// A tab let go: of [loose] or of [files], from its place among them to
+  /// another.
+  final void Function(List<String> among, int from, int to) onMove;
   final Widget Function(String path) builder;
 
+  /// The tabs in their order, null for the room between the items and the
+  /// files ([FileTabsBar.apart]).
+  List<String?> get entries => [
+    ...items,
+    if (items.isNotEmpty && files.isNotEmpty) null,
+    ...files,
+  ];
+
   @override
-  State<_ItemsStrip> createState() => _ItemsStripState();
+  State<_TabsStrip> createState() => _TabsStripState();
 }
 
-class _ItemsStripState extends State<_ItemsStrip> {
+class _TabsStripState extends State<_TabsStrip> {
   final _scroll = ScrollController();
 
-  /// Each tab built, to read where it is laid: measured widths are rounded
-  /// up, and summed they put a tab points off where it stands.
-  final _laid = <String, GlobalKey>{};
+  /// Each tab, to read where it is laid ([_Laid]).
+  final _laid = <String, BuildContext>{};
 
-  /// Whether items stand past the left edge and past the right.
-  var _before = false;
-  var _after = false;
+  /// The width of the fade at the left edge and at the right, in points;
+  /// none with no tabs past it.
+  var _fades = (left: 0.0, right: 0.0);
+
+  /// Whether the tab shown was in sight, whole, as the strip last stood, or
+  /// was brought there since.
+  var _inSight = false;
+
+  /// The widths of the tabs as the strip is built, in the order of
+  /// [_TabsStrip.entries], in points.
+  late List<double> _widths;
+
+  /// The tab the mouse carries, till it has settled: the tabs may come to
+  /// stand in another order meanwhile, a session taking a task.
+  String? _carried;
+
+  /// The tabs before the place the one carried was let go at, as the list
+  /// tells it: its own count goes on while the strip still turns.
+  Set<String>? _letGoAfter;
+
+  /// Whether a tab was let go in this frame: the strip, turned by the tab
+  /// at its edge, stops there and then.
+  var _stopping = false;
 
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_edges);
+    _widths = _measured();
+    _scroll.addListener(_look);
     widget.reveals?.addListener(_asked);
     _reveal();
   }
 
   @override
-  void didUpdateWidget(_ItemsStrip old) {
+  void didUpdateWidget(_TabsStrip old) {
     super.didUpdateWidget(old);
     if (old.reveals != widget.reveals) {
       old.reveals?.removeListener(_asked);
       widget.reveals?.addListener(_asked);
     }
-    _laid.removeWhere((path, _) => !widget.paths.contains(path));
-    if (old.shown != widget.shown || old.paths.length != widget.paths.length) {
+    final widths = _widths;
+    _widths = _measured();
+    // Another tab closed leaves the strip where it stands; the same tabs in
+    // less room, or wider themselves, do not take the one shown away.
+    final pushed =
+        old.room != widget.room ||
+        !listEquals(widths, _widths) && listEquals(old.entries, widget.entries);
+    if (old.shown != widget.shown) {
       _reveal();
+    } else if (pushed && _inSight) {
+      _reveal(keep: true);
+    } else {
+      _look();
     }
   }
 
@@ -850,6 +789,11 @@ class _ItemsStripState extends State<_ItemsStrip> {
     super.dispose();
   }
 
+  List<double> _measured() => [
+    for (final path in widget.entries)
+      path == null ? FileTabsBar.apart : widget.widthOf(path),
+  ];
+
   /// The owner asked for a tab to be shown ([FileTabsBar.reveals]): the tab
   /// shown brought into sight, though the bar has nothing new to build.
   void _asked() {
@@ -857,69 +801,100 @@ class _ItemsStripState extends State<_ItemsStrip> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Which edges have items past them, as the strip stands now.
-  void _edges() {
+  /// [_stands] after this frame: till then the tabs are laid as the strip
+  /// stood before.
+  void _look() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) _stands();
+  });
+
+  /// How the strip stands now: the fades of its edges, and whether the tab
+  /// shown is in sight.
+  void _stands() {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
     if (!position.hasContentDimensions) return;
-    final before = position.extentBefore > 0.5;
-    final after = position.extentAfter > 0.5;
-    if (before == _before && after == _after) return;
-    setState(() {
-      _before = before;
-      _after = after;
-    });
+    final tab = _place();
+    if (tab != null) _inSight = _whole(tab);
+    final start = position.pixels;
+    final end = start + position.viewportDimension;
+    final fades = (
+      left: position.extentBefore > 0.5
+          ? _fade(tab == null ? null : tab.left - start)
+          : 0.0,
+      right: position.extentAfter > 0.5
+          ? _fade(tab == null ? null : end - tab.left - tab.width)
+          : 0.0,
+    );
+    if (fades != _fades) setState(() => _fades = fades);
+  }
+
+  /// The width of the fade at an edge with the tab shown [clear] of it, in
+  /// points, less than none for one the edge cuts: it gives way to the tab
+  /// shown beside it, so that its name and its close are read.
+  static double _fade(double? clear) => switch (clear) {
+    null => FileTabsBar.fade,
+    >= 0 => clear.clamp(FileTabsBar.leastFade, FileTabsBar.fade),
+    _ => math.min(FileTabsBar.fade, FileTabsBar.leastFade - clear),
+  };
+
+  /// Whether [tab] stands whole between the strip's edges.
+  bool _whole(_Place tab) {
+    final position = _scroll.position;
+    return tab.left >= position.pixels - 0.5 &&
+        tab.left + tab.width <=
+            position.pixels + position.viewportDimension + 0.5;
+  }
+
+  /// Where the tab shown is laid along the strip, from its beginning, in
+  /// points; null with none shown here, or while the mouse carries it: it
+  /// stands over the strip then.
+  _Place? _place() {
+    final tab = _laid[widget.shown]?.findRenderObject();
+    final strip = context.findRenderObject();
+    if (tab is! RenderBox || strip is! RenderBox || !tab.hasSize) return null;
+    RenderObject? over = tab;
+    while (over != null && over != strip) {
+      over = over.parent;
+    }
+    if (over == null) return null;
+    // As laid, wherever the strip has turned since: brought into sight twice
+    // in one frame, a tab read on the screen went past the other edge.
+    return (
+      left: RenderAbstractViewport.of(tab).getOffsetToReveal(tab, 0).offset,
+      width: tab.size.width,
+    );
   }
 
   /// The tab shown brought into sight after this frame, [FileTabsBar.fade]
-  /// clear of either edge where more stand past it.
+  /// clear of either edge, or in the middle with no room for that; one wider
+  /// than the strip, from its beginning.
   ///
-  /// A tab not built yet, far out of sight, is brought by its measured
-  /// width first, then once more where it is laid.
-  void _reveal({bool again = true, bool? atRight}) {
+  /// To [keep] it in sight moves nothing while it is, though under a fade:
+  /// the owner may have left it so.
+  void _reveal({bool keep = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      final at = widget.paths.indexOf(widget.shown ?? '');
       final position = _scroll.position;
-      if (at >= 0 && position.hasContentDimensions) {
-        var left = widget.widths.take(at).fold(0.0, (a, b) => a + b);
-        var width = widget.widths[at];
-        var guessed = true;
-        final tab = _laid[widget.paths[at]]?.currentContext?.findRenderObject();
-        final strip = context.findRenderObject();
-        if (tab is RenderBox && strip is RenderBox && tab.hasSize) {
-          left =
-              tab.localToGlobal(Offset.zero, ancestor: strip).dx +
-              position.pixels;
-          width = tab.size.width;
-          guessed = false;
-        }
-        final right = left + width;
+      if (_place() case final tab?
+          when position.hasContentDimensions && !(keep && _whole(tab))) {
         final view = position.viewportDimension;
-        final from = left <= 0 ? 0.0 : left - FileTabsBar.fade;
-        final to = right >= position.maxScrollExtent + view - 0.5
-            ? right
-            : right + FileTabsBar.fade;
-        var offset = position.pixels;
-        var edge = atRight;
-        if (edge == null) {
-          if (from < offset) {
-            edge = false;
-          } else if (to > offset + view) {
-            edge = true;
-          }
-        }
-        if (edge != null) offset = edge ? to - view : from;
-        offset = offset.clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
+        final clear = ((view - tab.width) / 2).clamp(0.0, FileTabsBar.fade);
+        final from = tab.left - clear;
+        final to = tab.left + tab.width + clear;
+        final offset = switch (position.pixels) {
+          final now when from < now || to - from > view => from,
+          final now when to > now + view => to - view,
+          final now => now,
+        }.clamp(position.minScrollExtent, position.maxScrollExtent);
         if (offset != position.pixels) {
           _scroll.jumpTo(offset);
-          if (guessed && again) _reveal(again: false, atRight: edge);
+          // Said here: by the time the strip is read again ([_look]) it may
+          // be narrower still, its edge being carried.
+          _inSight = true;
+          return;
         }
       }
-      _edges();
+      _stands();
     });
   }
 
@@ -938,47 +913,72 @@ class _ItemsStripState extends State<_ItemsStrip> {
     });
   }
 
+  /// The mouse let the tab carried go at [at] of the list.
+  void _letGo(int at) {
+    _letGoAfter = {...widget.entries.take(at).nonNulls};
+    // The list would turn on till the tab has settled, and count on.
+    _stopping = true;
+    _scroll.jumpTo(_scroll.offset);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _stopping = false);
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// The tab carried, let go ([_letGoAfter]), settled: past the end of its
+  /// own part, the first or the last there.
+  void _settled() {
+    final after = _letGoAfter;
+    final path = _carried;
+    final among = [
+      widget.loose,
+      widget.files,
+    ].where((part) => part.contains(path)).firstOrNull;
+    if (after == null || path == null || among == null) return;
+    final before = among.where((other) => other != path).where(after.contains);
+    widget.onMove(among, among.indexOf(path), before.length);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final paths = widget.paths;
-    final carried = widget.carried;
+    final entries = widget.entries;
     final list = NotificationListener<ScrollMetricsNotification>(
+      // The strip or what stands in it is of another width.
       onNotification: (_) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _edges();
-        });
+        _look();
         return false;
       },
       child: ReorderableList(
         controller: _scroll,
         scrollDirection: Axis.horizontal,
         shrinkWrap: true,
-        itemCount: paths.length,
-        onReorderItem: (from, to) {
-          final path = paths[from];
-          if (!carried.contains(path)) return;
-          // Among the others carried, by where it was let go.
-          final others = [
-            for (final other in paths)
-              if (other != path) other,
-          ];
-          widget.onMove(
-            carried.indexOf(path),
-            others.take(to).where(carried.contains).length,
-          );
-        },
+        physics: _StripPhysics(() => _stopping),
+        // All the tabs are laid: one to bring into sight may stand anywhere,
+        // and the list only guesses at the width of those it has not built.
+        scrollCacheExtent: ScrollCacheExtent.pixels(
+          _widths.fold(0, (sum, width) => sum + width),
+        ),
+        itemCount: entries.length,
+        onReorderStart: (index) => _carried = entries[index],
+        onReorderEnd: _letGo,
+        onReorderItem: (_, _) => _settled(),
         proxyDecorator: (child, index, animation) => Material(
           color: Theme.of(context).colorScheme.surfaceContainer,
           elevation: 2,
           child: child,
         ),
         itemBuilder: (context, index) {
-          final path = paths[index];
-          final tab = KeyedSubtree(
-            key: _laid.putIfAbsent(path, GlobalKey.new),
+          final path = entries[index];
+          if (path == null) {
+            return const SizedBox(
+              key: ValueKey('file-tabs-items-apart'),
+              width: FileTabsBar.apart,
+            );
+          }
+          final tab = _Laid(
+            path: path,
+            among: _laid,
             child: widget.builder(path),
           );
-          return carried.contains(path)
+          return widget.loose.contains(path) || widget.files.contains(path)
               ? ReorderableDragStartListener(
                   key: ValueKey(path),
                   index: index,
@@ -988,7 +988,6 @@ class _ItemsStripState extends State<_ItemsStrip> {
         },
       ),
     );
-    final edge = FileTabsBar.fade;
     return Listener(
       onPointerSignal: _wheel,
       child: Stack(
@@ -996,17 +995,18 @@ class _ItemsStripState extends State<_ItemsStrip> {
           ShaderMask(
             blendMode: BlendMode.dstIn,
             shaderCallback: (rect) {
-              final at = rect.width <= 0
-                  ? 0.0
-                  : math.min(0.5, edge / rect.width);
+              const clear = Color(0x00000000);
+              const whole = Color(0xFF000000);
+              double at(double fade) =>
+                  rect.width <= 0 ? 0 : math.min(0.5, fade / rect.width);
               return LinearGradient(
                 colors: [
-                  _before ? const Color(0x00000000) : const Color(0xFF000000),
-                  const Color(0xFF000000),
-                  const Color(0xFF000000),
-                  _after ? const Color(0x00000000) : const Color(0xFF000000),
+                  _fades.left > 0 ? clear : whole,
+                  whole,
+                  whole,
+                  _fades.right > 0 ? clear : whole,
                 ],
-                stops: [0, at, 1 - at, 1],
+                stops: [0, at(_fades.left), 1 - at(_fades.right), 1],
               ).createShader(rect);
             },
             child: list,
@@ -1014,7 +1014,7 @@ class _ItemsStripState extends State<_ItemsStrip> {
           // Which edges fade, for the eye of a test: the fade itself is a
           // shader's.
           SizedBox.shrink(
-            key: ValueKey(switch ((_before, _after)) {
+            key: ValueKey(switch ((_fades.left > 0, _fades.right > 0)) {
               (true, true) => 'file-tabs-fade-both',
               (true, false) => 'file-tabs-fade-left',
               (false, true) => 'file-tabs-fade-right',
@@ -1025,6 +1025,59 @@ class _ItemsStripState extends State<_ItemsStrip> {
       ),
     );
   }
+}
+
+/// A tab of the strip, which has its place in [among] by its [path] while it
+/// stands. No [GlobalKey]: the mouse carries a tab in the overlay, and a key
+/// going there from the strip and back, as a tab beside it goes, breaks the
+/// tree, the strip being built as it is laid out.
+class _Laid extends StatefulWidget {
+  const _Laid({required this.path, required this.among, required this.child});
+
+  final String path;
+  final Map<String, BuildContext> among;
+  final Widget child;
+
+  @override
+  State<_Laid> createState() => _LaidState();
+}
+
+class _LaidState extends State<_Laid> {
+  @override
+  void initState() {
+    super.initState();
+    widget.among[widget.path] = context;
+  }
+
+  @override
+  void dispose() {
+    // Its other self, in the overlay or back in the strip, came before.
+    if (widget.among[widget.path] == context) widget.among.remove(widget.path);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Where a tab stands along the strip ([_TabsStripState._place]).
+typedef _Place = ({double left, double width});
+
+/// The strip's scrolling, which a tab carried to an edge turns no more once
+/// it is let go ([stopping]): [ReorderableList] turns it on till the tab has
+/// settled.
+class _StripPhysics extends ScrollPhysics {
+  const _StripPhysics(this.stopping, {super.parent});
+
+  final ValueGetter<bool> stopping;
+
+  @override
+  _StripPhysics applyTo(ScrollPhysics? ancestor) =>
+      _StripPhysics(stopping, parent: buildParent(ancestor));
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) =>
+      !stopping() && super.shouldAcceptUserOffset(position);
 }
 
 /// How wide a text stands in a tab's words, in whole points, slanted as a
@@ -1220,260 +1273,10 @@ Widget _close(AppLocalizations words, Act action, VoidCallback onPressed) =>
       ),
     );
 
-/// A file's tab in the files' group's list.
-final class _GroupRow {
-  const _GroupRow({
-    required this.path,
-    required this.name,
-    required this.shown,
-    required this.fleeting,
-    required this.onShow,
-    required this.onClose,
-  });
-
-  final String path;
-  final String name;
-  final bool shown;
-  final bool fleeting;
-  final VoidCallback onShow;
-  final VoidCallback onClose;
-}
-
-/// The files standing as one tab ([TabsFit.grouped]): their name and
-/// count, and the tab shown among them after those. The pointer on it, or
-/// a press, opens the list of its tabs under it, which closes once the
-/// pointer has left both: «предлагаю при нехватке места объединять их
-/// отдельной вкладкой файлы, при наведении на которую показывать список
-/// файлов» (the owner's task 74, 2026-12-03).
-class _GroupTab extends StatefulWidget {
-  const _GroupTab({
-    super.key,
-    required this.lead,
-    required this.label,
-    this.longest,
-    required this.shown,
-    required this.rows,
-  });
-
-  /// The part's name and count, whole.
-  final String lead;
-
-  /// The name of the tab shown among its own, cut to [longest]; empty with
-  /// none.
-  final String label;
-  final double? longest;
-  final bool shown;
-  final List<_GroupRow> rows;
-
-  @override
-  State<_GroupTab> createState() => _GroupTabState();
-}
-
-class _GroupTabState extends State<_GroupTab> {
-  final _list = OverlayPortalController();
-  var _onTab = false;
-  var _onList = false;
-  Timer? _leaving;
-
-  @override
-  void dispose() {
-    _leaving?.cancel();
-    super.dispose();
-  }
-
-  void _open() {
-    _leaving?.cancel();
-    if (!_list.isShowing) _list.show();
-  }
-
-  /// The list closed once the pointer is on neither the tab nor the list:
-  /// a turn later, as the pointer going from one to the other leaves the
-  /// one before it is on the other.
-  void _leave() {
-    _leaving?.cancel();
-    _leaving = Timer(Duration.zero, () {
-      if (mounted && !_onTab && !_onList && _list.isShowing) _list.hide();
-    });
-  }
-
-  void _close() {
-    _leaving?.cancel();
-    _onList = false;
-    if (_list.isShowing) _list.hide();
-  }
-
-  @override
-  Widget build(BuildContext context) => OverlayPortal(
-    controller: _list,
-    overlayChildBuilder: _over,
-    child: MouseRegion(
-      onEnter: (_) {
-        _onTab = true;
-        _open();
-      },
-      onExit: (_) {
-        _onTab = false;
-        _leave();
-      },
-      child: _Tab(
-        lead: widget.lead,
-        label: widget.label,
-        longest: widget.longest,
-        shown: widget.shown,
-        onPressed: _open,
-      ),
-    ),
-  );
-
-  /// The list under the tab, from its left edge, kept in the window.
-  Widget _over(BuildContext context) {
-    final tab = this.context.findRenderObject();
-    final overlay = Overlay.of(this.context).context.findRenderObject();
-    if (tab is! RenderBox || overlay is! RenderBox || !tab.hasSize) {
-      return const SizedBox.shrink();
-    }
-    return CustomSingleChildLayout(
-      delegate: _UnderTab(
-        tab.localToGlobal(Offset.zero, ancestor: overlay) & tab.size,
-      ),
-      child: MouseRegion(
-        onEnter: (_) {
-          _onList = true;
-          _open();
-        },
-        onExit: (_) {
-          _onList = false;
-          _leave();
-        },
-        child: _GroupList(
-          rows: widget.rows,
-          onShow: (row) {
-            _close();
-            row.onShow();
-          },
-        ),
-      ),
-    );
-  }
-}
-
-/// Lays a group's list under its [tab], from its left edge, no narrower
-/// than the tab, moved left where it would go past the window's right.
-final class _UnderTab extends SingleChildLayoutDelegate {
-  const _UnderTab(this.tab);
-
-  final Rect tab;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints(
-        minWidth: math.min(tab.width, constraints.maxWidth),
-        maxWidth: constraints.maxWidth,
-        maxHeight: math.max(0, constraints.maxHeight - tab.bottom),
-      );
-
-  @override
-  Offset getPositionForChild(Size size, Size childSize) => Offset(
-    math.max(0, math.min(tab.left, size.width - childSize.width)),
-    tab.bottom,
-  );
-
-  @override
-  bool shouldRelayout(_UnderTab old) => old.tab != tab;
-}
-
-/// The list of the files' group's tabs: each by its name, slanted while
-/// fleeting, the one shown on the console's ground, each with a close.
-class _GroupList extends StatelessWidget {
-  const _GroupList({required this.rows, required this.onShow});
-
-  final List<_GroupRow> rows;
-  final ValueChanged<_GroupRow> onShow;
-
-  /// The widest the list stands, in points, a name past it cut with «…».
-  static const widest = 360.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final words = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final ground = consoleTheme(theme.brightness).background;
-    final style = theme.textTheme.bodySmall;
-    return Material(
-      key: const ValueKey('file-tabs-list'),
-      color: scheme.surfaceContainer,
-      elevation: 3,
-      borderRadius: BorderRadius.circular(4),
-      clipBehavior: Clip.antiAlias,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: widest),
-        child: SingleChildScrollView(
-          child: IntrinsicWidth(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final row in rows)
-                  InkWell(
-                    key: ValueKey('file-tabs-list-${row.path}'),
-                    onTap: acted(
-                      tabAct(OwnerAction.tabOpen, row.path, place: ActOf.files),
-                      () => onShow(row),
-                    ),
-                    child: Container(
-                      height: FileTabsBar.height,
-                      color: row.shown ? ground : null,
-                      padding: const EdgeInsets.only(
-                        left: _Tab.padding,
-                        right: 4,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              row.name,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              style: style?.copyWith(
-                                color: row.shown
-                                    ? scheme.onSurface
-                                    : scheme.onSurfaceVariant,
-                                fontStyle: row.fleeting
-                                    ? FontStyle.italic
-                                    : null,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          _close(
-                            words,
-                            tabAct(
-                              OwnerAction.tabClose,
-                              row.path,
-                              place: ActOf.files,
-                            ),
-                            row.onClose,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// A tab of the bar: the one shown on the console's own ground.
 class _Tab extends StatelessWidget {
   const _Tab({
     super.key,
-    this.lead,
     required this.label,
     this.longest,
     required this.shown,
@@ -1492,8 +1295,6 @@ class _Tab extends StatelessWidget {
   /// end, the close and the room either side of it.
   static double get closedPadding => padding + 4 + BlockAction.size.width + 4;
 
-  /// Words before [label], whole: a group's name and count.
-  final String? lead;
   final String label;
 
   /// The widest [label] stands, in points; null for as wide as it is.
@@ -1544,8 +1345,6 @@ class _Tab extends StatelessWidget {
       color: words,
       fontStyle: slanted ? FontStyle.italic : null,
     );
-    Widget whole(String text) =>
-        Text(text, maxLines: 1, softWrap: false, style: style);
     return InkWell(
       onTap: onPressed,
       // History's under the pointing hand, its press as its handle's: «на
@@ -1559,22 +1358,19 @@ class _Tab extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (lead case final lead?) whole(lead),
-            // A file's name cut with «…» where the files do not fit, whole
-            // in the tab's tooltip; an item's number never is (task 238).
-            if (label.isNotEmpty)
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: longest ?? double.infinity,
-                ),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: style,
-                ),
+            // A file's name wider than the strip and a page's own in a narrow
+            // centre are cut with «…», whole in the tab's tooltip; an item's
+            // number never is (tasks 238, 577).
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: longest ?? double.infinity),
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: style,
               ),
+            ),
             // In the colour of the tab's words, as a section's buttons in its
             // heading's: «кнопка закрытия вкладки должна соответствовать
             // цвету вкладки» (the owner's task 444, 2026-12-22). A tab with

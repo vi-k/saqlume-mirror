@@ -23,6 +23,10 @@ struct LoadQueued: Equatable, Sendable {
     let holders: [LoadParty]
     /// Whether the owner holds the queue, so the wrapper can say why it waits.
     let held: Bool
+    /// A place is free, and others keep the machine too busy to give it (task
+    /// 570). The cores are of when that began: a line for every core more or
+    /// less would fill the run's log.
+    var busy: LoadBusy? = nil
 }
 
 /// A place given: lock file `place` (one of `places`) and run in `share`.
@@ -141,6 +145,24 @@ struct LoadTake: Equatable, Sendable {
     }
 }
 
+/// What a sampling cycle measures of the runs with a place (task 570).
+struct LoadMeasured: Equatable, Sendable {
+    /// Which runs had a place as this was read (`LoadDesk.lineup`).
+    let lineup: Int
+    /// The runs of the desk, by token, with the root of each one's tree.
+    let holders: [String: ProcessIdentity]
+    /// Those that name no root: what they take cannot be told from others.
+    let rootless: Bool
+    /// The places held past the desk, each with its file by vnode.
+    let outside: [Int: Set<LoadFileID>]
+}
+
+/// Which of the runs with a place do no work.
+struct LoadQuiet: Equatable, Sendable {
+    var tokens: Set<String> = []
+    var places: Set<Int> = []
+}
+
 /// What became of the owner's press on «pause» or «go on».
 enum LoadPausing: Equatable, Sendable {
     case done
@@ -189,6 +211,17 @@ actor LoadDesk {
     /// is told again only when its line changes.
     private var told: [String: LoadEvent] = [:]
     private var lastProbe = LoadPlaceProbe(available: true, free: [], taken: [])
+    /// How busy the machine has been (task 570). The desk of a project's queue
+    /// is given no look at it and goes by the places alone.
+    private(set) var room: MachineRoom
+    /// The number of the set of runs with a place: another as soon as one
+    /// takes a place or lets it go, in the desk or past it.
+    private(set) var lineup = 0
+    private var occupants: Set<Occupant> = []
+    /// The lineup the last look was of.
+    private var lookedAt: Int?
+    /// Why a free place is kept back, as the waiters were told.
+    private var toldBusy: MachineRoom.Busy?
     private var pollTask: Task<Void, Never>?
     /// How many times the poll woke and settled: a test that lets the poll's
     /// sleep end waits for this to move.
@@ -228,6 +261,7 @@ actor LoadDesk {
         self.sleeper = sleeper
         self.makeToken = makeToken
         self.machine = (ncpu, memsize)
+        self.room = MachineRoom(ncpu: ncpu)
         self.share = LoadShare.of(ncpu: ncpu, memsize: memsize, places: places)
         let stored = Self.readState(from: stateFile)
         self.book = LoadBook(
@@ -613,6 +647,51 @@ actor LoadDesk {
         return stream
     }
 
+    // MARK: - The machine (task 570)
+
+    /// How many runs may go beyond the places on a free machine.
+    func setExtra(_ number: Int) {
+        let before = state()
+        guard book.setExtra(number) else { return }
+        refresh(now: clock())
+        published(from: before)
+    }
+
+    /// The runs with a place, for a cycle to measure: read before their
+    /// processes are.
+    func toMeasure() -> LoadMeasured {
+        probe(now: clock())
+        let counted = book.counted
+        return LoadMeasured(
+            lineup: lineup,
+            holders: Dictionary(
+                uniqueKeysWithValues: book.holders.compactMap { entry in entry.ask.root.map { (entry.token, $0) } }),
+            rootless: book.holders.contains { $0.ask.root == nil },
+            outside: Dictionary(uniqueKeysWithValues: lastProbe.taken.filter { !counted.contains($0.place) }.map {
+                ($0.place, files.fileIDs([$0.place]))
+            }))
+    }
+
+    /// A sampling cycle measured the machine. The runs are counted only when
+    /// the same ones had a place at the cycle before, at `measured` and now:
+    /// the time of one that came or went meanwhile is somebody else's. With
+    /// no `quiet` the runs were not looked at.
+    func look(_ look: MachineLook, of measured: Int? = nil, quiet: LoadQuiet? = nil) {
+        let before = state()
+        probe(now: clock())
+        let isSame = measured == lineup && lookedAt == measured
+        lookedAt = measured
+        room.look(MachineLook(
+            at: look.at, cores: look.cores, runs: isSame ? look.runs : nil, pressure: look.pressure,
+            availableMemory: look.availableMemory))
+        if let quiet {
+            book.quiet = quiet.tokens
+            book.quietPlaces = quiet.places
+        }
+        refresh(now: clock())
+        published(from: before)
+    }
+
     // MARK: - Beside other queues (task 543)
 
     /// The processes above everyone in the projects' queues (`LoadBook.busy`).
@@ -634,7 +713,7 @@ actor LoadDesk {
     /// Who holds and who waits, as the watch of idle places reads it (task
     /// 552).
     func watched() -> LoadWatched {
-        let goes = book.mayGrant(now: clock()) && book.room(freePlaces: lastProbe.free, beyond: beyond) >= 0
+        let goes = book.mayGrant(now: clock()) && book.wouldServe(freePlaces: seenFree, beyond: beyond)
         return LoadWatched(holders: book.holders, waiting: book.queue, wouldGo: goes ? book.admitted.count : 0)
     }
 
@@ -695,7 +774,7 @@ actor LoadDesk {
                 routine: entry.ask.routine, stoppingBy: entry.stops > 0 ? entry.stopBy : nil,
                 pausable: entry.canPause && entry.stops == 0 ? true : nil,
                 pausing: entry.stands && heldSince != nil ? true : nil,
-                share: entry.share)
+                share: entry.share, extra: entry.extraSince == nil ? nil : true)
         }
         let queue = book.queue.enumerated()
         let admitted = Set(book.admitted.map(\.token))
@@ -724,7 +803,14 @@ actor LoadDesk {
             holders: holders, waiting: waiting,
             outside: lastProbe.taken.filter { !counted.contains($0.place) },
             standing: standing.sorted { ($0.stoodAt, $0.token) < ($1.stoodAt, $1.token) },
-            orders: orders)
+            orders: orders, extra: book.extra == 0 ? nil : book.extra,
+            busy: keptBack.map { LoadBusy($0, of: machine.ncpu) })
+    }
+
+    /// Why a free place is given to nobody who waits for it.
+    private var keptBack: MachineRoom.Busy? {
+        guard !book.admitted.isEmpty else { return nil }
+        return book.keptBack(freePlaces: seenFree, beyond: beyond, now: clock())
     }
 
     /// The root of the process tree of every run the desk counts, holders
@@ -762,11 +848,10 @@ actor LoadDesk {
     /// first answer is being made: what it would be told is kept as told and
     /// goes out as the answer instead.
     private func refresh(now: Date, answering: String? = nil) {
-        let counted = book.counted
-        let uncounted = (1...book.places).filter { !counted.contains($0) }
-        lastProbe = files.probe(uncounted + files.beyond(book.places).filter { !counted.contains($0) })
-        let free = lastProbe.available ? lastProbe.free : uncounted
-        _ = book.settle(now: now, freePlaces: free, beyond: beyond, share: share)
+        probe(now: now)
+        let free = seenFree
+        book.machine = room.answer(at: now, usual: share)
+        if !book.settle(now: now, freePlaces: free, beyond: beyond, share: share).isEmpty { noteLineup(now: now) }
         _ = book.stand(now: now)
         let stood = Set(book.entries.values.filter(\.stands).map(\.token))
         for given in book.yields(now: now, freePlaces: free, beyond: beyond) {
@@ -775,6 +860,10 @@ actor LoadDesk {
             yieldContinuation?.yield(LoadStopping(
                 stop: given.stop, connection: entry.connection, root: entry.ask.root, by: given.by,
                 routine: entry.ask.routine, stood: stood.contains(given.token)))
+        }
+        switch (toldBusy, keptBack) {
+        case (.cores, .cores): break
+        case (_, let why): toldBusy = why
         }
         for token in told.keys where book.entries[token] == nil { told[token] = nil }
         for entry in book.entries.values.sorted(by: { $0.seq < $1.seq }) {
@@ -796,6 +885,43 @@ actor LoadDesk {
             if entry.token != answering { streams[entry.connection]?.yield(event) }
         }
         armPoll()
+    }
+
+    /// Looks at the files the book does not count. A run that has begun since
+    /// the last look has what the machine had free.
+    private func probe(now: Date) {
+        let counted = book.counted
+        let uncounted = (1...book.places).filter { !counted.contains($0) }
+        lastProbe = files.probe(uncounted + files.beyond(book.places).filter { !counted.contains($0) })
+        noteLineup(now: now)
+    }
+
+    /// The places free by the last look, or all the book does not count when
+    /// there are no files to look at.
+    private var seenFree: [Int] {
+        guard !lastProbe.available else { return lastProbe.free }
+        let counted = book.counted
+        return (1...book.places).filter { !counted.contains($0) }
+    }
+
+    /// Who has a place: a run of the desk by its token, another by the label
+    /// of its file.
+    private struct Occupant: Hashable {
+        let place: Int
+        let token: String?
+        let label: String?
+    }
+
+    private func noteLineup(now: Date) {
+        let counted = book.counted
+        let current = Set(book.holders.map { Occupant(place: $0.place ?? 0, token: $0.token, label: nil) })
+            .union(lastProbe.taken.filter { !counted.contains($0.place) }.map {
+                Occupant(place: $0.place, token: nil, label: $0.label)
+            })
+        guard current != occupants else { return }
+        if !current.isSubset(of: occupants) { room.began(at: now) }
+        occupants = current
+        lineup += 1
     }
 
     /// The files past the last place that the last look found taken.
@@ -820,7 +946,8 @@ actor LoadDesk {
         }
         holders.sort { ($0.place ?? 0) < ($1.place ?? 0) }
         return LoadQueued(
-            token: token, position: index + 1, ahead: Array(ahead), holders: holders, held: book.held)
+            token: token, position: index + 1, ahead: Array(ahead), holders: holders, held: book.held,
+            busy: toldBusy.map { LoadBusy($0, of: machine.ncpu) })
     }
 
     private func granted(_ token: String, place: Int) -> LoadGranted {

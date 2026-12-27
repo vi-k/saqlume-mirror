@@ -223,6 +223,7 @@ extension LiveHelperDaemon {
         let previousUnloaded = shared.snapshot()?.unloadedSessions ?? []
         let previousViewers = shared.snapshot()?.viewers ?? []
         applySleep(activeAgentCount: previousAgents.count)
+        await lookWithoutRuns(host)
         // The scan failed, not the host metrics: memory pressure, thermal state and
         // low disk are exactly the rules that matter when a machine is degraded
         // enough for the scan to fail, so they still run against this sample.
@@ -1643,7 +1644,7 @@ extension LiveHelperDaemon {
         // turn kept until published (`takeLeaseTurn()`).
         await watchLoadRuns(
             sessions: delta.sessions, rows: agentRows, processes: processes, shape: delta.treeShape,
-            buildDaemons: buildDaemons, at: host.capturedAt)
+            buildDaemons: buildDaemons, host: host)
         let (leaseBook, leaseJournal) = await takeLeaseTurn()
         defer { releaseLeaseTurn() }
         // The contexts as the book holds them now: a status line heard while
@@ -2525,6 +2526,7 @@ extension LiveHelperDaemon {
         .showing(codexRateLimits: codexRateLimitBook.entry)
         .showing(limitCalls: limitCallBook.calls)
         .showing(settingsProblems: settingsProblemsShown)
+        .showing(windowSettings: windowSettingsShown)
         .showing(settingAsks: settingAsksShown, more: settingAsksUnshown)
         let generation = shared.set(snapshot: snapshot)
         // The helper keeps the whole snapshot; the window gets what may leave

@@ -196,7 +196,7 @@ extension LiveHelperDaemon {
     /// with it: a key the window adds by mistake — a path of the owner's,
     /// another session's run — never reaches the agent. A key added on
     /// purpose is added here as well, and in the skill.
-    private func callWindow(
+    func callWindow(
         _ name: String,
         arguments: [String: JSONValue],
         timeout: Duration? = nil
@@ -215,6 +215,7 @@ extension LiveHelperDaemon {
         "run": ["run_id", "status"],
         "describe_run": runFactKeys,
         "stop_run": runFactKeys,
+        "installed": ["fonts", "editors"],
     ]
 
     private static let runFactKeys: Set<String> = [

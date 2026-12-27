@@ -132,6 +132,7 @@ final class MachHostMetricsReader: @unchecked Sendable {
     private let system: any MachHostSystemCalling
     private let capturedAt: @Sendable () -> Date
     private let memoryTotalBytes: @Sendable () -> UInt64
+    private let memoryFreePercent: @Sendable () -> Int?
     private let memoryPressure: @Sendable () -> MemoryPressureLevel
     private let thermalState: @Sendable () -> ThermalLevel
     private let diskSpace: @Sendable () throws -> DiskSpace
@@ -145,6 +146,7 @@ final class MachHostMetricsReader: @unchecked Sendable {
             system: DarwinMachHostSystemCalls(),
             capturedAt: Date.init,
             memoryTotalBytes: { ProcessInfo.processInfo.physicalMemory },
+            memoryFreePercent: Self.readMemoryFreePercent,
             memoryPressure: pressureMonitor.currentLevel,
             thermalState: thermalMonitor.currentState,
             diskSpace: diskMonitor.currentSpace,
@@ -156,6 +158,7 @@ final class MachHostMetricsReader: @unchecked Sendable {
         system: any MachHostSystemCalling,
         capturedAt: @escaping @Sendable () -> Date,
         memoryTotalBytes: @escaping @Sendable () -> UInt64,
+        memoryFreePercent: @escaping @Sendable () -> Int? = { nil },
         memoryPressure: @escaping @Sendable () -> MemoryPressureLevel,
         thermalState: @escaping @Sendable () -> ThermalLevel,
         diskSpace: @escaping @Sendable () throws -> DiskSpace,
@@ -164,6 +167,7 @@ final class MachHostMetricsReader: @unchecked Sendable {
         self.system = system
         self.capturedAt = capturedAt
         self.memoryTotalBytes = memoryTotalBytes
+        self.memoryFreePercent = memoryFreePercent
         self.memoryPressure = memoryPressure
         self.thermalState = thermalState
         self.diskSpace = diskSpace
@@ -178,6 +182,7 @@ final class MachHostMetricsReader: @unchecked Sendable {
         let memory = try system.readMemory(hostPort: hostPort)
         let pageSize = try system.readPageSize(hostPort: hostPort)
         let disk = try diskSpace()
+        let total = memoryTotalBytes()
 
         return RawHostCounters(
             capturedAt: capturedAt(),
@@ -192,13 +197,23 @@ final class MachHostMetricsReader: @unchecked Sendable {
             wiredPages: memory.wired,
             compressedPages: memory.compressed,
             swapOutPages: memory.swapOuts,
-            memoryTotalBytes: memoryTotalBytes(),
+            memoryTotalBytes: total,
+            memoryAvailableBytes: memoryFreePercent().flatMap { (0...100).contains($0) ? total / 100 * UInt64($0) : nil },
             memoryPressure: memoryPressure(),
             thermalState: thermalState(),
             diskFreeBytes: disk.freeBytes,
             diskTotalBytes: disk.totalBytes,
             userProcessCount: try userProcessCount()
         )
+    }
+
+    /// The share of memory the kernel counts as free, the cache it can drop
+    /// among it: what `memory_pressure` prints.
+    static func readMemoryFreePercent() -> Int? {
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctlbyname("kern.memorystatus_level", &level, &size, nil, 0) == 0 else { return nil }
+        return Int(level)
     }
 
     /// libproc reports a failure as zero, not as a negative value, and the caller

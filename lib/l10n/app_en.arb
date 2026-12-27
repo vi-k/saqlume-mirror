@@ -5068,6 +5068,54 @@
       }
     }
   },
+  "settingsAllowedSteps": "a whole number from {from} to {to} in steps of {step}",
+  "@settingsAllowedSteps": {
+    "description": "What a setting may be: a weight of the console's font, 100, 200 and so on.",
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      },
+      "step": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsAllowedParts": "a list like [\"{first}\", \"-{second}\"], where the minus hides, of: {options}",
+  "@settingsAllowedParts": {
+    "description": "What a setting may be: the parts of the status bar in their order. The brackets, quotes and minus are typed in the file as they stand here; first and second are two of options.",
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      },
+      "options": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAllowedChartRows": "a list of rows 1 to {rows} like [\"1 {left} {right}\", \"-2 none none\"], where the minus hides; charts: {options}",
+  "@settingsAllowedChartRows": {
+    "description": "What a setting may be: the rows of the Charts block, each its number and its left and right chart. The brackets, quotes, minus and none are typed in the file as they stand here; left and right are two of options.",
+    "placeholders": {
+      "rows": {
+        "type": "int"
+      },
+      "left": {
+        "type": "String"
+      },
+      "right": {
+        "type": "String"
+      },
+      "options": {
+        "type": "String"
+      }
+    }
+  },
   "settingsAllowedOther": "another value",
   "@settingsAllowedOther": {
     "description": "What a setting may be, of a kind this window does not know."
@@ -7995,15 +8043,6 @@
   "fileTabClose": "Close",
   "@fileTabClose": {
     "description": "Tooltip of the cross on a file's tab over the window's centre: closes the tab, and the console or the next file is shown."
-  },
-  "fileTabsFiles": "Files {count}",
-  "@fileTabsFiles": {
-    "description": "The one tab over the window's centre the open files stand as where there is no room for each: the pointer on it lists them. {count} is how many.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
   },
   "trackerArchiveProblem": "Cannot read the archive: {reason}",
   "@trackerArchiveProblem": {
@@ -11835,6 +11874,49 @@
         "type": "int"
       }
     }
+  },
+  "loadDeskTakenExtra": "{taken} of {places}+{extra}",
+  "@loadDeskTakenExtra": {
+    "description": "At the end of the runs block's heading while runs go beyond the usual number: places taken, the usual number of places, and how many go beyond it. «3 of 2+1».",
+    "placeholders": {
+      "taken": {
+        "type": "int"
+      },
+      "places": {
+        "type": "int"
+      },
+      "extra": {
+        "type": "int"
+      }
+    }
+  },
+  "loadRunExtraTag": "extra",
+  "@loadRunExtraTag": {
+    "description": "The tag of a run that got its place beyond the usual number. The panel is 260 wide: one short word."
+  },
+  "loadDeskBusy": "The computer is busy beside the runs: {cores} of {of} cores",
+  "@loadDeskBusy": {
+    "description": "Over the runs that wait: why the free place is not given to them. The cores are those everything but the runs with a place takes.",
+    "placeholders": {
+      "cores": {
+        "type": "int"
+      },
+      "of": {
+        "type": "int"
+      }
+    }
+  },
+  "loadDeskBusyMemory": "The computer is short of memory",
+  "@loadDeskBusyMemory": {
+    "description": "Over the runs that wait: why the free place is not given to them."
+  },
+  "loadCardBusyNote": "A place is free, but the next run goes once the computer is less busy or the runs going now end.",
+  "@loadCardBusyNote": {
+    "description": "On the card of a run that waits, under why the free place is not given."
+  },
+  "loadCardExtra": "Beyond the usual number: the computer was free",
+  "@loadCardExtra": {
+    "description": "On the card of a run that got its place beyond the usual number."
   },
   "loadDeskWaiting": " · {count} waiting",
   "@loadDeskWaiting": {

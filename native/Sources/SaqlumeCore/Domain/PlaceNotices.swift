@@ -43,7 +43,7 @@ enum PlaceNotices {
         }
     }
 
-    private static let window = Int(PlaceWatch.idleWindow / 60)
+    private static let window = Int(RunQuiet.window / 60)
 
     /// The command on one line, cut as the other notes cut it.
     private static func shown(_ place: WatchedPlace) -> String {

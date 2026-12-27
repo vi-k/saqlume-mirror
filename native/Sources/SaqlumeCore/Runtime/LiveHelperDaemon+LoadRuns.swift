@@ -19,6 +19,13 @@ struct LoadRunWatchState: Sendable {
     var environments = RunEnvironmentReadings()
     var commands: [ProcessIdentity: (program: String?, words: [String])] = [:]
     var holdsPlace: [ProcessIdentity: Bool] = [:]
+    /// All the runs with a place as one (task 570): a build daemon that works
+    /// for two of them is counted once.
+    var placed = RunMeter()
+    /// The emulators and simulators in their trees at the last cycle.
+    var virtualDevices: Set<ProcessIdentity> = []
+    /// Which runs do no work, by token or by the key of one past the desk.
+    var quiet: [String: RunQuiet] = [:]
 }
 
 extension LoadDeskState {
@@ -52,10 +59,14 @@ extension LiveHelperDaemon {
     /// `own` said; [shape] the tracker's, which names a command of codex's
     /// shared server and read what it passed. [daemons] are the build daemons
     /// of the cycle, as the list of processes names them.
+    ///
+    /// The runs with a place are measured together too, and the desk is told
+    /// how much of [host]'s processor is not theirs (task 570).
     func watchLoadRuns(
         sessions: [TrackedAgentSession], rows: [AgentSession], processes: [ProcessSnapshot],
-        shape: ProcessTreeShape, buildDaemons daemons: [ProcessIdentity: BuildDaemonKind], at now: Date
+        shape: ProcessTreeShape, buildDaemons daemons: [ProcessIdentity: BuildDaemonKind], host: HostSample
     ) async {
+        let now = host.capturedAt
         guard let desk = loadDeskWiring.desk else {
             clearLoadRuns()
             return
@@ -66,6 +77,7 @@ extension LiveHelperDaemon {
             await nameRuns(on: queue, sessions: sessions, rows: rows, processes: processes, shape: shape)
             await queue.forgetTurns(butOf: Set(processes.map(\.identity)))
         }
+        let placed = await desk.toMeasure()
         let roots = await desk.roots()
         let placeFiles = await desk.placeFileIDs()
         let holderTokens = await desk.state().holders.map(\.token)
@@ -109,6 +121,9 @@ extension LiveHelperDaemon {
             guard let root = roots[token] else { continue }
             trees[token] = (root, kernel.aggregate(root: root)?.identities ?? [])
         }
+        let past = await Self.holders(
+            ofPlaces: placed.outside, among: processes, openFiles: dependencies.openFileIDs)
+        for (key, run) in past { trees[key] = (run.root, kernel.aggregate(root: run.root)?.identities ?? []) }
         let excluded = sessionRoots.union(roots.values)
         let (runs, holders, times) = await Task.detached {
             [reader = dependencies.runTimes, sockets = dependencies.localConnections, trees] in
@@ -153,6 +168,9 @@ extension LiveHelperDaemon {
             }
         }
         let cores = state.book.holders(holders, times: times, running: running, at: now)
+        let look = measure(
+            &state, placed: placed, past: past, holders: holders, times: times, processes: processes,
+            kernel: kernel, host: host)
         loadRunWatch = state
         loadRunsShown = LoadRunsShown(cpus: cpus, cores: cores, rows: verdict.rows.map { row in
             var row = row
@@ -161,6 +179,107 @@ extension LiveHelperDaemon {
         })
         await watchPlaces(
             on: desk, tracked: tracked, judged: byID, wanted: state.book.holdersWanted, language: language, at: now)
+        await desk.look(look.machine, of: placed.lineup, quiet: await quiet(look.quiet, on: desk))
+    }
+
+    /// The cycle had no list of processes: the desk hears how memory is all
+    /// the same.
+    func lookWithoutRuns(_ host: HostSample) async {
+        await loadDeskWiring.desk?.look(Self.look(host, runs: nil))
+    }
+
+    private static func look(_ host: HostSample, runs: MachineLook.Runs?) -> MachineLook {
+        MachineLook(
+            at: host.capturedAt, cores: host.cpuPercent.percent / 100 * Double(loadMachine().ncpu), runs: runs,
+            pressure: host.memoryPressure, availableMemory: host.memoryAvailableBytes)
+    }
+
+    /// The runs that wait in a project's queue inside their place do no work
+    /// either, whatever an emulator of theirs takes.
+    private func quiet(_ found: LoadQuiet, on desk: LoadDesk) async -> LoadQuiet {
+        var quiet = found
+        let holders = await desk.watched().holders
+        for queue in await loadDeskWiring.hall?.all.values.map({ $0 }) ?? [] {
+            let waiting = await queue.watched().waiting
+            for holder in holders where waiting.contains(where: { $0.isInside(holder) }) {
+                quiet.tokens.insert(holder.token)
+            }
+        }
+        return quiet
+    }
+
+    /// Who holds the places past the desk: the `perl` of the file queue, whose
+    /// run is the process that started it, or a wrapper left without a helper.
+    /// One that cannot be told is not among them. A waiting `perl` opens the
+    /// files of others for a moment, so two that have one open are nobody.
+    private nonisolated static func holders(
+        ofPlaces outside: [Int: Set<LoadFileID>], among processes: [ProcessSnapshot],
+        openFiles: any OpenFileIDReading
+    ) async -> [String: (place: Int, root: ProcessIdentity)] {
+        guard !outside.isEmpty else { return [:] }
+        return await Task.detached {
+            let byPID = Dictionary(processes.map { ($0.identity.pid, $0.identity) }, uniquingKeysWith: { first, _ in first })
+            var found: [Int: [(holder: ProcessIdentity, root: ProcessIdentity)]] = [:]
+            for process in processes {
+                let isPerl = process.basename.hasPrefix("perl")
+                guard isPerl || process.basename == LoadRunWatch.wrapperName else { continue }
+                let open = openFiles.fileIDs(of: process.identity)
+                for (place, files) in outside where !open.isDisjoint(with: files) {
+                    guard let root = isPerl ? byPID[process.parentPID] : process.identity else { continue }
+                    found[place, default: []].append((process.identity, root))
+                }
+            }
+            var holders: [String: (place: Int, root: ProcessIdentity)] = [:]
+            for (place, those) in found where those.count == 1 {
+                let holder = those[0].holder
+                holders["file-\(place)-\(holder.pid)-\(holder.startTime)"] = (place, those[0].root)
+            }
+            return holders
+        }.value
+    }
+
+    /// One look at all the runs with a place together, less the emulators and
+    /// the simulators: those are nobody's run, whoever started them
+    /// (requirement 6 of task 570). What cannot be told apart is not measured.
+    private func measure(
+        _ state: inout LoadRunWatchState, placed: LoadMeasured, past: [String: (place: Int, root: ProcessIdentity)],
+        holders: [String: (root: ProcessIdentity, members: [ProcessIdentity])],
+        times: [ProcessIdentity: RunTimes], processes: [ProcessSnapshot], kernel: ProcessTreeBuilder, host: HostSample
+    ) -> (machine: MachineLook, quiet: LoadQuiet) {
+        let running = Set(processes.map(\.identity))
+        let keys = Set(placed.holders.keys).union(past.keys)
+        let members = holders.filter { keys.contains($0.key) }.values.reduce(into: Set<ProcessIdentity>()) {
+            $0.formUnion($1.members)
+        }
+        let devices = Set(processes.filter { members.contains($0.identity) && isVirtualDevice($0) }.map(\.identity))
+        let apart = devices.reduce(into: Set<ProcessIdentity>()) {
+            $0.formUnion(kernel.aggregate(root: $1)?.identities ?? [$1])
+        }
+        let since = state.placed.lastLook
+        let before = state.placed.used
+        state.placed.look(
+            at: host.capturedAt, members: times.filter { members.contains($0.key) && !apart.contains($0.key) },
+            running: { running.contains($0) })
+        // The time of a device that ended is its parent's now, all of it.
+        let deviceEnded = !state.virtualDevices.isSubset(of: running)
+        state.virtualDevices = devices
+        let isWhole = !placed.rootless && Set(past.values.map(\.place)) == Set(placed.outside.keys)
+            && !deviceEnded && !state.placed.fellShort
+        let runs = isWhole ? since.map { MachineLook.Runs(since: $0, used: state.placed.used - before) } : nil
+
+        var quiet = LoadQuiet()
+        let wanted = state.book.holdersWanted
+        state.quiet = state.quiet.filter { keys.contains($0.key) }
+        for key in keys where state.quiet[key, default: RunQuiet()].look(wanted: wanted[key], at: host.capturedAt) {
+            if let place = past[key]?.place { quiet.places.insert(place) } else { quiet.tokens.insert(key) }
+        }
+        return (Self.look(host, runs: runs), quiet)
+    }
+
+    private func isVirtualDevice(_ process: ProcessSnapshot) -> Bool {
+        if process.basename == VirtualDevices.simulatorRoot { return true }
+        guard process.basename.hasPrefix(VirtualDevices.emulatorPrefix) else { return false }
+        return VirtualDevices.isEmulator(dependencies.commandLines.commandLine(of: process.identity))
     }
 
     /// The runs and the holders' trees with the build daemons working for

@@ -359,7 +359,6 @@
   ],
   "lib/window/file_tabs_bar.dart": [
     "_Tab.onPressed: look(each.look)",
-    "_Tab.onPressed: _open",
     "DrawerMenuArea.onPressed: onPressed",
     "InkWell.onTap: onPressed"
   ],

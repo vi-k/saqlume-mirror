@@ -62,6 +62,38 @@ Future<(LaunchController, List<LaunchMemory>)> loaded(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  /// The switch is a setting of the settings file too, and it is owed there
+  /// before its value is written (task 561).
+  test(
+    'the switch of the limits is owed first, and taken with no press',
+    () async {
+      final store = FakeLaunchStore();
+      final order = <String>[];
+      final launches = LaunchController(
+        store: store,
+        home: home,
+        listHome: () async => const [],
+        owePollLimits: () => order.add('owed, ${store.writes.length} written'),
+      );
+      addTearDown(launches.dispose);
+      await launches.load();
+      expect(launches.remembers, isTrue);
+
+      launches.setPollLimits(true);
+      expect(order, isEmpty, reason: 'it is so already');
+      launches.setPollLimits(false);
+      expect(order, ['owed, 1 written']);
+      launches.takePollLimits(true);
+      expect(launches.memory.pollLimits, isTrue);
+      expect(order, hasLength(1));
+
+      final unread = controller(FakeLaunchStore()..throws = true);
+      addTearDown(unread.dispose);
+      await unread.load();
+      expect(unread.remembers, isFalse);
+    },
+  );
+
   group('the logins', () {
     /// Decision 4 of the plan: `.claude-auth-*` by their word, a number as a
     /// number, then the shared login; a login folder of another name is the

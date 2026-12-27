@@ -42,7 +42,7 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsStringSync('TLC\n');
     final sum = await Process.run('shasum', ['-a', '256', jar.path]);
-    final library = File('$tool/tla/model_check.sh');
+    final library = File('$tool/tla/model_world.sh');
     library.writeAsStringSync(
       library.readAsStringSync().replaceFirst(
         RegExp(r'^TLC_SHA256=.*$', multiLine: true),
@@ -183,43 +183,50 @@ echo 'Model checking completed. No error has been found.'
     }
   });
 
+  // A world of each model that holds, and TLC saying so of it.
+  const oneWorld = {
+    'delivery': 'fixed',
+    'event': 'fixed',
+    'lease': 'no_restart',
+    'lease_store': 'code',
+    'notice': 'files',
+    'picker': 'fixed',
+    'sleep': 'code',
+    'tracker': 'claude_restart',
+  };
+
+  File tlcHolds(String name) {
+    final actions = switch (name) {
+      'tracker' =>
+        RegExp(r'^\\\* actions: (.*)$', multiLine: true)
+            .firstMatch(
+              File('$tool/tracker_model/MC.tla').readAsStringSync(),
+            )![1]!
+            .split(' '),
+      'sleep' => ['Renew', 'Held'],
+      _ => ['Moved', 'Held'],
+    };
+    final out = File('${root.path}/.tlc-out')
+      ..writeAsStringSync(
+        [
+          'Model checking completed. No error has been found.',
+          for (final action in actions)
+            '<$action line 3, col 1 to line 4, col 2 of module M>: 3:4',
+          '100 states generated, 42 distinct states found, 0 states '
+              'left on queue.',
+        ].join('\n'),
+      );
+    return out;
+  }
+
   // Task 152: the night run of the models reads each model's file of
   // results, not its words: a world that holds is `ran`, one TLC broke is
   // `failed` with the property TLC named, whichever way the model runs its
   // worlds.
   group('each model writes its file of results:', () {
-    const worlds = {
-      'delivery': 'fixed',
-      'event': 'fixed',
-      'lease': 'no_restart',
-      'lease_store': 'code',
-      'notice': 'files',
-      'picker': 'fixed',
-      'sleep': 'code',
-      'tracker': 'claude_restart',
-    };
-    for (final MapEntry(key: name, value: world) in worlds.entries) {
+    for (final MapEntry(key: name, value: world) in oneWorld.entries) {
       test(name, () async {
-        final actions = switch (name) {
-          'tracker' =>
-            RegExp(r'^\\\* actions: (.*)$', multiLine: true)
-                .firstMatch(
-                  File('$tool/tracker_model/MC.tla').readAsStringSync(),
-                )![1]!
-                .split(' '),
-          'sleep' => ['Renew', 'Held'],
-          _ => ['Moved', 'Held'],
-        };
-        final out = File('${root.path}/.tlc-out')
-          ..writeAsStringSync(
-            [
-              'Model checking completed. No error has been found.',
-              for (final action in actions)
-                '<$action line 3, col 1 to line 4, col 2 of module M>: 3:4',
-              '100 states generated, 42 distinct states found, 0 states '
-                  'left on queue.',
-            ].join('\n'),
-          );
+        final out = tlcHolds(name);
         final results = File('${root.path}/.results-$name');
         final held = await run(name, [world], {'MODEL_RESULTS': results.path});
         expect(held.exitCode, 0, reason: '${held.stdout}${held.stderr}');
@@ -247,6 +254,42 @@ echo 'Model checking completed. No error has been found.'
           [world, 'failed', 'NoStrandedThing'],
         );
         expect(Directory(line[2]).existsSync(), isTrue, reason: line[2]);
+      });
+    }
+  });
+
+  // Task 578: an edit of the queue, the tiers or the words of a run took
+  // every pass of every model, and the night after went over all of them.
+  group('an edit of what orders the runs runs no world of a model again, '
+      'one of what checks the worlds does:', () {
+    for (final MapEntry(key: name, value: world) in oneWorld.entries) {
+      test(name, () async {
+        tlcHolds(name);
+        final results = File('${root.path}/.results-$name');
+        Future<String> ended() async {
+          if (results.existsSync()) results.deleteSync();
+          final result = await Process.run(
+            'bash',
+            ['$tool/${name}_model/check.sh', '--no-queue', world],
+            environment: {...base, 'MODEL_RESULTS': results.path},
+          );
+          expect(
+            result.exitCode,
+            0,
+            reason: '${result.stdout}${result.stderr}',
+          );
+          return results.readAsLinesSync().last.split('\t')[1];
+        }
+
+        void edit(String file) =>
+            File('$tool/tla/$file')
+                .writeAsStringSync('# edit\n', mode: FileMode.append);
+
+        expect(await ended(), 'ran');
+        edit('model_check.sh');
+        expect(await ended(), 'cached');
+        edit('model_world.sh');
+        expect(await ended(), 'ran');
       });
     }
   });

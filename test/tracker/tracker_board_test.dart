@@ -239,7 +239,7 @@ void main() {
   }
 
   testWidgets('of two projects: each by number, the epics wider apart, what '
-      'is done of both in one section at the foot, the latest first', (
+      'is done of both in one section at the foot, the first closed first', (
     tester,
   ) async {
     await show(
@@ -261,9 +261,9 @@ void main() {
       'Item 5',
       'Item 9',
       'Item 2',
-      'Old 30',
-      'Old 32',
       'Old 31',
+      'Old 32',
+      'Old 30',
     ]);
     final board = tester.getRect(key('board'));
     final third = tester.getRect(key('held-3-plate'));

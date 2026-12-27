@@ -31,6 +31,8 @@ final class FakeHelper implements HelperTransport {
     // A setting pressed is taken, whatever it is.
     'change_setting': const {},
     'answer_setting_ask': const {},
+    // Asked once a connection: a file that says nothing of the window's own.
+    'settle_window_settings': const {'values': <String, Object?>{}},
     // Asked by the To Do block for the project it stands in: no tracker
     // folder is the answer a case that does not care about it should not have
     // to give itself.

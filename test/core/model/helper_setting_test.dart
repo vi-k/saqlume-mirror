@@ -6,6 +6,7 @@ import 'package:saqlume/core/model/helper_setting.dart';
 import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/window/window_settings.dart';
 
 import '../../support/snapshot_fixtures.dart';
 
@@ -16,10 +17,9 @@ void main() {
     for (final line in File(
       'protocol/fixtures/requests/change_setting.jsonl',
     ).readAsLinesSync())
-      if ((jsonDecode(line) as Map)['payload'] case {
-        'key': final String key,
-        'value': final Object value,
-      })
+      if ((jsonDecode(line) as Map)['payload']
+          case {'key': final String key, 'value': final Object value}
+          when WindowSetting.named(key) == null)
         (key, value),
   ];
 

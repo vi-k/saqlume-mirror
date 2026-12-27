@@ -38,7 +38,7 @@ void main() {
       'the headings of a block and of a section, clipped by their band',
     ),
     'lib/todo/todo_row_parts.dart': (1, 'the row that folds the done tasks'),
-    'lib/window/file_tabs_bar.dart': (2, 'a tab, and a row of their list'),
+    'lib/window/file_tabs_bar.dart': (1, 'a tab'),
     'lib/window/old_versions_strip.dart': (1, 'a strip across the side'),
   };
 

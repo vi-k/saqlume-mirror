@@ -832,6 +832,7 @@ class _CentrePagesState extends State<CentrePages> {
     }
 
     if (tabs?.files.contains(path) ?? false) {
+      _reveals.ask();
       if (keep && _cameFrom.remove((key, path)) != null) {
         setState(() {});
         widget.links.tellOpenFiles();
@@ -941,7 +942,6 @@ class _CentrePagesState extends State<CentrePages> {
     if (trackerPageOf(key) == null) {
       if (_showRow(key)) {
         _open(key, path);
-        _reveals.ask();
         return;
       }
       // A console that cannot be shown: the item's own page.
@@ -951,10 +951,10 @@ class _CentrePagesState extends State<CentrePages> {
     controller.showItem(page);
     if (page == path) {
       widget.window.showFileTab(key, null);
+      _reveals.ask();
     } else {
       _open(key, path);
     }
-    _reveals.ask();
   }
 
   /// Shows the console of the row [key] in the centre: a job's, the
@@ -989,8 +989,11 @@ class _CentrePagesState extends State<CentrePages> {
   }
 
   /// Opens [path] in a tab of the row [key]; a tab new there, other than
-  /// the tracker's own ([isTrackerTab]), is fleeting ([_cameFrom]).
+  /// the tracker's own ([isTrackerTab]), is fleeting ([_cameFrom]). The tab
+  /// is brought into sight on the bar though it was shown already, scrolled
+  /// away since (task 577).
   void _open(String key, String path) {
+    _reveals.ask();
     final tabs = widget.window.layout.fileTabs[key];
     if (!isTrackerTab(path) && !(tabs?.files.contains(path) ?? false)) {
       _cameFrom[(key, path)] = (shown: tabs?.shown);
@@ -1500,7 +1503,6 @@ class _CentrePagesState extends State<CentrePages> {
       )?.show(comment);
     }
     _open(key, path);
-    _reveals.ask();
   }
 
   /// What the session [key] changed, in a tab beside what the centre shows,
@@ -1518,7 +1520,6 @@ class _CentrePagesState extends State<CentrePages> {
       _showPacketAsked(path);
     }
     _open(row, path);
-    _reveals.ask();
   }
 
   /// [ConsoleLinks.sessionChangedAfter].

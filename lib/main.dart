@@ -61,6 +61,7 @@ import 'window/linux_pages.dart';
 import 'window/native_window_memory.dart';
 import 'window/saqlume_app.dart';
 import 'window/window_controller.dart';
+import 'window/window_settings_sync.dart';
 
 Future<void> main() async {
   // First of all: what an agent compares with the moment of the build to
@@ -376,8 +377,20 @@ Future<void> main() async {
     claudeTrust: (folder) =>
         readClaudeTrust(folder, claudeConfig(), home: home),
     trustClaude: (folder) => writeClaudeTrust(folder, claudeConfig()),
+    owePollLimits: window.owePollLimits,
   );
   await launches.load();
+  // The window's settings and the settings file, for the app's life. Not in
+  // the test host: its empty layout would be taken for the owner's choice.
+  if (!underTests) {
+    WindowSettingsSync(
+      client: client,
+      controller: controller,
+      window: window,
+      launches: launches,
+      note: errors.log.w,
+    );
+  }
   // Not in the test host: it would start the owner's own claude and codex.
   final limits = underTests
       ? null
@@ -428,6 +441,8 @@ Future<void> main() async {
       ),
       runs: runs,
       captures: captures,
+      fonts: native.monospaceFonts,
+      editors: native.codeEditors,
       capturePolicy: () => controller.settings.agentCapturePolicy,
       note: note,
       privacyPrompts: privacyPrompts,

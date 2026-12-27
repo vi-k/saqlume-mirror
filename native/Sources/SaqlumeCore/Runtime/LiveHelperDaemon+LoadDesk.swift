@@ -39,6 +39,8 @@ extension LiveHelperDaemon {
             clock: dependencies.clock
         )
         await foundation.settings.onChange(.runsAtOnce) { await desk.setPlaces($0) }
+        await desk.setExtra(await foundation.settings.values[.runsExtra])
+        await foundation.settings.onChange(.runsExtra) { await desk.setExtra($0) }
         let changes = await desk.changes()
         let yields = await desk.yieldings()
         let freezings = await desk.freezings()

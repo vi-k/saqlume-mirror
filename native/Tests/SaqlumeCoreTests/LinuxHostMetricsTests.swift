@@ -77,6 +77,7 @@ final class LinuxHostMetricsTests: XCTestCase {
 
         XCTAssertEqual(sample.memoryTotalBytes, 1_024_000)
         XCTAssertEqual(sample.memoryUsedBytes, 768_000)
+        XCTAssertEqual(sample.memoryAvailableBytes, 256_000)
         XCTAssertEqual(sample.memoryCompressedBytes, 0)
         XCTAssertEqual(sample.memoryPressure, .warning)
         XCTAssertEqual(sample.thermalState, .unknown)

@@ -1,0 +1,43 @@
+{
+  "conversation.send_delay": 3,
+  "signs.move": true,
+  "signs.style": "robots",
+  "console.font": "",
+  "console.weight": 400,
+  "console.bold_weight": 0,
+  "code.editor": "",
+  "actions.journal": true,
+  "limits.check": true,
+  "status_bar.session": [
+    "state",
+    "conversation",
+    "process",
+    "folder",
+    "branch",
+    "pushed",
+    "against_main",
+    "context"
+  ],
+  "status_bar.right": [
+    "tracker_saving",
+    "claude_limits",
+    "codex_limits",
+    "incidents",
+    "agents",
+    "sleep",
+    "lid",
+    "helper",
+    "memory",
+    "processor",
+    "heat"
+  ],
+  "status_bar.exact_times": false,
+  "charts.rows": [
+    "1 processor memory",
+    "2 network swap",
+    "3 lid thermal",
+    "-4 none none",
+    "-5 none none",
+    "-6 none none"
+  ]
+}

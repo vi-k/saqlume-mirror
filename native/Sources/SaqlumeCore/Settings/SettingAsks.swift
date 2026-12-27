@@ -4,13 +4,23 @@ import Foundation
 /// (task 560): asked for by a session, or read in the settings file.
 struct SettingAsk: Equatable, Sendable {
     struct Session: Equatable, Sendable {
-        /// Its row, the same under every id the agent gives itself.
-        let row: String
+        /// The row it is shown on.
+        var row: String
         let name: String?
         let cwd: String?
         /// As the tracker writes it, `claude <id>`.
         let holder: String
         let process: ProcessIdentity?
+
+        var seat: String { Self.seat(row: row, holder: holder) }
+
+        /// What tells it from another session: its row, the same under every id
+        /// the agent gives itself, and for Codex the thread. A thread its window
+        /// left by `/new` in the middle of a turn goes on in a row of its own,
+        /// and the window's row is the new thread's.
+        static func seat(row: String, holder: String?) -> String {
+            if let holder, holder.hasPrefix("\(AgentVendor.codex.rawValue) ") { holder.lowercased() } else { row }
+        }
     }
 
     enum Asker: Equatable, Sendable {
@@ -63,14 +73,14 @@ struct SettingAsks: Equatable, Sendable {
 
     subscript(id: String) -> SettingAsk? { (ofSessions + ofFile).first { $0.id == id } }
 
-    func waiting(of row: String) -> SettingAsk? { ofSessions.first { $0.session?.row == row } }
+    func waiting(of seat: String) -> SettingAsk? { ofSessions.first { $0.session?.seat == seat } }
 
     /// A session has one ask: the same again is the one that waits, another
     /// takes its place.
     mutating func ask(
         _ key: String, to value: SettingValue, by session: SettingAsk.Session, why: String, at now: Date
     ) -> SettingAsk {
-        if let standing = waiting(of: session.row) {
+        if let standing = waiting(of: session.seat) {
             if standing.key == key, standing.value == value { return standing }
             ofSessions.removeAll { $0.id == standing.id }
         }
@@ -100,9 +110,15 @@ struct SettingAsks: Equatable, Sendable {
         return done
     }
 
-    /// Drops the asks of sessions that are gone.
-    mutating func keep(_ isHere: (SettingAsk.Session) -> Bool) {
-        ofSessions.removeAll { !($0.session.map(isHere) ?? true) }
+    /// Puts each ask on the row its session is on now; one that `row` finds on
+    /// none is gone, and its ask with it.
+    mutating func follow(_ row: (SettingAsk.Session) -> String?) {
+        ofSessions = ofSessions.compactMap { ask in
+            guard var session = ask.session, let now = row(session) else { return nil }
+            session.row = now
+            return SettingAsk(
+                id: ask.id, key: ask.key, value: ask.value, asker: .session(session), why: ask.why, at: ask.at)
+        }
     }
 
     /// The ask `id`, taken to be answered: a second press finds none.
@@ -118,7 +134,7 @@ struct SettingAsks: Equatable, Sendable {
     /// session has asked for something else.
     mutating func answered(_ ask: SettingAsk, failed: Bool) {
         answering.remove(ask.id)
-        if failed, let session = ask.session, waiting(of: session.row) == nil { ofSessions.append(ask) }
+        if failed, let session = ask.session, waiting(of: session.seat) == nil { ofSessions.append(ask) }
     }
 }
 

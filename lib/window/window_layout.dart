@@ -40,7 +40,13 @@ import 'tab_blocks.dart';
 import 'todo_sent.dart';
 
 export 'file_tabs.dart'
-    show FileTabs, isFileTabsKey, isPagePlace, projectPageKey;
+    show
+        FileTabs,
+        ItemRead,
+        isFileTabsKey,
+        isPagePlace,
+        isPageTabsKey,
+        projectPageKey;
 export 'history_drawer_place.dart';
 export 'project_page_layout.dart';
 export 'session_panes.dart' show SessionPanes;
@@ -197,6 +203,7 @@ final class WindowLayout {
       explorerOpen: explorerOpen,
       changesWidth: changesWidth,
       pictureView: pictureView,
+      settingsOwed: const {},
     );
   }
 
@@ -252,6 +259,7 @@ final class WindowLayout {
     required this.explorerOpen,
     required this.changesWidth,
     required this.pictureView,
+    required this.settingsOwed,
   });
 
   // The limits the spec sets. The centre's is what keeps eighty columns of a
@@ -428,6 +436,12 @@ final class WindowLayout {
   /// task 317). [heldSendDelay] until he chooses; [Duration.zero] sends at
   /// once. Like the widths it is not arranging.
   final Duration sendDelay;
+
+  /// The settings of the settings file the owner pressed here and the helper
+  /// has not written there yet, by key: when, in milliseconds since the epoch
+  /// (`WindowSettingsSync`, task 561). A press with no helper waits here for
+  /// one, over a restart too.
+  final Map<String, int> settingsOwed;
 
   /// Whether the window keeps the journal of the owner's actions
   /// (`ActionLog.enabled`, task 355): it does until he turns it off in
@@ -1130,6 +1144,23 @@ final class WindowLayout {
 
   WindowLayout withActionLog(bool on) => copyWith(actionLog: on);
 
+  /// The setting [key] pressed at [at], and later than the press before.
+  WindowLayout owing(String key, DateTime at) => copyWith(
+    settingsOwed: Map.unmodifiable({
+      ...settingsOwed,
+      key: math.max(at.millisecondsSinceEpoch, (settingsOwed[key] ?? -1) + 1),
+    }),
+  );
+
+  /// What the helper wrote of [settingsOwed] taken off: [paid] is each press
+  /// by its key and time, and one made since stays.
+  WindowLayout paid(Map<String, int> paid) => copyWith(
+    settingsOwed: Map.unmodifiable({
+      for (final MapEntry(:key, value: at) in settingsOwed.entries)
+        if (paid[key] != at) key: at,
+    }),
+  );
+
   /// The longest [sendDelay] a stored layout is read with.
   static const sendDelayMost = Duration(seconds: 10);
 
@@ -1575,15 +1606,23 @@ final class WindowLayout {
   /// The tracker's tasks each row's session holds now, [heldNow] by the
   /// row's key, pinned beside its console ([FileTabs.held]) in the order
   /// taken: one held before stays where it stands, open or closed, one new
-  /// goes after them, open, those of one list in its order. One no longer
-  /// held leaves the row: its tab goes, and the console is shown if it
-  /// was. One in [unsure], whose holder the window cannot judge yet, stays
-  /// as it is held, open or closed, unless another row holds it now. A tab
-  /// closed while held does not come back here: task 238, requirement 8.
-  /// One taken brings the tabs of
-  /// its own page ([trackerPageKey]) beside it, and that page goes, and
-  /// its tab leaves an epic's page it stood on: an item has one place. The
-  /// tab shown stays shown. The same layout when nothing changes.
+  /// goes after them, those of one list in its order. One new opens no tab
+  /// of its own: «сейчас когда сессия береёт эпик/задачи, их вкладки
+  /// открываются. пусть не открываются» (the owner, 2026-12-27, task 576).
+  /// What was open stays open: its tab beside this console, held by another
+  /// row, or on an epic's page, the page of its own the centre stands on, and
+  /// the tab [read] on any other page. One no longer held leaves the row: its
+  /// tab goes, and the console is shown if it was. One in [unsure], whose
+  /// holder the window cannot judge yet, stays as it is held, open or closed,
+  /// unless another row holds it now. A tab closed while held does not come
+  /// back here: task 238, requirement 8.
+  ///
+  /// One taken brings the tabs of its own page ([trackerPageKey]) beside it,
+  /// and that page goes, and its tab leaves an epic's page it stood on: an
+  /// item has one place. So does the tab [read] on a project's or a section's
+  /// page, the centre going with it; one not read stays there, and opens none
+  /// at the console. A tab [read] that [ItemRead.stays] is not taken off its
+  /// page. The tab shown stays shown. The same layout when nothing changes.
   ///
   /// Task 62 of the tracker: «если задач несколько, то все в порядке взятия
   /// в работу»; task 125, `docs/records/2026-12-05-tracker-tab-rework-design.md`,
@@ -1591,8 +1630,21 @@ final class WindowLayout {
   WindowLayout withTasksHeld(
     Map<String, List<String>> heldNow, {
     Set<String> unsure = const {},
+    ItemRead? read,
   }) {
     final taken = {for (final paths in heldNow.values) ...paths};
+    final leaves = read != null && !read.stays && isPageTabsKey(read.key)
+        ? read
+        : null;
+    // The items open now where a session taking them brings them from, read
+    // before any row changes: the order of the rows is no matter.
+    final open = {
+      ?centreItem,
+      ?leaves?.path,
+      for (final MapEntry(:key, value: tabs) in fileTabs.entries)
+        for (final path in tabs.files)
+          if (trackerPageOf(key) != null || tabs.held.contains(path)) path,
+    };
     var layout = this;
     final fresh = <String>{};
     for (final key in {...fileTabs.keys, ...heldNow.keys}) {
@@ -1625,10 +1677,11 @@ final class WindowLayout {
         for (final path in come) ?layout.fileTabs[trackerPageKey(path)],
       ];
       // The ones held open stand first, a tab closed while held staying
-      // closed, and those new open.
+      // closed, and of those new the ones open already.
       final files = <String>{
         for (final path in held)
-          if (come.contains(path) || (tabs?.files.contains(path) ?? false))
+          if (come.contains(path) && open.contains(path) ||
+              (tabs?.files.contains(path) ?? false))
             path,
         for (final path in [
           ...?tabs?.files,
@@ -1686,7 +1739,8 @@ final class WindowLayout {
     for (final path in fresh) {
       layout = layout._withFileTabs(trackerPageKey(path), null);
       for (final key in layout.fileTabs.keys.toList()) {
-        if (trackerPageOf(key) != null) {
+        final reads = read?.key == key && read?.path == path;
+        if (reads ? leaves != null : trackerPageOf(key) != null) {
           layout = layout.withFileClosed(key, path);
         }
       }
@@ -2166,6 +2220,7 @@ final class WindowLayout {
     Map<String, List<String>>? explorerOpen,
     double? changesWidth,
     PictureView? pictureView,
+    Map<String, int>? settingsOwed,
   }) {
     final blocks = left == null && tabs == null
         ? (left: this.left, tabs: this.tabs)
@@ -2230,6 +2285,7 @@ final class WindowLayout {
       explorerOpen: explorerOpen ?? this.explorerOpen,
       changesWidth: changesWidth ?? this.changesWidth,
       pictureView: pictureView ?? this.pictureView,
+      settingsOwed: settingsOwed ?? this.settingsOwed,
     );
   }
 
@@ -2264,6 +2320,7 @@ final class WindowLayout {
     'sign_style': signStyle.name,
     'send_delay_ms': sendDelay.inMilliseconds,
     'action_log': actionLog,
+    if (settingsOwed.isNotEmpty) 'settings_owed': settingsOwed,
     'session_heading': sessionHeading.toJson(),
     'code_editor': ?codeEditor,
     'console_font': ?consoleFont,
@@ -2614,6 +2671,11 @@ final class WindowLayout {
       },
       // A layout of before the journal keeps it.
       actionLog: value['action_log'] != false,
+      settingsOwed: Map.unmodifiable({
+        if (value['settings_owed'] case final Map stored)
+          for (final MapEntry(:key, value: at) in stored.entries)
+            if (key is String && at is int && at >= 0) key: at,
+      }),
       codeEditor: switch (value['code_editor']) {
         final String id when id.isNotEmpty => id,
         _ => null,

@@ -878,6 +878,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var limitCallBook = LimitCallBook()
     /// What is wrong in the settings file, as the last look at it said.
     var settingsProblemsShown: SettingsProblems?
+    /// The settings the window lives by, as they are in force (task 561).
+    var windowSettingsShown: [String: JSONValue]?
     /// `settings.json` still holds the settings and the state: they could not
     /// be moved yet (`moveSettings`).
     var settingsStayBehind = false
@@ -1307,6 +1309,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             Task { await self?.logFailure(component: "settings", operation: "journal", error: error) }
         })
         do {
+            windowSettingsShown = Self.windowSettings(await settings.values)
             try await loadSettings(desk: settings, files: HelperStateFile(data: paths.baseDirectory), logger: logger)
         } catch {
             // Unreadable settings must not keep the helper out of service: launchd

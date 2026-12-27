@@ -173,7 +173,10 @@ final class LoadRunClient {
             environment["SAQLUME_RUN_CPUS"] = String(given.share.cpus)
             environment["SAQLUME_RUN_MEMORY_MB"] = String(given.share.memoryMB)
             privateQueue = makePrivateQueue(named: given.token)
-            note("place \(given.number) of \(given.places) after \(Self.span(loadRunNow() - startedAt)), "
+            let place = given.number > given.places
+                ? "place \(given.number), beyond the usual \(given.places): the computer is free;"
+                : "place \(given.number) of \(given.places)"
+            note("\(place) after \(Self.span(loadRunNow() - startedAt)), "
                 + "share: \(given.share.cpus) cpus, \(given.share.memoryMB) MB")
         case let .nested(share, outer):
             state = .nested
@@ -1286,6 +1289,8 @@ final class LoadRunClient {
         }
         let why = if payload["held"] == .bool(true) {
             "the owner holds the queue"
+        } else if let busy = busy(payload["busy"]) {
+            busy
         } else if holders.isEmpty {
             "no place is free yet"
         } else {
@@ -1302,6 +1307,15 @@ final class LoadRunClient {
                 + (ahead.count > aheadNamed ? " and \(ahead.count - aheadNamed) more" : "")
         }
         return "waiting for a place: \(why)\(behind); \(ordinal(position)) in the queue"
+    }
+
+    /// Why a free place is not given (task 570); nil for a reason a newer
+    /// helper adds.
+    private static func busy(_ value: JSONValue?) -> String? {
+        guard case let .object(why)? = value else { return nil }
+        if why["memory"] == .bool(true) { return "the computer is short of memory" }
+        guard let cores = integer(why["cores"]), let all = integer(why["of"]) else { return nil }
+        return "the computer is busy beside the runs, \(cores) of \(all) cores"
     }
 
     /// How many of those who wait ahead a line names.

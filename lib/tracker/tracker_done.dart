@@ -25,22 +25,24 @@ final class TrackerDone {
 
   final int? _closeOrder;
 
-  /// The later closed first; of one moment the later close, then the greater
-  /// number; those that say no moment last. The order of the Archive.
-  static int latestFirst(TrackerDone a, TrackerDone b) {
+  /// The earlier closed first, the last at the foot: «надо, чтобы наверху были
+  /// первые выполненные, внизу - последние» (the owner, 2026-12-27); of one
+  /// moment the earlier close, then the lesser number; those that say no
+  /// moment before all. The Archive's order turned over.
+  static int earliestFirst(TrackerDone a, TrackerDone b) {
     final (x, y) = (a.closed, b.closed);
     if (x != null && y != null) {
-      if (!x.isAtSameMomentAs(y)) return y.compareTo(x);
+      if (!x.isAtSameMomentAs(y)) return x.compareTo(y);
       if ((a._closeOrder, b._closeOrder) case (final p?, final q?)
           when p != q) {
-        return q.compareTo(p);
+        return p.compareTo(q);
       }
     } else if (x != null) {
-      return -1;
-    } else if (y != null) {
       return 1;
+    } else if (y != null) {
+      return -1;
     }
-    final byNumber = b.item.number.compareTo(a.item.number);
+    final byNumber = a.item.number.compareTo(b.item.number);
     return byNumber != 0 ? byNumber : a.item.folder.compareTo(b.item.folder);
   }
 }
@@ -51,7 +53,7 @@ final class TrackerDone {
 /// (`projectPageDone`).
 const trackerDoneKept = Duration(hours: 24);
 
-/// What closed less than [kept] before [now], the latest first; whenever it
+/// What closed less than [kept] before [now], the earliest first; whenever it
 /// did, with none:
 /// the tasks done and the epics closed of [list] and [archive]. Not a task
 /// dropped, a release or a periodic task; not a task whose epic stands in
@@ -111,7 +113,7 @@ List<TrackerDone> trackerDoneLately(
             !stands(placing.epicOfArchived(row)))
           TrackerDone.archived(row),
     ].where(lately),
-  ]..sort(TrackerDone.latestFirst);
+  ]..sort(TrackerDone.earliestFirst);
 }
 
 /// When [done], as [trackerDoneLately] said it at [now] with [kept], reads

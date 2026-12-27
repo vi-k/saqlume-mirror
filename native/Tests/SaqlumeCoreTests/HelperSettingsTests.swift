@@ -6,10 +6,12 @@ import XCTest
 final class HelperSettingsTests: XCTestCase {
     private let host = SettingHost(cores: 8, memoryBytes: 16 << 30)
 
-    func testEverySettingButTheRunsStandsInTheTableOnce() {
+    func testEverySettingButTheRunsAndTheWindowsStandsInTheTableOnce() {
         XCTAssertEqual(
             HelperSettings.fields.map(\.key).sorted(),
-            SettingCatalog.all.map(\.key).filter { $0 != Setting.runsAtOnce.key }.sorted())
+            SettingCatalog.all.map(\.key)
+                .filter { ![Setting.runsAtOnce.key, Setting.runsExtra.key].contains($0) && !SettingCatalog.isOfWindow($0) }
+                .sorted())
         XCTAssertEqual(
             HelperSettings.ofState.map(\.key),
             ["agents.run_commands", "agents.take_pictures", "agents.watch", "consent.arm_delay"])
@@ -66,6 +68,9 @@ final class HelperSettingsTests: XCTestCase {
         case .flag: [.flag(true), .flag(false)]
         case let .choice(options): options.map(SettingValue.text)
         case .text: [.text("a")]
+        case let .steps(range, step): [.integer(range.lowerBound), .integer(range.lowerBound + step)]
+        case let .parts(names, _): [.list(names), .list(["-\(names[0])"] + names.dropFirst())]
+        case let .chartRows(_, rows): [.list(rows), .list(rows.reversed())]
         }
     }
 }

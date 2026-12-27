@@ -6,6 +6,8 @@ enum SettingValue: Equatable, Sendable {
     case number(Double)
     case flag(Bool)
     case text(String)
+    /// Words in an order the owner chose (task 561).
+    case list([String])
 
     /// A literal of the file, before its setting says what it may be: a whole
     /// number is an integer here however it is written, `3` or `3.0`.
@@ -14,7 +16,11 @@ enum SettingValue: Equatable, Sendable {
         case let .bool(value): self = .flag(value)
         case let .number(value): self = Int(exactly: value).map(SettingValue.integer) ?? .number(value)
         case let .string(value): self = .text(value)
-        case .null, .array, .object: return nil
+        case let .array(items):
+            let words = items.compactMap { if case let .string(word) = $0 { word } else { nil } }
+            guard words.count == items.count else { return nil }
+            self = .list(words)
+        case .null, .object: return nil
         }
     }
 
@@ -24,6 +30,7 @@ enum SettingValue: Equatable, Sendable {
         case let .number(value): .number(value)
         case let .flag(value): .bool(value)
         case let .text(value): .string(value)
+        case let .list(words): .array(words.map(JSONValue.string))
         }
     }
 
@@ -33,11 +40,15 @@ enum SettingValue: Equatable, Sendable {
         case let .integer(value): return String(value)
         case let .number(value): return String(value)
         case let .flag(value): return String(value)
-        case let .text(value):
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.withoutEscapingSlashes]
-            return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
+        case let .text(value): return Self.quoted(value)
+        case let .list(words): return "[" + words.map(Self.quoted).joined(separator: ", ") + "]"
         }
+    }
+
+    private static func quoted(_ text: String) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return (try? encoder.encode(text)).map { String(decoding: $0, as: UTF8.self) } ?? "\"\""
     }
 }
 
@@ -49,6 +60,17 @@ enum SettingKind: Equatable, Sendable {
     case choice([String])
     /// Text of at most so many characters.
     case text(Int)
+    /// A whole number of the range, so far apart from its lower end.
+    case steps(ClosedRange<Int>, by: Int)
+    /// The parts of something by their names, one with `-` before it hidden;
+    /// `ordered` when the owner says what order they stand in.
+    case parts([String], ordered: Bool)
+    /// The rows of the charts, top to bottom, each its number and the charts
+    /// at its left and right: `1 processor memory`, `-4 none none` a hidden
+    /// one. `rows` are those that ship.
+    case chartRows(charts: [String], rows: [String])
+
+    static let noChart = "none"
 
     /// `value` as this setting keeps it; nil when it may not be that.
     func taking(_ value: SettingValue) -> SettingValue? {
@@ -59,6 +81,18 @@ enum SettingKind: Equatable, Sendable {
         case (.flag, .flag): value
         case let (.choice(options), .text(text)): options.contains(text) ? value : nil
         case let (.text(longest), .text(text)): text.count <= longest ? value : nil
+        case let (.steps(range, step), .integer(number)):
+            range.contains(number) && (number - range.lowerBound).isMultiple(of: step) ? value : nil
+        case let (.parts(names, ordered), .list(words)):
+            Self.whole(words, as: ordered ? .theirs : .shipped, shipped: names) { names.contains($0) ? $0 : nil }
+        case let (.chartRows(charts, rows), .list(words)):
+            Self.whole(words, as: .theirs, shipped: rows) { row in
+                let said = row.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+                guard said.count == 3, said[1...].allSatisfy({ $0 == Self.noChart || charts.contains($0) }) else {
+                    return nil
+                }
+                return rows.contains { Self.name(of: $0) == said[0] } ? said[0] : nil
+            }
         default: nil
         }
     }
@@ -71,7 +105,65 @@ enum SettingKind: Equatable, Sendable {
         case .flag: "true or false"
         case let .choice(options): "one of " + options.map { SettingValue.text($0).literal }.joined(separator: ", ")
         case let .text(longest): "text of at most \(longest) characters"
+        case let .steps(range, step): "a whole number from \(range.lowerBound) to \(range.upperBound) in steps of \(step)"
+        case let .parts(names, ordered):
+            "a list of strings, each of these once" + (ordered ? " in the order they stand" : "")
+                + ", with - before one that is hidden: " + names.joined(separator: ", ")
+        case let .chartRows(charts, rows):
+            "a list of \(rows.count) strings, the rows from top to bottom, each \"number left right\" with every "
+                + "number from 1 to \(rows.count) once and - before it when the row is hidden; left and right are "
+                + "\(Self.noChart) or one of " + charts.joined(separator: ", ")
         }
+    }
+
+    /// The parts or rows a list of this kind leaves out, by their names. The
+    /// file may leave them out, and they stand as they ship; whoever changes a
+    /// list for the owner names them all, or would move what nobody asked for.
+    func missing(in value: SettingValue) -> [String] {
+        guard case let .list(words) = value else { return [] }
+        let named = Set(words.map(Self.name))
+        return switch self {
+        case let .parts(names, _): names.filter { !named.contains($0) }
+        case let .chartRows(_, rows): rows.map(Self.name).filter { !named.contains($0) }
+        default: []
+        }
+    }
+
+    var isList: Bool {
+        switch self {
+        case .parts, .chartRows: true
+        default: false
+        }
+    }
+
+    private enum Order { case theirs, shipped }
+
+    /// `words` with each of `shipped` once: one they leave out stands at its
+    /// own place as it ships, so a part a later version brings appears where
+    /// it does for everybody. Nil when one is told twice or not known: `name`
+    /// says whose word it is, the `-` before it taken off.
+    private static func whole(
+        _ words: [String], as order: Order, shipped: [String], name: (String) -> String?
+    ) -> SettingValue? {
+        var kept: [(name: String, word: String)] = []
+        for word in words {
+            guard let known = name(word.hasPrefix("-") ? String(word.dropFirst()) : word),
+                  !kept.contains(where: { $0.name == known }) else { return nil }
+            kept.append((known, word))
+        }
+        let names = shipped.map(Self.name)
+        for (index, known) in names.enumerated() where !kept.contains(where: { $0.name == known }) {
+            kept.insert((known, shipped[index]), at: min(index, kept.count))
+        }
+        if order == .shipped {
+            kept.sort { (names.firstIndex(of: $0.name) ?? 0) < (names.firstIndex(of: $1.name) ?? 0) }
+        }
+        return .list(kept.map(\.word))
+    }
+
+    /// The part or the row a word of a list is about.
+    private static func name(of word: String) -> String {
+        String((word.hasPrefix("-") ? word.dropFirst() : word[...]).prefix { $0 != " " })
     }
 }
 
