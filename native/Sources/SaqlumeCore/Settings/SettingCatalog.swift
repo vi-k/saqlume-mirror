@@ -86,7 +86,25 @@ struct SettingValues: Sendable {
     /// The value of `key` in force; nil for a key that is no setting.
     func value(of key: String) -> SettingValue? {
         guard let spec = catalog[key] else { return nil }
-        return changed[key] ?? spec.byDefault(catalog.host)
+        return changed[key] ?? fitted(key, spec.byDefault(catalog.host)) ?? spec.byDefault(catalog.host)
+    }
+
+    /// The setting `key` goes by, being a half of a pair of which only the
+    /// other was changed.
+    func leader(of key: String) -> String? {
+        guard changed[key] == nil, let other = catalog.pair(with: key)?.other(than: key), changed[other] != nil
+        else { return nil }
+        return other
+    }
+
+    /// `standing` of `key`, or what it has to be beside its changed other half.
+    func fitted(_ key: String, _ standing: SettingValue) -> SettingValue? {
+        guard let pair = catalog.pair(with: key), let other = pair.other(than: key),
+              case let .integer(value)? = changed[other], case let .integer(standing) = standing,
+              case let .integer(range)? = catalog[key]?.kind(catalog.host)
+        else { return nil }
+        let fitted = pair.fitted(key, standing, beside: value)
+        return .integer(min(max(fitted, range.lowerBound), range.upperBound))
     }
 
     subscript<Value>(_ setting: Setting<Value>) -> Value {

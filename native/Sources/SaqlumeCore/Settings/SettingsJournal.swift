@@ -1,5 +1,30 @@
 import Foundation
 
+/// A setting that went from one value to another, the default said outright.
+struct SettingMove: Equatable, Sendable {
+    let key: String
+    let was: SettingValue
+    let now: SettingValue
+
+    /// The other half of the pair of `key`, where it is another in `after`
+    /// than in `before`.
+    init?(with key: String, from before: SettingValues, to after: SettingValues) {
+        guard let other = after.catalog.pair(with: key)?.other(than: key),
+              let was = before.value(of: other), let now = after.value(of: other), was != now
+        else { return nil }
+        (self.key, self.was, self.now) = (other, was, now)
+    }
+
+    init?(_ json: JSONValue) {
+        guard case let .object(fields) = json, case let .string(key)? = fields["key"],
+              let was = fields["was"].flatMap(SettingValue.init), let now = fields["now"].flatMap(SettingValue.init)
+        else { return nil }
+        (self.key, self.was, self.now) = (key, was, now)
+    }
+
+    var json: JSONValue { .object(["key": .string(key), "was": was.json, "now": now.json]) }
+}
+
 /// One change of a setting (task 558): what it was, what it is and by whom.
 struct SettingChange: Equatable, Sendable {
     enum Author: Equatable, Sendable {
@@ -36,12 +61,14 @@ struct SettingChange: Equatable, Sendable {
     /// What was proposed and did not come to be: then `was` and `now` are the
     /// value that stayed.
     let refused: SettingValue?
+    /// The other half of its pair, moved with it though nobody named it.
+    let also: SettingMove?
 
     /// Times are kept to the second, as the file writes them, so the change
     /// reads the same before a restart of the helper and after it.
     init(
         at: Date, key: String, was: SettingValue?, now: SettingValue?, by: Author, askedBy: Asker? = nil,
-        refused: SettingValue? = nil
+        refused: SettingValue? = nil, also: SettingMove? = nil
     ) {
         self.at = Self.whole(at)
         self.key = key
@@ -49,6 +76,7 @@ struct SettingChange: Equatable, Sendable {
         self.now = now
         self.askedBy = askedBy
         self.refused = refused
+        self.also = also
         switch by {
         case .file, .window, .helper, .moved: self.by = by
         case let .session(id, name, words, wordsAt):
@@ -64,7 +92,7 @@ struct SettingChange: Equatable, Sendable {
 
 extension SettingChange: Codable {
     private enum CodingKeys: String, CodingKey {
-        case at, key, was, now, by, session, refused
+        case at, key, was, now, by, session, refused, also
         case askedBy = "asked_by"
         case sessionName = "session_name"
         case words
@@ -102,7 +130,8 @@ extension SettingChange: Codable {
         }
         self.init(
             at: try fields.decode(Date.self, forKey: .at), key: try fields.decode(String.self, forKey: .key),
-            was: try value(.was), now: try value(.now), by: by, askedBy: askedBy, refused: try value(.refused))
+            was: try value(.was), now: try value(.now), by: by, askedBy: askedBy, refused: try value(.refused),
+            also: try fields.decodeIfPresent(JSONValue.self, forKey: .also).flatMap(SettingMove.init))
     }
 
     func encode(to encoder: Encoder) throws {
@@ -112,6 +141,7 @@ extension SettingChange: Codable {
         try fields.encode(was?.json ?? .null, forKey: .was)
         try fields.encode(now?.json ?? .null, forKey: .now)
         try fields.encodeIfPresent(refused?.json, forKey: .refused)
+        try fields.encodeIfPresent(also?.json, forKey: .also)
         switch askedBy {
         case .file?: try fields.encode("file", forKey: .askedBy)
         case let .session(id, name)?:

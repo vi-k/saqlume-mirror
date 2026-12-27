@@ -301,18 +301,31 @@ final class SetSettingTests: XCTestCase {
         XCTAssertEqual(kept, 60)
     }
 
-    func testHalfAPairIsNotPutPastTheOther() async throws {
-        try await hear("телефон на час самое большее")
-        func ask(_ key: String, _ minutes: Int) async throws -> HelperRouteResponse {
-            try await self.ask(SettingChangeRequest(
-                key: key, value: .number(Double(minutes)), quote: "телефон на час самое большее"))
-        }
-        try await refused("setting_against_another") { try await ask("devices.longest_term", 60) }
+    /// The owner is to hear of the number they did not name.
+    func testTheOtherHalfOfAPairIsToldOf() async throws {
+        let words = "отпускай крышку при 30%"
+        try await hear(words)
+        let (release, resume) = ("sleep.lid_release_charge", "sleep.lid_resume_charge")
+        let went: JSONValue = .object(["key": .string(resume), "was": .number(25), "now": .number(35)])
+        let seen = try await ask(SettingChangeRequest(key: release, value: .number(30), preview: true))
+        XCTAssertEqual(seen.payload["also"], went)
         XCTAssertNil(try? Data(contentsOf: file))
-        _ = try await ask("devices.default_term", 60)
-        _ = try await ask("devices.longest_term", 60)
-        let values = running.daemon.tuned
-        XCTAssertEqual(values[.leaseLongest], 60)
+        let done = try await ask(SettingChangeRequest(key: release, value: .number(30), quote: words))
+        XCTAssertEqual(done.payload["also"], went)
+        guard case let .string(note)? = done.payload["note"] else { return XCTFail("\(done.payload)") }
+        XCTAssertTrue(note.contains("\(resume) went with it, from 25 to 35: tell the owner"), note)
+        XCTAssertEqual(running.daemon.tuned[.lidResumeCharge], 35)
+
+        let row = try await describe(SettingsQuestion(keys: [resume]))
+        guard case let .array(rows)? = row.payload["settings"], case let .object(fields)? = rows.first
+        else { return XCTFail("\(row.payload)") }
+        XCTAssertEqual(fields["goes_by"], .string(release))
+        XCTAssertEqual(fields["value"], .number(35))
+        XCTAssertEqual(fields["changed"], .bool(false))
+        let all = try await describe(SettingsQuestion(changes: true))
+        guard case let .array(changes)? = all.payload["changes"], case let .object(last)? = changes.first
+        else { return XCTFail("\(all.payload)") }
+        XCTAssertEqual(last["also"], went)
     }
 
     func testTheChangesAreToldTheLatestFirst() async throws {

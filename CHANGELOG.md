@@ -40,8 +40,9 @@ and this project uses
   routine, from what charge a shut lid is let go, how long incidents and
   sessions are remembered, how often the machine is looked at, and some thirty
   more were fixed until now. Before a change that deletes what is older, the
-  session tells you what will go; two settings that would contradict each other
-  are not taken apart.
+  session tells you what will go. Where two of them go together, name one: the
+  other is worked out, and the session tells you what it became. Let the lid go
+  at 30%, and it is held again from 35%.
 
 - **A session says what it waits for.** A session whose build, check or
   subagent still runs tells saqlume whether it waits for that or for you.

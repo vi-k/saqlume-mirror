@@ -104,6 +104,7 @@ extension LiveHelperDaemon {
                 "default": byDefault.json, "allowed": .string(spec.kind(catalog.host).allowed),
             ]
             fields["changed"] = .bool(values.changed[spec.key] != nil)
+            fields["goes_by"] = values.leader(of: spec.key).map(JSONValue.string)
             fields["applies"] = .string(spec.applies.words)
             fields["no_effect"] = spec.idle?(values, around).map(JSONValue.string)
             fields["unit"] = spec.unit.map(JSONValue.string)
@@ -150,7 +151,9 @@ extension LiveHelperDaemon {
             let byDefault = spec.byDefault(catalog.host)
             let value = values.value(of: spec.key) ?? byDefault
             var line = "\(spec.key) = \(value.literal)"
-            if value != byDefault { line += " (default \(byDefault.literal))" }
+            if value != byDefault {
+                line += values.leader(of: spec.key).map { " (goes by \($0))" } ?? " (default \(byDefault.literal))"
+            }
             line += ": \(spec.brief)"
             if case .owner = spec.lock { line += "; owner confirms" }
             groups[String(spec.key.prefix { $0 != "." }), default: []].append(.string(line))
@@ -204,6 +207,7 @@ extension LiveHelperDaemon {
         await showSettingsProblems(of: desk)
         var values = try await settingValues()
         values.changed[asked.key] = outcome.now
+        if let also = outcome.also { values.changed[also.key] = also.now }
         var idle = spec.idle?(values, settingSurroundings())
         if outcome.was != outcome.now, spec.alike.contains(outcome.was), spec.alike.contains(outcome.now) {
             idle = idle ?? "it acts the same at both"
@@ -216,6 +220,7 @@ extension LiveHelperDaemon {
             "in_effect": .bool(!asked.preview && !spec.applies.needsRestart && idle == nil),
         ]
         payload["no_effect"] = idle.map(JSONValue.string)
+        payload["also"] = outcome.also?.json
         if asked.preview {
             payload["preview"] = .bool(true)
             payload["loses"] = lost.map(JSONValue.string)
@@ -227,6 +232,10 @@ extension LiveHelperDaemon {
         var note = asked.preview
             ? "Nothing changed: this is what it would do."
             : "Tell the owner what it was, what it is now and what that does."
+        if let also = outcome.also {
+            note += " \(also.key) \(asked.preview ? "would go" : "went") with it, from \(also.was.literal) to "
+                + "\(also.now.literal): tell the owner that too. If they named another value for it, set that next."
+        }
         if asked.key == Setting.runsAtOnce.key, let runs = await loadDeskWiring.desk?.state().holders.count, runs > 0 {
             note += " \(runs) \(runs == 1 ? "run" : "runs") under way go on to the end with the share they began with."
         }
@@ -279,6 +288,7 @@ extension LiveHelperDaemon {
             fields["session_name"] = name.map(JSONValue.string)
         }
         fields["refused"] = change.refused?.json
+        fields["also"] = change.also?.json
         return .object(fields)
     }
 
@@ -413,8 +423,9 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "Nothing changed: \(key) is no longer what you made the new value from. It is \(value.literal) now: "
                 + "make the owner's change in that and send it, with that in from."
         case let .against(key, other, value, side):
-            "Nothing changed: \(key) has to be \(side.words) \(other), and that is \(value.literal) in the settings "
-                + "file. If the owner's words cover it, change \(other) first and then this; else ask them."
+            "Nothing changed: \(key) has to be \(side.words) \(other), and that is \(value.literal), with a line in the "
+                + "settings file that is wrong. If the owner's words cover it, set \(other) first and then this; else "
+                + "ask them what that line should say."
         case let .loses(key, lost):
             "Nothing changed: a smaller \(key) deletes for good, and no greater value brings it back: \(lost). Tell "
                 + "the owner that, and once they say to go on, send the same with loss_told: true and those words in "

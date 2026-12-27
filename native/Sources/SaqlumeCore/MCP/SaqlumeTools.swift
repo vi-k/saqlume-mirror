@@ -498,7 +498,8 @@ enum SaqlumeTools {
             "saqlume's own settings, all of them, for the owner's whole computer, in groups: a line each with its key, "
                 + "the value in force, the default where that is another, and what it is. Name keys to be told of these "
                 + "in full: what each does and allows, its effect, when a change applies, no_effect for why it does "
-                + "nothing now, and its last changes. owner_confirms: true is one that limits the agents: "
+                + "nothing now, and its last changes. goes_by is the setting whose value it follows while it has none of its own. "
+                + "owner_confirms: true is one that limits the agents: "
                 + "you ask with set_setting and the owner's press decides, or they change it themselves in where; "
                 + "asked is your ask that waits, refused what they chose not to change for you. "
                 + "Look here when the owner asks for saqlume to behave "
@@ -514,7 +515,8 @@ enum SaqlumeTools {
                     "type": .string("boolean"),
                     "description": .string(
                         "true for the last twenty changes of all settings instead: when, by whom, on what words of "
-                            + "the owner's, was and now; null is the default. By window is the owner's press, file an "
+                            + "the owner's, was and now; null is no value of its own: the default, or what goes_by gives. "
+                            + "also is a setting that went with it. By window is the owner's press, file an "
                             + "edit by hand, helper saqlume itself, moved a value brought from its earlier file. asked_by is who "
                             + "asked for what the owner decided, and refused the value they chose not to set."),
                 ]),
@@ -526,7 +528,8 @@ enum SaqlumeTools {
                 + "said to this session, or in the feed of what it holds, since the setting last changed. They need "
                 + "not name it. It is the way to change the settings file: do not edit that yourself. Then tell the "
                 + "owner what it was, what it is, what that does (effect_now) and, if in_effect is false, what it "
-                + "waits for or why it does nothing (no_effect). One marked owner_confirms needs why instead of quote: "
+                + "waits for or why it does nothing (no_effect); also is another setting that went with this one, which "
+                + "they did not name: tell them that too. One marked owner_confirms needs why instead of quote: "
                 + "the owner is shown both and presses, and you go on meanwhile; their answer comes by itself. "
                 + "preview: true changes nothing, needs neither and says the same, and in loses what the change would "
                 + "delete for good, for when the owner may not expect it.",

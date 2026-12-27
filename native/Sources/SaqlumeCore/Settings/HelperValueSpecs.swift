@@ -79,7 +79,9 @@ extension SettingValues {
 }
 
 /// Two settings that make sense only together: `lower` is below `upper`, or no
-/// more than it.
+/// more than it. One the owner did not name goes by the other: «надо
+/// автоматически рассчитывать вторую величину, если она не указана» (the owner,
+/// 2026-12-27).
 struct SettingPair: Equatable, Sendable {
     /// What a setting of a pair has to be against the other.
     enum Side: String, Equatable, Sendable {
@@ -99,12 +101,27 @@ struct SettingPair: Equatable, Sendable {
 
     let lower: String
     let upper: String
+    /// How far above `lower` its `upper` stands while nobody says where; 0 for
+    /// two that need no distance and may be the same.
+    let gap: Int
+
     /// Never the same.
-    let strict: Bool
+    var strict: Bool { gap > 0 }
 
     func other(than key: String) -> String? { key == lower ? upper : key == upper ? lower : nil }
 
     func side(of key: String) -> Side { key == lower ? (strict ? .below : .atMost) : (strict ? .above : .atLeast) }
+
+    /// Whether `upper` is told by `lower` whatever it was: the two are one
+    /// choice, and the distance is what the owner did not name.
+    func leads(_ key: String) -> Bool { strict && key == lower }
+
+    /// What `key` is beside `value` of the other half: `standing` where that
+    /// goes with it, else the nearest that does.
+    func fitted(_ key: String, _ standing: Int, beside value: Int) -> Int {
+        if key == upper { return strict ? value + gap : max(standing, value) }
+        return strict ? (standing < value ? standing : value - gap) : min(standing, value)
+    }
 
     func stands(in values: SettingValues) -> Bool {
         guard case let .integer(low)? = values.value(of: lower), case let .integer(high)? = values.value(of: upper)
@@ -115,8 +132,10 @@ struct SettingPair: Equatable, Sendable {
 
 extension SettingCatalog {
     static let allPairs = [
-        SettingPair(lower: Setting.lidReleaseCharge.key, upper: Setting.lidResumeCharge.key, strict: true),
-        SettingPair(lower: Setting.leaseTerm.key, upper: Setting.leaseLongest.key, strict: false),
+        SettingPair(
+            lower: Setting.lidReleaseCharge.key, upper: Setting.lidResumeCharge.key,
+            gap: Int(SleepDecision.batteryResumePercent - SleepDecision.batteryReleasePercent)),
+        SettingPair(lower: Setting.leaseTerm.key, upper: Setting.leaseLongest.key, gap: 0),
     ]
 
     static let ofHelper: [SettingSpec] = heavyRuns + devices + routines + reviews + sessions + watching
@@ -200,13 +219,13 @@ extension SettingCatalog {
         value(
             .leaseTerm, brief: "how long a phone is lent when nobody says",
             "For how long a session gets a phone, an emulator or a simulator when it names no time, and the owner "
-                + "when they take one in the window. No more than devices.longest_term.",
+                + "when they take one in the window. No more than devices.longest_term, which grows with it.",
             unit: "minutes", 5...1_440, byDefault: minutes(DeviceLeaseTerms.standard.term),
             applies: .toNewOnes("phones taken after it")),
         value(
             .leaseLongest, brief: "the longest a session may take a phone for",
             "The longest a session may take a phone, an emulator or a simulator for at once. No less than "
-                + "devices.default_term.",
+                + "devices.default_term, which shrinks with it.",
             unit: "minutes", 5...10_080, byDefault: minutes(DeviceLeaseTerms.standard.longest),
             applies: .toNewOnes("phones taken after it")),
         value(
@@ -317,12 +336,14 @@ extension SettingCatalog {
         value(
             .lidReleaseCharge, brief: "the charge a shut lid is let go at",
             "At what charge of the battery Saqlume stops holding the computer awake with its lid shut. The alert "
-                + "comes earlier, that much above this. Below sleep.lid_resume_charge.",
+                + "comes earlier, that much above this. sleep.lid_resume_charge goes with it: when the owner names "
+                + "both, set this one first.",
             unit: "percent", 5...90, byDefault: Int(SleepDecision.batteryReleasePercent), idle: lidIdle),
         value(
             .lidResumeCharge, brief: "the charge a shut lid is held from again",
             "From what charge Saqlume holds the computer awake with its lid shut again, after it let go for a low "
-                + "one. Above sleep.lid_release_charge.",
+                + "one. Five percent above sleep.lid_release_charge unless the owner names another; that one stays "
+                + "while it is below.",
             unit: "percent", 6...95, byDefault: Int(SleepDecision.batteryResumePercent), idle: lidIdle),
         value(
             .tellSleepFrom, brief: "the shortest sleep of the computer that is told",

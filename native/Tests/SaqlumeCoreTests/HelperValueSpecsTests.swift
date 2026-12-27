@@ -77,10 +77,11 @@ final class HelperValueSpecsTests: XCTestCase {
         let lid = try XCTUnwrap(catalog.pair(with: "sleep.lid_release_charge"))
         XCTAssertTrue(lid.stands(in: values([:])))
         XCTAssertTrue(lid.stands(in: values(["sleep.lid_release_charge": 24])))
-        XCTAssertFalse(lid.stands(in: values(["sleep.lid_release_charge": 25])), "never the same")
+        XCTAssertFalse(
+            lid.stands(in: values(["sleep.lid_release_charge": 25, "sleep.lid_resume_charge": 25])), "never the same")
         let term = try XCTUnwrap(catalog.pair(with: "devices.longest_term"))
         XCTAssertTrue(term.stands(in: values(["devices.longest_term": 240])), "the same will do")
-        XCTAssertFalse(term.stands(in: values(["devices.longest_term": 239])))
+        XCTAssertFalse(term.stands(in: values(["devices.longest_term": 239, "devices.default_term": 240])))
         XCTAssertEqual(lid.side(of: "sleep.lid_resume_charge"), .above)
         XCTAssertEqual(term.side(of: "devices.default_term"), .atMost)
     }
@@ -97,6 +98,7 @@ final class HelperValueSpecsTests: XCTestCase {
         for pair in catalog.pairs {
             let (lower, upper) = (try range(pair.lower), try range(pair.upper))
             let step = pair.strict ? 1 : 0
+            XCTAssertLessThanOrEqual(lower.upperBound + pair.gap, upper.upperBound, "the distance fits: \(pair.lower)")
             XCTAssertLessThanOrEqual(lower.upperBound + step, upper.upperBound, pair.lower)
             XCTAssertGreaterThanOrEqual(upper.lowerBound - step, lower.lowerBound, pair.upper)
         }

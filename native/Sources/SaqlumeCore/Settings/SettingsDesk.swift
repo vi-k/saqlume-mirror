@@ -13,6 +13,8 @@ actor SettingsDesk {
         let now: SettingValue
         /// False when it was so already and nothing was written.
         let changed: Bool
+        /// The other half of its pair, which went with it.
+        var also: SettingMove?
     }
 
     enum Refusal: Error, Equatable, Sendable {
@@ -25,7 +27,8 @@ actor SettingsDesk {
         case needs(String, SettingNeed)
         /// It is no longer what the new value was made from, but this.
         case movedOn(String, SettingValue)
-        /// It does not go with the value of another, `SettingPair`'s.
+        /// It does not go with the value of another, `SettingPair`'s, whose
+        /// line in the file is wrong and not to be written over.
         case against(String, other: String, value: SettingValue, side: SettingPair.Side)
         case file(SettingsStore.Failure)
     }
@@ -79,7 +82,7 @@ actor SettingsDesk {
         // An edit made while no helper ran is as old as the file: noted as of
         // this start, it would be newer than what the owner pressed after it.
         Self.note(
-            settled, in: &journal, catalog: catalog, at: now,
+            settled, before: journal.inForce(catalog), in: &journal, catalog: catalog, at: now,
             edited: known.map(\.modified).flatMap { $0 <= now ? $0 : nil }, trouble: trouble)
         self.journal = journal
         self.settled = settled
@@ -151,8 +154,9 @@ actor SettingsDesk {
         let edited = known.map(\.modified).flatMap { $0 >= since && $0 <= now ? $0 : nil } ?? now
         let catalog = values.catalog
         let before = values
-        read = SettingsReading.settle(store.read(), before: read.changed, catalog: catalog)
-        Self.note(read, in: &journal, catalog: catalog, at: edited, trouble: trouble)
+        let earlier = read.changed
+        read = SettingsReading.settle(store.read(), before: earlier, catalog: catalog)
+        Self.note(read, before: earlier, in: &journal, catalog: catalog, at: edited, trouble: trouble)
         await settle(since: before)
     }
 
@@ -249,9 +253,11 @@ actor SettingsDesk {
 
     /// Writes into the journal what the file changed and the journal lacks.
     private static func note(
-        _ settled: SettingsReading.Settled, in journal: inout SettingsJournal, catalog: SettingCatalog, at now: Date,
-        edited: Date? = nil, trouble: (any Error) -> Void
+        _ settled: SettingsReading.Settled, before: [String: SettingValue], in journal: inout SettingsJournal,
+        catalog: SettingCatalog, at now: Date, edited: Date? = nil, trouble: (any Error) -> Void
     ) {
+        let earlier = SettingValues(catalog: catalog, changed: before)
+        let later = SettingValues(catalog: catalog, changed: settled.changed)
         for spec in catalog.specs where spec.lock == .none {
             let last = journal.last(of: spec.key)
             let was = last?.now
@@ -260,7 +266,9 @@ actor SettingsDesk {
             // A file older than the change before it was put there since.
             let at = edited.flatMap { edited in last.map { edited >= $0.at } ?? true ? edited : nil } ?? now
             do {
-                try journal.add(SettingChange(at: at, key: spec.key, was: was, now: value, by: .file))
+                try journal.add(SettingChange(
+                    at: at, key: spec.key, was: was, now: value, by: .file,
+                    also: Self.unnamed(with: spec.key, from: earlier, to: later)))
             } catch { trouble(error) }
         }
     }
@@ -317,16 +325,18 @@ actor SettingsDesk {
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> Outcome {
         await look(now: true)
-        let (spec, wanted) = try taking(key, value)
+        let (spec, asked) = try taking(key, value)
         let catalog = values.catalog
 
         let before = values
         let was = before.value(of: key) ?? spec.byDefault(catalog.host)
-        let now = wanted ?? spec.byDefault(catalog.host)
+        let planned = said(in: writing(key, asked, in: standing() ?? Data()))
+        let now = planned.value(of: key) ?? spec.byDefault(catalog.host)
         // A wrong line of the key, one that repeats it too, is put right.
         let stands = !settled.reading.problems.contains { $0.concerns(key) } && settled.trouble == nil
         // Asked for the default outright, the line goes even if it says it.
-        if stands, was == now, value != nil || values.changed[key] == nil {
+        if stands, was == now, SettingMove(with: key, from: before, to: planned) == nil,
+           value != nil || values.changed[key] == nil {
             return Outcome(was: was, now: now, changed: false)
         }
         if let from, spec.kind(catalog.host).taking(from) != was { throw Refusal.movedOn(key, was) }
@@ -334,10 +344,12 @@ actor SettingsDesk {
         // Judged by what the file will say, which the owner may be writing in:
         // the other half of a pair there may be one that is not in force.
         var against: Refusal?
+        var after = before
         do {
             try store.change { data in
-                let new = SettingsFile.replacing(key, with: wanted, in: data)
+                let new = writing(key, asked, in: data)
                 against = conflict(of: key, in: new)
+                after = said(in: new)
                 return against == nil ? new : data
             }
         } catch {
@@ -345,22 +357,32 @@ actor SettingsDesk {
         }
         if let against { throw against }
         // A spoiled line put right to what was in force is no change of it.
-        if read.changed[key] != wanted {
-            note(key, was: read.changed[key], now: wanted, by: author, at: chosen.map { min($0, clock()) })
+        let moment = chosen.map { min($0, clock()) }
+        if let other = catalog.pair(with: key)?.other(than: key), read.changed[other] != after.changed[other] {
+            note(other, was: read.changed[other], now: after.changed[other], by: author, at: moment)
+        }
+        if read.changed[key] != after.changed[key] {
+            note(
+                key, was: read.changed[key], now: after.changed[key], by: author, at: moment,
+                also: Self.unnamed(with: key, from: before, to: after))
         }
         await take()
-        return Outcome(was: was, now: values.value(of: key) ?? now, changed: true)
+        return Outcome(
+            was: was, now: values.value(of: key) ?? now, changed: true,
+            also: SettingMove(with: key, from: before, to: values))
     }
 
     /// Writes into the journal a change made elsewhere: of a setting under the
     /// owner's lock, which the helper keeps with its state.
     func note(
         _ key: String, was: SettingValue?, now: SettingValue?, by author: SettingChange.Author,
-        askedBy: SettingChange.Asker? = nil, refused: SettingValue? = nil, at moment: Date? = nil
+        askedBy: SettingChange.Asker? = nil, refused: SettingValue? = nil, at moment: Date? = nil,
+        also: SettingMove? = nil
     ) {
         do {
             try journal.add(SettingChange(
-                at: moment ?? clock(), key: key, was: was, now: now, by: author, askedBy: askedBy, refused: refused))
+                at: moment ?? clock(), key: key, was: was, now: now, by: author, askedBy: askedBy, refused: refused,
+                also: also))
         } catch { trouble(error) }
     }
 
@@ -407,35 +429,90 @@ actor SettingsDesk {
     /// What a change would make of `key`, with nothing changed.
     func preview(_ key: String, to value: SettingValue?, from: SettingValue? = nil) async throws -> Outcome {
         await look(now: true)
-        let (spec, wanted) = try taking(key, value)
-        let standing: Data? = switch store.read() {
+        let (spec, asked) = try taking(key, value)
+        let byDefault = spec.byDefault(values.catalog.host)
+        let was = values.value(of: key) ?? byDefault
+        var (now, also) = (asked ?? byDefault, SettingMove?.none)
+        if let standing = standing() {
+            let new = writing(key, asked, in: standing)
+            if let against = conflict(of: key, in: new) { throw against }
+            let after = said(in: new)
+            (now, also) = (after.value(of: key) ?? now, SettingMove(with: key, from: values, to: after))
+        }
+        if let from, was != now, spec.kind(values.catalog.host).taking(from) != was {
+            throw Refusal.movedOn(key, was)
+        }
+        return Outcome(was: was, now: now, changed: false, also: also)
+    }
+
+    /// The file as it is; nil when it does not read.
+    private func standing() -> Data? {
+        switch store.read() {
         case .absent: Data()
         case let .text(data): data
         case .trouble: nil
         }
-        if let standing, let against = conflict(
-            of: key, in: SettingsFile.replacing(key, with: wanted, in: standing)) { throw against }
-        let byDefault = spec.byDefault(values.catalog.host)
-        let was = values.value(of: key) ?? byDefault
-        if let from, was != wanted ?? byDefault, spec.kind(values.catalog.host).taking(from) != was {
-            throw Refusal.movedOn(key, was)
+    }
+
+    /// What a file of `data` says. A spoiled line leaves its setting as it is.
+    private func said(in data: Data) -> SettingValues {
+        let reading = SettingsFile.parse(data, catalog: values.catalog)
+        var said = SettingValues(catalog: values.catalog, changed: reading.values)
+        for key in reading.broken { said.changed[key] = read.changed[key] }
+        return said
+    }
+
+    /// `data` with `key` set to `value`, or to its default when nil. The other
+    /// half of a pair, which the owner did not name, goes with it: its line
+    /// goes too where it is told by this one, and is moved to the nearest that
+    /// does where the two no longer go together.
+    private func writing(_ key: String, _ value: SettingValue?, in data: Data) -> Data {
+        let catalog = values.catalog
+        guard let byDefault = catalog[key]?.byDefault(catalog.host) else { return data }
+        let bare = SettingsFile.replacing(key, with: nil, in: data)
+        guard let pair = catalog.pair(with: key), let other = pair.other(than: key) else {
+            return SettingsFile.replacing(key, with: value == byDefault ? nil : value, in: data)
         }
-        return Outcome(was: was, now: wanted ?? byDefault, changed: false)
+        // The half that is told by the other has no default of its own.
+        guard let wanted = value ?? (pair.leads(other) ? said(in: bare).value(of: key) : byDefault)
+        else { return data }
+        var base = data
+        if !SettingsFile.parse(data, catalog: catalog).broken.contains(other) {
+            var beside = said(in: data)
+            beside.changed[key] = wanted
+            if pair.leads(key) {
+                base = SettingsFile.replacing(other, with: nil, in: data)
+            } else if !pair.stands(in: beside), let old = beside.changed[other],
+                      let fitted = beside.fitted(other, old) {
+                beside.changed[other] = nil
+                base = SettingsFile.replacing(
+                    other, with: beside.value(of: other) == fitted ? nil : fitted, in: data)
+            }
+        }
+        let without = SettingsFile.replacing(key, with: nil, in: base)
+        // No line where it is so without one.
+        let needless = said(in: without).value(of: key) == wanted
+        return needless ? without : SettingsFile.replacing(key, with: wanted, in: base)
+    }
+
+    /// The other half of the pair of `key` where it moved with no line of its
+    /// own to say so.
+    private static func unnamed(
+        with key: String, from before: SettingValues, to after: SettingValues
+    ) -> SettingMove? {
+        SettingMove(with: key, from: before, to: after).flatMap { after.changed[$0.key] == nil ? $0 : nil }
     }
 
     /// What keeps `key` from being what a file of `data` says: its other half
     /// there.
     private func conflict(of key: String, in data: Data) -> Refusal? {
-        let catalog = values.catalog
-        guard let pair = catalog.pair(with: key), let other = pair.other(than: key) else { return nil }
-        let reading = SettingsFile.parse(data, catalog: catalog)
-        var said = SettingValues(catalog: catalog, changed: reading.values)
-        for key in reading.broken { said.changed[key] = read.changed[key] }
+        guard let pair = values.catalog.pair(with: key), let other = pair.other(than: key) else { return nil }
+        let said = said(in: data)
         guard !pair.stands(in: said), let value = said.value(of: other) else { return nil }
         return .against(key, other: other, value: value, side: pair.side(of: key))
     }
 
-    /// The setting and what its line would say: nil for no line.
+    /// The setting and the value asked for: nil for the default.
     private func taking(_ key: String, _ value: SettingValue?) throws -> (SettingSpec, SettingValue?) {
         let catalog = values.catalog
         guard let spec = catalog[key] else { throw Refusal.unknown(key) }
@@ -444,7 +521,7 @@ actor SettingsDesk {
         let kind = spec.kind(catalog.host)
         guard let taken = kind.taking(value) else { throw Refusal.notAllowed(key, allowed: kind.allowed) }
         // The default is no change: a new one is to reach it.
-        guard taken != spec.byDefault(catalog.host) else { return (spec, nil) }
+        guard taken != spec.byDefault(catalog.host) else { return (spec, taken) }
         if let need = held[key] { throw Refusal.needs(key, need) }
         return (spec, taken)
     }

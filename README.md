@@ -2442,6 +2442,12 @@ for good, so the session first tells you what will go. When you raise the
 charge the lid is let go at above what the battery has now, a shut Mac goes to
 sleep two minutes later, and the notification comes first.
 
+Some settings go together. Name one, and saqlume works out the other, and the
+session tells you what it was and what it became. Say "let the lid go at 30%",
+and the lid is held again from 35%; say "a phone for an hour at the longest",
+and the usual lease shortens to an hour too. Name both, and both are as you
+said.
+
 Four settings change only at your press: whether agents may run commands,
 whether they may take pictures, monitoring, and how long the buttons of a
 plaque wait before they take a press. A session can ask for one of them.

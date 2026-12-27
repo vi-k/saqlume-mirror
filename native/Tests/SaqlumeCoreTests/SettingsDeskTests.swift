@@ -77,13 +77,8 @@ final class SettingsDeskTests: XCTestCase {
         XCTAssertFalse(journal.changes.contains { $0.now == .integer(60) })
     }
 
-    /// At a start there is what the journal says was in force, and the
-    /// defaults where it says nothing.
+    /// At a start there is what the journal says was in force.
     func testAPairThatDoesNotAgreeAtAStart() async throws {
-        try edit("\(longest) = 60\n")
-        let first = await desk().values
-        XCTAssertEqual([first[.leaseTerm], first[.leaseLongest]], [240, 1_440])
-        XCTAssertEqual(SettingsReading.effective(data: data, catalog: catalog)[.leaseLongest], 1_440, "another process")
         try edit("\(term) = 60\n\(longest) = 60\n")
         _ = desk()
         try edit("\(term) = 90\n\(longest) = 60\n")
@@ -91,30 +86,156 @@ final class SettingsDeskTests: XCTestCase {
         XCTAssertEqual([next[.leaseTerm], next[.leaseLongest]], [60, 60])
     }
 
-    func testASessionPutsHalfAPairOnlyOnItsSide() async throws {
-        let desk = desk()
-        func change(_ key: String, _ value: Int?) async -> SettingsDesk.Refusal? {
-            do {
-                _ = try await desk.change(key, to: value.map(SettingValue.integer), by: said())
-                return nil
-            } catch { return error as? SettingsDesk.Refusal }
+    /// «надо автоматически рассчитывать вторую величину, если она не указана»
+    /// (the owner, 2026-12-27).
+    func testTheHalfTheFileDoesNotNameGoesByTheOther() async throws {
+        func pair(_ text: String) async throws -> [Int] {
+            try edit(text)
+            let desk = desk()
+            let values = await desk.values
+            let problems = await desk.problems
+            XCTAssertNil(problems, text)
+            let apart = SettingsReading.effective(data: data, catalog: catalog)
+            XCTAssertEqual(apart[.lidResumeCharge], values[.lidResumeCharge], "another process: \(text)")
+            return [values[.lidReleaseCharge], values[.lidResumeCharge], values[.leaseTerm], values[.leaseLongest]]
         }
-        var refused = await change(longest, 60)
-        XCTAssertEqual(refused, .against(longest, other: term, value: .integer(240), side: .atLeast))
-        XCTAssertNil(try? onDisk())
-        refused = await change(term, 60)
-        XCTAssertNil(refused)
-        refused = await change(longest, 60)
-        XCTAssertNil(refused)
-        // Back to its default the other way is past the half that stays.
-        refused = await change(term, nil)
-        XCTAssertEqual(refused, .against(term, other: longest, value: .integer(60), side: .atMost))
-        XCTAssertEqual(try onDisk().components(separatedBy: "\n").filter { $0.hasPrefix("devices.") }.count, 2)
+        var found = try await pair("\(release) = 40\n")
+        XCTAssertEqual(found, [40, 45, 240, 1_440])
+        found = try await pair("\(release) = 10\n\(longest) = 60\n")
+        XCTAssertEqual(found, [10, 15, 60, 60])
+        found = try await pair("\(resume) = 50\n")
+        XCTAssertEqual(found, [20, 50, 240, 1_440], "the lower one stays while it is below")
+        found = try await pair("\(resume) = 15\n")
+        XCTAssertEqual(found, [10, 15, 240, 1_440])
+        found = try await pair("\(resume) = 6\n")
+        XCTAssertEqual(found, [5, 6, 240, 1_440], "no less than it may be")
+        found = try await pair("\(release) = 90\n")
+        XCTAssertEqual(found, [90, 95, 240, 1_440])
+    }
+
+    private let (release, resume) = ("sleep.lid_release_charge", "sleep.lid_resume_charge")
+
+    private func set(_ desk: SettingsDesk, _ key: String, _ value: Int?) async throws -> SettingsDesk.Outcome {
+        let value = value.map(SettingValue.integer)
+        let seen = try await desk.preview(key, to: value)
+        let done = try await desk.change(key, to: value, by: said())
+        XCTAssertEqual([seen.was, seen.now], [done.was, done.now], "\(key): the preview says what comes")
+        XCTAssertEqual(seen.also, done.also, "\(key)")
+        return done
+    }
+
+    /// What the owner did on the trial, word for word.
+    func testTheLidIsHeldAgainFromFiveAboveWhereItIsLetGo() async throws {
+        let desk = desk()
+        func now() async -> [Int] {
+            let values = await desk.values
+            return [values[.lidReleaseCharge], values[.lidResumeCharge]]
+        }
+        var done = try await set(desk, release, 30)
+        XCTAssertEqual(done.also?.json, .object(["key": .string(resume), "was": .number(25), "now": .number(35)]))
+        XCTAssertFalse(try onDisk().contains(resume), "the file has what the owner named")
+        // Both named: the second is so already.
+        done = try await set(desk, resume, 35)
+        XCTAssertFalse(done.changed)
+        done = try await set(desk, release, 20)
+        XCTAssertEqual([done.also?.was, done.also?.now], [.integer(35), .integer(25)])
+        var found = await now()
+        XCTAssertEqual(found, [20, 25])
+
+        // One named earlier follows too, and its own naming moves nothing.
+        done = try await set(desk, resume, 60)
+        XCTAssertNil(done.also)
+        done = try await set(desk, release, 30)
+        XCTAssertEqual([done.also?.was, done.also?.now], [.integer(60), .integer(35)])
+        // The default value is a line where it would be another without one.
+        _ = try await set(desk, release, 15)
+        done = try await set(desk, resume, 25)
+        found = await now()
+        XCTAssertEqual(found, [15, 25])
+        // One below takes the lower down.
+        done = try await set(desk, resume, 12)
+        XCTAssertEqual([done.also?.was, done.also?.now], [.integer(15), .integer(7)])
+        // Back to its default, which goes by the lower.
+        done = try await set(desk, release, 40)
+        _ = try await set(desk, resume, 70)
+        done = try await set(desk, resume, nil)
+        XCTAssertEqual([done.was, done.now], [.integer(70), .integer(45)])
+        _ = try await set(desk, release, nil)
+        found = await now()
+        XCTAssertEqual(found, [20, 25])
+        XCTAssertFalse(try onDisk().contains("sleep."))
+    }
+
+    /// The state the trial left: the lower at its default, the upper with a
+    /// line of its own.
+    func testTheSameLowerNamedAgainTakesTheUpperAlong() async throws {
+        try edit("\(resume) = 35\n")
+        let desk = desk()
+        let done = try await set(desk, release, 20)
+        XCTAssertTrue(done.changed)
+        XCTAssertEqual([done.was, done.now, done.also?.was, done.also?.now].map { $0?.literal }, ["20", "20", "35", "25"])
+        let journal = await desk.journal
+        XCTAssertEqual(journal.changes.last?.key, resume)
+        XCTAssertNil(journal.changes.last?.now)
+    }
+
+    func testTheOtherTermGoesNoFurtherThanItHasTo() async throws {
+        let desk = desk()
+        func now() async -> [Int] {
+            let values = await desk.values
+            return [values[.leaseTerm], values[.leaseLongest]]
+        }
+        var done = try await set(desk, longest, 60)
+        XCTAssertEqual([done.also?.was, done.also?.now], [.integer(240), .integer(60)])
+        done = try await set(desk, term, 30)
+        XCTAssertNil(done.also)
+        // Not to its default of a day: the owner set a limit.
+        done = try await set(desk, term, 90)
+        XCTAssertEqual([done.also?.was, done.also?.now], [.integer(60), .integer(90)])
+        done = try await set(desk, term, nil)
+        var found = await now()
+        XCTAssertEqual(found, [240, 240])
+        _ = try await set(desk, longest, nil)
+        found = await now()
+        XCTAssertEqual(found, [240, 1_440])
         // By what the file says, not by what is in force: the owner may have
         // written the other half a moment ago.
         try edit("\(term) = 60\n\(longest) = 90\n", ago: 0.2)
-        refused = await change(term, 80)
-        XCTAssertNil(refused)
+        done = try await set(desk, term, 80)
+        found = await now()
+        XCTAssertEqual(found, [80, 90])
+    }
+
+    /// A mistyped line of the other half is the owner's to put right.
+    func testAWrongLineOfTheOtherHalfIsNotWrittenOver() async throws {
+        try edit("\(resume) = 35\n")
+        let desk = desk()
+        clock.pass(60)
+        try edit("\(resume) = 4o\n")
+        do {
+            _ = try await desk.change(release, to: .integer(40), by: said())
+            XCTFail("put past the one in force")
+        } catch {
+            XCTAssertEqual(
+                error as? SettingsDesk.Refusal, .against(release, other: resume, value: .integer(35), side: .below))
+        }
+        _ = try await desk.change(release, to: .integer(30), by: said())
+        XCTAssertTrue(try onDisk().contains("\(resume) = 4o"))
+    }
+
+    func testTheJournalSaysWhatWentAlong() async throws {
+        let desk = desk()
+        _ = try await set(desk, release, 30)
+        clock.pass(60)
+        try edit("\(release) = 50\n")
+        await desk.look()
+        let journal = await desk.journal
+        XCTAssertEqual(journal.changes.map(\.key), [release, release])
+        XCTAssertEqual(journal.changes.map(\.also?.now), [.integer(35), .integer(55)])
+        XCTAssertEqual(journal.changes.last?.by, .file)
+        XCTAssertEqual(SettingsJournal(data: data).changes, journal.changes, "read as written")
+        let next = await self.desk().journal
+        XCTAssertEqual(next.changes.count, 2, "a start notes nothing twice")
     }
 
     /// One who keeps the values for themselves hears those in force at once,
