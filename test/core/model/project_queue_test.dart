@@ -142,4 +142,125 @@ void main() {
     ).queueProposals;
     expect(asked.map((proposal) => proposal.id), ['good']);
   });
+
+  group('landings', () {
+    test('stand in the queues of branches, one of which says how', () {
+      final queues = read(
+        queues: [
+          queueJson(name: '@main', landing: landingJson()),
+          queueJson(name: '@epic/checkout'),
+          queueJson(name: 'server'),
+        ],
+      ).queues!;
+      expect(queues.map((queue) => queue.branch), [
+        'main',
+        'epic/checkout',
+        null,
+      ]);
+      expect(queues.map((queue) => queue.title), [
+        'main',
+        'epic/checkout',
+        'server',
+      ]);
+      expect(
+        queues.first.landing,
+        const LandingRule(
+          into: 'main',
+          by: LandingWay.rebase,
+          check: 'scripts/quick_check.sh',
+        ),
+      );
+      expect(queues[1].landing, isNull);
+      expect(queues.first.withDesk(queues.last.desk).landing, isNotNull);
+    });
+
+    test('of a way this build does not know are not shown as others', () {
+      final all = read(
+        queues: [
+          queueJson(
+            name: '@main',
+            landing: landingJson(by: 'squash'),
+          ),
+          queueJson(name: '@dev'),
+        ],
+        proposals: [
+          queueProposalJson(
+            name: '@',
+            places: null,
+            purpose: null,
+            landing: landingJson(by: 'squash'),
+          ),
+        ],
+      );
+      expect(all.queues!.map((queue) => queue.name), ['@dev']);
+      expect(all.queueProposals, isEmpty);
+    });
+
+    test('go first: the default branch, the others by name, then the rest', () {
+      final queues = read(
+        queues: [
+          queueJson(name: 'server'),
+          queueJson(name: '@zeta'),
+          queueJson(name: 'deploy'),
+          queueJson(name: '@alpha'),
+          queueJson(name: '@main', landing: landingJson()),
+          queueJson(name: '@main', project: '/p/other'),
+        ],
+      ).queues;
+      expect(queuesInOrder(queues, '/p/app').map((queue) => queue.name), [
+        '@main',
+        '@alpha',
+        '@zeta',
+        'server',
+        'deploy',
+      ]);
+      expect(queuesInOrder(null, '/p/app'), isEmpty);
+    });
+
+    test('are proposed with neither places nor purpose', () {
+      final asked = read(
+        proposals: [
+          queueProposalJson(
+            kind: 'change',
+            name: '@',
+            places: null,
+            purpose: null,
+            landing: landingJson(by: 'merge', check: null),
+            landingWas: landingJson(),
+          ),
+          // It does not say how they would go.
+          queueProposalJson(id: 'ask-2', name: '@'),
+          queueProposalJson(
+            id: 'ask-3',
+            kind: 'remove',
+            name: '@',
+            places: null,
+            purpose: null,
+            landingWas: landingJson(),
+          ),
+        ],
+      ).queueProposals;
+      expect(asked.map((proposal) => proposal.id), ['ask-1', 'ask-3']);
+      expect(
+        asked.first.landing,
+        const LandingRule(into: 'main', by: LandingWay.merge),
+      );
+      expect(asked.first.landingWas!.check, 'scripts/quick_check.sh');
+      expect(asked.every((proposal) => proposal.ofLandings), isTrue);
+    });
+
+    test('that differ are not equal', () {
+      ProjectQueue one(Map<String, Object?>? landing) =>
+          ProjectQueue.tryFromJson(queueJson(name: '@main', landing: landing))!;
+      expect(one(landingJson()), one(landingJson()));
+      for (final other in [
+        null,
+        landingJson(into: 'dev'),
+        landingJson(by: 'merge'),
+        landingJson(check: null),
+      ]) {
+        expect(one(landingJson()), isNot(one(other)));
+      }
+    });
+  });
 }

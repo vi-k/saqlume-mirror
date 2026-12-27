@@ -1946,17 +1946,17 @@ server that act on the window. Every Claude Code session starts the server. A
 session that is not saqlume's gets from it only the phone lease (see **Phone
 lease** below), the tracker's twenty-six tools (`describe_tracker`, which reads
 the project's task tracker, and the twenty-five that write to it, see **Task
-tracker** above), `describe_queues` and `set_queue` (see **Project queues**
-below), `set_summary`, the summary under its console, and `ready_to_end`, its
-word that it has wrapped up, and the agent's `/mcp` there shows thirty-three
-tools. To one of saqlume's own it gives a few lines of instructions and
-forty-one tools: `capture_screen`, `describe_app`, `run_in_app`,
-`describe_run`, `stop_run` and `describe_load` (see **Heavy runs** below),
-`describe_settings` and `set_setting` (see **Settings you ask for** below), the
-three of the lease, the two of the queues, the twenty-six of the tracker,
-`set_summary` and `ready_to_end`. A session you make saqlume's while it runs is
-told that its list of tools changed; an agent that does not follow such a
-change sees the tools once its session restarts.
+tracker** above), `describe_queues`, `set_queue` and `set_landing` (see
+**Project queues** below), `set_summary`, the summary under its console, and
+`ready_to_end`, its word that it has wrapped up, and the agent's `/mcp` there
+shows thirty-four tools. To one of saqlume's own it gives a few lines of
+instructions and forty-two tools: `capture_screen`, `describe_app`,
+`run_in_app`, `describe_run`, `stop_run` and `describe_load` (see **Heavy
+runs** below), `describe_settings` and `set_setting` (see **Settings you ask
+for** below), the three of the lease, the three of the queues, the twenty-six
+of the tracker, `set_summary` and `ready_to_end`. A session you make saqlume's
+while it runs is told that its list of tools changed; an agent that does not
+follow such a change sees the tools once its session restarts.
 
 Codex starts the server for each conversation it loads and does not say which
 one until a tool is called. So in Codex every conversation gets the
@@ -2352,6 +2352,47 @@ A session of saqlume's whose command has held a place in a queue for half an
 hour while others wait is told so once, as with a heavy run (**A place held for
 nothing**, above). How much processor the command asks for does not matter
 here; the time it waits for a place in another queue does not count.
+
+### Landing branches
+
+Merging branches needs no queue of your own: allow landings once, and a session
+lands a branch with one command. Ask a session for it, naming the branch that
+is landed into by default, whether a branch is rebased or merged, and a quick
+check if the project has one. Its proposal stands in the **Queues** tab with
+these values. Since saqlume will run the check by itself, only an answer given
+after the proposal counts, by the button or in words.
+
+```
+"$SAQLUME_RUN_BIN" --land login-code
+"$SAQLUME_RUN_BIN" --land tax-rates --into epic/checkout --by merge
+```
+
+With no branch named, the one of the current folder is landed. The command
+waits for its turn, takes in what is new in the target branch, runs the check
+on the result in the branch's own worktree and moves the target forward to the
+very commit that was checked. A failed check or a conflict leaves the target
+branch as it was, and the session is told what to mend. A conflict is undone in
+the branch as well; after a failed check the branch keeps what it took in. In
+the end the session reads which files both sides changed, and whether the
+agents' rules, `AGENTS.md` and the like, have changed.
+
+Each target branch has a queue of its own, which comes when somebody lands into
+it and goes when it is empty. A branch that stands in line to be landed takes
+nothing in until it has landed. The tab shows the default branch always and the
+others while somebody lands into them. The card of the default branch removes
+landings once nobody stands in any of these queues.
+
+A rebase gives the branch new commits: the old ones stay only in git's reflog.
+So saqlume does not rebase the default branch, nor a branch with merge commits
+of its own, whose fixes made by hand a rebase would drop; such a branch is
+landed with `--by merge`. Nor does it start while the branch has uncommitted
+changes, or put a file in the place of one git does not track, an ignored one
+too. The command exits with 0 when the branch is in, 2 when it cannot be
+landed as it is, 9 on a conflict, 10 when the check fails and 75 when it got no
+place. The check has no time limit: stop a hung one from its row.
+
+A command of yours that needs a branch to stand still while it runs, a build of
+`main`, say, takes that branch's place with `--queue @main -- <command>`.
 
 ## Settings you ask for
 

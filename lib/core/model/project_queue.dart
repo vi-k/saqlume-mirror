@@ -13,6 +13,7 @@ final class ProjectQueue {
     required this.purpose,
     required this.allowed,
     required this.desk,
+    this.landing,
   });
 
   /// The project's main checkout, links resolved, whichever working copy a
@@ -22,6 +23,16 @@ final class ProjectQueue {
   final String purpose;
   final QueueAllowed allowed;
   final LoadDesk desk;
+
+  /// How the project's branches are landed (task 545): on the queue of the
+  /// branch they go into when none is named.
+  final LandingRule? landing;
+
+  /// The branch whose landings stand in it; null for a project's own queue.
+  String? get branch => landingBranch(name);
+
+  /// What the owner reads for its name.
+  String get title => branch ?? name;
 
   /// One queue of the machine.
   String get id => queueId(project, name);
@@ -38,6 +49,7 @@ final class ProjectQueue {
           purpose: purpose,
           allowed: allowed,
           desk: desk,
+          landing: landing,
         );
 
   static ProjectQueue? tryFromJson(Object? json) {
@@ -51,6 +63,7 @@ final class ProjectQueue {
         purpose: requiredString(map, 'purpose'),
         allowed: QueueAllowed.fromJson(requiredObject(map, 'allowed')),
         desk: desk,
+        landing: LandingRule.from(map['landing']),
       );
     } on FormatException {
       return null;
@@ -64,14 +77,77 @@ final class ProjectQueue {
       other.name == name &&
       other.purpose == purpose &&
       other.allowed == allowed &&
-      other.desk == desk;
+      other.desk == desk &&
+      other.landing == landing;
 
   @override
-  int get hashCode => Object.hash(project, name, purpose, allowed, desk);
+  int get hashCode =>
+      Object.hash(project, name, purpose, allowed, desk, landing);
 }
 
 /// How the window calls queue [name] of [project]. No path holds a nought.
 String queueId(String project, String name) => '$project\u0000$name';
+
+/// The branch whose landings queue [name] is of (task 545): the helper calls it
+/// `@<branch>`, and no queue of a project's own begins so.
+String? landingBranch(String name) =>
+    name.startsWith('@') ? name.substring(1) : null;
+
+/// The queues of [project] as the window lists them: the branch the landings go
+/// into when none is named, the other branches by name, then the project's own
+/// in the helper's order.
+List<ProjectQueue> queuesInOrder(List<ProjectQueue>? queues, String? project) {
+  final its = [
+    for (final queue in queues ?? const <ProjectQueue>[])
+      if (queue.project == project) queue,
+  ];
+  return [
+    ...its.where((queue) => queue.landing != null),
+    ...its
+        .where((queue) => queue.landing == null && queue.branch != null)
+        .toList()
+      ..sort((one, other) => one.name.compareTo(other.name)),
+    ...its.where((queue) => queue.landing == null && queue.branch == null),
+  ];
+}
+
+/// How a branch takes in what its target got since.
+enum LandingWay { rebase, merge }
+
+/// How a project's branches are landed, as the owner allowed it or is asked to.
+final class LandingRule {
+  const LandingRule({required this.into, required this.by, this.check});
+
+  /// Null for nothing there.
+  static LandingRule? from(Object? json) {
+    if (json == null) return null;
+    final map = objectMap(json);
+    final by = LandingWay.values.asNameMap()[map['by']];
+    if (by == null) throw const FormatException('landing by');
+    return LandingRule(
+      into: requiredString(map, 'into'),
+      by: by,
+      check: optionalString(map, 'check'),
+    );
+  }
+
+  /// The branch they go into when none is named.
+  final String into;
+  final LandingWay by;
+
+  /// The command run before a merge; null for none.
+  final String? check;
+
+  @override
+  bool operator ==(Object other) =>
+      other is LandingRule &&
+      other.into == into &&
+      other.by == by &&
+      other.check == check;
+
+  @override
+  int get hashCode => Object.hash(into, by, check);
+}
 
 /// What the owner allowed a queue by.
 final class QueueAllowed {
@@ -116,6 +192,8 @@ final class QueueProposal {
     this.purpose,
     this.placesWas,
     this.purposeWas,
+    this.landing,
+    this.landingWas,
     this.session,
     this.sessionName,
     this.foreign = false,
@@ -134,6 +212,14 @@ final class QueueProposal {
   /// What it is now; null when there is none.
   final int? placesWas;
   final String? purposeWas;
+
+  /// Of the project's landings, which have no places nor purpose: how they
+  /// would go, and how they go now.
+  final LandingRule? landing;
+  final LandingRule? landingWas;
+
+  /// Whether it is about how branches are landed, not about a queue.
+  bool get ofLandings => name == '@';
 
   /// The row of the session that asks, in the snapshot's agents.
   final String? session;
@@ -159,13 +245,17 @@ final class QueueProposal {
         purpose: optionalString(map, 'purpose'),
         placesWas: _places(map, 'places_was'),
         purposeWas: optionalString(map, 'purpose_was'),
+        landing: LandingRule.from(map['landing']),
+        landingWas: LandingRule.from(map['landing_was']),
         session: optionalString(map, 'session'),
         sessionName: optionalString(map, 'session_name'),
         foreign: map['foreign'] == true,
       );
       final whole =
           kind == QueueProposalKind.remove ||
-          (proposal.places != null && proposal.purpose != null);
+          (proposal.ofLandings
+              ? proposal.landing != null
+              : proposal.places != null && proposal.purpose != null);
       return whole ? proposal : null;
     } on FormatException {
       return null;
@@ -186,6 +276,8 @@ final class QueueProposal {
       other.purpose == purpose &&
       other.placesWas == placesWas &&
       other.purposeWas == purposeWas &&
+      other.landing == landing &&
+      other.landingWas == landingWas &&
       other.session == session &&
       other.sessionName == sessionName &&
       other.foreign == foreign;
@@ -200,6 +292,8 @@ final class QueueProposal {
     purpose,
     placesWas,
     purposeWas,
+    landing,
+    landingWas,
     session,
     sessionName,
     foreign,

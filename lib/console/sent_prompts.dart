@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../core/model/agent_session.dart';
 import '../core/model/conversation.dart';
@@ -59,6 +60,9 @@ final class SentPrompt {
 
   DateTime get at => entry.at;
   String get text => entry.text;
+
+  /// [text] as the helper's prompts are held to it ([_composed]).
+  late final String _words = _composed(text);
 
   /// Whether it is a command (`/…`, `!…`): Claude Code's own commands
   /// never reach the conversation, and the page cannot tell them from a
@@ -281,13 +285,13 @@ final class SentPrompts extends ChangeNotifier {
     var index = _nearest(
       left,
       entry,
-      (each) => _brings(entry.text, each.text, pictures: each.images > 0),
+      (each) => _brings(entry.text, each._words, pictures: each.images > 0),
     );
     if (index < 0 && !isCommand(entry.text)) {
       index = _nearest(
         left,
         entry,
-        (each) => !each.command && _mayBe(entry.text, each.text),
+        (each) => !each.command && _mayBe(entry.text, each._words),
       );
     }
     if (index < 0) return;
@@ -366,7 +370,7 @@ final class SentPrompts extends ChangeNotifier {
       final at = _nearest(
         left,
         entry,
-        (sent) => _brings(entry.text, sent.text, pictures: sent.images > 0),
+        (sent) => _brings(entry.text, sent._words, pictures: sent.images > 0),
       );
       if (at < 0) {
         unmatched.add(entry);
@@ -393,7 +397,7 @@ final class SentPrompts extends ChangeNotifier {
       final index = _nearest(
         left,
         entry,
-        (sent) => !sent.command && _mayBe(entry.text, sent.text),
+        (sent) => !sent.command && _mayBe(entry.text, sent._words),
       );
       if (index >= 0) came(left.removeAt(index), entry);
     }
@@ -602,18 +606,30 @@ String wordPrint(String text) =>
 String _seconds(Duration apart) =>
     '${(apart.inMilliseconds / 1000).toStringAsFixed(1)} s';
 
-/// Whether [kept], the helper's text of a prompt, is [sent]. A paste Claude
-/// Code marks (`<pasted_content>`) the helper keeps with its marks, cut
-/// with them, and the window reads it with them taken off and trimmed
-/// ([unmarkPasted], `conversationEntriesFromJson`): [sent] trimmed brings
-/// it, and a cut one, a little shorter than one of [sentLongest] for its
-/// marks, brings what it begins.
+/// [text] with each letter and the marks over it one character where
+/// Unicode has one (NFC), as Claude Code keeps a prompt: a file's name on a
+/// Mac may have them apart, `и` and U+0306 for `й`, and the page showed its
+/// one prompt twice (task 587). For telling prompts alone: a prompt goes to
+/// its agent, and shows, as it was given.
+String _composed(String text) =>
+    _apartFrom.hasMatch(text) ? unorm.nfc(text) : text;
+
+/// The first character NFC may change or join to the one before it: a text
+/// all below it is composed as it is.
+final _apartFrom = RegExp('[\u0300-\uFFFF]');
+
+/// Whether [kept], the helper's text of a prompt, is [sent], a prompt's
+/// [SentPrompt._words]. A paste Claude Code marks (`<pasted_content>`) the
+/// helper keeps with its marks, cut with them, and the window reads it with
+/// them taken off and trimmed ([unmarkPasted], `conversationEntriesFromJson`):
+/// [sent] trimmed brings it, and a cut one, a little shorter than one of
+/// [sentLongest] for its marks, brings what it begins.
 ///
 /// A prompt sent with [pictures] is brought by its words with the marks of
 /// the pictures taken off both: Claude Code's hook brings `[Image #1]` by a
 /// number the window does not know, and codex's may bring none (task 282).
 bool _brings(String kept, String sent, {bool pictures = false}) {
-  final said = sentText(unmarkPasted(kept)) ?? '';
+  final said = _composed(sentText(unmarkPasted(kept)) ?? '');
   if (_same(sent, said) || sent.trim() == said) return true;
   if (pictures && _unlabelled(sent) == _unlabelled(said)) return true;
   if (!said.endsWith('…') ||
@@ -626,7 +642,8 @@ bool _brings(String kept, String sent, {bool pictures = false}) {
 }
 
 /// Whether [kept], the helper's text of a prompt that is not [sent]'s
-/// words ([_brings]), may yet be what the window sent as [sent]:
+/// words ([_brings]), may yet be what the window sent as [sent], its
+/// [SentPrompt._words]:
 ///
 /// - it holds a paste's mark (`[Pasted text #1 +12 lines]`, codex's
 ///   `[Pasted Content 1234 chars]`): what stands under it is not seen;
@@ -639,7 +656,7 @@ bool _brings(String kept, String sent, {bool pictures = false}) {
 /// Any other prompt is another's — one Claude Code kept queued, one typed
 /// in the terminal — and [sent] waits on, to be said lost (task 347).
 bool _mayBe(String kept, String sent) {
-  final said = sentText(unmarkPasted(kept)) ?? '';
+  final said = _composed(sentText(unmarkPasted(kept)) ?? '');
   if (_pasteMarks.hasMatch(said)) return true;
   if (said.endsWith('…') &&
       said.characters.length >= sentLongest - _marksLongest) {

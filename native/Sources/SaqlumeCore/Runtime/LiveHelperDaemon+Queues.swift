@@ -15,6 +15,15 @@ struct QueueChangeRequest: Equatable, Sendable {
     var quote: String?
 }
 
+/// What `set_landing` asks (task 545).
+struct LandingChangeRequest: Equatable, Sendable {
+    var into: String?
+    var by: String?
+    var check: String?
+    var remove = false
+    var quote: String?
+}
+
 extension LiveHelperDaemon {
     /// The most of the owner's message `describe_queues` shows: it is kept
     /// whole, and the window reads no answer longer than a megabyte.
@@ -56,32 +65,10 @@ extension LiveHelperDaemon {
             }
         }
 
-        let proposal = QueueProposal(project: project, name: asked.name, shape: shape)
         let session = await queueAsker(agent, context: context)
-        var heard = heardPrompts(heardBy: agent.holder, process: agent.process)
-        // The owner's words in the tracker, their press on an answer among
-        // them; a project may have no tracker.
-        if let place = try? await agentTrackerDesk(context) {
-            heard += await place.desk.heardWords(heardBy: agent.holder, process: agent.process)
-        }
-        // The owner declined it with a press: what they said before is no
-        // answer to it any more.
-        if let declined = queueAsks.declinedAt(
-            asked.name, in: project, by: agent.holder, process: agent.process)
-        {
-            heard.removeAll { $0.at <= declined }
-            if heard.isEmpty, queueAsks.isDeclined(proposal, by: agent.holder, process: agent.process) {
-                throw QueueRefusal.declined(asked.name)
-            }
-        }
-        guard let said = QueuePermission.words(
-            asked.quote, of: asked.name,
-            since: queueAsks.proposedAt(proposal, by: agent.holder, process: agent.process), among: heard)
-        else {
-            queueAsks.propose(proposal, was: was?.shape, by: session, at: dependencies.clock())
-            await publishIncidentSnapshot()
-            throw QueueRefusal.ownerWord(asked.name, own: session.own)
-        }
+        let said = try await ownersWords(
+            asked.quote, for: QueueProposal(project: project, name: asked.name, shape: shape), was: was?.shape,
+            by: agent, session, context: context)
 
         var queue: QueueDescription?
         if let shape {
@@ -106,6 +93,105 @@ extension LiveHelperDaemon {
         return Self.queueSet(queue, changed: true)
     }
 
+    /// The owner's words that allow `proposal`. Without them it is put to the
+    /// owner, and refused till they answer.
+    private func ownersWords(
+        _ quote: String?, for proposal: QueueProposal, was: QueueProposal.Shape?, by agent: TrackerAgent,
+        _ session: QueueAsk.Session, context: RequestContext
+    ) async throws -> TrackerHeardWords {
+        let (project, name) = (proposal.project, proposal.name)
+        var heard = heardPrompts(heardBy: agent.holder, process: agent.process)
+        // The owner's words in the tracker, their press on an answer among
+        // them; a project may have no tracker.
+        if let place = try? await agentTrackerDesk(context) {
+            heard += await place.desk.heardWords(heardBy: agent.holder, process: agent.process)
+        }
+        // The owner declined it with a press: what they said before is no
+        // answer to it any more.
+        if let declined = queueAsks.declinedAt(name, in: project, by: agent.holder, process: agent.process) {
+            heard.removeAll { $0.at <= declined }
+            if heard.isEmpty, queueAsks.isDeclined(proposal, by: agent.holder, process: agent.process) {
+                throw QueueRefusal.declined(name)
+            }
+        }
+        if let said = QueuePermission.words(
+            quote, of: name == LandingRule.askName ? nil : name,
+            since: queueAsks.proposedAt(proposal, by: agent.holder, process: agent.process), among: heard)
+        { return said }
+        queueAsks.propose(proposal, was: was, by: session, at: dependencies.clock())
+        await publishIncidentSnapshot()
+        throw QueueRefusal.ownerWord(name, own: session.own)
+    }
+
+    /// Allows the branches of the caller's project to be landed (task 545),
+    /// says how, or ends it: on the owner's words about this very thing.
+    func setLanding(_ asked: LandingChangeRequest, context: RequestContext) async throws -> HelperRouteResponse {
+        guard let hall = loadDeskWiring.hall else { throw LiveHelperDaemonError.stageUnavailable }
+        let project = try await queueProject(context)
+        let agent: TrackerAgent
+        do {
+            agent = try await trackerAgent(context)
+        } catch TrackerAgentRefusal.notInASession {
+            throw QueueRefusal.notInASession
+        }
+        let was = hall.store.shape(project: project, name: LandingRule.askName)
+        var shape: LandingShape?
+        if asked.remove {
+            if case .none = hall.store.landing(of: project) { throw QueueRefusal.unknown(LandingRule.askName) }
+        } else {
+            guard let into = asked.into, LandingBranch.isBranch(into), await Self.hasBranch(into, in: project) else {
+                throw QueueRefusal.badBranch(asked.into)
+            }
+            guard let by = asked.by.flatMap(LandingRule.Way.init) else { throw QueueRefusal.badWay }
+            let check = asked.check?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (check?.count ?? 0) <= LandingRule.maximumCheck else { throw QueueRefusal.badCheck }
+            shape = LandingShape(into: into, by: by, check: check?.isEmpty == false ? check : nil)
+            if let shape, shape == was?.landing { return Self.landingSet(shape, changed: false) }
+        }
+        let session = await queueAsker(agent, context: context)
+        let said = try await ownersWords(
+            asked.quote,
+            for: QueueProposal(
+                project: project, name: LandingRule.askName,
+                shape: shape.map { QueueProposal.Shape(places: 1, purpose: "", landing: $0) }),
+            was: was, by: agent, session, context: context)
+        let rule = shape.flatMap {
+            LandingRule(
+                project: project, into: $0.into, by: $0.by, check: $0.check,
+                allowed: .init(words: said.words, at: said.at, session: agent.title, own: session.own ? true : nil))
+        }
+        switch await hall.changeLanding(project: project, to: rule) {
+        case .busy, .moved: throw QueueRefusal.busy(LandingRule.askName)
+        case let .failed(reason): throw QueueRefusal.failed(LandingRule.askName, reason)
+        case .done: break
+        }
+        queueAsks.settled(LandingRule.askName, in: project, by: session)
+        settleQueueAsks(hall)
+        await publishIncidentSnapshot()
+        guard let shape else {
+            return HelperRouteResponse(type: "landing_set", payload: ["removed": .bool(true), "changed": .bool(true)])
+        }
+        return Self.landingSet(shape, changed: true)
+    }
+
+    private static func hasBranch(_ branch: String, in project: String) async -> Bool {
+        let ref = "refs/heads/\(branch)"
+        return await Task.detached { ProjectGit.refs([ref], in: project)[ref] != nil }.value
+    }
+
+    private static func fields(_ landing: LandingShape) -> [String: JSONValue] {
+        [
+            "into": .string(landing.into), "by": .string(landing.by.rawValue),
+            "check": landing.check.map(JSONValue.string) ?? .null, "run": .string(QueueWords.landCommand),
+        ]
+    }
+
+    private static func landingSet(_ landing: LandingShape, changed: Bool) -> HelperRouteResponse {
+        var payload = fields(landing)
+        payload["changed"] = .bool(changed)
+        return HelperRouteResponse(type: "landing_set", payload: payload)
+    }
+
     private static func queueSet(_ queue: QueueDescription, changed: Bool) -> HelperRouteResponse {
         HelperRouteResponse(type: "queue_set", payload: [
             "queue": .string(queue.name), "places": .number(Double(queue.places)), "purpose": .string(queue.purpose),
@@ -122,23 +208,22 @@ extension LiveHelperDaemon {
         if case let (kind, found)? = try? await standing(of: context), kind != .outside { session = found }
         let rows = shared.snapshot()?.agents ?? []
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var queues: [JSONValue] = []
+        var standing: [(queue: QueueDescription, state: LoadDeskState)] = []
         for queue in hall.store.queues(of: project) {
-            guard let desk = await hall.desk(queue.key) else { continue }
-            let state = await desk.state()
+            if let desk = await hall.desk(queue.key) { standing.append((queue, await desk.state())) }
+        }
+        standing += await hall.branchQueues(of: project).map { ($0.queue, $0.state) }
+        var queues: [JSONValue] = []
+        for (queue, state) in standing {
             let read = LoadDeskReading.payload(
                 state, runs: .queued, mine: session.flatMap(Self.sessionID), myName: nil,
                 name: { Self.rowName($0, in: rows) }, home: home)
             var fields: [String: JSONValue] = [
                 "name": .string(queue.name), "places": .number(Double(queue.places)),
                 "purpose": .string(queue.purpose), "run": .string(QueueWords.command(queue.name)),
-                "allowed": .object([
-                    queue.allowed.pressed == true ? "pressed" : "words":
-                        queue.allowed.pressed == true ? .bool(true) : .string(Self.shown(queue.allowed.words)),
-                    "at": .string(ISO8601DateFormatter().string(from: queue.allowed.at)),
-                    "session_name": queue.allowed.session.map(JSONValue.string) ?? .null,
-                ]),
             ]
+            // A branch's queue is there by the landings' own permission.
+            if LandingBranch.branch(of: queue.name) == nil { fields["allowed"] = Self.shown(queue.allowed) }
             if state.held { fields["held_by_owner"] = .bool(true) }
             for key in ["holders", "waiting", "outside"] { fields[key] = read[key] }
             if case let .object(you)? = read["you"] {
@@ -146,9 +231,14 @@ extension LiveHelperDaemon {
             }
             queues.append(.object(fields))
         }
-        return HelperRouteResponse(type: "queues", payload: [
+        var payload: [String: JSONValue] = [
             "project": .string(Self.homeRelative(project, home: home)), "queues": .array(queues),
-        ])
+        ]
+        if case let .rule(rule) = hall.store.landing(of: project) {
+            payload["landing"] = .object(
+                Self.fields(rule.shape).merging(["allowed": Self.shown(rule.allowed)]) { $1 })
+        }
+        return HelperRouteResponse(type: "queues", payload: payload)
     }
 
     // MARK: - The owner's presses
@@ -158,7 +248,18 @@ extension LiveHelperDaemon {
         try await requireWindow(context)
         guard let hall = loadDeskWiring.hall else { throw LiveHelperDaemonError.stageUnavailable }
         if case .none = hall.store.read(project: project, name: name) { throw QueueRefusal.unknown(name) }
-        switch await hall.change(project: project, name: name, to: nil) {
+        let changed: QueueHall.Changed
+        if let branch = LandingBranch.branch(of: name) {
+            // The landings go with the queue of the branch they go into;
+            // another branch's goes by itself.
+            guard hall.store.shape(project: project, name: LandingRule.askName)?.landing?.into == branch else {
+                throw QueueRefusal.goesByItself(name)
+            }
+            changed = await hall.changeLanding(project: project, to: nil)
+        } else {
+            changed = await hall.change(project: project, name: name, to: nil)
+        }
+        switch changed {
         case .busy, .moved: throw QueueRefusal.busy(name)
         case let .failed(reason): throw QueueRefusal.failed(name, reason)
         case .done: break
@@ -181,14 +282,23 @@ extension LiveHelperDaemon {
         }
         let (project, name) = (ask.proposal.project, ask.proposal.name)
         if allow {
-            let queue = ask.proposal.shape.flatMap {
-                QueueDescription(
-                    project: project, name: name, places: $0.places, purpose: $0.purpose,
-                    allowed: .init(
-                        words: "", at: dependencies.clock(), session: ask.session.name, pressed: true,
-                        own: ask.session.own ? true : nil))
+            let allowed = QueueDescription.Allowed(
+                words: "", at: dependencies.clock(), session: ask.session.name, pressed: true,
+                own: ask.session.own ? true : nil)
+            let changed: QueueHall.Changed
+            if ask.isOfLandings {
+                let rule = ask.proposal.shape?.landing.flatMap {
+                    LandingRule(project: project, into: $0.into, by: $0.by, check: $0.check, allowed: allowed)
+                }
+                changed = await hall.changeLanding(project: project, to: rule, was: .some(ask.was))
+            } else {
+                let queue = ask.proposal.shape.flatMap {
+                    QueueDescription(
+                        project: project, name: name, places: $0.places, purpose: $0.purpose, allowed: allowed)
+                }
+                changed = await hall.change(project: project, name: name, to: queue, was: .some(ask.was))
             }
-            switch await hall.change(project: project, name: name, to: queue, was: .some(ask.was)) {
+            switch changed {
             case .busy: throw QueueRefusal.busy(name)
             case let .failed(reason): throw QueueRefusal.failed(name, reason)
             case .moved:
@@ -198,10 +308,10 @@ extension LiveHelperDaemon {
             case .done: break
             }
             queueAsks.drop { $0.id == id }
-            tell(ask, Self.allowed(ask, queue))
+            tell(ask, Self.allowed(ask))
         } else {
             queueAsks.decline(id, at: dependencies.clock())
-            tell(ask, "the owner declined your proposal about queue \(name). Do not propose the same again until they "
+            tell(ask, "the owner declined your proposal about \(QueueRefusal.subject(name)). Do not propose the same again until they "
                 + "write to you.")
         }
         settleQueueAsks(hall)
@@ -209,11 +319,21 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: "queue_proposal_answered", payload: ["allowed": .bool(allow)])
     }
 
-    private static func allowed(_ ask: QueueAsk, _ queue: QueueDescription?) -> String {
-        guard let queue else { return "the owner allowed it: queue \(ask.proposal.name) is removed." }
-        let places = queue.places == 1 ? "1 place" : "\(queue.places) places"
-        return "the owner allowed it: queue \(queue.name) \(ask.was == nil ? "is made" : "is changed"), \(places). "
-            + "Run a command in it as \(QueueWords.command(queue.name))."
+    private static func allowed(_ ask: QueueAsk) -> String {
+        let name = ask.proposal.name
+        guard let shape = ask.proposal.shape else {
+            return ask.isOfLandings
+                ? "the owner allowed it: this project's branches are landed through saqlume no more."
+                : "the owner allowed it: queue \(name) is removed."
+        }
+        if let landing = shape.landing {
+            return "the owner allowed it: branches are landed into \(landing.into) unless another is named, by "
+                + "\(landing.by.rawValue), \(landing.check.map { "checked with `\($0)`" } ?? "with no check"). Land one, "
+                + "once the project's rules let you, as \(QueueWords.landCommand) <branch>."
+        }
+        let places = shape.places == 1 ? "1 place" : "\(shape.places) places"
+        return "the owner allowed it: queue \(name) \(ask.was == nil ? "is made" : "is changed"), \(places). "
+            + "Run a command in it as \(QueueWords.command(name))."
     }
 
     /// Drops what there is nothing left to ask of: the queue is so already, or
@@ -222,14 +342,12 @@ extension LiveHelperDaemon {
     /// is to tell.
     private func settleQueueAsks(_ hall: QueueHall) {
         func now(_ ask: QueueAsk) -> QueueProposal.Shape? {
-            guard case let .queue(found) = hall.store.read(project: ask.proposal.project, name: ask.proposal.name)
-            else { return nil }
-            return found.shape
+            hall.store.shape(project: ask.proposal.project, name: ask.proposal.name)
         }
         for ask in queueAsks.drop({ now($0) != $0.was }) where ask.declinedAt == nil {
             tell(ask, now(ask) == ask.proposal.shape
-                ? "queue \(ask.proposal.name) is so already: nothing is left to ask."
-                : "queue \(ask.proposal.name) has changed since you proposed, and the proposal is dropped. See "
+                ? "\(QueueRefusal.subject(ask.proposal.name)) is so already: nothing is left to ask."
+                : "\(QueueRefusal.subject(ask.proposal.name)) has changed since you proposed, and the proposal is dropped. See "
                     + "describe_queues, and propose anew if it is still needed.")
         }
         sayAnswers()
@@ -268,6 +386,15 @@ extension LiveHelperDaemon {
         if queueAsks != before { await publishIncidentSnapshot() }
     }
 
+    private static func shown(_ allowed: QueueDescription.Allowed) -> JSONValue {
+        .object([
+            allowed.pressed == true ? "pressed" : "words":
+                allowed.pressed == true ? .bool(true) : .string(shown(allowed.words)),
+            "at": .string(ISO8601DateFormatter().string(from: allowed.at)),
+            "session_name": allowed.session.map(JSONValue.string) ?? .null,
+        ])
+    }
+
     private static func shown(_ words: String) -> String {
         words.count <= longestAllowedShown ? words : words.prefix(longestAllowedShown - 1) + "…"
     }
@@ -288,6 +415,11 @@ enum QueueRefusal: Error, Equatable, Sendable {
     case badName
     case badPlaces
     case badPurpose
+    case badBranch(String?)
+    case badWay
+    case badCheck
+    /// A branch's queue the owner need not remove (task 545).
+    case goesByItself(String)
     case unknown(String)
     /// `own`: the owner's press reaches the session by itself.
     case ownerWord(String, own: Bool)
@@ -300,12 +432,21 @@ enum QueueRefusal: Error, Equatable, Sendable {
 }
 
 extension QueueRefusal: HelperRouteFailure, DiagnosticallyNameable {
+    /// What a proposal is about, in words.
+    static func subject(_ name: String) -> String {
+        name == LandingRule.askName ? "landing branches through saqlume" : "queue \(name)"
+    }
+
     var routeFailureCode: String {
         switch self {
         case .notInASession, .threadFolderUnknown: "not_in_a_session"
         case .badName: "queue_bad_name"
         case .badPlaces: "queue_bad_places"
         case .badPurpose: "queue_bad_purpose"
+        case .badBranch: "landing_bad_branch"
+        case .badWay: "landing_bad_way"
+        case .badCheck: "landing_bad_check"
+        case .goesByItself: "queue_goes_by_itself"
         case .unknown: "queue_unknown"
         case .ownerWord: "queue_owner_word"
         case .declined: "queue_declined"
@@ -329,8 +470,29 @@ extension QueueRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "places is how many commands run in the queue at once, from 1 to \(QueueDescription.maximumPlaces)."
         case .badPurpose:
             "purpose says what the queue is for, in at most \(QueueDescription.maximumPurpose) characters."
+        case let .badBranch(name):
+            name.map { "This project has no branch \($0): into names one that is there, letter for letter." }
+                ?? "into names the branch the others are landed into, such as main."
+        case .badWay:
+            "by is rebase or merge: how a branch takes in what is new in its target."
+        case .badCheck:
+            "check is a line for sh of at most \(LandingRule.maximumCheck) characters; put a longer one into a script "
+                + "of the project."
+        case let .goesByItself(name):
+            "Queue \(name) is a branch's: it goes by itself once nobody stands in it."
         case let .unknown(name):
-            "This project has no queue \(name)."
+            name == LandingRule.askName
+                ? "The branches of this project are not landed through saqlume." : "This project has no queue \(name)."
+        case let .ownerWord(name, own) where name == LandingRule.askName:
+            "Nothing changed: branches are landed through saqlume only as the owner allows. They see this proposal in "
+                + "the Queues tab of saqlume's window. Tell them the branch, whether by rebase or by merge, and the "
+                + "check, or that there is none. "
+                + (own
+                    ? "A press there comes to you by itself: end your turn or go on with other work, and do not ask "
+                        + "again. If they answer you in words, call set_landing again the same with their words in quote"
+                    : "A press there does not wake this session: ask them to answer you here in words, then call "
+                        + "set_landing again the same with their words in quote")
+                + "; only words said after this call count."
         case let .ownerWord(name, own):
             "Nothing changed: a queue is made, changed or removed only as the owner allows. They see this proposal in "
                 + "the Queues tab of saqlume's window. Tell them the queue, its places and what it is for. "
@@ -341,14 +503,17 @@ extension QueueRefusal: HelperRouteFailure, DiagnosticallyNameable {
                         + "set_queue again the same with their words in quote")
                 + "; words count when they name \(name), or were said after this call."
         case let .declined(name):
-            "Nothing changed: the owner declined this for queue \(name). Do not propose it again until they write to you."
+            "Nothing changed: the owner declined this for \(Self.subject(name)). Do not propose it again until they write to you."
         case .proposalGone:
             "This is not asked any more: the session is gone, or the queue has changed since."
+        case let .busy(name) where name == LandingRule.askName || LandingBranch.branch(of: name) != nil:
+            "Nothing changed: a command stands in the queue of a branch, or the helper has just started and does not "
+                + "know yet who does. Landings are ended with all of them empty."
         case let .busy(name):
             "Nothing changed: a command stands in queue \(name), or the helper has just started and does not know "
                 + "yet who does. Only an empty queue is changed or removed."
         case let .failed(name, reason):
-            "Queue \(name) was not changed: \(reason)."
+            "Nothing changed for \(Self.subject(name)): \(reason)."
         }
     }
 

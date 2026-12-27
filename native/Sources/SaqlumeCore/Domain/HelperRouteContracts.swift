@@ -165,6 +165,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case runRoutine = "run_routine"
     case describeLoad = "describe_load"
     case setQueue = "set_queue"
+    case setLanding = "set_landing"
     case describeQueues = "describe_queues"
     case removeQueue = "remove_queue"
     case answerQueueProposal = "answer_queue_proposal"
@@ -250,7 +251,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // process table, as the lease does (task 149).
              .describeLoad,
              // And of its project's queues; a change locks their files too.
-             .setQueue, .describeQueues, .removeQueue, .answerQueueProposal,
+             .setQueue, .setLanding, .describeQueues, .removeQueue, .answerQueueProposal,
              // And of the settings, whose file it writes.
              .describeSettings, .setSetting:
             true
@@ -371,6 +372,8 @@ struct QueuePlaceRequest: Equatable, Sendable {
     var inside: String?
     /// The tokens of the places it says it stands inside.
     var within: [String] = []
+    /// The queue its command stands in next (`LoadAsk.onward`).
+    var onward: String?
 }
 
 /// What an agent sends to take a phone, as it sent it. The durations stay
@@ -1080,6 +1083,8 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session makes, changes or removes a queue of its project on the
     /// owner's words, and reads who stands in its queues (task 543).
     case setQueue(QueueChangeRequest)
+    /// And how its branches are landed (task 545).
+    case setLanding(LandingChangeRequest)
     case describeQueues
     /// The owner's presses in the window (task 544): an empty queue goes, and
     /// what a session asked of one is allowed or declined.
@@ -1249,6 +1254,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .loadPlacePaused: .loadPlacePaused
         case .describeLoad: .describeLoad
         case .setQueue: .setQueue
+        case .setLanding: .setLanding
         case .describeQueues: .describeQueues
         case .removeQueue: .removeQueue
         case .answerQueueProposal: .answerQueueProposal

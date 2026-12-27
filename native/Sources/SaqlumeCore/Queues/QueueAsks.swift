@@ -31,6 +31,8 @@ struct QueueAsk: Equatable, Sendable {
     /// session not to ask the same again.
     var declinedAt: Date?
 
+    var isOfLandings: Bool { proposal.name == LandingRule.askName }
+
     var kind: QueueProposalShown.Kind {
         proposal.shape == nil ? .remove : was == nil ? .make : .change
     }
@@ -130,8 +132,11 @@ struct QueueAsks: Equatable, Sendable {
         return open.map { ask in
             QueueProposalShown(
                 id: ask.id, kind: ask.kind, project: ask.proposal.project, name: ask.proposal.name,
-                places: ask.proposal.shape?.places, purpose: ask.proposal.shape?.purpose,
-                placesWas: ask.was?.places, purposeWas: ask.was?.purpose,
+                places: ask.isOfLandings ? nil : ask.proposal.shape?.places,
+                purpose: ask.isOfLandings ? nil : ask.proposal.shape?.purpose,
+                placesWas: ask.isOfLandings ? nil : ask.was?.places,
+                purposeWas: ask.isOfLandings ? nil : ask.was?.purpose,
+                landing: ask.proposal.shape?.landing, landingWas: ask.was?.landing,
                 session: ask.session.row, sessionName: ask.session.name,
                 foreign: ask.session.own ? nil : true, at: ask.at)
         }

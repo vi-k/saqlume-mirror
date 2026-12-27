@@ -13,10 +13,39 @@ struct QueuePlaceRecord: Equatable, Sendable {
     var label: String
     var token: String
     var command: ProcessIdentity?
+    /// What a landing says of its place (task 545): with no helper, that is
+    /// how one who waits inside a place tells a wait from a circle.
+    var landing: Landing?
+
+    enum Landing: Equatable, Sendable {
+        /// The branch itself is being landed: its holder waits for this queue
+        /// of the project, by its folder (`LandingBranch.folder`), or has it.
+        case onward(String)
+        /// The holder has all it needs, and ends by itself.
+        case last
+
+        var text: String {
+            switch self {
+            case let .onward(queue): "onward \(queue)"
+            case .last: "landing"
+            }
+        }
+
+        init?(text: String) {
+            if text == "landing" {
+                self = .last
+            } else if text.hasPrefix("onward "), text.count > 7 {
+                self = .onward(String(text.dropFirst(7)))
+            } else {
+                return nil
+            }
+        }
+    }
 
     private static let commandWord = "command "
 
-    init(label: String, token: String, command: ProcessIdentity? = nil) {
+    init(label: String, token: String, command: ProcessIdentity? = nil, landing: Landing? = nil) {
+        self.landing = landing
         self.label = label.split(whereSeparator: \.isNewline).joined(separator: " ")
         self.token = token
         self.command = command
@@ -27,17 +56,22 @@ struct QueuePlaceRecord: Equatable, Sendable {
         guard lines.count >= 2, !lines[1].isEmpty else { return nil }
         label = lines[0]
         token = lines[1]
-        if lines.count >= 3, lines[2].hasPrefix(Self.commandWord) {
-            command = ProcessIdentity(written: String(lines[2].dropFirst(Self.commandWord.count)))
+        for line in lines.dropFirst(2) {
+            if line.hasPrefix(Self.commandWord) {
+                command = ProcessIdentity(written: String(line.dropFirst(Self.commandWord.count)))
+            } else if let said = Landing(text: line) {
+                landing = said
+            }
         }
     }
 
     var text: String {
         "\(label)\n\(token)\n" + (command.map { "\(Self.commandWord)\($0.written)\n" } ?? "")
+            + (landing.map { "\($0.text)\n" } ?? "")
     }
 }
 
-/// The places of one queue: `/tmp/saqlume-queues-<uid>/<project>/<name>/1…N`
+/// The places of one queue: `/tmp/saqlume-queues-<uid>/<project>/<queue>/1…N`
 /// (task 543). Under `/tmp`, where Codex's sandbox lets a command write.
 ///
 /// A place is free when its file's lock can be taken **and** the command
@@ -65,8 +99,16 @@ struct QueuePlaceFiles: LoadPlaceFiles {
         project: String, name: String, root: String = QueuePlaceFiles.defaultRoot,
         alive: @escaping @Sendable (ProcessIdentity) -> Bool = QueuePlaceFiles.runs
     ) {
+        self.init(project: project, folder: LandingBranch.folder(name), root: root, alive: alive)
+    }
+
+    /// The places of the queue whose folder is `folder` (`LandingBranch.folder`).
+    init(
+        project: String, folder: String, root: String,
+        alive: @escaping @Sendable (ProcessIdentity) -> Bool = QueuePlaceFiles.runs
+    ) {
         self.root = root
-        parts = [RoutineCommandRunner.projectDigest(project), name]
+        parts = [RoutineCommandRunner.projectDigest(project), folder]
         self.alive = alive
     }
 
@@ -77,10 +119,10 @@ struct QueuePlaceFiles: LoadPlaceFiles {
     // MARK: - Taking
 
     /// Takes `place` for `label` under `token`, writing them in its file.
-    func take(_ place: Int, label: String, token: String) -> Taking {
+    func take(_ place: Int, label: String, token: String, landing: QueuePlaceRecord.Landing? = nil) -> Taking {
         switch lock(place) {
         case let .locked(lock):
-            guard lock.write(QueuePlaceRecord(label: label, token: token)) else {
+            guard lock.write(QueuePlaceRecord(label: label, token: token, landing: landing)) else {
                 return .refused("cannot write \(path(place)): \(Self.reason())")
             }
             return .locked(lock)

@@ -19,7 +19,7 @@ struct QueueInside: Equatable, Sendable {
     static let most = 32
 
     struct Place: Equatable, Sendable {
-        /// `<the project's digest>/<the queue's name>`.
+        /// `<the project's digest>/<the queue's folder>`.
         let queue: String
         let token: String
     }
@@ -35,7 +35,7 @@ struct QueueInside: Equatable, Sendable {
     }
 
     static func queue(project: String, name: String) -> String {
-        "\(RoutineCommandRunner.projectDigest(project))/\(name)"
+        "\(RoutineCommandRunner.projectDigest(project))/\(LandingBranch.folder(name))"
     }
 
     /// The token of the innermost place of `queue`.

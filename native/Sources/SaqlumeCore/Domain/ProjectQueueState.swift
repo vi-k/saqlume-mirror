@@ -23,9 +23,14 @@ struct ProjectQueueState: Codable, Equatable, Sendable {
     let places: Int
     let purpose: String
     var allowed: Allowed
+    /// How the project's branches are landed (task 545): on the queue of the
+    /// branch they go into when none is named. The other branches' queues,
+    /// `@<branch>` too, have none.
+    var landing: LandingShape?
     var desk: LoadDeskState
 
-    init(_ queue: QueueDescription, desk: LoadDeskState) {
+    init(_ queue: QueueDescription, landing: LandingShape? = nil, desk: LoadDeskState) {
+        self.landing = landing
         project = queue.project
         name = queue.name
         places = queue.places
@@ -56,6 +61,10 @@ struct QueueProposalShown: Codable, Equatable, Sendable {
     /// What it is now; nil when there is none.
     var placesWas: Int?
     var purposeWas: String?
+    /// Of the project's landings, `@` by name (task 545): how they would go,
+    /// and how they go now. They have no places nor purpose.
+    var landing: LandingShape?
+    var landingWas: LandingShape?
     /// The row of the session that asks, and its name.
     var session: String?
     var sessionName: String?

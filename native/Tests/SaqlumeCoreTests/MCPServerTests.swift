@@ -1682,13 +1682,12 @@ final class MCPServerTests: XCTestCase {
                 _ = await server.handle(initialize())
                 let listed = try await resultOf(server.handle(request(2, "tools/list")))
                 let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
-                let queues = tools.filter { ($0["name"] as? String)?.hasSuffix("_queue") == true
-                    || $0["name"] as? String == "describe_queues" }
+                let queues = tools.filter { ($0["name"] as? String).map(SaqlumeTools.queueNames.contains) == true }
                 XCTAssertEqual(
-                    queues.map { $0["name"] as? String }, known ? ["describe_queues", "set_queue"] : [], standing)
+                    queues.map { $0["name"] as? String }, known ? ["describe_queues", "set_queue", "set_landing"] : [], standing)
                 XCTAssertEqual(
                     queues.map { ($0["inputSchema"] as? [String: Any])?["required"] as? [String] ?? [] },
-                    known ? [[], ["name"]] : [])
+                    known ? [[], ["name"], []] : [])
                 let result = try await resultOf(server.handle(call(3, "set_queue", ["name": .string("landing")])))
                 XCTAssertEqual(text(of: result).contains("queues_unsupported"), !known, text(of: result))
                 XCTAssertEqual(helper.asked.last?.route == "set_queue", known)

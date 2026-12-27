@@ -747,6 +747,8 @@ extension LiveHelperDaemon {
             return try await answerSessionComments(record, answers: answers, context: context)
         case let .setQueue(asked):
             return try await setQueue(asked, context: context)
+        case let .setLanding(asked):
+            return try await setLanding(asked, context: context)
         case .describeQueues:
             return try await describeQueues(context: context)
         case let .removeQueue(project, name):

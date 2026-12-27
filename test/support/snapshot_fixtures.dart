@@ -346,11 +346,13 @@ Map<String, Object?> queueJson({
   List<Object?> holders = const [],
   List<Object?> waiting = const [],
   List<Object?> outside = const [],
+  Map<String, Object?>? landing,
 }) => {
   'project': project,
   'name': name,
   'places': places,
   'purpose': purpose,
+  'landing': ?landing,
   'allowed': {
     'words': ?words,
     'at': fixedCapturedAt,
@@ -367,6 +369,13 @@ Map<String, Object?> queueJson({
   },
 };
 
+/// How a project's branches are landed (task 545).
+Map<String, Object?> landingJson({
+  String into = 'main',
+  String by = 'rebase',
+  String? check = 'scripts/quick_check.sh',
+}) => {'into': into, 'by': by, 'check': ?check};
+
 /// What a session asks about a queue (task 544).
 Map<String, Object?> queueProposalJson({
   String id = 'ask-1',
@@ -377,6 +386,8 @@ Map<String, Object?> queueProposalJson({
   String? purpose = 'Вливание в main, по одному',
   int? placesWas,
   String? purposeWas,
+  Map<String, Object?>? landing,
+  Map<String, Object?>? landingWas,
   String? session,
   String? sessionName = 'app-12',
   bool foreign = false,
@@ -389,6 +400,8 @@ Map<String, Object?> queueProposalJson({
   'purpose': ?purpose,
   'places_was': ?placesWas,
   'purpose_was': ?purposeWas,
+  'landing': ?landing,
+  'landing_was': ?landingWas,
   'session': ?session,
   'session_name': ?sessionName,
   if (foreign) 'foreign': true,

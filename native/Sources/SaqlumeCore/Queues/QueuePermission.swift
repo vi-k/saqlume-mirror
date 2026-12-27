@@ -7,6 +7,9 @@ struct QueueProposal: Equatable, Sendable {
     struct Shape: Equatable, Sendable {
         let places: Int
         let purpose: String
+        /// How the branches are landed (task 545), of the name
+        /// `LandingRule.askName`: the rest says nothing then.
+        var landing: LandingShape?
     }
 
     let project: String
@@ -24,12 +27,13 @@ enum QueuePermission {
     /// The owner's message `quote` stands in, the latest one, if it speaks of
     /// queue `name`: it names the queue, or was said after the session
     /// proposed this very thing (`since`). An old «make it» of another queue
-    /// makes none.
+    /// makes none. With no name only what was said since counts: a line to be
+    /// run on every landing the owner is to have seen.
     static func words(
-        _ quote: String?, of name: String, since proposed: Date?, among heard: [TrackerHeardWords]
+        _ quote: String?, of name: String?, since proposed: Date?, among heard: [TrackerHeardWords]
     ) -> TrackerHeardWords? {
         heard
-            .filter { said in names(name, in: said.words) || proposed.map { said.at > $0 } == true }
+            .filter { said in name.map { names($0, in: said.words) } == true || proposed.map { said.at > $0 } == true }
             .sorted { $0.at < $1.at }
             .last { TrackerDesk.quoted(quote, in: [$0.words]) != nil }
     }

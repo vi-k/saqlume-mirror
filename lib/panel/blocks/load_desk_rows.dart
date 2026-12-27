@@ -177,6 +177,7 @@ class LoadDeskView {
   const LoadDeskView({
     required this.desk,
     this.queue,
+    this.ofBranch = false,
     this.problems = const {},
     this.underWay,
     this.sessionOf,
@@ -199,6 +200,10 @@ class LoadDeskView {
 
   /// The queue whose desk it is, by [ProjectQueue.id]; null for the runs'.
   final String? queue;
+
+  /// Whether that is a branch's queue ([ProjectQueue.branch]): its rows are
+  /// named by the branches landed, and where they stand is on the card.
+  final bool ofBranch;
   final Map<String, String> problems;
   final bool Function(String key)? underWay;
   final AgentSession? Function(String id)? sessionOf;
@@ -969,6 +974,7 @@ class LoadDeskRows {
   /// label, which it is for a run started without one. A queue's row leaves
   /// the command to its card: there the label says what stands (task 544).
   String _what(AppLocalizations words, LoadRun run) {
+    if (view.ofBranch) return run.label;
     final command = run.command.join(' ');
     final what = view.queue != null || command == run.label
         ? run.label

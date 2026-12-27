@@ -141,7 +141,7 @@ extension LiveHelperDaemon {
         // A thread's project is not known to the server it shares.
         if standing != .outside, !forThreads, let hall = loadDeskWiring.hall, await !hall.all.isEmpty,
            let project = try? await queueProject(context) {
-            payload["queues"] = QueueWords.paragraph(hall.store.queues(of: project)).map(JSONValue.string)
+            payload["queues"] = QueueWords.told(of: project, in: hall.store).map(JSONValue.string)
         }
         return HelperRouteResponse(type: "caller", payload: payload)
     }

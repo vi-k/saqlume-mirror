@@ -1683,7 +1683,11 @@ class _CompactPanelState extends State<CompactPanel>
   /// Takes a project's queue away once the owner says so.
   Future<void> _removeQueue(ProjectQueue queue) async {
     _closeCard();
-    final agreed = await askQueueRemove(context, name: queue.name);
+    final agreed = await askQueueRemove(
+      context,
+      name: queue.name,
+      landings: queue.landing != null,
+    );
     if (!agreed || !mounted) return;
     await widget.controller.removeQueue(queue);
   }

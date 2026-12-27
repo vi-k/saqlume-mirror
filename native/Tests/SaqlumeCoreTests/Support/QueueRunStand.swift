@@ -115,8 +115,13 @@ final class QueueRunStand {
         try run(arguments: ["--queue", queue, "--label", queue, "--", "sh", "-c", script], at: folder, environment: extra)
     }
 
-    func run(arguments: [String], at folder: URL? = nil, environment extra: [String: String] = [:]) throws -> Run {
-        try start(testProductsDirectory.appendingPathComponent("saqlume-run"), arguments, at: folder, environment: extra)
+    /// `output` keeps its stdout beside its stderr.
+    func run(
+        arguments: [String], at folder: URL? = nil, environment extra: [String: String] = [:], output: Bool = false
+    ) throws -> Run {
+        try start(
+            testProductsDirectory.appendingPathComponent("saqlume-run"), arguments, at: folder, environment: extra,
+            output: output)
     }
 
     /// `script` in a bash of its own, in no queue.
@@ -125,7 +130,8 @@ final class QueueRunStand {
     }
 
     private func start(
-        _ program: URL, _ arguments: [String], at folder: URL?, environment extra: [String: String]
+        _ program: URL, _ arguments: [String], at folder: URL?, environment extra: [String: String],
+        output: Bool = false
     ) throws -> Run {
         let errors = file("err-\(UUID().uuidString.prefix(8))")
         FileManager.default.createFile(atPath: errors.path, contents: nil)
@@ -134,7 +140,9 @@ final class QueueRunStand {
         run.process.arguments = arguments
         run.process.currentDirectoryURL = folder ?? project
         run.process.environment = environment.merging(extra) { $1 }
-        run.process.standardError = try FileHandle(forWritingTo: errors)
+        let kept = try FileHandle(forWritingTo: errors)
+        run.process.standardError = kept
+        if output { run.process.standardOutput = kept }
         try run.process.run()
         return run
     }

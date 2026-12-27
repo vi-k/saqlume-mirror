@@ -519,6 +519,49 @@ void main() {
       expect(sent.of(key), isEmpty);
     });
 
+    // Task 587: a file's name dragged from Finder has its letter and the
+    // mark over it apart, and Claude Code keeps the two as one character:
+    // the page showed the one prompt twice.
+    test('a prompt whose letters have their marks apart is brought by the '
+        'same with them composed, and shown as it was sent', () {
+      const apart =
+          '/Users/user/Downloads/Pravoslavnyi\u0306_sobesi\u0361ednik.pdf\n'
+          '/Users/user/Downloads/Мои\u0306 е\u0308ж.pdf';
+      const composed =
+          '/Users/user/Downloads/Pravoslavny\u012d_sobesi\u0361ednik.pdf\n'
+          '/Users/user/Downloads/Мо\u0439 \u0451ж.pdf';
+      final sent = book();
+      final other = sent.add(key, 'other')!;
+      final file = sent.add(key, apart)!;
+      expect(file.text, apart);
+      final came = prompt(composed, seconds: 4);
+      sent.confirm(key, [came]);
+      expect(sent.of(key), [other]);
+      expect(sent.cameAs(file.entry), same(came));
+
+      final back = sent.add(key, composed)!;
+      sent.confirm(key, [came, prompt(apart, seconds: 5)]);
+      expect(sent.of(key), [other], reason: '$back brought the other way');
+    });
+
+    test('letters with their marks apart are told in a draft, beside a '
+        'picture and in a cut prompt too', () {
+      final sent = book();
+      sent.add(key, 'Мои\u0306 файл');
+      sent.confirm(key, [prompt('вот: Мо\u0439 файл', seconds: 1)]);
+      expect(sent.of(key), isEmpty);
+
+      sent.add(key, withImageLabels('Мои\u0306 файл', 1), images: 1);
+      sent.confirm(key, [prompt('[Image #3] Мо\u0439 файл', seconds: 2)]);
+      expect(sent.of(key), isEmpty);
+
+      sent.add(key, 'и\u0306' * (sentLongest + 5));
+      sent.confirm(key, [
+        prompt('${'\u0439' * (sentLongest - 100)}…', seconds: 3),
+      ]);
+      expect(sent.of(key), isEmpty);
+    });
+
     test('a prompt dropped gives its prompt of other words only to one it '
         'can be', () {
       final sent = book();

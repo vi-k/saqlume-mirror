@@ -330,6 +330,164 @@ void main() {
     });
   });
 
+  group('landings', () {
+    const main = '/p/app\u0000@main';
+
+    testWidgets(
+      'a row is the branch landed, a section the branch it goes into',
+      (tester) async {
+        await pump(
+          tester,
+          queues: [
+            read(queueJson()),
+            read(
+              queueJson(
+                name: '@epic/checkout',
+                holders: [
+                  {...holder(sessionName: 'корзина'), 'label': '→ main'},
+                ],
+              ),
+            ),
+            read(
+              queueJson(
+                name: '@main',
+                landing: landingJson(),
+                waiting: [
+                  {...waiter('w1', 1), 'label': 'epic/checkout'},
+                ],
+              ),
+            ),
+          ],
+        );
+        double top(Finder finder) => tester.getTopLeft(finder).dy;
+        expect(find.textContaining('@'), findsNothing);
+        expect(
+          top(find.text('main')),
+          lessThan(top(find.text('Вливания в эту ветку'))),
+        );
+        expect(
+          top(find.text('Вливания в эту ветку')),
+          lessThan(top(find.text('landing'))),
+        );
+        expect(
+          find.text(
+            'Вливания перебазированием, проверка: scripts/quick_check.sh',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('→ main'), findsOneWidget);
+        expect(find.textContaining('main · app'), findsNothing);
+      expect(find.textContaining('checkout · app'), findsNothing);
+      },
+    );
+
+    testWidgets('are removed from the default branch alone', (tester) async {
+      final dev = read(queueJson(name: '@dev'));
+      await pump(
+        tester,
+        queues: [
+          read(queueJson(name: '@main', landing: landingJson())),
+          dev,
+        ],
+      );
+      final mouse = await mouseOn(tester, find.text('dev'));
+      expect(
+        find.text('Очередь появилась сама и уйдёт, когда опустеет'),
+        findsOneWidget,
+      );
+      expect(find.byKey(Key('queue-remove-${dev.id}')), findsNothing);
+      await mouse.removePointer();
+      await mouseOn(tester, find.text('main'));
+      expect(find.text('Сюда вливают, если ветку не назвали'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('queue-remove-$main')));
+      expect(pressed, ['remove @main']);
+    });
+
+    testWidgets('stay while somebody stands in any branch', (tester) async {
+      await pump(
+        tester,
+        queues: [
+          read(queueJson(name: '@main', landing: landingJson())),
+          read(queueJson(name: '@dev', holders: [holder()])),
+        ],
+      );
+      await mouseOn(tester, find.text('main'));
+      final bin = tester.widget<RowAction>(
+        find.byKey(const Key('queue-remove-$main')),
+      );
+      expect(bin.onPressed, isNull);
+      expect(
+        bin.tooltip,
+        'Убрать вливания можно, когда ни в одной ветке никто не стоит',
+      );
+    });
+
+    testWidgets('a command of the project\'s own does not hold them', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        queues: [
+          read(queueJson(name: '@main', landing: landingJson())),
+          read(queueJson(holders: [holder()])),
+        ],
+      );
+      await mouseOn(tester, find.text('main'));
+      final bin = tester.widget<RowAction>(
+        find.byKey(const Key('queue-remove-$main')),
+      );
+      expect(bin.onPressed, isNotNull);
+    });
+
+    testWidgets('the owner sees the command they allow', (tester) async {
+      QueueProposal of(
+        String kind,
+        Map<String, Object?>? landing,
+        Map<String, Object?>? was,
+      ) => asks(
+        queueProposalJson(
+          id: kind,
+          kind: kind,
+          name: '@',
+          places: null,
+          purpose: null,
+          landing: landing,
+          landingWas: was,
+        ),
+      );
+      await pump(tester, proposals: [of('make', landingJson(), null)]);
+      expect(find.text('Разрешить вливания через Saqlume'), findsOneWidget);
+      expect(
+        find.textContaining('По умолчанию в main, перебазированием'),
+        findsOneWidget,
+      );
+      expect(find.text('Проверка: scripts/quick_check.sh'), findsOneWidget);
+      expect(find.text('Очереди других веток появятся сами'), findsOneWidget);
+
+      await pump(
+        tester,
+        proposals: [
+          of('change', landingJson(by: 'merge', check: null), landingJson()),
+        ],
+      );
+      expect(find.text('Изменить вливания'), findsOneWidget);
+      expect(find.textContaining('в main, слиянием'), findsOneWidget);
+      expect(find.text('Без проверки'), findsOneWidget);
+      expect(
+        find.text(
+          'Было: в main, перебазированием, проверка: scripts/quick_check.sh',
+        ),
+        findsOneWidget,
+      );
+
+      await pump(tester, proposals: [of('remove', null, landingJson())]);
+      expect(find.text('Убрать вливания через Saqlume'), findsOneWidget);
+      expect(find.text('Проверка: scripts/quick_check.sh'), findsOneWidget);
+      expect(find.textContaining('Было:'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+    });
+  });
+
   group('what a session asks', () {
     const allow = Key('queue-allow-ask-1');
     const decline = Key('queue-decline-ask-1');

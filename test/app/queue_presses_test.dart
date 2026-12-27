@@ -233,6 +233,29 @@ void main() {
     });
   });
 
+  test('a refusal about landings does not call them a queue', () async {
+    helper.refuse('remove_queue', code: 'queue_busy', message: 'busy');
+    final controller = await connected(
+      queues: [queueJson(name: '@main', landing: landingJson())],
+    );
+    final queue = named(controller, '@main');
+    await controller.removeQueue(queue);
+    expect(helper.requests.last.payload, {
+      'project': '/p/app',
+      'name': '@main',
+    });
+    expect(
+      controller.queueProblems[queue.id]!.said,
+      'Someone lands a branch or waits to',
+    );
+    helper.refuse('remove_queue', code: 'queue_unknown', message: 'gone');
+    await controller.removeQueue(queue);
+    expect(
+      controller.queueProblems[queue.id]!.said,
+      'There is no queue main any more',
+    );
+  });
+
   group('answering a proposal', () {
     test('is answered once, and its mark goes with it', () async {
       helper

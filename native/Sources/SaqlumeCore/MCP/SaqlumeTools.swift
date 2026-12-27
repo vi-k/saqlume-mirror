@@ -31,7 +31,7 @@ enum SaqlumeTools {
 
     /// The project's queues (task 543), like the tracker of the project the
     /// session stands in.
-    static let queueNames: [String] = ["describe_queues", "set_queue"]
+    static let queueNames: [String] = ["describe_queues", "set_queue", "set_landing"]
 
     /// The tracker's tools: one to read, twenty-seven to write; `review_brief`
     /// and `judge_brief` only beside a helper from before task 390
@@ -450,6 +450,45 @@ enum SaqlumeTools {
                 ]),
             ],
             required: ["name"]
+        ),
+        tool(
+            "set_landing",
+            "Lets this project's branches be landed through saqlume, one at a time into each: \(QueueWords.landCommand) "
+                + "[<branch>] [--into <branch>] takes in what is new in the target, runs the project's check and moves "
+                + "the target to what was checked. Exit code 0: landed; 9: a conflict, the branch as it was; 10: the "
+                + "check is red; 2: it cannot be landed, and the words say why. Queues of the branches, @<branch>, "
+                + "come and go by themselves; --queue @<branch> -- <command> has the branch stand still for a command. "
+                + "Once for a project, only as the owner allows: call it without quote, it is refused with "
+                + "queue_owner_word, and the owner sees it in the Queues tab of saqlume's window; tell them the branch, "
+                + "the way and the check, and do as the refusal says. Whether a branch may be landed is the "
+                + "project's rules' to say, not this tool's. describe_queues says in landing what is set.",
+            properties: [
+                "into": .object([
+                    "type": .string("string"), "maxLength": .number(255),
+                    "description": .string("The branch they go into when --into names none: main. Not with remove."),
+                ]),
+                "by": .object([
+                    "type": .string("string"), "enum": .array(LandingRule.Way.allCases.map { .string($0.rawValue) }),
+                    "description": .string(
+                        "How a branch takes in the target: rebase, or merge, which keeps its commits as they are. "
+                            + "Not with remove."),
+                ]),
+                "check": .object([
+                    "type": .string("string"), "maxLength": .number(Double(LandingRule.maximumCheck)),
+                    "description": .string(
+                        "A line for sh, run in the branch's working copy before the merge: a quick check of the "
+                            + "whole, such as a build or an analyzer, for the others wait. Left out, nothing is "
+                            + "checked; tell the owner so."),
+                ]),
+                "remove": .object([
+                    "type": .string("boolean"),
+                    "description": .string("true to land no more through saqlume, when nobody stands in the branches' queues."),
+                ]),
+                "quote": .object([
+                    "type": .string("string"),
+                    "description": .string("The owner's words that allow it, said after you proposed this very thing."),
+                ]),
+            ]
         ),
     ]
 

@@ -1230,6 +1230,10 @@ and this project uses
 
 ### Fixed
 
+- **A prompt with a file's name in it shows once.** A name whose letters keep
+  their marks apart, as many a file's on a Mac does (`й`, `ё`, `ĭ`), left the
+  prompt in the Conversation twice, once quiet and once as sent, and could have
+  the quiet one marked as not delivered. The agent got it once all along.
 - **A quote is copied as it is highlighted.** In a session's Conversation, a
   task's feed and a file's text a selection highlighted only the words of a
   quote, while the copy brought the bar `│` of every line but the first. Now

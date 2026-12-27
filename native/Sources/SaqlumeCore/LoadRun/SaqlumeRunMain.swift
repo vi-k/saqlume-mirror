@@ -75,7 +75,7 @@ public enum SaqlumeRunMain {
         }
 
         let environment = ProcessInfo.processInfo.environment
-        if let queue = options.queue, case let .run(command) = options.mode {
+        func queueSettings() -> QueueRunSettings {
             var settings = QueueRunSettings(
                 socketPath: socketPath(), store: QueueStore(data: HelperPlaces.current.data), environment: environment,
                 cwd: FileManager.default.currentDirectoryPath, say: say)
@@ -87,6 +87,18 @@ public enum SaqlumeRunMain {
             }
             settings.watchedSignals = watched
             settings.defaultSignals = defaults
+            settings.tell = { write($0, to: STDOUT_FILENO) }
+            return settings
+        }
+        if let land = options.land {
+            return LandingRun.run(land, label: options.label, settings: queueSettings())
+        }
+        if let queue = options.queue, case let .run(command) = options.mode {
+            let settings = queueSettings()
+            if let branch = LandingBranch.branch(of: queue), let end = LandingRun.refusal(of: branch, settings: settings) {
+                say("saqlume-run: \(end.words)")
+                return end.code
+            }
             return QueueRunClient(queue: queue, label: options.label, command: command, settings: settings).run()
         }
         var settings = LoadRunSettings(
@@ -123,7 +135,17 @@ public enum SaqlumeRunMain {
         return unsafeBitCast(previous, to: Int.self) != unsafeBitCast(SIG_IGN, to: Int.self)
     }
 
-    private static func say(_ line: String) {
-        FileHandle.standardError.write(Data((line + "\n").utf8))
+    private static func say(_ line: String) { write(line, to: STDERR_FILENO) }
+
+    /// Whoever read it may be gone, `… | head`: that ends no landing half way,
+    /// as `FileHandle` would.
+    private static func write(_ line: String, to descriptor: Int32) {
+        var left = Array((line + "\n").utf8)[...]
+        while !left.isEmpty {
+            let count = left.withUnsafeBytes { Libc.write(descriptor, $0.baseAddress, $0.count) }
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { return }
+            left = left.dropFirst(count)
+        }
     }
 }

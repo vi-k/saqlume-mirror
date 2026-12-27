@@ -11,6 +11,12 @@ import Foundation
 /// every project (task 543). The kinds never meet: a project may name a queue
 /// `runs`, and the machine's queue of runs is none the wiser.
 enum QueueKey: Hashable, Sendable {
+    /// The branch whose queue it is (task 545), of `project` alone.
+    func branch(in project: String) -> String? {
+        guard case let .project(root, name) = self, root == project else { return nil }
+        return LandingBranch.branch(of: name)
+    }
+
     /// `root` is `QueueProject.root(of:)` of a folder of the project.
     case project(root: String, name: String)
     /// A queue saqlume keeps itself; no project makes, changes or removes it.
@@ -71,6 +77,16 @@ struct QueueDescription: Codable, Equatable, Sendable {
         self.project = project
         self.name = name
         self.places = places
+        self.purpose = purpose
+        self.allowed = allowed
+    }
+
+    /// A branch's, which has one place and no file of its own
+    /// (`LandingBranch`).
+    init(branchQueue name: String, project: String, purpose: String, allowed: Allowed) {
+        self.project = project
+        self.name = name
+        places = 1
         self.purpose = purpose
         self.allowed = allowed
     }

@@ -43,6 +43,10 @@ struct QueueRunSettings {
     }
     /// A line for whoever started the wrapper: its stderr.
     var say: (String) -> Void
+    /// What came of a landing: its stdout.
+    var tell: (String) -> Void = { _ in }
+    /// This program, for a landing to start itself again.
+    var program = Bundle.main.executablePath ?? CommandLine.arguments[0]
 }
 
 /// `saqlume-run --queue <name> -- <command>` (task 543): takes a place in a
@@ -60,6 +64,14 @@ final class QueueRunClient {
     /// The wrapper's own code when the command was not started: the queue is
     /// not there, or a place cannot be had. `EX_TEMPFAIL`.
     static let refusedCode: Int32 = 75
+
+    /// Which of a landing's two places it is (task 545).
+    enum Landing: Equatable {
+        /// The place of the branch being landed, held till it is in `into`.
+        case onward(into: String)
+        /// The place of the target, taken inside the place of `branch`.
+        case last(branch: String)
+    }
 
     private struct Held {
         let number: Int
@@ -80,6 +92,9 @@ final class QueueRunClient {
     private let name: String
     private let label: String?
     private let command: [String]
+    /// The command as the window shows it, when that is not `command`.
+    private let shown: [String]?
+    private let landing: Landing?
     private let settings: QueueRunSettings
     private let events: LoadRunEvents
     private let project: String
@@ -95,8 +110,13 @@ final class QueueRunClient {
     private var stopped = false
     private let startedAt = loadRunNow()
 
-    init(queue: String, label: String?, command: [String], settings: QueueRunSettings) {
+    init(
+        queue: String, label: String?, command: [String], shown: [String]? = nil, landing: Landing? = nil,
+        settings: QueueRunSettings
+    ) {
         name = queue
+        self.shown = shown
+        self.landing = landing
         self.label = label
         self.command = command
         self.settings = settings
@@ -261,7 +281,7 @@ final class QueueRunClient {
 
         /// The file of a place, taken and found still a place of the queue.
         func lock(_ number: Int, token: String) -> (Held?, Obtained?) {
-            switch files.take(number, label: fileLabel, token: token) {
+            switch files.take(number, label: fileLabel, token: token, landing: noted) {
             case .busy: return (nil, nil)
             case let .refused(reason): return (nil, .refused(sandboxed(reason)))
             case let .locked(lock):
@@ -311,9 +331,7 @@ final class QueueRunClient {
             } else {
                 holders.isEmpty ? "no place is free yet" : "taken by " + holders.joined(separator: ", ")
             }
-            guard !isInsideAPlace else {
-                return .refused("inside another place already, \(taken), and no helper to tell a wait from a circle")
-            }
+            if isInsideAPlace, let reason = circleAlone(taken) { return .refused(reason) }
             waits("waiting for a place: \(taken)")
             return nil
         }
@@ -447,12 +465,60 @@ final class QueueRunClient {
 
     private struct Refusal: Error { let reason: String }
 
+    /// What this landing writes in its place's file.
+    private var noted: QueuePlaceRecord.Landing? {
+        switch landing {
+        case let .onward(into): .onward(LandingBranch.folder(LandingBranch.queue(into)))
+        case .last: .last
+        case nil: nil
+        }
+    }
+
+    /// Why this command, inside a place already, may not wait here with no
+    /// helper to tell a wait from a circle; nil when it may.
+    ///
+    /// Landings tell it by their files: the holder of the target waits for
+    /// nothing more, or lands the target onward, and so on to one that ends or
+    /// back to the branch this one holds. Of anybody else only the helper
+    /// knows what they wait for.
+    private func circleAlone(_ taken: String) -> String? {
+        let unknown = "inside another place already, \(taken), and no helper to tell a wait from a circle"
+        guard case let .last(branch)? = landing, !isInsideARun else { return unknown }
+        let own = QueueInside.queue(project: project, name: LandingBranch.queue(branch))
+        guard around.places.allSatisfy({ $0.queue == queue || $0.queue == own }) else { return unknown }
+        func look() -> String? {
+            let mine = LandingBranch.folder(LandingBranch.queue(branch))
+            var seen: Set<String> = []
+            var at = LandingBranch.folder(name)
+            while seen.insert(at).inserted {
+                let files = QueuePlaceFiles(project: project, folder: at, root: settings.placesRoot)
+                guard files.probe([1]).free.isEmpty else { return nil }
+                switch files.record(1)?.landing {
+                case .last?: return nil
+                case let .onward(next)?:
+                    if next == mine {
+                        return "it would wait for ever: \(name) is \(taken), which waits for \(branch), and this landing holds it"
+                    }
+                    at = next
+                case nil: return unknown
+                }
+            }
+            return nil
+        }
+        // A place just passed on has the words of its last holder for a moment.
+        guard look() != nil else { return nil }
+        usleep(100_000)
+        return look()
+    }
+
     /// The queue as its file says now.
     private func described() -> Result<QueueDescription, Refusal> {
         switch settings.store.read(project: project, name: name) {
         case let .queue(found): return .success(found)
         case .unreadable:
             return .failure(Refusal(reason: "the queue \(name) of \(project) cannot be read"))
+        case .none where LandingBranch.branch(of: name) != nil:
+            return .failure(Refusal(reason: LandingRun.notAllowed(project)))
         case .none:
             let names = settings.store.queues(of: project).map(\.name)
             return .failure(Refusal(reason: names.isEmpty
@@ -481,8 +547,11 @@ final class QueueRunClient {
     /// this queue does not count: by now the process is known to stand outside
     /// that place, left behind by its command, and waits as everyone does.
     private var isInsideAPlace: Bool {
-        around.places.contains { $0.queue != queue }
-            || ["SAQLUME_RUN_PLACE", "CHECK_QUEUE_OUTER"].contains { !(settings.environment[$0] ?? "").isEmpty }
+        around.places.contains { $0.queue != queue } || isInsideARun
+    }
+
+    private var isInsideARun: Bool {
+        ["SAQLUME_RUN_PLACE", "CHECK_QUEUE_OUTER"].contains { !(settings.environment[$0] ?? "").isEmpty }
     }
 
     private var queue: String { QueueInside.queue(project: project, name: name) }
@@ -530,7 +599,7 @@ final class QueueRunClient {
     }
 
     private func request(holding: Held? = nil, inside: String? = nil) -> [String: JSONValue] {
-        let words = command.prefix(LoadPlaceRequest.commandWords).map {
+        let words = (shown ?? command).prefix(LoadPlaceRequest.commandWords).map {
             JSONValue.string(String($0.prefix(LoadPlaceRequest.wordCharacters)))
         }
         var payload: [String: JSONValue] = [
@@ -549,6 +618,7 @@ final class QueueRunClient {
             ])
         }
         if let inside { payload["inside"] = .string(inside) }
+        if case let .onward(into)? = landing { payload["onward"] = .string(LandingBranch.queue(into)) }
         var within = around.places.map(\.token)
         if let run = settings.environment["SAQLUME_RUN_PLACE"], !run.isEmpty, run.count <= 128 { within.append(run) }
         if !within.isEmpty { payload["within"] = .array(within.map { .string($0) }) }
@@ -557,7 +627,7 @@ final class QueueRunClient {
 
     private var shownLabel: String {
         if let label, !label.isEmpty { return label }
-        return command.joined(separator: " ")
+        return (shown ?? command).joined(separator: " ")
     }
 
     private var fileLabel: String {

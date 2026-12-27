@@ -109,13 +109,16 @@ struct LoadAsk: Equatable, Sendable {
     /// The run is inside a place of a project's queue, found so by both: while
     /// it waits, everybody in that queue waits with it.
     var isInQueue: Bool
+    /// The queue its command waits for next, `@main`: it holds a branch's
+    /// place while the branch itself is landed (task 545).
+    var onward: String?
 
     init(
         label: String, command: [String] = [], cwd: String = "", session: String? = nil,
         sessionName: String? = nil, root: ProcessIdentity? = nil, loadClass: LoadClass = .default,
         routine: LoadRoutine? = nil, pauses: Bool = false, keeper: ProcessIdentity? = nil,
         thread: String? = nil, heavyRun: HeavyRunFingerprint? = nil, within: [String] = [],
-        ancestry: [ProcessIdentity] = [], isInQueue: Bool = false
+        ancestry: [ProcessIdentity] = [], isInQueue: Bool = false, onward: String? = nil
     ) {
         self.label = label
         self.command = command
@@ -132,6 +135,7 @@ struct LoadAsk: Equatable, Sendable {
         self.within = within
         self.ancestry = ancestry
         self.isInQueue = isInQueue
+        self.onward = onward
     }
 }
 

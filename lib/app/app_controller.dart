@@ -4054,9 +4054,19 @@ final class AppController extends ChangeNotifier {
   /// A queue's refusals in the owner's words: it holds commands, not runs.
   String _describeQueue(Object error, String queue) {
     final words = lookupAppLocalizations(resolvedLocale);
+    final branch = landingBranch(queue);
     return switch (error) {
       HelperProtocolException(:final code) => switch (code) {
         'unknown_load_run' => words.failureQueueCommandEnded,
+        // Of the landings, whichever branch's queue it was pressed on.
+        'queue_busy' when branch != null => words.failureLandingsBusy,
+        'queue_proposal_gone' when branch != null =>
+          words.failureLandingsProposalGone,
+        'queue_not_written' when branch != null =>
+          words.failureLandingsNotWritten,
+        'queue_unknown' when branch != null => words.failureQueueUnknown(
+          branch,
+        ),
         'queue_busy' => words.failureQueueBusy(queue),
         'queue_unknown' => words.failureQueueUnknown(queue),
         'queue_proposal_gone' => words.failureQueueProposalGone(queue),

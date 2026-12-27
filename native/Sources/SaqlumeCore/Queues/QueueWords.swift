@@ -7,6 +7,40 @@ enum QueueWords {
     /// The longest it may be: it comes with every message of the owner's.
     static let maximumLength = 400
 
+    /// The longest of the words about landings, over that.
+    static let maximumLanding = 250
+
+    /// All a session is told of `project`.
+    static func told(
+        of project: String, in store: QueueStore, _ language: AppLanguage.Resolved = .en
+    ) -> String? {
+        var said = [paragraph(store.queues(of: project), in: language)]
+        if case let .rule(rule) = store.landing(of: project) { said.append(landing(into: rule.into, in: language)) }
+        let words = said.compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: " ")
+    }
+
+    /// How the project's branches are landed (task 545). Whether one may be is
+    /// the project's rules' to say, and the queues of the branches are not
+    /// named: which there are changes every minute.
+    static func landing(into: String, in language: AppLanguage.Resolved = .en) -> String {
+        func words(_ into: String) -> String {
+            switch language {
+            case .en:
+                "Land a branch, once the project's rules let you, as \(landCommand)\(into): it waits its turn, takes "
+                    + "in the target, checks and merges."
+            case .ru:
+                "Ветку, когда правила проекта разрешают, вливай так: \(landCommand)\(into). Команда сама дождётся "
+                    + "очереди, подтянет целевую, проверит и вольёт."
+            }
+        }
+        let whole = words(language == .en ? " (into \(into))" : " (в \(into))")
+        return whole.count <= maximumLanding ? whole : words("")
+    }
+
+    /// The command that lands a branch.
+    static var landCommand: String { "\(wrapper) --land" }
+
     /// The queues in one paragraph. What does not fit goes from the end, the
     /// purposes before the names; how to stand in a queue always stays.
     static func paragraph(_ queues: [QueueDescription], in language: AppLanguage.Resolved = .en) -> String? {

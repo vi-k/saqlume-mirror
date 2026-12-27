@@ -437,7 +437,7 @@ public struct HookBridgeRunner {
         guard let object = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
               let cwd = object["cwd"] as? String, cwd.hasPrefix("/")
         else { return nil }
-        return QueueWords.paragraph(store.queues(of: QueueProject.root(of: cwd)), in: language)
+        return QueueWords.told(of: QueueProject.root(of: cwd), in: store, language)
     }
 
     /// [reminder], the project's [queues], and, when there are any the window

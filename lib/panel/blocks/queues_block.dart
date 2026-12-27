@@ -145,10 +145,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
       final project = widget.shown.queueProject;
-      final shown = [
-        for (final queue in widget.queues ?? const <ProjectQueue>[])
-          if (queue.project == project) queue,
-      ];
+      final shown = queuesInOrder(widget.queues, project);
       _follow(shown);
       final asked = [
         for (final proposal in widget.proposals)
@@ -212,6 +209,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
       final view = LoadDeskView(
         desk: queue.desk,
         queue: queue.id,
+        ofBranch: queue.branch != null,
         problems: presses?.problems ?? const {},
         underWay: presses?.underWay,
         sessionOf: widget.sessionOf,
@@ -303,9 +301,14 @@ class _QueuesBlockState extends State<QueuesBlock> {
     final purpose = proposal.purpose ?? proposal.purposeWas ?? '';
     final was = proposal.placesWas;
     final purposeWas = proposal.purposeWas;
+    // One to be removed says how they go now.
+    final landing = proposal.landing ?? proposal.landingWas;
+    final landingWas = proposal.landingWas;
     return CompactSection(
       id: 'queue-ask-${proposal.id}',
-      label: words.queueAskTitle(proposal.kind.name, proposal.name),
+      label: proposal.ofLandings
+          ? words.landingAskTitle(proposal.kind.name)
+          : words.queueAskTitle(proposal.kind.name, proposal.name),
       folds: false,
       tint: _askTint,
       byOwner: true,
@@ -322,7 +325,9 @@ class _QueuesBlockState extends State<QueuesBlock> {
           },
           leadIsSession: true,
           leadColour: sessionNameColour(context, proposal.session),
-          label: places == null
+          label: landing != null
+              ? words.landingAskInto(landing.into, landing.by.name)
+              : places == null
               ? purpose
               : was != null && was != places
               ? words.queueAskPlaces(was, places, purpose)
@@ -336,6 +341,39 @@ class _QueuesBlockState extends State<QueuesBlock> {
                   () => link.open(row.id),
                 ),
         ),
+        if (landing != null) ...[
+          CompactRow(
+            key: ValueKey('queue-ask-check-${proposal.id}'),
+            label: _checkWords(words, landing),
+            small: true,
+            wraps: true,
+          ),
+          if (proposal.kind == QueueProposalKind.make)
+            CompactRow(
+              key: ValueKey('queue-ask-branches-${proposal.id}'),
+              label: words.landingAskBranches,
+              small: true,
+              wraps: true,
+            ),
+          if (landingWas != null && landingWas != landing)
+            CompactRow(
+              key: ValueKey('queue-ask-was-${proposal.id}'),
+              label: switch (landingWas.check) {
+                final check? => words.landingAskWas(
+                  landingWas.into,
+                  landingWas.by.name,
+                  check,
+                ),
+                null => words.landingAskWasUnchecked(
+                  landingWas.into,
+                  landingWas.by.name,
+                ),
+              },
+              small: true,
+              dimmed: true,
+              wraps: true,
+            ),
+        ],
         if (purposeWas != null && purposeWas != purpose)
           CompactRow(
             key: ValueKey('queue-ask-was-${proposal.id}'),
@@ -376,7 +414,14 @@ class _QueuesBlockState extends State<QueuesBlock> {
     final said = widget.problems[queue.id];
     return CompactSection(
       id: key,
-      label: queue.name,
+      label: queue.title,
+      mark: queue.branch == null
+          ? null
+          : AgentMark(
+              AgentSign.branch,
+              size: 12,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
       folds: false,
       onHover: hover == null
           ? null
@@ -407,7 +452,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
       entries: [
         CompactRow(
           key: ValueKey('$key/purpose'),
-          label: queue.purpose,
+          label: _purpose(words, queue),
           small: true,
           dimmed: true,
           wraps: true,
@@ -417,6 +462,18 @@ class _QueuesBlockState extends State<QueuesBlock> {
       ],
     );
   }
+
+  /// What a queue is for: a branch's says it in the window's words.
+  static String _purpose(AppLocalizations words, ProjectQueue queue) =>
+      switch (queue.landing) {
+        LandingRule(:final by, :final check?) => words.landingHow(
+          by.name,
+          check,
+        ),
+        LandingRule(:final by) => words.landingHowUnchecked(by.name),
+        null when queue.branch != null => words.landingBranch,
+        null => queue.purpose,
+      };
 
   ProjectQueue? _queueOf(String id) =>
       widget.queues?.where((queue) => queue.id == id).firstOrNull;
@@ -430,7 +487,18 @@ class _QueuesBlockState extends State<QueuesBlock> {
     final queue = _queueOf(id);
     if (queue == null) return const [];
     final words = AppLocalizations.of(context)!;
-    final remove = widget.onRemove;
+    // The landings go with the queue of the branch they go into, once nobody
+    // stands in any branch's; another branch's queue goes by itself.
+    final landings = queue.branch != null;
+    final remove = landings && queue.landing == null ? null : widget.onRemove;
+    final busy = landings
+        ? (widget.queues ?? const <ProjectQueue>[]).any(
+            (each) =>
+                each.project == queue.project &&
+                each.branch != null &&
+                each.busy,
+          )
+        : queue.busy;
     return [
       ?_desks[id]?.holdCardButton(context),
       if (remove != null)
@@ -440,15 +508,27 @@ class _QueuesBlockState extends State<QueuesBlock> {
             AgentSign.bin,
             color: Theme.of(context).colorScheme.error,
           ),
-          tooltip: queue.busy ? words.queueRemoveBusy : words.queueRemove,
+          tooltip: switch ((landings, busy)) {
+            (true, true) => words.landingRemoveBusy,
+            (true, false) => words.landingRemove,
+            (false, true) => words.queueRemoveBusy,
+            (false, false) => words.queueRemove,
+          },
           act: const Act(OwnerAction.loadPress, what: ActOf.queueRemove),
-          onPressed: queue.busy || (widget.leaving?.call(id) ?? false)
+          onPressed: busy || (widget.leaving?.call(id) ?? false)
               ? null
               : () => remove(queue),
         ),
     ];
   });
 }
+
+/// What is run before a merge, in a proposal and on the card.
+String _checkWords(AppLocalizations words, LandingRule landing) =>
+    switch (landing.check) {
+      final check? => words.landingCheck(check),
+      null => words.landingUnchecked,
+    };
 
 /// The ground of what waits for the owner's press, and its words in the light
 /// theme.
@@ -588,25 +668,44 @@ class QueueHoverCard extends StatelessWidget {
     final desk = queue.desk;
     final allowed = queue.allowed;
     final when = formatTimeNearWithYear(words, allowed.at, now: now);
+    final landing = queue.landing;
+    if (queue.branch != null && landing == null) {
+      return HoverCardSurface(
+        children: [
+          Text(queue.title, style: theme.textTheme.titleSmall),
+          Text(words.landingBranch, style: quiet),
+          gap,
+          if (desk.held) Text(words.queueHeldHint, style: plain),
+          Text(words.landingCardGoes, style: plain),
+        ],
+      );
+    }
     return HoverCardSurface(
       children: [
-        Text(queue.name, style: theme.textTheme.titleSmall),
-        Text(queue.purpose, style: quiet),
-        gap,
+        Text(queue.title, style: theme.textTheme.titleSmall),
         Text(
-          desk.taken == 0
-              ? words.queueCardFree(desk.places)
-              : words.queueCardPlaces(desk.taken, desk.places),
-          style: plain,
+          landing == null ? queue.purpose : words.landingCardDefault,
+          style: quiet,
         ),
+        gap,
+        if (landing != null) ...[
+          Text(words.landingCardBy(landing.by.name), style: plain),
+          Text(_checkWords(words, landing), style: plain),
+        ] else
+          Text(
+            desk.taken == 0
+                ? words.queueCardFree(desk.places)
+                : words.queueCardPlaces(desk.taken, desk.places),
+            style: plain,
+          ),
         if (desk.held) Text(words.queueHeldHint, style: plain),
         gap,
-        Text(
-          allowed.words == null
-              ? words.queueCardPressed(when)
-              : words.queueCardAllowed(when),
-          style: plain,
-        ),
+        Text(switch ((landing, allowed.words)) {
+          (null, null) => words.queueCardPressed(when),
+          (null, _) => words.queueCardAllowed(when),
+          (_, null) => words.landingCardPressed(when),
+          (_, _) => words.landingCardAllowed(when),
+        }, style: plain),
         if (allowed.words case final said?)
           Text(words.queueCardWords(said), style: quiet),
         if (allowed.sessionName case final who?)

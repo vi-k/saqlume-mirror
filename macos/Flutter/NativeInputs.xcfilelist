@@ -186,6 +186,12 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/ProtocolCodec.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/RequestContext.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/RequestRouter.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/IPC/UnixSocketServer.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Landing/LandingReport.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Landing/LandingRepository.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Landing/LandingRule.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Landing/LandingRun.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Landing/LandingShell.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Landing/LandingWork.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunClient.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunLine.swift

@@ -110,7 +110,7 @@ extension HelperRouteKind {
              .setLoadHold, .setLoadOrder, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
              // An agent's read of the queue: a field it cannot name is a
              // question misread.
-             .describeLoad, .setQueue, .describeQueues, .describeSettings, .setSetting:
+             .describeLoad, .setQueue, .setLanding, .describeQueues, .describeSettings, .setSetting:
             false
         case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
              .describeHooks, .installHook, .removeHook,
@@ -180,7 +180,7 @@ extension HelperRouteKind {
         // And reads the queue its runs stand in (task 149).
         case .describeLoad: true
         // And its project's queues (task 543).
-        case .setQueue, .describeQueues: true
+        case .setQueue, .setLanding, .describeQueues: true
         // And Saqlume's settings (task 558).
         case .describeSettings, .setSetting: true
         default: false
@@ -649,6 +649,14 @@ extension HelperRouteRequest {
             return .setQueue(QueueChangeRequest(
                 name: try string(payload["name"], maximum: 1_024), places: try nullable(payload["places"], integer),
                 purpose: try nullable(payload["purpose"]) { try string($0, maximum: 65_536) },
+                remove: try nullable(payload["remove"], flag) ?? false,
+                quote: try nullable(payload["quote"], trackerText)))
+        case .setLanding:
+            try requireKeys(payload, kind: kind, required: [], optional: ["into", "by", "check", "remove", "quote"])
+            return .setLanding(LandingChangeRequest(
+                into: try nullable(payload["into"]) { try string($0, maximum: 1_024) },
+                by: try nullable(payload["by"]) { try string($0, maximum: 1_024) },
+                check: try nullable(payload["check"]) { try string($0, maximum: 65_536) },
                 remove: try nullable(payload["remove"], flag) ?? false,
                 quote: try nullable(payload["quote"], trackerText)))
         case .describeQueues:
@@ -1609,8 +1617,8 @@ extension HelperRouteRequest {
     }
 
     private static func queueName(_ value: JSONValue?) throws -> String {
-        let name = try string(value, maximum: 128)
-        guard QueueDescription.isName(name) else { throw HelperRouteValidationError.invalidPayload }
+        let name = try string(value, maximum: 1_024)
+        guard LandingBranch.isQueue(name) else { throw HelperRouteValidationError.invalidPayload }
         return name
     }
 
@@ -2969,19 +2977,18 @@ extension HelperRouteRequest {
     ) throws -> QueuePlaceRequest {
         try requireKeys(
             payload, kind: kind, required: ["project", "queue", "label", "command", "cwd"],
-            optional: ["since", "holding", "inside", "within"])
-        let name = try string(payload["queue"], maximum: 64)
-        guard QueueDescription.isName(name) else { throw HelperRouteValidationError.invalidPayload }
+            optional: ["since", "holding", "inside", "within", "onward"])
         return QueuePlaceRequest(
             project: try projectPath(payload["project"]),
-            queue: name,
+            queue: try queueName(payload["queue"]),
             label: loadLine(try string(payload["label"], maximum: 65_536)),
             command: try loadCommand(payload["command"]),
             cwd: try string(payload["cwd"], maximum: 4_096),
             since: try payload["since"].map { try moment($0) },
             holding: try payload["holding"].map { try loadHolding($0, kind: kind) },
             inside: try payload["inside"].map(loadToken),
-            within: try loadWithin(payload["within"]))
+            within: try loadWithin(payload["within"]),
+            onward: try payload["onward"].map(queueName))
     }
 
     private static func loadWithin(_ value: JSONValue?) throws -> [String] {

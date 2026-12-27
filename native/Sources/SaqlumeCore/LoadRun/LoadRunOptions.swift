@@ -10,6 +10,9 @@ import Foundation
 ///   the script that started it (`scripts/check_queue.sh`) and holds it while
 ///   that script lives and is its parent, as the perl holder of the file
 ///   queue does. The format of `ready` is `LoadRunReadyFile`'s.
+/// - A landing: `saqlume-run --land [<branch>] [--into <branch>] [--by
+///   rebase|merge]` puts a branch into another through their queues (task 545,
+///   `LandingRun`).
 /// - A question: `saqlume-run --places` prints how many runs go at once
 ///   (`runs.at_once`, task 558), for the file queue; the program answers it
 ///   before it reads any other argument.
@@ -26,6 +29,24 @@ struct LoadRunOptions: Equatable, Sendable {
         let command: String
     }
 
+    struct Land: Equatable, Sendable {
+        /// The three processes of one landing, each inside the one before.
+        enum Step: String, Equatable, Sendable {
+            /// Takes the branch's own place.
+            case first
+            /// Takes the place of the branch it goes into.
+            case held = "--landing-held"
+            /// Lands it.
+            case work = "--landing-work"
+        }
+
+        /// Nil for the one checked out here, the project's target and its way.
+        var branch: String?
+        var into: String?
+        var by: LandingRule.Way?
+        var step: Step = .first
+    }
+
     enum Mode: Equatable, Sendable {
         case run(command: [String])
         case hold(Hold)
@@ -40,12 +61,17 @@ struct LoadRunOptions: Equatable, Sendable {
     /// The project's queue to stand in (`--queue`, task 543); nil is the
     /// machine's queue of runs.
     var queue: String? = nil
+    /// A landing (`--land`, task 545), which is no run of the machine's: the
+    /// `mode` says nothing then.
+    var land: Land? = nil
 
     static let places = "--places"
 
     static let usage = """
         usage: saqlume-run [--label LABEL] [--class idle] -- COMMAND [ARGUMENT ...]
                saqlume-run --queue NAME [--label LABEL] -- COMMAND [ARGUMENT ...]
+               saqlume-run --queue @BRANCH [--label LABEL] -- COMMAND [ARGUMENT ...]
+               saqlume-run --land [BRANCH] [--into BRANCH] [--by rebase|merge] [--label LABEL]
                saqlume-run --hold --owner PID --ready FILE --notes FILE [--log FILE] [--class idle] --label LABEL --command WORDS
                saqlume-run --places
         """
@@ -61,6 +87,8 @@ struct LoadRunOptions: Equatable, Sendable {
         var notes: String?
         var log: String?
         var command: String?
+        var landing = false
+        var land = Land()
         var index = 0
 
         func value(_ name: String) throws(LoadRunUsageError) -> String {
@@ -69,10 +97,24 @@ struct LoadRunOptions: Equatable, Sendable {
             return arguments[index]
         }
 
+        func branch(_ name: String) throws(LoadRunUsageError) -> String {
+            let word = try value(name)
+            guard LandingBranch.isBranch(word) else { throw LoadRunUsageError("\(name) is not a branch's name: \(word)") }
+            return word
+        }
+
         func finish(_ rest: [String]) throws(LoadRunUsageError) -> LoadRunOptions {
             guard queue == nil || (!hold && loadClass == nil) else {
                 throw LoadRunUsageError("--queue goes with neither --hold nor --class")
             }
+            if landing {
+                guard !hold, queue == nil, loadClass == nil, owner == nil, ready == nil, notes == nil, log == nil,
+                      command == nil
+                else { throw LoadRunUsageError("--land goes with --into, --by and --label alone") }
+                guard rest.isEmpty else { throw LoadRunUsageError("--land runs no command of yours") }
+                return LoadRunOptions(label: label, mode: .run(command: []), land: land)
+            }
+            guard land == Land() else { throw LoadRunUsageError("--into and --by are a landing's") }
             if hold {
                 guard rest.isEmpty else { throw LoadRunUsageError("a holder runs no command") }
                 guard let owner, let ready, let notes, let label, let command else {
@@ -100,11 +142,21 @@ struct LoadRunOptions: Equatable, Sendable {
             case "--class": loadClass = try value(argument)
             case "--queue":
                 let name = try value(argument)
-                guard QueueDescription.isName(name) else {
+                guard LandingBranch.isQueue(name) else {
                     throw LoadRunUsageError("--queue is not a queue's name: \(name)")
                 }
                 queue = name
             case "--hold": hold = true
+            case "--land": landing = true
+            case Land.Step.held.rawValue: land.step = .held
+            case Land.Step.work.rawValue: land.step = .work
+            case "--into": land.into = try branch(argument)
+            case "--by":
+                let word = try value(argument)
+                guard let way = LandingRule.Way(rawValue: word) else {
+                    throw LoadRunUsageError("--by is rebase or merge, not \(word)")
+                }
+                land.by = way
             case "--owner":
                 let word = try value(argument)
                 guard let pid = Int32(word), pid > 1 else {
@@ -117,6 +169,13 @@ struct LoadRunOptions: Equatable, Sendable {
             case "--command": command = try value(argument)
             default:
                 guard !argument.hasPrefix("-") else { throw LoadRunUsageError("unknown option \(argument)") }
+                if landing, land.branch == nil {
+                    guard LandingBranch.isBranch(argument) else {
+                        throw LoadRunUsageError("not a branch's name: \(argument)")
+                    }
+                    land.branch = argument
+                    break
+                }
                 return try finish(Array(arguments[index...]))
             }
             index += 1

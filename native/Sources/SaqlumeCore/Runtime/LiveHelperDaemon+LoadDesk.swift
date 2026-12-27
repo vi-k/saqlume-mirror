@@ -268,7 +268,11 @@ extension LiveHelperDaemon {
         guard let hall = loadDeskWiring.hall else { throw LiveHelperDaemonError.stageUnavailable }
         guard let connection = context.connection else { throw LoadDeskRefusal.noConnection }
         let key = QueueKey.project(root: place.project, name: place.queue)
-        guard let desk = await hall.desk(key) else {
+        let desk: LoadDesk
+        switch await hall.open(project: place.project, name: place.queue) {
+        case let .desk(found): desk = found
+        case .changing: throw LiveHelperDaemonError.stageUnavailable
+        case .none:
             return HelperRouteResponse(
                 type: LoadPlaceWire.type,
                 payload: LoadPlaceWire.refused("\(place.project) has no queue \(place.queue)"))
@@ -306,7 +310,7 @@ extension LiveHelperDaemon {
                 session: found.flatMap(Self.sessionID),
                 sessionName: routine.map { "@\($0.routineKey) \($0.title)" } ?? found.flatMap(sessionName),
                 root: context.callerIdentity, keeper: context.callerIdentity, thread: context.thread,
-                within: place.within, ancestry: ancestry),
+                within: place.within, ancestry: ancestry, onward: place.onward),
             since: place.since, holding: place.holding)
         switch await hall.take(take, in: key, desk: desk, connection: LoadConnection(connection)) {
         case .changing:

@@ -40,6 +40,9 @@ actor QueueHall {
     /// The queues being changed, and how many requests are on their way to
     /// each desk: the two never meet.
     private var changing: Set<QueueKey> = []
+    /// The projects whose landings are being changed.
+    private var changingLandings: Set<String> = []
+    private var firstCycle: Date?
     private var coming: [QueueKey: Int] = [:]
     /// Everyone who stands in a queue and the processes above them: no run of
     /// the machine and no periodic run among them is made to stand.
@@ -67,6 +70,14 @@ actor QueueHall {
         self.holding = holding
         for queue in store.all() where desks[queue.key] == nil {
             desks[queue.key] = Self.makeDesk(queue, store: store, placesRoot: placesRoot, settled: false, clock: clock)
+        }
+        for rule in store.landings() {
+            for branch in [rule.into] + store.branches(of: rule.project) {
+                let queue = QueueDescription(landing: rule, branch: branch)
+                guard desks[queue.key] == nil else { continue }
+                desks[queue.key] = Self.makeDesk(
+                    queue, store: store, placesRoot: placesRoot, settled: false, clock: clock)
+            }
         }
     }
 
@@ -105,6 +116,35 @@ actor QueueHall {
 
     func desk(_ key: QueueKey) -> LoadDesk? { desks[key] }
 
+    enum Opened {
+        case desk(LoadDesk)
+        /// The project's landings are being changed: the wrapper asks again.
+        case changing
+        case none
+    }
+
+    /// The desk of a queue. A branch's is made by the first to stand there
+    /// (task 545), and `tidy` takes it away.
+    func open(project: String, name: String) async -> Opened {
+        let key = QueueKey.project(root: project, name: name)
+        if let desk = desks[key] { return .desk(desk) }
+        guard let branch = LandingBranch.branch(of: name), case let .queue(queue) = store.read(project: project, name: name)
+        else { return .none }
+        guard !changing.contains(key), !changingLandings.contains(project) else { return .changing }
+        return .desk(await makeDesk(of: branch, queue))
+    }
+
+    private func makeDesk(of branch: String, _ queue: QueueDescription) async -> LoadDesk {
+        // Without the note a new helper makes the desk once one of those who
+        // stood there is back.
+        try? store.noteBranch(branch, project: queue.project)
+        let settled = firstCycle.map { clock().timeIntervalSince($0) >= LoadBook.grace } ?? false
+        let desk = Self.makeDesk(queue, store: store, placesRoot: placesRoot, settled: settled, clock: clock)
+        desks[queue.key] = desk
+        await watch(queue.key, desk)
+        return desk
+    }
+
     nonisolated func files(project: String, name: String) -> QueuePlaceFiles {
         QueuePlaceFiles(project: project, name: name, root: placesRoot)
     }
@@ -122,7 +162,9 @@ actor QueueHall {
     /// The sampling cycle ran: a waiter back from the helper before this one
     /// is served after the first one's grace.
     func cycle() async {
+        if firstCycle == nil { firstCycle = clock() }
         for desk in desks.values { await desk.cycle() }
+        await tidy()
         await unwind()
     }
 
@@ -139,14 +181,7 @@ actor QueueHall {
         guard !changing.contains(key), (coming[key] ?? 0) == 0 else { return .busy }
         changing.insert(key)
         defer { changing.remove(key) }
-        if let desk = desks[key] {
-            let state = await desk.state()
-            // In a helper's first seconds those who stood at the last one are
-            // not back yet.
-            guard state.holders.isEmpty, state.waiting.isEmpty, state.standing.isEmpty, await desk.isPastGrace() else {
-                return .busy
-            }
-        }
+        if let desk = desks[key], await !Self.isEmpty(desk) { return .busy }
         let files = files(project: project, name: name)
         var locks: [QueuePlaceLock] = []
         defer { locks.forEach { $0.letGo() } }
@@ -158,9 +193,7 @@ actor QueueHall {
             }
         }
         if let was {
-            let now: QueueProposal.Shape? =
-                if case let .queue(found) = store.read(project: project, name: name) { found.shape } else { nil }
-            guard now == was else { return .moved }
+            guard store.shape(project: project, name: name) == was else { return .moved }
         }
         do {
             if let queue {
@@ -180,6 +213,111 @@ actor QueueHall {
         return .done
     }
 
+    // MARK: - Landings
+
+    /// Makes the landings of `project` go by `rule`, or no more. Those who
+    /// stand go where they stood for, so a rule is changed whoever does; it is
+    /// taken away with every branch's queue empty, and they go with it.
+    func changeLanding(project: String, to rule: LandingRule?, was: QueueProposal.Shape?? = nil) async -> Changed {
+        guard changingLandings.insert(project).inserted else { return .busy }
+        defer { changingLandings.remove(project) }
+        func isMoved() -> Bool {
+            guard let was else { return false }
+            return store.shape(project: project, name: LandingRule.askName) != was
+        }
+        if let rule {
+            guard !isMoved() else { return .moved }
+            do { try store.write(rule) } catch { return .failed(error.localizedDescription) }
+            let queue = QueueDescription(landing: rule, branch: rule.into)
+            if desks[queue.key] == nil { _ = await makeDesk(of: rule.into, queue) }
+            await show()
+            return .done
+        }
+        let keys = desks.keys.filter { $0.branch(in: project) != nil }
+        guard keys.allSatisfy({ !changing.contains($0) && (coming[$0] ?? 0) == 0 }) else { return .busy }
+        changing.formUnion(keys)
+        defer { changing.subtract(keys) }
+        var locks: [QueuePlaceLock] = []
+        defer { locks.forEach { $0.letGo() } }
+        for key in keys {
+            guard case let .project(_, name) = key else { continue }
+            if let desk = desks[key], await !Self.isEmpty(desk) { return .busy }
+            switch files(project: project, name: name).lock(1) {
+            case let .locked(lock): locks.append(lock)
+            case .busy: return .busy
+            case let .refused(reason): return .failed(reason)
+            }
+        }
+        guard !isMoved() else { return .moved }
+        do { try store.removeLanding(of: project) } catch { return .failed(error.localizedDescription) }
+        for key in keys {
+            watches.removeValue(forKey: key)?.cancel()
+            desks[key] = nil
+        }
+        await show()
+        return .done
+    }
+
+    /// Takes away the queues of branches nobody stands in: all but that of the
+    /// branch the project lands into, and one the owner holds.
+    private func tidy() async {
+        for (key, desk) in desks {
+            guard case let .project(project, name) = key, let branch = key.branch(in: project) else { continue }
+            let state = await desk.state()
+            guard !state.held, state.holders.isEmpty, state.waiting.isEmpty, state.standing.isEmpty, state.outside.isEmpty
+            else { continue }
+            switch store.landing(of: project) {
+            case let .rule(rule) where rule.into == branch: continue
+            // What it says may be back.
+            case .unreadable: continue
+            case .rule, .none: _ = await change(project: project, name: name, to: nil)
+            }
+        }
+    }
+
+    /// The branches' queues somebody stands in, of `project` or of all, with
+    /// that of the branch landed into, which is always there, and the held.
+    func branchQueues(of project: String? = nil) async -> [BranchQueue] {
+        var found: [BranchQueue] = []
+        for (key, desk) in desks {
+            guard case let .project(root, name) = key, project == nil || project == root,
+                  let branch = key.branch(in: root), case let .rule(rule) = store.landing(of: root)
+            else { continue }
+            let state = await desk.state()
+            let standings = await desk.standings()
+            let entries = standings.holders + standings.waiting
+            let isDefault = rule.into == branch
+            guard isDefault || state.held || !entries.isEmpty || !state.outside.isEmpty else { continue }
+            let record = state.outside.isEmpty ? nil : files(project: root, name: name).record(1)
+            var isLeaving = entries.allSatisfy { $0.ask.onward != nil }
+            if !state.outside.isEmpty {
+                if case .onward? = record?.landing {} else { isLeaving = false }
+            }
+            found.append(BranchQueue(
+                queue: QueueDescription(landing: rule, branch: branch), state: state,
+                landing: isDefault ? rule.shape : nil, isOnlyLeft: !isDefault && !state.held && isLeaving))
+        }
+        return found.sorted { $0.queue.name < $1.queue.name }
+    }
+
+    struct BranchQueue {
+        let queue: QueueDescription
+        let state: LoadDeskState
+        /// Of the branch landed into when none is named.
+        let landing: LandingShape?
+        /// Nobody lands into the branch: whoever stands here holds it while it
+        /// is landed itself, and the window shows that where it goes.
+        let isOnlyLeft: Bool
+    }
+
+    private static func isEmpty(_ desk: LoadDesk) async -> Bool {
+        let state = await desk.state()
+        // In a helper's first seconds those who stood at the last one are not
+        // back yet.
+        guard state.holders.isEmpty, state.waiting.isEmpty, state.standing.isEmpty else { return false }
+        return await desk.isPastGrace()
+    }
+
     // MARK: - The window
 
     /// Tells the window's side how the queues are, when that is not what it
@@ -197,6 +335,9 @@ actor QueueHall {
             for queue in store.all() {
                 guard let desk = desks[queue.key] else { continue }
                 now.append(ProjectQueueState(queue, desk: await desk.state()))
+            }
+            for branch in await branchQueues() where !branch.isOnlyLeft {
+                now.append(ProjectQueueState(branch.queue, landing: branch.landing, desk: branch.state))
             }
             now.sort { ($0.project, $0.name) < ($1.project, $1.name) }
             guard now != shown else { continue }

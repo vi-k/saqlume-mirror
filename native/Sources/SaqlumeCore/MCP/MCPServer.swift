@@ -445,6 +445,12 @@ public actor MCPServer {
             // A helper older than the queue of heavy runs does not know its
             // route: to the agent that is a saqlume with no queue (task 149,
             // R9). Another tool's unknown route stays what it was.
+            if tool == "set_landing", refusal.code == "unknown_request" {
+                return failure(
+                    "queues_unsupported",
+                    "The helper running now does not know how branches are landed. Ask the owner to restart "
+                        + "Saqlume's helper, then call again.")
+            }
             if tool == "describe_load", refusal.code == "unknown_request" {
                 return failure("no_load_queue", "this saqlume has no queue of heavy runs")
             }
