@@ -60,6 +60,7 @@ void main() {
       ),
       archive,
       now,
+      kept: const Duration(hours: 24),
     ))
       each.item.number,
   ];
@@ -142,8 +143,14 @@ void main() {
     ];
     final noon = now.toLocal();
     final midnight = DateTime(noon.year, noon.month, noon.day + 1);
-    expect(trackerDoneTurns(const [], now), isNull);
-    expect(trackerDoneTurns(of([row(1)]), now), midnight);
+    expect(
+      trackerDoneTurns(const [], now, kept: const Duration(hours: 24)),
+      isNull,
+    );
+    expect(
+      trackerDoneTurns(of([row(1)]), now, kept: const Duration(hours: 24)),
+      midnight,
+    );
     expect(
       trackerDoneTurns(
         of([
@@ -151,6 +158,7 @@ void main() {
           row(2, ago: const Duration(hours: 23, minutes: 30)),
         ]),
         now,
+        kept: const Duration(hours: 24),
       )!.isAtSameMomentAs(now.add(const Duration(minutes: 30))),
       isTrue,
     );
@@ -199,7 +207,7 @@ void main() {
     ];
     expect(mine(shown: {'20-x'}), [1, 11, 3]);
     expect(mine(shown: const {}), [1, 21, 11, 3]);
-    expect(mine(kept: trackerDoneKept, shown: {'20-x'}), [11, 3]);
+    expect(mine(kept: const Duration(hours: 24), shown: {'20-x'}), [11, 3]);
   });
 
   test('with no term it turns at midnight alone', () {

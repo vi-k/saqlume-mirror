@@ -2,9 +2,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show SingleActivator;
 
+import '../core/model/shortcut.dart';
 import '../core/model/sign_style.dart';
+import '../core/model/window_values.dart';
 import '../core/native/host_menu_state.dart';
 import '../core/platform/platform_keys.dart';
+import 'panel_tab.dart';
 
 export '../core/native/host_menu_state.dart';
 
@@ -56,6 +59,16 @@ class MenuKey {
     this.shift = true,
     this.alt = false,
   });
+
+  /// The one the owner has for an action of the window.
+  MenuKey.of(Shortcut keys)
+    : this(
+        keys.physical,
+        keys.logical,
+        control: keys.control,
+        shift: keys.shift,
+        alt: keys.alt,
+      );
 
   final PhysicalKeyboardKey physical;
   final LogicalKeyboardKey logical;
@@ -119,18 +132,8 @@ class MenuNode {
   final bool divider;
 }
 
-const _n = MenuKey(PhysicalKeyboardKey.keyN, LogicalKeyboardKey.keyN);
-const _t = MenuKey(PhysicalKeyboardKey.keyT, LogicalKeyboardKey.keyT);
-const _o = MenuKey(PhysicalKeyboardKey.keyO, LogicalKeyboardKey.keyO);
-const _r = MenuKey(
-  PhysicalKeyboardKey.keyR,
-  LogicalKeyboardKey.keyR,
-  alt: true,
-);
 const _comma = MenuKey(PhysicalKeyboardKey.comma, LogicalKeyboardKey.comma);
 const _q = MenuKey(PhysicalKeyboardKey.keyQ, LogicalKeyboardKey.keyQ);
-const _j = MenuKey(PhysicalKeyboardKey.keyJ, LogicalKeyboardKey.keyJ);
-const _y = MenuKey(PhysicalKeyboardKey.keyY, LogicalKeyboardKey.keyY);
 const _f = MenuKey(PhysicalKeyboardKey.keyF, LogicalKeyboardKey.keyF);
 const _f3 = MenuKey(
   PhysicalKeyboardKey.f3,
@@ -143,10 +146,6 @@ const _shiftF3 = MenuKey(
   LogicalKeyboardKey.f3,
   control: false,
 );
-const _sections = [
-  MenuKey(PhysicalKeyboardKey.digit1, LogicalKeyboardKey.digit1),
-  MenuKey(PhysicalKeyboardKey.digit2, LogicalKeyboardKey.digit2),
-];
 
 /// A field's own keys, shown in «Edit».
 MenuKey _field(
@@ -155,34 +154,26 @@ MenuKey _field(
   bool shift = false,
 }) => MenuKey(physical, logical, shift: shift);
 
-/// The right panel's tabs in the order of their buttons, each with its key
-/// on Linux: Control-Shift with F1 to F7. The Mac keeps ⌃⌘ with a
-/// letter (H, E, G, T, S, U, C). Control-Alt-Shift with the letter
-/// went: with a layout switched by Alt+Shift (Fedora's for Russian) Plasma
-/// sees Control-Alt with it, and Control-Alt-T opened Konsole; bare F keys
-/// are mc's and htop's (the owner's word of 2026-12-18, task 111, questions
-/// 8 to 10).
-const panelTabs = [
-  ('health', PhysicalKeyboardKey.f1, LogicalKeyboardKey.f1),
-  ('explorer', PhysicalKeyboardKey.f2, LogicalKeyboardKey.f2),
-  ('source', PhysicalKeyboardKey.f3, LogicalKeyboardKey.f3),
-  ('tracker', PhysicalKeyboardKey.f4, LogicalKeyboardKey.f4),
-  ('routines', PhysicalKeyboardKey.f5, LogicalKeyboardKey.f5),
-  ('queues', PhysicalKeyboardKey.f6, LogicalKeyboardKey.f6),
-  ('changes', PhysicalKeyboardKey.f7, LogicalKeyboardKey.f7),
-];
-
 /// The bar on Linux, in the Mac's order: «File», «Edit», «View», «Tools»,
 /// «Help». «About», «Settings…» and «Quit» of the Mac's application menu go
 /// to «Help» and «File»; «Window» is KWin's. Empty until the window has
-/// told the words. [versionsScript] is the script «Tools» runs, null when
-/// the build has none.
-List<MenuNode> linuxMenus(HostMenuState state, {String? versionsScript}) {
+/// told the words. [values] hold the owner's shortcuts of the window's
+/// actions. [versionsScript] is the script «Tools» runs, null when the build
+/// has none.
+List<MenuNode> linuxMenus(
+  HostMenuState state,
+  WindowValues values, {
+  String? versionsScript,
+}) {
   final view = state.view;
   final bar = state.bar;
   if (view == null || bar == null) return const [];
   MenuCommand section(String name) =>
       MenuCommand('openSection', {'section': name, 'by': 'viewMenu'});
+  MenuKey? keys(WindowAction action) => switch (values.keys(action)) {
+    final keys? => MenuKey.of(keys),
+    null => null,
+  };
   final tabWords = [
     view.health,
     view.explorer,
@@ -199,7 +190,7 @@ List<MenuNode> linuxMenus(HostMenuState state, {String? versionsScript}) {
         MenuNode(
           view.newSession,
           command: const MenuCommand('newSession'),
-          key: _n,
+          key: keys(WindowAction.newSession),
         ),
         MenuNode(
           view.newSessionInFolder,
@@ -215,19 +206,19 @@ List<MenuNode> linuxMenus(HostMenuState state, {String? versionsScript}) {
         MenuNode(
           view.newTerminal,
           command: const MenuCommand('newTerminal'),
-          key: _t,
+          key: keys(WindowAction.newTerminal),
         ),
         MenuNode.separator,
         MenuNode(
           view.openInEditor,
           command: const MenuCommand('openInEditor'),
-          key: _o,
+          key: keys(WindowAction.openInEditor),
           enabled: state.editor,
         ),
         MenuNode(
           view.revealInFinder,
           command: const MenuCommand('revealFolder'),
-          key: _r,
+          key: keys(WindowAction.revealFolder),
           enabled: state.finder,
         ),
         MenuNode.separator,
@@ -302,31 +293,35 @@ List<MenuNode> linuxMenus(HostMenuState state, {String? versionsScript}) {
         MenuNode(
           view.overview,
           command: section('overview'),
-          key: _sections[0],
+          key: keys(WindowAction.overview),
         ),
-        MenuNode(view.alerts, command: section('alerts'), key: _sections[1]),
+        MenuNode(
+          view.alerts,
+          command: section('alerts'),
+          key: keys(WindowAction.alerts),
+        ),
         MenuNode(
           view.panels,
           children: [
-            for (final (index, (name, physical, logical)) in panelTabs.indexed)
+            for (final tab in PanelTab.values)
               MenuNode(
-                tabWords[index],
-                command: MenuCommand('toggleTab', {'tab': name}),
-                key: MenuKey(physical, logical),
-                enabled: name != 'changes' || state.changes,
+                tabWords[tab.index],
+                command: MenuCommand('toggleTab', {'tab': tab.name}),
+                key: keys(tab.action),
+                enabled: tab != PanelTab.changes || state.changes,
               ),
           ],
         ),
         MenuNode(
           view.terminal,
           command: const MenuCommand('toggleBottomTerminal'),
-          key: _j,
+          key: keys(WindowAction.terminal),
           enabled: state.terminal,
         ),
         MenuNode(
           view.history,
           command: const MenuCommand('toggleHistory'),
-          key: _y,
+          key: keys(WindowAction.history),
         ),
         // No «Animation»: the signs stand still (`signsMayMove`), and the
         // Mac hides the item, the owner's word of 2026-11-21 «просто отключи

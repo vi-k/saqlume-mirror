@@ -335,7 +335,7 @@ void main() {
   testWidgets('runs asked at the same moment keep the journal order', (
     tester,
   ) async {
-    const count = RunJournal.keep;
+    const count = 50;
     final ids = [for (var i = 0; i < count; i++) 'run-$i'];
     await openSettings(
       tester,

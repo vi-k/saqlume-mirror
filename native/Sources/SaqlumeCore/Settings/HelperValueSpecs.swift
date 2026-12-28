@@ -47,6 +47,8 @@ extension Setting where Value == Int {
     static let samplesHours = whole("history.samples_hours")
     static let historyDays = whole("history.days")
 
+    static let pictureWait = whole("agents.picture_wait")
+
     private static func whole(_ key: String) -> Setting {
         Setting(key: key) { value in if case let .integer(number) = value { number } else { nil } }
     }
@@ -165,7 +167,7 @@ extension SettingCatalog {
             leader: Setting.lidReleaseCharge.key, apart: .difference),
         SettingPair(
             lower: Setting.leaseTerm.key, upper: Setting.leaseLongest.key, strict: false, leader: nil, apart: .none),
-    ] + rulePairs
+    ] + rulePairs + windowPairs
 
     static let ofHelper: [SettingSpec] = heavyRuns + devices + routines + reviews + sessions + watching
 
@@ -176,12 +178,12 @@ extension SettingCatalog {
         _ setting: Setting<Int>, brief: String, _ what: String, unit: String, _ range: ClosedRange<Int>,
         byDefault: Int, applies: SettingApplies = .atOnce, loses: String? = nil,
         effect: (@Sendable (SettingValue, SettingValues) -> String)? = nil,
-        idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)? = nil
+        idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)? = nil, folded: Bool = false
     ) -> SettingSpec {
         SettingSpec(
             key: setting.key, brief: brief, what: what, unit: unit, applies: applies,
             kind: { _ in .integer(range) }, byDefault: { _ in .integer(byDefault) }, effect: effect, loses: loses,
-            idle: idle)
+            idle: idle, folded: folded)
     }
 
     private static let heavyRuns: [SettingSpec] = [
@@ -199,33 +201,33 @@ extension SettingCatalog {
             .yieldPatience, brief: "how long a stopped run may take to end itself",
             "How long a heavy run told to stop, or to give its place back, may take to end by itself before Saqlume "
                 + "ends its processes.",
-            unit: "seconds", 5...300, byDefault: Int(LoadBook.yieldPatience)),
+            unit: "seconds", 5...300, byDefault: Int(LoadBook.yieldPatience), folded: true),
         value(
             .restartGrace, brief: "how long the queue waits after the helper restarts",
             "How long after its own restart Saqlume's helper gives heavy runs no new places, so that those that held "
                 + "one or waited come back first.",
-            unit: "seconds", 5...60, byDefault: Int(LoadBook.grace), applies: .afterHelperRestart),
+            unit: "seconds", 5...60, byDefault: Int(LoadBook.grace), applies: .afterHelperRestart, folded: true),
         value(
             .heavyShare, brief: "how many cores make a run heavy",
             "How much of one place's cores a command outside the queue has to use for Saqlume to call it a heavy run "
                 + "and tell its session of the queue.",
-            unit: "percent", 25...100, byDefault: Int(LoadRunWatch.heavyShare * 100)),
+            unit: "percent", 25...100, byDefault: Int(LoadRunWatch.heavyShare * 100), folded: true),
         value(
             .heavyAfter, brief: "how long a run is busy before it counts as heavy",
             "How long a command has to keep that many cores busy (runs.heavy_share) before it counts as heavy. One "
                 + "that was over sooner is remembered as light.",
-            unit: "minutes", 1...30, byDefault: minutes(LoadRunWatch.noticeWindow)),
+            unit: "minutes", 1...30, byDefault: minutes(LoadRunWatch.noticeWindow), folded: true),
         value(
             .lightAfter, brief: "how long a heavy run is quiet before it is light",
             "How long a run noticed as heavy has to stay well below runs.heavy_share before it no longer counts as "
                 + "one.",
-            unit: "minutes", 1...30, byDefault: minutes(LoadRunWatch.releaseAfter)),
+            unit: "minutes", 1...30, byDefault: minutes(LoadRunWatch.releaseAfter), folded: true),
         value(
             .heavyMemory, brief: "how long it is remembered which commands are heavy",
             "How long Saqlume remembers whether a command was heavy or light. By that it tells a session, before the "
                 + "command starts, to run it through the queue.",
             unit: "days", 1...365, byDefault: HeavyRunMemory.keptDays,
-            loses: "which commands were heavy or light, where that was learnt earlier than that"),
+            loses: "which commands were heavy or light, where that was learnt earlier than that", folded: true),
         value(
             .idleAfter, brief: "how long a place in a queue may be held idle",
             "How long a session may hold a place in a project's queue without using it, while others wait, before it "
@@ -235,13 +237,13 @@ extension SettingCatalog {
             .busyShare, brief: "how busy other programs are for a run to wait",
             "How much of the computer's cores programs other than heavy runs have to keep busy for one place fewer "
                 + "to be given; it is given again once they are five percent below that.",
-            unit: "percent", 20...90, byDefault: Int(MachineRoom.busyShare * 100)),
+            unit: "percent", 20...90, byDefault: Int(MachineRoom.busyShare * 100), folded: true),
         value(
             .freeShare, brief: "how many cores are free for a run beyond the usual",
             "How much of the computer's cores has to have been free for some minutes for a heavy run beyond the usual "
                 + "number (runs.extra).",
             unit: "percent", 10...90, byDefault: Int(MachineRoom.freeShare * 100),
-            idle: { values, _ in values[.runsExtra] == 0 ? "runs.extra is 0" : nil }),
+            idle: { values, _ in values[.runsExtra] == 0 ? "runs.extra is 0" : nil }, folded: true),
     ]
 
     private static let devices: [SettingSpec] = [
@@ -262,7 +264,7 @@ extension SettingCatalog {
             "How long a phone that came to the next session in its queue waits for that session to take it before it "
                 + "goes on to the one after.",
             unit: "minutes", 1...60, byDefault: minutes(DeviceLeaseTerms.standard.claim),
-            applies: .toNewOnes("phones handed on after it")),
+            applies: .toNewOnes("phones handed on after it"), folded: true),
         value(
             .leaseHandover, brief: "how long a session has to finish with a phone",
             "How long a session has to finish with a phone the owner asked it to hand over, before the phone is taken "
@@ -272,13 +274,13 @@ extension SettingCatalog {
         value(
             .leaseGone, brief: "how long a gone session keeps its phone",
             "How long the phone of a session that has gone still counts as its, in case the session comes back.",
-            unit: "minutes", 1...60, byDefault: minutes(DeviceLeaseTerms.standard.gone)),
+            unit: "minutes", 1...60, byDefault: minutes(DeviceLeaseTerms.standard.gone), folded: true),
         value(
             .leaseJournal, brief: "how long it is kept who had a phone",
             "How long Saqlume keeps who had which phone and when. It keeps no more than the last 20 times of each "
                 + "phone, however long this is.",
             unit: "days", 1...90, byDefault: days(DeviceLeaseJournal.keptFor),
-            loses: "who had which phone longer ago than that"),
+            loses: "who had which phone longer ago than that", folded: true),
     ]
 
     private static let routines: [SettingSpec] = [
@@ -300,12 +302,12 @@ extension SettingCatalog {
             .routineHistory, brief: "how many runs a routine's history keeps",
             "How many of its last runs the history of each routine keeps.",
             unit: "runs", 10...500, byDefault: RoutineFormat.keptRuns,
-            loses: "the earlier runs in the history of every routine"),
+            loses: "the earlier runs in the history of every routine", folded: true),
         value(
             .routineLogs, brief: "how many logs a routine keeps",
             "How many logs of its last runs each routine keeps.",
             unit: "logs", 1...500, byDefault: RoutineCommandRunner.keptLogs,
-            loses: "the earlier logs of every routine"),
+            loses: "the earlier logs of every routine", folded: true),
     ]
 
     private static let reviews: [SettingSpec] = [
@@ -342,12 +344,12 @@ extension SettingCatalog {
             .languageLetters, brief: "the shortest answer whose language is checked",
             "How many letters an answer of a session has to have for Saqlume to look whether it is written in the "
                 + "owner's language.",
-            unit: "letters", 10...1_000, byDefault: SummaryStopGuard.fewestAnswerLetters),
+            unit: "letters", 10...1_000, byDefault: SummaryStopGuard.fewestAnswerLetters, folded: true),
         value(
             .languageShare, brief: "how much of an answer is in the owner's alphabet",
             "How much of an answer has to be in the alphabet of the owner's language; with less, the session is asked "
                 + "to write it in that language.",
-            unit: "percent", 5...90, byDefault: Int(SummaryStopGuard.leastShare * 100)),
+            unit: "percent", 5...90, byDefault: Int(SummaryStopGuard.leastShare * 100), folded: true),
         value(
             .ownKept, brief: "how long a session is remembered as the owner's",
             "How long Saqlume remembers that a session was started by the owner after it last saw it.",
@@ -381,7 +383,7 @@ extension SettingCatalog {
         value(
             .limitStepBack, brief: "how far a limit goes back to be told anew",
             "How far the use of a login's limit has to fall before an alert of it may come again.",
-            unit: "percent", 1...20, byDefault: LimitCallBook.slack),
+            unit: "percent", 1...20, byDefault: LimitCallBook.slack, folded: true),
         value(
             .watchEvery, brief: "how often Saqlume measures the computer",
             "How often Saqlume looks at the computer and its sessions. More often, its window is fresher and it uses "

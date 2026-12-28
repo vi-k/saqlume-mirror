@@ -1065,7 +1065,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(content[1]["text"] as? String, "saved: \(picture.path)")
         // The owner may be asked first, and the window waits two minutes for
         // their word.
-        XCTAssertEqual(helper.asked.last?.patience, .seconds(130))
+        XCTAssertEqual(helper.asked.last?.patience, .seconds(165))
     }
 
     /// An image over 5 MB the model's API refuses, and with it the agent's

@@ -329,11 +329,7 @@ class _TypeRow extends StatelessWidget {
           Expanded(
             child: onLook == null
                 ? look
-                : Tooltip(
-                    message: words.trackerTypeLookMenu,
-                    waitDuration: const Duration(milliseconds: 600),
-                    child: look,
-                  ),
+                : Tooltip(message: words.trackerTypeLookMenu, child: look),
           ),
           ...actions,
         ],

@@ -9,16 +9,12 @@ import 'file_tree.dart';
 /// cannot be looked through.
 typedef EveryFile = Future<List<String>?> Function(String root);
 
-/// The most files looked through outside git, where nothing says what is
-/// a project's: a folder of downloads may hold a million.
-const treeSearchLimit = 50000;
-
 /// [EveryFile] on the disk: in a git checkout what git keeps and what it
 /// does not ignore (`git ls-files`), as VS Code's search goes; elsewhere
-/// the folders read down to [treeSearchLimit] files, never into `.git`.
+/// the folders read down to [most] files, never into `.git`.
 /// Either way without what the tree never shows ([isNeverShown]): the
 /// Finder's `.DS_Store` and AppleDouble files are not found either.
-EveryFile everyFileOnDisk({String? git}) => (root) async {
+EveryFile everyFileOnDisk({String? git, required int most}) => (root) async {
   final checkout =
       FileSystemEntity.typeSync('$root/.git') != FileSystemEntityType.notFound;
   if (git != null && checkout) {
@@ -49,7 +45,7 @@ EveryFile everyFileOnDisk({String? git}) => (root) async {
       final path = entity.path.substring(root.length + 1);
       if (!_shown(path)) continue;
       found.add(path);
-      if (found.length >= treeSearchLimit) break;
+      if (found.length >= most) break;
     }
   } on FileSystemException {
     if (found.isEmpty) return null;

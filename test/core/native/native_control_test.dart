@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/model/shortcut.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/linux_host.dart';
@@ -367,16 +368,35 @@ void main() {
     expect(await const NativeControl().runsUnderTests(), isFalse);
   });
 
-  test('hands the window its title and its narrowest width', () async {
+  test('hands the window its title and its smallest size', () async {
     final host = FakeNativeHost()
       ..reply('setWindowTitle', null)
-      ..reply('setMinimumWindowWidth', null);
+      ..reply('setMinimumWindowSize', null);
 
     await const NativeControl().setWindowTitle('saqlume — Overview');
-    await const NativeControl().setMinimumWindowWidth(970);
+    await const NativeControl().setMinimumWindowSize(const Size(970, 480));
 
     expect(host.calls.first.arguments, {'title': 'saqlume — Overview'});
-    expect(host.calls.last.arguments, {'width': 970.0});
+    expect(host.calls.last.arguments, {'width': 970.0, 'height': 480.0});
+  });
+
+  test("hands the menu the shortcuts in force", () async {
+    final host = FakeNativeHost()..reply('setMenuKeys', null);
+
+    await const NativeControl().setMenuKeys({
+      WindowAction.revealFolder: WindowAction.revealFolder.byDefault,
+      WindowAction.terminal: null,
+    });
+
+    expect(host.calls.single.arguments, {
+      'keys.reveal_folder': {
+        'key': 'r',
+        'control': false,
+        'option': true,
+        'shift': false,
+      },
+      'keys.terminal': null,
+    });
   });
 
   test('hands the About panel its lines', () async {

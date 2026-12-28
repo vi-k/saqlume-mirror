@@ -6,6 +6,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../core/model/window_values.dart';
 import '../core/platform/host_commands.dart';
 import 'console_palette.dart';
 import 'console_pty.dart';
@@ -67,8 +68,8 @@ final class ShellRuntime {
 
 /// The faint first lines a bottom terminal can start under: [none] where
 /// there is no history to give, [empty] while the job has no history of its
-/// own, [kept] once it has. Each names Option-Command-R as well, the
-/// folder in the Finder.
+/// own, [kept] once it has. Each names the shortcut of the folder in the
+/// Finder as well, where there is one; an empty line is not written.
 typedef HistoryHints = ({String none, String empty, String kept});
 
 sealed class BottomState {
@@ -117,7 +118,7 @@ final class BottomTerminal extends ChangeNotifier {
        _shells = runtime.shells,
        _own = own ?? jobShellHistory(runtime.shells.root, job) {
     terminal = Terminal(
-      maxLines: 10000,
+      maxLines: runtime.values()[WindowNumber.scrollback],
       platform: HostCommands.current.terminalPlatform,
       onOutput: (data) {
         if (!(holdsKeys?.call(data) ?? false)) _send(data);
@@ -628,8 +629,9 @@ final class BottomTerminal extends ChangeNotifier {
     // Ended by a new line: zsh puts no `%` before a prompt at its first
     // column.
     if (hints != null) {
-      _hints = {hints.none, hints.empty, hints.kept};
-      terminal.write('\x1b[2m${_hintOf(there, hints)}\x1b[0m\r\n');
+      _hints = {hints.none, hints.empty, hints.kept}..remove('');
+      final hint = _hintOf(there, hints);
+      if (hint.isNotEmpty) terminal.write('\x1b[2m$hint\x1b[0m\r\n');
     }
     final ConsolePty pty;
     final int spawnedColumns;

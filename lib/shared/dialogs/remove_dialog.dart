@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/action_log.dart';
 import '../../app/app_dialog.dart';
 import '../../console/job_removal.dart';
+import '../../core/model/window_values.dart';
 import '../../l10n/app_localizations.dart';
 import 'session_held_lines.dart';
 
@@ -356,7 +357,7 @@ class _NotDoneDialog extends StatelessWidget {
               codex ? words.removeCodexNotStarted : words.removeNotStarted,
             JobRemovalTrouble.noAnswer =>
               (codex ? words.removeCodexNoAnswer : words.removeNoAnswer)(
-                jobRemovalPatience.inSeconds,
+                WindowValues.of(context)[WindowNumber.removalWait],
               ),
           }),
         ],

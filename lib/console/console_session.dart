@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../core/model/window_values.dart';
 import '../core/platform/host_commands.dart';
 import 'bottom_terminal.dart';
 import 'claude_prompt.dart';
@@ -89,10 +90,14 @@ final class ConsoleRuntime {
     this.patience = const Duration(seconds: 1),
     this.viewerPoll = const Duration(seconds: 1),
     this.clock = DateTime.now,
+    this.values = WindowValues.defaults,
     SentPrompts? sent,
   }) : sent = sent ?? sentPrompts;
 
   final ConsolePtyFactory spawn;
+
+  /// The window's numbers in force, asked each time.
+  final WindowValues Function() values;
 
   /// `AgentLocator.find`: asked anew for every console, so a console started
   /// again looks again.

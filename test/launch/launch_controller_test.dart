@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/launch/launch_login.dart';
@@ -306,6 +307,31 @@ void main() {
         for (var n = 10; n >= 1; n--) '$home/p$n',
       ]);
       expect(launches.recentFolders(limit: 2), ['$home/p10', '$home/p9']);
+    });
+
+    test('launch.recent: as many are offered and kept as it says', () async {
+      var values = WindowValues.fromJson({'launch.recent': 12})!;
+      final store = FakeLaunchStore();
+      final launches = LaunchController(
+        store: store,
+        home: home,
+        listHome: () async => const [],
+        folderExists: (_) => true,
+        values: () => values,
+      );
+      addTearDown(launches.dispose);
+      await launches.load();
+      for (var n = 1; n <= 14; n++) {
+        launches.remember('$home/p$n', LaunchLogin.shared);
+      }
+      expect(launches.recentFolders(), hasLength(12));
+      // As many again after a restart.
+      expect(LaunchMemory.decode(store.stored).launches, hasLength(12));
+
+      values = WindowValues.fromJson({'launch.recent': 2})!;
+      expect(launches.recentFolders(), ['$home/p14', '$home/p13']);
+      launches.rememberCodex('$home/p15');
+      expect(launches.memory.launches, hasLength(2));
     });
   });
 

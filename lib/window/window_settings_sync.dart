@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../app/app_controller.dart';
 import '../core/ipc/helper_client.dart';
+import '../core/model/window_values.dart';
 import '../launch/launch_controller.dart';
 import 'window_controller.dart';
 import 'window_settings.dart';
@@ -99,7 +100,7 @@ final class WindowSettingsSync {
     final said = _controller.snapshot?.windowSettings;
     if (said != null && !identical(said, _heard)) {
       _heard = said;
-      _lay(said);
+      _lay(said, _controller.snapshot?.windowValues);
     }
     if (_settling || _retry != null) return;
     for (final key in _window.layout.settingsOwed.keys) {
@@ -140,7 +141,11 @@ final class WindowSettingsSync {
       // What it had said before this answer is older than the answer.
       _heard = _controller.snapshot?.windowSettings;
       if (answer['values'] case final Map<String, Object?> values) {
-        _lay(values, paid: owed);
+        _lay(
+          values,
+          WindowValues.fromJson(answer['window_values']),
+          paid: owed,
+        );
       }
       _follow();
     } on Object catch (error) {
@@ -202,16 +207,24 @@ final class WindowSettingsSync {
     });
   }
 
-  /// [values] over the copy, but for the presses still owed once [paid] are
-  /// taken off.
-  void _lay(Map<String, Object?> values, {Map<String, int> paid = const {}}) {
+  /// [settings] over the copy, but for the presses still owed once [paid] are
+  /// taken off, and [values], which nobody presses; none from a helper that
+  /// has none, and the window keeps its own.
+  void _lay(
+    Map<String, Object?> settings,
+    WindowValues? values, {
+    Map<String, int> paid = const {},
+  }) {
     final owed = _window.layout.paid(paid).settingsOwed;
     var next = _copy;
-    for (final MapEntry(:key, :value) in values.entries) {
+    for (final MapEntry(:key, :value) in settings.entries) {
       if (owed.containsKey(key)) continue;
       next = WindowSetting.named(key)?.laid(next, value) ?? next;
     }
-    final (:layout, :pollLimits) = next;
+    final pollLimits = next.pollLimits;
+    final layout = values == null || values == next.layout.values
+        ? next.layout
+        : next.layout.withValues(values);
     // Each snapshot comes here, and nearly none says anything new.
     if (paid.isNotEmpty || !identical(layout, _window.layout)) {
       _window.takeSettings((_) => layout, paid: paid);

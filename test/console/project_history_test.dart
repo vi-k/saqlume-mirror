@@ -318,10 +318,10 @@ void main() {
       book.record(project, 'command $i');
     }
     final read = book.read(project);
-    expect(read, hasLength(HistoryBook.limit));
+    expect(read, hasLength(book.limit));
     expect(read.first.command, 'command 2002');
     final lines = File(commands(project)).readAsLinesSync();
-    expect(lines, hasLength(HistoryBook.limit));
+    expect(lines, hasLength(book.limit));
     expect(jsonDecode(lines.first)['command'], 'command 2002');
   });
 

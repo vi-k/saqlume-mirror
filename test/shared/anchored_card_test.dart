@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/shared/anchored_card.dart';
 
 void main() {
@@ -50,6 +51,44 @@ void main() {
     scroll.jumpTo(50);
     await tester.pump();
     await tester.pump();
+    expect(find.byKey(card), findsNothing);
+  });
+
+  testWidgets('pointer.card_wait and pointer.card_linger hold the card as '
+      'long as they say', (tester) async {
+    const words = ValueKey('words');
+    await tester.pumpWidget(
+      WindowValuesScope(
+        values: WindowValues.fromJson({
+          'pointer.card_wait': 1000,
+          'pointer.card_linger': 800,
+        })!,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: AnchoredCard(
+                of: 'words',
+                region: region,
+                card: (_) => const SizedBox(key: card, height: 40),
+                child: const SizedBox(key: words, width: 100, height: 20),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final pointer = await mouse(tester);
+    await pointer.moveTo(tester.getCenter(find.byKey(words)));
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(find.byKey(card), findsNothing);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(card), findsOneWidget);
+    await pointer.moveTo(const Offset(790, 590));
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(find.byKey(card), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
     expect(find.byKey(card), findsNothing);
   });
 

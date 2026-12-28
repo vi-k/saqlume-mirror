@@ -4,6 +4,7 @@
 library;
 
 import 'load_pause.dart';
+import 'window_values.dart';
 
 /// Where a periodic task stands, as its header says it.
 enum RoutineStatus {
@@ -629,24 +630,22 @@ final class RoutineTaskSummary {
   bool get atWork => running && phase != RoutinePhase.waiting;
 
   /// Since when it is overdue at [now], or null when it is not: its time
-  /// passed [overdueAfter] ago and no run goes, or its run waits for the
+  /// passed [WindowNumber.overdueAfter] ago and no run goes, or its run waits for the
   /// window.
-  DateTime? overdueSince(DateTime now) {
+  DateTime? overdueSince(
+    DateTime now, [
+    WindowValues values = const WindowValues(),
+  ]) {
     if (status != RoutineStatus.open || commandChanged) return null;
     final next = this.next;
     if (next == null) return null;
     // Waiting for the owner to be away is no lateness (task 152).
     final waiting = phase == null || phase == RoutinePhase.waiting;
-    if (!waiting || now.difference(next) < overdueAfter) return null;
+    // A Mac waking up runs the missed one at once: a little late is not.
+    final late = values.time(WindowNumber.overdueAfter);
+    if (!waiting || now.difference(next) < late) return null;
     return next;
   }
-
-  /// How long past its time a periodic task is first shown overdue: a Mac
-  /// waking up runs the missed one at once, and a little late is not.
-  static const overdueAfter = Duration(minutes: 5);
-
-  /// How long overdue it is announced with a banner.
-  static const overdueAnnounced = Duration(minutes: 30);
 }
 
 /// The pill of a periodic task's row.
@@ -682,6 +681,7 @@ enum RoutineRowState {
     RoutineTaskSummary task,
     DateTime now, {
     bool Function(String holder)? waitsForOwner,
+    WindowValues values = const WindowValues(),
   }) {
     if (task.running) {
       final session = task.session;
@@ -710,7 +710,7 @@ enum RoutineRowState {
     if (task.awaitingAway && task.status == RoutineStatus.open) {
       return awaitingAway;
     }
-    if (task.overdueSince(now) != null) return overdue;
+    if (task.overdueSince(now, values) != null) return overdue;
     return idle;
   }
 }

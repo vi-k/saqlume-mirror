@@ -81,7 +81,7 @@ extension LiveHelperDaemon {
     @discardableResult
     func changeSetting(
         _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
-        askedBy: SettingChange.Asker? = nil, keepNumbers: Bool = false,
+        askedBy: SettingChange.Asker? = nil, keepNumbers: Bool = false, swap: String? = nil,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> SettingsDesk.Outcome {
         let desk = try requireFoundation().settings
@@ -96,7 +96,7 @@ extension LiveHelperDaemon {
             outcome = try await changeLocked(field, of: spec, to: value, askedBy: askedBy, by: author, host: catalog.host, desk: desk)
         } else {
             do {
-                outcome = try await desk.change(key, to: value, from: from, chosen: chosen, keepNumbers: keepNumbers, by: author)
+                outcome = try await desk.change(key, to: value, from: from, chosen: chosen, keepNumbers: keepNumbers, swap: swap, by: author)
             } catch let refusal as SettingsDesk.Refusal {
                 if case .needs(_, .telegramToken) = refusal { throw LiveHelperDaemonError.telegramTokenMissing }
                 throw SettingRefusal(refusal)
@@ -154,6 +154,7 @@ extension LiveHelperDaemon {
     func settingsMoved(_ keys: [String], _ values: SettingValues) {
         windowSettingsShown = Self.windowSettings(values)
         helperValuesShown = Self.helperValues(values)
+        windowValuesShown = values.windowValues
         moveLidRelease(from: tuned[.lidReleaseCharge], to: values[.lidReleaseCharge], at: dependencies.clock())
         shared.set(tuned: values)
         // The helper's own still lie elsewhere, and are taken when they are
@@ -161,7 +162,7 @@ extension LiveHelperDaemon {
         if !settingsStayBehind { shared.set(settings: shared.settings().taking(values)) }
         let said = Set(SettingCatalog.saidByWindow.map(\.key) + [Setting.lidResumeCharge.key])
         followUp(keys.filter {
-            SettingCatalog.isOfWindow($0) || said.contains($0) || values.catalog[$0]?.rule != nil
+            SettingCatalog.isOfWindow($0) || SettingCatalog.isWindowValue($0) || said.contains($0) || values.catalog[$0]?.rule != nil
                 || (!settingsStayBehind && HelperSettings.field($0) != nil)
         })
     }
@@ -222,7 +223,9 @@ extension LiveHelperDaemon {
         case (nil, true): return nil
         case let (json?, false):
             let kind = spec.kind(catalog.host)
-            guard let read = kind.reading(json) else { throw SettingRefusal.notAllowed(asked.key, kind.allowed) }
+            guard let read = kind.reading(json) else {
+                throw SettingRefusal.notAllowed(asked.key, kind.allowed(instead: SettingValue(json)))
+            }
             return read
         default: throw SettingRefusal.noValue
         }

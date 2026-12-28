@@ -16,10 +16,6 @@ import 'button_shape.dart';
 /// How tall a row's action marks are, and therefore how tall every row is.
 const double rowActionHeight = 18;
 
-/// How long the pointer rests on one of these buttons before its tooltip
-/// shows: long enough that a hand running down the rows raises none.
-const Duration buttonTooltipWait = Duration(milliseconds: 600);
-
 /// One thing the owner can do to a row. It stands on the row for a button that
 /// is always there, and in the row's card, as a sign in a column, for one
 /// that appears under the pointer.
@@ -62,7 +58,6 @@ class RowAction extends StatelessWidget {
     }
     return Tooltip(
       message: tooltip,
-      waitDuration: buttonTooltipWait,
       child: SizedBox(
         width: 22,
         height: rowActionHeight,
@@ -97,7 +92,6 @@ class RowAction extends StatelessWidget {
     );
     return Tooltip(
       message: tooltip,
-      waitDuration: buttonTooltipWait,
       child: IconButton(
         onPressed: acted(act, onPressed),
         iconSize: 14,
@@ -264,7 +258,7 @@ class BlockAction extends StatelessWidget {
 
 /// A small button of ink: [child] in a cell of [size], or as large as it is
 /// with none, the ink in
-/// [smallButtonCorners], and its [tooltip] after [buttonTooltipWait]. A
+/// [smallButtonCorners], and its [tooltip]. A
 /// control on a heading is one ([BlockAction]); a sign on a tracker's row
 /// that a press opens is another.
 class SmallButton extends StatelessWidget {
@@ -295,7 +289,6 @@ class SmallButton extends StatelessWidget {
     final button = Tooltip(
       message: tooltip,
       excludeFromSemantics: toggle != null,
-      waitDuration: buttonTooltipWait,
       child: InkWell(
         onTap: acted(act, onPressed),
         borderRadius: smallButtonCorners,

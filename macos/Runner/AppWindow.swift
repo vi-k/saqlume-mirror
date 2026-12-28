@@ -309,7 +309,7 @@ enum AppWindow {
     window.contentMinSize = NSSize(width: defaultMinimumWidth, height: minimumHeight)
     // No widening here: a frame narrower than the widest minimum is the
     // owner's when a side is folded, and Dart says the real minimum through
-    // `setMinimumWidth`.
+    // `setMinimumSize`.
   }
 
   /// Where the window opens the first time: the middle of the screen, at
@@ -338,15 +338,42 @@ enum AppWindow {
     return next
   }
 
-  /// Dart says how narrow the window may be whenever a side folds or
-  /// unfolds. A window already narrower is widened at once, or the centre
-  /// would draw under its minimum until the owner touched the edge.
-  static func setMinimumWidth(_ width: CGFloat, of window: NSWindow) {
-    window.contentMinSize = NSSize(width: width, height: minimumHeight)
-    guard let area = (window.screen ?? NSScreen.main)?.visibleFrame,
-      let wider = widened(window.frame, toAtLeast: width, in: area)
-    else { return }
-    window.setFrame(wider, display: true)
+  /// [widened] for the height: grown downwards, the title bar where it is,
+  /// moved up when that leaves the screen, never taller than the screen.
+  static func heightened(_ frame: NSRect, toAtLeast height: CGFloat, in area: NSRect) -> NSRect? {
+    guard frame.height < height else { return nil }
+    var next = frame
+    next.size.height = min(height, area.height)
+    next.origin.y = max(area.minY, frame.maxY - next.height)
+    return next
+  }
+
+  /// Dart says how small the window may be whenever a side folds or unfolds
+  /// and when the owner's least sizes change. A window already smaller grows
+  /// at once, or the centre would draw under its minimum until the owner
+  /// touched the edge.
+  static func setMinimumSize(_ size: NSSize, of window: NSWindow) {
+    guard let area = (window.screen ?? NSScreen.main)?.visibleFrame else {
+      window.contentMinSize = size
+      return
+    }
+    limitMinimumSize(size, of: window, in: area)
+    let height = window.frameRect(forContentRect: NSRect(origin: .zero, size: window.contentMinSize)).height
+    var next = window.frame
+    if let wider = widened(next, toAtLeast: size.width, in: area) { next = wider }
+    if let taller = heightened(next, toAtLeast: height, in: area) { next = taller }
+    if next != window.frame { window.setFrame(next, display: true) }
+  }
+
+  /// The least content of [window] is [size], but no more than fits [area]:
+  /// the owner's least widths together may be wider than the screen, and the
+  /// window could not be made to fit it then. Asked again when the window
+  /// comes to another screen; the frame is left alone, the owner may be
+  /// dragging it.
+  static func limitMinimumSize(_ size: NSSize, of window: NSWindow, in area: NSRect) {
+    let room = window.contentRect(forFrameRect: area).size
+    window.contentMinSize = NSSize(
+      width: min(size.width, room.width), height: min(size.height, room.height))
   }
 
   /// Tells the window where the pointer is even while the owner works in
@@ -355,6 +382,43 @@ enum AppWindow {
   /// typing in: the held row order and the cards worked only after a click.
   static func trackPointerWhereverTheOwnerIsWorking(_ view: any MouseTrackingView) {
     view.mouseTrackingMode = .always
+  }
+}
+
+/// A shortcut of the menu bar as the window says it: ⌘ with a letter, a digit
+/// or «f1» to «f12», and what else is held.
+struct MenuKeys: Equatable {
+  let equivalent: String
+  let mask: NSEvent.ModifierFlags
+
+  /// Nil for words this build does not know.
+  init?(_ said: [String: Any]) {
+    guard let key = said["key"] as? String, let control = said["control"] as? Bool,
+      let option = said["option"] as? Bool, let shift = said["shift"] as? Bool
+    else { return nil }
+    if key.count == 1, let one = key.unicodeScalars.first, one.isASCII,
+      CharacterSet.lowercaseLetters.union(.decimalDigits).contains(one)
+    {
+      equivalent = key
+    } else if key.hasPrefix("f"), let number = Int(key.dropFirst()), (1...12).contains(number),
+      let function = Unicode.Scalar(NSF1FunctionKey + number - 1)
+    {
+      equivalent = String(function)
+    } else {
+      return nil
+    }
+    var mask: NSEvent.ModifierFlags = .command
+    if control { mask.insert(.control) }
+    if option { mask.insert(.option) }
+    if shift { mask.insert(.shift) }
+    self.mask = mask
+  }
+
+  /// What [item] is on; nil for none.
+  init?(of item: NSMenuItem) {
+    guard !item.keyEquivalent.isEmpty else { return nil }
+    equivalent = item.keyEquivalent
+    mask = item.keyEquivalentModifierMask
   }
 }
 
@@ -625,6 +689,33 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     inFolder.isEnabled = !folders.isEmpty
   }
 
+  /// The items under shortcuts the owner may change, by the names of their
+  /// settings (task 564). The keys they are made with are the defaults, till
+  /// the window says what is in force.
+  private var keyed: [(name: String, item: NSMenuItem)] {
+    [
+      ("new_session", newSession), ("new_terminal", newTerminal),
+      ("open_in_editor", openInEditor), ("reveal_folder", revealInFinder),
+      ("overview", items[0]), ("alerts", items[1]),
+      ("terminal", items[Self.panelsIndex + 1]), ("history", items[Self.panelsIndex + 2]),
+    ] + zip(Self.tabs, panelItems).map { ("tab_\($0.name)", $1) }
+  }
+
+  /// The shortcuts in force, nil for an item without one. The ones that
+  /// change are all taken off first: two items that swap theirs would hold
+  /// one shortcut between them for a moment, and AppKit drops the second's.
+  func setKeys(_ keys: [String: MenuKeys?]) {
+    let changed = keyed.compactMap { name, item -> (NSMenuItem, MenuKeys?)? in
+      guard let asked = keys["keys.\(name)"], asked != MenuKeys(of: item) else { return nil }
+      return (item, asked)
+    }
+    for (item, _) in changed { item.keyEquivalent = "" }
+    for case let (item, asked?) in changed {
+      item.keyEquivalent = asked.equivalent
+      item.keyEquivalentModifierMask = asked.mask
+    }
+  }
+
   /// The right panel's tabs, in the order of their buttons: the name the
   /// window knows each by, its letter under [tabMask] and its sign. A
   /// letter to remember each by — H for Health, E for Explorer, G for git,
@@ -686,8 +777,7 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     // Find had «Jump to Selection» on ⌘J until it went on 2026-10-24. Before
     // ours go in: AppKit drops the key of an item inserted with one the bar
     // has.
-    let keyed = (items + panelItems + [newSession, newTerminal, openInEditor, revealInFinder])
-      .filter { !$0.keyEquivalent.isEmpty }
+    let keyed = self.keyed.map(\.item).filter { !$0.keyEquivalent.isEmpty }
     Self.forEachItem(of: mainMenu) { other in
       guard !keyed.contains(where: { $0 === other }) else { return }
       if keyed.contains(where: {

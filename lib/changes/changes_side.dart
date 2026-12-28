@@ -745,7 +745,6 @@ class _ChangesSideState extends State<ChangesSide> {
     final quiet = quietIn(theme, small, null);
     Widget step({required bool forward}) => Tooltip(
       message: forward ? words.lineCommentsNext : words.lineCommentsPrevious,
-      waitDuration: const Duration(milliseconds: 500),
       child: ChangesRow(
         key: ValueKey(forward ? 'comments-next' : 'comments-previous'),
         act: _act(forward ? ActOf.findNext : ActOf.findPrevious),
@@ -982,11 +981,7 @@ class _ChangesSideState extends State<ChangesSide> {
         ],
       ),
     );
-    return Tooltip(
-      message: changedFileHint(words, file),
-      waitDuration: const Duration(milliseconds: 700),
-      child: row,
-    );
+    return Tooltip(message: changedFileHint(words, file), child: row);
   }
 
   /// How many comments [file] has.

@@ -1,4 +1,5 @@
 import '../../l10n/app_localizations.dart';
+import '../platform/platform_keys.dart';
 
 /// What is wrong with a line of the owner's settings file (task 558).
 enum SettingsProblemKind {
@@ -22,6 +23,10 @@ enum SettingsProblemKind {
   /// it: both keep what they had (task 562).
   against,
 
+  /// Its shortcut is [SettingsProblems.other]'s already, named above or
+  /// changed by the owner: this one keeps what it had (task 564).
+  taken,
+
   /// The setting waits for something it needs, `needs`.
   needs,
 
@@ -35,6 +40,7 @@ enum SettingsProblemKind {
     'repeated' => repeated,
     'owner_only' => ownerOnly,
     'against' => against,
+    'taken' => taken,
     'needs' => needs,
     'file' => file,
     _ => null,
@@ -157,11 +163,29 @@ final class SettingsProblems {
         kept ?? '',
         otherKept ?? '',
       ),
+      SettingsProblemKind.taken => switch (_bare(kept)) {
+        '' => words.settingsProblemTakenNone(
+          line,
+          key,
+          _bare(found),
+          other ?? '',
+        ),
+        final kept => words.settingsProblemTaken(
+          line,
+          key,
+          _bare(found),
+          other ?? '',
+          kept,
+        ),
+      },
       SettingsProblemKind.needs => words.settingsProblemTelegram(line, key),
       SettingsProblemKind.file => words.settingsProblemFile,
     };
     return count > 1 ? '$said ${words.settingsProblemMore(count - 1)}' : said;
   }
+
+  /// A shortcut as the file writes it, without its quotes.
+  static String _bare(String? literal) => (literal ?? '').replaceAll('"', '');
 
   String _allowed(AppLocalizations words) => switch (allowed) {
     {'kind': 'integer', 'from': final num from, 'to': final num to} =>
@@ -169,6 +193,10 @@ final class SettingsProblems {
     {'kind': 'number', 'from': final num from, 'to': final num to} =>
       words.settingsAllowedNumber('$from', '$to'),
     {'kind': 'flag'} => words.settingsAllowedFlag,
+    {'kind': 'shortcut'} => words.settingsAllowedShortcut(
+      keysAreLinux ? 'ctrl+shift' : 'cmd',
+      keysAreLinux ? 'ctrl+shift+f8' : 'shift+cmd+n',
+    ),
     {'kind': 'choice', 'options': final List<Object?> options} =>
       words.settingsAllowedChoice(options.join(', ')),
     {'kind': 'text', 'longest': final int longest} => words.settingsAllowedText(

@@ -10,6 +10,7 @@ import '../console/offers_place.dart';
 import '../console/session_heading.dart';
 import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
+import '../core/model/window_values.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
@@ -71,6 +72,12 @@ final class WindowController extends ChangeNotifier {
   WindowLayout _layout;
 
   WindowLayout get layout => _layout;
+
+  /// The numbers and shortcuts of the window ([WindowLayout.values]), told
+  /// when they change and not with the rest of the layout.
+  late final ValueListenable<WindowValues> values = watch(
+    (layout) => layout.values,
+  );
 
   /// The panel's old arrangement, taken over by the first snapshot after the
   /// owner first opens the window, and never again: once the layout is

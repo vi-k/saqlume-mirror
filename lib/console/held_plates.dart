@@ -965,11 +965,8 @@ class HeldLinePlate extends StatelessWidget {
     );
     // What the plate names of the task. Over the stage now opens its card
     // alone, not the two at once (the review of task 539, finding 4).
-    Widget tipped(Widget child) => Tooltip(
-      message: '${task.ref} ${task.title}',
-      waitDuration: const Duration(milliseconds: 400),
-      child: child,
-    );
+    Widget tipped(Widget child) =>
+        Tooltip(message: '${task.ref} ${task.title}', child: child);
     final number = Container(
       padding: const EdgeInsets.fromLTRB(6, 2, 5, 2),
       alignment: Alignment.center,
@@ -1084,7 +1081,6 @@ class HeldClosedChip extends StatelessWidget {
     final style = trackerStageStyle(theme);
     return Tooltip(
       message: task.title,
-      waitDuration: const Duration(milliseconds: 400),
       child: SelectionContainer.disabled(
         child: heldOpening(
           task.open,

@@ -1,5 +1,5 @@
 import '../core/model/protocol_values.dart';
-import '../core/platform/platform_keys.dart';
+import '../core/model/shortcut.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
 
@@ -43,29 +43,24 @@ enum PanelTab {
   /// under the others and moves none. It holds no blocks.
   changes;
 
-  /// The key of the tab's item under «View → Panels», as the menu shows it:
-  /// the host puts the items on these keys (`ViewMenu.tabs`), and the
-  /// tab's button names it in its tooltip. A letter to remember the tab
-  /// by, under ⌃⌘ so that no slip meets ⌘Q or ⌘W: the owner's word of
-  /// 2026-11-06 «клавиши надо поменять. думаю, сделать буквенные», and of
-  /// 2026-11-07 «ставь клавиши как рекомендуешь».
-  ///
-  /// On Linux Control-Shift with the F key of the tab's number, as
-  /// `panelTabs` puts the items there: the owner's word of 2026-12-18,
-  /// task 111, question 9 («Ctrl+Shift+F1…F5»).
-  String get menuKey => keysAreLinux
-      ? 'Ctrl+Shift+F${index + 1}'
-      : switch (this) {
-          explorer => '⌃⌘E',
-          health => '⌃⌘H',
-          source => '⌃⌘G',
-          tracker => '⌃⌘T',
-          routines => '⌃⌘S',
-          // ⌃⌘Q is the system's, for the lock of the screen.
-          queues => '⌃⌘U',
-          // ⌃⌘D is the system's, for a word in the dictionary.
-          changes => '⌃⌘C',
-        };
+  /// What opens or folds it, for the shortcut of its item under «View →
+  /// Panels», which the tab's button names in its tooltip. By default a
+  /// letter to remember the tab by, under ⌃⌘ so that no slip meets ⌘Q or ⌘W:
+  /// the owner's word of 2026-11-06 «клавиши надо поменять. думаю, сделать
+  /// буквенные», and of 2026-11-07 «ставь клавиши как рекомендуешь»; ⌃⌘Q is
+  /// the system's, for the lock of the screen, and ⌃⌘D, for a word in the
+  /// dictionary. On Linux Control-Shift with the F key of the tab's number:
+  /// the owner's word of 2026-12-18, task 111, question 9
+  /// («Ctrl+Shift+F1…F5»).
+  WindowAction get action => switch (this) {
+    health => WindowAction.health,
+    explorer => WindowAction.explorer,
+    source => WindowAction.source,
+    tracker => WindowAction.tracker,
+    routines => WindowAction.routines,
+    queues => WindowAction.queues,
+    changes => WindowAction.changes,
+  };
 
   /// Whether blocks stand in the tab and may be carried onto it. The changes
   /// hold none: a tab that goes with them would have to save its blocks

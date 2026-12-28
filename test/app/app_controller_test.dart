@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -29,6 +30,7 @@ import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/snapshot.dart';
 import 'package:saqlume/core/model/stop.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/launch/launching_row.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -64,6 +66,7 @@ void main() {
   AppController controllerAt(
     DateTime now, {
     Future<String?> Function()? findCodex,
+    ValueListenable<WindowValues>? values,
   }) {
     final controller = AppController(
       client: HelperClient(
@@ -72,6 +75,7 @@ void main() {
       ),
       clock: () => now,
       findCodex: findCodex,
+      values: values,
     );
     addTearDown(controller.dispose);
     return controller;
@@ -80,10 +84,12 @@ void main() {
   Future<AppController> connected({
     DateTime? now,
     Future<String?> Function()? findCodex,
+    ValueListenable<WindowValues>? values,
   }) async {
     final controller = controllerAt(
       now ?? DateTime.parse(fixedCapturedAt),
       findCodex: findCodex,
+      values: values,
     );
     await controller.start();
     await pumpEventQueue();
@@ -491,37 +497,49 @@ void main() {
     expect(controller.adbProblems, isEmpty);
   });
 
-  test('an emulator adb never lists is said so after 90 s', () async {
-    final beats = <(Duration, void Function())>[];
-    final controller = AppController(
-      client: HelperClient(
-        transport: helper,
-        delay: helper.waitBeforeReconnect,
-      ),
-      clock: () => DateTime.parse(fixedCapturedAt),
-      ticker: (period, tick) {
-        beats.add((period, tick));
-        return () {};
-      },
-    );
-    addTearDown(controller.dispose);
-    helper.reply('describe_adb', {
-      ...adbSaw(),
-      'avds': ['Pixel_4'],
-    });
-    host.reply('showEmulator', 'started');
-    await controller.start();
-    await pumpEventQueue();
-    await controller.refreshAdb();
-    final row = avdRowKey('Pixel_4');
+  test(
+    'an emulator adb never lists is said so after devices.start_wait',
+    () async {
+      final beats = <(Duration, void Function())>[];
+      final values = ValueNotifier(
+        WindowValues.fromJson({'devices.start_wait': 45})!,
+      );
+      addTearDown(values.dispose);
+      final controller = AppController(
+        values: values,
+        client: HelperClient(
+          transport: helper,
+          delay: helper.waitBeforeReconnect,
+        ),
+        clock: () => DateTime.parse(fixedCapturedAt),
+        ticker: (period, tick) {
+          beats.add((period, tick));
+          return () {};
+        },
+      );
+      addTearDown(controller.dispose);
+      helper.reply('describe_adb', {
+        ...adbSaw(),
+        'avds': ['Pixel_4'],
+      });
+      host.reply('showEmulator', 'started');
+      await controller.start();
+      await pumpEventQueue();
+      await controller.refreshAdb();
+      final row = avdRowKey('Pixel_4');
 
-    await controller.showEmulator('Pixel_4', row: row);
-    final (_, tick) = beats.single;
-    tick();
+      await controller.showEmulator('Pixel_4', row: row);
+      final (wait, tick) = beats.single;
+      expect(wait, const Duration(seconds: 45));
+      tick();
 
-    expect(controller.adbUnderWay(row), isNull);
-    expect(controller.adbProblems[row], startsWith('The emulator has not'));
-  });
+      expect(controller.adbUnderWay(row), isNull);
+      expect(
+        controller.adbProblems[row],
+        'The emulator has not shown up in adb for 45 seconds',
+      );
+    },
+  );
 
   test('what the window could not do is said under the row', () async {
     helper.reply('describe_adb', {
@@ -2600,7 +2618,32 @@ void main() {
     expect(asked.first['buckets'], 60);
     expect(asked.last['from'], '2026-08-23T09:00:00.000Z');
     expect(asked.last['buckets'], 720);
-    expect(AppController.glanceSpan, const Duration(hours: 1));
+  });
+
+  test('panel.charts_span: the panel asks for as much at once', () async {
+    final values = ValueNotifier(const WindowValues());
+    addTearDown(values.dispose);
+    final controller = await connected(
+      now: DateTime.parse('2026-08-24T09:00:00.000Z'),
+      values: values,
+    );
+    List<Object?> asked() => [
+      for (final request in helper.requests)
+        if (request.type == 'query_host_series') request.payload['from'],
+    ];
+    final before = asked().length;
+    values.value = WindowValues.fromJson({'panel.charts_span': 6})!;
+    await pumpEventQueue();
+    expect(asked().skip(before), ['2026-08-24T03:00:00.000Z']);
+    expect(controller.glanceSpan, const Duration(hours: 6));
+
+    final after = asked().length;
+    values.value = WindowValues.fromJson({
+      'panel.charts_span': 6,
+      'limits.every': 9,
+    })!;
+    await pumpEventQueue();
+    expect(asked(), hasLength(after), reason: 'another number');
   });
 
   test('the hour and the day are kept apart', () async {
@@ -2627,7 +2670,7 @@ void main() {
         delay: helper.waitBeforeReconnect,
       ),
       clock: () => DateTime.parse('2026-08-24T09:00:00.000Z'),
-      chartSpan: AppController.glanceSpan,
+      chartSpan: const Duration(hours: 1),
       speaksToHost: false,
     );
     addTearDown(controller.dispose);
@@ -4098,6 +4141,7 @@ void main() {
       bool speaksToHost = true,
       List<String>? delivered,
       bool deliveredSilent = false,
+      WindowValues values = const WindowValues(),
     }) {
       test(name, () {
         fakeAsync((time) {
@@ -4115,6 +4159,7 @@ void main() {
             ),
             clock: time.getClock(DateTime.parse(fixedCapturedAt)).now,
             speaksToHost: speaksToHost,
+            values: ValueNotifier(values),
           );
           controller.start();
           time.flushMicrotasks();
@@ -4679,6 +4724,16 @@ void main() {
       time.flushMicrotasks();
       expect(_withdrawn(host), [banner['id']]);
     });
+
+    waitingTest('routines.overdue_alert: said once overdue that long', (
+      time,
+      _,
+    ) {
+      final late = routine(next: '2026-08-24T08:40:00Z');
+      helper.publish(snapshotJson()..['routine_tasks'] = [late]);
+      time.flushMicrotasks();
+      expect(_banners(host), hasLength(1));
+    }, values: WindowValues.fromJson({'routines.overdue_alert': 15})!);
 
     waitingTest('a run that asks what to do once the owner is back is said '
         'once per return with its answers, and taken back once it asks no '

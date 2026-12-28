@@ -14,6 +14,7 @@ import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart' show SectionHue;
@@ -267,7 +268,7 @@ void main() {
       const column = 7.8;
       final first = layout();
       for (final side in WindowSide.values) {
-        final (minimum, maximum) = WindowLayout.limitsOf(side);
+        final (minimum, maximum) = WindowLayout.initial.limitsOf(side);
         for (final asked in [minimum, minimum + 1, 303.0, 333.5, maximum - 1]) {
           final next = first.resized(
             side,
@@ -320,6 +321,79 @@ void main() {
       expect(layout().fittedWidths(1124), (left: 300.0, right: 300.0));
       // Narrower than every minimum: both at their minimums, the centre less.
       expect(layout().fittedWidths(600), (left: 220.0, right: 260.0));
+    });
+
+    /// The sizes the settings file gives (task 564).
+    group('of the owner', () {
+      WindowLayout sized(Map<String, Object?> said) =>
+          layout().withValues(WindowValues.fromJson(said)!);
+
+      test('move a side inside them, and it stays where it came', () {
+        final wide = sized({
+          'window.left_least': 350,
+          'window.right_most': 280,
+        });
+        expect((wide.leftWidth, wide.rightWidth), (350, 280));
+        final back = wide.withValues(const WindowValues());
+        expect((back.leftWidth, back.rightWidth), (350, 280));
+        expect(
+          sized({'window.left_least': 180})
+              .resized(WindowSide.left, 100, windowWidth: 3000)
+              .leftWidth,
+          180,
+        );
+        expect(
+          sized({'window.right_most': 900})
+              .resized(WindowSide.right, 1000, windowWidth: 3000)
+              .rightWidth,
+          900,
+        );
+      });
+
+      test('are the narrowest window, the centre\'s too', () {
+        expect(
+          sized({
+            'window.left_least': 200,
+            'window.right_least': 300,
+            'window.centre_least': 700,
+          }).minimumWindowWidth(),
+          700 + 200 + 300 + 2 * WindowLayout.dividerWidth + TabRail.width,
+        );
+        expect(
+          sized({'window.centre_least': 700})
+              .resized(WindowSide.left, 400, windowWidth: 1370)
+              .leftWidth,
+          332,
+        );
+      });
+
+      test('give way in a window that has no room for them: the right, the '
+          'left, the centre, each down to the default', () {
+        final large = sized({
+          'window.left_least': 480,
+          'window.right_least': 560,
+          'window.centre_least': 900,
+        });
+        const between = 2 * WindowLayout.dividerWidth + TabRail.width;
+        expect(large.fittedWidths(1940 + between), (left: 480.0, right: 560.0));
+        expect(large.fittedWidths(1700 + between), (left: 480.0, right: 320.0));
+        expect(large.fittedWidths(1500 + between), (left: 340.0, right: 260.0));
+        expect(large.fittedWidths(1000 + between), (left: 220.0, right: 260.0));
+        expect(large.leastDrawnWidth(), 960 + between);
+        expect(large.centreWidth(1000 + between), 520);
+        // One below the default is kept to the end.
+        expect(sized({'window.left_least': 180}).fittedWidths(600).left, 180);
+      });
+
+      test('are kept with the window', () {
+        final kept = WindowLayout.decode(
+          sized({'window.left_most': 700}).encode(),
+        )!;
+        expect(kept.values[WindowNumber.leftMost], 700);
+        final wide = kept.resized(WindowSide.left, 700, windowWidth: 3000);
+        expect(WindowLayout.decode(wide.encode())!.leftWidth, 700);
+        expect(layout().toJson().containsKey('window_values'), isFalse);
+      });
     });
 
     test('a folded side takes no room', () {

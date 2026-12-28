@@ -8,6 +8,7 @@ import '../app/formatting.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../core/model/agent_session.dart';
 import '../core/model/rate_limits.dart';
+import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/limits_poller.dart' show LimitsPoller;
 import '../panel/blocks/vendor_mark.dart';
@@ -22,32 +23,37 @@ import 'status_bar.dart' show WindowStatusBar, statusBarQuiet;
 /// The logins whose limits the window's status bar shows, read at [now], in
 /// the helper's order (the shared login first, then by alias): every login
 /// with a window still running whose numbers were checked no longer than
-/// [limitsKeptFor] ago, whichever session the centre shows, and with none.
+/// they are kept for, whichever session the centre shows, and with none.
 ///
 /// «лимиты cluade показывать всегда для всех аккаунтов … если данные
 /// не обновлялись больше суток, не показывать» (the owner, 2026-12-08,
 /// task 232), in place of the centre session's own login alone of
-/// 2026-12-04. Numbers older than [limitsFreshFor] stand faded
+/// 2026-12-04. Numbers no longer fresh ([limitsFreshFor]) stand faded
 /// ([limitsFaded]): the book keeps a login's numbers from the last poll
 /// ([LimitsPoller]) or status line of its sessions, and with neither they
 /// stop moving while its limits go on being used elsewhere.
-List<LoginRateLimits> limitsInSight(List<LoginRateLimits> all, DateTime now) =>
-    [
-      for (final login in all)
-        if (_running(login, now).isNotEmpty &&
-            now.difference(login.checkedAt) <= limitsKeptFor)
-          login,
-    ];
+List<LoginRateLimits> limitsInSight(
+  List<LoginRateLimits> all,
+  DateTime now, [
+  WindowValues values = const WindowValues(),
+]) => [
+  for (final login in all)
+    if (_running(login, now).isNotEmpty &&
+        now.difference(login.checkedAt) <= limitsKeptFor(values))
+      login,
+];
 
 /// How long after its numbers were last checked a login's limits stay in the
 /// bar: «если данные не обновлялись больше суток, не показывать» (the
 /// owner, 2026-12-08).
-const limitsKeptFor = Duration(days: 1);
+Duration limitsKeptFor(WindowValues values) =>
+    values.time(WindowNumber.limitsGoneAfter);
 
 /// How long after its numbers were last checked a login's limits stand in full:
 /// «если данным больше часа, то показывать тусклым цветом (и текст,
 /// и значок)» (the owner, 2026-12-08).
-const limitsFreshFor = Duration(hours: 1);
+Duration limitsFreshFor(WindowValues values) =>
+    values.time(WindowNumber.limitsDimAfter);
 
 /// How much of itself a login's item is drawn with once its numbers are
 /// older than [limitsFreshFor]: the fade of the panel's blocks whose
@@ -56,14 +62,21 @@ const limitsFadedOpacity = 0.45;
 
 /// Whether [login]'s numbers, read at [now], were checked longer than
 /// [limitsFreshFor] ago, and its item stands faded.
-bool limitsFaded(LoginRateLimits login, DateTime now) =>
-    now.difference(login.checkedAt) > limitsFreshFor;
+bool limitsFaded(
+  LoginRateLimits login,
+  DateTime now, [
+  WindowValues values = const WindowValues(),
+]) => now.difference(login.checkedAt) > limitsFreshFor(values);
 
 /// The first moment after [now] at which the bar says other things of
 /// [inSight], the logins [limitsInSight] gave at [now], with no new numbers:
 /// a login's item fades ([limitsFaded]) or leaves ([limitsKeptFor]), or one
 /// of its windows resets. None when nothing in sight changes with the clock.
-DateTime? limitsNextChange(List<LoginRateLimits> inSight, DateTime now) {
+DateTime? limitsNextChange(
+  List<LoginRateLimits> inSight,
+  DateTime now, [
+  WindowValues values = const WindowValues(),
+]) {
   // One microsecond past each age, as the ages compare strictly.
   const tick = Duration(microseconds: 1);
   DateTime? next;
@@ -74,14 +87,14 @@ DateTime? limitsNextChange(List<LoginRateLimits> inSight, DateTime now) {
   }
 
   for (final login in inSight) {
-    consider(login.checkedAt.add(limitsFreshFor + tick));
-    consider(login.checkedAt.add(limitsKeptFor + tick));
+    consider(login.checkedAt.add(limitsFreshFor(values) + tick));
+    consider(login.checkedAt.add(limitsKeptFor(values) + tick));
     for (final (_, window) in _running(login, now)) {
       if (window.resetsAt case final reset?) consider(reset.add(resetGrace));
     }
     if (login.polled case final polled?) {
-      consider(polled.at.add(limitsFreshFor + tick));
-      for (final model in _models(login, now)) {
+      consider(polled.at.add(limitsFreshFor(values) + tick));
+      for (final model in _models(login, now, values)) {
         if (model.limit.resetsAt case final reset?) {
           consider(reset.add(resetGrace));
         }
@@ -123,15 +136,24 @@ List<(RateLimitWindowKind, RateLimitWindow)> _running(
 
 /// What the last poll said of [login], while it is no older than
 /// [limitsFreshFor] at [now]: no session refreshes it.
-PolledLimits? _polled(LoginRateLimits login, DateTime now) =>
-    switch (login.polled) {
-      final polled? when now.difference(polled.at) <= limitsFreshFor => polled,
-      _ => null,
-    };
+PolledLimits? _polled(
+  LoginRateLimits login,
+  DateTime now,
+  WindowValues values,
+) => switch (login.polled) {
+  final polled? when now.difference(polled.at) <= limitsFreshFor(values) =>
+    polled,
+  _ => null,
+};
 
 /// The limits of single models that still stand at [now].
-List<ModelLimit> _models(LoginRateLimits login, DateTime now) => [
-  for (final model in _polled(login, now)?.models ?? const <ModelLimit>[])
+List<ModelLimit> _models(
+  LoginRateLimits login,
+  DateTime now,
+  WindowValues values,
+) => [
+  for (final model
+      in _polled(login, now, values)?.models ?? const <ModelLimit>[])
     if (_stands(model.limit, now)) model,
 ];
 
@@ -185,7 +207,8 @@ final class StatusBarLimits extends StatelessWidget {
     // bar's type: «у уменьшенных названий сессий пусть и значок будет
     // меньше. это общее правило» (the owner, 2026-11-06).
     final scale = VendorMark.scaleBeside(_size);
-    final facts = _facts(words);
+    final values = WindowValues.of(context);
+    final facts = _facts(words, values);
     final row = Row(
       key: ValueKey(
         vendor == AgentVendor.claude
@@ -220,7 +243,7 @@ final class StatusBarLimits extends StatelessWidget {
                 if (index > 0) TextSpan(text: ' · ', style: quiet),
                 _reading(theme, quiet, _windowName(words, kind), window),
               ],
-              for (final model in _models(login, now))
+              for (final model in _models(login, now, values))
                 if (model.limit.usedPercentage.round() >= 75) ...[
                   TextSpan(text: ' · ', style: quiet),
                   _reading(theme, quiet, model.name, model.limit),
@@ -241,7 +264,7 @@ final class StatusBarLimits extends StatelessWidget {
       child: StatusBarCard(
         cardKey: const ValueKey('status-bar-limits-card'),
         card: (_) => _LimitsFacts(facts),
-        child: limitsFaded(login, now)
+        child: limitsFaded(login, now, values)
             ? Opacity(opacity: limitsFadedOpacity, child: row)
             : row,
       ),
@@ -250,7 +273,7 @@ final class StatusBarLimits extends StatelessWidget {
 
   /// The card's words for [login]: its account, each of its windows' number
   /// and reset, and when its numbers changed.
-  _CardLogin _facts(AppLocalizations words) => (
+  _CardLogin _facts(AppLocalizations words, WindowValues values) => (
     account: vendor == AgentVendor.claude
         ? login.accountSlot ?? words.loginShared
         : null,
@@ -260,11 +283,11 @@ final class StatusBarLimits extends StatelessWidget {
         _cardWindow(words, _windowName(words, kind), window),
     ],
     models: [
-      for (final model in _models(login, now))
+      for (final model in _models(login, now, values))
         _cardWindow(words, model.name, model.limit),
     ],
     credits: [
-      if (_polled(login, now) case final polled?) ...[
+      if (_polled(login, now, values) case final polled?) ...[
         if (_credits(words, polled.credits) case final credits?)
           words.limitCredits(credits),
         if (polled.resetCredits case final count? when count > 0)
@@ -413,10 +436,11 @@ final class _StatusBarCardState extends State<StatusBarCard> {
   bool _onCard = false;
 
   /// The wait of the panel's first card, the name's card's too.
-  static const _wait = Duration(milliseconds: 250);
+  Duration get _wait => WindowValues.now(context).time(WindowNumber.cardWait);
 
   /// How long the card stays once the pointer has left it or the item.
-  static const _grace = Duration(milliseconds: 150);
+  Duration get _grace =>
+      WindowValues.now(context).time(WindowNumber.cardLinger);
 
   @override
   void dispose() {

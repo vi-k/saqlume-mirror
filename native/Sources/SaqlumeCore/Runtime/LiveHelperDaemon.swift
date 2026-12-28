@@ -911,6 +911,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var windowSettingsShown: [String: JSONValue]?
     /// The numbers of the helper's the window says in its words.
     var helperValuesShown: [String: Int]?
+    /// The window's numbers and shortcuts that are not at their default (task
+    /// 564).
+    var windowValuesShown: [String: JSONValue]?
     /// `settings.json` still holds the settings and the state: they could not
     /// be moved yet (`moveSettings`).
     var settingsStayBehind = false
@@ -1362,6 +1365,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         do {
             windowSettingsShown = Self.windowSettings(await settings.values)
             helperValuesShown = Self.helperValues(await settings.values)
+            windowValuesShown = await settings.values.windowValues
             shared.set(tuned: await settings.values)
             try await loadSettings(desk: settings, files: HelperStateFile(data: paths.baseDirectory), logger: logger)
         } catch {

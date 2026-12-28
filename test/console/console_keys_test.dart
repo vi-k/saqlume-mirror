@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/console/console_keys.dart';
+import 'package:saqlume/core/model/shortcut.dart';
 import 'package:xterm2/xterm.dart';
 
 /// The console's keys: the rule on its own, as the probe's `keys` cases had
@@ -35,7 +36,7 @@ void main() {
       kitty: kitty,
       held: held,
       paste: paste,
-      reveal: reveal,
+      reveal: reveal ? const Shortcut('r', alt: true, command: true) : null,
       find: find,
       commandC: commandC,
     );
@@ -225,6 +226,57 @@ void main() {
       );
     });
 
+    test("the folder's shortcut is the one in force (task 564)", () {
+      ConsoleKeyOutcome pressed(Shortcut? reveal, {bool linux = false}) =>
+          consoleKey(
+            const KeyDownEvent(
+              physicalKey: PhysicalKeyboardKey.keyK,
+              // A Russian layout's letter on Linux.
+              logicalKey: LogicalKeyboardKey(0x043b),
+              timeStamp: Duration.zero,
+            ),
+            kitty: false,
+            held: linux ? {control, shift} : {command, option},
+            reveal: reveal,
+            linuxKeys: linux,
+            linuxPaste: linux,
+          );
+      expect(
+        pressed(const Shortcut('k', control: true, shift: true), linux: true),
+        isA<RevealFolder>(),
+        reason: 'by its place, as the menu',
+      );
+      expect(pressed(null, linux: true), isA<LeaveToTerminal>());
+      const moved = Shortcut('f5', shift: true, command: true);
+      ConsoleKeyOutcome mac(
+        LogicalKeyboardKey key,
+        Set<LogicalKeyboardKey> held,
+        Shortcut? reveal,
+      ) => consoleKey(
+        KeyDownEvent(
+          physicalKey: PhysicalKeyboardKey.keyA,
+          logicalKey: key,
+          timeStamp: Duration.zero,
+        ),
+        kitty: false,
+        held: held,
+        reveal: reveal,
+      );
+      expect(
+        mac(LogicalKeyboardKey.f5, {command, shift}, moved),
+        isA<RevealFolder>(),
+      );
+      expect(
+        mac(LogicalKeyboardKey.keyR, {command, option}, moved),
+        isA<LeaveToMenu>(),
+        reason: 'the one it had is the menu bar\'s to give away',
+      );
+      expect(
+        mac(LogicalKeyboardKey.keyR, {command, option}, null),
+        isA<LeaveToMenu>(),
+      );
+    });
+
     test('on Linux Control-Shift stands for Command over the terminal, and '
         'Control-Alt-Shift-R for Option-Command-R (task 111)', () {
       ConsoleKeyOutcome linux(
@@ -233,14 +285,18 @@ void main() {
         bool linuxKeys = true,
       }) => consoleKey(
         KeyDownEvent(
-          physicalKey: PhysicalKeyboardKey.keyA,
+          physicalKey: key == LogicalKeyboardKey.keyR
+              ? PhysicalKeyboardKey.keyR
+              : PhysicalKeyboardKey.keyA,
           logicalKey: key,
           timeStamp: Duration.zero,
         ),
         kitty: false,
         held: held,
         history: true,
-        reveal: true,
+        reveal: linuxKeys
+            ? const Shortcut('r', control: true, alt: true, shift: true)
+            : const Shortcut('r', alt: true, command: true),
         find: true,
         linuxKeys: linuxKeys,
       );
@@ -986,6 +1042,7 @@ void main() {
         kitty: () => false,
         send: (_) {},
         reveal: () => reveals += 1,
+        revealKeys: () => WindowAction.revealFolder.byDefault,
       );
       const r = KeyDownEvent(
         physicalKey: PhysicalKeyboardKey.keyR,

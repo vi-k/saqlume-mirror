@@ -496,7 +496,8 @@ enum SaqlumeTools {
         tool(
             "describe_settings",
             "saqlume's own settings, all of them, for the owner's whole computer, in groups: a line each with its key, "
-                + "the value in force, the default where that is another, and what it is. Name keys to be told of these "
+                + "the value in force, the default where that is another, and what it is; the seldom changed of a group share a line, and \"window.*\" "
+                + "in keys lists them. Name keys to be told of these "
                 + "in full: what each does and allows, its effect, when a change applies, no_effect for why it does "
                 + "nothing now, and its last changes. goes_by is the setting whose value it follows while it has none of its own. "
                 + "owner_confirms: true is one that limits the agents: "
@@ -565,6 +566,12 @@ enum SaqlumeTools {
                     "description": .string(
                         "With a grade of incidents.*: true leaves the numbers the owner named for that alert, as to turn "
                             + "it on again with them; without it a grade takes them back, and numbers_gone says which."),
+                ]),
+                "swap": .object([
+                    "type": .string("string"),
+                    "description": .string(
+                        "For keys.*: the setting that has the shortcut now (setting_taken names it). The two trade "
+                            + "shortcuts, once the owner said so."),
                 ]),
                 "quote": .object([
                     "type": .string("string"),
@@ -2917,11 +2924,12 @@ enum SaqlumeTools {
     }
 
     /// How long a tool's answer is waited for. A capture may wait for the
-    /// owner, and the window gives them two minutes; every other route answers
-    /// at once. The same as `scripts/saqlume-ask.py`.
+    /// owner, whom the window gives two minutes and a half at most
+    /// (`agents.picture_wait`): Codex ends a call at three. Every other route
+    /// answers at once. The same as `scripts/saqlume-ask.py`.
     static func patience(of tool: String) -> Duration {
         switch tool {
-        case "capture_screen": .seconds(130)
+        case "capture_screen": .seconds(165)
         // git reads the copy and the project, and the package is written
         // twice (task 388).
         case "start_review", "review_brief", "judge_brief": .seconds(60)

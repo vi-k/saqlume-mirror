@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../console/console_launch.dart';
 import '../../core/model/settings.dart';
+import '../../core/model/window_values.dart';
 import '../../core/platform/places.dart';
 import 'consent.dart';
 import 'owner_only.dart';
@@ -226,6 +227,7 @@ final class RunBook extends ChangeNotifier {
     required this._environment,
     DateTime Function()? now,
     void Function(String line)? note,
+    this._values = WindowValues.defaults,
     this._drainPatience = const Duration(seconds: 2),
     this._logHead = RunLog.defaultHead,
     this._logTail = RunLog.defaultTail,
@@ -238,6 +240,9 @@ final class RunBook extends ChangeNotifier {
       ),
     );
   }
+
+  /// The window's numbers in force, asked each time.
+  final WindowValues Function() _values;
 
   final RunJournal _journal;
   final Consent _consent;
@@ -301,15 +306,14 @@ final class RunBook extends ChangeNotifier {
   /// misread `awaiting_owner`, or in a loop — would otherwise pile up runs
   /// the journal may not push out, and one «allow» would start them all.
   /// Three leaves room for a session that genuinely needs a few commands.
-  static const maxWaitingPerSession = 3;
+  int get maxWaitingPerSession => _values()[WindowNumber.asksOfSession];
 
   /// How many runs all sessions together may have waiting for the owner.
   ///
   /// [maxWaitingPerSession] holds one session, but every new session brings
-  /// three more, and the journal keeps waiting runs past
-  /// [RunJournal.keep]. Twelve is four sessions at their limit, and leaves
-  /// the journal room for the runs that have ended.
-  static const maxWaiting = 12;
+  /// three more, and the journal keeps waiting runs past its limit. Twelve is
+  /// four sessions at their limit.
+  int get maxWaiting => _values()[WindowNumber.asksOfAll];
 
   /// How long the same command asked again is the run already started, while
   /// that run lasts.
@@ -321,8 +325,8 @@ final class RunBook extends ChangeNotifier {
   /// the same command is a run of its own. The owner's choice of 2026-10-21.
   static const sameRunWithin = Duration(seconds: 30);
 
-  /// Throws [RunRefusal.tooManyWaiting] for a fourth different command from
-  /// a session whose three still wait, or for any new one once
+  /// Throws [RunRefusal.tooManyWaiting] for one more different command from
+  /// a session whose [maxWaitingPerSession] still wait, or for any new one once
   /// [maxWaiting] wait in all; the same command asked again while it
   /// waits is the run already waiting, and nothing new is written. So is one
   /// asked again within [sameRunWithin] of a run of it that still goes.

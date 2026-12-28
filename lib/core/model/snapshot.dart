@@ -15,6 +15,7 @@ import 'settings.dart';
 import 'settings_problems.dart';
 import 'sleep_state.dart';
 import 'telegram_channel_state.dart';
+import 'window_values.dart';
 
 /// Whose process a consumer is. What the owner can do about a program depends on
 /// it: his own he can stop, the system's he can only know about.
@@ -361,6 +362,7 @@ class Snapshot {
     this.limitCalls = const [],
     this.settingsProblems,
     this.windowSettings,
+    this.windowValues,
     this.helperNumbers,
     this.settingAsks = const [],
     this.settingAsksMore = 0,
@@ -526,6 +528,10 @@ class Snapshot {
   /// null from a helper that predates them.
   final Map<String, Object?>? windowSettings;
 
+  /// What the window is told of its numbers and shortcuts (task 564); null
+  /// from a helper that predates them.
+  final WindowValues? windowValues;
+
   /// The helper's numbers the window says ([HelperNumber]); null from a helper
   /// that predates them.
   final Map<String, int>? helperNumbers;
@@ -621,6 +627,7 @@ class Snapshot {
       limitCalls: limitCalls,
       settingsProblems: settingsProblems,
       windowSettings: windowSettings,
+      windowValues: windowValues,
       helperNumbers: helperNumbers,
       settingAsks: settingAsks,
       settingAsksMore: settingAsksMore,
@@ -799,6 +806,7 @@ class Snapshot {
       final Map<String, Object?> values => values,
       _ => null,
     },
+    windowValues: WindowValues.fromJson(json['window_values']),
     helperNumbers: HelperNumber.fromJson(json['helper_values']),
     settingAsks: List.unmodifiable([
       if (json['setting_asks'] case final List<Object?> asks)

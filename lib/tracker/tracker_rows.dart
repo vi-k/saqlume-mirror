@@ -1133,7 +1133,6 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
           message: (keysAreLinux
               ? words.trackerToCurrentSessionHintLinux
               : words.trackerToCurrentSessionHint),
-          waitDuration: const Duration(milliseconds: 600),
           child: MenuItemButton(
             key: ValueKey('tracker-play-current-${item.number}'),
             style: style,
@@ -1259,13 +1258,8 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   }
 
   /// [child] with [hint] over it, when there is one.
-  static Widget _startingHint(String? hint, Widget child) => hint == null
-      ? child
-      : Tooltip(
-          message: hint,
-          waitDuration: const Duration(milliseconds: 600),
-          child: child,
-        );
+  static Widget _startingHint(String? hint, Widget child) =>
+      hint == null ? child : Tooltip(message: hint, child: child);
 
   /// A press on a ▶ of an item [holder] holds, running in [process] when
   /// known, the sessions asked anew: the rows do not hear of the agents'
@@ -4026,7 +4020,6 @@ class _TrackerRowsState extends State<TrackerRows>
     final theme = Theme.of(context);
     return Tooltip(
       message: words.trackerModeAutoTip,
-      waitDuration: const Duration(milliseconds: 600),
       child: Text(
         words.trackerModeAutoMark,
         key: ValueKey(

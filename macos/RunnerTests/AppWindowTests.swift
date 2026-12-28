@@ -106,6 +106,38 @@ final class AppWindowTests: XCTestCase {
       AppWindow.widened(NSRect(x: 0, y: 0, width: 1200, height: 700), toAtLeast: 970, in: area))
   }
 
+  /// Task 564: the least height is a setting. The window grows downwards, the
+  /// title bar where it was, then moves up to stay on the screen.
+  func testATallerMinimumGrowsTheWindowWithinTheScreen() throws {
+    let area = NSRect(x: 0, y: 50, width: 1920, height: 1000)
+    XCTAssertEqual(
+      AppWindow.heightened(NSRect(x: 0, y: 500, width: 900, height: 400), toAtLeast: 700, in: area),
+      NSRect(x: 0, y: 200, width: 900, height: 700))
+    XCTAssertEqual(
+      AppWindow.heightened(NSRect(x: 0, y: 100, width: 900, height: 400), toAtLeast: 700, in: area),
+      NSRect(x: 0, y: 50, width: 900, height: 700))
+    XCTAssertEqual(
+      AppWindow.heightened(NSRect(x: 0, y: 100, width: 900, height: 400), toAtLeast: 1200, in: area)?.height,
+      1000)
+    XCTAssertNil(
+      AppWindow.heightened(NSRect(x: 0, y: 0, width: 900, height: 800), toAtLeast: 700, in: area))
+  }
+
+  /// Least widths of all three areas may be wider than a laptop together.
+  func testTheLeastSizeIsNoLargerThanTheScreen() {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+      styleMask: [.titled, .resizable], backing: .buffered, defer: true)
+    let area = NSRect(x: 0, y: 0, width: 1440, height: 800)
+
+    AppWindow.limitMinimumSize(NSSize(width: 2800, height: 900), of: window, in: area)
+    XCTAssertEqual(window.contentMinSize.width, 1440)
+    XCTAssertEqual(window.contentMinSize.height, window.contentRect(forFrameRect: area).height)
+
+    AppWindow.limitMinimumSize(NSSize(width: 968, height: 480), of: window, in: area)
+    XCTAssertEqual(window.contentMinSize, NSSize(width: 968, height: 480))
+  }
+
   /// The nib's window, dressed as the one window: the standard title bar with
   /// the content below it, the narrowest width of three areas, the owner's
   /// theme from the first frame, and kept when closed — the close button hides
@@ -246,6 +278,105 @@ final class ViewMenuTests: XCTestCase {
         keyEquivalent: "f"))
     main.addItem(view)
     return main
+  }
+
+  private struct Fixture: Decodable {
+    struct System: Decodable {
+      let defaults: [String: String]
+      let taken: [String]
+    }
+    let mac: System
+  }
+
+  private func fixture() throws -> Fixture.System {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("protocol/fixtures/shortcuts.json")
+    return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url)).mac
+  }
+
+  /// [text] of the settings file as Dart says it to the host.
+  private func keys(_ text: String) throws -> MenuKeys {
+    var parts = text.split(separator: "+").map(String.init)
+    let key = try XCTUnwrap(parts.popLast())
+    return try XCTUnwrap(
+      MenuKeys([
+        "key": key, "control": parts.contains("ctrl"), "option": parts.contains("alt"),
+        "shift": parts.contains("shift"),
+      ]))
+  }
+
+  private func leaves(of menu: NSMenu) -> [NSMenuItem] {
+    menu.items.flatMap { item in [item] + (item.submenu.map(leaves(of:)) ?? []) }
+  }
+
+  /// The menu a build starts with is on the defaults the settings name, all
+  /// fifteen of them (task 564).
+  func testTheMenuStartsOnTheDefaultsOfTheSettings() throws {
+    let main = mainMenu()
+    let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { _ in })
+    menu.install(in: main)
+    let before = leaves(of: main).map { MenuKeys(of: $0) }
+
+    let defaults = try fixture().defaults.mapValues { Optional(try keys($0)) }
+    XCTAssertEqual(defaults.count, 15)
+    menu.setKeys(defaults)
+
+    XCTAssertEqual(leaves(of: main).map { MenuKeys(of: $0) }, before)
+    XCTAssertEqual(
+      Set(defaults.values.compactMap { $0?.equivalent }).subtracting(
+        before.compactMap { $0?.equivalent }), [])
+  }
+
+  /// Two actions that swap their shortcuts each end on the other's, one is
+  /// left with none, and an F key and a digit under ⇧ are taken.
+  func testTheShortcutsOfTheSettingsAreTheItems() throws {
+    let main = mainMenu()
+    let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { _ in })
+    menu.install(in: main)
+    let items = menu.file.submenu?.items.filter { !$0.isSeparatorItem } ?? []
+    let (session, terminal, editor, finder) = (items[0], items[2], items[3], items[4])
+
+    menu.setKeys([
+      "keys.new_session": try keys("cmd+t"), "keys.new_terminal": try keys("cmd+n"),
+      "keys.open_in_editor": nil, "keys.reveal_folder": try keys("shift+cmd+f5"),
+      "keys.tab_queues": try keys("shift+cmd+1"),
+    ])
+
+    XCTAssertEqual(MenuKeys(of: session), try keys("cmd+t"))
+    XCTAssertEqual(MenuKeys(of: terminal), try keys("cmd+n"))
+    XCTAssertNil(MenuKeys(of: editor))
+    XCTAssertEqual(MenuKeys(of: finder), try keys("shift+cmd+f5"))
+    XCTAssertEqual(MenuKeys(of: menu.panelItems[5]), try keys("shift+cmd+1"))
+    XCTAssertEqual(MenuKeys(of: menu.items[0]), try keys("cmd+1"))
+
+    menu.setKeys(["keys.open_in_editor": try keys("cmd+o")])
+    XCTAssertEqual(MenuKeys(of: editor), try keys("cmd+o"))
+  }
+
+  /// What the rest of the menu bar is on, the owner cannot give to an action
+  /// of the window: every shortcut of the nib a setting could name is on the
+  /// list the helper refuses by.
+  func testTheSettingsRefuseEveryShortcutOfTheNib() throws {
+    let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("Runner/Base.lproj/MainMenu.xib")
+    let nib = try XMLDocument(contentsOf: source)
+    var found = 0
+    let taken = try fixture().taken.map(keys)
+    for case let item as XMLElement in try nib.nodes(forXPath: "//menuItem[@keyEquivalent]") {
+      let mask = item.elements(forName: "modifierMask").first
+      let holds = { (name: String) in mask?.attribute(forName: name)?.stringValue == "YES" }
+      let written = try XCTUnwrap(item.attribute(forName: "keyEquivalent")?.stringValue)
+      guard mask == nil || holds("command"),
+        let key = MenuKeys([
+          "key": written.lowercased(), "control": holds("control"), "option": holds("option"),
+          "shift": holds("shift") || written != written.lowercased(),
+        ])
+      else { continue }
+      found += 1
+      XCTAssertTrue(taken.contains(key), "\(written) \(key.mask) is not on the list")
+    }
+    XCTAssertGreaterThan(found, 10)
   }
 
   /// The settings are not among the pages: the app menu's «Settings…» on ⌘,

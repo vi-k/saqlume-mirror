@@ -6,6 +6,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import '../console/console_link.dart' show consoleLinkIsImage;
+import '../core/model/window_values.dart';
 import '../project/folder_watcher.dart';
 import '../project/text_bytes.dart';
 import '../project/watched_file.dart';
@@ -127,6 +128,7 @@ class TaskChangesBook extends ChangeNotifier {
     ChangesTextReader text = changesTextOfGit,
     FolderWatch? watch,
     ChangesSpot spot = const ChangesSpot(),
+    this._values,
     this.settle = const Duration(seconds: 1),
     this.spacing = const Duration(seconds: 2),
   }) : _askSummary = summary,
@@ -136,7 +138,10 @@ class TaskChangesBook extends ChangeNotifier {
        _watchFolder = watch ?? FolderWatcher.shared.watchPaths,
        _choice = spot.choice,
        _file = spot.file,
-       _place = spot.place;
+       _place = spot.place {
+    _largestText = largestText;
+    _values?.addListener(_limitMoved);
+  }
 
   final ChangesOf of;
 
@@ -157,8 +162,28 @@ class TaskChangesBook extends ChangeNotifier {
 
   final Duration settle, spacing;
 
+  /// The window's numbers in force; the defaults where nobody hands them in.
+  final ValueListenable<WindowValues>? _values;
+
   /// The largest text compared, in bytes.
-  static const largestText = 8 * 1024 * 1024;
+  int get largestText =>
+      (_values?.value ?? const WindowValues())[WindowNumber.textLimit] *
+      1024 *
+      1024;
+  late int _largestText;
+
+  /// The file open was too large and may not be now: it is read again where
+  /// it stands. The owner saw the refusal, had the limit raised and waits.
+  void _limitMoved() {
+    final most = largestText;
+    if (most == _largestText) return;
+    _largestText = most;
+    final shown = _shown;
+    if (shown == null || shown.gap != ChangeGap.large) return;
+    if (_fileOf(shown.file.key) case final file? when file.key == _file) {
+      _open(file, anew: false, again: true);
+    }
+  }
 
   /// The largest picture shown, in bytes.
   static const largestPicture = 32 * 1024 * 1024;
@@ -266,8 +291,9 @@ class TaskChangesBook extends ChangeNotifier {
   /// The lists read between two boundaries kept: those never change.
   final _kept = <({int from, int? to}), List<ChangedFile>>{};
 
-  /// Texts by blob, the last few.
-  final _texts = <String, String?>{};
+  /// Texts by blob, the last few, each with the length of its bytes: a text
+  /// read under a larger limit may be over the one in force.
+  final _texts = <String, ({String? text, int bytes})>{};
   var _textsSize = 0;
 
   String? _watched;
@@ -602,7 +628,12 @@ class TaskChangesBook extends ChangeNotifier {
     _notify();
   }
 
-  void _open(ChangedFile file, {required bool anew, bool last = false}) {
+  void _open(
+    ChangedFile file, {
+    required bool anew,
+    bool last = false,
+    bool again = false,
+  }) {
     final before = _shown;
     // A place kept over a restart is the file's till another is chosen.
     final aims = anew || (before == null && _place == null);
@@ -611,7 +642,8 @@ class TaskChangesBook extends ChangeNotifier {
     if (aims) {
       _change = (index: last ? -1 : 0, number: ++_changeNumber);
     }
-    if (before != null &&
+    if (!again &&
+        before != null &&
         before.file.key == file.key &&
         before.file.old == file.old &&
         before.file.now == file.now &&
@@ -691,9 +723,10 @@ class TaskChangesBook extends ChangeNotifier {
     String? id,
   ) async {
     if (id == null) return (text: '', gap: null);
-    if (_texts.containsKey(id)) {
-      final text = _texts.remove(id);
-      _texts[id] = text;
+    if (_texts.remove(id) case final known?) {
+      _texts[id] = known;
+      final (:text, :bytes) = known;
+      if (bytes > largestText) return (text: null, gap: ChangeGap.large);
       return (text: text, gap: text == null ? ChangeGap.binary : null);
     }
     final List<int>? bytes;
@@ -706,10 +739,10 @@ class TaskChangesBook extends ChangeNotifier {
     if (bytes.length > largestText) return (text: null, gap: ChangeGap.large);
     final text = readTextBytes(bytes)?.text;
     if (!_texts.containsKey(id)) {
-      _texts[id] = text;
+      _texts[id] = (text: text, bytes: bytes.length);
       _textsSize += text?.length ?? 0;
       while (_textsSize > largestText * 2 && _texts.length > 2) {
-        _textsSize -= _texts.remove(_texts.keys.first)?.length ?? 0;
+        _textsSize -= _texts.remove(_texts.keys.first)?.text?.length ?? 0;
       }
     }
     return (text: text, gap: text == null ? ChangeGap.binary : null);
@@ -780,6 +813,7 @@ class TaskChangesBook extends ChangeNotifier {
       leave();
     }
     _disposed = true;
+    _values?.removeListener(_limitMoved);
     list.dispose();
     super.dispose();
   }

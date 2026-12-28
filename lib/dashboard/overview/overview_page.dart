@@ -395,7 +395,6 @@ class MetricTile extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Tooltip(
               message: valueTooltip ?? '',
-              waitDuration: const Duration(milliseconds: 600),
               child: Text(
                 value,
                 maxLines: 1,

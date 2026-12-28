@@ -330,7 +330,6 @@ class _TaskChangesViewState extends State<TaskChangesView> {
                 ),
                 child: Tooltip(
                   message: part,
-                  waitDuration: const Duration(milliseconds: 700),
                   child: Text(
                     part,
                     key: const ValueKey('changes-of-part'),
@@ -383,7 +382,6 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       final can = _book.canStep(forward: forward);
       return Tooltip(
         message: forward ? words.changesNext : words.changesPrevious,
-        waitDuration: const Duration(milliseconds: 500),
         child: ChangesRow(
           key: ValueKey(forward ? 'changes-next' : 'changes-previous'),
           act: _stepAct(forward),
@@ -406,7 +404,6 @@ class _TaskChangesViewState extends State<TaskChangesView> {
             Flexible(
               child: Tooltip(
                 message: changedFileHint(words, file),
-                waitDuration: const Duration(milliseconds: 700),
                 child: ChangedFileName(
                   file,
                   key: const ValueKey('changes-path'),
@@ -423,7 +420,6 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       if (widget.comments case final comments? when comments.adds)
         Tooltip(
           message: words.lineCommentFile,
-          waitDuration: const Duration(milliseconds: 500),
           child: ChangesRow(
             key: const ValueKey('comments-on-file'),
             act: _act(ActOf.lineComment),

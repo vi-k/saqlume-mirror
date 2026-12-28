@@ -1,3 +1,4 @@
+import '../core/model/window_values.dart';
 import 'tracker_filter.dart';
 import 'tracker_model.dart';
 import 'tracker_search.dart' show trackerArchiveMoment;
@@ -47,14 +48,10 @@ final class TrackerDone {
   }
 }
 
-/// How long what is done stays at the foot of the tab «In progress»
-/// ([trackerDoneLately]): a day, so that yesterday evening's is still there
-/// in the morning (task 532). The heading there says it in words
-/// (`projectPageDone`).
-const trackerDoneKept = Duration(hours: 24);
-
 /// What closed less than [kept] before [now], the earliest first; whenever it
-/// did, with none:
+/// did, with none. At the foot of the tab «In progress» it is
+/// [WindowNumber.closedShown], a day at first, so that yesterday evening's is
+/// still there in the morning (task 532):
 /// the tasks done and the epics closed of [list] and [archive]. Not a task
 /// dropped, a release or a periodic task; not a task whose epic stands in
 /// progress, whose section has it, nor one whose epic is here itself. The
@@ -68,7 +65,7 @@ List<TrackerDone> trackerDoneLately(
   TrackerList list,
   List<TrackerArchiveRow> archive,
   DateTime now, {
-  Duration? kept = trackerDoneKept,
+  required Duration? kept,
   bool Function(String holder)? mine,
   Set<String>? shown,
 }) {
@@ -123,7 +120,7 @@ List<TrackerDone> trackerDoneLately(
 DateTime? trackerDoneTurns(
   List<TrackerDone> done,
   DateTime now, {
-  Duration? kept = trackerDoneKept,
+  required Duration? kept,
 }) {
   if (done.isEmpty) return null;
   final local = now.toLocal();

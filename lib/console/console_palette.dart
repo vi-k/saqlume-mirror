@@ -4,15 +4,22 @@ import 'package:xterm2/xterm.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 
 /// xterm2's own style at 13 points, the size the owner read in the probe and
-/// kept.
+/// kept: until the owner has another (`WindowNumber.consoleFontSize`).
 const TerminalStyle consoleTextStyle = TerminalStyle(fontSize: 13);
 
 /// The console's style in [font], the family the owner chose in Settings,
 /// ahead of xterm2's own fonts, which stay behind it for what it lacks, and
 /// in [weight], one of 100 to 900, bold in [bold]; the default family,
-/// regular for no weight, and bold three steps over it for no bold.
-TerminalStyle consoleTextStyleFor(String? font, {int? weight, int? bold}) =>
+/// regular for no weight, and bold three steps over it for no bold; [size]
+/// points, the settings file's (task 564).
+TerminalStyle consoleTextStyleFor(
+  String? font, {
+  int? weight,
+  int? bold,
+  int? size,
+}) =>
     consoleTextStyle.copyWith(
+      fontSize: size?.toDouble(),
       fontFamily: font,
       fontWeight: weight == null ? null : FontWeight.values[weight ~/ 100 - 1],
       boldFontWeight: bold == null ? null : FontWeight.values[bold ~/ 100 - 1],

@@ -390,7 +390,6 @@ class _LineCommentsSendState extends State<LineCommentsSend> {
           ),
           Tooltip(
             message: words.lineCommentDelete,
-            waitDuration: buttonTooltipWait,
             child: PlainPress(
               key: ValueKey('comments-send-remove-${draft.id}'),
               act: const Act(

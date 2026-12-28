@@ -5,6 +5,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/agents/desk/screen_capture.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/core/platform/places.dart';
 
 /// `0600` and `0700`: Dart has no octal literals.
@@ -36,6 +37,7 @@ void main() {
     Duration patience = const Duration(seconds: 4),
     Future<bool> Function()? recordingAllowed,
     Future<void> Function(File file, Uint8List bytes)? writeBytes,
+    WindowValues Function() values = WindowValues.defaults,
   }) => ScreenCapture(
     recordingAllowed: recordingAllowed ?? () async => true,
     findWindow: findWindow ?? (_, _) async => null,
@@ -44,6 +46,7 @@ void main() {
     now: clock,
     patience: patience,
     writeBytes: writeBytes,
+    values: values,
   );
 
   test('the screen is written as the host drew it', () async {
@@ -259,6 +262,21 @@ void main() {
     expect(kept, hasLength(20));
     expect(kept, isNot(contains(paths.first)));
     expect(kept, containsAll(paths.skip(1)));
+  });
+
+  test('agents.pictures_kept: as many are kept as it says', () async {
+    var values = WindowValues.fromJson({'agents.pictures_kept': 3})!;
+    final capture = captureOf(values: () => values);
+    Future<int> after(int more) async {
+      for (var i = 0; i < more; i += 1) {
+        await capture.take(const ScreenSubject(), scale: 1);
+      }
+      return captures.listSync().length;
+    }
+
+    expect(await after(5), 3);
+    values = WindowValues.fromJson({'agents.pictures_kept': 1})!;
+    expect(await after(1), 1);
   });
 
   test('a picture whose name sorts before twenty older ones is kept', () async {

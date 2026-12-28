@@ -5196,7 +5196,7 @@ void main() {
             .icon,
         Icons.close,
       );
-      expect(find.byTooltip('Close the terminal ⌘J'), findsOneWidget);
+      expect(find.byTooltip('Close the terminal (⌘J)'), findsOneWidget);
 
       await tester.tap(close);
       await frames(tester);

@@ -263,13 +263,19 @@ final class SetSettingTests: XCTestCase {
             guard case let .array(lines) = group else { return [] }
             return lines.compactMap { if case let .string(line) = $0 { line } else { nil } }
         }
-        // The numbers of a rule are told of at its own line.
-        let listed = SettingCatalog.all.filter { $0.rule == nil }
-        XCTAssertEqual(lines.count, listed.count)
+        // The numbers of a rule are told of at its own line, and what is seldom
+        // changed in one with its group.
+        let listed = SettingCatalog.all.filter { $0.rule == nil && !$0.folded }
+        XCTAssertEqual(lines.count, listed.count + SettingCatalog.foldedGroups.count)
+        for (group, words) in SettingCatalog.foldedGroups {
+            let count = SettingCatalog.all.filter { $0.folded && $0.key.hasPrefix(group + ".") }.count
+            XCTAssertTrue(lines.contains("\(group).*: \(words) (\(count))"), group)
+        }
         XCTAssertTrue(lines.contains { $0.hasPrefix("incidents.battery_low = ") && $0.hasSuffix("; has numbers") })
         XCTAssertFalse(lines.contains { $0.hasPrefix("incidents.memory_pressure = ") && $0.hasSuffix("; has numbers") })
         for spec in listed {
-            XCTAssertEqual(lines.filter { $0.hasPrefix(spec.key + " = ") && $0.contains(spec.brief) }.count, 1, spec.key)
+            let named = spec.kind(fixture.settingHost).isList ? spec.key + ": " : spec.key + " = "
+            XCTAssertEqual(lines.filter { $0.hasPrefix(named) && $0.contains(spec.brief) }.count, 1, spec.key)
         }
         XCTAssertTrue(runs.contains { if case let .string(line) = $0 {
             line.hasPrefix("runs.at_once = 3 (default 2): ")
@@ -278,6 +284,64 @@ final class SetSettingTests: XCTestCase {
         XCTAssertNil(read.payload["settings"])
         let size = try JSONEncoder().encode(JSONValue.object(read.payload)).count
         XCTAssertLessThan(size, 8 * 1_024)
+        // Every session that looks for a setting reads it: 57 more made it no
+        // longer (task 564).
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(JSONValue.object(groups)).count, 6_951)
+    }
+
+    func testAGroupIsListedWholeWhenItIsNamed() async throws {
+        try Data("window.left_least = 300\nstatus_bar.right = [\"-heat\"]\n".utf8).write(to: file)
+        func groups(_ keys: [String]?) async throws -> [String: JSONValue] {
+            guard case let .object(groups)? = try await describe(SettingsQuestion(keys: keys)).payload["groups"] else {
+                throw XCTSkip("no groups")
+            }
+            return groups
+        }
+        let all = try await groups(nil)
+        guard case let .array(window)? = all["window"], case let .string(line)? = window.first,
+              case let .array(bar)? = all["status_bar"] else { return XCTFail("\(all)") }
+        XCTAssertEqual(window.count, 1)
+        XCTAssertTrue(line.hasSuffix("(6); changed: window.left_least = 300 (default 220)"), line)
+        XCTAssertTrue(bar.contains(.string("status_bar.right (changed): what stands at the right of the status bar")))
+        let one = try await groups(["window.*"])
+        guard case let .array(rows)? = one["window"] else { return XCTFail("\(one)") }
+        XCTAssertEqual(one.count, 1)
+        XCTAssertEqual(rows.count, 6)
+        let both = try await describe(SettingsQuestion(keys: ["keys.*", runs]))
+        XCTAssertNotNil(both.payload["groups"])
+        guard case let .array(details)? = both.payload["settings"] else { return XCTFail("\(both.payload)") }
+        XCTAssertEqual(details.count, 1)
+        try await refused("setting_unknown") { try await self.describe(SettingsQuestion(keys: ["windows.*"])) }
+    }
+
+    /// The owner says that the two are to trade; the session names both.
+    func testASessionTradesTwoShortcutsAndTheWindowIsToldOfBoth() async throws {
+        try await hear("новую сессию на ⌘T, терминал пусть на ⌘N")
+        func ask(_ swap: String?, preview: Bool = false) async throws -> [String: JSONValue] {
+            try await self.ask(SettingChangeRequest(
+                key: "keys.new_session", value: .string("Cmd+T"), preview: preview, swap: swap, quote: "новую сессию"))
+                .payload
+        }
+        try await refused("setting_taken") { try await self.ask(SettingChangeRequest(
+            key: "keys.new_session", value: .string("cmd+t"), quote: "новую сессию")) }
+        try await refused("setting_nothing_to_swap") { try await self.ask(SettingChangeRequest(
+            key: self.runs, value: .number(3), swap: "keys.overview", quote: "новую сессию")) }
+        try await refused("setting_not_allowed") { try await self.ask(SettingChangeRequest(
+            key: "keys.new_session", value: .string("cmd+c"), quote: "новую сессию")) }
+        _ = try await ask("keys.new_terminal", preview: true)
+        XCTAssertNil(try? Data(contentsOf: file))
+        let done = try await ask("keys.new_terminal")
+        XCTAssertEqual(done["now"], .string("cmd+t"))
+        XCTAssertEqual(done["also"], .object([
+            "key": .string("keys.new_terminal"), "was": .string("cmd+t"), "now": .string("cmd+n"),
+        ]))
+        let snapshot = await running.daemon.shared.snapshot()
+        XCTAssertEqual(snapshot?.windowValues, [
+            "keys.new_session": .string("cmd+t"), "keys.new_terminal": .string("cmd+n"),
+        ])
+        let settled = try await running.daemon.handle(
+            .settleWindowSettings(WindowSettingsReport()), context: .inProcess)
+        XCTAssertEqual(settled.payload["window_values"], .object(snapshot?.windowValues ?? [:]))
     }
 
     // MARK: - What it costs and what it goes with

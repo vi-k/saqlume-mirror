@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../core/model/window_values.dart';
+
 import 'owner_only.dart';
 
 /// Where a command an agent asked the window to run stands.
@@ -192,15 +194,16 @@ final _identifier = RegExp(r'^[\p{L}\p{N}\-_.:]+$', unicode: true);
 /// `runs.json` beside their output, so that an agent asking after a run once
 /// the window has restarted hears what became of it.
 ///
-/// Newest first, and no more than [keep]: an agent that runs the tests after
+/// Newest first, and no more ended than [keep]: an agent that runs the tests after
 /// every change would otherwise fill the folder with logs. A run still going
 /// or still waiting for the owner is not pushed out — its log is being
 /// written, or will be — and neither is a stopped one whose process the
 /// window still watches ([hold]).
 final class RunJournal {
-  RunJournal._(this.directory, this._records);
+  RunJournal._(this.directory, this._records, this._values);
 
-  static const keep = 50;
+  final WindowValues Function() _values;
+  int get keep => _values()[WindowNumber.commandsKept];
 
   /// The runs folder: the journal and every run's log.
   final Directory directory;
@@ -230,7 +233,10 @@ final class RunJournal {
   /// journal that could not be read, and those a window that quit left
   /// behind after pushing their records out — so the folder never holds more
   /// than the journal says.
-  static Future<RunJournal> open(Directory runs) async {
+  static Future<RunJournal> open(
+    Directory runs, {
+    WindowValues Function() values = WindowValues.defaults,
+  }) async {
     final read = await _read(File('${runs.path}/runs.json'));
     final records = [
       for (final record in read)
@@ -247,7 +253,7 @@ final class RunJournal {
         },
     ];
     final changed = read.any((record) => !record.status.isFinal);
-    final journal = RunJournal._(runs, records);
+    final journal = RunJournal._(runs, records, values);
     if (changed) {
       try {
         await journal._save();
@@ -358,16 +364,18 @@ final class RunJournal {
 
   /// The ids of the oldest finished runs beyond [keep], taken out. Never the
   /// run just written: the agent has its id in hand and is about to ask.
+  /// Those waiting and going are not counted: with [keep] of them waiting,
+  /// each new ask would otherwise push out the run that has just ended.
   List<String> _evict({required String sparing}) {
+    bool ended(RunRecord record) =>
+        record.status.isFinal && !_held.contains(record.runId);
     final evicted = <String>[];
-    for (var i = _records.length - 1; i >= 0 && _records.length > keep; i--) {
+    var extra = _records.where(ended).length - keep;
+    for (var i = _records.length - 1; i >= 0 && extra > 0; i--) {
       final record = _records[i];
-      if (!record.status.isFinal ||
-          _held.contains(record.runId) ||
-          record.runId == sparing) {
-        continue;
-      }
+      if (!ended(record) || record.runId == sparing) continue;
       evicted.add(_records.removeAt(i).runId);
+      extra--;
     }
     return evicted;
   }

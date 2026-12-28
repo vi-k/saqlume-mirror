@@ -116,6 +116,7 @@ class SaqlumeApp extends StatelessWidget {
     initialTheme: initialTheme,
     theme: dashboardLightTheme,
     darkTheme: dashboardDarkTheme,
+    values: window.values,
     home: _moving(
       SaqlumeWindow(
         controller: controller,

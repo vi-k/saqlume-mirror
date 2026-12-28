@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/model/window_values.dart';
+
 /// What History's own prompt held and did not send: its text, and where its
 /// cursor stood — the end the selection grew from ([base]) and the one it
 /// grew to ([extent]), equal where nothing was selected. «позицию курсора
@@ -255,13 +257,16 @@ final class PromptDraftBook {
 /// the first draft of a run is kept: its conversation is long gone. Reading
 /// one marks it anew, so a draft the window shows stays.
 final class PromptDrafts {
-  const PromptDrafts(this.directory);
+  const PromptDrafts(this.directory, {this.values = WindowValues.defaults});
 
   final String directory;
 
+  /// The window's numbers in force, asked each time.
+  final WindowValues Function() values;
+
   /// How long a draft neither written to nor read is kept: long past a
   /// restart, short of piling up the drafts of conversations long gone.
-  static const kept = Duration(days: 30);
+  Duration get kept => values().time(WindowNumber.draftsKept);
 
   static final _id = RegExp(r'^[A-Za-z0-9._-]{1,128}$');
 
@@ -357,6 +362,7 @@ final class PromptDrafts {
   /// Drops the drafts untouched for more than [kept]: their conversations
   /// are gone.
   void _sweep(DateTime now, {required String except}) {
+    final kept = this.kept;
     for (final file in Directory(directory).listSync().whereType<File>()) {
       if (file.path == except || !file.path.endsWith('.json')) continue;
       try {

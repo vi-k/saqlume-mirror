@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/agents/desk/owner_only.dart';
 import 'package:saqlume/agents/desk/run_journal.dart';
+import 'package:saqlume/core/model/window_values.dart';
 
 void main() {
   late Directory root;
@@ -123,7 +124,7 @@ void main() {
         record('run-51', at: asked.add(const Duration(hours: 1))),
       );
 
-      expect(journal.records, hasLength(RunJournal.keep));
+      expect(journal.records, hasLength(50));
       expect(journal.records.first.runId, 'run-51');
       expect(journal.records.map((r) => r.runId), isNot(contains('run-1')));
       expect(File('${runs.path}/run-1.log').existsSync(), isFalse);
@@ -136,7 +137,7 @@ void main() {
   test('a run still going is not pushed out', () async {
     final journal = await RunJournal.open(runs);
     await journal.put(record('run-0', status: RunStatus.running));
-    for (var i = 1; i <= 50; i += 1) {
+    for (var i = 1; i <= 51; i += 1) {
       await journal.put(record('run-$i'));
     }
 
@@ -148,7 +149,7 @@ void main() {
     final journal = await RunJournal.open(runs);
     await journal.put(record('run-0', status: RunStatus.stopped));
     journal.hold('run-0');
-    for (var i = 1; i <= 50; i += 1) {
+    for (var i = 1; i <= 51; i += 1) {
       await journal.put(record('run-$i'));
     }
 
@@ -156,7 +157,7 @@ void main() {
     expect(journal.records.map((r) => r.runId), isNot(contains('run-1')));
 
     journal.release('run-0');
-    await journal.put(record('run-51'));
+    await journal.put(record('run-52'));
     expect(journal.records.map((r) => r.runId), isNot(contains('run-0')));
   });
 
@@ -170,6 +171,25 @@ void main() {
 
     expect(journal.records.first.runId, 'run-new');
     expect(journal.records, hasLength(51));
+  });
+
+  test('agents.commands_kept: as many ended are kept, those waiting beside '
+      'them', () async {
+    var values = WindowValues.fromJson({'agents.commands_kept': 20})!;
+    final journal = await RunJournal.open(runs, values: () => values);
+    for (var i = 1; i <= 20; i += 1) {
+      await journal.put(record('wait-$i', status: RunStatus.awaitingOwner));
+    }
+    for (var i = 1; i <= 25; i += 1) {
+      await journal.put(record('run-$i'));
+    }
+    expect(journal.records, hasLength(40));
+    expect(journal.records.map((r) => r.runId), contains('run-6'));
+    expect(journal.records.map((r) => r.runId), isNot(contains('run-5')));
+
+    values = WindowValues.fromJson({'agents.commands_kept': 30})!;
+    await journal.put(record('run-26'));
+    expect(journal.records, hasLength(41));
   });
 
   test('a log no record names is cleared when the journal opens', () async {

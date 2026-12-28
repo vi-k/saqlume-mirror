@@ -25,6 +25,8 @@ struct SettingChangeRequest: Equatable, Sendable {
     var lossTold = false
     /// A grade of a rule leaves the numbers the owner named over it (task 563).
     var keepNumbers = false
+    /// The setting a shortcut is traded with (task 564).
+    var swap: String?
     /// The owner's words that ask for it, as the session quotes them.
     var quote: String?
     /// Why, for the owner who answers it (task 560).
@@ -87,16 +89,25 @@ extension LiveHelperDaemon {
         guard asked.keys != nil else {
             payload["groups"] = Self.briefly(values)
             payload["note"] = .string(
-                "This is the short list; name keys for what each does and allows, and its changes.")
+                "This is the short list; name keys for what each does and allows, and its changes. A line "
+                    + "\"window.*\" stands for several more: name it so to have them listed.")
             return HelperRouteResponse(type: "settings", payload: payload)
+        }
+        let groups = (asked.keys ?? []).filter { $0.hasSuffix(".*") }.map { String($0.dropLast(2)) }
+        if !groups.isEmpty {
+            payload["groups"] = try Self.briefly(values, whole: groups)
+            guard groups.count < (asked.keys ?? []).count else {
+                return HelperRouteResponse(type: "settings", payload: payload)
+            }
         }
         let around = settingSurroundings()
         let catalog = values.catalog
         // Asked of the window, so only for one who asks about these.
-        let installed = await installed(for: asked.keys ?? [])
+        let named = (asked.keys ?? []).filter { !$0.hasSuffix(".*") }
+        let installed = await installed(for: named)
         // A rule answers with its numbers.
         var keys: [String] = []
-        for key in (asked.keys ?? []).flatMap({ [$0] + catalog.numbers(of: $0) }) where !keys.contains(key) {
+        for key in named.flatMap({ [$0] + catalog.numbers(of: $0) }) where !keys.contains(key) {
             keys.append(key)
         }
         let specs = try keys.map { key in
@@ -157,15 +168,36 @@ extension LiveHelperDaemon {
 
     /// Every setting in a line, by the first word of its key: a session finds
     /// the one the owner means by what it does, and asks about it alone.
+    /// The seldom asked for of a group are one line together. Only the groups
+    /// `whole` with a line for each, where those are named.
+    private static func briefly(_ values: SettingValues, whole: [String]) throws(SettingRefusal) -> JSONValue {
+        let groups = briefly(values, folding: false)
+        for group in whole where groups[group] == nil { throw .unknown(group + ".*") }
+        return .object(groups.filter { whole.contains($0.key) }.mapValues { .array($0.map(JSONValue.string)) })
+    }
+
     private static func briefly(_ values: SettingValues) -> JSONValue {
+        .object(briefly(values, folding: true).mapValues { .array($0.map(JSONValue.string)) })
+    }
+
+    private static func briefly(_ values: SettingValues, folding: Bool) -> [String: [String]] {
         let catalog = values.catalog
-        var groups: [String: [JSONValue]] = [:]
+        var groups: [String: [String]] = [:]
+        var folded: [String: (count: Int, changed: [String])] = [:]
         for spec in catalog.specs where spec.rule == nil {
+            let group = String(spec.key.prefix { $0 != "." })
             let byDefault = spec.byDefault(catalog.host)
             let value = values.value(of: spec.key) ?? byDefault
-            var line = "\(spec.key) = \(value.literal)"
+            // A list is long, and is changed by its details alone.
+            var line = spec.kind(catalog.host).isList ? spec.key : "\(spec.key) = \(value.literal)"
             if value != byDefault {
-                line += values.leader(of: spec.key).map { " (goes by \($0))" } ?? " (default \(byDefault.literal))"
+                line += values.leader(of: spec.key).map { " (goes by \($0))" }
+                    ?? (spec.kind(catalog.host).isList ? " (changed)" : " (default \(byDefault.literal))")
+            }
+            if folding, spec.folded {
+                folded[group, default: (0, [])].count += 1
+                if value != byDefault { folded[group, default: (0, [])].changed.append(line) }
+                continue
             }
             line += ": \(spec.brief)"
             if case .owner = spec.lock { line += "; owner confirms" }
@@ -177,9 +209,14 @@ extension LiveHelperDaemon {
             } else if !catalog.numbers(of: spec.key).isEmpty {
                 line += "; has numbers"
             }
-            groups[String(spec.key.prefix { $0 != "." }), default: []].append(.string(line))
+            groups[group, default: []].append(line)
         }
-        return .object(groups.mapValues(JSONValue.array))
+        for (group, more) in folded {
+            var line = "\(group).*: \(SettingCatalog.foldedGroups[group] ?? "more of these") (\(more.count))"
+            if !more.changed.isEmpty { line += "; changed: " + more.changed.joined(separator: ", ") }
+            groups[group, default: []].append(line)
+        }
+        return groups
     }
 
     /// Changes one setting on the owner's words, said to this session or in
@@ -192,6 +229,7 @@ extension LiveHelperDaemon {
         let desk = try requireFoundation().settings
         let catalog = await desk.values.catalog
         guard let spec = catalog[asked.key] else { throw SettingRefusal.unknown(asked.key) }
+        if asked.swap != nil, !catalog.isShortcut(asked.key) { throw SettingRefusal.nothingToSwap(asked.key) }
         if spec.lock != .none { return try await askForSetting(asked, spec, by: caller, context: context) }
         let from = try wholeList(asked, spec, host: catalog.host)
         let (value, unchecked) = try await installedValue(
@@ -200,7 +238,7 @@ extension LiveHelperDaemon {
         let outcome: SettingsDesk.Outcome
         let lost: String?
         do {
-            let seen = try await desk.preview(asked.key, to: value, from: from, keepNumbers: asked.keepNumbers)
+            let seen = try await desk.preview(asked.key, to: value, from: from, keepNumbers: asked.keepNumbers, swap: asked.swap)
             lost = spec.lost(from: seen.was, to: seen.now)
             if asked.preview {
                 outcome = seen
@@ -214,7 +252,7 @@ extension LiveHelperDaemon {
                         heardBy: agent.holder, process: agent.process, sinceTaken: true)
                 }
                 outcome = try await changeSetting(
-                    asked.key, to: value, from: from, keepNumbers: asked.keepNumbers
+                    asked.key, to: value, from: from, keepNumbers: asked.keepNumbers, swap: asked.swap
                 ) { [heard] last in
                     SettingPermission.words(asked.quote, since: last, among: heard).map {
                         .session(
@@ -261,7 +299,10 @@ extension LiveHelperDaemon {
         var note = asked.preview
             ? "Nothing changed: this is what it would do."
             : "Tell the owner what it was, what it is now and what that does."
-        if let also = outcome.also {
+        if let also = outcome.also, asked.swap != nil {
+            note += " \(also.key) \(asked.preview ? "would have" : "has") \(also.now.literal) instead of "
+                + "\(also.was.literal): tell the owner that too."
+        } else if let also = outcome.also {
             note += " \(also.key) \(asked.preview ? "would go" : "went") with it, from \(also.was.literal) to "
                 + "\(also.now.literal): tell the owner that too. If they named another value for it, set that next."
         }
@@ -383,6 +424,11 @@ enum SettingRefusal: Error, Equatable, Sendable {
     /// It does not go with the value of another one: that, its value, and the
     /// side of it this one has to be on.
     case against(String, String, SettingValue, SettingPair.Side)
+    /// The shortcut is another setting's.
+    case taken(String, SettingValue, String)
+    /// The shortcut is not the named setting's to trade: whose it is.
+    case elsewhere(String, SettingValue, String)
+    case nothingToSwap(String)
     /// It would delete this for good.
     case loses(String, String)
     /// This computer has none such; what it has.
@@ -403,6 +449,9 @@ enum SettingRefusal: Error, Equatable, Sendable {
         case let .ownerOnly(key): self = .ownerOnly(key)
         case let .movedOn(key, value): self = .movedOn(key, value)
         case let .against(key, other, value, side): self = .against(key, other, value, side)
+        case let .taken(key, value, other): self = .taken(key, value, other)
+        case let .elsewhere(key, value, other): self = .elsewhere(key, value, other)
+        case let .nothingToSwap(key): self = .nothingToSwap(key)
         case let .needs(key, _): self = .notAllowed(key, "off until what it needs is there")
         case .file(.busy): self = .busy
         case let .file(failure): self = .file(failure.words)
@@ -422,6 +471,9 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .noFrom: "setting_no_from"
         case .movedOn: "setting_moved_on"
         case .against: "setting_against_another"
+        case .taken: "setting_taken"
+        case .elsewhere: "setting_moved_on"
+        case .nothingToSwap: "setting_nothing_to_swap"
         case .loses: "setting_loses"
         case .notInstalled: "setting_not_installed"
         case .noReason: "setting_no_reason"
@@ -460,6 +512,17 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "Nothing changed: \(key) has to be \(side.words) \(other), and that is \(value.literal), with a line in the "
                 + "settings file that is wrong. If the owner's words cover it, set \(other) first and then this; else "
                 + "ask them what that line should say."
+        case let .taken(key, value, other):
+            "Nothing changed: \(value.literal) is \(other)'s now. Tell the owner what that does, and ask whether the "
+                + "two are to trade shortcuts or \(key) to get another. On their word send the same with swap: "
+                + "\"\(other)\". If set_setting has no swap here, this session began before Saqlume was updated: "
+                + "set \(other) to \"\" or another shortcut first."
+        case let .elsewhere(key, value, other):
+            "Nothing changed: \(value.literal) is \(other)'s now, not that of the setting in swap. Tell the owner, and "
+                + "ask whether \(key) is to trade with \(other)."
+        case let .nothingToSwap(key):
+            "Nothing changed: swap is for a shortcut of keys.* that another one has, and there is none to trade for "
+                + "\(key). Send the same without swap."
         case let .loses(key, lost):
             "Nothing changed: a smaller \(key) deletes for good, and no greater value brings it back: \(lost). Tell "
                 + "the owner that, and once they say to go on, send the same with loss_told: true and those words in "
@@ -535,6 +598,7 @@ extension SettingsFile.Problem.Kind {
         case .ownerOnly: "owner_only"
         case .needs: "needs"
         case .against: "against"
+        case .taken: "taken"
         }
     }
 }

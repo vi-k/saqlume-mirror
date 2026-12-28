@@ -1,0 +1,80 @@
+{
+  "mac": {
+    "defaults": {
+      "keys.new_session": "cmd+n",
+      "keys.new_terminal": "cmd+t",
+      "keys.open_in_editor": "cmd+o",
+      "keys.reveal_folder": "alt+cmd+r",
+      "keys.overview": "cmd+1",
+      "keys.alerts": "cmd+2",
+      "keys.terminal": "cmd+j",
+      "keys.history": "cmd+y",
+      "keys.tab_health": "ctrl+cmd+h",
+      "keys.tab_explorer": "ctrl+cmd+e",
+      "keys.tab_source": "ctrl+cmd+g",
+      "keys.tab_tracker": "ctrl+cmd+t",
+      "keys.tab_routines": "ctrl+cmd+s",
+      "keys.tab_queues": "ctrl+cmd+u",
+      "keys.tab_changes": "ctrl+cmd+c"
+    },
+    "taken": [
+      "alt+cmd+c",
+      "alt+cmd+d",
+      "alt+cmd+h",
+      "cmd+0",
+      "cmd+9",
+      "cmd+a",
+      "cmd+c",
+      "cmd+f",
+      "cmd+g",
+      "cmd+h",
+      "cmd+m",
+      "cmd+q",
+      "cmd+v",
+      "cmd+w",
+      "cmd+x",
+      "cmd+z",
+      "ctrl+cmd+d",
+      "ctrl+cmd+f",
+      "ctrl+cmd+q",
+      "shift+cmd+3",
+      "shift+cmd+4",
+      "shift+cmd+5",
+      "shift+cmd+6",
+      "shift+cmd+c",
+      "shift+cmd+g",
+      "shift+cmd+q",
+      "shift+cmd+z"
+    ]
+  },
+  "linux": {
+    "defaults": {
+      "keys.new_session": "ctrl+shift+n",
+      "keys.new_terminal": "ctrl+shift+t",
+      "keys.open_in_editor": "ctrl+shift+o",
+      "keys.reveal_folder": "ctrl+alt+shift+r",
+      "keys.overview": "ctrl+shift+1",
+      "keys.alerts": "ctrl+shift+2",
+      "keys.terminal": "ctrl+shift+j",
+      "keys.history": "ctrl+shift+y",
+      "keys.tab_health": "ctrl+shift+f1",
+      "keys.tab_explorer": "ctrl+shift+f2",
+      "keys.tab_source": "ctrl+shift+f3",
+      "keys.tab_tracker": "ctrl+shift+f4",
+      "keys.tab_routines": "ctrl+shift+f5",
+      "keys.tab_queues": "ctrl+shift+f6",
+      "keys.tab_changes": "ctrl+shift+f7"
+    },
+    "taken": [
+      "ctrl+shift+a",
+      "ctrl+shift+c",
+      "ctrl+shift+f",
+      "ctrl+shift+g",
+      "ctrl+shift+q",
+      "ctrl+shift+u",
+      "ctrl+shift+v",
+      "ctrl+shift+x",
+      "ctrl+shift+z"
+    ]
+  }
+}

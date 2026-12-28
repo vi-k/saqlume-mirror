@@ -2598,6 +2598,7 @@ extension LiveHelperDaemon {
         .showing(settingsProblems: settingsProblemsShown)
         .showing(windowSettings: windowSettingsShown)
         .showing(helperValues: helperValuesShown)
+        .showing(windowValues: windowValuesShown)
         .showing(settingAsks: settingAsksShown, more: settingAsksUnshown)
         let generation = shared.set(snapshot: snapshot)
         // The helper keeps the whole snapshot; the window gets what may leave

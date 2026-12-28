@@ -37,7 +37,9 @@ import 'package:saqlume/core/model/host_sample.dart' show ThermalLevel;
 import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/core/model/rule_catalogue.dart' show LoadBands;
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/model/shortcut.dart';
 import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/core/platform/system_parts.dart';
@@ -102,6 +104,9 @@ import '../support/right_fold.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/window_app.dart';
 import '../support/window_consoles.dart';
+
+/// How long a carried block is held over a tab's button to open it.
+const _tabWait = Duration(milliseconds: 600);
 
 void main() {
   late FakeHelper helper;
@@ -328,7 +333,7 @@ void main() {
       noProjectPlace: (tab: PanelTab.health, folded: true),
     });
     expect(
-      told('setMinimumWindowWidth', 'width').last,
+      told('setMinimumWindowSize', 'width').last,
       480 + 220 + WindowLayout.dividerWidth + TabRail.width,
     );
 
@@ -339,7 +344,7 @@ void main() {
     expect(widthOf(tester, 'window-right'), 300);
     expect(blockOn('window-right', CompactBlockKind.git), findsOneWidget);
     expect(
-      told('setMinimumWindowWidth', 'width').last,
+      told('setMinimumWindowSize', 'width').last,
       480 + 220 + 260 + 2 * WindowLayout.dividerWidth + TabRail.width,
     );
   });
@@ -1986,7 +1991,7 @@ void main() {
         devices,
         button(tester, PanelTab.source),
       );
-      await tester.pump(TabRail.springDelay);
+      await tester.pump(_tabWait);
       await tester.pump();
       expect(openTab(tester), PanelTab.source);
       expect(
@@ -2038,12 +2043,12 @@ void main() {
         devices,
         button(tester, PanelTab.source),
       );
-      await tester.pump(TabRail.springDelay - const Duration(milliseconds: 1));
+      await tester.pump(_tabWait - const Duration(milliseconds: 1));
       // On, into the centre, which takes no block.
       await mouse.moveTo(
         tester.getCenter(find.byKey(const Key('window-centre'))),
       );
-      await tester.pump(TabRail.springDelay);
+      await tester.pump(_tabWait);
       expect(openTab(tester), PanelTab.health);
       await mouse.up();
       await tester.pumpAndSettle();
@@ -2137,13 +2142,13 @@ void main() {
     expect(find.byKey(const Key('divider-right')), findsNothing);
     expect(WindowLayout.decode(opened.memory.writes.last)!.rightShut, isTrue);
     expect(
-      told('setMinimumWindowWidth', 'width').last,
+      told('setMinimumWindowSize', 'width').last,
       480 + 220 + WindowLayout.dividerWidth + TabRail.width,
     );
 
     await hostSays(tester, 'toggleTab', {'tab': 'health'});
     expect(widthOf(tester, 'window-right'), 300);
-    expect(told('setMinimumWindowWidth', 'width').last, 998);
+    expect(told('setMinimumWindowSize', 'width').last, 998);
   });
 
   /// ⌃⌘H, ⌃⌘G and ⌃⌘T are items of the «View» menu, so they arrive from
@@ -2208,10 +2213,7 @@ void main() {
     // At its limit it stops at the last whole column inside it.
     expect(
       widthOf(tester, 'window-left'),
-      inInclusiveRange(
-        WindowLayout.leftMaximum - column,
-        WindowLayout.leftMaximum,
-      ),
+      inInclusiveRange(480.0 - column, 480.0),
     );
     wholeColumns();
 
@@ -2303,8 +2305,8 @@ void main() {
     );
 
     expect(tester.takeException(), isNull);
-    expect(told('setMinimumWindowWidth', 'width'), [998]);
-    expect(widthOf(tester, 'window-left'), WindowLayout.leftMinimum);
+    expect(told('setMinimumWindowSize', 'width'), [998]);
+    expect(widthOf(tester, 'window-left'), 220.0);
     expect(find.byKey(const Key('window-centre')), findsOneWidget);
   });
 
@@ -2313,7 +2315,62 @@ void main() {
   testWidgets('tells the host its minimum width at start', (tester) async {
     await openWindow(tester, helper, size: const Size(700, 700));
 
-    expect(told('setMinimumWindowWidth', 'width'), [998]);
+    expect(told('setMinimumWindowSize', 'width'), [998]);
+    expect(told('setMinimumWindowSize', 'height'), [480]);
+  });
+
+  /// The least sizes are settings (task 564).
+  testWidgets('tells the host the least size the settings file says', (
+    tester,
+  ) async {
+    final opened = await openWindow(tester, helper);
+    opened.window.takeSettings(
+      (layout) => layout.withValues(
+        WindowValues.fromJson({
+          'window.centre_least': 600,
+          'window.height_least': 700,
+        })!,
+      ),
+    );
+    await tester.pump();
+    expect(told('setMinimumWindowSize', 'width'), [998, 1118]);
+    expect(told('setMinimumWindowSize', 'height'), [480, 700]);
+  });
+
+  /// Task 564: the host's own shortcuts are the defaults; a refusal is told
+  /// again on the next change.
+  testWidgets('tells the host the shortcuts in force, at start and on a '
+      'change', (tester) async {
+    final opened = await openWindow(tester, helper);
+    Object? at(Object? keys, String name) =>
+        switch ((keys! as Map)['keys.$name']) {
+          final Map<Object?, Object?> keys => keys['key'],
+          _ => null,
+        };
+    List<Object?> calls() => [
+      for (final call in host.calls)
+        if (call.method == 'setMenuKeys') call.arguments,
+    ];
+    expect(calls(), hasLength(1));
+    expect(calls().single! as Map, hasLength(WindowAction.values.length));
+    expect(at(calls().single, 'terminal'), 'j');
+
+    void settle(Map<String, Object?> said) => opened.window.takeSettings(
+      (layout) => layout.withValues(WindowValues.fromJson(said)!),
+    );
+    settle({'keys.terminal': 'shift+cmd+k', 'keys.history': ''});
+    await tester.pump();
+    expect(calls(), hasLength(2));
+    expect(at(calls().last, 'terminal'), 'k');
+    expect(at(calls().last, 'history'), isNull);
+
+    settle({
+      'keys.terminal': 'shift+cmd+k',
+      'keys.history': '',
+      'pointer.tip_wait': 900,
+    });
+    await tester.pump();
+    expect(calls(), hasLength(2), reason: 'none of them changed');
   });
 
   /// A chart rather than the heading of the charts: on the right the
@@ -4579,6 +4636,16 @@ void main() {
     await tester.pump();
 
     expect(shown(), consoleTextStyle);
+
+    // The settings file's size (task 564), for every grid of the window.
+    opened.window.takeSettings(
+      (layout) =>
+          layout.withValues(WindowValues.fromJson({'console.font_size': 20})!),
+    );
+    await tester.pump();
+
+    expect(shown(), consoleTextStyleFor(null, size: 20));
+    expect(shown().fontSize, 20);
   });
 
   /// A page asked for takes the console's place; the console lives on out
@@ -6087,7 +6154,7 @@ void main() {
           );
           await tester.pump();
           expect(find.byKey(Key('tab-${tab.name}-aimed')), findsNothing);
-          await tester.pump(TabRail.springDelay * 2);
+          await tester.pump(_tabWait * 2);
           expect(openTab(tester), PanelTab.health);
           await mouse.up();
           await tester.pumpAndSettle();
@@ -6284,7 +6351,7 @@ void main() {
       await mouse.moveTo(tester.getCenter(find.byKey(const Key('tab-source'))));
       await tester.pump();
       expect(find.byKey(const Key('tab-source-aimed')), findsNothing);
-      await tester.pump(TabRail.springDelay * 2);
+      await tester.pump(_tabWait * 2);
       expect(openTab(tester), PanelTab.health);
       await mouse.up();
       await tester.pumpAndSettle();
@@ -9656,43 +9723,59 @@ void main() {
       await it.opened.consoles.conductor.releaseAll();
     });
 
-    testWidgets('puts the prompt with no Return when the launch outlived its '
-        'patience, the name sent and the composer empty', (tester) async {
-      final it = await launchCodex(tester, from: fromTracker);
-      final row = agentSessionJson(
-        id: 'process-codex-502-61-1',
-        vendor: 'codex',
-        cwd: '~/work/panel',
-        tty: it.terminal.shell.tty,
-        own: true,
-        state: 'waitingInput',
-      );
-      helper.publish(snapshotJson(agents: [row]));
-      await tester.pump(const Duration(milliseconds: 500));
-      await named(tester, it.pty);
+    // sessions.codex_prompt_wait: a minute until the owner has it another way.
+    for (final minutes in [1, 3]) {
+      testWidgets('puts the prompt with no Return when the launch outlived its '
+          'patience of $minutes min, the name sent and the composer empty', (
+        tester,
+      ) async {
+        final it = await launchCodex(tester, from: fromTracker);
+        it.opened.window.takeSettings(
+          (layout) => layout.withValues(
+            WindowValues.fromJson({
+              'sessions.codex_prompt_wait': minutes * 60,
+            })!,
+          ),
+        );
+        final row = agentSessionJson(
+          id: 'process-codex-502-61-1',
+          vendor: 'codex',
+          cwd: '~/work/panel',
+          tty: it.terminal.shell.tty,
+          own: true,
+          state: 'waitingInput',
+        );
+        helper.publish(snapshotJson(agents: [row]));
+        await tester.pump(const Duration(milliseconds: 500));
+        await named(tester, it.pty);
 
-      // A turn going holds the prompt back, as it holds the name.
-      helper.publish(
-        snapshotJson(
-          agents: [
-            {...row, 'state': 'working'},
-          ],
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 500));
-      it.pty.say('\x1b[3;1H\x1b[2K› \x1b[2mAsk Codex to do anything\x1b[0m');
-      await tester.pump(const Duration(seconds: 5));
-      expect(typed(it.pty), isNot(contains('Do task')));
+        // A turn going holds the prompt back, as it holds the name.
+        helper.publish(
+          snapshotJson(
+            agents: [
+              {...row, 'state': 'working'},
+            ],
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        it.pty.say('\x1b[3;1H\x1b[2K› \x1b[2mAsk Codex to do anything\x1b[0m');
+        await tester.pump(const Duration(seconds: 5));
+        expect(typed(it.pty), isNot(contains('Do task')));
 
-      final sounds = alerts(tester);
-      await tester.pump(const Duration(minutes: 1));
-      expect(typed(it.pty), endsWith('Do task 4 "Pay"'));
-      await tester.pump(const Duration(seconds: 2));
-      expect(typed(it.pty), isNot(endsWith('\r')), reason: 'no Return');
-      expect(it.terminal.launching, isNull);
-      expect(sounds, isEmpty, reason: 'put, for the owner to send');
-      await it.opened.consoles.conductor.releaseAll();
-    });
+        final sounds = alerts(tester);
+        if (minutes > 1) {
+          await tester.pump(const Duration(minutes: 1));
+          expect(typed(it.pty), isNot(contains('Do task')));
+        }
+        await tester.pump(const Duration(minutes: 1) * minutes);
+        expect(typed(it.pty), endsWith('Do task 4 "Pay"'));
+        await tester.pump(const Duration(seconds: 2));
+        expect(typed(it.pty), isNot(endsWith('\r')), reason: 'no Return');
+        expect(it.terminal.launching, isNull);
+        expect(sounds, isEmpty, reason: 'put, for the owner to send');
+        await it.opened.consoles.conductor.releaseAll();
+      });
+    }
 
     /// A turn already going is the owner's line sent: typed into it, the
     /// name would wait in codex's queue as a message of the owner's.

@@ -9,6 +9,8 @@ import 'package:xterm2/xterm.dart';
 import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../core/model/agent_session.dart';
+import '../core/model/shortcut.dart';
+import '../core/model/window_values.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_glyphs.dart' show MdFrameInks;
@@ -40,6 +42,7 @@ import 'conversation_view.dart'
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
 import 'drawer_menu.dart';
+import 'history_hints.dart';
 import 'history_list.dart';
 import 'history_slot.dart';
 import 'other_copy.dart';
@@ -306,6 +309,8 @@ final class _AgentFrameState extends State<AgentFrame> {
           : _searchByKey,
       atPrompt: () => bottom.atPrompt,
       reveal: () => unawaited(widget.links.reveal(bottom.standsIn)),
+      revealKeys: () =>
+          WindowValues.now(context).keys(WindowAction.revealFolder),
       chosen: () => bottom.controller.selection != null,
       commandC: (event) => tellCommandC(bottom.terminal, event),
     );
@@ -533,16 +538,13 @@ final class _AgentFrameState extends State<AgentFrame> {
         folder: widget.folder,
         columns: bottom.terminal.viewWidth,
         rows: bottom.terminal.viewHeight,
-        hints: (
-          none: (keysAreLinux
-              ? words.terminalRevealHintLinux
-              : words.terminalRevealHint),
-          empty: (keysAreLinux
-              ? words.bottomHistoryHintLinux
-              : words.bottomHistoryHint),
-          kept: (keysAreLinux
-              ? words.bottomHistoryKeptHintLinux
-              : words.bottomHistoryKeptHint),
+        hints: historyHints(
+          words,
+          WindowValues.now(context),
+          own: (
+            empty: words.bottomHistoryHint,
+            kept: words.bottomHistoryKeptHint,
+          ),
         ),
         restored: (kept, {required thisRun}) => thisRun
             ? words.terminalKeptThisRun(formatDayAndTime(words, kept))
@@ -938,7 +940,8 @@ final class _AgentFrameState extends State<AgentFrame> {
   }) {
     final bottom = _bottom;
     if (bottom == null) return const SizedBox.shrink();
-    final row = consoleCell(style: ConsoleFont.of(context)).height;
+    final font = ConsoleFont.of(context);
+    final row = consoleCell(style: font).height;
     final anchor = Rect.fromLTWH(
       0,
       area.height - terminalHeight + bottom.terminal.buffer.cursorY * row,
@@ -951,6 +954,7 @@ final class _AgentFrameState extends State<AgentFrame> {
       words: AppLocalizations.of(context)!,
       now: DateTime.now(),
       base: Theme.of(context).textTheme.bodyMedium ?? const TextStyle(),
+      font: font,
       textScaler: MediaQuery.textScalerOf(context),
     );
     final placed = placeHistory(
@@ -958,6 +962,7 @@ final class _AgentFrameState extends State<AgentFrame> {
       area: area,
       wanted: Size(text.width, math.min(text.height, _historyHeight)),
       up: history.up,
+      least: HistoryList.leastHeight(font),
       margin: _historyMargin,
     );
     return Positioned.fromRect(
@@ -1024,8 +1029,10 @@ final class _AgentFrameState extends State<AgentFrame> {
                 (
                   key: 'close',
                   icon: Icons.close,
-                  tip:
-                      '${words.drawerCloseTerminal} ${(keysAreLinux ? words.bottomStripKeyLinux : words.bottomStripKey)}',
+                  tip: withKeys(
+                    words.drawerCloseTerminal,
+                    WindowValues.of(context).keys(WindowAction.terminal),
+                  ),
                   onPressed: () => _pressStrip(job),
                 ),
             ],
@@ -1151,18 +1158,19 @@ final class _AgentFrameState extends State<AgentFrame> {
     actions: actions,
   );
 
-  /// The terminal's handle's items over its colours: its press with ⌘J,
-  /// the folder its shell stands in shown in Finder with ⌥⌘R, and a new
-  /// shell for the live one. «добавь пункты как рекомендуешь» (the owner,
+  /// The terminal's handle's items over its colours: its press and
+  /// the folder its shell stands in shown in Finder, each with the shortcut
+  /// in force, and a new shell for the live one. «добавь пункты как рекомендуешь» (the owner,
   /// 2026-11-13), of these.
   List<DrawerAction> _terminalActions(String job) {
     final words = AppLocalizations.of(context)!;
+    final values = WindowValues.now(context);
     final bottom = _bottom;
     return [
       (
         key: 'toggle',
         label: _isOpen() ? words.drawerCloseTerminal : words.drawerOpenTerminal,
-        shortcut: consoleActivator(LogicalKeyboardKey.keyJ),
+        shortcut: values.keys(WindowAction.terminal)?.activator,
         on: null,
         onPressed: () => _pressStrip(job),
       ),
@@ -1171,7 +1179,7 @@ final class _AgentFrameState extends State<AgentFrame> {
         label: (keysAreLinux
             ? words.drawerRevealFolderLinux
             : words.drawerRevealFolder),
-        shortcut: consoleActivator(LogicalKeyboardKey.keyR, alt: true),
+        shortcut: values.keys(WindowAction.revealFolder)?.activator,
         on: null,
         onPressed: acted(
           const Act(OwnerAction.folderReveal, place: ActOf.bottomTerminal),

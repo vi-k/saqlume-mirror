@@ -3,7 +3,7 @@ import 'dart:io' show Directory, File, Platform;
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -46,8 +46,10 @@ import '../core/model/agent_session.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/protocol_values.dart';
 import '../core/model/settings.dart';
+import '../core/model/shortcut.dart';
 import '../core/model/sign_style.dart';
 import '../core/model/snapshot.dart';
+import '../core/model/window_values.dart';
 import '../core/native/native_control.dart';
 import '../core/platform/places.dart';
 import '../core/platform/platform_keys.dart' show heldModifiers;
@@ -555,7 +557,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// controller notifies on every snapshot, five seconds apart.
   AppTheme? _toldTheme;
   String? _toldTitle;
-  double? _toldMinimum;
+  Size? _toldMinimum;
 
   /// What «View → Terminal» was last said to be; null before the first word
   /// and after a host that did not take it.
@@ -571,6 +573,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   ({String? title})? _toldTrackerMenu;
 
   /// What «View → Animation» was last said to be, the same way.
+  Map<WindowAction, Shortcut?>? _toldKeys;
   bool? _toldSignMotion;
 
   /// What «View → Signs» was last said to be, the same way.
@@ -1916,7 +1919,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // console's find field is no terminal, and finds on with them.
     if (!heldModifiers().control && _terminalHasKeys) return null;
     final command = menuCommandFor(
-      linuxMenus(menu, versionsScript: _versionsScript),
+      linuxMenus(
+        menu,
+        widget.window.layout.values,
+        versionsScript: _versionsScript,
+      ),
       event,
       HardwareKeyboard.instance,
     );
@@ -2235,7 +2242,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// none by then, gone or held at a screen of its own, is the owner's to
   /// name, and anything typed later could land in a line the owner has
   /// begun. Its row is waited for while codex goes ([ShellTerminal.late]).
-  static const _codexPatience = Duration(minutes: 1);
+  Duration get _codexPatience =>
+      widget.window.layout.values.time(WindowNumber.codexPromptWait);
 
   /// Between codex reading `/rename <name>` ([codexComposerReads]) and its
   /// Return: codex takes keys that come faster than a hand as a paste, and a
@@ -3657,6 +3665,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _keepStops();
     // A tab put over the centre's terminal, or taken off it.
     _tellTerminals();
+    _tellKeys();
     _tellSignMotion();
     _tellSignStyle();
     _tellChangesMenu();
@@ -3664,11 +3673,31 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // chose (task 317).
     heldSends.delay = widget.window.layout.sendDelay;
     actionLog.enabled = widget.window.layout.actionLog;
-    final minimum = widget.window.layout.minimumWindowWidth();
+    final layout = widget.window.layout;
+    final minimum = Size(
+      layout.minimumWindowWidth(),
+      layout.values[WindowNumber.heightLeast].toDouble(),
+    );
     if (minimum == _toldMinimum) return;
     _toldMinimum = minimum;
     unawaited(
-      widget.native.setMinimumWindowWidth(minimum).catchError((Object _) {}),
+      widget.native.setMinimumWindowSize(minimum).catchError((Object _) {}),
+    );
+  }
+
+  /// The shortcuts of the menu bar's items: the host's own are the defaults,
+  /// and the settings file may say others (task 564).
+  void _tellKeys() {
+    final values = widget.window.layout.values;
+    final keys = {
+      for (final action in WindowAction.values) action: values.keys(action),
+    };
+    if (mapEquals(keys, _toldKeys)) return;
+    _toldKeys = keys;
+    unawaited(
+      widget.native.setMenuKeys(keys).catchError((Object _) {
+        if (identical(_toldKeys, keys)) _toldKeys = null;
+      }),
     );
   }
 
@@ -4272,6 +4301,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 widget.window.layout.consoleFont,
                 weight: widget.window.layout.consoleWeight,
                 bold: widget.window.layout.consoleBold,
+                size: widget.window.layout.values[WindowNumber.consoleFontSize],
               ),
               child: child!,
             ),
@@ -4408,7 +4438,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           // rather than overflowing.
           final width = math.max(
             constraints.maxWidth,
-            layout.minimumWindowWidth(),
+            layout.leastDrawnWidth(),
           );
           final widths = layout.fittedWidths(width);
           Widget side(WindowSide which, double drawn, Widget child) => SizedBox(

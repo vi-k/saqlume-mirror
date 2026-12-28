@@ -1826,11 +1826,7 @@ class CompactBlock extends StatelessWidget {
   Widget _titleEndWords(String end, TextStyle? style) {
     final words = Text(end, maxLines: 1, style: style);
     return switch (titleEndHint) {
-      final hint? => Tooltip(
-        message: hint,
-        waitDuration: buttonTooltipWait,
-        child: words,
-      ),
+      final hint? => Tooltip(message: hint, child: words),
       null => words,
     };
   }
@@ -2867,7 +2863,6 @@ class CompactBlock extends StatelessWidget {
                     child: switch (row.hint) {
                       final hint? => Tooltip(
                         message: hint,
-                        waitDuration: const Duration(milliseconds: 600),
                         child: _label(theme, row),
                       ),
                       null => _label(theme, row),

@@ -9955,6 +9955,24 @@ void main() {
       );
     });
 
+    // Task 564: the console's font is the owner's to enlarge, and the tab
+    // may be as narrow as the centre: the presses stay whole, under the
+    // title.
+    testWidgets('a release\'s tab in little room puts the pill and the '
+        'presses under the title', (tester) async {
+      tester.view.physicalSize = const Size(480, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpRelease(tester);
+      expect(tester.takeException(), isNull);
+      final title = tester.getRect(_key('tracker-release-task-14'));
+      final pill = tester.getRect(_key('tracker-release-pill-14'));
+      final out = tester.getRect(_key('tracker-release-take-out-14'));
+      expect(pill.top, greaterThanOrEqualTo(title.bottom));
+      expect(out.right, lessThanOrEqualTo(480));
+      expect(title.width, greaterThan(100), reason: 'the title has room');
+    });
+
     // Task 420: a task in another release too says so beside it.
     testWidgets('a release\'s tab names the other releases of a task', (
       tester,

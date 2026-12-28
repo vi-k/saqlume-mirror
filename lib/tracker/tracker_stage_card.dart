@@ -35,13 +35,7 @@ Widget trackerStagePlate(
       .dependOnInheritedWidgetOfExactType<_StageHoverScope>()
       ?.state;
   if (hover == null) {
-    return tip == null
-        ? child
-        : Tooltip(
-            message: tip,
-            waitDuration: const Duration(milliseconds: 400),
-            child: child,
-          );
+    return tip == null ? child : Tooltip(message: tip, child: child);
   }
   return Semantics(
     tooltip: tip,

@@ -229,9 +229,10 @@ class _TrackerBoardState extends State<TrackerBoard> {
         Padding(
           padding: const EdgeInsets.only(top: 6, bottom: 4),
           child: done.first.plates.fold(
-            widget.doneKept == null
-                ? words.trackerClosedFold(done.length)
-                : words.projectPageDone(done.length),
+            switch (widget.doneKept) {
+              null => words.trackerClosedFold(done.length),
+              final kept => words.projectPageDone(kept.inHours, done.length),
+            },
             Theme.of(context).colorScheme.onSurfaceVariant,
             key: const ValueKey('tracker-working-fold-done'),
             folded: folded,

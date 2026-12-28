@@ -19,9 +19,11 @@ import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/console/terminal_row.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/device_lease.dart';
 import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/ios_facts.dart';
 import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
@@ -21774,6 +21776,36 @@ void main() {
         '10:04 · adb install · com.other.app · observer',
         '10:03 · adb install · com.other.app · observer',
       ]);
+    });
+
+    testWidgets('panel.lease_rows: as many entries as the setting says', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        WindowValuesScope(
+          values: WindowValues.fromJson({'panel.lease_rows': 2})!,
+          child: MaterialApp(
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: LeaseJournal([
+              for (var minute = 7; minute >= 1; minute--)
+                DeviceLeaseJournalEntry.fromJson(entry(minute)),
+            ]),
+          ),
+        ),
+      );
+      // The heading and two lines.
+      expect(
+        find.descendant(
+          of: find.byType(LeaseJournal),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Text &&
+                (widget.textSpan?.toPlainText() ?? '').contains('adb install'),
+          ),
+        ),
+        findsNWidgets(2),
+      );
     });
 
     testWidgets('a held phone shows the journal under the lease facts', (

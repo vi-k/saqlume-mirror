@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../core/model/shortcut.dart';
+import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_carry.dart';
@@ -24,7 +26,7 @@ import 'panel_tab.dart';
 ///
 /// A block carried by the mouse onto the button of a tab that holds blocks
 /// lights it, and let go there goes last in that tab ([onDropBlock]); held
-/// there for [springDelay] it opens the tab ([onSpring]), so that it can be
+/// there for [WindowNumber.tabWait] it opens the tab ([onSpring]), so that it can be
 /// put down where it goes among the tab's blocks. The design of 2026-11-06,
 /// «Перенос блоков», and the owner's word of 23:48, «открывает, если
 /// подождать». The changes' button takes none, their tab holding no blocks,
@@ -47,11 +49,6 @@ class TabRail extends StatelessWidget {
   /// How wide the column stands, at every width of the window: the
   /// layout's [tabRailWidth].
   static const width = tabRailWidth;
-
-  /// How long a carried block is held over a button before its tab opens:
-  /// about the half second Finder's folders take to spring open, so that a
-  /// hand passing by does not turn the panel under itself.
-  static const springDelay = Duration(milliseconds: 600);
 
   /// The buttons, top to bottom: the changes' only while the centre shows
   /// them.
@@ -81,7 +78,8 @@ class TabRail extends StatelessWidget {
   /// it. With none, every tab that holds blocks takes every block.
   final bool Function(CompactBlockKind kind, PanelTab tab)? takesBlock;
 
-  /// A carried block was held over [tab]'s button for [springDelay].
+  /// A carried block was held over [tab]'s button for
+  /// [WindowNumber.tabWait].
   final ValueChanged<PanelTab>? onSpring;
 
   static const _top = 6.0;
@@ -151,7 +149,7 @@ class TabRail extends StatelessWidget {
 }
 
 /// A button that takes a block carried onto it: lit while one it [takes] is
-/// over it, and, held there for [TabRail.springDelay], it tells [onSpring].
+/// over it, and, held there for [WindowNumber.tabWait], it tells [onSpring].
 /// The time is counted from the carry coming over the button, and dropped
 /// when it leaves or is let go.
 class _TabDrop extends StatefulWidget {
@@ -197,7 +195,10 @@ class _TabDropState extends State<_TabDrop> {
         // the hand is after is a place among the tab's blocks.
         _stop();
         if (widget.onSpring case final spring?) {
-          _spring = Timer(TabRail.springDelay, () {
+          // About the half second Finder's folders take to spring open, so
+          // that a hand passing by does not turn the panel under itself.
+          final wait = WindowValues.now(context).time(WindowNumber.tabWait);
+          _spring = Timer(wait, () {
             _spring = null;
             if (mounted) spring();
           });
@@ -283,7 +284,7 @@ class _TabButton extends StatelessWidget {
       // The name and the key of the menu's item, the design of 2026-11-06,
       // «Колонка кнопок».
       child: Tooltip(
-        message: '$name ${tab.menuKey}',
+        message: withKeys(name, WindowValues.of(context).keys(tab.action)),
         child: PlainPress(
           act: Act(OwnerAction.panelTabPress, what: tab, on: !open),
           onPressed: onPress,

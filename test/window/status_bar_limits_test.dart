@@ -6,6 +6,7 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/rate_limits.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/hover_card.dart'
@@ -147,6 +148,22 @@ void main() {
 
   /// «если данным больше часа, то показывать тусклым цветом» (the owner,
   /// 2026-12-08).
+  test('limits.dim_after and limits.gone_after set both', () {
+    final checked = login(
+      'c1',
+      sevenDay: inTwoDays(57),
+      checkedAt: now.subtract(const Duration(hours: 3)),
+    );
+    final values = WindowValues.fromJson({
+      'limits.dim_after': 240,
+      'limits.gone_after': 120,
+    })!;
+    expect(limitsFaded(checked, now), isTrue);
+    expect(limitsFaded(checked, now, values), isFalse);
+    expect(limitsInSight([checked], now), hasLength(1));
+    expect(limitsInSight([checked], now, values), isEmpty);
+  });
+
   group('limitsFaded', () {
     test('fades numbers that changed more than an hour ago', () {
       LoginRateLimits changed(Duration ago) =>

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:clock/clock.dart';
 
+import '../core/model/window_values.dart';
 import 'prompt_drafts.dart';
 
 /// The copies of the pictures pasted into History's own prompts:
@@ -9,9 +10,10 @@ import 'prompt_drafts.dart';
 /// copy of its own, the owner's file never touched.
 ///
 /// A copy goes once no draft names it — in the window's [book] or on the
-/// disk ([drafts]) — and it is a day old: a prompt sent hands codex the
-/// path alone, and codex reads the file as it sends its turn, so a copy
-/// sent is kept a day from its sending ([sent]). One let go by its × or
+/// disk ([drafts]) — and it is a day old, or as old as the settings file has
+/// it: a prompt sent hands codex the path alone, and codex reads the file as
+/// it sends its turn, so a copy sent is kept that long from its sending
+/// ([sent]). One let go by its × or
 /// with the draft emptied ([letGo]) is made old at once. Swept on the
 /// first paste of a run and as the window quits, after the drafts are
 /// written ([sweep]).
@@ -19,10 +21,6 @@ final class PromptPictures {
   PromptPictures(this.folder);
 
   final String folder;
-
-  /// How long a copy no draft names is kept: past codex reading what was
-  /// sent with its turn.
-  static const kept = Duration(days: 1);
 
   var _swept = false;
 
@@ -32,10 +30,14 @@ final class PromptPictures {
     sweep(book, drafts);
   }
 
-  /// Deletes the copies no draft names that are older than [kept].
+  /// Deletes the copies no draft names that are older than they are kept:
+  /// past codex reading what was sent with its turn.
   void sweep(PromptDraftBook book, PromptDrafts? drafts, {DateTime? now}) {
     _swept = true;
     final at = now ?? clock.now();
+    final kept = (drafts?.values ?? WindowValues.defaults)().time(
+      WindowNumber.picturesKept,
+    );
     final named = {...book.images, ...?drafts?.images};
     try {
       for (final file in Directory(folder).listSync().whereType<File>()) {
@@ -66,7 +68,10 @@ final class PromptPictures {
   /// [paths] let go without going: the next sweep takes them, unless a
   /// draft still names them.
   static void letGo(Iterable<String> paths) {
-    final old = clock.now().subtract(kept * 2);
+    // Older than any copy may be kept.
+    final old = clock.now().subtract(
+      Duration(days: WindowNumber.picturesKept.most + 1),
+    );
     for (final path in paths) {
       try {
         File(path).setLastModifiedSync(old);

@@ -42,7 +42,6 @@ import '../panel/blocks/agents_block.dart'
     show agentStateColour, callingWords, isCalling, sessionMark;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
 import '../shared/app_buttons.dart' show PlainPress;
-import '../shared/app_buttons.dart' show buttonTooltipWait;
 import '../shared/entry_pictures.dart';
 import '../tracker/tracker_feed.dart'
     show TrackerActionWord, TrackerPictureSizes;
@@ -2839,11 +2838,7 @@ class _ConversationViewState extends State<ConversationView> {
                 width: mark.right - mark.left,
                 height: mark.bottom - mark.top,
                 child: _SeeThrough(
-                  child: Tooltip(
-                    message: tip,
-                    waitDuration: buttonTooltipWait,
-                    child: const SizedBox.expand(),
-                  ),
+                  child: Tooltip(message: tip, child: const SizedBox.expand()),
                 ),
               ),
       ],

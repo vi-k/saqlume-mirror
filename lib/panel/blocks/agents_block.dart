@@ -13,6 +13,8 @@ import '../../console/terminal_row.dart';
 import '../../core/model/agent_session.dart';
 import '../../core/model/own_rules.dart';
 import '../../core/model/settings.dart';
+import '../../core/model/shortcut.dart';
+import '../../core/model/window_values.dart';
 import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../launch/launch_login.dart';
@@ -1041,9 +1043,10 @@ class _AgentsBlockState extends State<AgentsBlock>
         : BlockAction.sign(
             key: const Key('agents-new-session'),
             sign: const AgentMark(AgentSign.plus, size: 12),
-            tooltip: (keysAreLinux
-                ? words.agentsNewSessionLinux
-                : words.agentsNewSession),
+            tooltip: withKeys(
+              words.agentsNewSession,
+              WindowValues.of(context).keys(WindowAction.newSession),
+            ),
             act: Act(OwnerAction.sessionNew, place: CompactBlockKind.agents),
             onPressed: () => onNewSession(const NewSessionAtHome()),
           );
@@ -1053,9 +1056,10 @@ class _AgentsBlockState extends State<AgentsBlock>
         : BlockAction.sign(
             key: const Key('agents-new-terminal'),
             sign: const AgentMark(AgentSign.shell, size: 12),
-            tooltip: (keysAreLinux
-                ? words.agentsNewTerminalLinux
-                : words.agentsNewTerminal),
+            tooltip: withKeys(
+              words.agentsNewTerminal,
+              WindowValues.of(context).keys(WindowAction.newTerminal),
+            ),
             act: Act(OwnerAction.terminalNew, place: CompactBlockKind.agents),
             onPressed: onNewTerminal,
           );
@@ -2183,9 +2187,10 @@ class _AgentsBlockState extends State<AgentsBlock>
             BlockAction.sign(
               key: const Key('section-new-terminal'),
               sign: const AgentMark(AgentSign.plus, size: 12),
-              tooltip: (keysAreLinux
-                  ? words.agentsNewTerminalLinux
-                  : words.agentsNewTerminal),
+              tooltip: withKeys(
+                words.agentsNewTerminal,
+                WindowValues.of(context).keys(WindowAction.newTerminal),
+              ),
               act: const Act(OwnerAction.terminalNew, place: ActOf.section),
               onPressed: onNew,
             ),
@@ -3200,13 +3205,15 @@ List<Widget> _sessionButtons(
   VoidCallback? onOpenInEditor,
   String? editorName,
 
-  /// Whether ⌥⌘R and ⌘O open this session's folder, and the tooltips of
-  /// [onReveal]'s and [onOpenInEditor]'s buttons name them: they open the
-  /// folder of what the centre shows (task 595).
+  /// Whether the shortcuts of the folder, ⌥⌘R and ⌘O by default, open this
+  /// session's, and the tooltips of [onReveal]'s and [onOpenInEditor]'s
+  /// buttons name them: they open the folder of what the centre shows (task
+  /// 595).
   bool keysOpenFolder = false,
 }) {
   final theme = Theme.of(context);
   final words = AppLocalizations.of(context)!;
+  final values = WindowValues.of(context);
   return [
     // First: the one action that adds a row rather than changes this one.
     if (onNewSession != null)
@@ -3282,7 +3289,10 @@ List<Widget> _sessionButtons(
           finderSign(theme.brightness),
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        tooltip: revealFolderLabel(words, keys: keysOpenFolder),
+        tooltip: revealFolderLabel(
+          words,
+          keys: keysOpenFolder ? values.keys(WindowAction.revealFolder) : null,
+        ),
         act: Act(OwnerAction.folderReveal, session: session),
         onPressed: onReveal,
       ),
@@ -3293,7 +3303,11 @@ List<Widget> _sessionButtons(
           codeSign(theme.brightness),
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        tooltip: openInEditorLabel(words, editorName, keys: keysOpenFolder),
+        tooltip: openInEditorLabel(
+          words,
+          editorName,
+          keys: keysOpenFolder ? values.keys(WindowAction.openInEditor) : null,
+        ),
         act: Act(OwnerAction.folderEdit, session: session),
         onPressed: onOpenInEditor,
       ),

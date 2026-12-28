@@ -12,6 +12,7 @@ import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/held_plates.dart';
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart';
@@ -121,6 +122,7 @@ void main() {
     Map<int, String> steps = const {},
     bool archiveFails = false,
     Size size = const Size(900, 3000),
+    WindowValues values = const WindowValues(),
   }) async {
     final root = Directory.systemTemp.createTempSync('saqlume-working');
     addTearDown(() => root.deleteSync(recursive: true));
@@ -179,33 +181,36 @@ void main() {
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: localizationDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: BlockColoursScope(
-          chosen: const {
-            CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.sky),
-            CompactBlockKind.trackerBacklog: DrawerColour.hue(
-              SectionHue.violet,
-            ),
-            CompactBlockKind.trackerDeferred: DrawerColour.hue(
-              SectionHue.yellow,
-            ),
-          },
-          onChoose: (_, _) {},
-          session: null,
-          child: Material(
-            child: StatefulBuilder(
-              builder: (context, setState) => ListenableBuilder(
-                listenable: book,
-                builder: (context, _) => TrackerWorkingView(
-                  book: book,
-                  project: project,
-                  page: page,
-                  onPage: (change) => setState(() => page = change(page)),
-                  onOpen: opened.add,
-                  steps: steps,
+      WindowValuesScope(
+        values: values,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: BlockColoursScope(
+            chosen: const {
+              CompactBlockKind.trackerWorking: DrawerColour.hue(SectionHue.sky),
+              CompactBlockKind.trackerBacklog: DrawerColour.hue(
+                SectionHue.violet,
+              ),
+              CompactBlockKind.trackerDeferred: DrawerColour.hue(
+                SectionHue.yellow,
+              ),
+            },
+            onChoose: (_, _) {},
+            session: null,
+            child: Material(
+              child: StatefulBuilder(
+                builder: (context, setState) => ListenableBuilder(
+                  listenable: book,
+                  builder: (context, _) => TrackerWorkingView(
+                    book: book,
+                    project: project,
+                    page: page,
+                    onPage: (change) => setState(() => page = change(page)),
+                    onOpen: opened.add,
+                    steps: steps,
+                  ),
                 ),
               ),
             ),
@@ -292,6 +297,17 @@ void main() {
     expect(of(30), CompactBlockKind.trackerArchive);
   });
 
+  testAtNow('tracker.closed_shown: what is done stands that long, and the '
+      'heading says how long', (tester) async {
+    await show(
+      tester,
+      archive: [row(30)],
+      values: WindowValues.fromJson({'tracker.closed_shown': 48})!,
+    );
+    expect(find.text(words.projectPageDone(48, 1)), findsOneWidget);
+    expect(find.text('Done in 48 hours · 1'), findsOneWidget);
+  });
+
   testAtNow('a group folds by a press, kept in the layout and told to the '
       'journal', (tester) async {
     await show(
@@ -311,13 +327,13 @@ void main() {
     expect(acts.last, containsPair('item', 10));
     expect(acts.last, containsPair('what', 'pending'));
 
-    await tester.tap(find.text(words.projectPageDone(1)));
+    await tester.tap(find.text(words.projectPageDone(24, 1)));
     await tester.pumpAndSettle();
     expect(drawn(tester), [10]);
     expect(page.doneFolded, isTrue);
 
     await tester.tap(find.text(words.trackerPendingFold(1)));
-    await tester.tap(find.text(words.projectPageDone(1)));
+    await tester.tap(find.text(words.projectPageDone(24, 1)));
     await tester.pumpAndSettle();
     expect(drawn(tester), [10, 11, 30]);
     expect(page, const ProjectPageLayout(tab: ProjectPageTab.working));
@@ -637,7 +653,7 @@ void main() {
       page = page.copyWith(view: view);
       await show(
         tester,
-        size: const Size(WindowLayout.centreMinimum, 3000),
+        size: const Size(480.0, 3000),
         items: [
           item(10, isEpic: true, more: {'title': 'A long title ' * 8}),
           item(

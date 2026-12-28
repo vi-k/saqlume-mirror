@@ -634,7 +634,7 @@ void main() {
       await book.stop(stubborn.runId);
 
       policy = AgentRunPolicy.deny;
-      for (var i = 0; i < RunJournal.keep; i += 1) {
+      for (var i = 0; i < 50; i += 1) {
         await book.ask(askOf());
       }
       expect(book.records.map((r) => r.runId), contains(stubborn.runId));
@@ -792,12 +792,12 @@ void main() {
     test('sessions together wait for no more than the window holds', () async {
       final book = await bookWith();
       // Two runs from each of six sessions: none is at its own limit.
-      for (var i = 0; i < RunBook.maxWaiting; i += 1) {
+      for (var i = 0; i < 12; i += 1) {
         await book.ask(
           askOf(session: 'session-${i ~/ 2}', argv: ['echo', '$i']),
         );
       }
-      expect(book.pending, hasLength(RunBook.maxWaiting));
+      expect(book.pending, hasLength(12));
       final written = journalText();
 
       await expectLater(
@@ -811,21 +811,21 @@ void main() {
         ),
       );
 
-      expect(book.pending, hasLength(RunBook.maxWaiting));
+      expect(book.pending, hasLength(12));
       expect(journalText(), written);
       // A run already waiting, asked again, is still that run.
       final again = await book.ask(
         askOf(session: 'session-0', argv: const ['echo', '0']),
       );
       expect(again.status, RunStatus.awaitingOwner);
-      expect(book.pending, hasLength(RunBook.maxWaiting));
+      expect(book.pending, hasLength(12));
     });
 
     test(
       'a session the owner allows is not held by the others\' waiting',
       () async {
         final book = await bookWith();
-        for (var i = 0; i < RunBook.maxWaiting; i += 1) {
+        for (var i = 0; i < 12; i += 1) {
           await book.ask(
             askOf(session: 'session-${i ~/ 2}', argv: ['echo', '$i']),
           );

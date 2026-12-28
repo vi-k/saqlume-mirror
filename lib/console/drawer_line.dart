@@ -565,7 +565,6 @@ final class _HandleButtonsState extends State<_HandleButtons> {
     final key = '${widget.name}-button-${button.key}';
     return Tooltip(
       message: button.tip,
-      waitDuration: const Duration(milliseconds: 600),
       child: MouseRegion(
         key: Key(key),
         cursor: SystemMouseCursors.click,

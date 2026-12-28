@@ -1290,6 +1290,7 @@ class _CentrePagesState extends State<CentrePages> {
                 .firstOrNull
                 ?.changes,
             spot: spot,
+            values: widget.window.values,
           );
         }
         final (:project, :number) = trackerChangesTabOf(path)!;
@@ -1313,6 +1314,7 @@ class _CentrePagesState extends State<CentrePages> {
             controller.snapshot?.trackers[project],
           ),
           spot: spot,
+          values: widget.window.values,
         );
       }();
 

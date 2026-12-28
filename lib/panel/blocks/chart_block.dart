@@ -312,7 +312,6 @@ class ChartFrame extends StatelessWidget {
                     alignment: AlignmentDirectional.centerStart,
                     child: Tooltip(
                       message: titleTooltip ?? '',
-                      waitDuration: const Duration(milliseconds: 600),
                       child: Text(
                         title,
                         maxLines: 1,
@@ -340,7 +339,6 @@ class ChartFrame extends StatelessWidget {
                       padding: const EdgeInsetsDirectional.only(start: 4),
                       child: Tooltip(
                         message: valueTooltip ?? '',
-                        waitDuration: const Duration(milliseconds: 600),
                         child: Text(
                           value.text,
                           maxLines: 1,

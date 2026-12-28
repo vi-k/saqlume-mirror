@@ -691,7 +691,7 @@ extension HelperRouteRequest {
             // What the setting may not be is refused by the route, in words.
             try requireKeys(
                 payload, kind: kind, required: ["key"],
-                optional: ["value", "from", "reset", "preview", "loss_told", "keep_numbers", "quote", "why"])
+                optional: ["value", "from", "reset", "preview", "loss_told", "keep_numbers", "swap", "quote", "why"])
             return .setSetting(SettingChangeRequest(
                 key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
                 from: payload["from"].flatMap { $0 == .null ? nil : $0 },
@@ -699,6 +699,7 @@ extension HelperRouteRequest {
                 preview: try nullable(payload["preview"], flag) ?? false,
                 lossTold: try nullable(payload["loss_told"], flag) ?? false,
                 keepNumbers: try nullable(payload["keep_numbers"], flag) ?? false,
+                swap: try nullable(payload["swap"]) { try string($0, maximum: 1_024) },
                 quote: try nullable(payload["quote"], trackerText), why: try nullable(payload["why"], trackerText)))
         case .answerSettingAsk:
             try requireKeys(payload, kind: kind, required: ["id", "change"])

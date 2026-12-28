@@ -3,9 +3,11 @@ import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../core/native/native_control.dart';
 import '../core/platform/platform_keys.dart';
 import '../markdown/md_copy.dart';
 import 'console_table.dart';
@@ -54,12 +56,27 @@ final class ConsoleTableCells implements TerminalPress {
     required this._color,
     required this._isLink,
     this._onChoose,
-  });
+    this._askDoubleClick = _hostDoubleClick,
+  }) {
+    _askWait();
+  }
+
+  static Future<Duration?> _hostDoubleClick() =>
+      const NativeControl().doubleClickInterval();
 
   final Terminal _terminal;
   final TerminalController _controller;
   final Color Function() _color;
   final bool Function(CellOffset cell) _isLink;
+
+  /// How soon a click after the last is its second, as the owner set it in
+  /// the system; asked again at each press, for they may change it any time.
+  final Future<Duration?> Function() _askDoubleClick;
+  var _doubleClick = kDoubleTapTimeout;
+
+  void _askWait() => unawaited(
+    _askDoubleClick().then((wait) => _doubleClick = wait ?? _doubleClick),
+  );
 
   /// Called as cells are chosen.
   final VoidCallback? _onChoose;
@@ -93,6 +110,7 @@ final class ConsoleTableCells implements TerminalPress {
     _framePress = null;
     _held = null;
     final now = clock.now();
+    _askWait();
     final table = consoleTableAt(_lines, cell.x, cell.y);
     if (table == null) {
       _last = null;
@@ -166,14 +184,14 @@ final class ConsoleTableCells implements TerminalPress {
   }
 
   /// How many clicks a press on [cell] makes: the next of the last, in the
-  /// same cell within half a second, as a terminal counts them.
+  /// same cell within the system's wait for a double click.
   int _clicksAt(ConsoleTable table, MdCell cell, DateTime now) {
     final last = _last;
     final clicks =
         last != null &&
             _sameTable(table, last.table) &&
             last.cell == cell &&
-            now.difference(last.at) < _multiClick
+            now.difference(last.at) < _doubleClick
         ? last.clicks + 1
         : 1;
     _last = (table: table, cell: cell, at: now, clicks: clicks);
@@ -295,7 +313,7 @@ final class ConsoleTableCells implements TerminalPress {
   void _letProgramGo(ConsoleTable table, CellOffset cell, DateTime now) {
     final heard = _heard;
     var at = cell;
-    if (heard != null && now.difference(heard.at) < _multiClick) {
+    if (heard != null && now.difference(heard.at) < _programsWait) {
       bool far(CellOffset c) =>
           (c.x - heard.cell.x).abs() > 1 || (c.y - heard.cell.y).abs() > 1;
       if (!far(cell)) {
@@ -430,8 +448,9 @@ final class ConsoleTableCells implements TerminalPress {
 
 String _verbatim(String text) => text;
 
-/// How soon a click after the last is its second, in Claude Code 2.1.322.
-const _multiClick = Duration(milliseconds: 500);
+/// How soon a click after the last is its second to the program, whatever
+/// the system says: in Claude Code 2.1.322.
+const _programsWait = Duration(milliseconds: 500);
 
 bool _sameTable(ConsoleTable a, ConsoleTable? b) =>
     b != null && a.top == b.top && a.left == b.left;

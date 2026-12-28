@@ -18,6 +18,7 @@ import '../core/model/host_sample.dart';
 import '../core/model/rate_limits.dart';
 import '../core/model/rule_catalogue.dart' show LoadBands;
 import '../core/model/settings.dart' show SleepMode;
+import '../core/model/window_values.dart';
 import '../core/native/native_control.dart' show StatusAgents;
 import '../core/platform/system_parts.dart';
 import '../l10n/app_localizations.dart';
@@ -422,22 +423,30 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
     SessionHeading heading,
   ) {
     final now = clock.now();
+    final values = WindowValues.of(context);
     final snapshot = widget.controller.snapshot;
     final logins = [
       if (heading.shows(StatusBarItem.limits))
         for (final login in limitsInSight(
           snapshot?.rateLimits ?? const [],
           now,
+          values,
         ))
           (AgentVendor.claude, login),
       if (heading.shows(StatusBarItem.codexLimits))
-        for (final login in limitsInSight([?snapshot?.codexRateLimits], now))
+        for (final login in limitsInSight(
+          [?snapshot?.codexRateLimits],
+          now,
+          values,
+        ))
           (AgentVendor.codex, login),
     ];
     _limitsTick?.cancel();
-    _limitsTick = switch (limitsNextChange([
-      for (final (_, login) in logins) login,
-    ], now)) {
+    _limitsTick = switch (limitsNextChange(
+      [for (final (_, login) in logins) login],
+      now,
+      values,
+    )) {
       final next? => Timer(next.difference(now), () {
         if (mounted) setState(() {});
       }),

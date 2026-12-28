@@ -38,11 +38,7 @@ final class CutLine extends StatelessWidget {
         final cut =
             cutLineWidth(context, words, style: style) > constraints.maxWidth;
         final line = cut
-            ? Tooltip(
-                message: tip ?? words.toPlainText(),
-                waitDuration: const Duration(milliseconds: 400),
-                child: text,
-              )
+            ? Tooltip(message: tip ?? words.toPlainText(), child: text)
             : text;
         return around?.call(line, cut: cut) ?? line;
       },

@@ -1,0 +1,215 @@
+{
+  "agents.asks_of_all": {
+    "default": 12,
+    "from": 1,
+    "to": 40
+  },
+  "agents.asks_of_session": {
+    "default": 3,
+    "from": 1,
+    "to": 10
+  },
+  "agents.commands_kept": {
+    "default": 50,
+    "from": 20,
+    "to": 500
+  },
+  "agents.picture_wait": {
+    "default": 120,
+    "from": 30,
+    "to": 150
+  },
+  "agents.pictures_kept": {
+    "default": 20,
+    "from": 1,
+    "to": 500
+  },
+  "changes.text_limit": {
+    "default": 8,
+    "from": 1,
+    "to": 64
+  },
+  "console.font_size": {
+    "default": 13,
+    "from": 8,
+    "to": 32
+  },
+  "console.history_commands": {
+    "default": 10000,
+    "from": 100,
+    "to": 100000
+  },
+  "console.scrollback": {
+    "default": 10000,
+    "from": 1000,
+    "to": 100000
+  },
+  "conversation.drafts_kept": {
+    "default": 30,
+    "from": 1,
+    "to": 365
+  },
+  "conversation.pictures_kept": {
+    "default": 1,
+    "from": 1,
+    "to": 30
+  },
+  "devices.start_wait": {
+    "default": 90,
+    "from": 30,
+    "to": 600
+  },
+  "files.search_limit": {
+    "default": 50000,
+    "from": 1000,
+    "to": 500000
+  },
+  "launch.recent": {
+    "default": 10,
+    "from": 1,
+    "to": 50
+  },
+  "limits.dim_after": {
+    "default": 60,
+    "from": 10,
+    "to": 10080
+  },
+  "limits.every": {
+    "default": 14,
+    "from": 5,
+    "to": 240
+  },
+  "limits.gone_after": {
+    "default": 1440,
+    "from": 60,
+    "to": 43200
+  },
+  "limits.on_return": {
+    "default": 5,
+    "from": 1,
+    "to": 240
+  },
+  "panel.changed_files": {
+    "default": 50,
+    "from": 10,
+    "to": 500
+  },
+  "panel.charts_span": {
+    "default": 1,
+    "from": 1,
+    "to": 24
+  },
+  "panel.commit_lines": {
+    "default": 14,
+    "from": 3,
+    "to": 60
+  },
+  "panel.lease_rows": {
+    "default": 5,
+    "from": 1,
+    "to": 30
+  },
+  "panel.tree_rows": {
+    "default": 200,
+    "from": 50,
+    "to": 2000
+  },
+  "pointer.card_linger": {
+    "default": 150,
+    "from": 100,
+    "to": 3000
+  },
+  "pointer.card_wait": {
+    "default": 250,
+    "from": 0,
+    "to": 3000
+  },
+  "pointer.tab_wait": {
+    "default": 600,
+    "from": 200,
+    "to": 3000
+  },
+  "pointer.tip_wait": {
+    "default": 600,
+    "from": 0,
+    "to": 3000
+  },
+  "routines.overdue_after": {
+    "default": 5,
+    "from": 1,
+    "to": 1440
+  },
+  "routines.overdue_alert": {
+    "default": 30,
+    "from": 1,
+    "to": 1440
+  },
+  "sessions.codex_prompt_wait": {
+    "default": 60,
+    "from": 10,
+    "to": 600
+  },
+  "sessions.removal_wait": {
+    "default": 30,
+    "from": 10,
+    "to": 600
+  },
+  "tracker.analytics_period": {
+    "default": "30_days",
+    "options": [
+      "7_days",
+      "30_days",
+      "all"
+    ]
+  },
+  "tracker.closed_shown": {
+    "default": 24,
+    "from": 1,
+    "to": 720
+  },
+  "tracker.drafts_kept": {
+    "default": 30,
+    "from": 1,
+    "to": 365
+  },
+  "tracker.unsaved_after": {
+    "default": 24,
+    "from": 1,
+    "to": 720
+  },
+  "window.centre_least": {
+    "default": 480,
+    "from": 320,
+    "to": 900
+  },
+  "window.height_least": {
+    "default": 480,
+    "from": 320,
+    "to": 900
+  },
+  "window.left_least": {
+    "default": 220,
+    "from": 160,
+    "to": 900
+  },
+  "window.left_most": {
+    "default": 480,
+    "from": 160,
+    "to": 900
+  },
+  "window.right_least": {
+    "default": 260,
+    "from": 200,
+    "to": 1000
+  },
+  "window.right_most": {
+    "default": 560,
+    "from": 200,
+    "to": 1000
+  },
+  "worktrees.fresh_for": {
+    "default": 60,
+    "from": 10,
+    "to": 43200
+  }
+}

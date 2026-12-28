@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../app/action_log.dart';
+import '../core/model/shortcut.dart';
 import '../core/platform/platform_keys.dart';
 
 /// Where one key of the console goes.
@@ -38,8 +39,8 @@ final class SearchHistory extends ConsoleKeyOutcome {
   final bool upward;
 }
 
-/// Option-Command-R in a terminal: the folder its shell stands in, in the
-/// Finder. The owner's word of 2026-10-22: «выбрать сочетание клавиш
+/// Option-Command-R in a terminal, or what the settings file has for it: the
+/// folder its shell stands in, in the Finder. The owner's word of 2026-10-22: «выбрать сочетание клавиш
 /// и показать его в начальной подсказке».
 final class RevealFolder extends ConsoleKeyOutcome {
   const RevealFolder();
@@ -148,11 +149,11 @@ BottomStep bottomStep({required bool open, required bool focused}) =>
 /// - Command-V is [PasteClipboard] where the console says [paste]: a
 ///   clipboard with no text is Control-V there. On Linux it is
 ///   Control-Shift-V ([linuxPaste], the system's when not given).
-/// - Option-Command-R is [RevealFolder] where the terminal says [reveal].
+/// - [reveal], the shortcut in force for it, is [RevealFolder]: Option-
+///   Command-R by default. By the key's place on Linux, as the menu's.
 /// - Command-F is [FindInHistory] where the console says [find].
 /// - On Linux ([linuxKeys], the system's when not given) Control-Shift
-///   stands for Command in Command-Up, -Down and -F, and Control-Alt-Shift-R
-///   for Option-Command-R.
+///   stands for Command in Command-Up, -Down and -F.
 /// - Control-Tab, with Shift or without, is [TurnCentre]: the window's.
 /// - Option-Left and Option-Right are xterm2's: on macOS its keytab says
 ///   them ESC b and ESC f, a word back and forward, as SwiftTerm did, and
@@ -175,7 +176,7 @@ ConsoleKeyOutcome consoleKey(
   bool history = false,
   bool atPrompt = false,
   bool paste = false,
-  bool reveal = false,
+  Shortcut? reveal,
   bool find = false,
   bool commandC = false,
   bool? linuxPaste,
@@ -244,16 +245,15 @@ ConsoleKeyOutcome consoleKey(
     if (!option && find && key == LogicalKeyboardKey.keyF) {
       return const FindInHistory();
     }
-    if (option && reveal && key == LogicalKeyboardKey.keyR) {
-      return const RevealFolder();
-    }
   }
-  if (reveal &&
-      command &&
-      option &&
-      !shift &&
-      !control &&
-      key == LogicalKeyboardKey.keyR) {
+  if (reveal != null &&
+      command == reveal.command &&
+      option == reveal.alt &&
+      shift == reveal.shift &&
+      control == reveal.control &&
+      ((linuxKeys ?? consolePastesWithControlShift)
+          ? event.physicalKey == reveal.physical
+          : key == reveal.logical)) {
     return const RevealFolder();
   }
   // Linux: Control-Shift-V, as in Konsole, is what Command-V is on the
@@ -292,7 +292,7 @@ final _editing = {
 /// and go to the menu bar when it declines, as any other key with Command.
 /// With [_atPrompt], Shift-Return asks it: see [consoleKey].
 /// With [_paste], Command-V's press calls it instead of xterm2's paste.
-/// With [_reveal], Option-Command-R's press calls it.
+/// With [_reveal], the press of [_revealKeys] calls it.
 /// With [_finds], Command-F's press asks the [FindInHistoryIntent] of the
 /// drawer around, and with none to ask the key is the menu bar's.
 /// Control-Tab's press and its repeats ask the window's [TurnCentreIntent];
@@ -309,6 +309,7 @@ final class ConsoleKeyRouter {
     this._atPrompt,
     this._paste,
     this._reveal,
+    this._revealKeys,
     this._finds = false,
     this._chosen,
     this._commandC,
@@ -321,6 +322,9 @@ final class ConsoleKeyRouter {
   final bool Function()? _atPrompt;
   final void Function()? _paste;
   final void Function()? _reveal;
+
+  /// The shortcut in force of [_reveal], asked at each press; null for none.
+  final Shortcut? Function()? _revealKeys;
   final bool _finds;
 
   /// Whether xterm2 has words chosen, which Command-C copies.
@@ -391,7 +395,7 @@ final class ConsoleKeyRouter {
       history: history,
       atPrompt: _atPrompt?.call() ?? false,
       paste: _paste != null,
-      reveal: _reveal != null,
+      reveal: _reveal == null ? null : _revealKeys?.call(),
       find: _finds,
       commandC: _copiesItself,
     );

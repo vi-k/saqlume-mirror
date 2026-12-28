@@ -585,7 +585,6 @@ class _Plus extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Tooltip(
       message: AppLocalizations.of(context)!.lineCommentAdd,
-      waitDuration: buttonTooltipWait,
       child: Semantics(
         button: true,
         onTap: onPressed,

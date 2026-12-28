@@ -74,6 +74,36 @@ void main() {
     );
   });
 
+  /// Task 564: two lines name one shortcut.
+  test('a shortcut another has, and what one may be', () {
+    Map<String, Object?> taken(String kept) => {
+      'kind': 'taken',
+      'key': 'keys.history',
+      'found': '"cmd+t"',
+      'other': 'keys.terminal',
+      'kept': kept,
+    };
+    expect(
+      body(taken('"cmd+y"')),
+      'settings.conf, line 5: keys.history is cmd+t, which keys.terminal has '
+      'already. In force as before: cmd+y.',
+    );
+    expect(body(taken('""')), endsWith('It has no shortcut now.'));
+    expect(
+      body({
+        'kind': 'not_allowed',
+        'key': 'keys.history',
+        'found': '"alt+y"',
+        'kept': '"cmd+y"',
+        'allowed': {'kind': 'shortcut'},
+      }),
+      contains(
+        'keys.history is cmd with a letter, a digit or F1 to F12, such as '
+        'shift+cmd+n,',
+      ),
+    );
+  });
+
   test('Telegram on without a token: what comes first', () {
     expect(title('needs'), 'Telegram is not on');
     expect(

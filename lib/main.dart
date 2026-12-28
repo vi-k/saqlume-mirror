@@ -39,6 +39,7 @@ import 'core/ipc/unix_socket_transport.dart';
 import 'core/mcp/claude_mcp_registration.dart';
 import 'core/model/agent_session.dart' show AgentVendor;
 import 'core/model/settings.dart';
+import 'core/model/window_values.dart';
 import 'core/native/native_control.dart';
 import 'core/platform/host_commands.dart';
 import 'core/platform/linux_host.dart';
@@ -166,7 +167,11 @@ Future<void> main() async {
   final shells = ShellRuntime(
     shell: ownerShell,
     root: shellRoot,
-    history: HistoryBook(root: shellRoot, fishData: fishData),
+    history: HistoryBook(
+      root: shellRoot,
+      fishData: fishData,
+      values: () => window.layout.values,
+    ),
     environment: () => withSaqlumeRunBinKnown(
       () => shellEnvironment(
         home: home,
@@ -253,9 +258,13 @@ Future<void> main() async {
   final runs = underTests
       ? null
       : RunBook(
-          journal: await RunJournal.open(Directory(runsDirectoryPath())),
+          journal: await RunJournal.open(
+            Directory(runsDirectoryPath()),
+            values: () => window.layout.values,
+          ),
           consent: Consent(() => controller.settings.agentRunPolicy),
           spawn: spawnRun,
+          values: () => window.layout.values,
           // What a terminal of the owner's would give the command, with the
           // PATH his login shell has: the one a bare `node` is found on.
           // Asked now, once; a run allowed before the answer waits for it.
@@ -274,6 +283,7 @@ Future<void> main() async {
       : TrackerSaving(
           git: gitRunner(git),
           pusher: TrackerPush(git: git).push,
+          values: window.values,
           environment: () => ownerPushEnvironment(
             console: consoleVariables,
             shell: ownerShell,
@@ -281,12 +291,15 @@ Future<void> main() async {
         );
   // The pictures agents ask for under «ask», waiting for the owner on the
   // plaque the runs use. Only where the desk below answers.
-  final captures = runs == null ? null : CaptureBook();
+  final captures = runs == null
+      ? null
+      : CaptureBook(values: () => window.layout.values);
   // The prompts macOS shows in Saqlume's name, on that same plaque while
   // they are up. Only where the desk below hears of them.
   final privacyPrompts = runs == null ? null : PrivacyPromptBook();
   controller = AppController(
     client: client,
+    values: window.values,
     appVersion: version,
     // The centre opens on what it showed when the window was last closed.
     section: stored != null && centreJob == null
@@ -379,6 +392,7 @@ Future<void> main() async {
         readClaudeTrust(folder, claudeConfig(), home: home),
     trustClaude: (folder) => writeClaudeTrust(folder, claudeConfig()),
     owePollLimits: window.owePollLimits,
+    values: () => window.layout.values,
   );
   await launches.load();
   // The window's settings and the settings file, for the app's life. Not in
@@ -433,6 +447,7 @@ Future<void> main() async {
         picture: native.capturePng,
         directory: Directory(captureDirectoryPath()),
         now: DateTime.now,
+        values: () => window.layout.values,
       ),
       facts: AppFacts(
         pid: pid,
@@ -483,6 +498,7 @@ Future<void> main() async {
         controller: controller,
         consoles: ConsoleConductor(
           runtime: ConsoleRuntime(
+            values: () => window.layout.values,
             spawn: spawnFlutterPty,
             claude: claude.find,
             claudeShell: claude.shell,
@@ -495,12 +511,14 @@ Future<void> main() async {
             brightness: () => _shownBrightness(controller, remembered),
             remove: (job) => removeClaudeJob(
               job,
+              patience: window.layout.values.time(WindowNumber.removalWait),
               claude: claude.find,
               environment: consoleVariables,
               home: home,
             ),
             unload: (job) => unloadClaudeJob(
               job,
+              patience: window.layout.values.time(WindowNumber.removalWait),
               claude: claude.find,
               environment: consoleVariables,
               home: home,
@@ -511,6 +529,7 @@ Future<void> main() async {
                 : (brightness) async => claudeThemes.install(brightness),
             removeThread: (thread) => removeCodexThread(
               thread,
+              patience: window.layout.values.time(WindowNumber.removalWait),
               codex: codex.find,
               environment: consoleVariables,
               home: home,
@@ -547,6 +566,7 @@ LimitsPoller _limitsPoller(
   WindowController window,
 ) {
   final poller = LimitsPoller(
+    values: () => window.layout.values,
     targets: () {
       if (!controller.isConnected || controller.snapshot == null) return null;
       if (!launches.memory.pollLimits) return const [];

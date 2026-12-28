@@ -18,7 +18,7 @@ answer is waited for ten seconds: every route answers at once, `run_in_app`
 too — a run the owner has yet to allow is answered `awaiting_owner`, and its
 end is asked for later with `describe_run`. A capture is the exception: the
 owner may be asked about it first, and the window waits two minutes for his
-answer, so `capture_screen` is waited for 130 seconds.
+answer, two and a half at most, so `capture_screen` is waited for 165 seconds.
 
 No dependencies beyond the standard library, like `register-helper.py`.
 """
@@ -31,7 +31,7 @@ import time
 MAC_SOCKET = os.path.expanduser("~/Library/Application Support/Saqlume/run/helper.sock")
 PROTOCOL_VERSION = 1
 PATIENCE_SECONDS = 10
-CAPTURE_PATIENCE_SECONDS = 130
+CAPTURE_PATIENCE_SECONDS = 165
 BRIEF_PATIENCE_SECONDS = 60
 USAGE = "usage: saqlume-ask.py <type> ['<json payload>']"
 

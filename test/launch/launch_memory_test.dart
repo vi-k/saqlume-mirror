@@ -234,7 +234,6 @@ void main() {
         memory = memory.launched('$home/p$hour', first, at(hour));
       }
 
-      expect(LaunchMemory.keptLaunches, 10);
       expect(
         [for (final launch in memory.launches) launch.folder],
         [for (var hour = 11; hour >= 2; hour--) '$home/p$hour'],

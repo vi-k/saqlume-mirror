@@ -3081,7 +3081,6 @@ final class _SessionSuggestionsState extends State<SessionSuggestions> {
           : (keysAreLinux
                 ? words.sessionWordsSuggestionTipLinux
                 : words.sessionWordsSuggestionTip),
-      waitDuration: const Duration(milliseconds: 600),
       child: MouseRegion(
         cursor: pressed == null ? MouseCursor.defer : SystemMouseCursors.click,
         onEnter: (_) => setState(() => _over = index),
@@ -3271,11 +3270,7 @@ final class _Explained extends StatelessWidget {
         child: child,
       ),
     ),
-    null => Tooltip(
-      message: says,
-      waitDuration: const Duration(milliseconds: 600),
-      child: child,
-    ),
+    null => Tooltip(message: says, child: child),
   };
 }
 

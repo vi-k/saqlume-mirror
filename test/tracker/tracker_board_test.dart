@@ -287,7 +287,7 @@ void main() {
   ) async {
     for (final (kept, left) in [
       (null, ['Old 30']),
-      (trackerDoneKept, <String>[]),
+      (const Duration(hours: 24), <String>[]),
     ]) {
       var at = now;
       await tester.pumpWidget(const SizedBox.shrink());
@@ -364,10 +364,10 @@ void main() {
           tester,
           items: {a: []},
           archive: {a: done()},
-          doneKept: trackerDoneKept,
+          doneKept: const Duration(hours: 24),
         ),
       );
-      expect(find.text(words.projectPageDone(1)), findsOne);
+      expect(find.text(words.projectPageDone(24, 1)), findsOne);
       expect(drawn(tester), isEmpty);
     });
 

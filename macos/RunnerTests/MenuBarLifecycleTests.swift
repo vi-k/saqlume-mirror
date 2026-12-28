@@ -162,7 +162,7 @@ final class MenuBarLifecycleTests: XCTestCase {
     let channel = try XCTUnwrap(delegate.nativeControl)
     for (method, arguments) in [
       ("setWindowTitle", ["title": "saqlume — Обзор"] as [String: Any]),
-      ("setMinimumWindowWidth", ["width": 745.0]),
+      ("setMinimumWindowSize", ["width": 745.0, "height": 480.0]),
       (
         "setMenuWords",
         [

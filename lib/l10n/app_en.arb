@@ -1179,10 +1179,10 @@
   "@trackerEpicNoTasks": {
     "description": "The one line of the Tasks tab of an epic's page while the epic has none to show."
   },
-  "projectPageDone": "Done in 24 hours · {count}",
+  "projectPageDone": "{hours, plural, one{Done in an hour} other{Done in {hours} hours}} · {count}",
   "@projectPageDone": {
-    "description": "The heading at the foot of the tab In Progress of a project's page, over the tasks done and the epics closed within the last 24 hours: how many. A press folds them.",
-    "placeholders": {"count": {"type": "int"}}
+    "description": "The heading at the foot of the tab In Progress of a project's page, over the tasks done and the epics closed within the last hours, a setting: how many. A press folds them.",
+    "placeholders": {"hours": {"type": "int"}, "count": {"type": "int"}}
   },
   "projectPageNewSession": "New session",
   "@projectPageNewSession": {
@@ -4716,6 +4716,45 @@
   },
   "settingsProblemAgainst": "settings.conf, line {line}: {key} is {found}, and it has to be {side, select, below{below} above{above} at_most{at most} other{at least}} {other}, which is {otherFound}. In force as before: {kept} and {otherKept}.",
   "@settingsProblemAgainst": {"description": "Two settings that bound each other do not agree: the line of the one named first; {side} is below, above, at_most or at_least.", "placeholders": {"line": {"type": "int"}, "key": {"type": "String"}, "found": {"type": "String"}, "side": {"type": "String"}, "other": {"type": "String"}, "otherFound": {"type": "String"}, "kept": {"type": "String"}, "otherKept": {"type": "String"}}},
+  "settingsProblemTaken": "settings.conf, line {line}: {key} is {found}, which {other} has already. In force as before: {kept}.",
+  "@settingsProblemTaken": {
+    "description": "A shortcut two settings name: the one named first keeps it, and the line of the other does nothing.",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      },
+      "key": {
+        "type": "String"
+      },
+      "found": {
+        "type": "String"
+      },
+      "other": {
+        "type": "String"
+      },
+      "kept": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsProblemTakenNone": "settings.conf, line {line}: {key} is {found}, which {other} has already. It has no shortcut now.",
+  "@settingsProblemTakenNone": {
+    "description": "settingsProblemTaken where the setting is left with no shortcut.",
+    "placeholders": {
+      "line": {
+        "type": "int"
+      },
+      "key": {
+        "type": "String"
+      },
+      "found": {
+        "type": "String"
+      },
+      "other": {
+        "type": "String"
+      }
+    }
+  },
   "settingsProblemUnknown": "settings.conf, line {line}: {key}. It changes nothing.",
   "@settingsProblemUnknown": {
     "description": "A key that is no setting.",
@@ -4840,6 +4879,18 @@
   "settingsAllowedFlag": "true or false",
   "@settingsAllowedFlag": {
     "description": "What a setting may be."
+  },
+  "settingsAllowedShortcut": "{modifiers} with a letter, a digit or F1 to F12, such as {example}, and not one that something else needs",
+  "@settingsAllowedShortcut": {
+    "description": "What a setting may be: a shortcut of the window's menu. {modifiers} is cmd, or ctrl+shift on Linux.",
+    "placeholders": {
+      "modifiers": {
+        "type": "String"
+      },
+      "example": {
+        "type": "String"
+      }
+    }
   },
   "settingsAllowedChoice": "one of: {options}",
   "@settingsAllowedChoice": {
@@ -5198,9 +5249,10 @@
   "@failureEmulatorNotStarted": {
     "description": "Under a stopped emulator's row after «Start the emulator»: macOS refused to run the SDK's `emulator`."
   },
-  "failureEmulatorSlow": "The emulator has not shown up in adb for 90 seconds",
+  "failureEmulatorSlow": "The emulator has not shown up in adb for {seconds} seconds",
   "@failureEmulatorSlow": {
-    "description": "Under a stopped emulator's row 90 seconds after «Start the emulator» when adb still lists no emulator of that AVD: it may still be booting, or it closed."
+    "description": "Under a stopped emulator's row so many seconds after «Start the emulator» (a setting, 30 to 600) when adb still lists no emulator of that AVD: it may still be booting, or it closed.",
+    "placeholders": {"seconds": {"type": "int"}}
   },
   "failureEmulatorRefused": "The window did not take this AVD's name",
   "@failureEmulatorRefused": {
@@ -5222,9 +5274,10 @@
   "@failureSimulatorNotStarted": {
     "description": "Under an iOS simulator's row after a press on it or «Start the simulator»: `simctl boot` or opening it in Simulator failed."
   },
-  "failureSimulatorSlow": "The simulator has not booted in 90 seconds",
+  "failureSimulatorSlow": "The simulator has not booted in {seconds} seconds",
   "@failureSimulatorSlow": {
-    "description": "Under an iOS simulator's row 90 seconds after «Start the simulator» when the helper still lists it as stopped."
+    "description": "Under an iOS simulator's row so many seconds after «Start the simulator» (a setting, 30 to 600) when the helper still lists it as stopped.",
+    "placeholders": {"seconds": {"type": "int"}}
   },
   "failureSimulatorRefused": "The window did not take this simulator's UDID",
   "@failureSimulatorRefused": {
@@ -5941,29 +5994,13 @@
   "@bottomStrip": {
     "description": "The word in the middle of the strip across the window under an agent's console: the project's terminal is under it, the owner's login shell in the session's folder. A press opens or closes it; the strip is dragged to size it."
   },
-  "bottomStripKey": "⌘J",
-  "@bottomStripKey": {
-    "description": "The key shown on the right of the terminal's strip: Command-J opens, focuses and hides the terminal. The same in every language."
-  },
-  "bottomStripKeyLinux": "Ctrl+Shift+J",
-  "@bottomStripKeyLinux": {
-    "description": "On Linux, bottomStripKey with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
-  },
-  "bottomHistoryHint": "This session's history is empty · ⌘↑ for the project's history · ⌥⌘R for Finder",
+  "bottomHistoryHint": "This session's history is empty",
   "@bottomHistoryHint": {
-    "description": "Written faint on the first line of the terminal under an agent's console, above the shell's first prompt, when the up arrow has nothing to give: the session's terminal has kept no command yet, while the project's other terminals have. Command-Up opens the project's history there. The keys are written the same in every language."
+    "description": "First part of the faint line above the first prompt of the terminal under an agent's console: the up arrow has nothing to give, for the session's terminal has kept no command yet, while the project's other terminals have. hintProjectHistory and hintReveal go on after « · »."
   },
-  "bottomHistoryHintLinux": "This session's history is empty · Ctrl+Shift+↑ for the project's history · Ctrl+Alt+Shift+R for the file manager",
-  "@bottomHistoryHintLinux": {
-    "description": "On Linux, bottomHistoryHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
-  },
-  "bottomHistoryKeptHint": "↑ for the session's history · ⌘↑ for the project's history · ⌥⌘R for Finder",
+  "bottomHistoryKeptHint": "↑ for the session's history",
   "@bottomHistoryKeptHint": {
-    "description": "Written faint on the first line of the terminal under an agent's console, above the shell's first prompt, once the session's terminal has kept commands: the up arrow goes through the session's own, Command-Up opens the project's. The keys are written the same in every language."
-  },
-  "bottomHistoryKeptHintLinux": "↑ for the session's history · Ctrl+Shift+↑ for the project's history · Ctrl+Alt+Shift+R for the file manager",
-  "@bottomHistoryKeptHintLinux": {
-    "description": "On Linux, bottomHistoryKeptHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+    "description": "First part of the faint line above the first prompt of the terminal under an agent's console: the up arrow goes through the commands the session's terminal has kept. hintProjectHistory and hintReveal go on after « · »."
   },
   "historyTitle": "Project history · {project}",
   "@historyTitle": {
@@ -6350,9 +6387,10 @@
   "@settingsLaunchPollLimits": {
     "description": "The switch under the logins on the Launch card of Settings: whether saqlume itself asks for the limits shown in the status bar."
   },
-  "settingsLaunchPollLimitsMeans": "While the window is in sight, once in 14 minutes saqlume starts claude for each login shown, and codex, for a second or two. It spends none of the limits.",
+  "settingsLaunchPollLimitsMeans": "While the window is in sight, {minutes, plural, one{once a minute} other{once in {minutes} minutes}} saqlume starts claude for each login shown, and codex, for a second or two. It spends none of the limits.",
   "@settingsLaunchPollLimitsMeans": {
-    "description": "Under settingsLaunchPollLimits: what it does and how often. claude and codex are the programs' names."
+    "description": "Under settingsLaunchPollLimits: what it does and how often, a setting. claude and codex are the programs' names.",
+    "placeholders": {"minutes": {"type": "int"}}
   },
   "settingsLaunchNoWord": "This folder's name gives no word: {path}",
   "@settingsLaunchNoWord": {
@@ -6485,13 +6523,9 @@
       }
     }
   },
-  "agentsNewSession": "New session (⌘N)",
+  "agentsNewSession": "New session",
   "@agentsNewSession": {
     "description": "The tooltip of «+» in the heading of the agents block: it asks a folder and opens the new session dialog, as ⌘N does."
-  },
-  "agentsNewSessionLinux": "New session (Ctrl+Shift+N)",
-  "@agentsNewSessionLinux": {
-    "description": "On Linux, agentsNewSession with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "menuFile": "File",
   "@menuFile": {
@@ -6671,13 +6705,9 @@
   "@rowActionPrepareIphone": {
     "description": "Tooltip of the wrench on the row of a paired iPhone not yet prepared for debugging."
   },
-  "agentsNewTerminal": "New terminal (⌘T)",
+  "agentsNewTerminal": "New terminal",
   "@agentsNewTerminal": {
     "description": "The tooltip of the button beside «+» in the heading of the agents block, and of «+» on the heading of the terminals' section: a terminal with no agent, the owner's login shell in the centre, opened in the home folder, as ⌘T does."
-  },
-  "agentsNewTerminalLinux": "New terminal (Ctrl+Shift+T)",
-  "@agentsNewTerminalLinux": {
-    "description": "On Linux, agentsNewTerminal with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "agentsTerminals": "Terminals",
   "@agentsTerminals": {
@@ -6725,29 +6755,58 @@
       }
     }
   },
-  "terminalRevealHint":"⌥⌘R shows this folder in Finder",
+  "terminalRevealHint": "{keys} shows this folder in Finder",
   "@terminalRevealHint": {
-    "description": "A faint line above the first prompt of a terminal, with no agent or under an agent's console, where there is no project history to name: Option-Command-R shows the folder the shell stands in, in a window of the Finder. The keys are written the same in every language."
+    "description": "The faint line above the first prompt of a terminal, with no agent or under an agent's console, where there is no project history to name: {keys}, the shortcut in force, shows the folder the shell stands in, in a window of the Finder.",
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
   },
-  "terminalRevealHintLinux": "Ctrl+Alt+Shift+R shows this folder in the file manager",
+  "terminalRevealHintLinux": "{keys} shows this folder in the file manager",
   "@terminalRevealHintLinux": {
-    "description": "On Linux, terminalRevealHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+    "description": "terminalRevealHint on Linux.",
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
   },
-  "terminalHistoryHint": "This terminal's history is empty · ⌘↑ for the project's history · ⌥⌘R for Finder",
+  "terminalHistoryHint": "This terminal's history is empty",
   "@terminalHistoryHint": {
-    "description": "A faint line above the first prompt of a terminal with no agent standing in a project with commands, while the terminal's own history is empty."
+    "description": "First part of the faint line above the first prompt of the terminal with no agent: the project has commands, and the terminal has kept none of its own yet. hintProjectHistory and hintReveal go on after « · »."
   },
-  "terminalHistoryHintLinux": "This terminal's history is empty · Ctrl+Shift+↑ for the project's history · Ctrl+Alt+Shift+R for the file manager",
-  "@terminalHistoryHintLinux": {
-    "description": "On Linux, terminalHistoryHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
-  },
-  "terminalHistoryKeptHint": "↑ for the terminal's history · ⌘↑ for the project's history · ⌥⌘R for Finder",
+  "terminalHistoryKeptHint": "↑ for the terminal's history",
   "@terminalHistoryKeptHint": {
-    "description": "A faint line above the first prompt of a terminal with no agent standing in a project with commands, once the terminal's own history has some."
+    "description": "First part of the faint line above the first prompt of the terminal with no agent: the up arrow goes through the commands the terminal has kept. hintProjectHistory and hintReveal go on after « · »."
   },
-  "terminalHistoryKeptHintLinux": "↑ for the terminal's history · Ctrl+Shift+↑ for the project's history · Ctrl+Alt+Shift+R for the file manager",
-  "@terminalHistoryKeptHintLinux": {
-    "description": "On Linux, terminalHistoryKeptHint with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
+  "hintProjectHistory": "{keys} for the project's history",
+  "@hintProjectHistory": {
+    "description": "Second part of the faint line above a terminal's first prompt: {keys}, Command-Up or Linux's, opens the project's history.",
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
+  },
+  "hintReveal": "{keys} for Finder",
+  "@hintReveal": {
+    "description": "Last part of the faint line above a terminal's first prompt: {keys}, the shortcut in force, shows the folder in the Finder. Left out where the owner has none for it.",
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
+  },
+  "hintRevealLinux": "{keys} for the file manager",
+  "@hintRevealLinux": {
+    "description": "hintReveal on Linux.",
+    "placeholders": {
+      "keys": {
+        "type": "String"
+      }
+    }
   },
   "terminalCardAsleep": "Not started: the shell starts when you go into the terminal",
   "@terminalCardAsleep": {
@@ -6836,40 +6895,6 @@
   "sectionCardHidden": "The section is hidden",
   "@sectionCardHidden": {
     "description": "On the card of a section the owner hid with the eye button."
-  },
-  "rowActionOpenInEditor": "Open in {editor} (⌘O)",
-  "@rowActionOpenInEditor": {
-    "description": "Tooltip of the </> button in a session's card when saqlume knows which code editor to open its folder with: the remembered one or the only one there is. {editor} is the editor's application name, such as Visual Studio Code. The key opens the folder of what the centre shows, so it is named only on the card of the session in the centre and on a project's page; elsewhere the button says worktreeOpenInEditor.",
-    "placeholders": {
-      "editor": {
-        "type": "String"
-      }
-    }
-  },
-  "rowActionOpenInEditorLinux": "Open in {editor} (Ctrl+Shift+O)",
-  "@rowActionOpenInEditorLinux": {
-    "description": "On Linux, rowActionOpenInEditor with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view.",
-    "placeholders": {
-      "editor": {
-        "type": "String"
-      }
-    }
-  },
-  "rowActionOpenInCodeEditor": "Open in a code editor (⌘O)",
-  "@rowActionOpenInCodeEditor": {
-    "description": "Tooltip of the </> button in a session's card when saqlume will ask which of several code editors to open its folder with. The key opens the folder of what the centre shows, so it is named only on the card of the session in the centre and on a project's page; elsewhere the button says worktreeOpenInCodeEditor."
-  },
-  "rowActionOpenInCodeEditorLinux": "Open in a code editor (Ctrl+Shift+O)",
-  "@rowActionOpenInCodeEditorLinux": {
-    "description": "On Linux, rowActionOpenInCodeEditor with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
-  },
-  "rowActionRevealSessionFolder": "Show in Finder (⌥⌘R)",
-  "@rowActionRevealSessionFolder": {
-    "description": "Tooltip of the folder button in a session's card: the session's folder in a Finder window. The key opens the folder of what the centre shows, so it is named only on the card of the session in the centre and on a project's page; elsewhere the button says rowActionRevealInFinder."
-  },
-  "rowActionRevealSessionFolderLinux": "Show in File Manager (Ctrl+Alt+Shift+R)",
-  "@rowActionRevealSessionFolderLinux": {
-    "description": "On Linux, rowActionRevealSessionFolder with the keys and the file manager of Linux (task 111): Command is Control-Shift over a console and Control in a click or a view."
   },
   "fileSearchLooking": "Looking for {name}…",
   "@fileSearchLooking": {
@@ -7188,9 +7213,10 @@
       }
     }
   },
-  "worktreeCardFresh": "Fresh: for an hour after git moves, it stays above the line and has no bin",
+  "worktreeCardFresh": "Fresh: for {duration} after git moves, it stays above the line and has no bin",
   "@worktreeCardFresh": {
-    "description": "Card of a row of the Worktree block, for a worktree git moved in less than an hour ago: it does not fold away under the line of quiet worktrees and cannot be removed yet."
+    "description": "Card of a row of the Worktree block, for a worktree git moved in not long ago, how long is a setting: it does not fold away under the line of quiet worktrees and cannot be removed yet.",
+    "placeholders": {"duration": {"type": "String", "example": "1 h"}}
   },
   "worktreeCardAhead": "Commits of its own, not in {base}: {count}",
   "@worktreeCardAhead": {
@@ -12690,10 +12716,10 @@
     "description": "Card of the tracker's saving: the tracker changed since it was last saved, at the time given.",
     "placeholders": {"time": {"type": "String"}}
   },
-  "trackerSavingCardStale": "Changes unsaved for over a day. Last saved: {time}",
+  "trackerSavingCardStale": "Changes unsaved for over {duration}. Last saved: {time}",
   "@trackerSavingCardStale": {
-    "description": "Card of the tracker's saving, amber: changes have waited for over a day.",
-    "placeholders": {"time": {"type": "String"}}
+    "description": "Card of the tracker's saving, amber: changes have waited for longer than a setting says, a day at first.",
+    "placeholders": {"duration": {"type": "String", "example": "1 d"}, "time": {"type": "String"}}
   },
   "trackerSavingCardNever": "The tracker has not been saved to its repository yet",
   "@trackerSavingCardNever": {

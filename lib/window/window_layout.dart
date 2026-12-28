@@ -17,6 +17,7 @@ import '../core/model/conversation.dart' show HistoryFilter;
 import '../core/model/protocol_values.dart';
 import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
+import '../core/model/window_values.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_colour.dart';
@@ -142,6 +143,7 @@ final class WindowLayout {
     Map<String, List<String>> explorerOpen = const {},
     double changesWidth = defaultChangesWidth,
     PictureView pictureView = PictureView.diff,
+    WindowValues values = const WindowValues(),
   }) {
     final blocks = arrangedBlocks(left, tabs.entries);
     return WindowLayout._(
@@ -201,6 +203,7 @@ final class WindowLayout {
       changesWidth: changesWidth,
       pictureView: pictureView,
       settingsOwed: const {},
+      values: values,
     );
   }
 
@@ -257,19 +260,8 @@ final class WindowLayout {
     required this.changesWidth,
     required this.pictureView,
     required this.settingsOwed,
+    required this.values,
   });
-
-  // The limits the spec sets. The centre's is what keeps eighty columns of a
-  // console readable once the console moves into it.
-  // The left's least was 220, then 260 by the owner's word of 2026-11-06,
-  // «сделай у левой минимум 260», and 220 again by the owner's task of
-  // 2026-11-11, «уменьши минимальную ширину панели агентов», after a look
-  // at 200: «сделай 220 вместо 200».
-  static const leftMinimum = 220.0;
-  static const leftMaximum = 480.0;
-  static const rightMinimum = 260.0;
-  static const rightMaximum = 560.0;
-  static const centreMinimum = 480.0;
 
   /// What a divider takes from the row: its line alone. The owner's word of
   /// 2026-11-09, «можем разделитель сделать через Stack, чтобы он был сверху,
@@ -440,6 +432,10 @@ final class WindowLayout {
   /// (`WindowSettingsSync`, task 561). A press with no helper waits here for
   /// one, over a restart too.
   final Map<String, int> settingsOwed;
+
+  /// The window's numbers and shortcuts as the settings file has them
+  /// (task 564): nothing in the window changes one, so the copy only follows.
+  final WindowValues values;
 
   /// Whether the window keeps the journal of the owner's actions
   /// (`ActionLog.enabled`, task 355): it does until he turns it off in
@@ -876,10 +872,39 @@ final class WindowLayout {
   double get _rightNow => listsChanges ? changesWidth : rightWidth;
 
   /// The widths a side of the window may have.
-  static (double, double) limitsOf(WindowSide side) => switch (side) {
-    WindowSide.left => (leftMinimum, leftMaximum),
-    WindowSide.right => (rightMinimum, rightMaximum),
-  };
+  (double, double) limitsOf(WindowSide side) => _limitsBy(values, side);
+
+  static (double, double) _limitsBy(WindowValues values, WindowSide side) =>
+      switch (side) {
+        WindowSide.left => (
+          values[WindowNumber.leftLeast].toDouble(),
+          values[WindowNumber.leftMost].toDouble(),
+        ),
+        WindowSide.right => (
+          values[WindowNumber.rightLeast].toDouble(),
+          values[WindowNumber.rightMost].toDouble(),
+        ),
+      };
+
+  /// What the centre keeps while there is any room to keep it in.
+  double get _centreLeast => values[WindowNumber.centreLeast].toDouble();
+
+  /// The least of [number] in a window that has no room for it: a size the
+  /// owner made larger than the default gives way down to the default.
+  double _yielding(WindowNumber number) =>
+      math.min(values[number], number.byDefault).toDouble();
+
+  /// [values] as the file has them now, each side moved inside its limits.
+  WindowLayout withValues(WindowValues values) => copyWith(
+    values: values,
+    leftWidth: _inside(leftWidth, values, WindowSide.left),
+    rightWidth: _inside(rightWidth, values, WindowSide.right),
+  );
+
+  static double _inside(double width, WindowValues values, WindowSide side) {
+    final (least, most) = _limitsBy(values, side);
+    return width.clamp(least, most);
+  }
 
   /// Read through the panel's own arrangement, so a row missing from [rows]
   /// comes back with its default rather than vanishing.
@@ -908,7 +933,7 @@ final class WindowLayout {
     final drawn = fittedWidths(windowWidth);
     final other = side == WindowSide.left ? drawn.right : drawn.left;
     final room = windowWidth - _between - other;
-    final within = _within(width, minimum, maximum, room - centreMinimum);
+    final within = _within(width, minimum, maximum, room - _centreLeast);
     final list = side == WindowSide.right && listsChanges;
     var next = within;
     if (column != null && column > 0 && !list) {
@@ -927,14 +952,14 @@ final class WindowLayout {
   /// over: a side at a fraction of a point draws its divider's line blurred,
   /// and a point over is no column. [width] itself when no such point lies
   /// inside the side's limits and the centre's minimum.
-  static double _byColumns(
+  double _byColumns(
     double width,
     double room,
     double minimum,
     double maximum,
     double column,
   ) {
-    final most = math.min(maximum, room - centreMinimum);
+    final most = math.min(maximum, room - _centreLeast);
     final nearest = ((room - width) / column).round();
     for (final columns in [nearest, nearest - 1, nearest + 1]) {
       final side = (room - columns * column).floorToDouble();
@@ -2087,29 +2112,53 @@ final class WindowLayout {
       dividerWidth + (rightShut ? 0 : dividerWidth) + tabRailWidth;
 
   /// The narrowest the window may be: every visible area at its minimum,
-  /// and the column of tab buttons.
+  /// and the column of tab buttons. The host asks no more of a screen than
+  /// it has.
   double minimumWindowWidth() =>
-      centreMinimum +
+      _centreLeast +
       _between +
-      leftMinimum +
+      limitsOf(WindowSide.left).$1 +
       (rightShut ? 0 : limitsNow(WindowSide.right).$1);
+
+  /// The narrowest the areas are laid out at, in a window that has no room
+  /// for [minimumWindowWidth].
+  double leastDrawnWidth() =>
+      _yielding(WindowNumber.centreLeast) +
+      _between +
+      _yielding(WindowNumber.leftLeast) +
+      (rightShut ? 0 : _rightYielding);
+
+  double get _rightYielding => listsChanges
+      ? limitsNow(WindowSide.right).$1
+      : _yielding(WindowNumber.rightLeast);
 
   /// The widths the sides are drawn at in a window this wide. The owner's
   /// widths while they fit; when they do not, the right gives way first,
   /// down to its minimum, then the left. A window narrower than the minimum
-  /// — a frame restored on a smaller screen — draws them both at their
-  /// minimums and leaves the centre what is left.
+  /// — a frame restored on a smaller screen, minimums larger than the screen
+  /// — takes them, in the same order, down to where the defaults have them,
+  /// and leaves the centre what is left.
   ({double left, double right}) fittedWidths(double windowWidth) {
     var left = leftWidth;
     var right = rightShut ? 0.0 : _rightNow;
-    var short = left + right + _between + centreMinimum - windowWidth;
+    var short = left + right + _between + _centreLeast - windowWidth;
     if (short > 0 && !rightShut) {
       final given = math.min(short, right - limitsNow(WindowSide.right).$1);
       right -= given;
       short -= given;
     }
     if (short > 0) {
-      left -= math.min(short, left - leftMinimum);
+      final given = math.min(short, left - limitsOf(WindowSide.left).$1);
+      left -= given;
+      short -= given;
+    }
+    if (short > 0 && !rightShut) {
+      final given = math.min(short, right - _rightYielding);
+      right -= given;
+      short -= given;
+    }
+    if (short > 0) {
+      left -= math.min(short, left - _yielding(WindowNumber.leftLeast));
     }
     return (left: left, right: right);
   }
@@ -2118,7 +2167,7 @@ final class WindowLayout {
   /// sides, the dividers and the column of tab buttons leave it
   /// ([fittedWidths]).
   double centreWidth(double windowWidth) {
-    final width = math.max(windowWidth, minimumWindowWidth());
+    final width = math.max(windowWidth, leastDrawnWidth());
     final drawn = fittedWidths(width);
     return width - drawn.left - drawn.right - _between;
   }
@@ -2234,6 +2283,7 @@ final class WindowLayout {
     double? changesWidth,
     PictureView? pictureView,
     Map<String, int>? settingsOwed,
+    WindowValues? values,
   }) {
     final blocks = left == null && tabs == null
         ? (left: this.left, tabs: this.tabs)
@@ -2298,6 +2348,7 @@ final class WindowLayout {
       changesWidth: changesWidth ?? this.changesWidth,
       pictureView: pictureView ?? this.pictureView,
       settingsOwed: settingsOwed ?? this.settingsOwed,
+      values: values ?? this.values,
     );
   }
 
@@ -2333,6 +2384,7 @@ final class WindowLayout {
     'send_delay_ms': sendDelay.inMilliseconds,
     'action_log': actionLog,
     if (settingsOwed.isNotEmpty) 'settings_owed': settingsOwed,
+    if (!values.isEmpty) 'window_values': values.toJson(),
     'session_heading': sessionHeading.toJson(),
     'code_editor': ?codeEditor,
     'console_font': ?consoleFont,
@@ -2600,7 +2652,10 @@ final class WindowLayout {
       _ => null,
     };
     final arranged = arrangedBlocks(left, tabs);
+    final values =
+        WindowValues.fromJson(value['window_values']) ?? const WindowValues();
     return WindowLayout._(
+      values: values,
       left: arranged.left,
       tabs: arranged.tabs,
       tabMemory: Map.unmodifiable(tabMemory),
@@ -2631,10 +2686,16 @@ final class WindowLayout {
         if (rows is List)
           for (final row in rows) ?CompactBlockChoice.fromJson(row),
       ]),
-      leftWidth: _width(value['left_width'], defaultLeftWidth, WindowSide.left),
+      leftWidth: _width(
+        value['left_width'],
+        defaultLeftWidth,
+        values,
+        WindowSide.left,
+      ),
       rightWidth: _width(
         value['right_width'],
         defaultRightWidth,
+        values,
         WindowSide.right,
       ),
       centre: storedJob != null && centreJob == null
@@ -2825,11 +2886,16 @@ final class WindowLayout {
   }
 
   /// A stored width within [side]'s limits.
-  static double _width(Object? stored, double fallback, WindowSide side) {
-    if (stored is! num || !stored.isFinite) return fallback;
-    final (minimum, maximum) = limitsOf(side);
-    return stored.toDouble().clamp(minimum, maximum);
-  }
+  static double _width(
+    Object? stored,
+    double fallback,
+    WindowValues values,
+    WindowSide side,
+  ) => _inside(
+    stored is num && stored.isFinite ? stored.toDouble() : fallback,
+    values,
+    side,
+  );
 }
 
 Map<String, List<String>> _explorerOpenFromJson(Object? value) {

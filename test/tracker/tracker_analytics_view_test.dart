@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_analytics.dart';
 import 'package:saqlume/tracker/tracker_analytics_view.dart';
@@ -271,26 +272,30 @@ Future<void> _pump(
   Object? Function()? mark,
   Locale locale = const Locale('en'),
   TrackerWorkflowRef? workflow,
+  WindowValues values = const WindowValues(),
 }) async {
   tester.view.physicalSize = Size(width, 2400);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
-    MaterialApp(
-      locale: locale,
-      localizationsDelegates: localizationDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: TrackerAnalyticsView(
-              call: helper.call,
-              note: helper.note,
-              onOpenTask: opened?.add,
-              changes: changes,
-              mark: mark,
-              workflow: workflow,
+    WindowValuesScope(
+      values: values,
+      child: MaterialApp(
+        locale: locale,
+        localizationsDelegates: localizationDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: TrackerAnalyticsView(
+                call: helper.call,
+                note: helper.note,
+                onOpenTask: opened?.add,
+                changes: changes,
+                mark: mark,
+                workflow: workflow,
+              ),
             ),
           ),
         ),
@@ -308,6 +313,21 @@ Future<void> _press(WidgetTester tester, String key) async {
 }
 
 void main() {
+  testWidgets('tracker.analytics_period: the tab opens with it', (
+    tester,
+  ) async {
+    for (final (word, days) in [('7_days', 7), ('all', null)]) {
+      final helper = _Helper((_) => _empty());
+      await tester.pumpWidget(const SizedBox());
+      await _pump(
+        tester,
+        helper,
+        values: WindowValues.fromJson({'tracker.analytics_period': word})!,
+      );
+      expect(helper.asks.single.payload, {'days': days});
+    }
+  });
+
   testWidgets('with nothing counted yet, each block says so and the bar '
       'and the reviewers stay away', (tester) async {
     final helper = _Helper((_) => _empty());

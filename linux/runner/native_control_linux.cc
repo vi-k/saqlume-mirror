@@ -57,6 +57,10 @@ struct NativeControl {
   // unknown.
   gint bound_width;
   gint bound_height;
+  // The least size of the window as Dart last said it, before the screen
+  // limits it; 0 before that.
+  gint least_width;
+  gint least_height;
   // The window opened maximized on Wayland and asks for its size once more
   // when it first becomes active ([maximize_anew]).
   gboolean ask_size_again;
@@ -368,8 +372,32 @@ void fit(gint* width, gint* height) {
   if (area.height > 0) *height = MIN(*height, area.height);
 }
 
+// Asks for the least size Dart said, but no more than the screen has: the
+// least widths of the three areas together may be wider than a laptop.
+void limit_least_size() {
+  if (control_state->least_width <= 0) return;
+  gint room_width = G_MAXINT;
+  gint room_height = G_MAXINT;
+  fit(&room_width, &room_height);
+  // Of the window's height the title bar GTK draws is not the view's.
+  GtkWidget* view = GTK_WIDGET(control_state->view);
+  gint window_height = 0;
+  gtk_window_get_size(control_state->window, nullptr, &window_height);
+  const gint view_height = gtk_widget_get_allocated_height(view);
+  const gint bar = view_height > 1 ? MAX(0, window_height - view_height) : 0;
+  const gint width = MIN(control_state->least_width, room_width);
+  const gint height = MIN(control_state->least_height, room_height - bar);
+  gint asked_width = 0;
+  gint asked_height = 0;
+  gtk_widget_get_size_request(view, &asked_width, &asked_height);
+  if (asked_width == width && asked_height == height) return;
+  gtk_widget_set_size_request(view, width, height);
+}
+
 gboolean resized_quietly(gpointer data) {
   control_state->resize_source = 0;
+  // The window may have come to another screen.
+  limit_least_size();
   if (control_state->fullscreen) return G_SOURCE_REMOVE;
   const gboolean maximized = gtk_window_is_maximized(control_state->window);
   gint width = 0;
@@ -950,11 +978,13 @@ void method_called(FlMethodChannel* channel, FlMethodCall* call,
     const gchar* title = string_argument(arguments, "title");
     if (title != nullptr) gtk_window_set_title(control_state->window, title);
     respond(call, nullptr);
-  } else if (strcmp(method, "setMinimumWindowWidth") == 0) {
+  } else if (strcmp(method, "setMinimumWindowSize") == 0) {
     const gdouble width = number_argument(arguments, "width");
-    if (width > 0) {
-      gtk_widget_set_size_request(GTK_WIDGET(control_state->view),
-                                  static_cast<gint>(width), -1);
+    const gdouble height = number_argument(arguments, "height");
+    if (width > 0 && height > 0) {
+      control_state->least_width = static_cast<gint>(width);
+      control_state->least_height = static_cast<gint>(height);
+      limit_least_size();
     }
     respond(call, nullptr);
   } else if (strcmp(method, "openWindow") == 0) {

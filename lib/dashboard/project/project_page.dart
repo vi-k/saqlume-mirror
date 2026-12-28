@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
+import '../../core/model/shortcut.dart';
+import '../../core/model/window_values.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/worktree_list.dart' show RepoHost;
 import '../../shared/folder_labels.dart';
@@ -99,7 +101,11 @@ class ProjectPage extends StatelessWidget {
                     Icons.folder_open,
                     // The page's folder is the centre's, and the keys open
                     // it (task 595).
-                    revealFolderLabel(words, keys: true),
+                    revealFolderLabel(
+                      words,
+                      keys: WindowValues.of(context)
+                          .keys(WindowAction.revealFolder),
+                    ),
                     acted(
                       const Act(OwnerAction.folderReveal, place: ActOf.project),
                       onReveal,
@@ -109,7 +115,12 @@ class ProjectPage extends StatelessWidget {
                   _link(
                     const Key('project-page-editor'),
                     Icons.code,
-                    openInEditorLabel(words, editorName, keys: true),
+                    openInEditorLabel(
+                      words,
+                      editorName,
+                      keys: WindowValues.of(context)
+                          .keys(WindowAction.openInEditor),
+                    ),
                     acted(
                       const Act(OwnerAction.folderEdit, place: ActOf.project),
                       onEditor,

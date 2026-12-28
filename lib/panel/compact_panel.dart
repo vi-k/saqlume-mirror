@@ -30,6 +30,7 @@ import '../core/model/project_queue.dart';
 import '../core/model/routine_task.dart' show RoutineKind;
 import '../core/model/settings.dart';
 import '../core/model/snapshot.dart';
+import '../core/model/window_values.dart';
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
@@ -595,7 +596,7 @@ class _CompactPanelState extends State<CompactPanel>
     // On the way to the card the move that brought the pointer here decides,
     // and it comes with this very event: see [_moved].
     if (_wayFrom != null) return;
-    // The first card waits a quarter of a second: a pointer crossing ten rows
+    // The first card waits, a quarter of a second at first: a pointer crossing ten rows
     // on its way somewhere else would otherwise light ten cards. Once one is
     // open the next follows the pointer at once — the waiting is for opening,
     // not for reading.
@@ -604,7 +605,10 @@ class _CompactPanelState extends State<CompactPanel>
       return;
     }
     _cardBridge?.cancel();
-    _cardBridge = Timer(const Duration(milliseconds: 250), () => _show(row));
+    _cardBridge = Timer(
+      WindowValues.now(context).time(WindowNumber.cardWait),
+      () => _show(row),
+    );
   }
 
   /// A block says the buttons it handed the open card read differently now —

@@ -25,7 +25,6 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
-import 'package:saqlume/window/window_layout.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
@@ -93,7 +92,7 @@ void main() {
   Future<void> pumpHeading(
     WidgetTester tester,
     Locale locale, {
-    double width = WindowLayout.rightMinimum - 2 * panelSidePadding,
+    double width = 260.0 - 2 * panelSidePadding,
     bool offersTall = false,
   }) async {
     final helper = FakeHelper();
@@ -197,7 +196,7 @@ void main() {
   // block tall beside the others; on a narrower left it stands on the
   // block's own sign, and nothing of the heading moves on either.
   for (final locale in AppLocalizations.supportedLocales) {
-    for (final width in [WindowLayout.rightMinimum, WindowLayout.leftMinimum]) {
+    for (final width in [260.0, 220.0]) {
       testWidgets('the button of the height moves no other sign at $width '
           'points, ${locale.languageCode}', (tester) async {
         await pumpHeading(tester, locale, width: width, offersTall: true);
@@ -231,7 +230,7 @@ void main() {
           greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(0)),
         );
         final at = tester.getRect(button);
-        if (width < WindowLayout.rightMinimum) {
+        if (width < 260.0) {
           expect(sign, findsNothing);
           expect(at.center.dx, moreOrLessEquals(signAt.center.dx));
         } else {

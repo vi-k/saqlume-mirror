@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
@@ -112,66 +113,71 @@ void main() {
     String? editorName,
     bool namesProject = true,
     Listenable? repository,
+    WindowValues values = const WindowValues(),
   }) async {
     pressed = [];
     card.value = null;
     buttons.value = null;
     await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: localizationDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Material(
-          child: BlockNamesProject(
-            names: namesProject,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: width,
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    WorktreesBlock(
-                      shown: shownProject,
-                      sessions: sessions,
-                      home: home,
-                      watch: watch,
-                      repository: repository,
-                      onHover: (id, row, builder, actions) {
-                        card.value = builder;
-                        buttons.value = actions;
-                      },
-                      onNewTerminalIn: (folder) =>
-                          pressed.add('terminal $folder'),
-                      onRevealFolder: (folder) => pressed.add('reveal $folder'),
-                      onOpenInEditor: editor
-                          ? (folder) => pressed.add('editor $folder')
-                          : null,
-                      editorName: editorName,
-                      onCloseCard: () => pressed.add('close'),
-                      sessionLink: (
-                        markOf: (context, id) => id == 'gone'
-                            ? null
-                            : VendorMark(
-                                id.startsWith('codex')
-                                    ? AgentVendor.codex
-                                    : AgentVendor.claude,
-                                color: Colors.orange,
-                              ),
-                        open: (id) => pressed.add('open $id'),
+      WindowValuesScope(
+        values: values,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: BlockNamesProject(
+              names: namesProject,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: width,
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      WorktreesBlock(
+                        shown: shownProject,
+                        sessions: sessions,
+                        home: home,
+                        watch: watch,
+                        repository: repository,
+                        onHover: (id, row, builder, actions) {
+                          card.value = builder;
+                          buttons.value = actions;
+                        },
+                        onNewTerminalIn: (folder) =>
+                            pressed.add('terminal $folder'),
+                        onRevealFolder: (folder) =>
+                            pressed.add('reveal $folder'),
+                        onOpenInEditor: editor
+                            ? (folder) => pressed.add('editor $folder')
+                            : null,
+                        editorName: editorName,
+                        onCloseCard: () => pressed.add('close'),
+                        sessionLink: (
+                          markOf: (context, id) => id == 'gone'
+                              ? null
+                              : VendorMark(
+                                  id.startsWith('codex')
+                                      ? AgentVendor.codex
+                                      : AgentVendor.claude,
+                                  color: Colors.orange,
+                                ),
+                          open: (id) => pressed.add('open $id'),
+                        ),
                       ),
-                    ),
-                    ValueListenableBuilder(
-                      valueListenable: card,
-                      builder: (context, builder, _) =>
-                          builder?.call(context) ?? const SizedBox.shrink(),
-                    ),
-                    ValueListenableBuilder(
-                      valueListenable: buttons,
-                      builder: (context, actions, _) =>
-                          Row(children: actions?.build(context) ?? const []),
-                    ),
-                  ],
+                      ValueListenableBuilder(
+                        valueListenable: card,
+                        builder: (context, builder, _) =>
+                            builder?.call(context) ?? const SizedBox.shrink(),
+                      ),
+                      ValueListenableBuilder(
+                        valueListenable: buttons,
+                        builder: (context, actions, _) =>
+                            Row(children: actions?.build(context) ?? const []),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -616,7 +622,7 @@ void main() {
     expect(find.text('Git last moved here 59 minutes ago'), findsOneWidget);
     expect(
       find.text(
-        'Fresh: for an hour after git moves, it stays above the line and has '
+        'Fresh: for 1 h after git moves, it stays above the line and has '
         'no bin',
       ),
       findsOneWidget,
@@ -638,6 +644,28 @@ void main() {
       findsOneWidget,
     );
   });
+
+  blockTest(
+    'worktrees.fresh_for: that long it is fresh, and the card says so',
+    (tester) async {
+      final claude = '$project/.claude/worktrees';
+      entry('merged', '$claude/merged', moved: const Duration(minutes: 90));
+      shownProject.show(project);
+      await pumpBlock(tester);
+      final hover = hovering(tester);
+      await hover('$claude/merged');
+      expect(find.byKey(Key('worktree-remove-$claude/merged')), findsOneWidget);
+
+      await pumpBlock(
+        tester,
+        values: WindowValues.fromJson({'worktrees.fresh_for': 120})!,
+      );
+      await hover(project);
+      await hover('$claude/merged');
+      expect(find.textContaining('Fresh: for 2 h after'), findsOneWidget);
+      expect(find.byKey(Key('worktree-remove-$claude/merged')), findsNothing);
+    },
+  );
 
   blockTest('the bin asks first, and git removes the worktree and its '
       'branch', (tester) async {

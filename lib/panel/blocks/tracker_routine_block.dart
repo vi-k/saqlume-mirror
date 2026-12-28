@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../core/model/routine_task.dart';
+import '../../core/model/window_values.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/row_parts.dart';
 import '../../tracker/tracker_book.dart';
@@ -221,6 +222,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
       // checkout's tracker.
       final main = tracker.list(project)?.project ?? project;
       final now = clock.now();
+      final values = WindowValues.of(context);
       final tasks = [
         for (final task in widget.tasks)
           if (task.project == main && task.kind == kind)
@@ -228,7 +230,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
               task: task,
               state: _asked.containsKey(_idOf(task))
                   ? RoutineRowState.running
-                  : _stateOf(tracker, task, now),
+                  : _stateOf(tracker, task, now, values),
             ),
       ]..sort((a, b) => a.task.key.compareTo(b.task.key));
       final paused = [
@@ -726,10 +728,12 @@ String? _noRows(AppLocalizations words, String? project, TrackerBook? tracker) {
 RoutineRowState _stateOf(
   TrackerBook tracker,
   RoutineTaskSummary task,
-  DateTime now,
-) => RoutineRowState.of(
+  DateTime now, [
+  WindowValues values = const WindowValues(),
+]) => RoutineRowState.of(
   task,
   now,
+  values: values,
   waitsForOwner: (holder) =>
       tracker.sessions?.console(holder)?.askingOwner ?? false,
 );

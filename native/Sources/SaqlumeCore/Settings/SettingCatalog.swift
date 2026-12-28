@@ -27,6 +27,9 @@ struct SettingCatalog: Sendable {
     private let byKey: [String: SettingSpec]
     private let pairOf: [String: SettingPair]
     private let numbersOf: [String: [String]]
+    /// The shortcuts of the menu, in their order.
+    let shortcuts: [String]
+    private let shortcutKeys: Set<String>
 
     init(
         specs: [SettingSpec] = SettingCatalog.all, pairs: [SettingPair] = SettingCatalog.allPairs,
@@ -41,17 +44,22 @@ struct SettingCatalog: Sendable {
         numbersOf = specs.reduce(into: [:]) { found, spec in
             if let rule = spec.rule { found[rule, default: []].append(spec.key) }
         }
+        shortcuts = specs.filter { $0.kind(host).isShortcut }.map(\.key)
+        shortcutKeys = Set(shortcuts)
     }
 
     subscript(key: String) -> SettingSpec? { byKey[key] }
 
     func pair(with key: String) -> SettingPair? { pairOf[key] }
 
+    func isShortcut(_ key: String) -> Bool { shortcutKeys.contains(key) }
+
     /// The numbers of the rule `key`; none of any other setting.
     func numbers(of key: String) -> [String] { numbersOf[key] ?? [] }
 
     static let all: [SettingSpec] =
         runs + sleep + general + ofHelper + incidents + incidentNumbers + ofTheOwner + ofWindow
+            + ofWindowValues + shortcuts
 
     private static let runs: [SettingSpec] = [
         SettingSpec(
@@ -96,6 +104,7 @@ struct SettingValues: Sendable {
     /// The value of `key` in force; nil for a key that is no setting.
     func value(of key: String) -> SettingValue? {
         guard let standing = standing(key) else { return nil }
+        if displacing(key) != nil { return .text("") }
         return changed[key] ?? fitted(key, standing) ?? standing
     }
 
@@ -111,8 +120,9 @@ struct SettingValues: Sendable {
     func isUngraded(_ key: String) -> Bool { catalog[key]?.rule.map { level(of: $0) == nil } ?? false }
 
     /// The setting `key` goes by, being a half of a pair of which only the
-    /// other was changed.
+    /// other was changed, or a shortcut whose default another was given.
     func leader(of key: String) -> String? {
+        if let holder = displacing(key) { return holder }
         guard changed[key] == nil, let other = catalog.pair(with: key)?.other(than: key), changed[other] != nil
         else { return nil }
         return other

@@ -9,6 +9,7 @@ import '../../console/console_file_menu.dart';
 import '../../console/console_link.dart';
 import '../../console/project_history.dart' show projectOf;
 import '../../core/model/agent_session.dart';
+import '../../core/model/window_values.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/git_watch.dart';
 import '../../project/worktree_facts.dart';
@@ -23,10 +24,6 @@ import '../compact_block.dart';
 import '../hover_card.dart';
 import '../lazy_tail.dart';
 import 'git_block.dart' show gitFolderOf;
-
-/// How many changed paths are drawn at a time: the first ones at once, the
-/// next ones as the list nears its end ([LazyTail]).
-const changesPage = 50;
 
 /// The changed paths of the checkout the session of the console in the
 /// centre is in, every one of them: conflicts first, then the rest in git's
@@ -117,9 +114,11 @@ class _ChangesBlockState extends State<ChangesBlock> {
     (layout) => layout.fileTabs,
   );
 
-  /// How many of the paths are drawn: [changesPage] more each time the list
-  /// nears its end.
-  int _shown = changesPage;
+  /// How many of the paths are drawn: [WindowNumber.changedFiles] at once and
+  /// as many more each time the list nears its end ([LazyTail]).
+  int get _shown => _page * _pages;
+  int get _page => WindowValues.now(context)[WindowNumber.changedFiles];
+  int _pages = 1;
 
   final _menu = ConsoleFileMenuController();
 
@@ -237,10 +236,7 @@ class _ChangesBlockState extends State<ChangesBlock> {
       // In the rows' window, which is what scrolls them.
       tail: ordered.length <= _shown
           ? null
-          : LazyTail(
-              length: _shown,
-              onNear: () => setState(() => _shown += changesPage),
-            ),
+          : LazyTail(length: _shown, onNear: () => setState(() => _pages++)),
     );
   }
 

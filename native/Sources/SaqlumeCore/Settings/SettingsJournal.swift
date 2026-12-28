@@ -7,9 +7,13 @@ struct SettingMove: Equatable, Sendable {
     let now: SettingValue
 
     /// The other half of the pair of `key`, where it is another in `after`
-    /// than in `before`.
+    /// than in `before`; of a shortcut, the other one that moved with it.
     init?(with key: String, from before: SettingValues, to after: SettingValues) {
-        guard let other = after.catalog.pair(with: key)?.other(than: key),
+        let catalog = after.catalog
+        let along = catalog.isShortcut(key)
+            ? catalog.shortcuts.first { $0 != key && before.value(of: $0) != after.value(of: $0) }
+            : catalog.pair(with: key)?.other(than: key)
+        guard let other = along,
               let was = before.value(of: other), let now = after.value(of: other), was != now
         else { return nil }
         (self.key, self.was, self.now) = (other, was, now)
@@ -292,6 +296,15 @@ enum SettingsReading {
             var changed = reading.values
             for key in reading.broken { changed[key] = before[key] }
             part(&changed, &reading, before: before, catalog: catalog)
+            var values = SettingValues(catalog: catalog, changed: changed)
+            let late = values.settleShortcuts()
+            for (key, holder) in late {
+                guard let line = reading.lines[key] else { continue }
+                reading.problems.append(SettingsFile.Problem(
+                    line: line, key: key, found: changed[key]?.literal, kind: .taken(other: holder)))
+            }
+            if !late.isEmpty { reading.problems.sort { $0.line < $1.line } }
+            changed = values.changed
             return Settled(changed: changed, reading: reading)
         }
     }

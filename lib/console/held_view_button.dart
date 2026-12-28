@@ -63,7 +63,6 @@ class HeldViewButton extends StatelessWidget {
     return SelectionContainer.disabled(
       child: Tooltip(
         message: tip,
-        waitDuration: const Duration(milliseconds: 400),
         child: Semantics(
           button: true,
           label: tip,

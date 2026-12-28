@@ -12,6 +12,7 @@ import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/saqlume_run_bin.dart';
 import 'package:saqlume/console/sent_prompts.dart';
 import 'package:saqlume/console/shell_place.dart';
+import 'package:saqlume/core/model/window_values.dart';
 
 /// A pty with no program behind it: what reaches it is kept, and what comes
 /// out of it is only what a case says.
@@ -235,6 +236,9 @@ final class FakeConsoleWorld {
   /// a book of their own by default, none for the window's own.
   SentPrompts? sent = SentPrompts();
 
+  /// The window's numbers the consoles go by ([ConsoleRuntime.values]).
+  WindowValues values = const WindowValues();
+
   void cleanUp() {
     final root = Directory(shellRoot);
     if (root.existsSync()) root.deleteSync(recursive: true);
@@ -279,7 +283,7 @@ final class FakeConsoleWorld {
     shells: ShellRuntime(
       shell: shell,
       root: shellRoot,
-      history: HistoryBook(root: shellRoot),
+      history: HistoryBook(root: shellRoot, values: () => values),
       environment: () => withSaqlumeRunBinKnown(
         () => shellEnvironment(
           home: '/Users/owner',
@@ -303,6 +307,7 @@ final class FakeConsoleWorld {
     ),
     viewerPoll: viewerPoll,
     clock: clock ?? DateTime.now,
+    values: () => values,
   );
 
   Future<ConsolePty> _spawn(ConsoleSpawn spawn) async {

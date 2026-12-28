@@ -7,6 +7,7 @@ import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
@@ -184,6 +185,52 @@ void main() {
       expect(window.layout.settingsOwed, isEmpty);
     },
   );
+
+  /// The numbers nobody presses in the window (task 564).
+  group('the window\'s values', () {
+    Future<void> says(Map<String, Object?>? values) async {
+      helper.publish(
+        snapshotJson(windowSettings: {...file}, windowValues: values),
+      );
+      await pumpEventQueue();
+    }
+
+    test('come with a connection and with each snapshot', () async {
+      helper.replyBy(
+        'settle_window_settings',
+        (_) => {
+          'values': {...file},
+          'window_values': {'pointer.tip_wait': 100},
+        },
+      );
+      final (app: _, :window, launches: _) = await open();
+      expect(window.layout.values[WindowNumber.tipWait], 100);
+
+      await says({'window.left_least': 400});
+      expect(window.layout.values[WindowNumber.tipWait], 600);
+      expect(window.layout.leftWidth, 400);
+
+      // A helper of before them: the window keeps what it knew.
+      await says(null);
+      expect(window.layout.values[WindowNumber.leftLeast], 400);
+
+      await says({});
+      expect(window.layout.values[WindowNumber.leftLeast], 220);
+      expect(asked('change_setting'), isEmpty);
+    });
+
+    test('are kept with no helper, and told only as they change', () async {
+      final (app: _, :window, launches: _) = await open();
+      var told = 0, laid = 0;
+      window.values.addListener(() => told += 1);
+      window.addListener(() => laid += 1);
+      await says({'pointer.tip_wait': 100});
+      await says({'pointer.tip_wait': 100});
+      expect((told, laid), (1, 1));
+      final again = await open(alone: true);
+      expect(again.window.values.value[WindowNumber.tipWait], 100);
+    });
+  });
 
   test('a snapshot does not take back a press', () async {
     final (app: _, :window, launches: _) = await open();

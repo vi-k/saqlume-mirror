@@ -305,6 +305,12 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// window says the defaults.
     private(set) var helperValues: [String: Int]?
 
+    /// The window's numbers and shortcuts the owner changed, by the keys of
+    /// their settings (task 564): what is not here is at its default, which the
+    /// window knows. Nil from a helper that predates them, and the window keeps
+    /// what it was told last.
+    private(set) var windowValues: [String: JSONValue]?
+
     /// The changes of settings under the owner's lock that wait for their
     /// press (task 560), the oldest first; nil when none does. Beyond the
     /// first few they are only counted.
@@ -430,6 +436,13 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with the window's changed numbers and shortcuts.
+    func showing(windowValues: [String: JSONValue]?) -> Snapshot {
+        var shown = self
+        shown.windowValues = windowValues
+        return shown
+    }
+
     /// The same snapshot with the asks about settings that wait.
     func showing(settingAsks: [SettingAskShown]?, more: Int?) -> Snapshot {
         var shown = self
@@ -516,6 +529,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         case settingsProblems
         case windowSettings
         case helperValues
+        case windowValues
         case settingAsks
         case settingAsksMore
         case loadDesk
@@ -586,6 +600,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         settingsProblems = try? container.decodeIfPresent(SettingsProblems.self, forKey: .settingsProblems)
         windowSettings = try? container.decodeIfPresent([String: JSONValue].self, forKey: .windowSettings)
         helperValues = try? container.decodeIfPresent([String: Int].self, forKey: .helperValues)
+        windowValues = try? container.decodeIfPresent([String: JSONValue].self, forKey: .windowValues)
         settingAsks = try? container.decodeIfPresent([SettingAskShown].self, forKey: .settingAsks)
         settingAsksMore = try? container.decodeIfPresent(Int.self, forKey: .settingAsksMore)
         loadDesk = try container.decodeIfPresent(LoadDeskState.self, forKey: .loadDesk)

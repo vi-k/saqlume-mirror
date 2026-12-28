@@ -15,6 +15,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/model/window_values.dart';
+
 /// A commit the remote was told to hold, and when.
 @immutable
 final class TrackerPushMark {
@@ -181,10 +183,10 @@ enum TrackerSavedShape {
   /// The remote holds the history's head.
   saved,
 
-  /// There is something new, unsaved for less than [trackerStaleAfter].
+  /// There is something new, unsaved for less than [WindowNumber.unsavedAfter].
   fresh,
 
-  /// Something new has waited for longer than [trackerStaleAfter].
+  /// Something new has waited for longer than [WindowNumber.unsavedAfter].
   stale,
 
   /// Nothing is known to have been saved.
@@ -194,24 +196,24 @@ enum TrackerSavedShape {
   foreign,
 }
 
-/// How long something new may wait unsaved before the window reminds of it:
-/// the owner's word of 2026-12-15, «напоминать через сутки».
-const trackerStaleAfter = Duration(days: 1);
-
 /// The shape of a tracker whose head is [head], against [saved]; [firstUnsaved]
 /// is when the first commit after its mark was made, null when not known.
+/// Something new waits for [WindowNumber.unsavedAfter] before the window
+/// reminds of it: a day, by the owner's word of 2026-12-15, «напоминать через
+/// сутки».
 TrackerSavedShape trackerSavedShape(
   TrackerSavedMark saved, {
   required String head,
   required DateTime? firstUnsaved,
   required DateTime now,
+  WindowValues values = const WindowValues(),
 }) {
   if (saved.foreign) return TrackerSavedShape.foreign;
   final mark = saved.mark;
   if (mark == null) return TrackerSavedShape.never;
   if (mark.commit == head) return TrackerSavedShape.saved;
   if (firstUnsaved != null &&
-      now.difference(firstUnsaved) > trackerStaleAfter) {
+      now.difference(firstUnsaved) > values.time(WindowNumber.unsavedAfter)) {
     return TrackerSavedShape.stale;
   }
   return TrackerSavedShape.fresh;

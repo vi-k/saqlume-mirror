@@ -7,6 +7,8 @@ import 'package:xterm2/xterm.dart';
 
 import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
+import '../core/model/shortcut.dart';
+import '../core/model/window_values.dart';
 import '../core/native/native_control.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
@@ -163,6 +165,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
     reveal: () => unawaited(
       widget.links.reveal(console.folder ?? console.launch?.folder),
     ),
+    revealKeys: () => WindowValues.now(context).keys(WindowAction.revealFolder),
     finds: true,
     chosen: () => console.controller.selection != null,
     commandC: (event) => tellCommandC(console.terminal, event),

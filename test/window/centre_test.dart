@@ -5822,7 +5822,10 @@ void main() {
           findsOneWidget,
         );
         // ⌥⌘R opens the same folder here (task 595).
-        expect(find.text(words.rowActionRevealSessionFolder), findsOneWidget);
+        expect(
+          find.text('${words.rowActionRevealInFinder} (⌥⌘R)'),
+          findsOneWidget,
+        );
         await tester.tap(find.byKey(const Key('project-page-reveal')));
         expect(opened.asked, [Uri.directory(room.path)]);
 
@@ -5892,7 +5895,7 @@ void main() {
         await editors.refresh();
         await tester.pumpAndSettle();
         expect(
-          find.text(words.rowActionOpenInEditor('Visual Studio Code')),
+          find.text('${words.worktreeOpenInEditor('Visual Studio Code')} (⌘O)'),
           findsOneWidget,
         );
         await tester.tap(link);
@@ -5903,7 +5906,10 @@ void main() {
         installed = [code, cursor];
         await editors.refresh();
         await tester.pumpAndSettle();
-        expect(find.text(words.rowActionOpenInCodeEditor), findsOneWidget);
+        expect(
+          find.text('${words.worktreeOpenInCodeEditor} (⌘O)'),
+          findsOneWidget,
+        );
       });
 
       /// A folder that keeps a tracker of [items].

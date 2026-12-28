@@ -2533,7 +2533,22 @@ them are:
   line;
 - sleep: the charge the lid is let go at and the one it is held at again;
 - how often the machine is looked at, and how long the measurements and the
-  incidents are kept.
+  incidents are kept;
+- the window: the size of the consoles' font, which the Conversation, the
+  tracker and documents follow, how long a tooltip and a card wait, how narrow
+  and wide the sides and the window may be, how much of the terminal, of the
+  lists and of the drafts is kept, the hours the charts show;
+- agents: how many requests may wait for you, how many commands and pictures
+  are kept.
+
+The shortcuts of the window's menu are settings as well: for a new session and
+a new terminal, the pages, the tabs of the right panel, the terminal,
+**Conversation** and the project's folder. Say "open the terminal on ⇧⌘K", or
+"no shortcut for the alerts"; the menu and the tooltips show the new one at
+once. On a Mac a shortcut has ⌘ and a letter, a digit or an F key, on Linux
+Ctrl and Shift. One that copies, pastes, quits or belongs to the system is
+refused. When another action has it, the session says which, and can swap the
+two.
 
 A shorter time to keep something deletes what is older for good, so the session
 first tells you what will go. When you raise the charge the lid is let go at

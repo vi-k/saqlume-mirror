@@ -18,6 +18,7 @@ import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../app/helper_absence_said.dart';
 import '../core/ipc/helper_client.dart';
+import '../core/model/window_values.dart';
 import '../dashboard/desktop_controls.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
@@ -61,9 +62,6 @@ const trackerStageRulesMost = 10;
 
 /// The periods the owner chooses from, in days; null is all time.
 const trackerAnalyticsPeriods = <int?>[7, 30, null];
-
-/// The period shown until the owner chooses.
-const trackerAnalyticsDefaultDays = 30;
 
 /// The page stands open long, unlike the dialog the stage figures stood
 /// in: a change of the tracker counts them again at most this often.
@@ -141,7 +139,12 @@ final class _Figure {
 const trackerAnalyticsOpenMost = 5;
 
 class _TrackerAnalyticsViewState extends State<TrackerAnalyticsView> {
-  int? _days = trackerAnalyticsDefaultDays;
+  /// The period shown until the owner chooses another is a setting.
+  late int? _days = switch (WindowValues.now(context).analyticsPeriod) {
+    AnalyticsPeriod.week => 7,
+    AnalyticsPeriod.month => 30,
+    AnalyticsPeriod.all => null,
+  };
 
   /// The change «До и после» counts from, while it is chosen.
   DateTime? _since;

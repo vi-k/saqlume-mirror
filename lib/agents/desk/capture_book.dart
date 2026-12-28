@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../core/model/settings.dart';
+import '../../core/model/window_values.dart';
 import 'screen_capture.dart';
 
 /// Who asks for a picture of the screen, as the helper names it: a session
@@ -89,7 +90,7 @@ final class CaptureAsk {
 /// The pictures agents asked for under «ask», waiting for the owner.
 ///
 /// Unlike a run, a capture is waited for: the agent wants the picture, not a
-/// run id to ask about later, and the helper gives this call two minutes and
+/// run id to ask about later, and the helper gives this call [wait] and
 /// a little more. An ask the owner has not answered in [wait] ends as
 /// [CaptureAnswer.unanswered], the plaque goes, and the agent hears
 /// `awaiting_owner`; its next call asks again.
@@ -104,11 +105,15 @@ final class CaptureAsk {
 /// Nothing here is kept on disk; a restart forgets what waited, and the
 /// helper's call has ended by then, and forgets the sessions allowed.
 final class CaptureBook extends ChangeNotifier {
-  CaptureBook({DateTime Function()? now}) : _now = now ?? DateTime.now;
+  CaptureBook({DateTime Function()? now, this._values = WindowValues.defaults})
+    : _now = now ?? DateTime.now;
 
-  /// How long the owner is waited for. The helper waits 125 seconds for the
-  /// window, so «not yet» reaches the agent rather than a timeout.
-  static const wait = Duration(seconds: 120);
+  /// The window's numbers in force, asked each time.
+  final WindowValues Function() _values;
+
+  /// How long the owner is waited for. The helper waits for the
+  /// window five seconds longer, so «not yet» reaches the agent rather than a timeout.
+  Duration get wait => _values().time(WindowNumber.pictureWait);
 
   final DateTime Function() _now;
 

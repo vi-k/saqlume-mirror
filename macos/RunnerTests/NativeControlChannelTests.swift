@@ -1003,12 +1003,12 @@ final class NativeControlChannelTests: XCTestCase {
     let world = World()
 
     XCTAssertNil(world.call("setWindowTitle", ["title": "saqlume — Обзор"]))
-    XCTAssertNil(world.call("setMinimumWindowWidth", ["width": 970.0]))
-    let error = try XCTUnwrap(world.call("setMinimumWindowWidth", ["width": "wide"]) as? FlutterError)
+    XCTAssertNil(world.call("setMinimumWindowSize", ["width": 970.0, "height": 480.0]))
+    let error = try XCTUnwrap(world.call("setMinimumWindowSize", ["width": 970.0]) as? FlutterError)
 
     XCTAssertEqual(error.code, "bad_arguments")
     XCTAssertEqual(world.windowTitles, ["saqlume — Обзор"])
-    XCTAssertEqual(world.minimumWidths, [970])
+    XCTAssertEqual(world.minimumSizes, [NSSize(width: 970, height: 480)])
   }
 
   /// The About panel's lines, which the window hands over in a debug build.
@@ -1192,6 +1192,27 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(world.viewLabels.map(\.animation), ["Animation", "Анимация"])
     XCTAssertEqual(world.signMotionMenu, [false, true])
     XCTAssertEqual(missing.code, "bad_arguments")
+  }
+
+  /// The shortcuts of the settings file (task 564): all of a call or none.
+  func testTheMenusShortcutsAreHandedOnWhenAllAreKnown() throws {
+    let world = World()
+    let keys: [String: Any] = ["key": "f5", "control": false, "option": true, "shift": true]
+
+    XCTAssertNil(
+      world.call("setMenuKeys", ["keys.new_session": keys, "keys.terminal": NSNull()]))
+    let unknown = try XCTUnwrap(
+      world.call(
+        "setMenuKeys", ["keys.terminal": NSNull(), "keys.history": keys.merging(["key": "f13"]) { $1 }])
+        as? FlutterError)
+
+    XCTAssertEqual(unknown.code, "bad_arguments")
+    XCTAssertEqual(world.menuKeys.count, 1)
+    let told = try XCTUnwrap(world.menuKeys.first)
+    XCTAssertEqual(told["keys.new_session"], MenuKeys(keys))
+    XCTAssertEqual(MenuKeys(keys)?.mask, [.command, .option, .shift])
+    XCTAssertEqual(MenuKeys(keys)?.equivalent, "\u{F708}")
+    XCTAssertEqual(told["keys.terminal"], .some(nil))
   }
 
   /// «File → Open in Code Editor» and «Show in Finder»: their words with the
@@ -1528,7 +1549,7 @@ private final class World {
   var consoleTerminals: [ConsoleMirror] = []
   var consoleNotes: [String] = []
   var windowTitles: [String] = []
-  var minimumWidths: [Double] = []
+  var minimumSizes: [NSSize] = []
   var viewLabels: [ViewMenuLabels] = []
   var aboutLines: [[String]] = []
   var foundWindow: ScreenCaptureWindow?
@@ -1541,6 +1562,7 @@ private final class World {
   var pictures: [(window: UInt32?, scale: Int)] = []
   var consentPlaques: [ConsentPlaqueText?] = []
   var terminalMenu: [Bool] = []
+  var menuKeys: [[String: MenuKeys?]] = []
   var signMotionMenu: [Bool] = []
   var signStyleMenu: [SignStyle] = []
   var folderMenu: [String] = []
@@ -1608,7 +1630,7 @@ private final class World {
     },
     consoleNote: { [unowned self] line in consoleNotes.append(line) },
     setWindowTitle: { [unowned self] title in windowTitles.append(title) },
-    setMinimumWindowWidth: { [unowned self] width in minimumWidths.append(width) },
+    setMinimumWindowSize: { [unowned self] size in minimumSizes.append(size) },
     applyViewMenuLabels: { [unowned self] labels in viewLabels.append(labels) },
     setAboutLines: { [unowned self] lines in aboutLines.append(lines) },
     launchMemory: { [unowned self] in storedLaunchMemory },
@@ -1639,6 +1661,7 @@ private final class World {
     askForScreenRecording: { [unowned self] in screenRecordingRequests += 1 },
     setConsentPlaque: { [unowned self] plaque in consentPlaques.append(plaque) },
     setTerminalMenuAvailable: { [unowned self] available in terminalMenu.append(available) },
+    setMenuKeys: { [unowned self] keys in menuKeys.append(keys) },
     setSignMotionMenu: { [unowned self] on in signMotionMenu.append(on) },
     setSignStyleMenu: { [unowned self] style in signStyleMenu.append(style) },
     setFolderMenu: { [unowned self] editor, finder in folderMenu.append("\(editor) \(finder)") },

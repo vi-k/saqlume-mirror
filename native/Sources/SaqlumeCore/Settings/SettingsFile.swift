@@ -35,6 +35,8 @@ enum SettingsFile {
             /// The value does not go with that of `other`, which it has to be
             /// on that side of.
             case against(other: String, value: SettingValue, side: SettingPair.Side)
+            /// The shortcut is that of `other`, which the file names too.
+            case taken(other: String)
         }
 
         /// From 1, as an editor counts.
@@ -46,7 +48,10 @@ enum SettingsFile {
 
         /// Whether the mistake is of `key`, by itself or with its other half.
         func concerns(_ key: String) -> Bool {
-            if case let .against(other, _, _) = kind, other == key { return true }
+            switch kind {
+            case .against(key, _, _), .taken(key): return true
+            default: break
+            }
             return self.key == key
         }
     }
@@ -83,7 +88,9 @@ enum SettingsFile {
             let kind = spec.kind(catalog.host)
             guard let taken = line.value.flatMap(kind.taking) else {
                 reading.problems.append(
-                    Problem(line: number, key: key, found: line.written, kind: .notAllowed(kind.allowed)))
+                    Problem(
+                        line: number, key: key, found: line.written,
+                        kind: .notAllowed(kind.allowed(instead: line.value))))
                 reading.broken.insert(key)
                 continue
             }

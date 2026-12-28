@@ -950,7 +950,6 @@ class TrackerTypeMark extends StatelessWidget {
     if (own != null) {
       return Tooltip(
         message: own.tip,
-        waitDuration: const Duration(milliseconds: 600),
         child: Text.rich(
           TextSpan(
             children: [
@@ -1010,7 +1009,6 @@ class TrackerTypeMark extends StatelessWidget {
       message: trackerTypeLook(workflow, type).missing
           ? words.trackerTypeMissing(type.key)
           : trackerTypeName(words, workflow, type),
-      waitDuration: const Duration(milliseconds: 600),
       child: line,
     );
   }
@@ -1184,7 +1182,6 @@ class TrackerTypeSign extends StatelessWidget {
           : type == null
           ? words.trackerTypeNone
           : trackerTypeName(words, workflow, type),
-      waitDuration: const Duration(milliseconds: 600),
       child: switch ((onChange, next)) {
         (final onChange?, final next?) => PlainPress(
           key: key,

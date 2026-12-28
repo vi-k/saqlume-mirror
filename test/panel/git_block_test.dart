@@ -14,6 +14,7 @@ import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
@@ -192,6 +193,7 @@ void main() {
     ConsoleLinks? links,
     CommitPulls? pulls,
     TrackerBook? tracker,
+    WindowValues values = const WindowValues(),
   }) async {
     opened = [];
     pages = [];
@@ -199,55 +201,58 @@ void main() {
     card.value = null;
     cardActions.value = null;
     await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: localizationDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Material(
-          child: BlockNamesProject(
-            names: namesProject,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: 300,
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    if (changes)
-                      ChangesBlock(
-                        shown: shownProject,
-                        sessions: sessions,
-                        home: home,
-                        watch: watch,
-                        onHover: showCard,
-                        onOpenInEditor: editor ? opened.add : null,
-                        links: links,
-                        tracker: tracker,
-                      )
-                    else
-                      GitBlock(
-                        shown: shownProject,
-                        sessions: sessions,
-                        home: home,
-                        watch: watch,
-                        onHover: showCard,
-                        onOpenUrl: pages.add,
-                        pulls: pulls ?? pullsDouble(),
+      WindowValuesScope(
+        values: values,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: BlockNamesProject(
+              names: namesProject,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 300,
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      if (changes)
+                        ChangesBlock(
+                          shown: shownProject,
+                          sessions: sessions,
+                          home: home,
+                          watch: watch,
+                          onHover: showCard,
+                          onOpenInEditor: editor ? opened.add : null,
+                          links: links,
+                          tracker: tracker,
+                        )
+                      else
+                        GitBlock(
+                          shown: shownProject,
+                          sessions: sessions,
+                          home: home,
+                          watch: watch,
+                          onHover: showCard,
+                          onOpenUrl: pages.add,
+                          pulls: pulls ?? pullsDouble(),
+                        ),
+                      ValueListenableBuilder(
+                        valueListenable: card,
+                        builder: (context, builder, _) =>
+                            builder?.call(context) ?? const SizedBox.shrink(),
                       ),
-                    ValueListenableBuilder(
-                      valueListenable: card,
-                      builder: (context, builder, _) =>
-                          builder?.call(context) ?? const SizedBox.shrink(),
-                    ),
-                    // The card's buttons, which the panel stands along its
-                    // edge.
-                    ValueListenableBuilder(
-                      valueListenable: cardActions,
-                      builder: (context, actions, _) => actions == null
-                          ? const SizedBox.shrink()
-                          : CardActions(children: actions.build(context)),
-                    ),
-                  ],
+                      // The card's buttons, which the panel stands along its
+                      // edge.
+                      ValueListenableBuilder(
+                        valueListenable: cardActions,
+                        builder: (context, actions, _) => actions == null
+                            ? const SizedBox.shrink()
+                            : CardActions(children: actions.build(context)),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -789,13 +794,63 @@ void main() {
     ];
     expect(countOf(tester), '120');
     expect(paths().first, 'changes-path-clash.dart');
-    expect(paths(), hasLength(changesPage));
+    expect(paths(), hasLength(50));
     expect(find.byType(LazyTail), findsOneWidget);
 
     await scrollToTheEnd(tester);
     expect(paths(), hasLength(120));
     expect(paths().last, 'changes-path-f118.dart');
     expect(find.byType(LazyTail), findsNothing);
+  });
+
+  blockTest('panel.changed_files: as many files at once as the setting says', (
+    tester,
+  ) async {
+    said['near']!['status'] = [
+      for (var i = 0; i < 119; i++) ' M f$i.dart',
+      '',
+    ].join('\u0000');
+    shownProject.show(project, folder: near);
+    Finder paths() => find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith('changes-path-'),
+      skipOffstage: false,
+    );
+    await pumpBlock(
+      tester,
+      changes: true,
+      values: WindowValues.fromJson({'panel.changed_files': 80})!,
+    );
+    expect(paths(), findsNWidgets(80));
+    // Changed while the block stands.
+    await pumpBlock(
+      tester,
+      changes: true,
+      values: WindowValues.fromJson({'panel.changed_files': 100})!,
+    );
+    expect(paths(), findsNWidgets(100));
+  });
+
+  blockTest('panel.commit_lines: the card of a commit cuts its message there', (
+    tester,
+  ) async {
+    shownProject.show(project);
+    await pumpBlock(
+      tester,
+      values: WindowValues.fromJson({'panel.commit_lines': 3})!,
+    );
+    await hover(tester, 'git-commit-${'a' * 40}');
+    final message = find.text(
+      'feat: the block\n\nWhy the block.',
+      findRichText: true,
+    );
+    final drawn = tester.widget(message);
+    expect(switch (drawn) {
+      Text(:final maxLines) => maxLines,
+      RichText(:final maxLines) => maxLines,
+      _ => null,
+    }, 3);
   });
 
   blockTest('a rebase stopped says its step and its conflicts; the stash '

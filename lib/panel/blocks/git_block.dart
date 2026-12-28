@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
+import '../../core/model/window_values.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/commit_pulls.dart';
 import '../../project/git_watch.dart';
@@ -20,9 +21,6 @@ import '../hover_card.dart';
 import '../lazy_tail.dart';
 import 'agent_marks.dart';
 import 'agents_block.dart' show markMoving;
-
-/// How many lines of a commit's message its card shows before it cuts.
-const gitCardBodyLines = 14;
 
 /// The gap between the paragraphs of a commit's message in its card, and of
 /// the owner's message under a console, as a share of the line. A third: half
@@ -794,7 +792,7 @@ class _CommitCardState extends State<_CommitCard> {
               ],
             ),
             style: plain,
-            maxLines: gitCardBodyLines,
+            maxLines: WindowValues.of(context)[WindowNumber.commitLines],
             overflow: TextOverflow.ellipsis,
           ),
         ),
@@ -954,7 +952,6 @@ class _PullLine extends StatelessWidget {
     return Tooltip(
       key: ValueKey('pull:${pull.url}'),
       message: '$number ${pull.title} ($state)',
-      waitDuration: const Duration(milliseconds: 600),
       child: open == null
           ? line
           : MouseRegion(

@@ -7,7 +7,8 @@ import 'package:xterm2/xterm.dart';
 
 import '../app/formatting.dart';
 import '../core/model/agent_session.dart';
-import '../core/platform/platform_keys.dart';
+import '../core/model/shortcut.dart';
+import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import '../window/edit_menu.dart' show MenuCopyIntent;
@@ -30,6 +31,7 @@ import 'console_view.dart'
         openConsoleHyperlink,
         openPlainLink;
 import 'field_choice.dart';
+import 'history_hints.dart';
 import 'history_list.dart';
 import 'history_slot.dart';
 import 'picker_card.dart' show PickerCard;
@@ -159,6 +161,7 @@ final class _ShellViewState extends State<ShellView> {
     search: shellKindOf(shell.shell) == ShellKind.other ? null : _searchByKey,
     atPrompt: () => shell.atPrompt,
     reveal: () => unawaited(widget.links.reveal(shell.standsIn)),
+    revealKeys: () => WindowValues.now(context).keys(WindowAction.revealFolder),
     // The terminal codex runs in has its History over it; a shell with no
     // agent has none to ask, and the key is the menu bar's.
     finds: true,
@@ -325,16 +328,13 @@ final class _ShellViewState extends State<ShellView> {
         folder: widget.terminal.startsIn,
         columns: shell.terminal.viewWidth,
         rows: shell.terminal.viewHeight,
-        hints: (
-          none: (keysAreLinux
-              ? words.terminalRevealHintLinux
-              : words.terminalRevealHint),
-          empty: (keysAreLinux
-              ? words.terminalHistoryHintLinux
-              : words.terminalHistoryHint),
-          kept: (keysAreLinux
-              ? words.terminalHistoryKeptHintLinux
-              : words.terminalHistoryKeptHint),
+        hints: historyHints(
+          words,
+          WindowValues.now(context),
+          own: (
+            empty: words.terminalHistoryHint,
+            kept: words.terminalHistoryKeptHint,
+          ),
         ),
         restored: (kept, {required thisRun}) => thisRun
             ? words.terminalKeptThisRun(formatDayAndTime(words, kept))
@@ -586,7 +586,8 @@ final class _ShellViewState extends State<ShellView> {
     Size area,
   ) {
     final terminal = widget.terminal.shell.terminal;
-    final row = consoleCell(style: ConsoleFont.of(context)).height;
+    final font = ConsoleFont.of(context);
+    final row = consoleCell(style: font).height;
     final anchor = Rect.fromLTWH(
       0,
       terminal.buffer.cursorY * row,
@@ -599,6 +600,7 @@ final class _ShellViewState extends State<ShellView> {
       words: AppLocalizations.of(context)!,
       now: DateTime.now(),
       base: Theme.of(context).textTheme.bodyMedium ?? const TextStyle(),
+      font: font,
       textScaler: MediaQuery.textScalerOf(context),
     );
     final placed = placeHistory(
@@ -606,6 +608,7 @@ final class _ShellViewState extends State<ShellView> {
       area: area,
       wanted: Size(text.width, math.min(text.height, _historyHeight)),
       up: history.up,
+      least: HistoryList.leastHeight(font),
       margin: _historyMargin,
     );
     return Positioned.fromRect(

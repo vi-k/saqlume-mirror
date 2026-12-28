@@ -42,6 +42,7 @@ struct SettingsProblems: Codable, Equatable, Sendable {
                 kind = "chart_rows"
                 options = charts
                 to = Double(rows.count)
+            case .shortcut: kind = "shortcut"
             }
         }
     }
@@ -99,6 +100,9 @@ struct SettingsProblems: Codable, Equatable, Sendable {
                     otherFound = Self.short(value.literal)
                     otherKept = values.value(of: other).map { Self.short($0.literal) }
                     self.side = side.rawValue
+                case let .taken(other):
+                    kept = values.value(of: key).map { Self.short($0.literal) }
+                    self.other = other
                 case .unknown, .repeated, .ownerOnly: break
                 }
             }

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../model/protocol_values.dart';
 import '../model/settings.dart';
+import '../model/shortcut.dart';
 import '../model/sign_style.dart';
 import '../platform/linux_host.dart';
 
@@ -386,6 +387,29 @@ final class NativeControl {
     }
   }
 
+  /// The shortcuts of the menu bar's items, null for one without. On Linux
+  /// the window's own bar reads them where it draws it.
+  ///
+  /// A host older than the settings of shortcuts keeps its own.
+  Future<void> setMenuKeys(Map<WindowAction, Shortcut?> keys) async {
+    if (linux != null) return;
+    try {
+      await _channel.invokeMethod<void>('setMenuKeys', {
+        for (final MapEntry(key: action, value: keys) in keys.entries)
+          action.key: keys == null
+              ? null
+              : {
+                  'key': keys.key,
+                  'control': keys.control,
+                  'option': keys.alt,
+                  'shift': keys.shift,
+                },
+      });
+    } on MissingPluginException {
+      // Dropped, as below.
+    }
+  }
+
   /// Whether «View → Animation» is ticked: the window's signs move. Told on
   /// a change only, the first time at start.
   ///
@@ -542,10 +566,13 @@ final class NativeControl {
     await _channel.invokeMethod<void>('setAboutLines', {'lines': lines});
   }
 
-  /// The narrowest the window may be: every visible area at its minimum. The
-  /// host grows the window to it when it is narrower.
-  Future<void> setMinimumWindowWidth(double width) =>
-      _channel.invokeMethod<void>('setMinimumWindowWidth', {'width': width});
+  /// The smallest the window may be: every visible area at its minimum, and
+  /// the least height. The host grows the window to it when it is smaller,
+  /// and holds it to the screen the window is on.
+  Future<void> setMinimumWindowSize(Size size) => _channel.invokeMethod<void>(
+    'setMinimumWindowSize',
+    {'width': size.width, 'height': size.height},
+  );
 
   /// The terminal a console's viewer runs on, `ttys…`, named by the host from
   /// its pid as it names the owner's own: flutter_pty2 does not say. Nothing

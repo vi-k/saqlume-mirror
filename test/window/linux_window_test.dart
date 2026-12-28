@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -10,7 +11,9 @@ import 'package:saqlume/agents/desk/run_book.dart';
 import 'package:saqlume/agents/desk/run_journal.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/core/model/settings.dart';
+import 'package:saqlume/core/model/shortcut.dart';
 import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/linux_banners.dart';
 import 'package:saqlume/core/platform/linux_host.dart';
@@ -134,20 +137,20 @@ void main() {
   }
 
   group('the model', () {
+    setUp(() => debugKeysSystem = PlacesSystem.linux);
+    tearDown(() => debugKeysSystem = null);
+
     test('nothing until the words are told; the bar in the Mac\'s order', () {
-      expect(linuxMenus(HostMenuState()), isEmpty);
-      expect(linuxMenus(told()).map((menu) => menu.label), [
-        'File',
-        'Edit',
-        'View',
-        'Tools',
-        'Help',
-      ]);
+      expect(linuxMenus(HostMenuState(), const WindowValues()), isEmpty);
+      expect(
+        linuxMenus(told(), const WindowValues()).map((menu) => menu.label),
+        ['File', 'Edit', 'View', 'Tools', 'Help'],
+      );
     });
 
     test('items follow what the window told', () {
       final state = told();
-      var menus = linuxMenus(state);
+      var menus = linuxMenus(state, const WindowValues());
       expect(item(menus, 'Open in Code Editor').enabled, isFalse);
       expect(item(menus, 'Terminal').enabled, isFalse);
       expect(item(menus, 'New Session in Folder').enabled, isFalse);
@@ -155,7 +158,7 @@ void main() {
       expect(item(menus, 'Versions…').enabled, isFalse);
       expect(item(menus, 'Robots').checked, isTrue);
       expect(
-        linuxMenus(state)
+        linuxMenus(state, const WindowValues())
             .firstWhere((menu) => menu.label == 'View')
             .children
             .map((node) => node.label),
@@ -173,7 +176,11 @@ void main() {
         ..setRecent([(path: '/home/a/p', title: 'p')])
         ..setTracker('Delete the Tracker of p')
         ..setSignStyle(SignStyle.cups);
-      menus = linuxMenus(state, versionsScript: '/opt/s/data/v.sh');
+      menus = linuxMenus(
+        state,
+        const WindowValues(),
+        versionsScript: '/opt/s/data/v.sh',
+      );
       expect(item(menus, 'Open in Code Editor').enabled, isTrue);
       expect(item(menus, 'Show in File Manager').enabled, isFalse);
       expect(item(menus, 'Terminal').enabled, isTrue);
@@ -235,10 +242,78 @@ void main() {
       return found;
     }
 
+    testWidgets('the shortcuts are those of the settings file, and none it '
+        'refuses is left off its list (task 564)', (tester) async {
+      final state = told()..setTerminal(true);
+      final values = WindowValues.fromJson({
+        'keys.new_session': 'ctrl+shift+t',
+        'keys.new_terminal': 'ctrl+shift+n',
+        'keys.terminal': '',
+        'keys.tab_queues': 'ctrl+alt+shift+0',
+      })!;
+      final menus = linuxMenus(state, values);
+      Future<MenuCommand?> key(
+        PhysicalKeyboardKey physical, {
+        bool alt = false,
+      }) =>
+          pressed(tester, menus, physical, LogicalKeyboardKey.abort, alt: alt);
+      expect(
+        await key(PhysicalKeyboardKey.keyT),
+        const MenuCommand('newSession'),
+      );
+      expect(
+        await key(PhysicalKeyboardKey.keyN),
+        const MenuCommand('newTerminal'),
+      );
+      expect(await key(PhysicalKeyboardKey.keyJ), isNull);
+      expect(await key(PhysicalKeyboardKey.f6), isNull);
+      expect(
+        await key(PhysicalKeyboardKey.digit0, alt: true),
+        const MenuCommand('toggleTab', {'tab': 'queues'}),
+      );
+
+      // What else the bar is on, the owner cannot give away.
+      final taken = [
+        for (final text
+            in ((jsonDecode(
+                      File('protocol/fixtures/shortcuts.json')
+                          .readAsStringSync(),
+                    ) as Map)['linux']
+                    as Map)['taken']
+                as List)
+          Shortcut.parse(text as String)!.activator,
+      ];
+      bool holds(SingleActivator one, SingleActivator other) =>
+          one.trigger == other.trigger &&
+          one.control == other.control &&
+          one.shift == other.shift &&
+          one.alt == other.alt;
+      final own = [
+        for (final action in WindowAction.values)
+          const WindowValues().keys(action)!.activator,
+      ];
+      void walk(List<MenuNode> nodes) {
+        for (final node in nodes) {
+          walk(node.children);
+          final keys = node.key?.activator;
+          if (keys == null || !keys.control || !keys.shift) continue;
+          if (keys.trigger == LogicalKeyboardKey.comma) continue;
+          if (own.any((one) => holds(one, keys))) continue;
+          expect(
+            taken.any((one) => holds(one, keys)),
+            isTrue,
+            reason: '${node.label} is not on the list',
+          );
+        }
+      }
+
+      walk(linuxMenus(state, const WindowValues()));
+    });
+
     testWidgets('a key is the item\'s by its place on the keyboard, with '
         'exactly its modifiers', (tester) async {
       final state = told()..setTerminal(true);
-      final menus = linuxMenus(state);
+      final menus = linuxMenus(state, const WindowValues());
       expect(
         await pressed(
           tester,
@@ -284,26 +359,15 @@ void main() {
             'Control-Alt-Shift-T is no tab\'s: Plasma took it for '
             'Control-Alt-T under a layout switched by Alt+Shift',
       );
-      debugKeysSystem = PlacesSystem.linux;
-      addTearDown(() => debugKeysSystem = null);
-      for (final (index, (name, _, key)) in panelTabs.indexed) {
-        final tab = PanelTab.values.byName(name);
-        expect(
-          tab.menuKey,
-          'Ctrl+Shift+${key.keyLabel}',
-          reason: 'the tab\'s button names the key its item stands on',
-        );
-        expect(tab.index, index, reason: 'they go in the buttons\' order');
-      }
+      // The tabs go in the buttons' order, and the Changes keep the key they
+      // had before the Queues came above them (task 544). The guides said F1
+      // to F6 when F6 was no tab's (task 557, review).
       expect(
-        PanelTab.changes.menuKey,
-        'Ctrl+Shift+F7',
-        reason: 'the key it had before the Queues came above it (task 544)',
-      );
-      // The guides said F1 to F6 when F6 was no tab's (task 557, review).
-      expect(
-        [for (final (_, _, key) in panelTabs) key.keyLabel],
-        ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7'],
+        [
+          for (final tab in PanelTab.values)
+            const WindowValues().keys(tab.action)?.said,
+        ],
+        [for (var key = 1; key <= 7; key++) 'Ctrl+Shift+F$key'],
         reason: 'change the guides below with the keys',
       );
       for (final (guide, keys) in [
@@ -396,6 +460,7 @@ void main() {
         told()
           ..setTerminal(true)
           ..setFolder(editor: true, finder: true),
+        const WindowValues(),
       );
       if (before != null) {
         await tester.sendKeyDownEvent(before, platform: 'linux');

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/model/agent_session.dart';
+import '../core/model/window_values.dart';
 import 'launch_login.dart';
 
 /// One launch from the window: where, when, and the login Claude Code was
@@ -77,14 +78,13 @@ final class LaunchMemory {
     this.pollLimits = true,
   });
 
-  static const keptLaunches = 10;
-
   /// Whether the logins were taken from the home once. They are never taken
   /// again: a login the owner removed stays removed.
   final bool seeded;
   final List<LaunchLogin> logins;
 
-  /// Newest first, a folder once, at most [keptLaunches].
+  /// Newest first, a folder once; how many, the owner sets
+  /// ([WindowNumber.recentLaunches]).
   final List<LaunchRecord> launches;
 
   /// A [LaunchLogin.key].
@@ -167,7 +167,7 @@ final class LaunchMemory {
         continue;
       }
       launches.add(launch);
-      if (launches.length == keptLaunches) break;
+      if (launches.length == WindowNumber.recentLaunches.most) break;
     }
     final lastLogin = value['last_login'];
     return LaunchMemory(
@@ -195,19 +195,24 @@ final class LaunchMemory {
   }
 
   /// Claude Code launched in [folder] [at] under [login]: first in
-  /// [launches], its older record gone, the list cut to [keptLaunches];
+  /// [launches], its older record gone, the list cut to [most];
   /// [lastLogin] = login.key, [lastAgent] Claude Code.
-  LaunchMemory launched(String folder, LaunchLogin login, DateTime at) =>
-      _first(
-        LaunchRecord(folder: folder, at: at.toUtc(), login: login.key),
-        lastLogin: login.key,
-        lastAgent: AgentVendor.claude,
-      );
+  LaunchMemory launched(
+    String folder,
+    LaunchLogin login,
+    DateTime at, {
+    int? most,
+  }) => _first(
+    LaunchRecord(folder: folder, at: at.toUtc(), login: login.key),
+    most: most,
+    lastLogin: login.key,
+    lastAgent: AgentVendor.claude,
+  );
 
   /// Codex launched in [folder] [at]: first in [launches] as [launched]
   /// puts Claude Code, with the login of the folder's older record, and
   /// [lastAgent] codex. [lastLogin] stays: codex has no logins.
-  LaunchMemory launchedCodex(String folder, DateTime at) => _first(
+  LaunchMemory launchedCodex(String folder, DateTime at, {int? most}) => _first(
     LaunchRecord(
       folder: folder,
       at: at.toUtc(),
@@ -216,12 +221,14 @@ final class LaunchMemory {
           .firstOrNull
           ?.login,
     ),
+    most: most,
     lastLogin: lastLogin,
     lastAgent: AgentVendor.codex,
   );
 
   LaunchMemory _first(
     LaunchRecord record, {
+    int? most,
     required String? lastLogin,
     required AgentVendor lastAgent,
   }) => LaunchMemory(
@@ -232,7 +239,7 @@ final class LaunchMemory {
         record,
         for (final launch in launches)
           if (launch.folder != record.folder) launch,
-      ].take(keptLaunches),
+      ].take(most ?? WindowNumber.recentLaunches.byDefault),
     ),
     lastLogin: lastLogin,
     lastAgent: lastAgent,

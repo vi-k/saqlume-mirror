@@ -11,6 +11,7 @@ final class HelperSettingsTests: XCTestCase {
             HelperSettings.fields.map(\.key).sorted(),
             SettingCatalog.all.map(\.key)
                 .filter { ![Setting.runsAtOnce.key, Setting.runsExtra.key].contains($0) && !SettingCatalog.isOfWindow($0) }
+                .filter { !SettingCatalog.isWindowValue($0) }
                 .filter { key in !(SettingCatalog.ofHelper + SettingCatalog.incidentNumbers).contains { $0.key == key } }
                 .sorted())
         XCTAssertEqual(
@@ -72,6 +73,7 @@ final class HelperSettingsTests: XCTestCase {
         case let .steps(range, step): [.integer(range.lowerBound), .integer(range.lowerBound + step)]
         case let .parts(names, _): [.list(names), .list(["-\(names[0])"] + names.dropFirst())]
         case let .chartRows(_, rows): [.list(rows), .list(rows.reversed())]
+        case let .shortcut(linux): [.text(""), .text(linux ? "ctrl+shift+k" : "cmd+k")]
         }
     }
 }

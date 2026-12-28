@@ -21,11 +21,11 @@ enum CallerStanding: String, Sendable {
 /// `docs/records/2026-10-19-agent-capabilities-design.md` and
 /// `docs/records/2026-10-19-own-sessions-design.md`.
 extension LiveHelperDaemon {
-    /// How long the helper waits for a capture the owner is asked about, by
-    /// Saqlume's plaque or by the desktop's dialog on Linux: the window waits
-    /// two minutes for his answer, and this a little longer, so that his
-    /// «not yet» reaches the agent rather than a timeout.
-    static let captureWaitForOwner: Duration = .seconds(125)
+    /// How much longer than the window the helper waits for a capture the owner
+    /// is asked about, by Saqlume's plaque or by the desktop's dialog on Linux:
+    /// the window gives them `agents.picture_wait`, and their «not yet» is to
+    /// reach the agent rather than a timeout.
+    static let captureWaitsLonger = 5
 
     /// How long after Claude Code made a job the window may still be about to
     /// mark it as a launch of its own. The window marks it once its console
@@ -63,7 +63,8 @@ extension LiveHelperDaemon {
         // that; the window takes its own one at once still.
         let ownerAnswers = policy == .ask || dependencies.ownerChoosesCaptures
         let found = try await callWindow(
-            "capture", arguments: arguments, timeout: ownerAnswers ? Self.captureWaitForOwner : nil
+            "capture", arguments: arguments, 
+            timeout: ownerAnswers ? .seconds(tuned[.pictureWait] + Self.captureWaitsLonger) : nil
         )
         return HelperRouteResponse(type: "captured", payload: found)
     }

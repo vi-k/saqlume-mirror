@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 
 import '../core/model/agent_session.dart';
 import '../core/model/rate_limits.dart';
+import '../core/model/window_values.dart';
 import 'launch_login.dart';
 
 /// Whose limits are asked for: a login of Claude Code by its folder
@@ -25,6 +26,7 @@ final class LimitsPoller {
     required this.limits,
     required this.ask,
     this._visible = true,
+    this._values = WindowValues.defaults,
   });
 
   /// Who is to be asked now; null while nobody can be, as with no helper,
@@ -38,11 +40,16 @@ final class LimitsPoller {
   /// did not answer.
   final Future<bool> Function(LimitsTarget target) ask;
 
-  /// Before the fifteenth minute the answer is there.
-  static const every = Duration(minutes: 14);
+  /// The window's numbers in force, asked each time: [changed] is called when
+  /// they change, and counts anew.
+  final WindowValues Function() _values;
+
+  /// Until the owner has it another way, before the fifteenth minute the
+  /// answer is there.
+  Duration get _every => _values().time(WindowNumber.limitsEvery);
 
   /// The window back in sight or to the front asks again past this.
-  static const staleOnReturn = Duration(minutes: 5);
+  Duration get _staleOnReturn => _values().time(WindowNumber.limitsOnReturn);
 
   /// How long after a window's reset its new number is asked for.
   static const afterReset = Duration(seconds: 5);
@@ -99,8 +106,9 @@ final class LimitsPoller {
   /// The owner came back to the window, in sight already or not.
   void returned() {
     final now = clock.now();
+    final stale = _staleOnReturn;
     for (final asked in _asked.values) {
-      if (now.difference(asked.at) > staleOnReturn) asked.wanted = true;
+      if (now.difference(asked.at) > stale) asked.wanted = true;
     }
     changed();
   }
@@ -121,7 +129,7 @@ final class LimitsPoller {
       return asked.endedAt.add(patience[index]);
     }
     if (asked.wanted) return now;
-    var due = asked.at.add(every);
+    var due = asked.at.add(_every);
     final known = limits(target);
     for (final window in [
       ...?known?.windows.values,

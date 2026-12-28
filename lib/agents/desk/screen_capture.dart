@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/model/window_values.dart';
+
 import '../../core/platform/places.dart';
 import 'owner_only.dart';
 
@@ -106,6 +108,7 @@ final class ScreenCapture {
     required this._directory,
     required this._now,
     this._patience = const Duration(seconds: 4),
+    this._values = WindowValues.defaults,
     Future<void> Function(File file, Uint8List bytes)? writeBytes,
   }) : _writeBytes = writeBytes ?? _writeFlushed;
 
@@ -139,7 +142,8 @@ final class ScreenCapture {
 
   /// How many pictures are kept. Each is a few hundred kilobytes, and an agent
   /// that looks after every change it makes would otherwise fill the disk.
-  static const keep = 20;
+  int get keep => _values()[WindowNumber.agentPicturesKept];
+  final WindowValues Function() _values;
 
   static const scales = {1, 2};
 

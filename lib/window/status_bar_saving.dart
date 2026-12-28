@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../app/formatting.dart';
+import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/hover_card.dart' show HoverCardSurface, cardQuietColour;
@@ -208,7 +209,13 @@ final class StatusBarSaving extends StatelessWidget {
         switch (view.shape) {
           TrackerSavedShape.saved => words.trackerSavingCardSaved(at),
           TrackerSavedShape.fresh => words.trackerSavingCardFresh(at),
-          TrackerSavedShape.stale => words.trackerSavingCardStale(at),
+          TrackerSavedShape.stale => words.trackerSavingCardStale(
+            formatDuration(
+              words,
+              WindowValues.of(context).time(WindowNumber.unsavedAfter),
+            ),
+            at,
+          ),
           TrackerSavedShape.never => words.trackerSavingCardNever,
           TrackerSavedShape.foreign => words.trackerSavingCardForeign,
         },

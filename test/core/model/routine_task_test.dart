@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/core/model/snapshot.dart';
+import 'package:saqlume/core/model/window_values.dart';
 
 import '../../support/snapshot_fixtures.dart';
 
@@ -245,6 +246,16 @@ void main() {
       );
       expect(task().overdueSince(due.add(const Duration(hours: 1))), due);
       expect(task().overdueSince(due), isNull);
+      // routines.overdue_after
+      final hour = WindowValues.fromJson({'routines.overdue_after': 60})!;
+      final half = due.add(const Duration(minutes: 30));
+      expect(task().overdueSince(half), due);
+      expect(task().overdueSince(half, hour), isNull);
+      expect(RoutineRowState.of(task(), half), RoutineRowState.overdue);
+      expect(
+        RoutineRowState.of(task(), half, values: hour),
+        isNot(RoutineRowState.overdue),
+      );
       expect(
         task(phase: RoutinePhase.agent)
             .overdueSince(due.add(const Duration(hours: 1))),

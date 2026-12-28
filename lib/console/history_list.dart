@@ -3,11 +3,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:xterm2/xterm.dart' show TerminalStyle;
 
 import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agents_block.dart' show markLamp;
 import '../panel/compact_block.dart' show hereGround, panelRule;
+import 'console_font.dart';
 import 'console_palette.dart';
 import 'project_history.dart';
 
@@ -31,13 +33,14 @@ import 'project_history.dart';
   required Size area,
   required Size wanted,
   required bool up,
-  double least = HistoryList.leastHeight,
+  double? least,
   double margin = 0,
 }) {
   final above = math.max(0.0, anchor.top - margin);
   final below = math.max(0.0, area.height - margin - anchor.bottom);
   final (own, other) = up ? (above, below) : (below, above);
-  final upward = own >= math.min(wanted.height, least) || own >= other
+  final enough = least ?? HistoryList.leastHeight(consoleTextStyle);
+  final upward = own >= math.min(wanted.height, enough) || own >= other
       ? up
       : !up;
   final height = math.min(wanted.height, upward ? above : below);
@@ -92,11 +95,15 @@ final class HistoryList extends StatefulWidget {
     this.now = DateTime.now,
   });
 
-  static const rowHeight = 22.0;
+  static double rowHeight(TerminalStyle font) =>
+      22 +
+      ((font.fontSize - consoleTextStyle.fontSize) * font.height)
+          .roundToDouble();
 
   /// The least room the list takes on the side its arrow points to rather
   /// than go to the other: its title and three commands, in its border.
-  static const leastHeight = _titleHeight + _ruleHeight + 3 * rowHeight + 2;
+  static double leastHeight(TerminalStyle font) =>
+      _titleHeight + _ruleHeight + 3 * rowHeight(font) + 2;
 
   /// The title's band.
   static const _titleHeight = 24.0;
@@ -122,6 +129,7 @@ final class HistoryList extends StatefulWidget {
     required AppLocalizations words,
     required DateTime now,
     required TextStyle base,
+    TerminalStyle font = consoleTextStyle,
     TextScaler textScaler = TextScaler.noScaling,
   }) {
     double width(String text, TextStyle style) {
@@ -141,7 +149,7 @@ final class HistoryList extends StatefulWidget {
       ..sort((a, b) => b.length.compareTo(a.length));
     var command = 0.0;
     for (final text in longest.take(_measured)) {
-      command = math.max(command, width(text, _commandStyle));
+      command = math.max(command, width(text, _commandStyle(font)));
     }
     var age = 0.0;
     for (final text in {
@@ -165,15 +173,16 @@ final class HistoryList extends StatefulWidget {
     return Size(
       // The border, a pixel each side.
       (inner + 2).ceilToDouble(),
-      math.max(rows.length, 1) * rowHeight + _titleHeight + _ruleHeight + 2,
+      math.max(rows.length, 1) * rowHeight(font) + _titleHeight + _ruleHeight + 2,
     );
   }
 
   static const _smallStyle = TextStyle(fontSize: 12);
   static const _ageStyle = TextStyle(fontSize: 11);
-  static final _commandStyle = consoleTextStyle.toTextStyle().copyWith(
-    fontSize: 12,
-  );
+
+  /// The commands in the consoles' font, a point smaller.
+  static TextStyle _commandStyle(TerminalStyle font) =>
+      font.toTextStyle().copyWith(fontSize: font.fontSize - 1);
 
   /// A command on one row: its line breaks as ⏎.
   static String _shownCommand(String command) => command.replaceAll('\n', '⏎');
@@ -296,8 +305,9 @@ final class HistoryListState extends State<HistoryList> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       final position = _scroll.position;
-      final from = _index * HistoryList.rowHeight;
-      final to = from + HistoryList.rowHeight;
+      final row = HistoryList.rowHeight(ConsoleFont.of(context));
+      final from = _index * row;
+      final to = from + row;
       if (from < position.pixels) {
         _scroll.jumpTo(from);
       } else if (to > position.pixels + position.viewportDimension) {
@@ -341,7 +351,9 @@ final class HistoryListState extends State<HistoryList> {
                 : ListView.builder(
                     controller: _scroll,
                     reverse: upward,
-                    itemExtent: HistoryList.rowHeight,
+                    itemExtent: HistoryList.rowHeight(
+                      ConsoleFont.of(context),
+                    ),
                     itemCount: _shown.length,
                     itemBuilder: (context, index) =>
                         _row(context, words, index),
@@ -390,7 +402,7 @@ final class HistoryListState extends State<HistoryList> {
     final entry = _shown[index];
     final available = _available(entry);
     final at = entry.at;
-    final base = HistoryList._commandStyle.copyWith(
+    final base = HistoryList._commandStyle(ConsoleFont.of(context)).copyWith(
       color: available ? colours.onSurface : colours.onSurface.withAlpha(97),
     );
     return InkWell(

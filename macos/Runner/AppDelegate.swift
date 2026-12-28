@@ -304,10 +304,30 @@ class AppDelegate: FlutterAppDelegate {
       NotificationCenter.default.addObserver(
         forName: NSApplication.willTerminateNotification, object: nil, queue: .main
       ) { [weak self] _ in self?.focusWatcher.stop() }
+      // Another screen, or this one of another size, has other room for the
+      // least size of the window.
+      for (name, object) in [
+        (NSWindow.didChangeScreenNotification, mainFlutterWindow as Any?),
+        (NSApplication.didChangeScreenParametersNotification, nil),
+      ] {
+        NotificationCenter.default.addObserver(
+          self, selector: #selector(windowRoomChanged), name: name, object: object)
+      }
     }
     // No call to `super`, for the reason `applicationDidBecomeActive` gives:
     // `FlutterAppDelegate` does not implement this method either, and the call
     // raised «unrecognized selector» at the end of every launch.
+  }
+
+  /// The least size of the window as Dart last said it, before the screen
+  /// limits it.
+  private var leastWindowSize: NSSize?
+
+  @objc private func windowRoomChanged() {
+    guard let size = leastWindowSize, let window = mainFlutterWindow,
+      let area = window.screen?.visibleFrame
+    else { return }
+    AppWindow.limitMinimumSize(size, of: window, in: area)
   }
 
   override func applicationDidBecomeActive(_ notification: Notification) {
@@ -763,9 +783,10 @@ class AppDelegate: FlutterAppDelegate {
       },
       consoleNote: { line in ConsoleJournal.note(line) },
       setWindowTitle: { [weak self] title in self?.mainFlutterWindow?.title = title },
-      setMinimumWindowWidth: { [weak self] width in
-        guard let window = self?.mainFlutterWindow else { return }
-        AppWindow.setMinimumWidth(CGFloat(width), of: window)
+      setMinimumWindowSize: { [weak self] size in
+        guard let self, let window = mainFlutterWindow else { return }
+        leastWindowSize = size
+        AppWindow.setMinimumSize(size, of: window)
       },
       applyViewMenuLabels: { [weak self] labels in self?.viewMenu?.apply(labels) },
       setAboutLines: { [weak self] lines in self?.about.take(lines) },
@@ -796,6 +817,7 @@ class AppDelegate: FlutterAppDelegate {
       setTerminalMenuAvailable: { [weak self] available in
         self?.viewMenu?.setTerminalAvailable(available)
       },
+      setMenuKeys: { [weak self] keys in self?.viewMenu?.setKeys(keys) },
       setSignMotionMenu: { [weak self] on in self?.viewMenu?.setSignsMove(on) },
       // The menu's tick and the Dock icon follow the one word.
       setSignStyleMenu: { [weak self] style in

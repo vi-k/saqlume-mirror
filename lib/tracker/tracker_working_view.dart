@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../console/held_plates.dart' show HeldMeasures;
+import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../window/project_page_layout.dart';
 import 'tracker_board.dart';
@@ -57,6 +58,7 @@ class TrackerWorkingView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final kept = WindowValues.of(context).time(WindowNumber.closedShown);
     final list = book.list(project);
     if (list == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
@@ -79,14 +81,14 @@ class TrackerWorkingView extends StatelessWidget {
             project: project,
             list: list,
             places: places,
-            done: (now) => trackerDoneLately(list, archive, now),
+            done: (now) => trackerDoneLately(list, archive, now, kept: kept),
             folds: trackerPageFolds(page, onPage),
             steps: steps,
             onOpen: (item) => onOpen(item.number),
           ),
         ],
         view: page.view,
-        doneKept: trackerDoneKept,
+        doneKept: kept,
         doneFolded: page.doneFolded,
         onDoneFold: (folded) =>
             onPage((page) => page.copyWith(doneFolded: folded)),

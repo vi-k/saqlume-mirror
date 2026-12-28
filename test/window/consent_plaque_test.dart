@@ -33,7 +33,6 @@ import 'package:saqlume/tracker/tracker_holding.dart';
 import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/consent_plaque.dart';
 import 'package:saqlume/window/consent_request.dart';
-import 'package:saqlume/window/window_layout.dart';
 
 import '../support/centre_app.dart';
 import '../support/fake_helper.dart';
@@ -791,7 +790,7 @@ void main() {
       addTearDown(captures.dispose);
       await open(
         tester,
-        width: WindowLayout.centreMinimum,
+        width: 480.0,
         height: AppWindowMinimum.height,
         snapshot: twoSessions(language: language),
         captures: captures,
@@ -816,7 +815,7 @@ void main() {
         said.consentAllowSession,
       ]) {
         final at = tester.getRect(find.text(button));
-        expect(at.right, lessThanOrEqualTo(WindowLayout.centreMinimum));
+        expect(at.right, lessThanOrEqualTo(480.0));
       }
       // The ask's two minutes must not outlive the test.
       captures.settle('session:session-1', allow: false);
@@ -830,7 +829,7 @@ void main() {
     ) async {
       final (_, runs, _) = await open(
         tester,
-        width: WindowLayout.centreMinimum,
+        width: 480.0,
         // The window at its smallest: the long command's box gives up
         // lines to the page beneath.
         height: AppWindowMinimum.height,
@@ -858,10 +857,7 @@ void main() {
         find.text(lookupAppLocalizations(Locale(language)).consentRemember),
         findsOneWidget,
       );
-      expect(
-        tester.getSize(plaque()).width,
-        lessThanOrEqualTo(WindowLayout.centreMinimum),
-      );
+      expect(tester.getSize(plaque()).width, lessThanOrEqualTo(480.0));
       // The page keeps most of the height the window has at its smallest.
       expect(
         tester.getSize(plaque()).height,

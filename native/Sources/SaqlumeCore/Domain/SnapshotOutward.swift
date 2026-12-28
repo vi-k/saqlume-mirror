@@ -52,6 +52,7 @@ extension Snapshot {
         "settingsProblems": "kept: the owner's own file",
         "windowSettings": "kept: the owner's own window",
         "helperValues": "kept: numbers of the owner's settings",
+        "windowValues": "kept: the owner's own window",
         "settingAsks": "kept: only an own session may ask, and the rest is the owner's own file",
         "settingAsksMore": "kept: how many more",
         "loadDesk": "a foreign session's run keeps its place and command, not the session's id or name",
@@ -126,6 +127,7 @@ extension Snapshot {
             .showing(settingsProblems: settingsProblems)
             .showing(windowSettings: windowSettings)
             .showing(helperValues: helperValues)
+            .showing(windowValues: windowValues)
             .showing(settingAsks: settingAsks, more: settingAsksMore)
             .showing(loadDesk: loadDesk.map(own.shown))
             .showing(queues: queues?.map(own.shown), proposals: queueProposals?.map(own.shown))

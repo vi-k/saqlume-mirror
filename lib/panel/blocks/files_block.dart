@@ -11,6 +11,7 @@ import '../../console/console_file_menu.dart';
 import '../../console/console_link.dart';
 import '../../console/dragged_files.dart';
 import '../../core/model/agent_session.dart';
+import '../../core/model/window_values.dart';
 import '../../core/native/native_control.dart';
 import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
@@ -30,10 +31,6 @@ import '../compact_block.dart';
 import '../lazy_tail.dart';
 import 'agent_marks.dart';
 import 'git_block.dart' show gitFolderOf;
-
-/// How many rows of the tree are drawn at a time: the first ones at once,
-/// the next ones as the list nears its end ([LazyTail]).
-const filesPage = 200;
 
 /// The files of the project of the console in the centre, as a tree: the
 /// Explorer tab's block, VS Code's Explorer the model. The owner's task 22
@@ -144,9 +141,11 @@ class _FilesBlockState extends State<FilesBlock> {
   final _menu = ConsoleFileMenuController();
   final _hereKey = GlobalKey(debugLabel: 'files-here');
 
-  /// How many rows of the tree are drawn: [filesPage] more as its list
-  /// nears its end.
-  int _shown = filesPage;
+  /// How many rows of the tree are drawn: [WindowNumber.treeRows] at once and
+  /// as many more as its list nears its end ([LazyTail]).
+  int get _shown => math.max(_page, _drawn);
+  int get _page => WindowValues.now(context)[WindowNumber.treeRows];
+  int _drawn = 0;
 
   /// The rows down to [path] drawn, the next page with them.
   void _drawTo(List<TreeRow> rows, String path) {
@@ -154,7 +153,7 @@ class _FilesBlockState extends State<FilesBlock> {
       for (final row in rows)
         if (!row.isRoot) row.path,
     ].indexOf(path);
-    if (index >= _shown) _shown = index + filesPage;
+    if (index >= _shown) _drawn = index + _page;
   }
 
   late final TreeFiles _files = widget.files ?? const DiskTreeFiles();
@@ -481,7 +480,7 @@ class _FilesBlockState extends State<FilesBlock> {
           : LazyTail(
               key: const ValueKey('files-tail'),
               length: drawn.length + (branch == null ? 0 : 1),
-              onNear: () => setState(() => _shown = shown + filesPage),
+              onNear: () => setState(() => _drawn = shown + _page),
             ),
     );
     final settled = _tree.settled(root) && _settled.add(root);
@@ -762,7 +761,12 @@ class _FilesBlockState extends State<FilesBlock> {
     if (_everyOf == root) return;
     _everyOf = root;
     _every = null;
-    final list = widget.everyFile ?? everyFileOnDisk(git: findGit());
+    final list =
+        widget.everyFile ??
+        everyFileOnDisk(
+          git: findGit(),
+          most: WindowValues.now(context)[WindowNumber.searchLimit],
+        );
     unawaited(
       list(root).then((found) {
         if (!mounted || _everyOf != root) return;

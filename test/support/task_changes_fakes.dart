@@ -8,6 +8,7 @@ import 'package:saqlume/changes/line_drafts.dart';
 import 'package:saqlume/changes/line_place.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
+import 'package:saqlume/core/model/window_values.dart';
 
 /// When boundary [id] of [summaryJson] was made.
 DateTime edgeTime(int id) =>
@@ -140,6 +141,7 @@ final class FakeChanges extends ChangeNotifier {
   TaskChangesBook book({
     ChangesSpot spot = const ChangesSpot(),
     ChangesOf of = const ChangesOfTask('/project', 13),
+    ValueListenable<WindowValues>? values,
   }) => TaskChangesBook(
     of: of,
     summary: ({renames = false}) async {
@@ -175,6 +177,7 @@ final class FakeChanges extends ChangeNotifier {
     watch: (folder) =>
         (watches[folder] ??= StreamController.broadcast(sync: true)).stream,
     spot: spot,
+    values: values,
   );
 }
 

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/model/window_values.dart';
+
 import '../shared/fnv.dart';
 import 'shell_place.dart';
 
@@ -272,14 +274,22 @@ final class HistoryEntry {
 /// fish's under [fishData]) become the start of the book; they stay where
 /// they are, and go with their folder.
 final class HistoryBook {
-  HistoryBook({required this.root, this.fishData, this.clock = DateTime.now});
+  HistoryBook({
+    required this.root,
+    this.fishData,
+    this.clock = DateTime.now,
+    this._values = WindowValues.defaults,
+  });
+
+  /// The window's numbers in force, asked each time.
+  final WindowValues Function() _values;
 
   /// The most commands a book keeps.
-  static const limit = 10000;
+  int get limit => _values()[WindowNumber.historyCommands];
 
-  /// A book is cut back to [limit] once it has grown past this; not at every
-  /// command, so a write is an append.
-  static const _cutPast = 12000;
+  /// A book is cut back to [limit] once it has grown past it by a fifth; not
+  /// at every command, so a write is an append.
+  static int _cutPast(int limit) => limit + limit ~/ 5;
 
   final String root;
 
@@ -312,10 +322,11 @@ final class HistoryBook {
     } on FileSystemException {
       return const [];
     }
+    final limit = this.limit;
     final kept = lines.length > limit
         ? lines.sublist(lines.length - limit)
         : lines;
-    if (lines.length > _cutPast) _rewrite(file, kept);
+    if (lines.length > _cutPast(limit)) _rewrite(file, kept);
     return [for (final line in kept) ?_entryOf(line)];
   }
 
@@ -333,6 +344,7 @@ final class HistoryBook {
           .split('\n')
           .where((line) => line.isNotEmpty)
           .length;
+      final limit = this.limit;
       return lines > limit ? limit : lines;
     } on FileSystemException {
       return null;
@@ -389,6 +401,7 @@ final class HistoryBook {
         return byTime != 0 ? byTime : a.compareTo(b);
       });
     final sorted = [for (final i in order) found[i]];
+    final limit = this.limit;
     return sorted.length > limit
         ? sorted.sublist(sorted.length - limit)
         : sorted;

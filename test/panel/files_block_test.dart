@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/dragged_files.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/blocks/files_block.dart';
@@ -216,22 +217,28 @@ void main() {
     WidgetTester tester, {
     List<bool> kinds = const [false],
     FocusNode? keys,
+    WindowValues values = const WindowValues(),
   }) async {
     await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: localizationDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Material(
-          child: Focus(
-            focusNode: keys,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: 300,
-                height: 600,
-                child: ListView(
-                  children: [for (final main in kinds) filesBlock(main: main)],
+      WindowValuesScope(
+        values: values,
+        child: MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Material(
+            child: Focus(
+              focusNode: keys,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 300,
+                  height: 600,
+                  child: ListView(
+                    children: [
+                      for (final main in kinds) filesBlock(main: main),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -253,6 +260,25 @@ void main() {
       tester.state<ScrollableState>(
         find.descendant(of: fit, matching: find.byType(Scrollable)),
       );
+
+  testWidgets('panel.tree_rows: as many rows at once as the setting says', (
+    tester,
+  ) async {
+    disk[near] = [
+      for (var i = 0; i < 400; i++) 'f${'$i'.padLeft(3, '0')}.dart',
+    ];
+    shownProject.show(project, folder: near);
+    Finder rows() =>
+        find.textContaining(RegExp(r'^f\d{3}\.dart$'), skipOffstage: false);
+    await pumpBlock(tester);
+    final usual = rows().evaluate().length;
+    expect(usual, inInclusiveRange(190, 200));
+    await pumpBlock(
+      tester,
+      values: WindowValues.fromJson({'panel.tree_rows': 300})!,
+    );
+    expect(rows().evaluate().length, usual + 100);
+  }, variant: _macOS);
 
   testWidgets('without a console the block says so', (tester) async {
     await pumpBlock(tester);

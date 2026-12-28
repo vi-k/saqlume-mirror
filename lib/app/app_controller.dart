@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, listEquals, mapEquals, setEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -48,6 +49,7 @@ import '../core/model/snapshot.dart';
 import '../core/model/stop.dart';
 import '../core/model/telegram_channel_state.dart';
 import '../core/model/uninstall_plan.dart';
+import '../core/model/window_values.dart';
 import '../core/native/native_control.dart';
 import '../core/platform/linux_host.dart';
 import '../core/platform/places.dart';
@@ -135,6 +137,7 @@ final class AppController extends ChangeNotifier {
     ClaudeMcpRegistration? claudeMcp,
     ClaudeThemeShelf? claudeThemes,
     Future<String?> Function()? findCodex,
+    ValueListenable<WindowValues>? values,
   }) => AppController._(
     client,
     nativeControl,
@@ -167,6 +170,7 @@ final class AppController extends ChangeNotifier {
     claudeMcp,
     claudeThemes,
     findCodex,
+    values,
   );
 
   AppController._(
@@ -191,7 +195,10 @@ final class AppController extends ChangeNotifier {
     this._claudeMcp,
     this.claudeThemes,
     this._findCodex,
+    this._values,
   ) {
+    _glanceAsked = glanceSpan;
+    _values?.addListener(_valuesChanged);
     _fallback?.addListener(_notify);
     // Only the window that reads the registration knows why no helper
     // answers; another one sharing the client would only say «lost».
@@ -253,6 +260,20 @@ final class AppController extends ChangeNotifier {
   /// the settings say «not found» by; nothing where the window looks for
   /// none (the app's tests), and Codex then counts as there.
   final Future<String?> Function()? _findCodex;
+
+  /// The window's numbers in force; the defaults where nobody hands them in.
+  final ValueListenable<WindowValues>? _values;
+  WindowValues get _inForce => _values?.value ?? const WindowValues();
+
+  /// The [glanceSpan] the side panels' series was last asked for.
+  late Duration _glanceAsked;
+
+  void _valuesChanged() {
+    if (glanceSpan == _glanceAsked) return;
+    _glanceAsked = glanceSpan;
+    _notify();
+    if (isConnected) unawaited(refreshGlanceSeries());
+  }
 
   /// What the last look for Codex's program said; null until one has.
   bool? _codexFound;
@@ -968,8 +989,9 @@ final class AppController extends ChangeNotifier {
   final Duration chartSpan;
 
   /// How much of the past the side panels' charts cover: the last hour, what a
-  /// glance is for. The centre's overview keeps [chartSpan], a day.
-  static const glanceSpan = Duration(hours: 1);
+  /// glance is for, until the owner has it longer. The centre's overview keeps
+  /// [chartSpan], a day.
+  Duration get glanceSpan => _inForce.time(WindowNumber.chartsSpan);
 
   var _glanceSeries = HostSeries.empty;
 
@@ -1346,8 +1368,8 @@ final class AppController extends ChangeNotifier {
     chartMemoryTotalBytes,
   );
 
-  /// What the side panels' charts draw: the last hour, or the made-up hour.
-  /// The same as [chartSeries] when this controller already shows an hour.
+  /// What the side panels' charts draw: the last [glanceSpan], or one made up.
+  /// The same as [chartSeries] when this controller already shows as much.
   HostSeries get glanceSeries {
     if (chartSpan == glanceSpan) return chartSeries;
     final now = chartNow;
@@ -2289,11 +2311,13 @@ final class AppController extends ChangeNotifier {
   }
 
   /// Asks for [glanceSpan] the same way, for the side panels. Nothing to ask
-  /// when [chartSpan] is that hour already.
+  /// when [chartSpan] is as much already.
   Future<void> refreshGlanceSeries() async {
     if (chartSpan == glanceSpan) return;
-    final series = await _askHostSeries(glanceSpan);
-    if (series == null) return;
+    final span = glanceSpan;
+    final series = await _askHostSeries(span);
+    // The span may have changed meanwhile: its own answer is on its way.
+    if (series == null || span != glanceSpan) return;
     _glanceSeries = series;
     _notify();
   }
@@ -4272,7 +4296,7 @@ final class AppController extends ChangeNotifier {
   /// lease.
   ///
   /// An emulator started stays under way until adb lists it, at most
-  /// [emulatorStartLimit]: it takes most of a minute to boot, and a button
+  /// [WindowNumber.deviceStartWait]: it takes most of a minute to boot, and a button
   /// pressable meanwhile would start a second one.
   Future<bool> showEmulator(String avd, {required String row}) async {
     final running = _adb.devices.any((device) => device.avdName == avd);
@@ -4287,9 +4311,10 @@ final class AppController extends ChangeNotifier {
     if (outcome == 'started') {
       _adbUnderWay[row] = AdbPress.startEmulator;
       _emulatorsStarting.remove(row)?.stop();
+      final wait = _inForce.time(WindowNumber.deviceStartWait);
       _emulatorsStarting[row] = (
         avd: avd,
-        stop: _ticker(emulatorStartLimit, () => _endEmulatorWait(row)),
+        stop: _ticker(wait, () => _endEmulatorWait(row, wait)),
       );
       _notify();
       return true;
@@ -4310,21 +4335,15 @@ final class AppController extends ChangeNotifier {
     return said == null;
   }
 
-  /// The longest a started emulator stays under way. One measured on this Mac
-  /// booted from its snapshot in under twenty seconds; a cold boot takes
-  /// longer, and one that never comes must not leave the button resting for
-  /// good.
-  static const emulatorStartLimit = Duration(seconds: 90);
-
   /// The emulators started from the panel and not yet listed by adb, by the
   /// name the press waits under, each with its AVD and the way to stop its
-  /// limit.
+  /// limit. One that never comes must not leave the button resting for good.
   final Map<String, ({String avd, void Function() stop})> _emulatorsStarting =
       {};
 
   /// The limit ran out with no emulator of that AVD in adb's list: the press
   /// stands again, and the row says so.
-  void _endEmulatorWait(String row) {
+  void _endEmulatorWait(String row, Duration waited) {
     final starting = _emulatorsStarting.remove(row);
     if (starting == null) return;
     starting.stop();
@@ -4332,7 +4351,8 @@ final class AppController extends ChangeNotifier {
     final kind = _rowOf(row);
     if (_stillShown(row, kind)) {
       _adbProblems[row] = (
-        said: lookupAppLocalizations(resolvedLocale).failureEmulatorSlow,
+        said: lookupAppLocalizations(resolvedLocale)
+            .failureEmulatorSlow(waited.inSeconds),
         row: kind,
       );
     }
@@ -4370,7 +4390,7 @@ final class AppController extends ChangeNotifier {
   /// `docs/records/2026-11-06-simulator-lease-design.md`.
   ///
   /// A simulator booted stays under way until the helper lists it booted,
-  /// at most [emulatorStartLimit].
+  /// at most [WindowNumber.deviceStartWait].
   Future<bool> showSimulator(String udid, {required String row}) async {
     final booted = _ios.simulators.any(
       (simulator) => simulator.udid == udid && simulator.booted,
@@ -4386,9 +4406,10 @@ final class AppController extends ChangeNotifier {
     if (outcome == 'started') {
       _adbUnderWay[row] = AdbPress.startSimulator;
       _simulatorsStarting.remove(row)?.stop();
+      final wait = _inForce.time(WindowNumber.deviceStartWait);
       _simulatorsStarting[row] = (
         udid: udid,
-        stop: _ticker(emulatorStartLimit, () => _endSimulatorWait(row)),
+        stop: _ticker(wait, () => _endSimulatorWait(row, wait)),
       );
       _notify();
       return true;
@@ -4417,7 +4438,7 @@ final class AppController extends ChangeNotifier {
       {};
 
   /// The limit ran out with the simulator still listed as stopped.
-  void _endSimulatorWait(String row) {
+  void _endSimulatorWait(String row, Duration waited) {
     final starting = _simulatorsStarting.remove(row);
     if (starting == null) return;
     starting.stop();
@@ -4425,7 +4446,8 @@ final class AppController extends ChangeNotifier {
     final kind = _rowOf(row);
     if (_stillShown(row, kind)) {
       _adbProblems[row] = (
-        said: lookupAppLocalizations(resolvedLocale).failureSimulatorSlow,
+        said: lookupAppLocalizations(resolvedLocale)
+            .failureSimulatorSlow(waited.inSeconds),
         row: kind,
       );
     }
@@ -5291,6 +5313,7 @@ final class AppController extends ChangeNotifier {
     _endLoadWaits();
     _fallback?.removeListener(_notify);
     _fallback?.dispose();
+    _values?.removeListener(_valuesChanged);
     final cancellations = [
       ?_stateSubscription?.cancel(),
       ?_snapshotSubscription?.cancel(),
@@ -6193,9 +6216,9 @@ final class AppController extends ChangeNotifier {
           );
         }
       }
-      final since = task.overdueSince(now);
+      final since = task.overdueSince(now, _inForce);
       if (since == null ||
-          now.difference(since) < RoutineTaskSummary.overdueAnnounced) {
+          now.difference(since) < _inForce.time(WindowNumber.overdueAlert)) {
         continue;
       }
       final id = '$_routinePrefix$tab@late ${since.toIso8601String()}';

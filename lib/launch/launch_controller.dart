@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../console/console_link.dart' as console_link show mainFolderOf;
 import '../core/model/agent_session.dart';
+import '../core/model/window_values.dart';
 import '../core/native/native_control.dart';
 import 'claude_trust.dart'
     show claudeTrustsFolder, realFolder, writeClaudeTrust;
@@ -76,9 +77,14 @@ final class LaunchController extends ChangeNotifier {
     this._trustClaude = _trustNotWritten,
     this._realFolder = realFolder,
     this._owePollLimits = _oweNothing,
+    this._values = WindowValues.defaults,
   });
 
   static void _oweNothing() {}
+
+  /// The window's numbers in force, asked each time.
+  final WindowValues Function() _values;
+  int get _mostLaunches => _values()[WindowNumber.recentLaunches];
 
   final LaunchStore _store;
   final String _home;
@@ -241,19 +247,19 @@ final class LaunchController extends ChangeNotifier {
 
   /// The recent folders of a new session: the folders launched in, as
   /// [launch_memory.recentFolders] gives them, at most [limit].
-  List<String> recentFolders({int limit = 10}) => launch_memory.recentFolders(
+  List<String> recentFolders({int? limit}) => launch_memory.recentFolders(
     launches: _memory.launches,
     exists: _folderExists,
-    limit: limit,
+    limit: limit ?? _mostLaunches,
   );
 
   /// The owner launched Claude Code in [folder] under [login] now.
   void remember(String folder, LaunchLogin login) =>
-      _change(_memory.launched(folder, login, _clock()));
+      _change(_memory.launched(folder, login, _clock(), most: _mostLaunches));
 
   /// The owner launched codex in [folder] now.
   void rememberCodex(String folder) =>
-      _change(_memory.launchedCodex(folder, _clock()));
+      _change(_memory.launchedCodex(folder, _clock(), most: _mostLaunches));
 
   /// The agents a new session can start, Claude Code first: those whose
   /// program is on this Mac now, asked anew for every launch.

@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 
 import '../agents/desk/run_book.dart' show runEnvironment;
 import '../console/console_launch.dart' show launchdSshAgent, shellSshAgent;
+import '../core/model/window_values.dart';
 import '../project/folder_watcher.dart';
 import '../project/worktree_facts.dart' show GitRunner;
 import 'tracker_push.dart';
@@ -76,7 +77,11 @@ final class TrackerSaving extends ChangeNotifier {
     required this.environment,
     Stream<String> Function(String folder)? watch,
     this.settle = const Duration(seconds: 1),
-  }) : _watch = watch ?? FolderWatcher.shared.watchPaths;
+    this._values,
+  }) : _watch = watch ?? FolderWatcher.shared.watchPaths {
+    _staleAfter = _inForce.time(WindowNumber.unsavedAfter);
+    _values?.addListener(_valuesChanged);
+  }
 
   final GitRunner git;
   final TrackerPusher pusher;
@@ -86,6 +91,18 @@ final class TrackerSaving extends ChangeNotifier {
   final Future<Map<String, String>> Function() environment;
   final Stream<String> Function(String folder) _watch;
   final Duration settle;
+
+  /// The window's numbers in force; the defaults where nobody hands them in.
+  final ValueListenable<WindowValues>? _values;
+  WindowValues get _inForce => _values?.value ?? const WindowValues();
+  late Duration _staleAfter;
+
+  void _valuesChanged() {
+    final after = _inForce.time(WindowNumber.unsavedAfter);
+    if (after == _staleAfter) return;
+    _staleAfter = after;
+    if (_shown case final project?) unawaited(refresh(project));
+  }
 
   final _views = <String, TrackerSavingView?>{};
   final _pushing = <String, int>{};
@@ -234,6 +251,7 @@ final class TrackerSaving extends ChangeNotifier {
         ? null
         : await firstCommitAfter(git, facts.tracker, mark.commit);
     final now = clock.now();
+    final values = _inForce;
     return (
       facts: facts,
       view: TrackerSavingView(
@@ -242,10 +260,11 @@ final class TrackerSaving extends ChangeNotifier {
           head: facts.head,
           firstUnsaved: firstUnsaved,
           now: now,
+          values: values,
         ),
         savedAt: mark?.time,
       ),
-      due: firstUnsaved?.add(trackerStaleAfter),
+      due: firstUnsaved?.add(values.time(WindowNumber.unsavedAfter)),
     );
   }
 
@@ -284,6 +303,7 @@ final class TrackerSaving extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _values?.removeListener(_valuesChanged);
     unawaited(_watching?.cancel());
     _settling?.cancel();
     _stale?.cancel();

@@ -337,7 +337,7 @@ final class NativeControlChannel {
     consoleTerminals: @escaping ([String], String?, Int, [String]) -> Void = { _, _, _, _ in },
     consoleNote: @escaping (String) -> Void = { _ in },
     setWindowTitle: @escaping (String) -> Void = { _ in },
-    setMinimumWindowWidth: @escaping (Double) -> Void = { _ in },
+    setMinimumWindowSize: @escaping (NSSize) -> Void = { _ in },
     applyViewMenuLabels: @escaping (ViewMenuLabels) -> Void = { _ in },
     setAboutLines: @escaping ([String]) -> Void = { _ in },
     launchMemory: @escaping () -> String? = { nil },
@@ -361,6 +361,7 @@ final class NativeControlChannel {
     askForScreenRecording: @escaping () -> Void = {},
     setConsentPlaque: @escaping (ConsentPlaqueText?) -> Void = { _ in },
     setTerminalMenuAvailable: @escaping (Bool) -> Void = { _ in },
+    setMenuKeys: @escaping ([String: MenuKeys?]) -> Void = { _ in },
     setSignMotionMenu: @escaping (Bool) -> Void = { _ in },
     setSignStyleMenu: @escaping (SignStyle) -> Void = { _ in },
     setFolderMenu: @escaping (_ editor: Bool, _ finder: Bool) -> Void = { _, _ in },
@@ -397,7 +398,7 @@ final class NativeControlChannel {
     self.consoleTerminals = consoleTerminals
     self.consoleNote = consoleNote
     self.setWindowTitle = setWindowTitle
-    self.setMinimumWindowWidth = setMinimumWindowWidth
+    self.setMinimumWindowSize = setMinimumWindowSize
     self.applyViewMenuLabels = applyViewMenuLabels
     self.setAboutLines = setAboutLines
     self.launchMemory = launchMemory
@@ -413,6 +414,7 @@ final class NativeControlChannel {
     self.askForScreenRecording = askForScreenRecording
     self.setConsentPlaque = setConsentPlaque
     self.setTerminalMenuAvailable = setTerminalMenuAvailable
+    self.setMenuKeys = setMenuKeys
     self.setSignMotionMenu = setSignMotionMenu
     self.setSignStyleMenu = setSignStyleMenu
     self.setFolderMenu = setFolderMenu
@@ -749,11 +751,12 @@ final class NativeControlChannel {
   private let consoleTerminals: ([String], String?, Int, [String]) -> Void
   private let consoleNote: (String) -> Void
   private let setWindowTitle: (String) -> Void
-  private let setMinimumWindowWidth: (Double) -> Void
+  private let setMinimumWindowSize: (NSSize) -> Void
   private let applyViewMenuLabels: (ViewMenuLabels) -> Void
   /// «View → Terminal», available while the centre shows a console with a
   /// job.
   private let setTerminalMenuAvailable: (Bool) -> Void
+  private let setMenuKeys: ([String: MenuKeys?]) -> Void
   private let setSignMotionMenu: (Bool) -> Void
   private let setSignStyleMenu: (SignStyle) -> Void
   /// «File → Open in Code Editor» and «Show in Finder», available while the
@@ -1104,10 +1107,11 @@ final class NativeControlChannel {
       }
       setWindowTitle(title)
       result(nil)
-    case "setMinimumWindowWidth":
-      guard let width = call.arguments(named: "width") as Double?, width.isFinite, width > 0
+    case "setMinimumWindowSize":
+      guard let width = call.arguments(named: "width") as Double?, width.isFinite, width > 0,
+        let height = call.arguments(named: "height") as Double?, height.isFinite, height > 0
       else { return result(Self.badArguments) }
-      setMinimumWindowWidth(width)
+      setMinimumWindowSize(NSSize(width: width, height: height))
       result(nil)
     case "setAboutLines":
       // A debug build's moments, in the owner's words; a release sends none.
@@ -1121,6 +1125,22 @@ final class NativeControlChannel {
         return result(Self.badArguments)
       }
       setTerminalMenuAvailable(available)
+      result(nil)
+    case "setMenuKeys":
+      // All or none: a shortcut this build does not know leaves the menu as
+      // it was, and the window says them again on the next change.
+      guard let said = call.arguments as? [String: Any] else { return result(Self.badArguments) }
+      var keys: [String: MenuKeys?] = [:]
+      for (name, value) in said {
+        if value is NSNull {
+          keys.updateValue(nil, forKey: name)
+        } else if let known = (value as? [String: Any]).flatMap(MenuKeys.init) {
+          keys[name] = known
+        } else {
+          return result(Self.badArguments)
+        }
+      }
+      setMenuKeys(keys)
       result(nil)
     case "setSignMotionMenu":
       guard let on = call.arguments(named: "on") as Bool? else {

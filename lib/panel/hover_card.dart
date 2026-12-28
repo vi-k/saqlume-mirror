@@ -19,6 +19,7 @@ import '../core/model/ios_facts.dart';
 import '../core/model/load_desk.dart';
 import '../core/model/load_pause.dart';
 import '../core/model/snapshot.dart';
+import '../core/model/window_values.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/sign_beside.dart';
@@ -962,7 +963,6 @@ class _RenameCommand extends StatelessWidget {
           Flexible(
             child: Tooltip(
               message: tooltip,
-              waitDuration: const Duration(milliseconds: 600),
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
                 child: GestureDetector(
@@ -1079,7 +1079,6 @@ class _CopyButtonState extends State<CopyButton> {
     return Tooltip(
       message:
           widget.tooltip ?? AppLocalizations.of(context)!.copyCommandTooltip,
-      waitDuration: const Duration(milliseconds: 600),
       child: widget.flushEnd
           ? SizedBox(
               width: copyButtonSize - copyMarkAir,
@@ -2618,16 +2617,11 @@ Widget linkCursor(Widget link) => DefaultSelectionStyle.merge(
   child: link,
 );
 
-/// How many of a phone's journal entries its card shows: the newest, which is
-/// what the owner opens the card to see, without the card growing with every
-/// install an agent ever ran.
-const int leaseJournalShown = 5;
-
 /// What the card of a phone says of the commands that touched it with no lease
 /// on it: a group of its own, «Без аренды», under the lease facts — or in their
 /// place on a free phone, which is where such commands land.
 ///
-/// The newest [leaseJournalShown] of [entries], which the caller has already
+/// The newest [WindowNumber.leaseRows] of [entries], which the caller has already
 /// narrowed to this phone and ordered newest first. One line each, not
 /// pressable: the time, the command as the helper wrote it, the application
 /// when it is known, and who ran it. See
@@ -2657,7 +2651,9 @@ class LeaseJournal extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: _factsApart([
           Text(words.leaseJournalTitle, style: cardPathStyle(theme)),
-          for (final entry in entries.take(leaseJournalShown))
+          for (final entry in entries.take(
+            WindowValues.of(context)[WindowNumber.leaseRows],
+          ))
             Text.rich(_line(context, words, entry, style), style: style),
         ]),
       ),

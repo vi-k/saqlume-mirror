@@ -403,8 +403,8 @@ void main() {
   /// The side's narrowest, where a heading has no room to spare: the ⋯ is one
   /// more fixed child in a row that already holds the block's own control.
   final narrowest = WindowLayout.initial.copyWith(
-    leftWidth: WindowLayout.leftMinimum,
-    rightWidth: WindowLayout.rightMinimum,
+    leftWidth: 220.0,
+    rightWidth: 260.0,
   );
 
   /// The agents' side at its narrowest. The Sleep line under them is gone:
@@ -422,10 +422,7 @@ void main() {
 
     expect(opened.window.layout.left, isEmpty);
     expect(find.byKey(const Key('sleep-choice')), findsNothing);
-    expect(
-      tester.getSize(find.byKey(const Key('window-left'))).width,
-      WindowLayout.leftMinimum,
-    );
+    expect(tester.getSize(find.byKey(const Key('window-left'))).width, 220.0);
     expect(tester.takeException(), isNull);
   });
 
@@ -442,10 +439,7 @@ void main() {
     for (final kind in opened.window.layout.blocksOf(PanelTab.health)) {
       expect(headingOf(kind), findsOneWidget, reason: kind.name);
     }
-    expect(
-      tester.getSize(find.byKey(const Key('window-right'))).width,
-      WindowLayout.rightMinimum,
-    );
+    expect(tester.getSize(find.byKey(const Key('window-right'))).width, 260.0);
     expect(tester.takeException(), isNull);
   });
 

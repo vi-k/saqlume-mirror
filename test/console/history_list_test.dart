@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/console_palette.dart' show consoleTextStyle, consoleTextStyleFor;
 import 'package:saqlume/console/history_list.dart';
 import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/compact_block.dart';
+import 'package:xterm2/xterm.dart' show TerminalStyle;
 
 final _now = DateTime.utc(2026, 10, 20, 12);
 final _words = lookupAppLocalizations(const Locale('en'));
@@ -90,7 +92,7 @@ void main() {
   });
 
   test('a side with less room than that gives the list to the other', () {
-    const least = HistoryList.leastHeight;
+    final least = HistoryList.leastHeight(consoleTextStyle);
     final moved = placeHistory(
       anchor: Rect.fromLTWH(0, least - 1, 720, 24),
       area: const Size(720, 600),
@@ -196,9 +198,25 @@ void main() {
       final rows = size([..._three, _three.first]);
 
       // The title, its rule and the border.
-      expect(rows.height, 3 * HistoryList.rowHeight + 24 + 1 + 2);
-      expect(size(const []).height, HistoryList.rowHeight + 24 + 1 + 2);
+      expect(rows.height, 3 * HistoryList.rowHeight(consoleTextStyle) + 24 + 1 + 2);
+      expect(size(const []).height, HistoryList.rowHeight(consoleTextStyle) + 24 + 1 + 2);
     });
+  });
+
+  /// The consoles' font of the settings file (task 564).
+  test('the rows and the width grow with the consoles\' font', () {
+    final large = consoleTextStyleFor(null, size: 26);
+    Size size(TerminalStyle font) => HistoryList.sizeFor(
+      entries: [HistoryEntry(command: 'x' * 120, at: _now)],
+      project: 'saqlume',
+      words: _words,
+      now: _now,
+      base: const TextStyle(),
+      font: font,
+    );
+    expect(HistoryList.rowHeight(consoleTextStyle), 22);
+    expect(HistoryList.rowHeight(large), 38);
+    expect(size(large).width, greaterThan(size(consoleTextStyle).width * 1.8));
   });
 
   test('ages read 2m, 1h, 3d', () {

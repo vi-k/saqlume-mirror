@@ -209,7 +209,7 @@ void main() {
             .then((said) => answer = said),
       );
 
-      time.elapse(CaptureBook.wait - const Duration(seconds: 1));
+      time.elapse(const Duration(seconds: 120) - const Duration(seconds: 1));
       expect(answer, isNull);
       time.elapse(const Duration(seconds: 1));
 
@@ -259,7 +259,7 @@ void main() {
         final captures = CaptureBook(now: () => asked);
         captures.tellRecordingMissing(session, const ScreenSubject());
 
-        time.elapse(CaptureBook.wait - const Duration(seconds: 1));
+        time.elapse(const Duration(seconds: 120) - const Duration(seconds: 1));
         expect(captures.pending, hasLength(1));
         time.elapse(const Duration(seconds: 1));
 

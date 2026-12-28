@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/model/window_values.dart';
 import 'menu_model.dart';
 
 /// The window's own menu bar on Linux, under KWin's title bar, as Konsole
@@ -23,7 +24,11 @@ class LinuxMenuBar extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: menu,
     builder: (context, _) {
-      final menus = linuxMenus(menu, versionsScript: versionsScript);
+      final menus = linuxMenus(
+        menu,
+        WindowValues.of(context),
+        versionsScript: versionsScript,
+      );
       return Row(
         children: [
           Expanded(

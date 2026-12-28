@@ -24,6 +24,12 @@ void main() {
       locale: locale,
       localizationsDelegates: localizationDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      // As the window has it (`LocalizedApp`): no tip at once.
+      theme: ThemeData(
+        tooltipTheme: const TooltipThemeData(
+          waitDuration: Duration(milliseconds: 600),
+        ),
+      ),
       home: Material(
         child: Center(
           child: StatefulBuilder(

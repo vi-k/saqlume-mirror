@@ -248,11 +248,14 @@ final class ConsoleConductor extends ChangeNotifier {
   TrackerDrafts get trackerDrafts => TrackerDrafts(
     '${_runtime.shells.root}/tracker-drafts',
     pasteFolder: trackerPasteFolder(),
+    values: _runtime.values,
   );
 
   /// History's prompts' drafts kept over a restart: `<root>/prompt-drafts/`.
-  PromptDrafts get promptDrafts =>
-      PromptDrafts('${_runtime.shells.root}/prompt-drafts');
+  PromptDrafts get promptDrafts => PromptDrafts(
+    '${_runtime.shells.root}/prompt-drafts',
+    values: _runtime.values,
+  );
 
   /// The folder each terminal's name begins with, by id, see
   /// [terminalFolderName].

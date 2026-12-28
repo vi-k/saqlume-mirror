@@ -26,6 +26,7 @@ import '../console/held_plates.dart';
 import '../console/prompt_rule.dart';
 import '../console/session_words.dart'
     show ClosedTask, HeldKind, HeldStages, HeldTask, heldTaskWords;
+import '../core/model/window_values.dart';
 import '../core/native/native_control.dart';
 import '../core/platform/places.dart';
 import '../core/platform/platform_keys.dart';
@@ -4449,6 +4450,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         final state = RoutineRowState.of(
           summary,
           clock.now(),
+          values: WindowValues.of(context),
           waitsForOwner: (holder) =>
               widget.book.sessions?.console(holder)?.askingOwner ?? false,
         );
@@ -5161,7 +5163,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // words: no block says its colour.
     return Tooltip(
       message: '#$number',
-      waitDuration: const Duration(milliseconds: 400),
       child: SelectionContainer.disabled(
         child: heldOpening(
           () => widget.onOpenTask?.call(number),
@@ -5490,7 +5491,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                       final on = shown.contains(tag.toLowerCase());
                       return Tooltip(
                         message: words.trackerBarTag,
-                        waitDuration: const Duration(milliseconds: 500),
                         child: PlainPress(
                           act: const Act(
                             OwnerAction.trackerView,
@@ -5880,7 +5880,6 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       mode = Tooltip(
         key: const ValueKey('tracker-tab-mode'),
         message: words.trackerBarEpicMode(of.name),
-        waitDuration: const Duration(milliseconds: 500),
         child: SizedBox(
           width: trackerBarHeight,
           height: trackerBarHeight,
@@ -6401,109 +6400,125 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final label = grid.text.copyWith(color: look.quiet);
     final link = grid.text.copyWith(color: claudeTheme(theme.brightness).link);
     final gap = SizedBox(width: grid.across(2));
-    Widget row(TrackerReleaseTask member) {
+    // Its title, what the other releases say, its pill and its presses on one
+    // line; the last two under it where the console's font is too large for
+    // the line to hold them (task 564).
+    Widget row(TrackerReleaseTask member, {required bool narrow}) {
       final number = member.number;
       final shown = live[number];
       final status = shown?.status;
-      return Row(
-        children: [
-          Flexible(
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                onTap: () => widget.onOpenTask?.call(number),
-                child: Text(
-                  '#$number ${member.title}',
-                  key: ValueKey('tracker-release-task-$number'),
-                  style: link,
-                  strutStyle: grid.strut,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ),
-          ),
-          if (alsoIn(number) case final also?) ...[
-            gap,
-            // Shrinks with the title, so the presses stay whole.
-            Flexible(
+      final said = [
+        Flexible(
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: () => widget.onOpenTask?.call(number),
               child: Text(
-                also,
-                key: ValueKey('tracker-release-also-$number'),
-                style: label,
+                '#$number ${member.title}',
+                key: ValueKey('tracker-release-task-$number'),
+                style: link,
                 strutStyle: grid.strut,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-          ],
-          if (shown != null && status != null) ...[
-            gap,
-            TrackerPill.status(
-              theme,
-              words,
-              status,
-              key: ValueKey('tracker-release-pill-$number'),
-              tint: look.colour,
-              stage: trackerStageName(shown, _workflow),
-              waits: shown.waits,
-              accepted: trackerAcceptedLast(
-                shown,
-                _workflow,
-                heardLive: trackerHeardLive(shown, widget.book.sessions),
-              ),
+          ),
+        ),
+        if (alsoIn(number) case final also?) ...[
+          gap,
+          // Shrinks with the title, so the presses stay whole.
+          Flexible(
+            child: Text(
+              also,
+              key: ValueKey('tracker-release-also-$number'),
+              style: label,
+              strutStyle: grid.strut,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-          ],
-          if (presses) ...[
-            gap,
-            TrackerActionWord(
-              key: ValueKey('tracker-release-take-out-$number'),
-              word: words.trackerReleaseTakeOut,
-              quiet: look.quiet,
-              loud: look.loud,
-              onPressed: () => unawaited(
-                _change(
-                  TrackerMoveToRelease(
-                    number: number,
-                    release: null,
-                    from: item.number,
-                  ),
+          ),
+        ],
+      ];
+      final acts = [
+        if (shown != null && status != null)
+          TrackerPill.status(
+            theme,
+            words,
+            status,
+            key: ValueKey('tracker-release-pill-$number'),
+            tint: look.colour,
+            stage: trackerStageName(shown, _workflow),
+            waits: shown.waits,
+            accepted: trackerAcceptedLast(
+              shown,
+              _workflow,
+              heardLive: trackerHeardLive(shown, widget.book.sessions),
+            ),
+          ),
+        if (presses) ...[
+          TrackerActionWord(
+            key: ValueKey('tracker-release-take-out-$number'),
+            word: words.trackerReleaseTakeOut,
+            quiet: look.quiet,
+            loud: look.loud,
+            onPressed: () => unawaited(
+              _change(
+                TrackerMoveToRelease(
+                  number: number,
+                  release: null,
+                  from: item.number,
                 ),
               ),
             ),
-            if (others.isNotEmpty) ...[
-              gap,
-              MenuAnchor(
-                style: panelMenuStyle(theme),
-                menuChildren: [
-                  for (final release in others)
-                    MenuItemButton(
-                      key: ValueKey(
-                        'tracker-release-move-$number-to-${release.number}',
-                      ),
-                      style: panelMenuItemStyle(theme),
-                      onPressed: () => unawaited(
-                        _change(
-                          TrackerMoveToRelease(
-                            number: number,
-                            release: release.number,
-                            from: item.number,
-                          ),
+          ),
+          if (others.isNotEmpty)
+            MenuAnchor(
+              style: panelMenuStyle(theme),
+              menuChildren: [
+                for (final release in others)
+                  MenuItemButton(
+                    key: ValueKey(
+                      'tracker-release-move-$number-to-${release.number}',
+                    ),
+                    style: panelMenuItemStyle(theme),
+                    onPressed: () => unawaited(
+                      _change(
+                        TrackerMoveToRelease(
+                          number: number,
+                          release: release.number,
+                          from: item.number,
                         ),
                       ),
-                      child: Text(trackerReleaseName(words, release)),
                     ),
-                ],
-                builder: (context, menu, _) => TrackerActionWord(
-                  key: ValueKey('tracker-release-move-$number'),
-                  word: words.trackerReleaseMoveTo,
-                  quiet: look.quiet,
-                  loud: look.loud,
-                  onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-                ),
+                    child: Text(trackerReleaseName(words, release)),
+                  ),
+              ],
+              builder: (context, menu, _) => TrackerActionWord(
+                key: ValueKey('tracker-release-move-$number'),
+                word: words.trackerReleaseMoveTo,
+                quiet: look.quiet,
+                loud: look.loud,
+                onPressed: () => menu.isOpen ? menu.close() : menu.open(),
               ),
-            ],
+            ),
+        ],
+      ];
+      if (narrow && acts.isNotEmpty) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: said),
+            Padding(
+              padding: EdgeInsets.only(left: grid.across(2)),
+              child: Wrap(spacing: grid.across(2), children: acts),
+            ),
           ],
+        );
+      }
+      return Row(
+        children: [
+          ...said,
+          for (final act in acts) ...[gap, act],
         ],
       );
     }
@@ -6519,10 +6534,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           _scrolling(
             _releaseTasksScroll,
             _quarterOf(grid, tab),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [for (final member in tasks) row(member)],
+            LayoutBuilder(
+              builder: (context, room) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final member in tasks)
+                    row(member, narrow: room.maxWidth < grid.across(56)),
+                ],
+              ),
             ),
           ),
         ],

@@ -481,7 +481,6 @@ class LoadDeskRows {
       key: ValueKey(key),
       mark: Tooltip(
         message: words.loadRunBypassHint,
-        waitDuration: buttonTooltipWait,
         child: AgentMark(AgentSign.bypass, size: 12, color: quiet?.color),
       ),
       lead: _nameOf(words, run.session, run.sessionName),
@@ -533,7 +532,6 @@ class LoadDeskRows {
         ? said
         : Tooltip(
             message: words.loadRunCoresHint(loadCores(context, cores), cpus),
-            waitDuration: buttonTooltipWait,
             child: said,
           );
   }
@@ -670,7 +668,6 @@ class LoadDeskRows {
             Tooltip(
               key: Key('load-waits-for-hold-${run.token}'),
               message: words.loadRunWaitsForHold,
-              waitDuration: buttonTooltipWait,
               child: SignBeside(
                 style: quiet,
                 child: AgentMark(
@@ -807,7 +804,6 @@ class LoadDeskRows {
       message: view.queue == null
           ? words.loadDeskHeldHint
           : words.queueHeldHint,
-      waitDuration: buttonTooltipWait,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

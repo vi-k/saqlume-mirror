@@ -33,6 +33,12 @@ actor SettingsDesk {
         /// It does not go with the value of another, `SettingPair`'s, whose
         /// line in the file is wrong and not to be written over.
         case against(String, other: String, value: SettingValue, side: SettingPair.Side)
+        /// The shortcut is of `by`.
+        case taken(String, SettingValue, by: String)
+        /// The shortcut is not of the one to trade it with: of `by`.
+        case elsewhere(String, SettingValue, by: String)
+        /// Nobody else has it, or it is no shortcut.
+        case nothingToSwap(String)
         case file(SettingsStore.Failure)
     }
 
@@ -323,10 +329,12 @@ actor SettingsDesk {
     /// `from` is the value the new one was made from: somebody changed it
     /// since, and nothing is written. `chosen` is when the owner chose it,
     /// where that was earlier than now. A grade of a rule takes back the
-    /// numbers the owner named, but with `keepNumbers`.
+    /// numbers the owner named, but with `keepNumbers`. A shortcut another
+    /// setting has is given only with `swap`, that setting: it gets the one
+    /// `key` had, in the same writing.
     func change(
         _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
-        keepNumbers: Bool = false,
+        keepNumbers: Bool = false, swap: String? = nil,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> Outcome {
         await look(now: true)
@@ -335,7 +343,8 @@ actor SettingsDesk {
 
         let before = values
         let was = before.value(of: key) ?? spec.byDefault(catalog.host)
-        let planned = said(in: writing(key, asked, keepNumbers: keepNumbers, in: standing() ?? Data()))
+        let swap = try trading(key, asked, with: swap, in: values)
+        let planned = said(in: writing(key, asked, keepNumbers: keepNumbers, swap: swap, in: standing() ?? Data()))
         let going = taken(by: key, asked, keepNumbers: keepNumbers).filter { read.changed[$0] != nil }
         let now = planned.value(of: key) ?? spec.byDefault(catalog.host)
         // A wrong line of the key, one that repeats it too, is put right.
@@ -364,8 +373,8 @@ actor SettingsDesk {
         var after = before
         do {
             try store.change { data in
-                let new = writing(key, asked, keepNumbers: keepNumbers, in: data)
-                against = conflict(of: key, in: new)
+                let new = writing(key, asked, keepNumbers: keepNumbers, swap: swap, in: data)
+                against = conflict(of: key, in: new) ?? held(key, asked, not: swap, in: data)
                 after = said(in: new)
                 return against == nil ? new : data
             }
@@ -380,7 +389,7 @@ actor SettingsDesk {
                 number, was: read.changed[number], now: nil, by: author, at: moment,
                 also: Self.unnamed(with: number, from: before, to: after).flatMap { going.contains($0.key) ? nil : $0 })
         }
-        if let other = catalog.pair(with: key)?.other(than: key), read.changed[other] != after.changed[other] {
+        if let other = catalog.pair(with: key)?.other(than: key) ?? swap, read.changed[other] != after.changed[other] {
             note(
                 other, was: read.changed[other] ?? before.counted(other), now: after.changed[other], by: author,
                 at: moment)
@@ -479,15 +488,17 @@ actor SettingsDesk {
 
     /// What a change would make of `key`, with nothing changed.
     func preview(
-        _ key: String, to value: SettingValue?, from: SettingValue? = nil, keepNumbers: Bool = false
+        _ key: String, to value: SettingValue?, from: SettingValue? = nil, keepNumbers: Bool = false,
+        swap: String? = nil
     ) async throws -> Outcome {
         await look(now: true)
         let (spec, asked) = try taking(key, value)
         let byDefault = spec.byDefault(values.catalog.host)
         let was = values.value(of: key) ?? byDefault
         var (now, also, gone) = (asked ?? byDefault, SettingMove?.none, [SettingMove]())
+        let swap = try trading(key, asked, with: swap, in: values)
         if let standing = standing() {
-            let new = writing(key, asked, keepNumbers: keepNumbers, in: standing)
+            let new = writing(key, asked, keepNumbers: keepNumbers, swap: swap, in: standing)
             if let against = conflict(of: key, in: new) { throw against }
             let after = said(in: new)
             (now, also) = (after.value(of: key) ?? now, SettingMove(with: key, from: values, to: after))
@@ -515,6 +526,7 @@ actor SettingsDesk {
         let reading = SettingsFile.parse(data, catalog: values.catalog)
         var said = SettingValues(catalog: values.catalog, changed: reading.values)
         for key in reading.broken { said.changed[key] = read.changed[key] }
+        _ = said.settleShortcuts()
         return said
     }
 
@@ -522,8 +534,11 @@ actor SettingsDesk {
     /// half of a pair, which the owner did not name, goes with it: its line
     /// goes too where it is told by this one, and is moved to the nearest that
     /// does where the two no longer go together.
-    private func writing(_ key: String, _ value: SettingValue?, keepNumbers: Bool, in data: Data) -> Data {
+    private func writing(
+        _ key: String, _ value: SettingValue?, keepNumbers: Bool, swap: String?, in data: Data
+    ) -> Data {
         let catalog = values.catalog
+        if catalog.isShortcut(key) { return trading(key, value, with: swap, in: data) }
         let data = taken(by: key, value, keepNumbers: keepNumbers)
             .reduce(data) { SettingsFile.replacing($1, with: nil, in: $0) }
         let told = said(in: data)
@@ -560,6 +575,56 @@ actor SettingsDesk {
         return needless ? without : SettingsFile.replacing(key, with: wanted, in: base)
     }
 
+    // MARK: - Shortcuts
+
+    /// The setting that gives `key` the shortcut asked for, by `values`: the
+    /// one it is to trade with, or nil where the shortcut is free.
+    private func trading(
+        _ key: String, _ value: SettingValue?, with other: String?, in values: SettingValues
+    ) throws(Refusal) -> String? {
+        guard values.catalog.isShortcut(key) else {
+            if other != nil { throw .nothingToSwap(key) }
+            return nil
+        }
+        guard case let .text(wanted)? = value ?? values.standing(key), values.value(of: key) != .text(wanted)
+        else { return nil }
+        guard let holder = values.holder(of: wanted, besides: key) else {
+            if other != nil { throw .nothingToSwap(key) }
+            return nil
+        }
+        guard let other else { throw .taken(key, .text(wanted), by: holder) }
+        guard other == holder else { throw .elsewhere(key, .text(wanted), by: holder) }
+        return holder
+    }
+
+    /// What keeps `key` from the shortcut asked for as the file lies when it
+    /// is written: another than `swap` has it by now.
+    private func held(_ key: String, _ value: SettingValue?, not swap: String?, in data: Data) -> Refusal? {
+        let said = said(in: data)
+        guard said.catalog.isShortcut(key), case let .text(wanted)? = value ?? said.standing(key),
+              let holder = said.holder(of: wanted, besides: key), holder != swap else { return nil }
+        return swap == nil ? .taken(key, .text(wanted), by: holder) : .elsewhere(key, .text(wanted), by: holder)
+    }
+
+    /// `data` with the shortcut `value` given to `key`, and the one it had to
+    /// `other`. A line that names it too and is not in force goes: it might
+    /// come first now.
+    private func trading(_ key: String, _ value: SettingValue?, with other: String?, in data: Data) -> Data {
+        let catalog = values.catalog
+        let told = said(in: data)
+        let named = SettingsFile.parse(data, catalog: catalog).values
+        func written(_ value: SettingValue?, for key: String, in data: Data) -> Data {
+            SettingsFile.replacing(key, with: value == told.standing(key) ? nil : value, in: data)
+        }
+        let wanted = value ?? told.standing(key)
+        let idle = catalog.shortcuts.filter {
+            $0 != key && $0 != other && wanted != .text("") && named[$0] == wanted && told.changed[$0] == nil
+        }
+        let given = written(
+            wanted, for: key, in: idle.reduce(data) { SettingsFile.replacing($1, with: nil, in: $0) })
+        return other.map { written(told.value(of: key), for: $0, in: given) } ?? given
+    }
+
     /// The other half of the pair of `key` where it moved with no line of its
     /// own to say so.
     private static func unnamed(
@@ -584,7 +649,9 @@ actor SettingsDesk {
         guard spec.lock == .none else { throw Refusal.ownerOnly(key) }
         guard let value else { return (spec, nil) }
         let kind = spec.kind(catalog.host)
-        guard let taken = kind.taking(value) else { throw Refusal.notAllowed(key, allowed: kind.allowed) }
+        guard let taken = kind.taking(value) else {
+            throw Refusal.notAllowed(key, allowed: kind.allowed(instead: value))
+        }
         // The default is no change: a new one is to reach it.
         guard taken != spec.byDefault(catalog.host) else { return (spec, taken) }
         if let need = held[key] { throw Refusal.needs(key, need) }

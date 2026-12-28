@@ -69,6 +69,8 @@ enum SettingKind: Equatable, Sendable {
     /// at its left and right: `1 processor memory`, `-4 none none` a hidden
     /// one. `rows` are those that ship.
     case chartRows(charts: [String], rows: [String])
+    /// Keys pressed together (`Shortcut`), or none.
+    case shortcut(linux: Bool)
 
     static let noChart = "none"
 
@@ -93,6 +95,7 @@ enum SettingKind: Equatable, Sendable {
                 }
                 return rows.contains { Self.name(of: $0) == said[0] } ? said[0] : nil
             }
+        case let (.shortcut(linux), .text(text)): Shortcut.taking(text, linux: linux).map(SettingValue.text)
         default: nil
         }
     }
@@ -113,7 +116,16 @@ enum SettingKind: Equatable, Sendable {
             "a list of \(rows.count) strings, the rows from top to bottom, each \"number left right\" with every "
                 + "number from 1 to \(rows.count) once and - before it when the row is hidden; left and right are "
                 + "\(Self.noChart) or one of " + charts.joined(separator: ", ")
+        case let .shortcut(linux): Shortcut.allowed(linux: linux)
         }
+    }
+
+    /// The same for one who gave `value`, with why that will not do where the
+    /// rule alone does not say it.
+    func allowed(instead value: SettingValue?) -> String {
+        guard case let .shortcut(linux) = self, case let .text(text)? = value,
+              let refusal = Shortcut.refusal(of: text, linux: linux) else { return allowed }
+        return "not \(text), \(refusal), but \(allowed)"
     }
 
     /// The parts or rows a list of this kind leaves out, by their names. The
@@ -128,6 +140,8 @@ enum SettingKind: Equatable, Sendable {
         default: []
         }
     }
+
+    var isShortcut: Bool { if case .shortcut = self { true } else { false } }
 
     var isList: Bool {
         switch self {
@@ -203,10 +217,17 @@ struct SettingSurroundings: Equatable, Sendable {
 struct SettingHost: Equatable, Sendable {
     let cores: Int
     let memoryBytes: UInt64
+    var linux = false
 
     static var current: SettingHost {
-        SettingHost(
-            cores: ProcessInfo.processInfo.processorCount, memoryBytes: ProcessInfo.processInfo.physicalMemory)
+        #if os(Linux)
+        let linux = true
+        #else
+        let linux = false
+        #endif
+        return SettingHost(
+            cores: ProcessInfo.processInfo.processorCount, memoryBytes: ProcessInfo.processInfo.physicalMemory,
+            linux: linux)
     }
 }
 
@@ -238,6 +259,9 @@ struct SettingSpec: Sendable {
     let rule: String?
     /// The value while nobody names one, where another setting says it.
     let stands: (@Sendable (SettingValues) -> SettingValue)?
+    /// Seldom asked for: the short list says it with the others of its group
+    /// in one line (`SettingCatalog.foldedGroups`).
+    let folded: Bool
 
     init(
         key: String, brief: String, what: String, unit: String?, applies: SettingApplies, lock: SettingLock = .none,
@@ -248,7 +272,8 @@ struct SettingSpec: Sendable {
         alike: [SettingValue] = [],
         idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)? = nil,
         rule: String? = nil,
-        stands: (@Sendable (SettingValues) -> SettingValue)? = nil
+        stands: (@Sendable (SettingValues) -> SettingValue)? = nil,
+        folded: Bool = false
     ) {
         self.key = key
         self.brief = brief
@@ -264,6 +289,7 @@ struct SettingSpec: Sendable {
         self.idle = idle
         self.rule = rule
         self.stands = stands
+        self.folded = folded
     }
 
     /// What a change from `was` to `now` deletes for good.

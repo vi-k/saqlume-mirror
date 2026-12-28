@@ -3,6 +3,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/rate_limits.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/launch/limits_poller.dart';
 
@@ -16,6 +17,7 @@ final class _Bench {
   _Bench(this.time, {List<LimitsTarget>? targets, bool visible = true})
     : targets = targets ?? [_c1] {
     poller = LimitsPoller(
+      values: () => values,
       visible: visible,
       targets: () => this.targets,
       limits: (target) => known[target],
@@ -33,6 +35,7 @@ final class _Bench {
   }
 
   final FakeAsync time;
+  WindowValues values = const WindowValues();
   late final LimitsPoller poller;
   List<LimitsTarget>? targets;
   final known = <LimitsTarget, LoginRateLimits>{};
@@ -76,6 +79,36 @@ void main() {
         (_c2, _minute * 14 + _second),
         (codexLimits, _minute * 14 + _second * 2),
       ]);
+      bench.close();
+    });
+  });
+
+  test('limits.every: the next question comes by the one in force, changed '
+      'while it waits', () {
+    _run((time) {
+      final bench = _Bench(time)..pass(_minute * 3);
+      bench
+        ..values = WindowValues.fromJson({'limits.every': 5})!
+        ..poller.changed()
+        ..pass(_minute * 8);
+      expect(bench.times(), [Duration.zero, _minute * 5, _minute * 10]);
+      bench.close();
+    });
+  });
+
+  test('limits.on_return: the window back asks past that long', () {
+    _run((time) {
+      final bench = _Bench(time)..pass(_minute * 6);
+      bench
+        ..values = WindowValues.fromJson({'limits.on_return': 8})!
+        ..poller.returned()
+        ..pass(_second);
+      expect(bench.times(), [Duration.zero]);
+      bench
+        ..pass(_minute * 3)
+        ..poller.returned()
+        ..pass(_second);
+      expect(bench.times(), hasLength(2));
       bench.close();
     });
   });

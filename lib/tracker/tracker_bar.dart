@@ -120,7 +120,6 @@ class _TrackerBarButtonState extends State<TrackerBarButton> {
     final lit = active && (widget.lit || _over);
     return Tooltip(
       message: widget.tip,
-      waitDuration: const Duration(milliseconds: 500),
       child: Semantics(
         button: active,
         child: MouseRegion(
@@ -595,7 +594,6 @@ class TrackerModeToggle extends StatelessWidget {
       final press = on || choose == null ? null : () => choose(of);
       return Tooltip(
         message: tip,
-        waitDuration: const Duration(milliseconds: 500),
         child: Semantics(
           button: press != null,
           selected: on,

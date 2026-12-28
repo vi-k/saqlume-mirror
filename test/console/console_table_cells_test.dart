@@ -26,7 +26,11 @@ typedef _Console = ({
   ConsoleTableCells cells,
 });
 
-_Console _console({bool Function(CellOffset)? isLink, StringBuffer? told}) {
+_Console _console({
+  bool Function(CellOffset)? isLink,
+  StringBuffer? told,
+  Duration doubleClick = const Duration(milliseconds: 500),
+}) {
   final terminal = Terminal()..write(_drawn.join('\r\n'));
   if (told != null) {
     // A program that hears the mouse, as Claude Code does.
@@ -40,6 +44,7 @@ _Console _console({bool Function(CellOffset)? isLink, StringBuffer? told}) {
     controller: controller,
     color: () => _color,
     isLink: isLink ?? (_) => false,
+    askDoubleClick: () async => doubleClick,
   );
   addTearDown(() {
     cells.dispose();
@@ -321,6 +326,24 @@ void main() {
       now = now.add(const Duration(milliseconds: 600));
       expect(cells.down(const CellOffset(4, 4)), isFalse, reason: 'too late');
     });
+  });
+
+  /// The owner's own wait, set in the system (task 564).
+  test('how soon the next click is one more is the system\'s', () async {
+    for (final (system, taken) in [(700, true), (300, false)]) {
+      final (:terminal, :controller, :cells) = _console(
+        doubleClick: Duration(milliseconds: system),
+      );
+      await Future<void>.delayed(Duration.zero);
+      var now = DateTime(2026, 11, 11);
+      withClock(Clock(() => now), () {
+        cells.down(const CellOffset(12, 4));
+        now = now.add(const Duration(milliseconds: 600));
+        cells.down(const CellOffset(12, 4));
+        now = now.add(const Duration(milliseconds: 600));
+        expect(cells.down(const CellOffset(12, 4)), taken, reason: '$system');
+      });
+    }
   });
 
   test('a press on the words of a row is the text selection', () {

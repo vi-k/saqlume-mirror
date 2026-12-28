@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
 import '../../app/formatting.dart';
+import '../../core/model/window_values.dart';
 import '../../l10n/app_localizations.dart';
 import '../../launch/launch_controller.dart';
 import '../../launch/launch_login.dart';
@@ -90,7 +91,11 @@ class _LaunchLoginsState extends State<LaunchLogins> {
               ),
               onChanged: launches.setPollLimits,
               title: Text(words.settingsLaunchPollLimits),
-              subtitle: Text(words.settingsLaunchPollLimitsMeans),
+              subtitle: Text(
+                words.settingsLaunchPollLimitsMeans(
+                  WindowValues.of(context)[WindowNumber.limitsEvery],
+                ),
+              ),
             ),
           ],
         );

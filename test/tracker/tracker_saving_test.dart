@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/project/worktree_facts.dart';
 import 'package:saqlume/tracker/tracker_push.dart';
 import 'package:saqlume/tracker/tracker_saving.dart';
@@ -20,6 +22,7 @@ void main() {
   late List<Completer<TrackerPushOutcome>> pushes;
   late List<TrackerSavingFacts> pushed;
   late TrackerSaving saving;
+  late ValueNotifier<WindowValues> values;
 
   Future<String> run(List<String> arguments, {String? folder}) async {
     final result = await git(arguments, folder: folder ?? tracker);
@@ -68,7 +71,9 @@ void main() {
     changes = StreamController<String>.broadcast();
     pushes = [];
     pushed = [];
+    values = ValueNotifier(const WindowValues());
     saving = TrackerSaving(
+      values: values,
       git: git,
       environment: () async => const {},
       watch: (_) => changes.stream,
@@ -84,6 +89,7 @@ void main() {
   });
   tearDown(() async {
     saving.dispose();
+    values.dispose();
     await changes.close();
     home.deleteSync(recursive: true);
   });
@@ -295,6 +301,18 @@ void main() {
         Clock.fixed(DateTime.now().add(const Duration(days: 1, minutes: 1))),
         () async {
           await saving.refresh(project);
+        },
+      );
+      expect(view()?.shape, TrackerSavedShape.stale);
+
+      // tracker.unsaved_after: read again as it changes.
+      await saving.refresh(project);
+      expect(view()?.shape, TrackerSavedShape.fresh);
+      await withClock(
+        Clock.fixed(DateTime.now().add(const Duration(hours: 3))),
+        () async {
+          values.value = WindowValues.fromJson({'tracker.unsaved_after': 2})!;
+          await settled();
         },
       );
       expect(view()?.shape, TrackerSavedShape.stale);

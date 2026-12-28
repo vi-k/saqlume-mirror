@@ -311,7 +311,7 @@ void main() {
       await show(
         tester,
         FileTabs(files: files.take(count).toList(), shown: files.first),
-        width: WindowLayout.centreMinimum,
+        width: 480.0,
         // The test's letters are squares; about as wide as the panel's.
         textScale: 0.6,
         page: 'Project',
@@ -338,7 +338,7 @@ void main() {
       expect(file.width, greaterThanOrEqualTo(FileTabsBar.least - 1));
       expect(file.left, greaterThanOrEqualTo(own.right));
       expect(file.right, lessThanOrEqualTo(look.left));
-      expect(last.right, lessThanOrEqualTo(WindowLayout.centreMinimum));
+      expect(last.right, lessThanOrEqualTo(480.0));
       expect(find.byTooltip('In progress · 3 waiting'), findsOneWidget);
     });
   }

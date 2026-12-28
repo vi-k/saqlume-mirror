@@ -15,7 +15,6 @@ import 'package:saqlume/markdown/md_ansi.dart' show MdAnsiColour, mdAnsiInk;
 import 'package:saqlume/markdown/md_doc.dart' show MdFrame;
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
-import 'package:saqlume/shared/app_buttons.dart' show buttonTooltipWait;
 
 import '../markdown/md_grid_helpers.dart';
 import '../support/snapshot_fixtures.dart';
@@ -1224,12 +1223,12 @@ void main() {
       await tester.pump();
 
       await mouse.moveTo(markOf('hello'));
-      await tester.pump(buttonTooltipWait * 2);
+      await tester.pump(const Duration(milliseconds: 1200));
       await tester.pump();
       expect(find.text(tip), findsNothing, reason: 'a prompt that came');
 
       await mouse.moveTo(markOf('lost one'));
-      await tester.pump(buttonTooltipWait * 2);
+      await tester.pump(const Duration(milliseconds: 1200));
       await tester.pump();
       expect(find.text(tip), findsOneWidget);
       // The page under it still takes the presses there.

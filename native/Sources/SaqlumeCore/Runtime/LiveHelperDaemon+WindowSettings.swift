@@ -52,7 +52,11 @@ extension LiveHelperDaemon {
 
         try await moveWindowSettings(report, desk: desk, taken: taken)
         return HelperRouteResponse(
-            type: "window_settings", payload: ["values": .object(Self.windowSettings(await desk.values))])
+            type: "window_settings",
+            payload: [
+                "values": .object(Self.windowSettings(await desk.values)),
+                "window_values": .object(await desk.values.windowValues),
+            ])
     }
 
     /// Puts into the file what the window kept before it, but for the

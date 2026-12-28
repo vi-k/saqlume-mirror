@@ -9,6 +9,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
+import '../core/model/window_values.dart';
 import '../panel/card_beside.dart' show cardMargin, cardWidth;
 
 /// A card over [child], the words it is the card of.
@@ -109,11 +110,12 @@ final class _AnchoredCardState extends State<AnchoredCard> {
 
   /// The wait of the panel's first card: a pointer crossing the line on its
   /// way elsewhere opens nothing.
-  static const _wait = Duration(milliseconds: 250);
+  Duration get _wait => WindowValues.now(context).time(WindowNumber.cardWait);
 
   /// How long the card stays once the pointer has left it or the words, for
   /// the pointer going from one onto the other.
-  static const _grace = Duration(milliseconds: 150);
+  Duration get _grace =>
+      WindowValues.now(context).time(WindowNumber.cardLinger);
 
   @override
   void didChangeDependencies() {

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
+import '../../core/model/window_values.dart';
 import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/worktree_list.dart';
@@ -19,12 +20,6 @@ import '../hover_card.dart';
 import 'agent_marks.dart';
 import 'agents_block.dart' show markMoving, panelLabel;
 import 'vendor_mark.dart';
-
-/// How long after git last moved in a worktree ([Worktree.touched]) it
-/// stands among the rows and has no bin: one just added, or one a session
-/// has just merged, says «merged» and nothing else, as one long done with
-/// does, while the session in it may still be on its way.
-const worktreeFresh = Duration(hours: 1);
 
 /// What in a checkout wants the owner's hand, which the row and the card say
 /// in the yellow the panel flags by: work nobody is doing, and a checkout
@@ -63,10 +58,15 @@ WorktreeFlags worktreeFlags(
   );
 }
 
-/// Whether git moved in [worktree] less than [worktreeFresh] ago.
-bool isFreshWorktree(Worktree worktree) {
+/// Whether git moved in [worktree] less than [WindowNumber.worktreeFreshFor]
+/// ago: it stands among the rows and has no bin. One just added, or one a
+/// session has just merged, says «merged» and nothing else, as one long done
+/// with does, while the session in it may still be on its way.
+bool isFreshWorktree(Worktree worktree, WindowValues values) {
   final touched = worktree.touched;
-  return touched != null && clock.now().difference(touched) < worktreeFresh;
+  return touched != null &&
+      clock.now().difference(touched) <
+          values.time(WindowNumber.worktreeFreshFor);
 }
 
 /// The checkouts of the project whose console is in the centre
@@ -236,12 +236,14 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
       );
     }
     final agents = _agentsBy(worktrees);
+    final values = WindowValues.of(context);
     final loud = <Worktree>[];
     final quiet = <Worktree>[];
     for (final worktree in worktrees) {
-      (_isQuiet(worktree, agents[worktree.path]!) ? quiet : loud).add(worktree);
+      final isQuiet = _isQuiet(worktree, agents[worktree.path]!, values);
+      (isQuiet ? quiet : loud).add(worktree);
     }
-    _wakeAsFreshnessEnds(worktrees);
+    _wakeAsFreshnessEnds(worktrees, values);
     return CompactBlock(
       // By the project's console the name is the console's to say: see
       // [BlockNamesProject].
@@ -268,16 +270,20 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
   }
 
   /// A worktree with nothing to say: merged, clean, nobody in it, no lock,
-  /// its folder there, git still in it for an hour ([worktreeFresh]). Before git answers it counts as quiet, so that the
+  /// its folder there, git still in it for a while ([isFreshWorktree]). Before git answers it counts as quiet, so that the
   /// first showing does not stand all of them above the line only to move
   /// them under it a second later; the ones with something to say come out as git says it.
   /// Without git nothing is known to be quiet, and every row stands.
-  bool _isQuiet(Worktree worktree, List<AgentSession> agents) {
+  bool _isQuiet(
+    Worktree worktree,
+    List<AgentSession> agents,
+    WindowValues values,
+  ) {
     if (worktree.isMain ||
         worktree.missing ||
         worktree.locked != null ||
         agents.isNotEmpty ||
-        isFreshWorktree(worktree) ||
+        isFreshWorktree(worktree, values) ||
         !_watch.gitFound) {
       return false;
     }
@@ -289,11 +295,13 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
 
   /// Draws the block again as the first fresh worktree stops being fresh:
   /// no file changes then, and nothing else would.
-  void _wakeAsFreshnessEnds(List<Worktree> worktrees) {
+  void _wakeAsFreshnessEnds(List<Worktree> worktrees, WindowValues values) {
     DateTime? next;
     for (final worktree in worktrees) {
-      if (worktree.isMain || !isFreshWorktree(worktree)) continue;
-      final ends = worktree.touched!.add(worktreeFresh);
+      if (worktree.isMain || !isFreshWorktree(worktree, values)) continue;
+      final ends = worktree.touched!.add(
+        values.time(WindowNumber.worktreeFreshFor),
+      );
       if (next == null || ends.isBefore(next)) next = ends;
     }
     if (next == _fadesAt) return;
@@ -510,7 +518,7 @@ class _WorktreesBlockState extends State<WorktreesBlock> {
   /// A worktree known to have nothing to lose: quiet ([_isQuiet]), and
   /// with git's answer in, where the fold takes the unknown for quiet.
   bool _removable(Worktree worktree, List<AgentSession> agents) {
-    if (!_isQuiet(worktree, agents)) return false;
+    if (!_isQuiet(worktree, agents, WindowValues.now(context))) return false;
     final facts = _watch.factsOf(worktree.path);
     return facts.commits != null && facts.changes != null;
   }
@@ -773,8 +781,16 @@ class _WorktreeCard extends StatelessWidget {
           ),
           style: quiet,
         ),
-      if (!worktree.isMain && isFreshWorktree(worktree))
-        line(words.worktreeCardFresh),
+      if (!worktree.isMain &&
+          isFreshWorktree(worktree, WindowValues.of(context)))
+        line(
+          words.worktreeCardFresh(
+            formatDuration(
+              words,
+              WindowValues.of(context).time(WindowNumber.worktreeFreshFor),
+            ),
+          ),
+        ),
     ];
     final commits = facts.commits;
     final changes = facts.changes;

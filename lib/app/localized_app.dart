@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../console/console_palette.dart';
 import '../core/model/helper_numbers.dart';
 import '../core/model/settings.dart';
+import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/button_shape.dart';
 import '../shared/saqlume_rule.dart';
@@ -24,9 +25,14 @@ class LocalizedApp extends StatefulWidget {
     this.initialTheme,
     this.theme,
     this.darkTheme,
+    this.values,
   });
 
   final AppController controller;
+
+  /// The window's numbers and shortcuts, over all it shows; none, the
+  /// defaults.
+  final ValueListenable<WindowValues>? values;
   final Widget home;
 
   /// Optional window-specific sizing over the shared colour schemes.
@@ -123,11 +129,29 @@ class _LocalizedAppState extends State<LocalizedApp> {
       locale: _locale,
       localizationsDelegates: localizationDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      builder: (context, child) =>
-          HelperNumbers(said: _numbers, child: child ?? const SizedBox()),
+      builder: (context, child) => _valued(
+        HelperNumbers(said: _numbers, child: child ?? const SizedBox()),
+      ),
       home: widget.home,
     );
   }
+
+  /// [child] under the window's values, itself not built anew with them.
+  Widget _valued(Widget child) => ValueListenableBuilder(
+    valueListenable: _values,
+    builder: (context, values, child) => WindowValuesScope(
+      values: values,
+      child: TooltipTheme(
+        data: TooltipTheme.of(context)
+            .copyWith(waitDuration: values.time(WindowNumber.tipWait)),
+        child: child!,
+      ),
+    ),
+    child: child,
+  );
+
+  late final ValueListenable<WindowValues> _values =
+      widget.values ?? ValueNotifier(const WindowValues());
 }
 
 /// The two themes.

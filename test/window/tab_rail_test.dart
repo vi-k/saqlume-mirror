@@ -4,11 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/block_carry.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/tab_rail.dart';
+
+/// How long a carried block is held over a tab's button to open it.
+const _tabWait = Duration(milliseconds: 600);
 
 void main() {
   const panel = Color(0xFF1E1E1E);
@@ -161,10 +165,10 @@ void main() {
           ),
         )
         .message!;
-    expect(tip(PanelTab.tracker), 'Tracker ⌃⌘T');
-    expect(tip(PanelTab.health), 'Health ⌃⌘H');
-    expect(tip(PanelTab.source), 'Source Control ⌃⌘G');
-    expect(tip(PanelTab.changes), 'Changes ⌃⌘C');
+    expect(tip(PanelTab.tracker), 'Tracker (⌃⌘T)');
+    expect(tip(PanelTab.health), 'Health (⌃⌘H)');
+    expect(tip(PanelTab.source), 'Source Control (⌃⌘G)');
+    expect(tip(PanelTab.changes), 'Changes (⌃⌘C)');
   });
 
   group('a block carried over a button', () {
@@ -179,49 +183,53 @@ void main() {
       bool Function(CompactBlockKind kind, PanelTab tab)? takesBlock,
       Set<PanelTab> shut = const {},
       ValueListenable<bool>? railShown,
+      WindowValues values = const WindowValues(),
     }) async {
       final dropped = <(CompactBlockKind, PanelTab)>[];
       final sprung = <PanelTab>[];
       await tester.pumpWidget(
-        MaterialApp(
-          theme: saqlumeDarkTheme,
-          localizationsDelegates: localizationDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            body: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Draggable<CarriedBlock>(
-                  data: CarriedBlock(carried, placed: const SizedBox()),
-                  feedback: const SizedBox(width: 20, height: 20),
-                  // Coloured, or nothing under the pointer takes the press.
-                  child: const ColoredBox(
-                    key: Key('block'),
-                    color: Colors.blueGrey,
-                    child: SizedBox(width: 100, height: 40),
+        WindowValuesScope(
+          values: values,
+          child: MaterialApp(
+            theme: saqlumeDarkTheme,
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Draggable<CarriedBlock>(
+                    data: CarriedBlock(carried, placed: const SizedBox()),
+                    feedback: const SizedBox(width: 20, height: 20),
+                    // Coloured, or nothing under the pointer takes the press.
+                    child: const ColoredBox(
+                      key: Key('block'),
+                      color: Colors.blueGrey,
+                      child: SizedBox(width: 100, height: 40),
+                    ),
                   ),
-                ),
-                const Spacer(),
-                ValueListenableBuilder(
-                  valueListenable: railShown ?? ValueNotifier(true),
-                  builder: (context, shown, _) => SizedBox(
-                    height: 400,
-                    child: shown
-                        ? TabRail(
-                            tabs: PanelTab.values,
-                            open: PanelTab.health,
-                            onPress: (_) {},
-                            panelColour: panel,
-                            onDropBlock: (kind, tab) =>
-                                dropped.add((kind, tab)),
-                            takesBlock: takesBlock,
-                            shut: shut,
-                            onSpring: sprung.add,
-                          )
-                        : null,
+                  const Spacer(),
+                  ValueListenableBuilder(
+                    valueListenable: railShown ?? ValueNotifier(true),
+                    builder: (context, shown, _) => SizedBox(
+                      height: 400,
+                      child: shown
+                          ? TabRail(
+                              tabs: PanelTab.values,
+                              open: PanelTab.health,
+                              onPress: (_) {},
+                              panelColour: panel,
+                              onDropBlock: (kind, tab) =>
+                                  dropped.add((kind, tab)),
+                              takesBlock: takesBlock,
+                              shut: shut,
+                              onSpring: sprung.add,
+                            )
+                          : null,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -276,14 +284,30 @@ void main() {
       expect(told.dropped, isEmpty);
     });
 
-    testWidgets('held for ${TabRail.springDelay.inMilliseconds} ms, opens '
+    testWidgets('pointer.tab_wait: held for as long as it says', (
+      tester,
+    ) async {
+      final told = await drawWithBlock(
+        tester,
+        values: WindowValues.fromJson({'pointer.tab_wait': 1500})!,
+      );
+      final mouse = await carryTo(tester, PanelTab.source);
+      await tester.pump(const Duration(milliseconds: 1400));
+      expect(told.sprung, isEmpty);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(told.sprung, [PanelTab.source]);
+      await mouse.up();
+      await tester.pump();
+    });
+
+    testWidgets('held for ${_tabWait.inMilliseconds} ms, opens '
         'its tab, once', (tester) async {
       final told = await drawWithBlock(tester);
 
       final mouse = await carryTo(tester, PanelTab.source);
-      await tester.pump(TabRail.springDelay);
+      await tester.pump(_tabWait);
       expect(told.sprung, [PanelTab.source]);
-      await tester.pump(TabRail.springDelay * 2);
+      await tester.pump(_tabWait * 2);
       expect(told.sprung, [PanelTab.source]);
 
       await mouse.moveTo(tester.getCenter(find.byKey(const Key('block'))));
@@ -300,7 +324,7 @@ void main() {
 
       final mouse = await carryTo(tester, PanelTab.tracker);
       expect(aimed(PanelTab.tracker), findsNothing);
-      await tester.pump(TabRail.springDelay * 2);
+      await tester.pump(_tabWait * 2);
       expect(told.sprung, isEmpty);
       await mouse.up();
       await tester.pump();
@@ -311,9 +335,9 @@ void main() {
       final told = await drawWithBlock(tester);
 
       final mouse = await carryTo(tester, PanelTab.source);
-      await tester.pump(TabRail.springDelay - const Duration(milliseconds: 1));
+      await tester.pump(_tabWait - const Duration(milliseconds: 1));
       await mouse.moveTo(tester.getCenter(find.byKey(const Key('block'))));
-      await tester.pump(TabRail.springDelay);
+      await tester.pump(_tabWait);
       expect(told.sprung, isEmpty);
 
       // Let go before the time is up, it opens nothing either.
@@ -322,7 +346,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 300));
       await mouse.up();
-      await tester.pump(TabRail.springDelay);
+      await tester.pump(_tabWait);
       expect(told.sprung, isEmpty);
       expect(told.dropped, [(carried, PanelTab.tracker)]);
     });
@@ -336,11 +360,11 @@ void main() {
       final told = await drawWithBlock(tester, railShown: shown);
 
       final mouse = await carryTo(tester, PanelTab.source);
-      await tester.pump(TabRail.springDelay ~/ 2);
+      await tester.pump(_tabWait ~/ 2);
       shown.value = false;
       await tester.pump();
       expect(find.byType(TabRail), findsNothing);
-      await tester.pump(TabRail.springDelay * 2);
+      await tester.pump(_tabWait * 2);
       expect(told.sprung, isEmpty);
 
       await mouse.up();
@@ -356,7 +380,7 @@ void main() {
 
       final mouse = await carryTo(tester, PanelTab.changes);
       expect(aimed(PanelTab.changes), findsNothing);
-      await tester.pump(TabRail.springDelay * 2);
+      await tester.pump(_tabWait * 2);
       await mouse.up();
       await tester.pump();
 

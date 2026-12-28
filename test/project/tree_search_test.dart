@@ -102,8 +102,10 @@ void main() {
     File('${root.path}/a.md').createSync();
     File('${root.path}/lib/b.dart').createSync(recursive: true);
     File('${root.path}/x/.git/HEAD').createSync(recursive: true);
-    final found = await everyFileOnDisk()(root.path);
+    final found = await everyFileOnDisk(most: 50000)(root.path);
     expect(found?..sort(), ['a.md', 'lib/b.dart']);
+    // files.search_limit
+    expect(await everyFileOnDisk(most: 1)(root.path), hasLength(1));
   });
 
   // Task 307: the filter looks through what the tree would show, without
@@ -128,7 +130,7 @@ void main() {
     final bare = Directory.systemTemp.createTempSync('tree_search_test');
     addTearDown(() => bare.deleteSync(recursive: true));
     lay(bare);
-    expect((await everyFileOnDisk()(bare.path))?..sort(), kept);
+    expect((await everyFileOnDisk(most: 50000)(bare.path))?..sort(), kept);
 
     final git = findGit();
     if (git == null) return markTestSkipped('no git on this Mac');
@@ -136,6 +138,9 @@ void main() {
     addTearDown(() => checkout.deleteSync(recursive: true));
     await Process.run(git, ['init', '-q'], workingDirectory: checkout.path);
     lay(checkout);
-    expect((await everyFileOnDisk(git: git)(checkout.path))?..sort(), kept);
+    expect(
+      (await everyFileOnDisk(git: git, most: 50000)(checkout.path))?..sort(),
+      kept,
+    );
   }, tags: 'macos');
 }

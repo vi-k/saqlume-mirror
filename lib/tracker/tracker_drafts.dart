@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../changes/line_drafts.dart' show LineDraftStore;
 import '../core/model/load_pause.dart';
+import '../core/model/window_values.dart';
 import 'tracker_model.dart';
 
 /// What a task's tab held in its field and did not send, whole: «для
@@ -442,7 +443,11 @@ List<String> _paths(Object? json) => json is List
 /// [pasteFolder] older than that which no draft left names: a picture
 /// pasted for a draft is deleted with it.
 final class TrackerDrafts {
-  const TrackerDrafts(this.directory, {this.pasteFolder});
+  const TrackerDrafts(
+    this.directory, {
+    this.pasteFolder,
+    this.values = WindowValues.defaults,
+  });
 
   final String directory;
 
@@ -450,9 +455,11 @@ final class TrackerDrafts {
   /// sweep when null.
   final String? pasteFolder;
 
-  /// How long a draft neither written to nor read is kept, as History's
-  /// prompts' (`PromptDrafts.kept`).
-  static const kept = Duration(days: 30);
+  /// The window's numbers in force, asked each time.
+  final WindowValues Function() values;
+
+  /// How long a draft neither written to nor read is kept.
+  Duration get kept => values().time(WindowNumber.trackerDraftsKept);
 
   /// The folders swept in this run: once each.
   static final _swept = <String>{};

@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
+import 'package:saqlume/core/model/window_values.dart';
 
 import '../support/task_changes_fakes.dart';
 
@@ -319,6 +321,38 @@ void main() {
       });
     },
   );
+
+  test('changes.text_limit: a file too large is read where it stands once the '
+      'limit is raised, and one read before is held to a lower one', () {
+    fakeAsync((async) {
+      const mega = 1024 * 1024;
+      helper.rows['1-null'] = [changedFile('big', now: 'big')];
+      helper.texts['big'] = List.filled(9 * mega, 0x61);
+      final values = ValueNotifier(const WindowValues());
+      final book = helper.book(values: values)..attend();
+      async.flushMicrotasks();
+      expect(book.shown!.gap, ChangeGap.large);
+
+      values.value = WindowValues.fromJson({'changes.text_limit': 10})!;
+      async.flushMicrotasks();
+      expect(book.shown!.gap, isNull);
+      expect(book.shown!.document!.text, hasLength(9 * mega));
+
+      values.value = const WindowValues();
+      async.flushMicrotasks();
+      expect(book.shown!.gap, isNull, reason: 'open already');
+      final other = helper.book(values: values)..attend();
+      async.flushMicrotasks();
+      expect(other.shown!.gap, ChangeGap.large);
+      for (final each in [book, other]) {
+        each
+          ..leave()
+          ..dispose();
+      }
+      values.dispose();
+      async.flushMicrotasks();
+    });
+  });
 
   bookCase(
     'what cannot be compared says why',

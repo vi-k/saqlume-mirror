@@ -160,7 +160,7 @@ void main() {
       written('claude-s2', 'b2');
       final now = DateTime.now();
       for (final file in Directory(store.directory).listSync()) {
-        (file as File).setLastModifiedSync(now.subtract(TrackerDrafts.kept));
+        (file as File).setLastModifiedSync(now.subtract(store.kept));
       }
       store.sessionLines('/project', 'claude-s2', 'b2').read();
       TrackerDrafts.forgetSwept();

@@ -105,7 +105,7 @@ final class AgentDesk {
     required this._note,
     this._privacyPrompts,
     this._desktop,
-    this._desktopWait = CaptureBook.wait,
+    this._desktopWait,
     this._fonts = _noFonts,
     this._editors = _noEditors,
     RoutineCalls? Function()? routine,
@@ -116,9 +116,10 @@ final class AgentDesk {
   /// Linux's pictures (task 112); null on the Mac.
   final DesktopPictures? _desktop;
 
-  /// How long KDE's dialog is waited for: as long as the plaque is, so
-  /// that the agent hears `awaiting_owner` before the helper gives up.
-  final Duration _desktopWait;
+  /// How long KDE's dialog is waited for: as long as the plaque is
+  /// ([CaptureBook.wait]) with none given, so that the agent hears
+  /// `awaiting_owner` before the helper gives up.
+  final Duration? _desktopWait;
 
   /// The names an agent may call this window by on Linux: the program's,
   /// and the application id the desktop knows it by.
@@ -618,7 +619,10 @@ final class AgentDesk {
       try {
         final picked = desktop.pick();
         final answered = Completer<bool>();
-        final timer = Timer(_desktopWait, () => answered.complete(true));
+        final timer = Timer(
+          _desktopWait ?? _captures.wait,
+          () => answered.complete(true),
+        );
         void done() {
           if (!answered.isCompleted) answered.complete(false);
         }

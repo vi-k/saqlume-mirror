@@ -135,20 +135,6 @@ SingleActivator primaryActivator(
   ),
 };
 
-/// Command with [key] over a console, where Control alone is the
-/// terminal's: Control-Shift with it on Linux, as the menu's keys (design
-/// §4).
-SingleActivator consoleActivator(LogicalKeyboardKey key, {bool alt = false}) =>
-    switch (_keysSystem) {
-      PlacesSystem.macos => SingleActivator(key, meta: true, alt: alt),
-      PlacesSystem.linux => SingleActivator(
-        key,
-        control: true,
-        shift: true,
-        alt: alt,
-      ),
-    };
-
 /// Whether Command alone, or with Option ([alt]) and Shift as asked, is
 /// held over a console: Control-Shift on Linux, where Shift is part of it
 /// and cannot be asked apart.

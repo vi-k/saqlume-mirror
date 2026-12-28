@@ -55,7 +55,7 @@ final class HelperValueSpecsTests: XCTestCase {
         let code = try files.filter { $0 != own }.map { try String(contentsOf: $0, encoding: .utf8) }.joined()
         let handles = try String(contentsOf: own, encoding: .utf8)
             .matches(of: /static let (\w+) = whole\("([a-z._]+)"\)/).map { (String($0.1), String($0.2)) }
-        XCTAssertEqual(Set(handles.map(\.1)), Set(Self.before.keys))
+        XCTAssertEqual(Set(handles.map(\.1)), Set(Self.before.keys).union([Setting.pictureWait.key]))
         for (handle, key) in handles {
             XCTAssertNotNil(
                 code.range(of: "[\\[(]\\.\(handle)\\b", options: .regularExpression), "\(key) (.\(handle)) is read nowhere")

@@ -471,7 +471,9 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsFile.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsJournal.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsProblems.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsStore.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/ShortcutSpecs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/WindowSettingSpecs.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/WindowValueSpecs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/SaqlumeCore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Telegram/KeychainStore.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Telegram/TelegramAPI.swift
