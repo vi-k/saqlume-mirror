@@ -56,7 +56,8 @@ struct SettingChange: Equatable, Sendable {
     let at: Date
     let key: String
     /// Nil for the default, here and in `now`; in `now` also for a line that
-    /// went, though the other half of its pair may give it another value.
+    /// went, though the other half of its pair may give it another value. The
+    /// two are the same for a grade chosen anew, which took numbers back.
     let was: SettingValue?
     let now: SettingValue?
     let by: Author

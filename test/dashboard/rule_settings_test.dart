@@ -807,6 +807,50 @@ void main() {
     expect(said([], 300), ['The condition has to hold for 5 min first.']);
   });
 
+  test('a critical mark by a measure the usual alert lacks waits for it', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    RuleThreshold of(
+      RuleThresholdRole role,
+      RuleThresholdUnit unit,
+      double n,
+    ) => RuleThreshold(role: role, unit: unit, number: n);
+    const gib = 1024.0 * 1024 * 1024;
+    final critical = [
+      of(RuleThresholdRole.opensCritical, RuleThresholdUnit.bytes, 3 * gib),
+      of(RuleThresholdRole.opensCritical, RuleThresholdUnit.percentOfDisk, 3),
+    ];
+    final bytes = of(
+      RuleThresholdRole.opens,
+      RuleThresholdUnit.bytes,
+      50 * gib,
+    );
+    final share = of(
+      RuleThresholdRole.opens,
+      RuleThresholdUnit.percentOfDisk,
+      10,
+    );
+    // 3% of a disk of 4 TB are more than the 50 GB the alert comes at.
+    expect(
+      thresholdSentences(en, [...critical, bytes]).first,
+      'Opens as critical at 3.0 GB or 3% of the disk, but not before the '
+      'usual alert.',
+    );
+    expect(
+      thresholdSentences(ru, [...critical, share]).first,
+      'Открывается как критическая при 3.0 ГБ или 3% диска, но не раньше '
+      'обычной.',
+    );
+    for (final thresholds in [
+      [...critical, bytes, share],
+      critical,
+    ]) {
+      expect(
+        thresholdSentences(en, thresholds).first,
+        'Opens as critical at 3.0 GB or 3% of the disk.',
+      );
+    }
+  });
+
   test('a threshold is said to the last digit that was set', () {
     RuleThreshold set(RuleThresholdUnit unit, double number) => RuleThreshold(
       role: RuleThresholdRole.opens,
@@ -823,6 +867,9 @@ void main() {
       (RuleThresholdUnit.bytes, 1536.0 * 1024 * 1024, '1.5 GB'),
       (RuleThresholdUnit.bytes, 750.0 * 1024 * 1024, '750 MB'),
       (RuleThresholdUnit.bytes, 101.2 * 1024 * 1024 * 1024, '101.2 GB'),
+      (RuleThresholdUnit.percentOfDisk, 1.2, '1.2% of the disk'),
+      (RuleThresholdUnit.percentOfDisk, 7 * 6 / 5, '8.4% of the disk'),
+      (RuleThresholdUnit.percentOfDisk, 12.0, '12% of the disk'),
     ]) {
       expect(thresholdSentences(en, [set(unit, number)]), ['Opens at $said.']);
     }

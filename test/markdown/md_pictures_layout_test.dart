@@ -143,5 +143,26 @@ void main() {
         contains('![cap](a.png)'),
       );
     });
+
+    test('as Markdown has whole the picture it ends on', () {
+      for (final written in ['![cap](a.png)', '[![cap](a.png)](https://x)']) {
+        final doc = read('above\n\n$written\n\nbelow');
+        final layout = laid(doc, const {1: (rows: 3, words: true)});
+        final line = layout.firstLineOf(1);
+        for (var row = 0; row < 3; row++) {
+          final caret = mdCaretAt(layout, line + row, 5);
+          expect(
+            mdCopyMarkdown(layout, MdSelection(0, caret)),
+            'above\n\n$written',
+          );
+        }
+      }
+      // A link's words it stops before are not selected, as before.
+      final link = read('to [it](x)');
+      expect(
+        mdCopyMarkdown(laid(link, const {}), const MdSelection(0, 3)),
+        'to ',
+      );
+    });
   });
 }

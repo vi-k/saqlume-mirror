@@ -1,12 +1,15 @@
 import Foundation
 
-/// The desks of the projects' queues, one to a queue (task 543): the same desk
-/// the machine's heavy runs have (`LoadDesk`), over the places of the queue.
+/// The desks of all the queues, one to a queue: that of the machine's heavy
+/// runs (task 548) and those of the projects' own (task 543). What is done for
+/// every queue is done here for all of them; how the two kinds differ is
+/// `QueueKind.swift`.
 ///
 /// The hall knows which queues there are and hands a request to its desk; the
-/// order, the grants and what a waiter is told are the desk's. A queue is
-/// changed and taken away here too, and only empty: while it is being changed
-/// nobody is let to its desk.
+/// order, the grants and what a waiter is told are the desk's. A project's queue
+/// is changed and taken away here too, and only empty: while it is being
+/// changed nobody is let to its desk. The desk of the runs comes with the hall
+/// and stays.
 actor QueueHall {
     enum Taken {
         case taken(LoadAnswer, AsyncStream<LoadEvent>)
@@ -34,10 +37,11 @@ actor QueueHall {
     private let placesRoot: String
     private let clock: @Sendable () -> Date
     private var terms: LoadTerms
-    /// The desk of the machine's heavy runs, which is not the hall's.
-    private let runs: LoadDesk?
+    /// The desk of the machine's heavy runs, one of `desks`: for what only a
+    /// run can do, and for its own settings.
+    nonisolated let runs: LoadDesk
     private let holding: HoldersReading
-    private var desks: [QueueKey: LoadDesk] = [:]
+    private var desks: [QueueKey: LoadDesk]
     /// The queues being changed, and how many requests are on their way to
     /// each desk: the two never meet.
     private var changing: Set<QueueKey> = []
@@ -52,6 +56,7 @@ actor QueueHall {
     private var watches: [QueueKey: Task<Void, Never>] = [:]
     private var pinning = false
     private var pinAgain = false
+    private var tellRuns: @Sendable (LoadDeskState) async -> Void = { _ in }
     private var tellShown: @Sendable ([ProjectQueueState]) async -> Void = { _ in }
     /// The queues as they were last shown; nil before the first time.
     private var shown: [ProjectQueueState]?
@@ -61,13 +66,14 @@ actor QueueHall {
     private var unwindAgain = false
 
     init(
-        store: QueueStore, placesRoot: String, runs: LoadDesk?, terms: LoadTerms = LoadTerms(),
+        store: QueueStore, placesRoot: String, runs: LoadDesk, terms: LoadTerms = LoadTerms(),
         clock: @escaping @Sendable () -> Date,
         holding: @escaping HoldersReading = { _, _ in [:] }
     ) {
         self.store = store
         self.placesRoot = placesRoot
         self.runs = runs
+        desks = [.runs: runs]
         self.clock = clock
         self.terms = terms
         self.holding = holding
@@ -90,28 +96,52 @@ actor QueueHall {
     }
 
     /// From now on `tell` hears of every change of `busy`, after the desk of
-    /// runs, and `show` of every change of what the window shows of the
-    /// queues, and how they are now: a queue nobody stands in changes nothing
-    /// by itself.
+    /// runs; `runs` of every change of that desk, and `show` of every change of
+    /// what the window shows of the projects' queues. Both hear at once how it
+    /// is now: a queue nobody stands in changes nothing by itself, and what the
+    /// desk of runs found before this is no change any more.
     func watch(
         _ tell: @escaping @Sendable (Set<ProcessIdentity>) async -> Void,
+        runs: @escaping @Sendable (LoadDeskState) async -> Void,
         show: @escaping @Sendable ([ProjectQueueState]) async -> Void
     ) async {
         tellBusy = tell
+        tellRuns = runs
         tellShown = show
         for (key, desk) in desks { await watch(key, desk) }
         await self.show()
     }
 
+    /// Nobody hears of anything any more.
+    func stop() {
+        for watch in watches.values { watch.cancel() }
+        watches = [:]
+        tellBusy = { _ in }
+        tellRuns = { _ in }
+        tellShown = { _ in }
+    }
+
     private func watch(_ key: QueueKey, _ desk: LoadDesk) async {
         let changes = await desk.changes()
+        // Before the changes are heard, not beside them: an older state never
+        // comes after a newer.
+        if key == .runs { await changed(key) }
         watches[key]?.cancel()
         watches[key] = Task { [weak self] in
-            // A desk has one stream of its changes: both hang on it.
-            for await _ in changes {
-                await self?.pin()
-                await self?.show()
-            }
+            // A desk has one stream of its changes: all that hangs on it is
+            // done here.
+            for await _ in changes { await self?.changed(key) }
+        }
+    }
+
+    /// The runs change with every look at the machine, and nothing of the
+    /// projects' queues is read for that.
+    private func changed(_ key: QueueKey) async {
+        if key == .runs {
+            await tellRuns(await runs.state())
+        } else {
+            await pin()
+            await show()
         }
     }
 
@@ -123,6 +153,9 @@ actor QueueHall {
 
     /// Every queue there is, by its key.
     var all: [QueueKey: LoadDesk] { desks }
+
+    /// The projects' own alone.
+    var projects: [QueueKey: LoadDesk] { desks.filter { !$0.key.isMachine } }
 
     func desk(_ key: QueueKey) -> LoadDesk? { desks[key] }
 
@@ -165,7 +198,7 @@ actor QueueHall {
         coming[key, default: 0] += 1
         let (answer, events) = await desk.take(take, connection: connection)
         coming[key] = (coming[key] ?? 1) - 1
-        await pin()
+        if !key.isMachine { await pin() }
         return .taken(answer, events)
     }
 
@@ -358,7 +391,8 @@ actor QueueHall {
 
     // MARK: - Pauses
 
-    /// Says who is busy in the queues now. A paused run keeps its whole tree
+    /// Says who is busy in the projects' queues now: a run is not kept from a
+    /// pause by standing in the queue of runs. A paused run keeps its whole tree
     /// from going, the holder of a queue's place in it too. The wrapper itself
     /// is among them: a shell whose only command it is becomes it, and a
     /// routine's command is then the wrapper, with nobody of the run above it
@@ -373,13 +407,13 @@ actor QueueHall {
         repeat {
             pinAgain = false
             var now: Set<ProcessIdentity> = []
-            for desk in desks.values {
+            for desk in projects.values {
                 let standings = await desk.standings()
                 for entry in standings.holders + standings.waiting { now.formUnion(Self.lineage(entry)) }
             }
             guard now != busy else { continue }
             busy = now
-            await runs?.setBusy(now)
+            await runs.setBusy(now)
             await tellBusy(now)
         } while pinAgain
     }
@@ -418,64 +452,49 @@ actor QueueHall {
             // Read twice: the desks are read one after another, and a place
             // that passed on in between may look like a circle once.
             while let victim = await circle()?.victim(), await circle()?.victim() == victim {
-                let desk = victim.queue == .runs ? runs : desks[victim.queue]
-                guard await desk?.turnAway(victim.token, reason: victim.queue == .runs ? nil : victim.reason) == true
-                else { break }
+                let reason = victim.queue.turnsAway ? victim.reason : nil
+                guard await desks[victim.queue]?.turnAway(victim.token, reason: reason) == true else { break }
             }
         } while unwindAgain
     }
 
     /// All the queues as they are now; nil when nobody waits inside a place.
     private func circle() async -> QueueCircle? {
+        var standings: [QueueKey: LoadStandings] = [:]
+        for (key, desk) in desks { standings[key] = await desk.standings(owners: true) }
+        // A circle takes two queues, one of them a project's.
+        guard standings.contains(where: { !$0.key.isMachine && !$0.value.waiting.isEmpty }) else { return nil }
+
         var lines: [QueueKey: QueueCircle.Line] = [:]
         var waiting: [(queue: QueueKey, entry: LoadEntry)] = []
-        /// Whose place each is: the token it is shown by and the process its
-        /// waiters are under.
-        var owners: [QueueCircle.Holder: (token: String, process: ProcessIdentity)] = [:]
-
-        var standings: [QueueKey: LoadStandings] = [:]
-        for (key, desk) in desks { standings[key] = await desk.standings() }
-        // A circle takes two queues, one of them a project's.
-        guard standings.values.contains(where: { !$0.waiting.isEmpty }) else { return nil }
+        var owners: [QueueCircle.Holder: LoadPlaceOwner] = [:]
+        var unnamed: [QueueCircle.Holder: Set<LoadFileID>] = [:]
         for (key, now) in standings {
-            waiting += now.waiting.map { (key, $0) }
+            // One the owner keeps from going waits for the owner.
+            waiting += now.waiting.filter { $0.reasons.isEmpty && $0.keptAt == nil }.map { (key, $0) }
             var held = Dictionary(uniqueKeysWithValues: now.holders.map { ($0.place ?? 0, $0.ask.label) })
-            for place in now.outside { held[place.place] = place.label ?? "a command" }
+            for place in now.outside { held[place.place] = place.label ?? key.nameless }
             lines[key] = QueueCircle.Line(held: held, free: now.free)
-            for (place, record) in placesTaken(key) where held[place] != nil {
-                if let command = record.command {
-                    owners[QueueCircle.Holder(queue: key, place: place)] = (record.token, command)
+            for (place, owner) in now.owners { owners[QueueCircle.Holder(queue: key, place: place)] = owner }
+            if !now.unnamed.isEmpty {
+                for (place, files) in await desks[key]?.fileIDs(ofPlaces: now.unnamed) ?? [:] {
+                    unnamed[QueueCircle.Holder(queue: key, place: place)] = files
                 }
             }
         }
-        var unnamed: [Int: Set<LoadFileID>] = [:]
-        if let runs {
-            let now = await runs.standings()
-            // One the owner keeps from going waits for the owner.
-            waiting += now.waiting.filter { $0.reasons.isEmpty && $0.keptAt == nil }.map { (.runs, $0) }
-            var held = Dictionary(uniqueKeysWithValues: now.holders.map { ($0.place ?? 0, $0.ask.label) })
-            for place in now.outside { held[place.place] = place.label ?? "a run" }
-            lines[.runs] = QueueCircle.Line(held: held, free: now.free)
-            for entry in now.holders {
-                guard let place = entry.place, let root = entry.ask.root else { continue }
-                owners[QueueCircle.Holder(queue: .runs, place: place)] = (entry.token, root)
-            }
-            if !now.outside.isEmpty, !waiting.isEmpty { unnamed = await runs.fileIDs(ofPlaces: now.outside.map(\.place)) }
-        }
 
+        // Whoever waits for another queue may stand inside such a place: the
+        // processes above it say so, having the place's file open.
         var open: [ProcessIdentity: Set<LoadFileID>] = [:]
-        if !unnamed.isEmpty {
-            let asked = waiting.filter { $0.queue != .runs }.reduce(into: Set<ProcessIdentity>()) {
-                $0.formUnion(Self.lineage($1.entry))
-            }
-            if !asked.isEmpty { open = await holding(asked, unnamed.values.reduce(into: []) { $0.formUnion($1) }) }
-        }
+        let asked = waiting.filter { waiter in unnamed.keys.contains { $0.queue != waiter.queue } }
+            .reduce(into: Set<ProcessIdentity>()) { $0.formUnion(Self.lineage($1.entry)) }
+        if !asked.isEmpty { open = await holding(asked, unnamed.values.reduce(into: []) { $0.formUnion($1) }) }
 
         let waiters = waiting.map { queue, entry -> QueueCircle.Waiter in
             let above = Self.lineage(entry)
             var inside = Set(owners.filter { entry.ask.within.contains($0.value.token) && above.contains($0.value.process) }.keys)
-            for (place, files) in unnamed where above.contains(where: { open[$0]?.isDisjoint(with: files) == false }) {
-                inside.insert(QueueCircle.Holder(queue: .runs, place: place))
+            for (holder, files) in unnamed where above.contains(where: { open[$0]?.isDisjoint(with: files) == false }) {
+                inside.insert(holder)
             }
             return QueueCircle.Waiter(
                 token: entry.token, queue: queue, since: entry.since, inside: inside,

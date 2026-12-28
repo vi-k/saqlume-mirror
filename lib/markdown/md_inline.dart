@@ -340,11 +340,16 @@ bool mdEndsInBreak(String text, int start, int end) {
   return slashes.isOdd;
 }
 
-/// The visible text of a cell's markdown, for copies; [pictures] as
-/// [mdInlineRuns] has it.
-String mdPlain(String markdown, {bool pictures = false}) => mdInlineRuns(
+/// The visible text of a cell's markdown, for copies; [references] and
+/// [pictures] as [mdInlineRuns] has them.
+String mdPlain(
+  String markdown, {
+  Map<String, String> references = const {},
+  bool pictures = false,
+}) => mdInlineRuns(
   markdown,
   List.generate(markdown.length, (i) => i),
+  references: references,
   pictures: pictures,
 ).map((run) => run.text).join();
 

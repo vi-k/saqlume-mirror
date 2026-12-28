@@ -170,7 +170,9 @@ bool Function(RuleThreshold) _saysItsWait(Duration hold) =>
 ///
 /// One line per role, because a role can carry more than one fact: free space
 /// runs out as bytes and as a share of the disk at once, and either one opens the
-/// incident. A role or a unit this build cannot name is left out rather than
+/// incident. A critical mark by a measure the usual one has not may be the
+/// higher of the two, on a large disk, and the helper waits for the usual one
+/// then: the line says so. A role or a unit this build cannot name is left out rather than
 /// rendered as a token — a sentence with a raw word in it reads as a bug, and
 /// inventing words for it would be inventing facts.
 List<String> thresholdSentences(
@@ -189,9 +191,19 @@ List<String> thresholdSentences(
     for (final threshold in thresholds)
       if (threshold.unit == RuleThresholdUnit.state) threshold.role,
   };
+  Set<RuleThresholdUnit> units(RuleThresholdRole role) => {
+    for (final threshold in thresholds)
+      if (threshold.role == role) threshold.unit,
+  };
+  final usual = units(RuleThresholdRole.opens);
+  final waits =
+      usual.isNotEmpty &&
+      !usual.containsAll(units(RuleThresholdRole.opensCritical));
   return [
     for (final role in order)
-      if (_roleSentence(words, role, isState: states.contains(role))
+      if ((role == RuleThresholdRole.opensCritical && waits
+              ? words.thresholdOpensCriticalNotBefore('{}')
+              : _roleSentence(words, role, isState: states.contains(role)))
           case final phrase?)
         phrase.replaceFirst('{}', byRole[role]!.reduce(words.thresholdEither)),
   ];
@@ -233,6 +245,10 @@ String? _thresholdValue(AppLocalizations words, RuleThreshold threshold) {
     (RuleThresholdUnit.bytes, final number?) => formatSetBytes(
       words,
       number.round(),
+    ),
+    // Where an alert ends is a fifth above where it comes: 8.4% for 7%.
+    (RuleThresholdUnit.percentOfDisk, final number?) => formatSetPercent(
+      number,
     ),
     // A budget nobody set says nothing: the lid's, held without an end.
     (RuleThresholdUnit.seconds, 0) => null,

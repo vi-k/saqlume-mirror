@@ -202,6 +202,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunClient.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunLine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/LoadRunOptions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/PlaceRequestFields.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/LoadRun/SaqlumeRunMain.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/HelperLine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/MCP/MCPProtocol.swift
@@ -334,6 +335,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueCircle.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueHall.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueInside.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueKey.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueKind.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueuePermission.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueuePlaceFiles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueRunClient.swift

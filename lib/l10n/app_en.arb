@@ -1778,6 +1778,15 @@
       }
     }
   },
+  "thresholdOpensCriticalNotBefore": "Opens as critical at {value}, but not before the usual alert.",
+  "@thresholdOpensCriticalNotBefore": {
+    "description": "thresholdOpensCriticalAt where the usual alert is judged by fewer measures: 'Opens as critical at 3 GB or 3% of the disk, but not before the usual alert.'",
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
   "thresholdOpensCriticalState": "Opens as critical once the state is {value}.",
   "@thresholdOpensCriticalState": {
     "placeholders": {
@@ -11697,6 +11706,8 @@
   "@blockLoadDesk": {
     "description": "The name of the block of heavy runs: who holds the load desk's places and who waits for one."
   },
+  "loadDeskNone": "No runs",
+  "@loadDeskNone": {"description": "The line of the block of heavy runs while none goes and none waits."},
   "loadDeskFree": "free: {free} of {places}",
   "@loadDeskFree": {
     "description": "By the runs block's name when no run holds a place and none waits.",
@@ -12254,12 +12265,8 @@
   "@leaseWaitingTitle": {"description": "Over the numbered lines of who waits for a held phone, on its card in the block of the device queues."},
   "leaseWaitingUntil": "{place}. {who}, until {time}",
   "@leaseWaitingUntil": {"description": "One who waits for a held phone, by its place in the line, and the time it waits until.", "placeholders": {"place": {"type": "int"}, "who": {"type": "String"}, "time": {"type": "String"}}},
-  "tabQueuesIdleRuns": "Runs will show here once they are in use",
-  "@tabQueuesIdleRuns": {"description": "The line of a tab whose only blocks are those of the machine's queues, the runs among them and the device queues not, while nobody uses them."},
   "tabQueuesIdleDevices": "Device queues will show here once a device is taken",
-  "@tabQueuesIdleDevices": {"description": "The same, with the device queues and not the runs."},
-  "tabQueuesIdleBoth": "Runs and device queues will show here once they are in use",
-  "@tabQueuesIdleBoth": {"description": "The same, with both."},
+  "@tabQueuesIdleDevices": {"description": "The line of a tab whose only block is that of the device queues, while nobody holds a device."},
   "queuesOf": "Queues · {project}",
   "@queuesOf": {"description": "The heading of the block of the project's queues carried to a tab that is not about the project of the console.", "placeholders": {"project": {"type": "String"}}},
   "queuesNone": "The project has no queues",

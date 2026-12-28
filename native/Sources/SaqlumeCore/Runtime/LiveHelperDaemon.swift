@@ -213,6 +213,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// battery's: a Mac without a battery has the mode too.
     let lowPowerMode: @Sendable () -> Bool?
 
+    /// The computer whose cores and memory bound the settings.
+    let settingHost: SettingHost
+
     /// Whether the lid is shut, which is what the time limit is spent on.
     let clamshellState: any ClamshellStateReading
 
@@ -440,6 +443,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         lowPowerMode: @escaping @Sendable () -> Bool? = {
             SystemServices.lowPowerMode()
         },
+        settingHost: SettingHost = .current,
         clamshellState: any ClamshellStateReading = SystemServices.clamshellState(),
         lidDisplayReading: @escaping @Sendable () -> LidDisplayState? = { LidDisplayMonitor().read() },
         nameService: any NameServiceReading = SystemServices.nameService(),
@@ -528,6 +532,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.batteryReading = batteryReading
         self.batteryUnreadable = batteryUnreadable
         self.lowPowerMode = lowPowerMode
+        self.settingHost = settingHost
         self.clamshellState = clamshellState
         self.lidDisplayReading = lidDisplayReading
         self.nameService = nameService
@@ -803,8 +808,6 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The sessions' last Bash calls, for a run noticed heavy to be found
     /// among them (task 463).
     var heavyRunCalls = HeavyRunCalls()
-    /// Shows the desk again whenever it changes.
-    var loadDeskWatch: Task<Void, Never>?
     /// Signals the runs of the idle class the load desk tells to give their
     /// places up (task 152).
     var loadYieldWatch: Task<Void, Never>?
@@ -1351,9 +1354,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         let initializeHooks = dependencies.installsHooksOnFirstLaunch && isNewInstallation
         let paths = try ApplicationPaths(places: places)
         let logger = try DiagnosticsLogger(logsDirectory: paths.logsURL)
-        let settings = SettingsDesk(data: paths.baseDirectory, clock: dependencies.clock, trouble: { [weak self] error in
-            Task { await self?.logFailure(component: "settings", operation: "journal", error: error) }
-        })
+        let settings = SettingsDesk(
+            data: paths.baseDirectory, catalog: SettingCatalog(host: dependencies.settingHost), clock: dependencies.clock,
+            trouble: { [weak self] error in
+                Task { await self?.logFailure(component: "settings", operation: "journal", error: error) }
+            })
         do {
             windowSettingsShown = Self.windowSettings(await settings.values)
             helperValuesShown = Self.helperValues(await settings.values)
@@ -1547,7 +1552,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         }
         // After the socket, whatever its stop threw: the connections it
         // drained have left the desk by then.
-        stopLoadDesk()
+        await stopLoadDesk()
         // The tracker's routes come through the socket, so its watches end
         // with it, a socket that failed to stop included: a started watch is
         // freed by nothing else.

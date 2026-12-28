@@ -44,9 +44,12 @@ final class QueuePressTests: QueueDaemonCase {
         try await make()
         let told = Told()
         let hall = QueueHall(
-            store: store, placesRoot: fixture.root.appendingPathComponent("other-places").path, runs: nil,
+            store: store, placesRoot: fixture.root.appendingPathComponent("other-places").path,
+            runs: LoadDesk(
+                files: DirectoryLoadPlaceFiles(directory: fixture.root.appendingPathComponent("other-runs").path),
+                stateDirectory: fixture.root.appendingPathComponent("other-state")),
             clock: { Date(timeIntervalSince1970: 2_000_000_000) })
-        await hall.watch({ _ in }, show: { await told.hear($0) })
+        await hall.watch({ _ in }, runs: { _ in }, show: { await told.hear($0) })
         for _ in 0..<3 { await hall.cycle() }
         try await hall.desk(queueKey)?.setHeld(true)
         for _ in 0..<200 where await told.all.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
@@ -91,6 +94,27 @@ final class QueuePressTests: QueueDaemonCase {
         try await refused("queue_unknown") {
             try await self.press(.setLoadHold(held: true, queue: .project(root: self.key, name: "stand")))
         }
+    }
+
+    /// A project may name its queue `runs`: it is a queue of the project's, and
+    /// the machine's knows nothing of it, held, removed or not.
+    func testAProjectsQueueNamedRunsIsNotTheMachines() async throws {
+        try await hear("заводи runs")
+        _ = try await set("runs", quote: "заводи runs")
+        let own = QueueKey.project(root: key, name: "runs")
+        _ = try await press(.setLoadHold(held: true, queue: own))
+        let desk = await running.daemon.loadDeskWiring.desk
+        var machine = await desk?.state().held
+        XCTAssertEqual(machine, false)
+        _ = try await press(.setLoadHold(held: false, queue: own))
+        _ = try await press(.setLoadHold(held: true))
+        let ofProject = await running.daemon.loadDeskWiring.hall?.desk(own)?.state().held
+        XCTAssertEqual(ofProject, false)
+        _ = try await press(.removeQueue(project: key, name: "runs"))
+        machine = await desk?.state().held
+        XCTAssertEqual(machine, true)
+        let still = await running.daemon.loadDeskWiring.hall?.desk(.runs)
+        XCTAssertTrue(still === desk)
     }
 
     func testOnlyTheWindowPresses() async throws {

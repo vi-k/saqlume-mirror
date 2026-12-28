@@ -67,13 +67,12 @@ extension LiveHelperDaemon {
         shape: ProcessTreeShape, buildDaemons daemons: [ProcessIdentity: BuildDaemonKind], host: HostSample
     ) async {
         let now = host.capturedAt
-        guard let desk = loadDeskWiring.desk else {
+        guard let hall = loadDeskWiring.hall else {
             clearLoadRuns()
             return
         }
-        await nameRuns(on: desk, sessions: sessions, rows: rows, processes: processes, shape: shape)
-        await desk.forgetTurns(butOf: Set(processes.map(\.identity)))
-        for queue in await loadDeskWiring.hall?.all.values.map({ $0 }) ?? [] {
+        let desk = hall.runs
+        for queue in await hall.all.values {
             await nameRuns(on: queue, sessions: sessions, rows: rows, processes: processes, shape: shape)
             await queue.forgetTurns(butOf: Set(processes.map(\.identity)))
         }
@@ -179,7 +178,7 @@ extension LiveHelperDaemon {
             return row
         })
         await watchPlaces(
-            on: desk, tracked: tracked, judged: byID, wanted: state.book.holdersWanted, language: language, at: now)
+            on: hall, tracked: tracked, judged: byID, wanted: state.book.holdersWanted, language: language, at: now)
         await desk.look(look.machine, of: placed.lineup, quiet: await quiet(look.quiet, on: desk, past: past))
     }
 
@@ -202,7 +201,7 @@ extension LiveHelperDaemon {
     ) async -> LoadQuiet {
         var quiet = found
         let holders = await desk.watched().holders
-        for queue in await loadDeskWiring.hall?.all.values.map({ $0 }) ?? [] {
+        for queue in await loadDeskWiring.hall?.projects.values.map({ $0 }) ?? [] {
             let waiting = await queue.watched().waiting
             for holder in holders where waiting.contains(where: { $0.isInside(holder) }) {
                 quiet.tokens.insert(holder.token)

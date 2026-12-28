@@ -1281,6 +1281,9 @@ and this project uses
 
 ### Fixed
 
+- **A copied table cell has its words alone.** ⌘C on a chosen cell of a
+  Markdown file with a link by a label, `[words][label]`, copied its marks too;
+  now it copies what the cell shows.
 - **⌘O and ⌥⌘R work on a project's page.** They open the project's folder in
   the code editor and in Finder, as the page's own buttons do, and the buttons
   name them. ⌘O works over a Codex session too; until now both opened only the

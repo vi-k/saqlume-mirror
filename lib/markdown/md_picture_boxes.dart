@@ -16,7 +16,8 @@ final class MdPictureBoxes {
   const MdPictureBoxes._(this.rows, this.width, this.places);
 
   /// [files] in order, none for one not to be shown, laid out in [width]
-  /// points on lines of [cell], on a view [height] points high. Each stands
+  /// points on lines of [cell], on a view [height] points high of a screen of
+  /// [ratio] pixels a point. Each stands
   /// at its own size, smaller when it is wider than [width] or taller than
   /// the view less four lines: a tall one is seen whole with words around
   /// it. None is drawn larger than it is.
@@ -25,16 +26,18 @@ final class MdPictureBoxes {
     required double width,
     required double height,
     required Size cell,
+    required double ratio,
   }) {
+    // On whole pixels: one at its own size is sharp only there.
+    double whole(double at) => (at * ratio).roundToDouble() / ratio;
     final line = cell.height;
     final tallest = math.max(height - 4 * line, 2 * line);
-    // Whole points: a picture at its own size stands on whole pixels.
     final clear = (line / 4).roundToDouble();
     final places = List<Rect?>.filled(files.length, null);
     var x = 0.0, row = 0, high = 0;
     for (final (index, file) in files.indexed) {
       if (file == null) continue;
-      final own = file.size;
+      final own = file.sizeOn(ratio);
       final scale = math.min(
         1,
         math.min(width / own.width, tallest / own.height),
@@ -49,7 +52,7 @@ final class MdPictureBoxes {
         x = 0;
         high = 0;
       }
-      places[index] = Offset(x, row * line + clear) & size;
+      places[index] = Offset(whole(x), whole(row * line + clear)) & size;
       x += size.width + cell.width;
       high = math.max(high, ((size.height + 2 * clear) / line - 1e-6).ceil());
     }

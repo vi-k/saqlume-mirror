@@ -92,6 +92,7 @@ class MdOverLayer extends MultiChildRenderObjectWidget {
     required this.scroll,
     required this.over,
     required this.space,
+    required this.pixelRatio,
   }) : super(
          children: [
            grid,
@@ -117,11 +118,15 @@ class MdOverLayer extends MultiChildRenderObjectWidget {
   final MdOver over;
   final MdOverSpace space;
 
+  /// The screen's pixels a point: a picture is drawn on whole ones.
+  final double pixelRatio;
+
   @override
   RenderMdOver createRenderObject(BuildContext context) => RenderMdOver(
     scroll: scroll,
     rooms: over.rooms,
     space: space,
+    pixelRatio: pixelRatio,
     pointed: over.pointed?.line,
   );
 
@@ -131,6 +136,7 @@ class MdOverLayer extends MultiChildRenderObjectWidget {
         ..scroll = scroll
         ..rooms = over.rooms
         ..space = space
+        ..pixelRatio = pixelRatio
         ..pointed = over.pointed?.line;
 }
 
@@ -175,6 +181,7 @@ class RenderMdOver extends RenderBox
     required this._scroll,
     required this._rooms,
     required this._space,
+    required this._pixelRatio,
     this._pointed,
   });
 
@@ -199,6 +206,13 @@ class RenderMdOver extends RenderBox
     if (value == _space) return;
     _space = value;
     markNeedsLayout();
+  }
+
+  double _pixelRatio;
+  set pixelRatio(double value) {
+    if (value == _pixelRatio) return;
+    _pixelRatio = value;
+    markNeedsPaint();
   }
 
   /// The line of the widget that goes with the pointer ([MdOver.pointed]).
@@ -316,12 +330,25 @@ class RenderMdOver extends RenderBox
           child = childAfter(child)
         ) {
           final at = _placeOf(child);
-          if (at != null) context.paintChild(child, offset + at);
+          if (at == null) continue;
+          final place = offset + at;
+          final data = child.parentData! as _SpotData;
+          context.paintChild(
+            child,
+            data.spot == MdOverSpot.picture ? _onPixels(place) : place,
+          );
         }
       },
       oldLayer: _clip.layer,
     );
   }
+
+  /// [at] on whole pixels: between them, as a scroll or a list's indent
+  /// leaves it, a picture at its own size is blurred.
+  Offset _onPixels(Offset at) => Offset(
+    (at.dx * _pixelRatio).roundToDouble() / _pixelRatio,
+    (at.dy * _pixelRatio).roundToDouble() / _pixelRatio,
+  );
 
   final _clip = LayerHandle<ClipRectLayer>();
 

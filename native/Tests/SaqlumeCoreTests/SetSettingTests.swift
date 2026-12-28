@@ -17,7 +17,6 @@ final class SetSettingTests: XCTestCase {
     private var running: RunningDaemon!
 
     override func setUp() async throws {
-        try XCTSkipIf(SettingHost.current.cores < 4, "the numbers of runs here need four cores")
         project = testTemporaryRoot + "/ss-" + UUID().uuidString.prefix(8).lowercased() + "/app"
         try FileManager.default.createDirectory(atPath: project, withIntermediateDirectories: true)
         let claude = "/private/home/.local/share/claude/versions/2.1.300"
@@ -241,7 +240,7 @@ final class SetSettingTests: XCTestCase {
         XCTAssertEqual(row["value"], .number(3))
         XCTAssertEqual(row["default"], .number(2))
         XCTAssertEqual(row["changed"], .bool(true))
-        XCTAssertEqual(row["allowed"], .string("a whole number from 1 to \(SettingHost.current.cores)"))
+        XCTAssertEqual(row["allowed"], .string("a whole number from 1 to \(fixture.settingHost.cores)"))
         XCTAssertNotNil(row["effect"])
         guard case let .array(changes)? = row["changes"] else { return XCTFail("\(row)") }
         XCTAssertEqual(changes.count, 1)
@@ -495,7 +494,7 @@ final class SetSettingTests: XCTestCase {
     /// asked for, and is told what the list is now.
     func testAListIsChangedWholeAndFromWhatItIs() async throws {
         let key = "status_bar.right"
-        guard case let .list(shipped)? = SettingCatalog()[key]?.byDefault(.current) else { return XCTFail(key) }
+        guard case let .list(shipped)? = SettingCatalog()[key]?.byDefault(fixture.settingHost) else { return XCTFail(key) }
         func hiding(_ parts: String...) -> JSONValue {
             .array(shipped.map { .string((parts.contains($0) ? "-" : "") + $0) })
         }

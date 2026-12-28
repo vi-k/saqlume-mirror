@@ -577,9 +577,9 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
 }
 
 /// The source between the selection's ends, widened to whole marks it
-/// cuts ([MdRun.wraps]); from a node's first character, its marks before
-/// it too (`#`, `- `, `>`, a fence), to its last, those after it; a
-/// table's rows whole.
+/// cuts ([MdRun.wraps]), a picture's where it ends on one; from a node's
+/// first character, its marks before it too (`#`, `- `, `>`, a fence), to
+/// its last, those after it; a table's rows whole.
 String mdCopyMarkdown(MdLayout layout, MdSelection selection) {
   if (selection.isEmpty) return '';
   final doc = layout.doc;
@@ -603,7 +603,12 @@ String mdCopyMarkdown(MdLayout layout, MdSelection selection) {
       } else {
         for (final run in mdRuns(doc, n)) {
           if (run.sources.isEmpty) continue;
-          if (run.sources.first >= to || run.sources.last < from) continue;
+          // An end at a caption's first character is one put on its picture
+          // ([mdCaretAt]), whose marks open before it: they go whole.
+          final past = run.picture == null
+              ? run.sources.first >= to
+              : run.sources.first > to;
+          if (past || run.sources.last < from) continue;
           for (final wrap in run.wraps) {
             if (wrap.start < to &&
                 wrap.end > from &&

@@ -22,8 +22,14 @@ enum QueueKey: Hashable, Sendable {
     /// A queue saqlume keeps itself; no project makes, changes or removes it.
     case machine(name: String)
 
-    /// The heavy runs of this Mac (task 148), whose desk is not the hall's yet.
+    /// The heavy runs of this machine (task 148).
     static let runs = QueueKey.machine(name: "runs")
+
+    var name: String {
+        switch self {
+        case let .project(_, name), let .machine(name): name
+        }
+    }
 }
 
 /// The project a queue is of, as the wrapper and the helper both find it.

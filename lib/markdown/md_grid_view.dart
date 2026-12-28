@@ -2135,6 +2135,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     final height = constraints.hasBoundedHeight
         ? constraints.maxHeight
         : widget.maxHeight ?? MediaQuery.heightOf(context);
+    final ratio = MediaQuery.devicePixelRatioOf(context);
     final boxes = <int, MdPictureBoxes>{};
     for (final index in _pictured) {
       final node = _doc.nodes[index];
@@ -2147,6 +2148,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
         width: math.max(1, columns - mdPrefixOf(node)) * cell.width,
         height: height,
         cell: cell,
+        ratio: ratio,
       );
     }
     _boxes = boxes;
@@ -2265,6 +2267,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
         return MdOverLayer(
           scroll: offset,
           space: space,
+          pixelRatio: MediaQuery.devicePixelRatioOf(context),
           over: MdOver(
             rooms: what.rooms,
             picked: what.picked,
@@ -2959,18 +2962,23 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       }
     }
     // A mark of a link: inside the link's own wrap, the one that opens with
-    // `[`, `![` or `<`; an emphasis around the link does not open it.
+    // `[`, `![` or `<`; an emphasis around the link does not open it. The
+    // innermost: a link's wrap is on each run in it, and a picture in it may
+    // be of a later one.
     final text = _doc.text;
+    MdRange? inner;
+    String? target;
     for (final run in runs) {
       if (run.target == null) continue;
       for (final wrap in run.wraps) {
         if (source < wrap.start || source >= wrap.end) continue;
-        if (const {'[', '!', '<'}.contains(text[wrap.start])) {
-          return text[wrap.start] == '!' ? run.picture : run.target;
-        }
+        if (!const {'[', '!', '<'}.contains(text[wrap.start])) continue;
+        if (inner != null && wrap.start <= inner.start) continue;
+        inner = wrap;
+        target = text[wrap.start] == '!' ? run.picture : run.target;
       }
     }
-    return null;
+    return target;
   }
 
   /// Scrolls the heading whose anchor is [slug] to the top, or as near as
@@ -3047,7 +3055,11 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
           : mdCopyFramed(
               table,
               _cells,
-              text: (cell) => mdPlain(cell, pictures: _doc.pictures),
+              text: (cell) => mdPlain(
+                cell,
+                references: _doc.references,
+                pictures: _doc.pictures,
+              ),
             );
       unawaited(Clipboard.setData(ClipboardData(text: text)));
       return;

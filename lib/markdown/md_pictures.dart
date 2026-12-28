@@ -40,6 +40,13 @@ final class MdPictureFile {
   /// Its pixels a point; 1 for an SVG, which has none.
   final double scale;
 
+  /// Its own size on a screen of [ratio] pixels a point. One that names no
+  /// density is a pixel of the screen for each of its own, as the tab it
+  /// opens in has it: at a point for each it came out twice as large there,
+  /// and blurred (the owner's answer of 2026-12-28, task 517).
+  Size sizeOn(double ratio) =>
+      isSvg || scale > 1 ? size : size / math.max(1, ratio);
+
   bool get isSvg => _isSvg(path);
 
   @override

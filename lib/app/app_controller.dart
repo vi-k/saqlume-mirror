@@ -4028,15 +4028,6 @@ final class AppController extends ChangeNotifier {
   /// See [LoadDeskPresses.problems].
   Map<String, String> get loadDeskProblems => _loadPresses.problems;
 
-  /// Whether the runs block has anything to show: the desk is in use
-  /// ([LoadDesk.inUse]) or the helper keeps none, a press could not be done, or
-  /// the hold waits for its answer.
-  bool get loadDeskShown =>
-      _snapshot != null &&
-      ((loadDesk?.inUse ?? true) ||
-          loadDeskProblems.isNotEmpty ||
-          loadPressUnderWay(loadDeskHoldKey));
-
   /// Moves every [loadDeskBeatPeriod] while runs hold or wait, so that the
   /// block their time is drawn in is drawn again with no new snapshot.
   int get loadDeskBeat => _loadDeskBeat;

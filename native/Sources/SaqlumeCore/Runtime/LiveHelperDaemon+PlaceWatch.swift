@@ -25,11 +25,11 @@ extension LiveHelperDaemon {
     /// [wanted] is what the heavy runs asked of the processor, by token;
     /// [judged] the owner's sessions by row, [tracked] every session.
     func watchPlaces(
-        on desk: LoadDesk, tracked: [String: TrackedAgentSession], judged: [String: LoadRunSession],
+        on hall: QueueHall, tracked: [String: TrackedAgentSession], judged: [String: LoadRunSession],
         wanted: [String: TimeInterval], language: AppLanguage.Resolved, at now: Date
     ) async {
-        var queues: [QueueKey: LoadWatched] = [.runs: await desk.watched()]
-        for (key, queue) in await loadDeskWiring.hall?.all ?? [:] { queues[key] = await queue.watched() }
+        var queues: [QueueKey: LoadWatched] = [:]
+        for (key, queue) in await hall.all { queues[key] = await queue.watched() }
         // Nothing below waits for anybody: the book is this actor's alone.
         guard let file = placeWatchFile else { return }
         var book = placeWatch.book ?? readPlaces(from: file)

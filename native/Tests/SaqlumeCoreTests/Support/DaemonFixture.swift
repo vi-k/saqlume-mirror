@@ -188,6 +188,9 @@ final class DaemonFixture: @unchecked Sendable {
     private let slowCycleThreshold: Duration
     private let helperStallThreshold: TimeInterval
     private let lowPowerMode: Bool?
+    /// The machine the settings are bounded by: of `processorCount` cores,
+    /// whatever the one running the case has. CI's Mac has three.
+    let settingHost: SettingHost
     /// Whether the window starts commands as itself: the Mac's way, on
     /// Linux too, for the cases of the run routes; one of Linux's sets it
     /// false (task 111).
@@ -330,6 +333,7 @@ final class DaemonFixture: @unchecked Sendable {
         self.slowCycleThreshold = slowCycleThreshold
         self.helperStallThreshold = helperStallThreshold
         self.lowPowerMode = lowPowerMode
+        settingHost = SettingHost(cores: processorCount, memoryBytes: 16 << 30)
         // The loop takes one pass before it parks, and with monitoring on that pass
         // spends a process scan and evaluates the rules at a moment no case chose.
         // Booting with it off makes the pass a no-op; `start()` puts the settings the
@@ -410,6 +414,7 @@ final class DaemonFixture: @unchecked Sendable {
             batteryReading: { [battery] in battery.read() },
             batteryUnreadable: { [battery] in battery.unreadable },
             lowPowerMode: { [lowPowerMode] in lowPowerMode },
+            settingHost: settingHost,
             clamshellState: clamshell,
             lidDisplayReading: { [lidDisplayState] in lidDisplayState },
             nameService: nameService,

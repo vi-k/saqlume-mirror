@@ -106,10 +106,9 @@ extension LiveHelperDaemon {
         await sampleOnce()
         await settleSettingSessions()
         await settleQueueSessions()
-        // Monitoring on or off: the first cycle starts the load desk's grace,
+        // Monitoring on or off: the first cycle starts the grace of every queue,
         // and a waiter back from the helper before is served after it
         // whether or not sessions are watched.
-        await loadDeskWiring.desk?.cycle()
         await loadDeskWiring.hall?.cycle()
         // A child born to a paused run since, a wrapper that died.
         await settleFreeze()

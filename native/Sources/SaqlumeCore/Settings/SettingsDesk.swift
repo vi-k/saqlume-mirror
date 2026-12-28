@@ -385,7 +385,9 @@ actor SettingsDesk {
                 other, was: read.changed[other] ?? before.counted(other), now: after.changed[other], by: author,
                 at: moment)
         }
-        if read.changed[key] != after.changed[key] {
+        // The grade that stood, chosen anew, is a choice all the same: words
+        // said before it are to name no number over it.
+        if read.changed[key] != after.changed[key] || going.contains(where: { after.changed[$0] == nil }) {
             note(
                 key, was: read.changed[key] ?? before.counted(key), now: after.changed[key], by: author, at: moment,
                 also: Self.unnamed(with: key, from: before, to: after))

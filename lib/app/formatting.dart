@@ -54,6 +54,15 @@ String formatMachineCPU(double percent) => formatWholePercent(percent);
 /// lengthens the line.
 String formatWholePercent(double percent) => '${percent.round()}%';
 
+/// A share somebody set, or one counted from it: with its tenth, where there
+/// is one, `8.4%`.
+String formatSetPercent(double percent) {
+  final tenths = (percent * 10).round();
+  return tenths % 10 == 0
+      ? '${tenths ~/ 10}%'
+      : '${(tenths / 10).toStringAsFixed(1)}%';
+}
+
 /// Processor use as a share of one core, which is how `top` and Activity Monitor
 /// say it and how a rule's threshold is stated: 100% is one core saturated, and a
 /// process may pass it. The unit belongs beside the column rather than on every

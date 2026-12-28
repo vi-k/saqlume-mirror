@@ -673,14 +673,41 @@ void main() {
       expect(find.byType(RowAction), findsNothing);
     });
 
-    testWidgets('an empty desk is its heading alone, with the hold (R9)', (
+    testWidgets('before the helper was heard it says nothing of the desk', (
       tester,
     ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('ru'),
+          home: const Scaffold(
+            body: PanelIsWaiting(
+              waiting: true,
+              child: LoadDeskBlock(desk: null),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Прогоны'), findsOneWidget);
+      expect(find.text('Helper не ведёт очередь'), findsNothing);
+      expect(find.text('Прогонов нет'), findsNothing);
+      expect(find.byKey(const ValueKey('block-empty')), findsOneWidget);
+    });
+
+    testWidgets('an empty desk says there are no runs under its heading, with '
+        'the hold (R9)', (tester) async {
       await pump(tester, desk());
       expect(find.text('Прогоны'), findsOneWidget);
       expect(find.text('свободно: 2 из 2'), findsOneWidget);
+      // A heading alone looks like a folded block: the owner's word of
+      // 2026-12-28.
+      expect(find.text('Прогонов нет'), findsOneWidget);
+      await pump(tester, desk(waiting: [waiter()]));
+      expect(find.text('Прогонов нет'), findsNothing);
       // Held, it says the count beside «held».
       await pump(tester, desk(held: true));
+      expect(find.text('Прогонов нет'), findsOneWidget);
       expect(find.text('0 из 2'), findsOneWidget);
       expect(find.text('свободно: 2 из 2'), findsNothing);
       await pump(tester, desk());

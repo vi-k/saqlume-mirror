@@ -612,18 +612,11 @@ final class QueueRunClient {
     }
 
     private func request(holding: Held? = nil, inside: String? = nil) -> [String: JSONValue] {
-        let words = (shown ?? command).prefix(LoadPlaceRequest.commandWords).map {
-            JSONValue.string(String($0.prefix(LoadPlaceRequest.wordCharacters)))
-        }
-        var payload: [String: JSONValue] = [
-            "project": .string(project), "queue": .string(name),
-            "label": .string(String(shownLabel.prefix(LoadPlaceRequest.wordCharacters))),
-            "command": .array(words), "cwd": .string(String(settings.cwd.prefix(4_096))),
-        ]
-        if let thread = settings.environment["CODEX_THREAD_ID"], thread.count == 36, UUID(uuidString: thread) != nil {
-            payload["thread"] = .string(thread)
-        }
-        if let since { payload["since"] = .string(ProtocolCodec.wireMoment(since)) }
+        var payload = PlaceRequestFields.common(
+            label: shownLabel, command: shown ?? command, since: since, cwd: settings.cwd,
+            environment: settings.environment)
+        payload["project"] = .string(project)
+        payload["queue"] = .string(name)
         if let holding {
             payload["holding"] = .object([
                 "place": .number(Double(holding.number)), "token": .string(holding.token),

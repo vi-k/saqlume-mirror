@@ -26,7 +26,8 @@ extension LiveHelperDaemon {
     // MARK: - Lifecycle
 
     /// Makes the desk over the place files, beside `load-desk.json` in the
-    /// helper's folder, and shows it in the snapshot from now on.
+    /// helper's folder, and the hall of all the queues with that desk in it,
+    /// which shows them in the snapshot from now on.
     func startLoadDesk() async {
         guard loadDeskWiring.desk == nil, let foundation else { return }
         let machine = Self.loadMachine()
@@ -43,40 +44,29 @@ extension LiveHelperDaemon {
             await desk.setPlaces($0[.runsAtOnce])
             await desk.setExtra($0[.runsExtra])
         }
-        let changes = await desk.changes()
         let yields = await desk.yieldings()
         let freezings = await desk.freezings()
         let wiring = loadDeskWiring
         let openFiles = dependencies.openFileIDs
-        loadDeskShown = await desk.state()
         let hall = QueueHall(
             store: QueueStore(data: foundation.paths.baseDirectory), placesRoot: dependencies.queuePlacesRoot,
             runs: desk, terms: LoadTerms(await foundation.settings.values), clock: dependencies.clock, holding: Self.holding(scans: processScans, openFiles: openFiles))
-        await foundation.settings.follow(LoadTerms.settings) {
-            let terms = LoadTerms($0)
-            await desk.setTerms(terms)
-            await hall.setTerms(terms)
-        }
-        await hall.watch({ await wiring.routine?.busy($0) }, show: { [weak self] in await self?.showQueues($0) })
+        await foundation.settings.follow(LoadTerms.settings) { await hall.setTerms(LoadTerms($0)) }
+        await hall.watch(
+            { await wiring.routine?.busy($0) },
+            runs: { [weak self] in await self?.showLoadDesk($0) },
+            show: { [weak self] in await self?.showQueues($0) })
         readQueueAsks(from: foundation.paths.baseDirectory)
         loadDeskWiring.set(
-            desk: desk,
+            hall: hall,
             freezer: dependencies.runHands.freezer(holdsPlace: { process in
                 let places = wiring.placeFiles
                 return !places.isEmpty && !openFiles.fileIDs(of: process).isDisjoint(with: places)
             }),
             priority: dependencies.runHands.priority,
-            ledger: HeavyRunLedger(boxes: foundation.paths.runURL),
-            hall: hall)
+            ledger: HeavyRunLedger(boxes: foundation.paths.runURL))
         // The last helper may have ended between a queue's change and its word.
         settleQueueAsks(hall)
-        loadDeskWatch = Task { [weak self] in
-            for await _ in changes {
-                let state = await desk.state()
-                guard let self else { return }
-                await self.showLoadDesk(state)
-            }
-        }
         loadYieldWatch = Task { [weak self] in
             for await stopping in yields {
                 guard let self else { return }
@@ -109,14 +99,14 @@ extension LiveHelperDaemon {
         }
     }
 
-    func stopLoadDesk() {
-        loadDeskWatch?.cancel()
-        loadDeskWatch = nil
+    func stopLoadDesk() async {
         loadYieldWatch?.cancel()
         loadYieldWatch = nil
         loadFreezeWatch?.cancel()
         loadFreezeWatch = nil
-        loadDeskWiring.set(desk: nil, freezer: nil)
+        let hall = loadDeskWiring.hall
+        loadDeskWiring.set(hall: nil)
+        await hall?.stop()
         queuesShown = nil
         clearLoadRuns()
     }
@@ -240,33 +230,45 @@ extension LiveHelperDaemon {
         return (desk, LoadConnection(connection))
     }
 
-    /// A place for a heavy run. The request and its stream are made in one
-    /// call of the desk; the socket writes the stream after this answer
-    /// (`loadEvents`). A connection that ended while this was answered is
-    /// taken off the desk again, so no request stands without its wrapper.
+    /// A place for a heavy run. Who may stand there and who goes past the queue
+    /// is `placeTake`'s.
     private nonisolated func takeLoadPlace(
         _ place: LoadPlaceRequest, context: RequestContext
     ) async throws -> HelperRouteResponse {
-        let (desk, connection) = try loadDeskAndConnection(context)
-        guard loadDeskWiring.begin(connection.raw, peer: context.callerIdentity) else {
+        guard let hall = loadDeskWiring.hall else { throw LiveHelperDaemonError.stageUnavailable }
+        guard let connection = context.connection else { throw LoadDeskRefusal.noConnection }
+        guard loadDeskWiring.begin(connection, peer: context.callerIdentity, desk: hall.runs) else {
             throw LoadDeskRefusal.noConnection
         }
-        let answer: [String: JSONValue]
         switch try await placeTake(place, context: context) {
         case let .outside(reason):
-            answer = LoadPlaceWire.outside(reason)
+            return HelperRouteResponse(type: LoadPlaceWire.type, payload: LoadPlaceWire.outside(reason))
         case let .take(take):
             // The wrapper asks again on this error for up to 30 s, and in
             // that time the outer run comes back to this helper.
-            if await desk.asksTooEarly(take) { throw LiveHelperDaemonError.stageUnavailable }
-            let (first, events) = await desk.take(take, connection: connection)
-            if !loadDeskWiring.keep(connection.raw, events: events) {
-                await desk.leave(connection)
-            }
-            await loadDeskWiring.hall?.unwind()
-            answer = LoadPlaceWire.payload(first)
+            if await hall.runs.asksTooEarly(take) { throw LiveHelperDaemonError.stageUnavailable }
+            return try await stand(take, in: .runs, of: hall, desk: hall.runs, connection: connection)
         }
-        return HelperRouteResponse(type: LoadPlaceWire.type, payload: answer)
+    }
+
+    /// Puts a request in the queue of `key`, whichever it is, and answers where
+    /// it stands. The request and its stream are made in one call of the desk;
+    /// the socket writes the stream after this answer (`loadEvents`). A
+    /// connection that ended while this was answered is taken off the desk
+    /// again, so no request stands without its wrapper.
+    private nonisolated func stand(
+        _ take: LoadTake, in key: QueueKey, of hall: QueueHall, desk: LoadDesk, connection: UInt64
+    ) async throws -> HelperRouteResponse {
+        switch await hall.take(take, in: key, desk: desk, connection: LoadConnection(connection)) {
+        case .changing:
+            throw LiveHelperDaemonError.stageUnavailable
+        case let .taken(answer, events):
+            if !loadDeskWiring.keep(connection, events: events) {
+                await desk.leave(LoadConnection(connection))
+            }
+            await hall.unwind()
+            return HelperRouteResponse(type: LoadPlaceWire.type, payload: LoadPlaceWire.payload(answer))
+        }
     }
 
     /// A place in a project's queue (task 543), for any process of this
@@ -323,16 +325,7 @@ extension LiveHelperDaemon {
                 within: place.within, ancestry: ancestry, onward: place.onward,
                 waitsOwner: place.waitsOwner),
             since: place.since, holding: place.holding)
-        switch await hall.take(take, in: key, desk: desk, connection: LoadConnection(connection)) {
-        case .changing:
-            throw LiveHelperDaemonError.stageUnavailable
-        case let .taken(answer, events):
-            if !loadDeskWiring.keep(connection, events: events) {
-                await desk.leave(LoadConnection(connection))
-            }
-            await hall.unwind()
-            return HelperRouteResponse(type: LoadPlaceWire.type, payload: LoadPlaceWire.payload(answer))
-        }
+        return try await stand(take, in: key, of: hall, desk: desk, connection: connection)
     }
 
     private enum PlaceTake {
@@ -511,13 +504,13 @@ extension LiveHelperDaemon {
         return id
     }
 
-    /// The desk the owner's press is of: a project's queue, or the heavy
-    /// runs'. Only for his window.
+    /// The desk the owner's press is of; one that names no queue is of the
+    /// heavy runs. Only for his window.
     private nonisolated func ownersDesk(_ queue: QueueKey?, context: RequestContext) async throws -> LoadDesk {
         guard try await passesOwnersLocks(context) else { throw LoadDeskRefusal.ownerOnly }
-        guard let runs = loadDeskWiring.desk else { throw LiveHelperDaemonError.stageUnavailable }
-        guard case let .project(_, name)? = queue, let queue else { return runs }
-        guard let desk = await loadDeskWiring.hall?.desk(queue) else { throw QueueRefusal.unknown(name) }
+        guard let hall = loadDeskWiring.hall else { throw LiveHelperDaemonError.stageUnavailable }
+        let queue = queue ?? .runs
+        guard let desk = await hall.desk(queue) else { throw QueueRefusal.unknown(queue.name) }
         return desk
     }
 
@@ -783,12 +776,11 @@ extension LiveHelperDaemon {
     }
 }
 
-/// The desk and the connections that asked it, under a lock of their own:
+/// The queues and the connections that asked them, under a lock of their own:
 /// the socket tells of a connection's start and end without entering any
 /// actor, and the routes read it from outside the daemon's.
 final class LoadDeskWiring: @unchecked Sendable {
     private let lock = NSLock()
-    private var heldDesk: LoadDesk?
     private var heldFreezer: RunFreezer?
     private var heldPriority: RunTreePriority?
     private var heldLedger: HeavyRunLedger?
@@ -811,7 +803,8 @@ final class LoadDeskWiring: @unchecked Sendable {
     private var nextWaiter: UInt64 = 0
     private var heldRoutine: RoutineOnLoadDesk?
 
-    var desk: LoadDesk? { lock.withLock { heldDesk } }
+    /// The desk of the machine's heavy runs, the hall's.
+    var desk: LoadDesk? { hall?.runs }
 
     /// The desk of periodic tasks as the load desk's routes ask it.
     var routine: RoutineOnLoadDesk? { lock.withLock { heldRoutine } }
@@ -821,11 +814,9 @@ final class LoadDeskWiring: @unchecked Sendable {
     }
 
     func set(
-        desk: LoadDesk?, freezer: RunFreezer? = nil, priority: RunTreePriority? = nil, ledger: HeavyRunLedger? = nil,
-        hall: QueueHall? = nil
+        hall: QueueHall?, freezer: RunFreezer? = nil, priority: RunTreePriority? = nil, ledger: HeavyRunLedger? = nil
     ) {
         lock.withLock {
-            heldDesk = desk
             heldFreezer = freezer
             heldPriority = priority
             heldLedger = ledger
@@ -833,7 +824,7 @@ final class LoadDeskWiring: @unchecked Sendable {
         }
     }
 
-    /// The projects' queues (task 543).
+    /// All the queues (tasks 543 and 548).
     var hall: QueueHall? { lock.withLock { heldHall } }
 
     /// The desk the connection stands at; nil for one that asked none.
@@ -862,11 +853,9 @@ final class LoadDeskWiring: @unchecked Sendable {
 
     /// A request of `connection` begins; false when the connection has
     /// already ended, which the request must not outlive, or stands at
-    /// another desk, whose places it would leave behind. The desk is that of
-    /// the machine's runs unless another is `given`.
-    func begin(_ connection: UInt64, peer: ProcessIdentity?, desk given: LoadDesk? = nil) -> Bool {
+    /// another desk, whose places it would leave behind.
+    func begin(_ connection: UInt64, peer: ProcessIdentity?, desk: LoadDesk? = nil) -> Bool {
         lock.withLock {
-            let desk = given ?? heldDesk
             guard open.contains(connection), asking[connection] == nil || asking[connection] === desk else { return false }
             asked[connection] = peer
             asking[connection] = desk

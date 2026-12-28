@@ -696,16 +696,9 @@ final class LoadRunClient {
     }
 
     private func takeRequest(holding: Place?, parked: Standing? = nil) -> [String: JSONValue] {
-        var payload: [String: JSONValue] = [
-            "label": .string(String(label.prefix(LoadPlaceRequest.wordCharacters))),
-            "command": .array(commandWords.map { .string($0) }),
-            "cwd": .string(String(settings.cwd.prefix(4_096))),
-            "pauses": .bool(true),
-        ]
-        if let thread = settings.environment["CODEX_THREAD_ID"], thread.count == 36, UUID(uuidString: thread) != nil {
-            payload["thread"] = .string(thread)
-        }
-        if let since { payload["since"] = .string(ProtocolCodec.wireMoment(since)) }
+        var payload = PlaceRequestFields.common(
+            label: label, command: words, since: since, cwd: settings.cwd, environment: settings.environment)
+        payload["pauses"] = .bool(true)
         if let parked {
             payload["parked"] = .object([
                 "token": .string(parked.token), "by": .string(parked.by),
@@ -753,15 +746,14 @@ final class LoadRunClient {
 
     private var label: String {
         if let label = options.label, !label.isEmpty { return label }
-        return commandWords.joined(separator: " ")
+        return PlaceRequestFields.cut(words).joined(separator: " ")
     }
 
-    private var commandWords: [String] {
-        let words: [String] = switch options.mode {
+    private var words: [String] {
+        switch options.mode {
         case let .run(command): command
         case let .hold(hold): hold.command.split(whereSeparator: \.isWhitespace).map(String.init)
         }
-        return words.prefix(LoadPlaceRequest.commandWords).map { String($0.prefix(LoadPlaceRequest.wordCharacters)) }
     }
 
     /// The line a place's file holds, as `_check_slot_holders` shows it: a

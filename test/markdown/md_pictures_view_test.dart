@@ -133,23 +133,66 @@ void main() {
 
   group('the place of pictures', () {
     const cell = Size(10, 20);
-    MdPictureFile file(double width, double height) => MdPictureFile(
-      path: '/$width-$height.png',
+    MdPictureFile file(
+      double width,
+      double height, {
+      double scale = 1,
+      String kind = 'png',
+    }) => MdPictureFile(
+      path: '/$width-$height.$kind',
       modified: DateTime(2026),
       length: 1,
       size: Size(width, height),
+      scale: scale,
     );
     MdPictureBoxes of(
       List<MdPictureFile?> files, {
       double width = 300,
       double height = 400,
-    }) => MdPictureBoxes.of(files, width: width, height: height, cell: cell);
+      double ratio = 1,
+    }) => MdPictureBoxes.of(
+      files,
+      width: width,
+      height: height,
+      cell: cell,
+      ratio: ratio,
+    );
 
     test('one at its own size, on whole lines with room about it', () {
       final boxes = of([file(50, 30)]);
       expect(boxes.places, [const Rect.fromLTWH(0, 5, 50, 30)]);
       expect(boxes.rows, 2);
       expect(of([file(50, 31)]).rows, 3);
+    });
+
+    test('one of no density is a pixel a pixel, a Retina one as it was', () {
+      Size on(double ratio, MdPictureFile file) {
+        final size = of([file], ratio: ratio).places.single!.size;
+        // Of a third of a point the last digit is lost.
+        double read(double value) => (value * 1000).roundToDouble() / 1000;
+        return Size(read(size.width), read(size.height));
+      }
+
+      expect(on(1, file(120, 60)), const Size(120, 60));
+      expect(on(1.5, file(120, 60)), const Size(80, 40));
+      expect(on(2, file(120, 60)), const Size(60, 30));
+      for (final ratio in [1.0, 1.5, 2.0]) {
+        expect(on(ratio, file(120, 60, scale: 2)), const Size(120, 60));
+        expect(on(ratio, file(120, 60, kind: 'svg')), const Size(120, 60));
+      }
+      // Still no wider than the text.
+      expect(on(2, file(1200, 60)), const Size(300, 15));
+    });
+
+    test('those of a row stand on whole pixels', () {
+      final boxes = MdPictureBoxes.of(
+        [file(33, 20), file(33, 20)],
+        width: 300,
+        height: 400,
+        cell: const Size(7.83, 20),
+        ratio: 2,
+      );
+      expect(boxes.places.last!.left * 2 % 1, 0);
     });
 
     test('a wide one as wide as the text, a tall one seen whole', () {
@@ -207,6 +250,67 @@ void main() {
       tester.getRect(picture().last).left - tester.getRect(picture('cap')).left,
       closeTo(2 * cell.width, 0.01),
     );
+  });
+
+  viewTest('a picture is as large as the tab it opens in has it', (
+    tester,
+  ) async {
+    write('a.png', pngOf(100, 60));
+    write('shot.png', pngOf(100, 60, dpi: 144));
+    await show(tester, '![a](a.png)\n\n![shot](shot.png)');
+    await shown(tester, 2);
+    expect(tester.getSize(picture('a')), const Size(100, 60));
+    expect(tester.getSize(picture('shot')), const Size(50, 30));
+    // The window goes to a Retina screen, as large in points.
+    tester.view
+      ..physicalSize = const Size(1200, 800)
+      ..devicePixelRatio = 2;
+    await tester.pumpAndSettle();
+    expect(tester.getSize(picture('a')), const Size(50, 30));
+    expect(tester.getSize(picture('shot')), const Size(50, 30));
+  });
+
+  viewTest('a picture at its own size is sharp wherever it stands', (
+    tester,
+  ) async {
+    write('a.png', pngOf(40, 40, colour: 0xFFFFFF, checked: true));
+    final after = [for (var i = 0; i < 40; i++) 'line $i'].join('\n\n');
+    await show(tester, '- item\n- ![](a.png)\n\n$after');
+    tester.view
+      ..physicalSize = const Size(1200, 800)
+      ..devicePixelRatio = 2;
+    await shown(tester, 1);
+    await settleIo(
+      tester,
+      () => tester.widget<RawImage>(find.byType(RawImage)).image != null,
+    );
+    // Between two pixels of the screen, as a trackpad leaves the text.
+    scroll(tester).jumpTo(7.3);
+    await tester.pumpAndSettle();
+    final at = tester.getRect(picture());
+    expect(tester.getSize(picture()), const Size(20, 20));
+    var boundary = tester.renderObject(grid);
+    while (!boundary.isRepaintBoundary) {
+      boundary = boundary.parent!;
+    }
+    // The layer is the screen's picture of it, for a test alone.
+    // ignore: invalid_use_of_protected_member
+    final layer = boundary.layer! as OffsetLayer;
+    final pixels = await tester.runAsync(() async {
+      final image = await layer.toImage(boundary.paintBounds, pixelRatio: 2);
+      final bytes = await image.toByteData();
+      return [
+        for (var y = 2; y < 36; y++)
+          for (var x = 2; x < 36; x++)
+            bytes!.getUint8(
+              4 *
+                  (((at.top * 2).round() + y) * image.width +
+                      (at.left * 2).round() +
+                      x),
+            ),
+      ];
+    });
+    expect(pixels!.toSet(), {0, 255});
   });
 
   viewTest('a picture follows the window and the view', (tester) async {
@@ -387,6 +491,72 @@ void main() {
         tester.getRect(picture('b')).centerRight + const Offset(20, 0),
       );
       expect(tabbed, hasLength(2));
+    });
+
+    viewTest('in the source each address opens its own', (tester) async {
+      write('a.png', pngOf(100, 60));
+      write('b.png', pngOf(100, 60));
+      const text =
+          '[![one](a.png) ![two](b.png)](https://x.dev/)\n\n'
+          '[see ![it](a.png)](https://y.dev/)';
+      await show(
+        tester,
+        text,
+        size: const Size(1200, 400),
+        look: MdLook.source,
+      );
+      final cell = render(tester).cellSize;
+      Future<void> press(String line, String address) async {
+        final row = lineOf(tester, line);
+        final column = drawn(tester)[row].indexOf(address);
+        await tap(
+          tester,
+          tester.getTopLeft(grid) +
+              Offset(
+                render(tester).left + (column + 1.5) * cell.width,
+                (row + 0.5) * cell.height,
+              ),
+          command: true,
+        );
+      }
+
+      await press('one', 'b.png');
+      expect(tabbed, ['$dir/b.png']);
+      await press('one', 'a.png');
+      await press('see', 'a.png');
+      expect(tabbed, ['$dir/b.png', '$dir/a.png', '$dir/a.png']);
+      expect(opened, isEmpty);
+      await press('one', 'https');
+      await press('see', 'https');
+      expect(opened, [
+        Uri.parse('https://x.dev/'),
+        Uri.parse('https://y.dev/'),
+      ]);
+    });
+
+    viewTest("a chosen cell's copy is what it shows, by a label too", (
+      tester,
+    ) async {
+      await show(
+        tester,
+        '| head |\n|---|\n| ![cap][p] and [link][p] |\n\n[p]: x.png',
+      );
+      final cell = render(tester).cellSize;
+      final row = lineOf(tester, 'cap and link');
+      final at =
+          tester.getTopLeft(grid) +
+          Offset(
+            RenderMdGrid.inset + 4.5 * cell.width,
+            (row + 0.5) * cell.height,
+          );
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      final copied = await _copied(tester);
+      expect(copied, contains('cap and link'));
+      expect(copied, isNot(contains('[p]')));
     });
 
     viewTest('the right button has the menu of the file', (tester) async {

@@ -5769,45 +5769,27 @@ void main() {
       expect(find.text('Drag a block here'), findsOneWidget);
     });
 
-    /// The blocks of the machine's queues are there, only nobody uses them
+    /// The block of the device queues is there, only nobody holds a device
     /// (task 547): the panel says what will stand here instead.
-    testWidgets('a panel whose blocks have nothing to show says what will '
+    testWidgets('a panel whose block has nothing to show says what will '
         'stand there', (tester) async {
-      Map<String, Object?> only(Set<CompactBlockKind> kinds) => snapshotJson(
-        loadDesk: {
-          'held': false,
-          'places': 2,
-          'files': true,
-          'holders': <Object?>[],
-          'waiting': <Object?>[],
-          'outside': <Object?>[],
-          'orders': 0,
-        },
-        settings: settingsJson(
-          compactBlocks: [
-            for (final kind in compactBlockOrder)
-              compactBlockJson(kind.name, shown: kinds.contains(kind)),
-          ],
+      await open(
+        tester,
+        snapshot: snapshotJson(
+          settings: settingsJson(
+            compactBlocks: [
+              for (final kind in compactBlockOrder)
+                compactBlockJson(
+                  kind.name,
+                  shown: kind == CompactBlockKind.deviceQueues,
+                ),
+            ],
+          ),
         ),
       );
-      const runs = CompactBlockKind.loadDesk;
-      const devices = CompactBlockKind.deviceQueues;
-      await open(tester, snapshot: only({runs}));
       expect(drawnOrder(tester), isEmpty);
       expect(
-        find.text('Runs will show here once they are in use'),
-        findsOneWidget,
-      );
-      helper.publish(only({devices}));
-      await tester.pumpAndSettle();
-      expect(
         find.text('Device queues will show here once a device is taken'),
-        findsOneWidget,
-      );
-      helper.publish(only({runs, devices}));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('Runs and device queues will show here once they are in use'),
         findsOneWidget,
       );
     });
@@ -23415,6 +23397,53 @@ void main() {
       expect(find.byType(HoverCardButtons), findsNothing);
     });
 
+    /// The block goes whole, the row with it: nothing in it is left to
+    /// close the card, and the panel does.
+    testWidgets('the card of the block\'s heading, open or about to, goes with '
+        'the block', (tester) async {
+      final busy = held();
+      await open(
+        tester,
+        withCentre: true,
+        side: WindowSide.right,
+        blockMenu: (kind, {extra = const []}) => Text('menu ${kind.name}'),
+        snapshot: busy,
+      );
+      final heading = find.text('Device queues');
+      final card = find.text('menu deviceQueues');
+      await tester.ensureVisible(heading);
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      final at = tester.getCenter(heading);
+      await mouse.moveTo(at);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget);
+
+      helper.publish(snapshotJson());
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceQueuesBlock), findsNothing);
+      expect(card, findsNothing);
+
+      // Gone before the quarter of a second its card waits.
+      await mouse.moveTo(Offset.zero);
+      helper.publish(busy);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(heading);
+      await tester.pumpAndSettle();
+      await mouse.moveTo(tester.getCenter(heading));
+      await tester.pump(const Duration(milliseconds: 100));
+      helper.publish(snapshotJson());
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceQueuesBlock), findsNothing);
+      expect(card, findsNothing);
+    });
+
     testWidgets('a device is asked back from the card', (tester) async {
       helper.reply('hand_over_device_lease', {
         'result': 'handing_over',
@@ -23624,21 +23653,28 @@ void main() {
         if (request.type == type) request.payload,
     ];
 
-    testWidgets('stands while the desk is in use, named «Runs»', (
+    /// The owner's word of 2026-12-28: with no run it says so, for a heading
+    /// alone looks like a folded block.
+    testWidgets('stands named «Runs», and says so when there are none', (
       tester,
     ) async {
+      final none = find.descendant(
+        of: loadBlock(),
+        matching: find.text('No runs'),
+      );
       await open(tester, snapshot: snapshotJson(loadDesk: desk()));
-      expect(find.byType(LoadDeskBlock), findsNothing);
+      // Every block shares the side here, and squeezed among them this one
+      // shows its heading alone; in the window it has its tab.
+      tester.view.physicalSize = const Size(1200, 2000);
+      await tester.pumpAndSettle();
+      expect(none, findsOneWidget);
       helper.publish(snapshotJson(loadDesk: desk(holders: [holder()])));
       await tester.pumpAndSettle();
       expect(loadBlock(), findsOneWidget);
-      // Held by the owner, an empty one stands too: there it is let go.
+      expect(none, findsNothing);
       helper.publish(snapshotJson(loadDesk: desk(held: true)));
       await tester.pumpAndSettle();
-      expect(loadBlock(), findsOneWidget);
-      helper.publish(snapshotJson(loadDesk: desk()));
-      await tester.pumpAndSettle();
-      expect(find.byType(LoadDeskBlock), findsNothing);
+      expect(none, findsOneWidget);
       // No desk: the one line, and still the block.
       helper.publish(snapshotJson());
       await tester.pumpAndSettle();
@@ -23693,53 +23729,6 @@ void main() {
       helper.publish(snapshotJson(loadDesk: desk()));
       await tester.pumpAndSettle();
       expect(find.text('held'), findsNothing);
-    });
-
-    /// The runs block goes whole, the row with it: nothing in it is left to
-    /// close the card, and the panel does.
-    testWidgets('the card of the block\'s heading, open or about to, goes with '
-        'the block', (tester) async {
-      final busy = snapshotJson(loadDesk: desk(holders: [holder()]));
-      await open(
-        tester,
-        withCentre: true,
-        side: WindowSide.right,
-        blockMenu: (kind, {extra = const []}) => Text('menu ${kind.name}'),
-        snapshot: busy,
-      );
-      final heading = find.text('Runs');
-      final card = find.text('menu loadDesk');
-      await tester.ensureVisible(heading);
-      await tester.pumpAndSettle();
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      final at = tester.getCenter(heading);
-      await mouse.moveTo(at);
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pumpAndSettle();
-      expect(card, findsOneWidget);
-
-      helper.publish(snapshotJson(loadDesk: desk()));
-      await tester.pumpAndSettle();
-      expect(find.byType(LoadDeskBlock), findsNothing);
-      expect(card, findsNothing);
-
-      // Gone before the quarter of a second its card waits.
-      await mouse.moveTo(Offset.zero);
-      helper.publish(busy);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(heading);
-      await tester.pumpAndSettle();
-      await mouse.moveTo(tester.getCenter(heading));
-      await tester.pump(const Duration(milliseconds: 100));
-      helper.publish(snapshotJson(loadDesk: desk()));
-      await tester.pump();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pumpAndSettle();
-      expect(find.byType(LoadDeskBlock), findsNothing);
-      expect(card, findsNothing);
     });
 
     /// The card of a run is about the run by its key, and the run that ends

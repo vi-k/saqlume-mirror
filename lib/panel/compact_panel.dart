@@ -1736,9 +1736,8 @@ class _CompactPanelState extends State<CompactPanel>
       silence: controller.helperSilence,
       heard: controller.helperLastHeard,
       connected: controller.isConnected,
-      // The blocks that stand only while there is something in them: see
+      // The block that stands only while there is something in it: see
       // [_shows].
-      runs: controller.loadDeskShown,
       devices: controller.deviceQueuesShown,
     ),
     builder: (context, side) {
@@ -1843,11 +1842,10 @@ class _CompactPanelState extends State<CompactPanel>
 
   /// Whether the block of [kind] draws anything here: the main checkout's
   /// files are none while the session works in that checkout itself, and the
-  /// machine's queues while nobody uses them — the owner's «Только когда ими
-  /// пользуются» (task 547).
+  /// device queues while nobody holds a device — the owner's «Только когда ими
+  /// пользуются» (task 547). The runs stand always and say that there are none.
   bool _shows(CompactBlockKind kind) => switch (kind) {
     CompactBlockKind.mainFiles => _mainBeside,
-    CompactBlockKind.loadDesk => widget.controller.loadDeskShown,
     CompactBlockKind.deviceQueues => widget.controller.deviceQueuesShown,
     _ => true,
   };
@@ -1856,7 +1854,6 @@ class _CompactPanelState extends State<CompactPanel>
   /// all, while it has nothing to show ([_shows]). The main checkout's files
   /// draw nothing themselves instead: they are asked for as they stand there.
   static bool _comesAndGoes(CompactBlockKind kind) =>
-      kind == CompactBlockKind.loadDesk ||
       kind == CompactBlockKind.deviceQueues;
 
   /// Whether [section] is the card of a row or of the heading of a block left
@@ -1868,10 +1865,7 @@ class _CompactPanelState extends State<CompactPanel>
             _comesAndGoes(kind) &&
             !_shows(kind) &&
             (section == '$blockCardPrefix${kind.name}' ||
-                switch (kind) {
-                  CompactBlockKind.loadDesk => LoadDeskBlock.ownsKey(section),
-                  _ => DeviceQueuesBlock.ownsKey(section),
-                }),
+                DeviceQueuesBlock.ownsKey(section)),
       );
 
   /// Closes the card of a block that has just gone from the side, and the one
@@ -1894,15 +1888,10 @@ class _CompactPanelState extends State<CompactPanel>
 
   /// What a tab with none of its blocks in sight says: how one comes back when
   /// every block was carried away, and otherwise what will stand here.
-  String _emptyTab(AppLocalizations words) => switch ((
-    widget.blocks.contains(CompactBlockKind.loadDesk),
-    widget.blocks.contains(CompactBlockKind.deviceQueues),
-  )) {
-    (true, true) => words.tabQueuesIdleBoth,
-    (true, false) => words.tabQueuesIdleRuns,
-    (false, true) => words.tabQueuesIdleDevices,
-    (false, false) => words.compactTabEmpty,
-  };
+  String _emptyTab(AppLocalizations words) =>
+      widget.blocks.contains(CompactBlockKind.deviceQueues)
+      ? words.tabQueuesIdleDevices
+      : words.compactTabEmpty;
 
   /// Whether the watch of the console's checkout knows a main checkout
   /// beside it ([GitWatch.mainBeside]); yes without a watch to ask.

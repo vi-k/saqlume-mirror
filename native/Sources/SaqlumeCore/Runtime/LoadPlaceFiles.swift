@@ -38,6 +38,10 @@ protocol LoadPlaceFiles: Sendable {
     /// The numbers past `places` that have a file: of when there were more
     /// places, or of a file queue told to have more. A run may go in one.
     func beyond(_ places: Int) -> [Int]
+
+    /// What the file of `place` says of who has it, whoever that is; nil where
+    /// the files say nothing but a label, as a run's do.
+    func record(_ place: Int) -> QueuePlaceRecord?
 }
 
 /// The place files in a folder: `/tmp/check-slots-<uid>/1…N` by default, the
@@ -133,6 +137,8 @@ extension LoadPlaceFiles {
     func fileIDs(_ places: [Int]) -> Set<LoadFileID> { [] }
 
     func beyond(_ places: Int) -> [Int] { [] }
+
+    func record(_ place: Int) -> QueuePlaceRecord? { nil }
 }
 
 extension DirectoryLoadPlaceFiles {

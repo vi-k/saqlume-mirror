@@ -210,6 +210,14 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
     if (desk == null || drawnRows == null) {
       _drawn = const {};
       if (widget.cardOpen) _lookAtCard();
+      // Nothing heard yet is not a helper that keeps no desk.
+      if (PanelIsWaiting.of(context)) {
+        return CompactBlock(
+          title: words.blockLoadDesk,
+          empty: '',
+          rows: const [],
+        );
+      }
       return CompactBlock(
         title: words.blockLoadDesk,
         empty: '',
@@ -262,22 +270,15 @@ class _LoadDeskBlockState extends State<LoadDeskBlock> {
       hint: hints.isEmpty ? null : hints.join('\n'),
       action: _holdAction(context, drawnRows),
     );
-    return rows.isEmpty
-        ? CompactBlock.body(
-            title: words.blockLoadDesk,
-            titleEnd: heading.end,
-            titleEndHint: heading.hint,
-            titleAction: heading.action,
-            body: const SizedBox.shrink(),
-          )
-        : CompactBlock(
-            title: words.blockLoadDesk,
-            titleEnd: heading.end,
-            titleEndHint: heading.hint,
-            titleAction: heading.action,
-            empty: '',
-            rows: rows,
-          );
+    return CompactBlock(
+      title: words.blockLoadDesk,
+      titleEnd: heading.end,
+      titleEndHint: heading.hint,
+      titleAction: heading.action,
+      // A heading alone read as a folded block (the owner, 2026-12-28).
+      empty: words.loadDeskNone,
+      rows: rows,
+    );
   }
 
   /// Closes the open card once the frame is drawn, if its row is still not

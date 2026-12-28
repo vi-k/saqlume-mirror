@@ -81,17 +81,6 @@ final class LoadDesk {
   /// The places nobody holds.
   int get free => taken >= places ? 0 : places - taken;
 
-  /// Whether there is anything to see at the desk: a run that holds, stands,
-  /// waits or goes past the queue, the owner's hold, or places given without
-  /// files. The runs block of an idle one stands nowhere (task 547).
-  bool get inUse =>
-      held ||
-      !files ||
-      holders.isNotEmpty ||
-      standing.isNotEmpty ||
-      waiting.isNotEmpty ||
-      outside.isNotEmpty;
-
   /// The desk, or nothing for none and for one this build cannot read.
   static LoadDesk? tryFromJson(Object? json) {
     if (json is! Map) return null;

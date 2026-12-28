@@ -158,6 +158,42 @@ final class QueueCircleTests: XCTestCase {
         XCTAssertEqual(lines("log").dropFirst().sorted(), ["run1 0", "run2 0"])
     }
 
+    /// The same circle with the runs' places given by the desk to `--hold`: the
+    /// holder is a process beside the script's commands, so the place is the
+    /// script's, and that is by the desk's word alone.
+    func testARunHeldForItsScriptIsOfTheCircle() async throws {
+        for name in ["landing", "night1", "night2"] { try stand.add(name) }
+        let helper = try await stand.startHelper(live: true)
+        let runs = try (1...2).map { number in
+            // A terminal's run comes to the desk only from inside a queue.
+            try stand.run(
+                arguments: [
+                    "--queue", "night\(number)", "--label", "night\(number)", "--", "bash", "-c",
+                    "\(slot)echo \"$SAQLUME_RUN_STATE\" >> \"$T/states\"; " + inside("landing", "run\(number)"),
+                ], environment: ["NAME": "run\(number)"])
+        }
+        try await stand.waits(20) { self.exists("run1") && self.exists("run2") }
+        XCTAssertEqual(lines("states"), ["held", "held"])
+        let desk = helper.running.daemon.loadDeskWiring.desk
+        let held = await desk?.state()
+        XCTAssertEqual(held?.holders.count, 2)
+        XCTAssertEqual(held?.outside, [])
+        let landing = try stand.run(
+            "touch \"$T/landing\"; while [ ! -e \"$T/go-landing\" ]; do sleep 0.02; done; "
+                + "exec bash -c '\(slot)echo \"check $SAQLUME_RUN_STATE\" >> \"$T/log\"'",
+            environment: ["NAME": "landing check"])
+        try await stand.waits { self.exists("landing") }
+        touch("go-run1")
+        touch("go-run2")
+        try await stand.waits { await stand.state(helper)?.waiting.count == 2 }
+        helper.fixture.clock.advance(by: 1)
+        touch("go-landing")
+        XCTAssertEqual(landing.finish(), 0, landing.said)
+        for run in runs { XCTAssertEqual(run.finish(), 0, run.said) }
+        XCTAssertEqual(lines("log").first, "check nested")
+        XCTAssertEqual(lines("log").dropFirst().sorted(), ["run1 0", "run2 0"])
+    }
+
     /// The helper is away as the check in the queue asks for its place: the
     /// check waits for the helper and not for the files, where the next helper
     /// would not see it wait and the circle would stand for good.

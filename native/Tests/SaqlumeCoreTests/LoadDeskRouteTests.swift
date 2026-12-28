@@ -712,9 +712,6 @@ final class LoadDeskRouteTests: XCTestCase {
         #endif
         let (fixture, running) = try await start(socket: true, peer: peer)
         defer { fixture.remove() }
-        // The one more place is there on a machine of any number of cores.
-        let cores = SettingHost.current.cores
-        try XCTSkipIf(cores < 3, "three runs at once need three cores")
         let taken = try [1, 2].map { try Self.lockPlace($0, in: fixture) }
         defer { taken.forEach { Libc.close($0) } }
         let client = try Self.connect(try ApplicationPaths(baseDirectory: fixture.root).socketURL.path)

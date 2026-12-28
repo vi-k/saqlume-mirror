@@ -127,7 +127,7 @@ struct PlaceWatch: Equatable, Sendable {
             records[place.token] = record
             guard place.isGoing, place.waiting > 0, !place.waitsInside,
                   now.timeIntervalSince(record.heldSince) - record.excluded >= patience,
-                  place.queue != .runs || asksLittle
+                  !place.queue.goesByWork || asksLittle
             else { continue }
             idle.append(place)
         }
@@ -149,8 +149,8 @@ struct PlaceWatch: Equatable, Sendable {
                     label: entry.ask.label, session: entry.ask.session, thread: entry.ask.thread,
                     isGoing: !entry.stands && entry.stops == 0 && entry.ask.routine == nil,
                     waiting: queue.wouldGo,
-                    waitsInside: key != .runs && waiting.contains { $0.queue != key && $0.entry.isInside(entry) },
-                    wanted: key == .runs ? wanted[entry.token] : nil)
+                    waitsInside: !key.goesByWork && waiting.contains { $0.queue != key && $0.entry.isInside(entry) },
+                    wanted: key.goesByWork ? wanted[entry.token] : nil)
             }
         }
     }

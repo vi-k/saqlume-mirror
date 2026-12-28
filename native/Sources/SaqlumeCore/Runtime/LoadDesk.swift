@@ -80,6 +80,18 @@ struct LoadStandings: Equatable, Sendable {
     /// Taken past the desk.
     let outside: [LoadTakenPlace]
     let free: Bool
+    /// Whose the places taken are, by number, when it was asked: one whose
+    /// file is written before its command goes is nobody's yet.
+    var owners: [Int: LoadPlaceOwner] = [:]
+    /// The places taken past the desk whose files name nobody.
+    var unnamed: [Int] = []
+}
+
+/// Whose a place is: the token whoever stands inside it shows, and the process
+/// they are under.
+struct LoadPlaceOwner: Equatable, Sendable {
+    let token: String
+    let process: ProcessIdentity
 }
 
 /// A stop as the desk took it: TERM or KILL, the connection it told, and the
@@ -726,12 +738,27 @@ actor LoadDesk {
         published(from: before)
     }
 
-    func standings() -> LoadStandings {
+    /// With `owners`, whose the places taken are too, which reads their files:
+    /// what a file says goes before what the desk knows, for the wrapper may be
+    /// gone and its command not.
+    func standings(owners: Bool = false) -> LoadStandings {
         let counted = book.counted
-        return LoadStandings(
+        var now = LoadStandings(
             holders: book.holders, waiting: book.queue,
             outside: lastProbe.taken.filter { !counted.contains($0.place) },
             free: !lastProbe.available || book.room(freePlaces: lastProbe.free, beyond: beyond) > 0)
+        guard owners else { return now }
+        let holders = now.holders.compactMap { entry in entry.place.map { (place: $0, entry: Optional(entry)) } }
+        for (place, entry) in holders + now.outside.map({ (place: $0.place, entry: nil) }) {
+            if let record = files.record(place) {
+                now.owners[place] = record.command.map { LoadPlaceOwner(token: record.token, process: $0) }
+            } else if let entry {
+                now.owners[place] = entry.ask.root.map { LoadPlaceOwner(token: entry.token, process: $0) }
+            } else {
+                now.unnamed.append(place)
+            }
+        }
+        return now
     }
 
     /// Who holds and who waits, as the watch of idle places reads it (task

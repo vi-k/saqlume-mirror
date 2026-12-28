@@ -448,6 +448,33 @@ final class SettingsDeskTests: XCTestCase {
         } catch { XCTAssertEqual(error as? SettingsDesk.Refusal, .ownerWord(opens)) }
     }
 
+    /// Chosen anew, the grade that stood takes the numbers back, and words
+    /// said before that name none of them again, not another one either.
+    func testOlderWordsNameNoNumberOverTheSameGradeChosenAnew() async throws {
+        let desk = desk()
+        for grade in ["medium", "high"] {
+            _ = try await self.grade(desk, grade)
+            _ = try await set(desk, opens, nil)
+            _ = try await set(desk, holds, 15)
+            let earlier = clock.now
+            clock.pass(60)
+            let pressed = clock.now
+            let done = try await desk.change(rule, to: .text(grade), by: { _ in .window })
+            XCTAssertEqual(done.gone.map(\.key), [holds], grade)
+            let journal = await desk.journal
+            XCTAssertEqual(journal.lastChosen(rule)?.by, .window, grade)
+            let author = said()
+            do {
+                _ = try await desk.change(opens, to: .integer(60)) { last in
+                    last?.by == .window && earlier < pressed ? nil : author
+                }
+                XCTFail("goes over the grade chosen since: \(grade)")
+            } catch { XCTAssertEqual(error as? SettingsDesk.Refusal, .ownerWord(rule), grade) }
+            XCTAssertFalse(try onDisk().contains(opens), grade)
+            clock.pass(60)
+        }
+    }
+
     /// The urgent mark goes only as far as it has to.
     func testTheUrgentMarkOfTheChargeKeepsBelowTheOther() async throws {
         let desk = desk()

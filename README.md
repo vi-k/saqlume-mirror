@@ -2398,14 +2398,14 @@ allowed, and removes the queue once it is empty. While a project has no queues,
 the block says so.
 
 The queues of the whole Mac stand under them, whatever project is in the
-centre, and only while they are in use: **Runs** while a heavy run goes or
-waits, a command runs past the queue, or you hold the queue, and **Device
-queues** while a phone, an emulator or a simulator is held. **Device queues**
-gives each held device a section with who holds it, in which project and until
-when, whether it is being handed over, and who waits for it in order. A press
-on a session opens it; the card beside a row says until when each one waits and
-has the buttons of the phone's card in **Devices**. A device nobody holds is
-not there: take it for yourself in **Devices**.
+centre: **Runs** and **Device queues**. **Runs** is always there and says so
+when no heavy run goes or waits; **Device queues** comes only while a phone, an
+emulator or a simulator is held. **Device queues** gives each held device a
+section with who holds it, in which project and until when, whether it is being
+handed over, and who waits for it in order. A press on a session opens it; the
+card beside a row says until when each one waits and has the buttons of the
+phone's card in **Devices**. A device nobody holds is not there: take it for
+yourself in **Devices**.
 
 A command stands in a queue through the same wrapper as a heavy run:
 

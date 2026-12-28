@@ -139,7 +139,7 @@ extension LiveHelperDaemon {
             payload["settling"] = .bool(true)
         }
         // A thread's project is not known to the server it shares.
-        if standing != .outside, !forThreads, let hall = loadDeskWiring.hall, await !hall.all.isEmpty,
+        if standing != .outside, !forThreads, let hall = loadDeskWiring.hall, await !hall.projects.isEmpty,
            let project = try? await queueProject(context) {
             payload["queues"] = QueueWords.told(of: project, in: hall.store).map(JSONValue.string)
         }

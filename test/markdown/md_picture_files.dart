@@ -5,16 +5,29 @@ import 'dart:io';
 import 'dart:typed_data';
 
 /// A PNG [width] by [height] pixels of one [colour], `0xRRGGBB`, naming its
-/// density when it is of a screen of [dpi].
-Uint8List pngOf(int width, int height, {int colour = 0x3070C0, int? dpi}) {
-  final row = BytesBuilder()..addByte(0);
-  for (var x = 0; x < width; x++) {
-    row.add([colour >> 16 & 0xFF, colour >> 8 & 0xFF, colour & 0xFF]);
+/// density when it is of a screen of [dpi]; with [checked], every other pixel
+/// is black.
+Uint8List pngOf(
+  int width,
+  int height, {
+  int colour = 0x3070C0,
+  int? dpi,
+  bool checked = false,
+}) {
+  final row = BytesBuilder();
+  Uint8List line(int y) {
+    row.addByte(0);
+    for (var x = 0; x < width; x++) {
+      final ink = checked && (x + y).isOdd ? 0 : colour;
+      row.add([ink >> 16 & 0xFF, ink >> 8 & 0xFF, ink & 0xFF]);
+    }
+    return row.takeBytes();
   }
-  final line = row.takeBytes();
+
+  final lines = [line(0), line(1)];
   final raw = BytesBuilder();
   for (var y = 0; y < height; y++) {
-    raw.add(line);
+    raw.add(lines[y % 2]);
   }
   Uint8List words(List<int> values) {
     final data = ByteData(4 * values.length);
