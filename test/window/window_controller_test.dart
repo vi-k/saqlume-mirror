@@ -93,7 +93,6 @@ void main() {
     expect(last.blocksOf(PanelTab.health), [
       CompactBlockKind.alerts,
       CompactBlockKind.devices,
-      CompactBlockKind.loadDesk,
     ]);
     expect(last.blocksOf(PanelTab.tracker), [
       CompactBlockKind.trackerReleases,
@@ -281,7 +280,7 @@ void main() {
     var told = 0;
     window.addListener(() => told += 1);
 
-    window.carryBlockToTab(CompactBlockKind.loadDesk, PanelTab.health);
+    window.carryBlockToTab(CompactBlockKind.devices, PanelTab.health);
     window.showCentre(DashboardSection.overview);
     await pumpEventQueue();
 
@@ -325,7 +324,6 @@ void main() {
         CompactBlockKind.charts,
         CompactBlockKind.alerts,
         CompactBlockKind.devices,
-        CompactBlockKind.loadDesk,
         CompactBlockKind.processes,
       ]);
       expect(memory.writes, hasLength(1));

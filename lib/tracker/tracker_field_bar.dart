@@ -12,6 +12,7 @@ import '../panel/block_menu.dart'
     show panelMenuDivider, panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import 'tracker_bar.dart';
+import 'tracker_field_line.dart';
 import 'tracker_fields.dart';
 import 'tracker_task_view.dart' show trackerPlateField;
 
@@ -50,6 +51,7 @@ class TrackerBarField extends StatefulWidget {
     required this.narrow,
     this.onSet,
     this.onWords,
+    this.onAddress,
   });
 
   final TrackerTypeFieldDecl field;
@@ -58,6 +60,11 @@ class TrackerBarField extends StatefulWidget {
   final bool narrow;
   final ValueChanged<Object?>? onSet;
   final void Function(String? text, String? opened)? onWords;
+
+  /// Opens a page of the web the value links (task 492): a press on the link
+  /// opens it, one beside it the edit, and a pencil after the value stands
+  /// for a value of links alone. None, the value is no link.
+  final ValueChanged<Uri>? onAddress;
 
   @override
   State<TrackerBarField> createState() => _TrackerBarFieldState();
@@ -155,6 +162,7 @@ class _TrackerBarFieldState extends State<TrackerBarField> {
           menu: menu && reading != null,
           lit: lit,
           quiet: look.quiet,
+          grows: onSet == null && _linked(words, reading) != null,
           onTap: onTap,
           children: [
             AgentMark(
@@ -186,6 +194,21 @@ class _TrackerBarFieldState extends State<TrackerBarField> {
     );
   }
 
+  /// The value [reading] as shown, when it has links to open; else none.
+  String? _linked(AppLocalizations words, TrackerFieldReading? reading) {
+    if (reading == null || widget.onAddress == null) return null;
+    final shown = _shown(words, reading);
+    return trackerFieldLinks(widget.field, shown).isEmpty ? null : shown;
+  }
+
+  String _shown(AppLocalizations words, TrackerFieldReading reading) =>
+      trackerFieldShown(
+        widget.field,
+        reading,
+        locale: words.localeName,
+        today: clock.now(),
+      );
+
   /// The value on the button: a «+» for none, one that does not do as
   /// written after a warning, in the bar's quiet words.
   List<Widget> _value(AppLocalizations words, TrackerFieldReading? reading) {
@@ -207,17 +230,36 @@ class _TrackerBarFieldState extends State<TrackerBarField> {
         const SizedBox(width: 2),
         text(raw, look.value.copyWith(color: look.quiet)),
       ],
-      _ => [
-        text(
-          trackerFieldShown(
-            widget.field,
-            reading,
-            locale: words.localeName,
-            today: clock.now(),
-          ),
-          look.value,
-        ),
-      ],
+      _ => () {
+        final shown = _linked(words, reading);
+        if (shown == null) return [text(_shown(words, reading), look.value)];
+        Widget line({int? maxLines}) => TrackerFieldLine(
+          onAddress: widget.onAddress,
+          maxLines: maxLines,
+          style: look.value,
+          spans: (linked) => linked(widget.field, shown),
+        );
+        return [
+          // On a tab that only shows, whole: an archived task has no card,
+          // and a link cut off would open nowhere.
+          if (widget.onSet == null)
+            Flexible(child: line())
+          else
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: widget.narrow ? 130 : 200),
+              child: line(maxLines: 1),
+            ),
+          if (widget.onSet != null) ...[
+            const SizedBox(width: 4),
+            AgentMark(
+              AgentSign.pencil,
+              key: ValueKey('$_prefix-pencil'),
+              size: 10,
+              color: look.quiet,
+            ),
+          ],
+        ];
+      }(),
     };
   }
 

@@ -86,6 +86,7 @@ void main() {
     Set<String> answered = const {},
     String? project = '/p/app',
     double width = 460,
+    double above = 0,
   }) async {
     shown.show(project);
     await withClock(
@@ -98,6 +99,7 @@ void main() {
           locale: const Locale('ru'),
           home: Scaffold(
             body: SingleChildScrollView(
+              padding: EdgeInsets.only(top: above),
               child: _StandIn(
                 width: width,
                 block: (cardFor, onHover, onCardChanged, onCloseCard) =>
@@ -377,7 +379,7 @@ void main() {
         );
         expect(find.textContaining('→ main'), findsOneWidget);
         expect(find.textContaining('main · app'), findsNothing);
-      expect(find.textContaining('checkout · app'), findsNothing);
+        expect(find.textContaining('checkout · app'), findsNothing);
       },
     );
 
@@ -595,6 +597,24 @@ void main() {
         greaterThanOrEqualTo(heading.bottom),
       );
       await tester.pump(armed);
+    });
+
+    /// Another block of the tab comes over this one, or goes (task 547).
+    testWidgets('takes no press right after the block itself moved', (
+      tester,
+    ) async {
+      final proposals = [asks(queueProposalJson())];
+      await pump(tester, proposals: proposals);
+      await tester.pump(armed);
+      for (final above in [60.0, 0.0]) {
+        pressed.clear();
+        await pump(tester, proposals: proposals, above: above);
+        await tester.tap(find.byKey(allow));
+        expect(pressed, isEmpty, reason: '$above');
+        await tester.pump(armed);
+        await tester.tap(find.byKey(allow));
+        expect(pressed, ['answer ask-1 true'], reason: '$above');
+      }
     });
 
     testWidgets('rests while the answer is on its way', (tester) async {

@@ -12,6 +12,10 @@ extension LiveHelperDaemon {
         if let state = try files.read() {
             shared.set(settings: state.taking(await desk.values))
             settingLocks = files.readLocks()
+            // A setting this version no longer has is asked for by nobody.
+            settingAsks.recall(settingLocks.waiting.filter { HelperSettings.field($0.key) != nil })
+            settingAsksRecalledUntil = settingAsks.all.isEmpty
+                ? nil : dependencies.clock().addingTimeInterval(Self.recalledAskPatience)
             await settleLocks(desk: desk, files: files)
             return
         }
@@ -77,7 +81,7 @@ extension LiveHelperDaemon {
     @discardableResult
     func changeSetting(
         _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
-        askedBy: SettingChange.Asker? = nil,
+        askedBy: SettingChange.Asker? = nil, keepNumbers: Bool = false,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> SettingsDesk.Outcome {
         let desk = try requireFoundation().settings
@@ -92,7 +96,7 @@ extension LiveHelperDaemon {
             outcome = try await changeLocked(field, of: spec, to: value, askedBy: askedBy, by: author, host: catalog.host, desk: desk)
         } else {
             do {
-                outcome = try await desk.change(key, to: value, from: from, chosen: chosen, by: author)
+                outcome = try await desk.change(key, to: value, from: from, chosen: chosen, keepNumbers: keepNumbers, by: author)
             } catch let refusal as SettingsDesk.Refusal {
                 if case .needs(_, .telegramToken) = refusal { throw LiveHelperDaemonError.telegramTokenMissing }
                 throw SettingRefusal(refusal)
@@ -157,7 +161,8 @@ extension LiveHelperDaemon {
         if !settingsStayBehind { shared.set(settings: shared.settings().taking(values)) }
         let said = Set(SettingCatalog.saidByWindow.map(\.key) + [Setting.lidResumeCharge.key])
         followUp(keys.filter {
-            SettingCatalog.isOfWindow($0) || said.contains($0) || (!settingsStayBehind && HelperSettings.field($0) != nil)
+            SettingCatalog.isOfWindow($0) || said.contains($0) || values.catalog[$0]?.rule != nil
+                || (!settingsStayBehind && HelperSettings.field($0) != nil)
         })
     }
 
@@ -204,7 +209,7 @@ extension LiveHelperDaemon {
     func changeSetting(_ asked: SettingChangeRequest, context: RequestContext) async throws -> HelperRouteResponse {
         try await requireWindow(context)
         let value = try await askedValue(asked)
-        let outcome = try await changeSetting(asked.key, to: value, by: .window)
+        let outcome = try await changeSetting(asked.key, to: value, keepNumbers: asked.keepNumbers) { _ in .window }
         return HelperRouteResponse(
             type: "setting_changed", payload: ["was": outcome.was.json, "now": outcome.now.json])
     }

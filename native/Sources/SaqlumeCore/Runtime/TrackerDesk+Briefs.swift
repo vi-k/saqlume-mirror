@@ -264,6 +264,26 @@ extension TrackerDesk {
         Self.files(under: absolute(briefFolder(item, n)))
     }
 
+    /// What brief [n] of [item] gave its reviewer, by the package as it lies:
+    /// an accepted document the tracker's history lost is not in it, and one
+    /// accepted anew since is told as the package has it.
+    func reviewerGets(_ n: Int, of item: TrackerItem, doc: TrackerDocument) -> ReviewerGets {
+        let given = packageFiles(item, n)
+        let order = doc.acceptedFiles.map { "accepted/\($0.stage)/\($0.name)" }
+        let accepted = given.keys.filter { $0.hasPrefix("accepted/") }.sorted {
+            (order.firstIndex(of: $0) ?? order.count, $0) < (order.firstIndex(of: $1) ?? order.count, $1)
+        }
+        return ReviewerGets(
+            commit: doc.briefs.first { $0.number == n }?.commit,
+            subject: given.keys.filter { $0.hasPrefix("subject/") }.map { String($0.dropFirst("subject/".count)) }.sorted(),
+            accepted: accepted.compactMap { path in
+                let parts = path.split(separator: "/", maxSplits: 2).map(String.init)
+                guard parts.count == 3 else { return nil }
+                let now = FileManager.default.contents(atPath: absolute(item.folder + "/" + parts[2]))
+                return ReviewerGets.Document(stage: parts[1], name: parts[2], changed: now != given[path])
+            })
+    }
+
     /// The regular files under [path], by path relative to it.
     static func files(under path: String) -> [String: Data] {
         var out: [String: Data] = [:]

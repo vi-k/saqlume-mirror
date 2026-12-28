@@ -102,6 +102,20 @@ struct StableHookManager: @unchecked Sendable {
         self.prewarm = prewarm
     }
 
+    private init(_ usual: StableHookManager, editor: any HookConfigurationEditing) {
+        sourceURL = usual.sourceURL
+        bridgeURL = usual.bridgeURL
+        roleLinks = usual.roleLinks
+        prewarm = usual.prewarm
+        self.editor = editor
+    }
+
+    /// The same bridge for the hooks of one agent in a folder of settings of
+    /// its own (task 590): the usual files are none of its business.
+    func on(_ folder: AgentFolder) -> StableHookManager {
+        StableHookManager(self, editor: HookConfigurationEditor(folder: folder.url, of: folder.vendor))
+    }
+
     /// Lays the role links that are missing (`RoleLinks`); true when one was.
     /// Nothing without them: so «Repair» brings back a bridge someone deleted.
     private func layRoleLinks() throws -> Bool {
@@ -201,6 +215,23 @@ struct StableHookManager: @unchecked Sendable {
         return mended
     }
 
+    /// Whether the published bridge is not this build's, whoever's hooks call
+    /// it: asked before a mend, for the folders beside the usual files.
+    var bridgeLags: Bool { !bridgeReasons().isEmpty }
+
+    /// Mends the hooks of [folder] where they stand, and nowhere else. Where
+    /// the bridge [lagged], they are all written again, as its publishing
+    /// writes the usual ones; otherwise only a guard a former build did not
+    /// know goes in. True when something was written.
+    func mend(_ folder: AgentFolder, lagged: Bool) throws -> Bool {
+        let manager = on(folder)
+        let state = manager.state(vendor: folder.vendor).state
+        guard state == .ready || state == .needsRepair, !folder.linksHooks else { return false }
+        guard lagged, !manager.hooksTurnedOff(folder.vendor) else { return try manager.mendBridge() }
+        try manager.activate(vendor: folder.vendor, statusLine: .repathOurs)
+        return true
+    }
+
     /// Whether the user switched this vendor's hooks off in its own settings.
     /// Writing the entries switches them on again (`installCodex`), which only
     /// a press on that vendor's row may do.
@@ -235,6 +266,36 @@ struct StableHookManager: @unchecked Sendable {
     func remove(vendor: AgentVendor) throws {
         try editor.remove(vendor: vendor, bridgeURL: bridgeURL, statusLine: .unwrap)
         try editor.removeServer(vendor: vendor, serverURL: mcpURL)
+    }
+
+    /// Takes what is saqlume's out of [folder]. One with no hooks of ours is
+    /// not gone through as if it had some: Codex's `hooks` switch there is the
+    /// user's (`disablingHooks`).
+    func remove(from folder: AgentFolder) throws {
+        let manager = on(folder)
+        let found = manager.state(vendor: folder.vendor)
+        if found.state != .absent, !folder.linksHooks {
+            try manager.remove(vendor: folder.vendor)
+        } else if found.mcp == .installed {
+            try manager.editor.removeServer(vendor: folder.vendor, serverURL: mcpURL)
+        }
+    }
+
+    /// The same for every one of [folders], for the removal of saqlume, and
+    /// the paths of those where something of ours may be left: a file that
+    /// cannot be read in one is not to keep saqlume on the machine, nor its
+    /// hooks in the others.
+    func removeAll(in folders: [AgentFolder]) -> [String] {
+        folders.filter { folder in
+            do {
+                try remove(from: folder)
+                return false
+            } catch {
+                // The hooks could not go; the server is in a file of its own.
+                try? on(folder).editor.removeServer(vendor: folder.vendor, serverURL: mcpURL)
+                return true
+            }
+        }.map(\.path)
     }
 
     /// Where agents' MCP configurations find `saqlume-mcp`: beside the

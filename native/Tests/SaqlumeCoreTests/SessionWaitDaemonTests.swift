@@ -143,6 +143,31 @@ final class SessionWaitDaemonTests: XCTestCase {
         await world.running.runtime.shutdown()
     }
 
+    /// Nor is a wait the session said nothing of (task 550).
+    func testAWaitNobodyNamedAndSeenIsNotCalledAgainByARestartedHelper() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true), processes: [[Self.agent]],
+            sessionMetadata: AgentSessionMetadata(
+                name: nil, reportedState: .waitingInput, stateReportedAt: Self.now, sessionIDs: [Self.session]))
+        defer { fixture.remove() }
+        var world = World(fixture: fixture, running: try await fixture.start())
+        await world.cycle()
+        let calling = try await world.row()
+        XCTAssertEqual(calling.attention, SessionAttention.unseen.rawValue)
+        _ = try await world.running.daemon.handle(
+            .acknowledgeSession(calling.id, since: calling.waitingSince), context: .unknown)
+        await world.running.runtime.shutdown()
+
+        world.running = try await fixture.start()
+        for _ in 0..<3 {
+            await world.cycle()
+            let again = try await world.row()
+            XCTAssertEqual(again.attention, SessionAttention.seen.rawValue)
+            XCTAssertEqual(again.waitingSince, calling.waitingSince)
+        }
+        await world.running.runtime.shutdown()
+    }
+
     /// A silent turn of a notice keeps the owner's wait, one that spoke
     /// takes it, and the owner's message does.
     func testTheTurnsOfTheSessionWeighItsWord() async throws {

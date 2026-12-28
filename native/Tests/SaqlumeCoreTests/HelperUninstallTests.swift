@@ -66,7 +66,7 @@ final class HelperUninstallTests: XCTestCase {
     func testTheCommandRemovesTheIntegrationsItselfAndLeavesTheOwnersLines() throws {
         let (hands, places, keychain) = try arrange(store: .open)
 
-        XCTAssertNil(try hands.removeWithoutHelper(places: places))
+        XCTAssertEqual(try hands.removeWithoutHelper(places: places), IntegrationsLeft())
 
         let codex = try String(contentsOf: root.appendingPathComponent(".codex/config.toml"), encoding: .utf8)
         XCTAssertFalse(codex.contains("mcp_servers.saqlume"), codex)
@@ -82,19 +82,19 @@ final class HelperUninstallTests: XCTestCase {
         let settings = places.data.appendingPathComponent("settings.conf")
         try Data("app.theme = \"dark\"\ntelegram.on = true\n".utf8).write(to: settings)
 
-        XCTAssertEqual(try hands.removeWithoutHelper(places: places), "unavailable")
+        XCTAssertEqual(try hands.removeWithoutHelper(places: places).telegram, "unavailable")
 
         XCTAssertEqual(try String(contentsOf: settings, encoding: .utf8), "app.theme = \"dark\"\n")
         try FileManager.default.removeItem(at: places.data.appendingPathComponent("settings.json"))
         try Data("telegram.on = true\n".utf8).write(to: settings)
-        XCTAssertEqual(try hands.removeWithoutHelper(places: places), "unavailable")
-        XCTAssertNil(try hands.removeWithoutHelper(places: places))
+        XCTAssertEqual(try hands.removeWithoutHelper(places: places).telegram, "unavailable")
+        XCTAssertEqual(try hands.removeWithoutHelper(places: places), IntegrationsLeft())
     }
 
     func testALockedStoreLeavesNoHookAndSaysATokenMayBeLeft() throws {
         let (hands, places, keychain) = try arrange(store: .locked)
 
-        XCTAssertEqual(try hands.removeWithoutHelper(places: places), "locked")
+        XCTAssertEqual(try hands.removeWithoutHelper(places: places).telegram, "locked")
 
         let codex = try String(contentsOf: root.appendingPathComponent(".codex/config.toml"), encoding: .utf8)
         XCTAssertFalse(codex.contains("mcp_servers.saqlume"))
@@ -103,11 +103,11 @@ final class HelperUninstallTests: XCTestCase {
 
     func testNoStoreIsSaidOnlyWhenTheChannelWasOn() throws {
         let (on, onPlaces, _) = try arrange(store: .unavailable, telegram: true)
-        XCTAssertEqual(try on.removeWithoutHelper(places: onPlaces), "unavailable")
+        XCTAssertEqual(try on.removeWithoutHelper(places: onPlaces).telegram, "unavailable")
         try? FileManager.default.removeItem(at: root)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let (off, offPlaces, _) = try arrange(store: .unavailable, telegram: false)
-        XCTAssertNil(try off.removeWithoutHelper(places: offPlaces))
+        XCTAssertNil(try off.removeWithoutHelper(places: offPlaces).telegram)
     }
 
     /// The token is the installation's, under the name its helper kept it:

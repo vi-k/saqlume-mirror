@@ -259,7 +259,9 @@ fi
 # helper that died looking for a resource bundle nobody put in the app. Neither
 # is a missing file or a bad signature — both are a program that starts and
 # stops. So: start it, on a home of its own, and see whether it is still there.
-HELPER_HOME="$(/usr/bin/mktemp -d /private/tmp/sq-verify-XXXXXX)"
+# Named by this process: scripts/reap_test_helpers.sh of a run beside this one
+# leaves the home of a live one alone.
+HELPER_HOME="$(/usr/bin/mktemp -d "/private/tmp/sq-verify-$$-XXXXXX")"
 # Started and reaped inside a subshell whose own stderr is dropped: a helper
 # that traps makes bash announce «Trace/BPT trap» over the top of the answer,
 # and the answer is the line below it. The helper's own output goes to the file,

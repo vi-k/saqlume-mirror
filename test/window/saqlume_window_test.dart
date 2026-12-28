@@ -18,7 +18,7 @@ import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/console_view.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
-    show codexResumedOnTty, conversationPromptDrafts;
+    show codexResumedOnTty, conversationPromptDrafts, promptDraftKey;
 import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
 import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
 import 'package:saqlume/console/held_sends.dart';
@@ -1923,7 +1923,6 @@ void main() {
         CompactBlockKind.alerts,
         processes,
         devices,
-        CompactBlockKind.loadDesk,
       ]);
       expect(openTab(tester), PanelTab.source);
       expect(blockOn('window-right', charts), findsOneWidget);
@@ -2022,7 +2021,6 @@ void main() {
         CompactBlockKind.alerts,
         charts,
         processes,
-        CompactBlockKind.loadDesk,
       ]);
       expect(blockOn('window-right', devices), findsOneWidget);
       expect(openTab(tester), PanelTab.source);
@@ -2117,7 +2115,6 @@ void main() {
         devices,
         charts,
         processes,
-        CompactBlockKind.loadDesk,
       ]);
       expect(
         tester.getTopLeft(blockOn('window-right', devices)).dy,
@@ -6552,6 +6549,95 @@ void main() {
     expect(told('openInCodeEditor', 'path'), hasLength(1));
   });
 
+  /// Task 595: «когда я на странице проекта не работает Cmd-O, хотя карточка
+  /// ряда это обещает», then «то, что в центре».
+  testWidgets("the folder items open the project whose page the centre shows", (
+    tester,
+  ) async {
+    host
+      ..reply('codeEditors', [
+        {
+          'id': 'vscode',
+          'name': 'Visual Studio Code',
+          'app': '/Applications/Visual Studio Code.app',
+        },
+      ])
+      ..reply('openInCodeEditor', true);
+    final opened = await openWindow(
+      tester,
+      helper,
+      snapshot: snapshotJson(
+        agents: [
+          agentSessionJson(
+            name: 'kj',
+            vendor: 'claude',
+            jobId: '975e0f1b',
+            cwd: '~/work/other',
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(told('setFolderMenu', 'editor').last, isFalse);
+    expect(told('setFolderMenu', 'finder').last, isFalse);
+
+    opened.controller.showProject('~/work/panel');
+    await tester.pumpAndSettle();
+    expect(told('setFolderMenu', 'editor').last, isTrue);
+    expect(told('setFolderMenu', 'finder').last, isTrue);
+    await hostSays(tester, 'openInEditor', {});
+    expect(told('openInCodeEditor', 'path'), ['/Users/owner/work/panel']);
+
+    // The console over the page: its conversation's again.
+    opened.controller.showConsole('975e0f1b');
+    await tester.pumpAndSettle();
+    await hostSays(tester, 'openInEditor', {});
+    expect(told('openInCodeEditor', 'path').last, '/Users/owner/work/other');
+  });
+
+  /// Task 595: codex runs in a terminal of the window, which is no console.
+  testWidgets('the folder items follow codex in the terminal in the centre', (
+    tester,
+  ) async {
+    host
+      ..reply('codeEditors', [
+        {
+          'id': 'vscode',
+          'name': 'Visual Studio Code',
+          'app': '/Applications/Visual Studio Code.app',
+        },
+      ])
+      ..reply('openInCodeEditor', true);
+    final opened = await openWindow(tester, helper, snapshot: snapshotJson());
+    await hostSays(tester, 'newTerminal', const {});
+    await tester.pumpAndSettle();
+    final terminal = opened.consoles.conductor.shellTerminals.single;
+    for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(told('setFolderMenu', 'editor').last, isFalse);
+
+    helper.publish(
+      snapshotJson(
+        agents: [
+          agentSessionJson(
+            id: 'codex-row',
+            vendor: 'codex',
+            tty: terminal.shell.tty,
+            cwd: '~/work/panel',
+            own: true,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(told('setFolderMenu', 'editor').last, isTrue);
+    expect(told('setFolderMenu', 'finder').last, isTrue);
+    await hostSays(tester, 'openInEditor', {});
+    expect(told('openInCodeEditor', 'path'), ['/Users/owner/work/panel']);
+    await opened.consoles.conductor.releaseAll();
+  });
+
   /// A Cmd-click on a text file in a console goes to the window's code
   /// editor while the window is up, and to the system once it is gone.
   testWidgets('the consoles open text in the editor while the window is up', (
@@ -9200,6 +9286,101 @@ void main() {
           tester.widget<TextField>(field).controller!.text,
           'half a prompt',
         );
+        await it.opened.consoles.conductor.releaseAll();
+      });
+    }
+
+    /// The minute a launch waits is for typing into codex, not for its row:
+    /// what was written meanwhile, its mark and its section come to a row
+    /// the helper shows later, and nothing is typed (task 566).
+    for (final shut in [false, true]) {
+      testWidgets('gives what is written in its Conversation to a row that '
+          "comes after its patience${shut ? ', the Conversation shut' : ''}", (
+        tester,
+      ) async {
+        conversationPromptDrafts.clear();
+        addTearDown(conversationPromptDrafts.clear);
+        final it = await launchCodex(tester);
+        await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+        await tester.pumpAndSettle();
+        final field = find.byKey(const ValueKey('conversation-prompt-field'));
+        await tester.enterText(field, 'half a prompt');
+        await tester.pump();
+        if (shut) {
+          final key = 'terminal:${it.terminal.id}';
+          it.opened.window.setHistoryDrawerOf(
+            key,
+            it.opened.window.layout.historyDrawerOf(key).copyWith(full: false),
+          );
+          await tester.pumpAndSettle();
+          expect(field, findsNothing);
+        }
+        await tester.pump(const Duration(minutes: 1, seconds: 1));
+        await tester.pumpAndSettle();
+        expect(it.terminal.launching, isNull);
+
+        final row = agentSessionJson(
+          id: 'process-codex-502-61-1',
+          vendor: 'codex',
+          cwd: '~/work/panel',
+          tty: it.terminal.shell.tty,
+          own: false,
+        );
+        helper.publish(snapshotJson(agents: [row]));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 1));
+
+        final shown = it.opened.controller.agentRows.single;
+        expect(
+          conversationPromptDrafts[promptDraftKey(shown)]?.text,
+          'half a prompt',
+        );
+        expect(markedOwn(), [
+          {'session_id': 'process-codex-502-61-1', 'own': true},
+        ]);
+        expect(placed(), [
+          {'session_id': 'process-codex-502-61-1', 'section_id': 'sec-1'},
+        ]);
+        it.pty.say(
+          '\x1b[2J\x1b[H  >_ OpenAI Codex (v0.164.0)\r\n\r\n'
+          '› Ask Codex to do anything\r\n\r\n  ? for shortcuts\r\n',
+        );
+        await tester.pump(const Duration(seconds: 2));
+        expect(typed(it.pty), isNot(contains('/rename')));
+        await it.opened.consoles.conductor.releaseAll();
+      });
+    }
+
+    for (final (ended, waited) in [
+      ('after its minute', const Duration(minutes: 1, seconds: 1)),
+      ('within its minute', const Duration(seconds: 1)),
+    ]) {
+      testWidgets('gives nothing to the row of another codex, its own having '
+          'ended $ended with no row', (tester) async {
+        conversationPromptDrafts.clear();
+        addTearDown(conversationPromptDrafts.clear);
+        final it = await launchCodex(tester);
+        it.pty.say('\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07');
+        await tester.pump(waited);
+        it.pty.say('\x1b]133;D;1\x07\x1b]133;A\x07\x1b]133;B\x07');
+        await tester.pump(const Duration(seconds: 1));
+
+        helper.publish(
+          snapshotJson(
+            agents: [
+              agentSessionJson(
+                id: 'process-codex-502-62-1',
+                vendor: 'codex',
+                cwd: '~/work/panel',
+                tty: it.terminal.shell.tty,
+                own: false,
+              ),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 1));
+        expect(markedOwn(), isEmpty);
         await it.opened.consoles.conductor.releaseAll();
       });
     }

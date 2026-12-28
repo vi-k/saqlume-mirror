@@ -441,14 +441,14 @@ final class LimitCallBookTests: XCTestCase {
         let term = start + 3 * Self.day
         for (step, used) in [(RuleSensitivity.Active.high, 96), (.high, 100), (.medium, 92), (.medium, 87)] {
             for other in RuleSensitivity.Active.allCases where other != step {
-                var desk = desk(DefaultRules.limitBand(step))
+                var desk = desk(DefaultRules.limitBand(RuleGrade(step)))
                 _ = desk.hear([week(max(used, 90), until: term)])
                 _ = desk.hear([week(used, until: term)])
-                desk.band = DefaultRules.limitBand(other)
+                desk.band = DefaultRules.limitBand(RuleGrade(other))
                 let away = desk.hear([week(used, until: term)])
                 XCTAssertEqual(away.filter { $0.kind == .reset }, [])
                 desk.book.announced(Set(desk.book.calls.map(\.id)))
-                desk.band = DefaultRules.limitBand(step)
+                desk.band = DefaultRules.limitBand(RuleGrade(step))
                 _ = desk.hear([week(used, until: term)])
                 XCTAssertEqual(desk.book.calls.map(\.announced), [true], "\(step) \(used)% by \(other)")
                 XCTAssertEqual(desk.last.standing.count, 1)
@@ -468,12 +468,12 @@ final class LimitCallBookTests: XCTestCase {
         for (first, used, next) in [
             (RuleSensitivity.Active.medium, 100, RuleSensitivity.Active.high), (.high, 100, .low), (.low, 96, .high),
         ] {
-            var desk = desk(DefaultRules.limitBand(first))
+            var desk = desk(DefaultRules.limitBand(RuleGrade(first)))
             let call = desk.hear([week(used, until: term)])
             XCTAssertEqual(call.count, 1)
             desk.book.announced(Set(call.map(\.id)))
             desk.book.toldTelegram(call[0].id)
-            desk.band = DefaultRules.limitBand(next)
+            desk.band = DefaultRules.limitBand(RuleGrade(next))
             _ = desk.hear([week(used, until: term)])
             XCTAssertEqual(desk.book.calls.map(\.announced), [true], "\(first) to \(next)")
             XCTAssertEqual(desk.book.calls.map(\.telegram), [true], "\(first) to \(next)")

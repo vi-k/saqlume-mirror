@@ -13,20 +13,33 @@ import Foundation
 /// suites run the order on doubles.
 protocol UninstallHands: Sendable {
     /// `remove_integrations` asked of the running helper: what of Telegram
-    /// may be left (`telegram_left`), or nil.
-    func askHelperToRemove(socket: URL) throws -> String?
+    /// may be left (`telegram_left`), and which folders of settings of their
+    /// own may still have hooks (`hooks_left`).
+    func askHelperToRemove(socket: URL) throws -> IntegrationsLeft
     /// The same without a helper: the hooks of every agent, Codex's MCP
     /// server, the channel written off, the token and the binding.
-    func removeWithoutHelper(places: HelperPlaces) throws -> String?
-    /// Whether Claude Code's MCP server `saqlume` is ours (`installed`).
-    func claudeServerState(serverURL: URL) -> MCPServerState
+    func removeWithoutHelper(places: HelperPlaces) throws -> IntegrationsLeft
+    /// The folders of settings of their own Claude Code was seen run with
+    /// (`AgentFolderBook`).
+    func claudeFolders(places: HelperPlaces) -> [URL]
+    /// Whether Claude Code's MCP server `saqlume` is ours (`installed`), in
+    /// [folder], or in the usual place for none.
+    func claudeServerState(serverURL: URL, folder: URL?) -> MCPServerState
     /// `claude mcp remove --scope user saqlume`; how it went.
-    func removeClaudeServer() -> ClaudeServerRemoval
+    func removeClaudeServer(folder: URL?) -> ClaudeServerRemoval
     /// Refuses before anything moves when one of [urls] cannot go to the
     /// Trash by a rename.
     func checkTrash(_ urls: [URL]) throws
     /// Moves [url] to the desktop's Trash.
     func trash(_ url: URL) throws
+}
+
+/// What the removal of the integrations could not take away.
+struct IntegrationsLeft: Equatable, Sendable {
+    /// What of the Telegram token may be left, in the helper's word.
+    var telegram: String?
+    /// The folders of settings of their own where hooks of ours may be left.
+    var hooks: [String] = []
 }
 
 enum ClaudeServerRemoval: Equatable, Sendable {
@@ -37,10 +50,11 @@ enum ClaudeServerRemoval: Equatable, Sendable {
 
 /// Hands that do nothing: a case about the service alone.
 struct InertHands: UninstallHands {
-    func askHelperToRemove(socket _: URL) throws -> String? { nil }
-    func removeWithoutHelper(places _: HelperPlaces) throws -> String? { nil }
-    func claudeServerState(serverURL _: URL) -> MCPServerState { .missing }
-    func removeClaudeServer() -> ClaudeServerRemoval { .noClaude }
+    func askHelperToRemove(socket _: URL) throws -> IntegrationsLeft { IntegrationsLeft() }
+    func removeWithoutHelper(places _: HelperPlaces) throws -> IntegrationsLeft { IntegrationsLeft() }
+    func claudeFolders(places _: HelperPlaces) -> [URL] { [] }
+    func claudeServerState(serverURL _: URL, folder _: URL?) -> MCPServerState { .missing }
+    func removeClaudeServer(folder _: URL?) -> ClaudeServerRemoval { .noClaude }
     func checkTrash(_: [URL]) throws {}
     func trash(_: URL) throws {}
 }
@@ -70,6 +84,8 @@ extension HelperInstaller {
         /// Whether there was anything to remove.
         let wasInstalled: Bool
         let telegramLeft: String?
+        /// The folders of settings of their own whose hooks may be left.
+        var hooksLeft: [String] = []
         let claudeServer: ClaudeServer
         let trashed: Bool
     }
@@ -96,23 +112,30 @@ extension HelperInstaller {
             if dataToTrash { try hands.checkTrash(places.trashable) }
 
             // 1. The integrations: by the helper when it answers, else here.
-            var telegramLeft: String?
+            var left = IntegrationsLeft()
             do {
                 if shown.isRunning, let answer = system.probe.ask(socket: places.socketURL),
                    answer.pid == shown.mainPID {
-                    telegramLeft = try hands.askHelperToRemove(socket: places.socketURL)
+                    left = try hands.askHelperToRemove(socket: places.socketURL)
                 } else if wasInstalled {
-                    telegramLeft = try hands.removeWithoutHelper(places: places)
+                    left = try hands.removeWithoutHelper(places: places)
                 }
             } catch {
                 throw UninstallFailure.integrations("\(error)")
             }
             let mcp = places.binURL.appendingPathComponent("saqlume-mcp")
             var claude = ClaudeServer.untouched
-            if hands.claudeServerState(serverURL: mcp) == .installed {
-                _ = hands.removeClaudeServer()
+            // The usual place, then the folders of their own; one that stays
+            // anywhere is said.
+            for folder in [nil] + hands.claudeFolders(places: places).map(Optional.some)
+            where hands.claudeServerState(serverURL: mcp, folder: folder) == .installed {
+                _ = hands.removeClaudeServer(folder: folder)
                 // Judged by the file read again, not by the code.
-                claude = hands.claudeServerState(serverURL: mcp) == .installed ? .left : .removed
+                if hands.claudeServerState(serverURL: mcp, folder: folder) == .installed {
+                    claude = .left
+                } else if claude == .untouched {
+                    claude = .removed
+                }
             }
 
             // 2. The service: stopped while it is still loaded, then its
@@ -144,8 +167,8 @@ extension HelperInstaller {
                 }
             }
             return .success(Uninstalled(
-                places: places, wasInstalled: wasInstalled, telegramLeft: telegramLeft, claudeServer: claude,
-                trashed: dataToTrash))
+                places: places, wasInstalled: wasInstalled, telegramLeft: left.telegram, hooksLeft: left.hooks,
+                claudeServer: claude, trashed: dataToTrash))
         } catch let failure as UninstallFailure {
             return .failure(failure)
         } catch let failure as SystemctlFailure {
@@ -255,19 +278,25 @@ struct LiveUninstallHands: UninstallHands {
     }
     private var editor: HookConfigurationEditor { HookConfigurationEditor(homeDirectory: home) }
 
-    func askHelperToRemove(socket: URL) throws -> String? {
+    func askHelperToRemove(socket: URL) throws -> IntegrationsLeft {
         let line = UnixSocketHelperLine(socketURL: socket, client: "saqlume-helper-uninstall")
         let answer = try line.askBlocking("remove_integrations", [:], patience: .seconds(60))
-        guard case let .object(payload) = answer, case let .string(left)? = payload["telegram_left"] else { return nil }
+        var left = IntegrationsLeft()
+        guard case let .object(payload) = answer else { return left }
+        if case let .string(telegram)? = payload["telegram_left"] { left.telegram = telegram }
+        if case let .array(folders)? = payload["hooks_left"] {
+            left.hooks = folders.compactMap { if case let .string(path) = $0 { path } else { nil } }
+        }
         return left
     }
 
-    func removeWithoutHelper(places: HelperPlaces) throws -> String? {
+    func removeWithoutHelper(places: HelperPlaces) throws -> IntegrationsLeft {
         let manager = StableHookManager(
             bridgeURL: places.binURL.appendingPathComponent("saqlume-hook"), roleLinks: true, editor: editor)
         for vendor in AgentVendor.installationOrder {
             try manager.remove(vendor: vendor)
         }
+        let hooksLeft = manager.removeAll(in: folders(places))
         // In both files, the one from before the settings file too: whether
         // the settings were moved is not to matter here.
         let telegram = "telegram.on"
@@ -281,7 +310,8 @@ struct LiveUninstallHands: UninstallHands {
             former.telegramEnabled = false
             try files.writeFormer(former, atMost: HelperStateFile.maximumBytes)
         }
-        return try Self.removeTelegram(from: credentials(places), wasEnabled: wasEnabled)
+        return IntegrationsLeft(
+            telegram: try Self.removeTelegram(from: credentials(places), wasEnabled: wasEnabled), hooks: hooksLeft)
     }
 
     /// The same rules as the helper's route (`removeTelegramForUninstall`).
@@ -305,16 +335,31 @@ struct LiveUninstallHands: UninstallHands {
         return left
     }
 
-    func claudeServerState(serverURL: URL) -> MCPServerState {
-        editor.serverState(vendor: .claude, serverURL: serverURL)
+    private func folders(_ places: HelperPlaces) -> [AgentFolder] {
+        AgentFolderBook(
+            url: LiveHelperDaemon.agentFoldersURL(in: places.data),
+            rules: AgentFolderRules(home: home, data: places.data)
+        ).present
+    }
+
+    func claudeFolders(places: HelperPlaces) -> [URL] {
+        folders(places).filter { $0.vendor == .claude }.map(\.url)
+    }
+
+    func claudeServerState(serverURL: URL, folder: URL?) -> MCPServerState {
+        (folder.map { HookConfigurationEditor(folder: $0, of: .claude) } ?? editor)
+            .serverState(vendor: .claude, serverURL: serverURL)
     }
 
     /// `claude` where the window looks for it: `~/.local/bin/claude`, then
     /// the login shell's `PATH`.
-    func removeClaudeServer() -> ClaudeServerRemoval {
+    func removeClaudeServer(folder: URL?) -> ClaudeServerRemoval {
         guard let claude = Self.findClaude() else { return .noClaude }
         guard let result = try? ChildRun.run(
-            claude, ["mcp", "remove", "--scope", "user", "saqlume"], patience: 30)
+            claude, ["mcp", "remove", "--scope", "user", "saqlume"],
+            environment: folder.map {
+                ProcessInfo.processInfo.environment.merging(["CLAUDE_CONFIG_DIR": $0.path]) { _, ours in ours }
+            }, patience: 30)
         else { return .timedOut }
         return .ran(code: result.code)
     }

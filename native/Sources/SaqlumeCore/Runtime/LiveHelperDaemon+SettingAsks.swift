@@ -83,6 +83,7 @@ extension LiveHelperDaemon {
                 row: row, name: text("name"), cwd: text("cwd"), holder: agent.holder,
                 process: isCodex ? nil : agent.process),
             why: why, at: dependencies.clock())
+        keepAsks()
         await publishIncidentSnapshot()
         payload["state"] = .string("awaiting_owner")
         payload["asked"] = ask.value.json
@@ -115,8 +116,24 @@ extension LiveHelperDaemon {
         for ask in settingAsks.settle({ HelperSettings.field($0)?.get(settings) }) {
             tell(ask, "\(ask.key) is already \(ask.value.literal): nothing is left to ask.")
         }
+        keepAsks()
         sayAnswers()
         return settingAsks != before
+    }
+
+    /// How long after a start a session that asked before it may stay unseen:
+    /// it is recognised, and known for the owner's own, on the first cycle or
+    /// a few after it.
+    static let recalledAskPatience: TimeInterval = 600
+
+    /// Keeps what the sessions ask for with the state, when it changed. A
+    /// writing that failed is tried again once a cycle: the session was told
+    /// that its ask waits.
+    private func keepAsks() {
+        let kept = settingAsks.kept
+        guard settingLocks.waiting != kept || settingLocksUnkept, let foundation else { return }
+        settingLocks.waiting = kept
+        keepLocks(in: HelperStateFile(data: foundation.paths.baseDirectory))
     }
 
     var settingAsksShown: [SettingAskShown]? {
@@ -230,10 +247,18 @@ extension LiveHelperDaemon {
         let (tracked, shape) = sessionRegistry.sessionsAndShape()
         let sessions = watching ? tracked : []
         let before = settingAsks
-        settingAsks.follow { asked in
-            Self.asker(asked.holder, row: asked.row, among: sessions, shape: shape).flatMap { isOwn($0) ? $0.id : nil }
+        let recalling = watching && settingAsksRecalledUntil.map { dependencies.clock() < $0 } ?? false
+        settingAsks.follow { ask in
+            guard let asked = ask.session else { return nil }
+            let session = Self.asker(asked.holder, row: asked.row, among: sessions, shape: shape)
+            if let session, isOwn(session) { return session.id }
+            let ended = asked.process.map { !sessionRegistry.running($0) } ?? false
+            return recalling && before.isRecalled(ask) && !ended ? asked.row : nil
         }
-        ownerAnswers.removeAll { Self.asker($0.holder, row: $0.row, among: sessions, shape: shape) == nil }
+        keepAsks()
+        if !recalling {
+            ownerAnswers.removeAll { Self.asker($0.holder, row: $0.row, among: sessions, shape: shape) == nil }
+        }
         if watching, !settingLocks.refused.isEmpty {
             let registry = sessionRegistry
             let live = Set(Self.liveHolders(

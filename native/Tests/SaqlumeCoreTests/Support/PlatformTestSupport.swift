@@ -51,6 +51,13 @@ let testTemporaryRoot = "/private/tmp"
 let testTemporaryRoot = "/tmp"
 #endif
 
+/// A name for a case's folder in [testTemporaryRoot] that says whose it is:
+/// `scripts/reap_test_helpers.sh` of a run beside this one takes away the
+/// folders of runs that are gone, and leaves this process's alone.
+func testHomeName() -> String {
+    "sq-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString.prefix(6).lowercased())"
+}
+
 /// Where SwiftPM put the package's built programs (`saqlume-run`,
 /// `saqlume-hook`): beside the test bundle on macOS; on Linux the tests are a
 /// program of their own in that folder, and `Bundle(for:)` names another.

@@ -1326,8 +1326,10 @@ class LinuxHost {
     }
     final telegram = said?['telegram_left'];
     final claude = said?['claude_server_left'] == true;
-    if (telegram is String || claude) {
+    final hooks = HelperLeftovers.foldersFromJson(said);
+    if (telegram is String || claude || hooks.isNotEmpty) {
       lastLeftovers = HelperLeftovers(
+        hooks: hooks,
         telegram: telegram is String ? telegram : null,
         claudeServer: claude,
       );
@@ -1361,10 +1363,25 @@ class LinuxHost {
 /// left in a locked or absent wallet (`locked`, `unavailable`), and the MCP
 /// entry Claude Code still lists.
 class HelperLeftovers {
-  const HelperLeftovers({this.telegram, this.claudeServer = false});
+  const HelperLeftovers({
+    this.telegram,
+    this.claudeServer = false,
+    this.hooks = const [],
+  });
 
   final String? telegram;
   final bool claudeServer;
+
+  /// The folders of settings of their own whose files could not be read or
+  /// changed: saqlume's hooks may be left there (task 590).
+  final List<String> hooks;
+
+  /// [hooks] as the helper and its uninstall say them.
+  static List<String> foldersFromJson(Map<String, Object?>? said) =>
+      switch (said?['hooks_left']) {
+        final List<Object?> folders => [...folders.whereType<String>()],
+        _ => const [],
+      };
 
   /// The token's entry in the wallet, as the helper labels it.
   static const tokenEntry = 'Saqlume: telegram.bot-token.v1';

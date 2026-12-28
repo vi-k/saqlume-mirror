@@ -24,6 +24,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case describeHooks = "describe_hooks"
     case installHook = "install_hook"
     case removeHook = "remove_hook"
+    case settleHookFolder = "settle_hook_folder"
     case setTelegramToken = "set_telegram_token"
     case beginBinding = "begin_binding"
     case prepareStop = "prepare_stop"
@@ -552,8 +553,13 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// it. Asked when the settings page opens and after every install or
     /// removal, never in the snapshot: it reads files and hashes the bridge.
     case describeHooks
-    case installHook(AgentVendor)
-    case removeHook(AgentVendor)
+    /// With `folder`, a folder of settings of its own the helper has named
+    /// itself (`AgentFolderBook`, task 590), and no other.
+    case installHook(AgentVendor, folder: String? = nil)
+    case removeHook(AgentVendor, folder: String? = nil)
+    /// The banner about such a folder was shown, or the owner wants no hooks
+    /// there.
+    case settleHookFolder(AgentVendor, folder: String, HookFolderWord)
     case setTelegramToken(String)
     case beginBinding
     case prepareStop(String)
@@ -993,10 +999,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session gives task or epic `target` the request `text`, for the
     /// reason `reason`, one line (task 155).
     case setRequest(TrackerTarget, text: String, reason: String)
-    /// A session gives the fields of task `task` the values `fields`, a
+    /// A session gives the fields of task or epic `target` the values `fields`, a
     /// value nil taking one away; `expected` what it read of them, the edit
     /// refused when the header says otherwise now (task 425).
-    case setFields(task: Int, fields: [String: JSONValue], expected: [String: JSONValue]?)
+    case setFields(TrackerTarget, fields: [String: JSONValue], expected: [String: JSONValue]?)
     /// A session offers the owner a task beyond task or epic `target` it
     /// holds or leads, titled `title`, doing `text`; `project` a path of
     /// another project's folder for it (task 167); `advice` the decision
@@ -1118,6 +1124,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .describeHooks: .describeHooks
         case .installHook: .installHook
         case .removeHook: .removeHook
+        case .settleHookFolder: .settleHookFolder
         case .setTelegramToken: .setTelegramToken
         case .beginBinding: .beginBinding
         case .prepareStop: .prepareStop

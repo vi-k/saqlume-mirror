@@ -2296,6 +2296,81 @@ void main() {
       });
     });
 
+    // The review of task 518, findings 1 and 2: the answers to a question of
+    // codex's went with a prompt sent within the half second, and by
+    // themselves once their turn had ended.
+    test('a task that stands alone takes no other with it, and is wiped off '
+        'the composer once it stands no more', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final conductor = _conductor(async, world);
+        final terminal = conductor.openTerminal('/Users/owner');
+        final shell = started(async, world, terminal);
+        final told = <String>[];
+        var stands = true;
+        bool send(String text, {bool alone = false}) => terminal.sendTask(
+          text,
+          stands: alone ? () => stands : null,
+          onSent: () => told.add('$text sent'),
+          onDropped: () => told.add('$text dropped'),
+        );
+        String pasted(String text) => '\x1b[200~$text\x1b[201~';
+        void composer(String words) {
+          shell.say(
+            '\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07'
+            '\x1b[?2004h\x1b[2J\x1b[H› $words',
+          );
+          async.flushMicrotasks();
+          shell.written.clear();
+        }
+
+        composer('');
+        expect(send('answer', alone: true), isTrue);
+        expect(send('prompt'), isFalse);
+        terminal.afterTask((open) {
+          expect(open, isTrue);
+          expect(send('prompt'), isTrue);
+        });
+        terminal.shell.terminal.onOutput!('k');
+        async.elapse(const Duration(milliseconds: 600));
+        expect(shell.written, [pasted('answer'), '\r', pasted('prompt')]);
+        async.elapse(const Duration(milliseconds: 600));
+        expect(shell.written.skip(3), ['\r', 'k'], reason: 'the key last');
+        expect(told, ['answer sent', 'prompt sent']);
+
+        // Not beside one that waits either.
+        composer('');
+        expect(send('one'), isTrue);
+        expect(send('answer', alone: true), isFalse);
+        async.elapse(const Duration(milliseconds: 600));
+
+        // The question goes before the Return: wiped, not sent.
+        composer('');
+        expect(send('late', alone: true), isTrue);
+        shell.say('\x1b[2J\x1b[H› late');
+        stands = false;
+        async.elapse(const Duration(milliseconds: 600));
+        expect(shell.written, [pasted('late'), '\x03']);
+        expect(told.last, 'late dropped');
+
+        // Nothing of it on the composer: Ctrl+C there would cut the turn.
+        composer('');
+        expect(send('gone', alone: true), isTrue);
+        async.elapse(const Duration(milliseconds: 600));
+        expect(shell.written, [pasted('gone')]);
+
+        // The terminal closed: what waited for it is told so.
+        stands = true;
+        composer('');
+        expect(send('answer', alone: true), isTrue);
+        bool? open;
+        terminal.afterTask((is_) => open = is_);
+        conductor.closeTerminal(terminal.id);
+        expect(open, isFalse);
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
     // Task 367: a session's suggestion `! <command>` puts codex's composer
     // into its shell mode, marked `!` for `›`, and its Return runs it.
     test("a command pasted into codex's composer is run by its Return, its "

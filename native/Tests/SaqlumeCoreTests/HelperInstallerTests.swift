@@ -260,12 +260,13 @@ final class HelperInstallerTests: XCTestCase {
     func testASilentHelperHasItsIntegrationsRemovedByTheCommand() throws {
         _ = try installed(HelperInstaller(system: makeSystem()).install())
         probe.silent = true
-        hands.left = "locked"
+        hands.left = IntegrationsLeft(telegram: "locked", hooks: ["/home/a/claude-2"])
 
         let done = try uninstalled(HelperInstaller(system: makeSystem()).uninstall(dataToTrash: false))
 
         XCTAssertEqual(hands.calls.first, "self")
         XCTAssertEqual(done.telegramLeft, "locked")
+        XCTAssertEqual(done.hooksLeft, ["/home/a/claude-2"])
     }
 
     /// The usual removal finds the unit unloaded already: no call to
@@ -313,6 +314,28 @@ final class HelperInstallerTests: XCTestCase {
 
             XCTAssertEqual(done.claudeServer, expected, "\(states)")
             XCTAssertEqual(hands.calls.contains("claude-remove"), removes, "\(states)")
+        }
+    }
+
+    /// The folders of settings of their own are gone through too, and one
+    /// server that stays in any of them is said (task 590).
+    func testClaudesServerIsRemovedFromTheFoldersOfItsOwnToo() throws {
+        let first = URL(fileURLWithPath: "/f/claude-2"), second = URL(fileURLWithPath: "/f/claude-3")
+        for (states, expected) in [
+            ([MCPServerState.installed, .missing], HelperInstaller.ClaudeServer.removed),
+            ([.installed], .left),
+        ] {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("share"))
+            systemd = FakeSystemd()
+            probe = FakeProbe(systemd: systemd)
+            hands = FakeHands()
+            _ = try installed(HelperInstaller(system: makeSystem()).install())
+            hands.folders = [(first, states), (second, [.conflict])]
+
+            let done = try uninstalled(HelperInstaller(system: makeSystem()).uninstall(dataToTrash: false))
+
+            XCTAssertEqual(done.claudeServer, expected, "\(states)")
+            XCTAssertEqual(hands.calls.filter { $0.hasPrefix("claude-remove") }, ["claude-remove claude-2"])
         }
     }
 
@@ -725,33 +748,42 @@ private final class FakeProbe: HelperProbing, @unchecked Sendable {
 /// What uninstalling does beyond the service manager, recorded.
 private final class FakeHands: UninstallHands, @unchecked Sendable {
     var calls: [String] = []
-    var left: String?
+    var left = IntegrationsLeft()
     var refusal: (any Error)?
     var claudeStates: [MCPServerState] = [.missing]
     var trashRefusal: HelperInstaller.UninstallFailure?
     var trashed: [String] = []
 
-    func askHelperToRemove(socket _: URL) throws -> String? {
+    func askHelperToRemove(socket _: URL) throws -> IntegrationsLeft {
         calls.append("helper")
         return left
     }
 
     var removedFrom: HelperPlaces?
 
-    func removeWithoutHelper(places: HelperPlaces) throws -> String? {
+    func removeWithoutHelper(places: HelperPlaces) throws -> IntegrationsLeft {
         calls.append("self")
         removedFrom = places
         if let refusal { throw refusal }
         return left
     }
 
-    func claudeServerState(serverURL _: URL) -> MCPServerState {
+    /// The folders of settings of their own, and what each says of the server.
+    var folders: [(url: URL, states: [MCPServerState])] = []
+
+    func claudeFolders(places _: HelperPlaces) -> [URL] { folders.map(\.url) }
+
+    func claudeServerState(serverURL _: URL, folder: URL?) -> MCPServerState {
+        if let folder, let index = folders.firstIndex(where: { $0.url == folder }) {
+            return folders[index].states.count > 1
+                ? folders[index].states.removeFirst() : folders[index].states[0]
+        }
         calls.append("claude-state")
         return claudeStates.count > 1 ? claudeStates.removeFirst() : claudeStates[0]
     }
 
-    func removeClaudeServer() -> ClaudeServerRemoval {
-        calls.append("claude-remove")
+    func removeClaudeServer(folder: URL?) -> ClaudeServerRemoval {
+        calls.append("claude-remove" + (folder.map { " \($0.lastPathComponent)" } ?? ""))
         return .ran(code: 0)
     }
 

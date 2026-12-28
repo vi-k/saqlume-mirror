@@ -456,11 +456,17 @@ void main() {
       expect(copied, said);
     }
 
-    // All of it has no press to start from: its quotes are whole.
+    // From the message's mark, with it and the indent under it (task 582).
+    await drag((0, 0.5), (4, end));
+    expect(copied, '⏺ │ one\n\n  │ two\n\n  │ three');
+    expect(lit(), {0: 0, 2: 0, 4: 0});
+
+    // All of it has no press to start from: it is whole.
+    await drag((0, word), (0, end));
     await chord(tester, LogicalKeyboardKey.keyA);
     await chord(tester, LogicalKeyboardKey.keyC);
-    expect(copied, '│ one\n\n│ two\n\n│ three');
-    expect(lit(), {0: 2, 2: 2, 4: 2});
+    expect(copied, '⏺ │ one\n\n  │ two\n\n  │ three');
+    expect(lit(), {0: 0, 2: 0, 4: 0});
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('code is selected and copied without its common indent', (
@@ -1257,8 +1263,8 @@ void main() {
   // The owner's TODO.md, 2026-11-15: «в истории выделение сейчас выделяет
   // и левые отступы. в консоли и сводке отступы не выделяются. исправь»;
   // and the same day, «время в истории не надо выделять».
-  testWidgets('a selection paints no frame mark, no indent and no time '
-      'around the words of a line', (tester) async {
+  testWidgets('a selection from words paints no frame mark, no indent and no '
+      'time around the words of a line', (tester) async {
     catchCopies(tester);
     await show(
       tester,
@@ -1269,13 +1275,18 @@ void main() {
         MdFrame(start: 160, mark: '⏺', aside: '18:56'),
       ],
     );
-    await tester.tapAt(tester.getCenter(grid), kind: PointerDeviceKind.mouse);
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-    await tester.pump();
     final render = mdGridUnder(tester, grid);
+    final cell = render.cellSize;
+    final corner = tester.getTopLeft(grid);
+    final gesture = await tester.startGesture(
+      corner + Offset(MdFrame.lead * cell.width + 1, cell.height / 2),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveTo(
+      corner + Offset(render.size.width - 1, render.size.height - 1),
+    );
+    await gesture.up();
+    await tester.pump();
     expect(render.selection?.isEmpty, isFalse);
     expect(render.drawn.length, greaterThan(3), reason: 'a wrapped entry');
     final painted = <Rect>[];
@@ -1300,6 +1311,7 @@ void main() {
     }
     await chord(tester, LogicalKeyboardKey.keyC);
     expect(copied, startsWith('one word'));
+    expect(copied, endsWith('\n\ntwo'));
     expect(copied, isNot(contains('18:5')));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 

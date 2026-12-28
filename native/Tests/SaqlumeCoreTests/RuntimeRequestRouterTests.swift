@@ -137,6 +137,11 @@ final class RuntimeRequestRouterTests: XCTestCase {
             ("describe_hooks", [:], .describeHooks),
             ("install_hook", ["vendor": .string("codex")], .installHook),
             ("remove_hook", ["vendor": .string("claude")], .removeHook),
+            ("install_hook", ["vendor": .string("codex"), "folder": .string("/f/.codex-2")], .installHook),
+            ("remove_hook", ["vendor": .string("claude"), "folder": .string("/f/.claude-2")], .removeHook),
+            ("settle_hook_folder", [
+                "vendor": .string("claude"), "folder": .string("/f/.claude-2"), "as": .string("told"),
+            ], .settleHookFolder),
             ("set_telegram_token", ["token": .string("123456:fixture-token")], .setTelegramToken),
             ("begin_binding", [:], .beginBinding),
             ("prepare_stop", ["session_id": .string("session-1")], .prepareStop),

@@ -384,6 +384,9 @@ struct RuleInput: Equatable, Sendable {
     /// it belongs to the evaluation, and reading it anywhere else would read it at a
     /// different moment than the sample it is judging.
     let sensitivities: [String: RuleSensitivity]
+    /// The numbers the owner named, by rule, taken at the same moment
+    /// (`RuleSettings.numbers`).
+    let numbers: [String: [RuleNumber.Name: Int]]
 
     init(
         host: HostSample,
@@ -402,7 +405,8 @@ struct RuleInput: Equatable, Sendable {
         lowPowerMode: Bool? = nil,
         limits: LimitStandings? = nil,
         monotonicTime: TimeInterval? = nil,
-        sensitivities: [String: RuleSensitivity] = [:]
+        sensitivities: [String: RuleSensitivity] = [:],
+        numbers: [String: [RuleNumber.Name: Int]] = [:]
     ) {
         self.host = host
         self.swapGrowthBytesInLastFiveMinutes = swapGrowthBytesInLastFiveMinutes
@@ -421,6 +425,7 @@ struct RuleInput: Equatable, Sendable {
         self.limits = limits
         self.monotonicTime = monotonicTime
         self.sensitivities = sensitivities
+        self.numbers = numbers
     }
 }
 
@@ -672,7 +677,7 @@ enum RuleSensitivity: String, Codable, Equatable, Sendable, CaseIterable {
 /// reported its mark without knowing it could only report a share of something the
 /// reader would then have to work out. Rules whose marks are theirs alone ignore it.
 typealias RuleThresholdReporter = @Sendable (
-    RuleSensitivity.Active,
+    RuleGrade,
     RuleSettings
 ) -> [RuleThreshold]
 
@@ -694,7 +699,7 @@ typealias RuleEvaluator = @Sendable (
     RuleInput,
     Date?,
     [String: RulePhase],
-    RuleSensitivity.Active
+    RuleGrade
 ) -> [RuleObservation]
 
 /// Which of a rule's transitions are worth putting in front of the owner.
@@ -748,6 +753,9 @@ struct RuleDefinition: Sendable {
     /// written either way — the panel and the history are local and lose nothing.
     let announces: RuleAnnouncement
 
+    /// What the owner may name instead of the grade's.
+    let numbers: [RuleNumber]
+
     let thresholds: RuleThresholdReporter
 
     /// Whether the rule measures the same at every setting but off: it reports
@@ -768,6 +776,7 @@ struct RuleDefinition: Sendable {
         isEnabled: Bool = true,
         sensitivities: [RuleSensitivity] = RuleSensitivity.allCases,
         announces: RuleAnnouncement = .everyTransition,
+        numbers: [RuleNumber] = [],
         thresholds: @escaping RuleThresholdReporter = { _, _ in [] },
         gradesAlike: Bool = false,
         foldsIncidents: RuleIncidentFold? = nil,
@@ -780,9 +789,16 @@ struct RuleDefinition: Sendable {
         self.isEnabled = isEnabled
         self.sensitivities = RuleSensitivity.allCases.filter(sensitivities.contains)
         self.announces = announces
+        self.numbers = numbers
         self.thresholds = thresholds
         self.gradesAlike = gradesAlike
         self.foldsIncidents = foldsIncidents
         self.evaluator = evaluator
+    }
+
+    /// How long its condition has to hold where the observation says no wait of
+    /// its own.
+    func wait(at grade: RuleGrade) -> TimeInterval {
+        numbers.first { $0.name == .holdsFor }.map(grade.seconds) ?? duration
     }
 }

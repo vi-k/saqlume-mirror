@@ -356,7 +356,8 @@ enum TrackerScan {
         item.stamp = stamp(text: text, folder: folderPath, names: names)
         item.routineKey = routineKey
         if !other, !doc.alsoIn.isEmpty { item.alsoIn = doc.alsoIn }
-        if !other { item.fields = doc.fields }
+        // An epic has fields of its own (task 492).
+        if !other || isEpic { item.fields = doc.fields }
         if !other {
             item.limits = TrackerItemLimits(doc)
             item.resumedWait = TrackerDesk.resumedWait(doc)

@@ -312,6 +312,11 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// otherwise, and never beside [picker]. A live fact, never stored.
     let consoleQuestions: [PickerQuestion]?
 
+    /// The questions codex asked while its turn goes on that are still open
+    /// (`SessionConversationBook.openAsks`), for the window to show and
+    /// answer; nothing with none, or from another agent (task 518).
+    let codexQuestions: [PendingCodexQuestion]?
+
     /// How full the session's context is, as its status line last said
     /// (`SessionContextBook`); nothing from a session whose line has not
     /// spoken since its conversation began, and from any but Claude Code's.
@@ -409,6 +414,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         conversation: ConversationMark? = nil,
         picker: PendingPicker? = nil,
         consoleQuestions: [PickerQuestion]? = nil,
+        codexQuestions: [PendingCodexQuestion]? = nil,
         contextWindow: ContextWindow? = nil,
         threadId: String? = nil,
         previousThreadId: String? = nil,
@@ -466,6 +472,7 @@ struct AgentSession: Codable, Equatable, Sendable {
         self.conversation = conversation
         self.picker = picker
         self.consoleQuestions = picker == nil ? consoleQuestions : nil
+        self.codexQuestions = codexQuestions?.isEmpty == true ? nil : codexQuestions
         self.contextWindow = contextWindow
         self.threadId = threadId
         self.previousThreadId = previousThreadId
@@ -608,6 +615,7 @@ struct AgentSession: Codable, Equatable, Sendable {
             conversation: conversation,
             picker: picker,
             consoleQuestions: consoleQuestions,
+            codexQuestions: codexQuestions,
             contextWindow: contextWindow,
             threadId: threadId,
             previousThreadId: previousThreadId,

@@ -113,7 +113,7 @@ extension HelperRouteKind {
              .describeLoad, .setQueue, .setLanding, .describeQueues, .describeSettings, .setSetting:
             false
         case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
-             .describeHooks, .installHook, .removeHook,
+             .describeHooks, .installHook, .removeHook, .settleHookFolder,
              .setTelegramToken,
              .beginBinding, .previewDiagnostics, .checkForUpdates, .describeRules,
              .prepareUninstall,
@@ -280,11 +280,20 @@ extension HelperRouteRequest {
             }
             return .queryIncidents(IncidentQuery(from: from, to: to, limit: limit))
         case .installHook, .removeHook:
-            try requireKeys(payload, kind: kind, required: ["vendor"])
+            try requireKeys(payload, kind: kind, required: ["vendor"], optional: ["folder"])
             guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
                 throw HelperRouteValidationError.invalidPayload
             }
-            return kind == .installHook ? .installHook(vendor) : .removeHook(vendor)
+            let folder = try payload["folder"].map { try string($0, maximum: ClaudeLogin.maximumFolderByteCount) }
+            return kind == .installHook ? .installHook(vendor, folder: folder) : .removeHook(vendor, folder: folder)
+        case .settleHookFolder:
+            try requireKeys(payload, kind: kind, required: ["vendor", "folder", "as"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)),
+                  let word = HookFolderWord(rawValue: try string(payload["as"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .settleHookFolder(
+                vendor, folder: try string(payload["folder"], maximum: ClaudeLogin.maximumFolderByteCount), word)
         case .setTelegramToken:
             try requireKeys(payload, kind: kind, required: ["token"])
             let token = try string(payload["token"], maximum: 4_096)
@@ -682,22 +691,24 @@ extension HelperRouteRequest {
             // What the setting may not be is refused by the route, in words.
             try requireKeys(
                 payload, kind: kind, required: ["key"],
-                optional: ["value", "from", "reset", "preview", "loss_told", "quote", "why"])
+                optional: ["value", "from", "reset", "preview", "loss_told", "keep_numbers", "quote", "why"])
             return .setSetting(SettingChangeRequest(
                 key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
                 from: payload["from"].flatMap { $0 == .null ? nil : $0 },
                 reset: try nullable(payload["reset"], flag) ?? false,
                 preview: try nullable(payload["preview"], flag) ?? false,
                 lossTold: try nullable(payload["loss_told"], flag) ?? false,
+                keepNumbers: try nullable(payload["keep_numbers"], flag) ?? false,
                 quote: try nullable(payload["quote"], trackerText), why: try nullable(payload["why"], trackerText)))
         case .answerSettingAsk:
             try requireKeys(payload, kind: kind, required: ["id", "change"])
             return .answerSettingAsk(id: try string(payload["id"], maximum: 128), change: try flag(payload["change"]))
         case .changeSetting:
-            try requireKeys(payload, kind: kind, required: ["key"], optional: ["value", "reset"])
+            try requireKeys(payload, kind: kind, required: ["key"], optional: ["value", "reset", "keep_numbers"])
             return .changeSetting(SettingChangeRequest(
                 key: try string(payload["key"], maximum: 1_024), value: payload["value"].flatMap { $0 == .null ? nil : $0 },
-                reset: try nullable(payload["reset"], flag) ?? false))
+                reset: try nullable(payload["reset"], flag) ?? false,
+                keepNumbers: try nullable(payload["keep_numbers"], flag) ?? false))
         case .settleWindowSettings:
             try requireKeys(payload, kind: kind, required: ["owed"], optional: ["values"])
             guard case let .array(owed)? = payload["owed"], owed.count <= 100 else {
@@ -1260,9 +1271,9 @@ extension HelperRouteRequest {
             }
             return .setRequest(target, text: text, reason: try requestReason(payload["reason"]))
         case .setFields:
-            try requireKeys(payload, kind: kind, required: ["task", "fields"], optional: ["expected"])
+            try requireKeys(payload, kind: kind, required: ["fields"], optional: ["task", "epic", "expected"])
             return .setFields(
-                task: try itemNumber(payload["task"]),
+                try trackerTarget(payload),
                 fields: try fieldValues(payload["fields"]),
                 expected: try nullable(payload["expected"], fieldValues))
         case .offerTask:
@@ -3623,11 +3634,16 @@ extension HelperRouteRequest {
             guard SessionSummary.answerText(plain) == plain,
                   prompt.count <= SessionSummary.longestAnswer else { return false }
         }
-        // The picker's questions, the agent's words, with the answer to them.
+        // The picker's questions, the agent's words, with the answer to them;
+        // codex's, with the owner's message that answers them (task 518).
         if let question = event.question {
-            guard event.event == "PostToolUse",
+            guard event.event == "PostToolUse" || event.answeredQuestions != nil,
                   SessionSummary.answerText(question) == question,
                   question.count <= SessionSummary.longestAnswer else { return false }
+        }
+        if let names = event.answeredQuestions {
+            guard event.event == "UserPromptSubmit", event.vendor == .codex, event.prompt != nil,
+                  event.question != nil, CodexQuestionReply.areNames(names) else { return false }
         }
         if let armed = event.scheduledPrompt {
             guard SessionSummary.armedText(armed) == armed,

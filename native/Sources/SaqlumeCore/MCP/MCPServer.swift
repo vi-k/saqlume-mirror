@@ -111,6 +111,9 @@ public actor MCPServer {
     /// And the fifteenth, of task 558 (`TrackerFields.settings`): Saqlume's
     /// settings.
     private var settingsKnown = false
+    /// And the sixteenth, of task 492 (`TrackerFields.epicFields`): the
+    /// fields of an epic.
+    private var epicFieldsKnown = false
     /// What the helper says of the queues of the session's project.
     private var queues: String?
     private var initialized = false
@@ -184,6 +187,7 @@ public actor MCPServer {
         waitsKnown = heard.waitsKnown
         queuesKnown = heard.queuesKnown
         settingsKnown = heard.settingsKnown
+        epicFieldsKnown = heard.epicFieldsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -226,7 +230,8 @@ public actor MCPServer {
         let placed = sessionFoldersKnown ? commented : SaqlumeTools.withoutSessionFolders(commented)
         let waited = waitsKnown ? placed : SaqlumeTools.withoutWaits(placed)
         let queued = queuesKnown ? waited : SaqlumeTools.withoutQueues(waited)
-        return settingsKnown ? queued : SaqlumeTools.withoutSettings(queued)
+        let set = settingsKnown ? queued : SaqlumeTools.withoutSettings(queued)
+        return epicFieldsKnown ? set : SaqlumeTools.withoutEpicFields(set)
     }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
@@ -273,6 +278,16 @@ public actor MCPServer {
                         "tracker_fields_unsupported",
                         "The helper running now does not know the fields of a task's type. Ask the owner to "
                             + "restart Saqlume's helper, then call again."))
+            }
+            // Nor one that knows no fields of an epic, a call that names one
+            // (task 492).
+            if !epicFieldsKnown, name == "set_fields", given["epic"] != nil {
+                return MCPFrame.result(
+                    id: id,
+                    failure(
+                        "tracker_fields_unsupported",
+                        "The helper running now does not know the fields of an epic. Ask the owner to restart "
+                            + "Saqlume's helper, then call again."))
             }
             // Nor one that keeps no comments on the changes, a route to answer
             // them (task 382).
@@ -389,6 +404,7 @@ public actor MCPServer {
         waitsKnown = heard?.waitsKnown ?? false
         queuesKnown = heard?.queuesKnown ?? false
         settingsKnown = heard?.settingsKnown ?? false
+        epicFieldsKnown = heard?.epicFieldsKnown ?? false
         queues = heard?.queues
     }
 
@@ -401,7 +417,7 @@ public actor MCPServer {
         judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool,
         typeFieldsKnown: Bool, ownersWordsKnown: Bool, taskFoldersKnown: Bool,
         lineCommentsKnown: Bool, sessionFoldersKnown: Bool, waitsKnown: Bool, queuesKnown: Bool,
-        settingsKnown: Bool, queues: String?
+        settingsKnown: Bool, epicFieldsKnown: Bool, queues: String?
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -429,6 +445,7 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.waits),
             named.isSuperset(of: TrackerFields.queues),
             named.isSuperset(of: TrackerFields.settings),
+            named.isSuperset(of: TrackerFields.epicFields),
             { if case let .string(told)? = caller["queues"] { told } else { nil } }()
         )
     }

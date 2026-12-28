@@ -1081,12 +1081,19 @@ extension LiveHelperDaemon {
     /// once a change, not once a cycle.
     func readCodexLeaseTools() {
         let editor = dependencies.hookEditor
-        let stamp = editor.configurationStamp()
-        if let known = codexLeaseToolsReading, known.stamp == stamp { return }
+        let stamp = hookStamp
+        if codexLeaseToolsReading == stamp { return }
         guard let serverURL = foundation?.hookManager.mcpURL else { return }
         let tools = Self.codexHasLeaseTools(editor.serverState(vendor: .codex, serverURL: serverURL))
-        codexLeaseToolsReading = (stamp, tools)
-        deviceLeaseState.set(codexWithoutLeaseTools: !tools)
+        // A folder of settings of its own has a list of its own (task 590).
+        var folders: [String: Bool] = [:]
+        for folder in agentFolders.present where folder.vendor == .codex {
+            folders[folder.path] = !Self.codexHasLeaseTools(
+                HookConfigurationEditor(folder: folder.url, of: .codex)
+                    .serverState(vendor: .codex, serverURL: serverURL))
+        }
+        codexLeaseToolsReading = stamp
+        deviceLeaseState.set(codexWithoutLeaseTools: !tools, folders: folders)
     }
 
     /// The holder the caller takes a lease as: the session it runs in, named
@@ -2150,14 +2157,15 @@ extension LiveHelperDaemon {
     nonisolated private static func hasNoLeaseTools(
         _ check: DeviceCommandCheck, registry: LiveStopSessionRegistry, state: DeviceLeaseState
     ) -> Bool {
-        if check.vendor == .codex { return state.codexWithoutLeaseTools }
-        guard check.vendor == .claude else { return false }
+        if check.vendor == .codex, !state.hasCodexFolders { return state.codexWithoutLeaseTools }
+        guard check.vendor != .agy else { return false }
         let toolless = state.sessionsWithoutLeaseTools
-        guard !toolless.isEmpty else { return false }
+        guard check.vendor == .codex || !toolless.isEmpty else { return false }
         let (sessions, shape) = registry.sessionsAndShape()
         guard let session = tracked(check.vendor, check.sessionID, sessions: sessions, shape: shape) else {
-            return false
+            return check.vendor == .codex && state.codexWithoutLeaseTools
         }
+        if check.vendor == .codex { return state.codexWithoutLeaseTools(in: session.codexHome) }
         return toolless.contains(session.id)
     }
 
@@ -2293,6 +2301,7 @@ final class DeviceLeaseState: @unchecked Sendable {
     private var recordingTail: Task<Void, Never>?
     private var toolless: Set<String> = []
     private var codexToolless = false
+    private var codexFolders: [String: Bool] = [:]
     private var windowIsOpen = false
     private var windowSeenAt = Date.distantPast
 
@@ -2397,8 +2406,23 @@ final class DeviceLeaseState: @unchecked Sendable {
     /// cycle reads it. See `LiveHelperDaemon.codexHasLeaseTools(_:)`.
     var codexWithoutLeaseTools: Bool { lock.withLock { codexToolless } }
 
-    func set(codexWithoutLeaseTools toolless: Bool) {
-        lock.withLock { codexToolless = toolless }
+    /// Whether a Codex session run with [folder] of settings has none: a
+    /// folder the helper keeps has a list of its own, any other is judged by
+    /// the usual one.
+    func codexWithoutLeaseTools(in folder: String?) -> Bool {
+        let real = folder.flatMap(AgentFolderRules.real)
+        return lock.withLock { real.flatMap { codexFolders[$0] } ?? codexToolless }
+    }
+
+    /// Whether any folder of settings of its own is kept for Codex.
+    var hasCodexFolders: Bool { lock.withLock { !codexFolders.isEmpty } }
+
+    /// [folders] is by the real path of each kept folder.
+    func set(codexWithoutLeaseTools toolless: Bool, folders: [String: Bool] = [:]) {
+        lock.withLock {
+            codexToolless = toolless
+            codexFolders = folders
+        }
     }
 
     /// Runs `body` after the journal records handed over before it, so the

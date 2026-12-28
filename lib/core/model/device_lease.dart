@@ -8,6 +8,14 @@ import '../ipc/protocol_codec.dart';
 /// is the only list it comes from.
 String leasedRowKey(String device) => 'leased-$device';
 
+/// What the names of a held phone in the block of the device queues begin
+/// with: its presses and its card go by them, apart from those of the phone's
+/// rows in the devices block.
+const deviceQueuePrefix = 'device-queue:';
+
+/// The name [device] goes by in the block of the device queues.
+String deviceQueueKey(String device) => '$deviceQueuePrefix$device';
+
 /// Who holds a phone, or waits for it, as the helper names them.
 ///
 /// Two kinds, sealed, so that whoever draws a holder cannot forget the owner:

@@ -10,8 +10,10 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/AdbHostConversation.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/AdbServerLauncher.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/IPv4Network.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Adb/VirtualDevices.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/CodexQuestions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HeavyRunCalls.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HeavyRunMemory.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/KeptEpisode.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/MachineRoom.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ProjectQueueState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RunQuiet.swift
@@ -134,6 +136,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerLineComments.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerNote.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerQuestions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerRepositories.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSearch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSlug.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageJourney.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerStageLimits.swift
@@ -152,6 +155,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerWorkflowStandard.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/UnloadedSession.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ViewerSession.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/WritingScript.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/AgentFolders.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/AgentNotices.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/AgyHookAdapter.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/AppIdentifierReader.swift
@@ -323,6 +327,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/PtyHolderCensus.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunEnvironment.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunTimeReading.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SessionTracker.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SettingsFolderReaders.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SystemProcessReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueAsks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueCircle.swift
@@ -338,6 +343,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/DefaultRules.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/IncidentCoordinator.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/RuleDefinition.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/RuleEngine.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Rules/RuleNumbers.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/RuleState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Rules/RuleWindowTracker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ApplicationPaths.swift

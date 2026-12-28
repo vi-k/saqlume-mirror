@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
-import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../project/worktree_list.dart' show RepoHost;
+import '../../shared/folder_labels.dart';
 import '../../shared/section_page.dart';
 import 'project_short_name.dart' show projectPageLinkRoom;
 
@@ -97,9 +97,9 @@ class ProjectPage extends StatelessWidget {
                   _link(
                     const Key('project-page-reveal'),
                     Icons.folder_open,
-                    keysAreLinux
-                        ? words.rowActionRevealInFinderLinux
-                        : words.rowActionRevealInFinder,
+                    // The page's folder is the centre's, and the keys open
+                    // it (task 595).
+                    revealFolderLabel(words, keys: true),
                     acted(
                       const Act(OwnerAction.folderReveal, place: ActOf.project),
                       onReveal,
@@ -109,10 +109,7 @@ class ProjectPage extends StatelessWidget {
                   _link(
                     const Key('project-page-editor'),
                     Icons.code,
-                    switch (editorName) {
-                      final name? => words.worktreeOpenInEditor(name),
-                      null => words.worktreeOpenInCodeEditor,
-                    },
+                    openInEditorLabel(words, editorName, keys: true),
                     acted(
                       const Act(OwnerAction.folderEdit, place: ActOf.project),
                       onEditor,

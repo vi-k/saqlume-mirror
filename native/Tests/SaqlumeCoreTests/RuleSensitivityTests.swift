@@ -448,7 +448,7 @@ final class RuleSensitivityTests: XCTestCase {
             try input(at: date, agents: [agent]),
             date,
             phase.map { ["agent-1": $0] } ?? [:],
-            sensitivity
+            RuleGrade(sensitivity)
         )
         return try XCTUnwrap(observations.first).disposition
     }
@@ -462,7 +462,7 @@ final class RuleSensitivityTests: XCTestCase {
             try input(at: date, memoryPressure: level),
             date,
             [:],
-            sensitivity
+            RuleGrade(sensitivity)
         )
         return try XCTUnwrap(observations.first).disposition
     }

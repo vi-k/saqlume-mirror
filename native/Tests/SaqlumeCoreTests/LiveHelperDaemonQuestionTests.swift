@@ -79,6 +79,62 @@ final class LiveHelperDaemonQuestionTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The row carries codex's questions for the window to answer: an answer
+    /// takes away the one it names, the owner's other words none, and Esc,
+    /// which codex tells of with no word in the conversation, all of them
+    /// (task 518). The answer stands in History as a picker's does.
+    func testTheRowCarriesCodexsQuestionsTillTheyAreAnsweredOrTheTurnIsCut() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[Self.codex]]
+        )
+        fixture.sessionMetadataByPID = [
+            Self.codex.identity.pid: AgentSessionMetadata(name: "codex-a", reportedState: nil, sessionID: Self.thread),
+        ]
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        func asked() async throws -> [[String]] {
+            fixture.clock.advance(by: 5)
+            await running.daemon.runSamplingCycle()
+            let current = await running.daemon.shared.snapshot()
+            let row = try XCTUnwrap(current?.agents.first { $0.pid == Self.codex.identity.pid })
+            return (row.codexQuestions ?? []).map { $0.questions.map(\.question) }
+        }
+        func hear(_ event: String, prompt: String? = nil, question: String? = nil, answered: [String]? = nil) async throws {
+            fixture.clock.advance(by: 2)
+            _ = try await running.daemon.handle(.hookEvent(HookEvent(
+                vendor: .codex, event: event, sessionID: Self.thread, cwdBasename: "project",
+                timestamp: fixture.clock.now(), prompt: prompt, question: question, answeredQuestions: answered
+            )), context: .unknown)
+        }
+        let ask = CodexAsk(
+            id: "item", questions: [.init(title: "Какой вид?", options: ["Полный"]), .init(title: "Куда?", options: [])])
+        try await hear("UserPromptSubmit", prompt: "сделай")
+        let none = try await asked()
+        XCTAssertEqual(none, [])
+        fixture.ownerCommands.wrote(
+            .message, "Какой вид?\nКуда?", at: fixture.clock.now(), vendor: .codex, sessionID: Self.thread, asks: true,
+            ask: ask)
+        let both = try await asked()
+        XCTAssertEqual(both, [["Какой вид?", "Куда?"]])
+
+        try await hear("UserPromptSubmit", prompt: "и поправь README")
+        let still = try await asked()
+        XCTAssertEqual(still, both)
+        try await hear(
+            "UserPromptSubmit", prompt: "\u{1C}Какой вид? →\u{1D} Полный", question: "Какой вид?",
+            answered: [ask.name(0)])
+        let left = try await asked()
+        XCTAssertEqual(left, [["Куда?"]])
+        let said = await running.daemon.sessionConversations.conversation(vendor: .codex, ids: [Self.thread])
+        XCTAssertEqual(said?.entries.suffix(2).map(\.kind), [.question, .prompt])
+
+        try await hear("Interrupt")
+        let cut = try await asked()
+        XCTAssertEqual(cut, [])
+        await running.runtime.shutdown()
+    }
+
     /// The banner's words and the episode «Видел» names come from one
     /// reading: a second question read in a cycle is said only with the
     /// moment the tracker knows of it, so «Видел» on the words shown sees

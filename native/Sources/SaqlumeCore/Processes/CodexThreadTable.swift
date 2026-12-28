@@ -61,9 +61,10 @@ final class CodexThreadTable: @unchecked Sendable {
 
     init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        codexHome: URL? = nil,
         stamp: @escaping Stamping = AgyConversationTitleReader.currentStamp
     ) {
-        directory = home.appendingPathComponent(".codex", isDirectory: true)
+        directory = codexHome ?? home.appendingPathComponent(".codex", isDirectory: true)
         self.stamp = stamp
     }
 

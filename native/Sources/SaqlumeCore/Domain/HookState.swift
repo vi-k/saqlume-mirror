@@ -130,29 +130,43 @@ struct HookStates: Codable, Equatable, Sendable {
     /// name another folder, and a key missing means a helper from before.
     let mcpServer: String?
 
-    init(hooks: [HookState], mcpServer: String? = nil) {
+    /// The folders of settings of their own beside the usual ones, each with
+    /// its `folder` named (task 590).
+    let folders: [HookState]
+
+    init(hooks: [HookState], folders: [HookState] = [], mcpServer: String? = nil) {
         self.hooks = hooks
+        self.folders = folders
         self.mcpServer = mcpServer
     }
 
     private enum CodingKeys: String, CodingKey {
         case hooks
+        case folders
         case mcpServer
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         hooks = try container.decode([HookState].self, forKey: .hooks)
+        folders = try container.decodeIfPresent([HookState].self, forKey: .folders) ?? []
         mcpServer = try container.decodeIfPresent(String.self, forKey: .mcpServer)
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(hooks, forKey: .hooks)
+        try container.encode(folders, forKey: .folders)
         // `encode`, not `encodeIfPresent`: a helper with nothing published
         // says so with `null`, unlike one that knows nothing of the key.
         try container.encode(mcpServer, forKey: .mcpServer)
     }
+}
+
+/// What `settle_hook_folder` keeps of a folder.
+enum HookFolderWord: String, Equatable, Sendable {
+    case told
+    case declined
 }
 
 /// One vendor's answer.
@@ -165,6 +179,15 @@ struct HookState: Codable, Equatable, Sendable {
     let configPath: String
 
     let mcp: MCPServerState
+
+    /// The folder of settings of its own this is about, with what is kept of
+    /// it (`AgentFolder`); nil for the agent's usual one.
+    var folder: String?
+    var told: Bool?
+    var declined: Bool?
+    /// The file of another folder this one's hooks are linked to: read there,
+    /// and never written (`AgentFolder.linksHooks`).
+    var linkedTo: String?
 
     init(
         vendor: AgentVendor,

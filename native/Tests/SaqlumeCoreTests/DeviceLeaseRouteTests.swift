@@ -2233,6 +2233,40 @@ final class DeviceLeaseRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Codex run with a folder of settings of its own reads its servers from
+    /// there (task 590): the usual list says nothing of what that session can
+    /// call, either way.
+    func testACodexSessionIsJudgedByTheServersOfItsOwnFolder() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("codex-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        fixture.argumentReader = FolderArguments(folders: [Self.agentB.identity.pid: folder.path])
+        let running = try await Self.start(fixture)
+        await running.daemon.runSamplingCycle()
+        _ = try await running.daemon.handle(.describeDevices, context: Self.callerB)
+        await Self.listingSettled(running)
+        Self.connect(running, Self.phone)
+        func verdict() async throws -> JSONValue? {
+            try await Self.check(running.daemon, session: Self.sessionB, [
+                Self.touch("adb shell", device: Self.phone),
+            ]).payload["verdict"]
+        }
+
+        let without = try await verdict()
+        XCTAssertEqual(without, .string("allow"), "its folder lists no server, whatever the usual one does")
+
+        fixture.hookEditor.seed(codexServer: .missing)
+        let loaded = await running.daemon.foundation?.hookManager.mcpURL
+        try HookConfigurationEditor(folder: folder, of: .codex)
+            .installServer(vendor: .codex, serverURL: try XCTUnwrap(loaded))
+        await running.daemon.runSamplingCycle()
+        let with = try await verdict()
+        XCTAssertEqual(with, .string("deny"), "its folder lists the server, though the usual one does not")
+        await running.runtime.shutdown()
+    }
+
     /// The bridge waits a second; a sampling cycle can take three. The guard
     /// answers while a cycle's process scan is held open. The scan used to
     /// hold the daemon's actor; since it runs off the actor (`232d3647`) the

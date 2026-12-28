@@ -72,7 +72,10 @@ extension LiveHelperDaemon {
         guard !settingsStayBehind else { return }
         do {
             try files.write(shared.settings(), locks: settingLocks)
+            settingLocksUnkept = false
         } catch {
+            guard !settingLocksUnkept else { return }
+            settingLocksUnkept = true
             logFailure(component: "settings", operation: "keep_locks", error: error)
         }
     }

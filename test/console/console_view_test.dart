@@ -2604,6 +2604,56 @@ void main() {
     await tester.pump();
   }, variant: _macOS);
 
+  // The review of task 518, finding 1: a prompt sent within half a second of
+  // the answers to codex's question went as a part of them.
+  testWidgets("a prompt sent right after the answers to codex's question goes "
+      'after them, by itself', (tester) async {
+    final rig = _Rig()
+      ..session = AgentSession.fromJson({
+        ...agentSessionJson(vendor: 'codex', name: 'panel'),
+      });
+    final key = sentKeyOf(rig.session!);
+    addTearDown(() => sentPrompts.forget(key));
+    rig.codex = rig.conductor.openTerminal('/tmp');
+    await rig.pump(tester, size: const Size(800, 600));
+    await tester.pump(const Duration(seconds: 1));
+    final shell = rig.world.ptys.last;
+    shell.say('› Ask Codex to do anything\r\n  ? for shortcuts');
+    await tester.pump(const Duration(milliseconds: 100));
+    shell.written.clear();
+
+    expect(rig.codex!.sendTask('answer', stands: () => true), isTrue);
+    var dropped = 0;
+    expect(
+      chosenWays.sendPrompt(
+        rig.session!.id,
+        'prompt',
+        onDropped: () => dropped++,
+      ),
+      isTrue,
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(shell.written, ['answer', '\r', 'prompt', '\r']);
+    expect(sentPrompts.of(key).map((sent) => sent.text), ['prompt']);
+    expect(dropped, 0);
+
+    // The terminal goes before the answers did: back to the field.
+    expect(rig.codex!.sendTask('answer', stands: () => true), isTrue);
+    expect(
+      chosenWays.sendPrompt(
+        rig.session!.id,
+        'prompt',
+        onDropped: () => dropped++,
+      ),
+      isTrue,
+    );
+    rig.codex!.dropTask();
+    expect(dropped, 1);
+    shell.leave();
+    await tester.pump();
+  }, variant: _macOS);
+
   // «делай оптимистичный прогноз - ставь сразу, а потом уже проверяй» (the
   // owner's task 99), and the review of 2026-12-05: two sends, two pastes
   // and one Return, the book keeping two.

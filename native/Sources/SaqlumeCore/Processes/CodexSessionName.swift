@@ -48,6 +48,7 @@ final class CodexSessionNameReader: AgentSessionMetadataReading, @unchecked Send
 
     init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        codexHome: URL? = nil,
         openFiles: @escaping OpenFiles = CodexSessionNameReader.livePaths,
         contents: @escaping Contents = { try? Data(contentsOf: $0) },
         stamp: @escaping Stamping = DarwinAgentSessionMetadataReader.currentStamp,
@@ -55,15 +56,15 @@ final class CodexSessionNameReader: AgentSessionMetadataReading, @unchecked Send
         loadedAt: @escaping LoadTime = CodexSessionNameReader.modificationDate,
         markedByWindow: WindowMark? = nil
     ) {
-        self.locksDirectory = home.appendingPathComponent(
-            ".codex/thread-writer-locks", isDirectory: true)
-        self.indexURL = home.appendingPathComponent(".codex/session_index.jsonl")
+        let codexHome = codexHome ?? home.appendingPathComponent(".codex", isDirectory: true)
+        self.locksDirectory = codexHome.appendingPathComponent("thread-writer-locks", isDirectory: true)
+        self.indexURL = codexHome.appendingPathComponent("session_index.jsonl")
         self.openFiles = openFiles
         self.contents = contents
         self.stamp = stamp
-        self.threadRecords = threadRecords ?? CodexThreadTable(home: home).records(of:)
+        self.threadRecords = threadRecords ?? CodexThreadTable(codexHome: codexHome).records(of:)
         self.loadedAt = loadedAt
-        self.markedByWindow = markedByWindow ?? Self.windowMarks(home: home)
+        self.markedByWindow = markedByWindow ?? Self.windowMarks(codexHome: codexHome)
     }
 
     private let locksDirectory: URL
@@ -218,9 +219,9 @@ final class CodexSessionNameReader: AgentSessionMetadataReading, @unchecked Send
     /// 2026-09-27, one for every thread of a window since the server came up
     /// and none for its companions. The mark stays after its thread is gone,
     /// so it says whose a loaded thread is, and never whether one is loaded.
-    static func windowMarks(home: URL) -> WindowMark {
-        let directory = home.appendingPathComponent(
-            ".codex/tui-thread-reference-capabilities", isDirectory: true)
+    static func windowMarks(codexHome: URL) -> WindowMark {
+        let directory = codexHome.appendingPathComponent(
+            "tui-thread-reference-capabilities", isDirectory: true)
         return { identifier in
             guard !identifier.isEmpty, !identifier.contains("/") else { return false }
             var isDirectory: ObjCBool = false

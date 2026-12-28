@@ -149,8 +149,8 @@ struct ViewMenuLabels: Equatable {
   var signs = "Signs"
   var robots = "Robots"
   var cups = "Cups"
-  /// «File»'s items on ⌘O and ⌥⌘R for the conversation in the console: its
-  /// folder in a code editor and in the Finder.
+  /// «File»'s items on ⌘O and ⌥⌘R for the session or the project in the
+  /// centre: its folder in a code editor and in the Finder.
   var openInEditor = "Open in Code Editor"
   var revealInFinder = "Show in Finder"
   /// The right panel's other tabs, on ⌃⌘E, ⌃⌘G and ⌃⌘T, in the words of
@@ -418,7 +418,7 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
     title: ViewMenuLabels.english.newTerminal, action: nil, keyEquivalent: "t")
   private let inFolder = NSMenuItem(
     title: ViewMenuLabels.english.newSessionInFolder, action: nil, keyEquivalent: "")
-  /// The folder of the conversation in the console, on ⌘O in a code editor
+  /// The folder of what the centre shows, on ⌘O in a code editor
   /// and on ⌥⌘R in the Finder: available as the window says. A console
   /// with the keys reveals its folder itself; ⌥⌘R reaches this item from
   /// anywhere else in the window.

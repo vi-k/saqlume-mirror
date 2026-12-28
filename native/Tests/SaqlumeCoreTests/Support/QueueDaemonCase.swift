@@ -17,7 +17,7 @@ class QueueDaemonCase: XCTestCase {
     var nextConnection: UInt64 = 5_000
 
     override func setUp() async throws {
-        project = testTemporaryRoot + "/sq-" + UUID().uuidString.prefix(8).lowercased() + "/app"
+        project = testTemporaryRoot + "/" + testHomeName() + "/app"
         // The second session stands in a worktree of the same project.
         let copy = project + "/.claude/worktrees/w"
         let own = project + "/.git/worktrees/w"

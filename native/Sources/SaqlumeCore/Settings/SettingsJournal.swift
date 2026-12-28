@@ -15,6 +15,8 @@ struct SettingMove: Equatable, Sendable {
         (self.key, self.was, self.now) = (other, was, now)
     }
 
+    init(_ key: String, was: SettingValue, now: SettingValue) { (self.key, self.was, self.now) = (key, was, now) }
+
     init?(_ json: JSONValue) {
         guard case let .object(fields) = json, case let .string(key)? = fields["key"],
               let was = fields["was"].flatMap(SettingValue.init), let now = fields["now"].flatMap(SettingValue.init)

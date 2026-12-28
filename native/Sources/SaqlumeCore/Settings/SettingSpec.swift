@@ -234,6 +234,10 @@ struct SettingSpec: Sendable {
     let alike: [SettingValue]
     /// Why the setting does nothing as things stand; nil when it does.
     let idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)?
+    /// The rule this is a number of (task 563): its grade is another setting.
+    let rule: String?
+    /// The value while nobody names one, where another setting says it.
+    let stands: (@Sendable (SettingValues) -> SettingValue)?
 
     init(
         key: String, brief: String, what: String, unit: String?, applies: SettingApplies, lock: SettingLock = .none,
@@ -242,7 +246,9 @@ struct SettingSpec: Sendable {
         effect: (@Sendable (SettingValue, SettingValues) -> String)? = nil,
         loses: String? = nil,
         alike: [SettingValue] = [],
-        idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)? = nil
+        idle: (@Sendable (SettingValues, SettingSurroundings) -> String?)? = nil,
+        rule: String? = nil,
+        stands: (@Sendable (SettingValues) -> SettingValue)? = nil
     ) {
         self.key = key
         self.brief = brief
@@ -256,6 +262,8 @@ struct SettingSpec: Sendable {
         self.loses = loses
         self.alike = alike
         self.idle = idle
+        self.rule = rule
+        self.stands = stands
     }
 
     /// What a change from `was` to `now` deletes for good.

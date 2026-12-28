@@ -99,28 +99,49 @@ struct SettingPair: Equatable, Sendable {
         }
     }
 
+    /// How far from the other the half nobody named stands, by where the two
+    /// stand while neither is named.
+    enum Apart: Equatable, Sendable {
+        /// No distance: the two may be the same.
+        case none
+        case difference
+        case share
+        /// By the difference or by the share, whichever is nearer.
+        case nearest
+    }
+
     let lower: String
     let upper: String
-    /// How far above `lower` its `upper` stands while nobody says where; 0 for
-    /// two that need no distance and may be the same.
-    let gap: Int
-
     /// Never the same.
-    var strict: Bool { gap > 0 }
+    let strict: Bool
+    /// The half that tells the other, whatever that was: the two are one
+    /// choice, and the distance is what the owner did not name. With none each
+    /// stays where it is while it goes with the other.
+    let leader: String?
+    let apart: Apart
 
     func other(than key: String) -> String? { key == lower ? upper : key == upper ? lower : nil }
 
     func side(of key: String) -> Side { key == lower ? (strict ? .below : .atMost) : (strict ? .above : .atLeast) }
 
-    /// Whether `upper` is told by `lower` whatever it was: the two are one
-    /// choice, and the distance is what the owner did not name.
-    func leads(_ key: String) -> Bool { strict && key == lower }
+    func leads(_ key: String) -> Bool { key == leader }
 
-    /// What `key` is beside `value` of the other half: `standing` where that
-    /// goes with it, else the nearest that does.
-    func fitted(_ key: String, _ standing: Int, beside value: Int) -> Int {
-        if key == upper { return strict ? value + gap : max(standing, value) }
-        return strict ? (standing < value ? standing : value - gap) : min(standing, value)
+    /// What `key` is beside `value` of the other half: `current` where that
+    /// goes with it and is not told by it, else the nearest that does. With
+    /// neither named, the two stand at `own` and `others`.
+    func fitted(_ key: String, _ current: Int, beside value: Int, standing own: Int, against others: Int) -> Int {
+        let least = strict ? 1 : 0
+        func goes(_ found: Int) -> Bool { key == lower ? found <= value - least : found >= value + least }
+        if leader == nil || leads(key), goes(current) { return current }
+        let difference = value + own - others
+        let share = others == 0 ? difference : Int((Double(value) * Double(own) / Double(others)).rounded())
+        let found = switch apart {
+        case .none: value
+        case .difference: difference
+        case .share: share
+        case .nearest: abs(share - value) < abs(difference - value) ? share : difference
+        }
+        return goes(found) ? found : key == lower ? value - least : value + least
     }
 
     func stands(in values: SettingValues) -> Bool {
@@ -133,10 +154,11 @@ struct SettingPair: Equatable, Sendable {
 extension SettingCatalog {
     static let allPairs = [
         SettingPair(
-            lower: Setting.lidReleaseCharge.key, upper: Setting.lidResumeCharge.key,
-            gap: Int(SleepDecision.batteryResumePercent - SleepDecision.batteryReleasePercent)),
-        SettingPair(lower: Setting.leaseTerm.key, upper: Setting.leaseLongest.key, gap: 0),
-    ]
+            lower: Setting.lidReleaseCharge.key, upper: Setting.lidResumeCharge.key, strict: true,
+            leader: Setting.lidReleaseCharge.key, apart: .difference),
+        SettingPair(
+            lower: Setting.leaseTerm.key, upper: Setting.leaseLongest.key, strict: false, leader: nil, apart: .none),
+    ] + rulePairs
 
     static let ofHelper: [SettingSpec] = heavyRuns + devices + routines + reviews + sessions + watching
 

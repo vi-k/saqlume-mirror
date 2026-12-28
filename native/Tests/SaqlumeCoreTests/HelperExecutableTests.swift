@@ -174,7 +174,7 @@ final class HelperExecutableTests: XCTestCase {
 
     private func isolatedHome() throws -> URL {
         let home = URL(fileURLWithPath: testTemporaryRoot)
-            .appendingPathComponent("sq-\(UUID().uuidString.prefix(6))", isDirectory: true)
+            .appendingPathComponent(testHomeName(), isDirectory: true)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: home) }
         return home

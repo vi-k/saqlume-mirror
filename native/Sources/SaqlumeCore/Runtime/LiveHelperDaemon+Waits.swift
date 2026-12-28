@@ -106,11 +106,18 @@ extension LiveHelperDaemon {
         })
     }
 
-    /// Keeps which calls of those waits the owner has seen: a silent turn or
-    /// a restarted helper does not call for them again.
+    /// Keeps which calls of those waits the owner has seen, and since when
+    /// every row calls or holds a job: a silent turn or a restarted helper
+    /// does not call for them again.
     func keepSeenWaits() {
-        guard let seen = sessions?.waitsSeen else { return }
-        for (key, since) in seen { sessionSummaries.sawWait(key, since: since) }
+        guard let sessions else { return }
+        for (key, since) in sessions.waitsSeen { sessionSummaries.sawWait(key, since: since) }
+        keptEpisodes.keep(sessions.episodes)
+    }
+
+    /// Where the rows' episodes are kept: beside the settings.
+    nonisolated static func episodesURL(in baseDirectory: URL) -> URL {
+        baseDirectory.appendingPathComponent("session-episodes.json")
     }
 
     /// Whether the turn that ends owes a word of what its session waits for

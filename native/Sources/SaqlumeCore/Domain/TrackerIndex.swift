@@ -69,7 +69,7 @@ struct TrackerItem: Equatable, Sendable, Codable {
     /// release. On the wire too, left out while nil.
     var type: TrackerTaskType? = nil
     /// A task's field lines as written, `field.<key>: <value>` by key
-    /// (`TrackerDocument.fields`, task 425); none for an epic, a release
+    /// (`TrackerDocument.fields`, tasks 425 and 492); none for a release
     /// or a periodic task. The window judges them by the declarations of
     /// the summary; the wire leaves out none.
     var fields: [String: String] = [:]
@@ -391,21 +391,16 @@ struct TrackerIndex: Equatable, Sendable {
     func routine(_ key: RoutineKey) -> TrackerItem? { routines.live[key] }
 
     /// The deferred tasks a session's search finds, by the archive's rule
-    /// (`TrackerArchive.search`): nothing lists them all, `12` or `#12` the
-    /// number, other words a part of the title in any case; the larger
-    /// number first, at most [limit] (task 76).
-    func deferredTasks(matching query: String, limit: Int) -> [TrackerItem] {
-        let text = query.trimmingCharacters(in: .whitespaces)
+    /// (`TrackerSearch`), with the fields [declared] gives a task; the
+    /// larger number first, at most [limit] (task 76).
+    func deferredTasks(
+        matching query: String, limit: Int, declared: (TrackerItem) -> [TrackerTypeField] = { _ in [] }
+    ) -> [TrackerItem] {
+        let search = TrackerSearch(query)
         let deferred = items.filter { $0.kind == .task && $0.status == .deferred }
             .sorted { $0.number > $1.number }
-        let found: [TrackerItem]
-        if text.isEmpty {
-            found = deferred
-        } else if let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) {
-            found = deferred.filter { $0.number == number }
-        } else {
-            let needle = text.lowercased()
-            found = deferred.filter { $0.title.lowercased().contains(needle) }
+        let found = deferred.filter { item in
+            search.finds(number: item.number, title: item.title, values: item.fields) { declared(item) }
         }
         return Array(found.prefix(max(limit, 0)))
     }

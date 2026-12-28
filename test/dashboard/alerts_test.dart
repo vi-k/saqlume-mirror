@@ -52,7 +52,8 @@ void main() {
           incident ??
               incidentJson(
                 ruleId: 'suspected_agent_loop',
-                message: 'Agent is using 1.05 cores; '
+                message:
+                    'Agent is using 1.05 cores; '
                     'last hook progress was 1 seconds ago.',
               ),
         ],
@@ -193,9 +194,11 @@ void main() {
       incident: incidentJson(
         ruleId: 'suspected_agent_loop',
         status: 'recovered',
-        message: 'Agent is using 1.05 cores; '
+        message:
+            'Agent is using 1.05 cores; '
             'last hook progress was 1 seconds ago.',
-        openedMessage: 'Agent is using 3.20 cores; '
+        openedMessage:
+            'Agent is using 3.20 cores; '
             'last hook progress was 1240 seconds ago.',
       ),
     );
@@ -222,11 +225,7 @@ void main() {
         openedMessage: 'Host CPU is 91% of the machine.',
         openedReason: {'code': 'hostCPUBusy'},
         openedMeasurements: [
-          {
-            'subject': 'machineCPU',
-            'unit': 'percentOfMachine',
-            'number': 91,
-          },
+          {'subject': 'machineCPU', 'unit': 'percentOfMachine', 'number': 91},
         ],
       ),
     );
@@ -245,9 +244,8 @@ void main() {
   /// that spelled one zone's answer would fail on a runner in another.
   String clock(String moment) =>
       DateFormat.Hm('en').format(DateTime.parse(moment).toLocal());
-  String dayAndClock(String moment) => DateFormat.MMMd('en')
-      .add_Hm()
-      .format(DateTime.parse(moment).toLocal());
+  String dayAndClock(String moment) =>
+      DateFormat.MMMd('en').add_Hm().format(DateTime.parse(moment).toLocal());
   String day(String moment) =>
       DateFormat.MMMd('en').format(DateTime.parse(moment).toLocal());
 
@@ -403,9 +401,11 @@ void main() {
       snapshotJson(
         incidents: [
           incidentJson(
-            message: 'Agent is using 2.10 cores; '
+            message:
+                'Agent is using 2.10 cores; '
                 'last hook progress was 1800 seconds ago.',
-            openedMessage: 'Agent is using 3.20 cores; '
+            openedMessage:
+                'Agent is using 3.20 cores; '
                 'last hook progress was 1240 seconds ago.',
           ),
         ],
@@ -472,6 +472,39 @@ void main() {
     expect(find.textContaining('43%'), findsNothing);
   });
 
+  /// The mark is today's (task 563): raised since, it was never the one this
+  /// streak held above.
+  testWidgets('a finished streak does not name a mark it never reached', (
+    tester,
+  ) async {
+    helper.reply('describe_rules', _stuckProcessRules());
+    await openRecovered(
+      tester,
+      incident: incidentJson(
+        ruleId: 'stuck_process',
+        status: 'recovered',
+        openedAt: '2026-08-24T08:36:00.000Z',
+        closedAt: '2026-08-24T08:46:00.000Z',
+        openedReason: {
+          'code': 'stuckProcessHolding',
+          'program': 'WindowServer',
+          'minutes': 15,
+        },
+        reason: {'code': 'processGone', 'program': 'WindowServer'},
+        openedMeasurements: [
+          {'subject': 'processCPU', 'unit': 'cores', 'number': 0.2},
+        ],
+      ),
+    );
+
+    expect(
+      find.textContaining(
+        'WindowServer kept the processor busy without a break for 25 min',
+      ),
+      findsOneWidget,
+    );
+  });
+
   /// The catalogue's own `hold` is the rule's fallback wait: `stuck_process`
   /// declares an hour there and waits fifteen minutes at the sensitivity it runs
   /// at, which it states as a `holdsFor` threshold. Reading the fallback put the
@@ -488,7 +521,10 @@ void main() {
         openedAt: '2026-08-24T08:36:00.000Z',
         closedAt: '2026-08-24T08:46:00.000Z',
         // No minutes on the reason, so the wait can only come from the rule.
-        openedReason: {'code': 'stuckProcessHolding', 'program': 'WindowServer'},
+        openedReason: {
+          'code': 'stuckProcessHolding',
+          'program': 'WindowServer',
+        },
         reason: {'code': 'processGone', 'program': 'WindowServer'},
       ),
     );
@@ -521,9 +557,11 @@ void main() {
       incident: incidentJson(
         ruleId: 'suspected_agent_loop',
         status: 'recovered',
-        message: 'Agent is using 1.05 cores; '
+        message:
+            'Agent is using 1.05 cores; '
             'last hook progress was 1 seconds ago.',
-        openedMessage: 'Agent is using 3.20 cores; '
+        openedMessage:
+            'Agent is using 3.20 cores; '
             'last hook progress was 1240 seconds ago.',
       ),
     );
@@ -534,26 +572,25 @@ void main() {
     expect(find.text('Agent may be looping'), findsOneWidget);
     // The numbers come from the helper, at the setting actually in force.
     expect(find.textContaining('Opens at 100% of a core'), findsOneWidget);
-    expect(find.textContaining('Stays open until 70% of a core'), findsOneWidget);
+    expect(
+      find.textContaining('Stays open until 70% of a core'),
+      findsOneWidget,
+    );
     // And what this one opened with, which is the only thing that explains it.
     // Twice over: the recovered card behind the dialog shows it too.
     expect(find.textContaining('3.20 cores'), findsWidgets);
     // This rule holds for five minutes before opening, so the trouble started
     // five minutes before the alert did. Leaving the reader to work that out
     // from two numbers in different paragraphs is leaving it unsaid.
-    expect(
-      find.textContaining('had already been true since'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('had already been true since'), findsOneWidget);
   });
 
   /// The day of a reset is read by the clock the card's age is counted by.
   testWidgets('a limit running out says today for a reset of today', (
     tester,
   ) async {
-    final until = DateTime.parse(
-      fixedCapturedAt,
-    ).add(const Duration(minutes: 5));
+    final until = DateTime.parse(fixedCapturedAt)
+        .add(const Duration(minutes: 5));
     await openAlerts(
       tester,
       incident: incidentJson(
@@ -613,39 +650,40 @@ void main() {
   /// The dialog whose whole job is to explain used to invent the one fact it
   /// did not have: a level this build has no case for was printed as «medium»,
   /// and the thresholds under it belong to something else entirely.
-  testWidgets('an alert says a sensitivity this build cannot name as it stands', (
-    tester,
-  ) async {
-    helper.reply('describe_rules', {
-      'rules': [
-        {
-          'id': 'suspected_agent_loop',
-          'sensitivities': ['off', 'low', 'medium', 'high'],
-          'sensitivity': 'paranoid',
-          'hold_seconds': 300,
-          'cooldown_seconds': 900,
-          'thresholds': [
-            {'role': 'opens', 'unit': 'cores', 'number': 1.0},
-          ],
-        },
-      ],
-    });
-    await openRecovered(
-      tester,
-      incident: incidentJson(
-        ruleId: 'suspected_agent_loop',
-        status: 'recovered',
-        message: 'Agent is using 1.05 cores.',
-        openedMessage: 'Agent is using 3.20 cores.',
-      ),
-    );
+  testWidgets(
+    'an alert says a sensitivity this build cannot name as it stands',
+    (tester) async {
+      helper.reply('describe_rules', {
+        'rules': [
+          {
+            'id': 'suspected_agent_loop',
+            'sensitivities': ['off', 'low', 'medium', 'high'],
+            'sensitivity': 'paranoid',
+            'hold_seconds': 300,
+            'cooldown_seconds': 900,
+            'thresholds': [
+              {'role': 'opens', 'unit': 'cores', 'number': 1.0},
+            ],
+          },
+        ],
+      });
+      await openRecovered(
+        tester,
+        incident: incidentJson(
+          ruleId: 'suspected_agent_loop',
+          status: 'recovered',
+          message: 'Agent is using 1.05 cores.',
+          openedMessage: 'Agent is using 3.20 cores.',
+        ),
+      );
 
-    await tester.tap(find.byTooltip('What this means'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('What this means'));
+      await tester.pumpAndSettle();
 
-    expect(find.textContaining('paranoid'), findsOneWidget);
-    expect(find.textContaining('Medium'), findsNothing);
-  });
+      expect(find.textContaining('paranoid'), findsOneWidget);
+      expect(find.textContaining('Medium'), findsNothing);
+    },
+  );
 
   testWidgets('an alert from a helper that cannot describe rules still opens', (
     tester,
@@ -710,7 +748,10 @@ void main() {
     // in raw bytes, with the reader left to divide. Both are said here by the
     // same code.
     expect(find.textContaining('Opens at 1.0 GB'), findsOneWidget);
-    expect(find.textContaining('swap grew by 1.5 GB in five minutes'), findsOneWidget);
+    expect(
+      find.textContaining('swap grew by 1.5 GB in five minutes'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an alert recorded before measurements still says what it said', (

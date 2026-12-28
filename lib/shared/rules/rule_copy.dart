@@ -144,6 +144,28 @@ String sensitivityLabel(AppLocalizations words, RuleSensitivity value) =>
       RuleSensitivity.high => words.sensitivityHigh,
     };
 
+/// Everything [rule] is judged by now: its thresholds, and how long the
+/// condition has to hold.
+List<String> ruleNumbers(AppLocalizations words, RuleDescription rule) => [
+  ...thresholdSentences(words, rule.thresholds),
+  if (rule.hold > Duration.zero &&
+      !rule.thresholds.any(_saysItsWait(rule.hold)))
+    words.explanationHold(formatSetDuration(words, rule.hold)),
+];
+
+/// Whether a threshold says how long the condition has to hold, and [hold] on
+/// top of it would be the same again, or for a rule with two waits a third.
+bool Function(RuleThreshold) _saysItsWait(Duration hold) =>
+    (threshold) => switch (threshold.role) {
+      RuleThresholdRole.holdsFor ||
+      RuleThresholdRole.waitsWhileWorking ||
+      RuleThresholdRole.waitsWhileIdle => true,
+      RuleThresholdRole.opens =>
+        threshold.unit == RuleThresholdUnit.seconds &&
+            threshold.number == hold.inSeconds,
+      _ => false,
+    };
+
 /// The lines that say what a rule is measuring by right now.
 ///
 /// One line per role, because a role can carry more than one fact: free space
@@ -205,12 +227,26 @@ String? _roleSentence(
 };
 
 String? _thresholdValue(AppLocalizations words, RuleThreshold threshold) {
-  final value = unitText(
-    words,
-    threshold.unit,
-    threshold.number,
-    threshold.state,
-  );
+  // What was set is said to the last digit of it, a measurement as closely as
+  // it is read.
+  final value = switch ((threshold.unit, threshold.number)) {
+    (RuleThresholdUnit.bytes, final number?) => formatSetBytes(
+      words,
+      number.round(),
+    ),
+    // A budget nobody set says nothing: the lid's, held without an end.
+    (RuleThresholdUnit.seconds, 0) => null,
+    (RuleThresholdUnit.seconds, final number?) => formatSetDuration(
+      words,
+      Duration(seconds: number.round()),
+    ),
+    (final unit, final number) => unitText(
+      words,
+      unit,
+      number,
+      threshold.state,
+    ),
+  };
   if (value == null) return null;
   // A threshold stands alone in its sentence, so a bare percentage in it would
   // not say a percentage of what. A measurement is read inside a phrase that

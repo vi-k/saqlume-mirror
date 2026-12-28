@@ -84,6 +84,15 @@ void wayBackToPrompt(
   asks: asks,
 );
 
+/// [text] back in the prompt of the conversation whose draft goes by [key]
+/// ([promptDraftKey]), as [wayBackToPrompt] puts it.
+void wordsBackToPrompt(String key, String text) => _backToDraft(
+  conversationPromptDrafts.keyNow(key),
+  PromptDraft.atEnd(text.trimRight()),
+  refused: false,
+  asks: false,
+);
+
 /// [sent] put before the draft of [key], where a field showing it hears it
 /// ([PromptDraftBook.listen]); said there as [refused] until it is written
 /// again ([_refusedAway]), the session asking something in its terminal

@@ -21,13 +21,21 @@ struct RuleDescription: Codable, Equatable, Sendable {
     /// it is off, because a rule that is off is measuring by nothing.
     let thresholds: [RuleThreshold]
 
+    /// Whether the owner named numbers of this rule (task 563); absent when not.
+    let ownNumbers: Bool?
+    /// The grade those numbers stand on, for the panel to turn the rule on at
+    /// with them.
+    var ownGrade: RuleSensitivity?
+
     init(
         id: String,
         sensitivities: [RuleSensitivity],
         sensitivity: RuleSensitivity,
         holdSeconds: TimeInterval,
         cooldownSeconds: TimeInterval,
-        thresholds: [RuleThreshold] = []
+        thresholds: [RuleThreshold] = [],
+        ownNumbers: Bool? = nil,
+        ownGrade: RuleSensitivity? = nil
     ) {
         self.id = id
         self.sensitivities = sensitivities
@@ -35,12 +43,14 @@ struct RuleDescription: Codable, Equatable, Sendable {
         self.holdSeconds = holdSeconds
         self.cooldownSeconds = cooldownSeconds
         self.thresholds = thresholds
+        self.ownNumbers = ownNumbers
+        self.ownGrade = ownGrade
     }
 }
 
 /// Every rule that actually runs, in the order they are evaluated.
 struct RuleCatalogue: Codable, Equatable, Sendable {
-    let rules: [RuleDescription]
+    var rules: [RuleDescription]
 
     init(rules: [RuleDescription]) {
         self.rules = rules

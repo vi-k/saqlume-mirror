@@ -171,7 +171,8 @@ bool blockOfProject(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.alerts ||
   CompactBlockKind.processes ||
   CompactBlockKind.devices ||
-  CompactBlockKind.loadDesk => false,
+  CompactBlockKind.loadDesk ||
+  CompactBlockKind.deviceQueues => false,
 };
 
 /// The block that goes with [kind] wherever it is carried, the two always
@@ -214,6 +215,8 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.mainFiles => AgentSign.folder,
   CompactBlockKind.loadDesk => AgentSign.gauge,
   CompactBlockKind.queues => AgentSign.queue,
+  // The padlock a leased phone wears everywhere.
+  CompactBlockKind.deviceQueues => AgentSign.padlockSolid,
   _ => null,
 };
 
@@ -303,7 +306,7 @@ enum CompactBlockKind {
   trackerArchive(),
 
   /// The heavy runs the helper's load desk hands places to, under the
-  /// devices in Health (task 151): who holds a place, who waits, the hold
+  /// project's queues in the Queues tab (tasks 151 and 547): who holds a place, who waits, the hold
   /// and the stop. No page in the big window.
   loadDesk(),
 
@@ -319,8 +322,12 @@ enum CompactBlockKind {
   /// Its closed routines, last in the Routines tab (task 522).
   trackerRoutineArchive(),
 
-  /// The queues of the console's project, alone in the Queues tab (task 544).
-  queues();
+  /// The queues of the console's project, first in the Queues tab (task 544).
+  queues(),
+
+  /// The phones, emulators and simulators somebody holds, each with who waits
+  /// for it, last in the Queues tab (task 547).
+  deviceQueues();
 
   const CompactBlockKind([this.section]);
   final DashboardSection? section;
@@ -370,6 +377,7 @@ enum CompactBlockKind {
     CompactBlockKind.mainFiles => words.blockMainFiles,
     CompactBlockKind.loadDesk => words.blockLoadDesk,
     CompactBlockKind.queues => words.blockQueues,
+    CompactBlockKind.deviceQueues => words.blockDeviceQueues,
     _ => words.compactChartsRow(chartRowNumber!),
   };
 }

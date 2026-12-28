@@ -11,8 +11,12 @@ import Foundation
 /// that has a line to keep, and takes it away when the session's
 /// suggestions come. What is left at the end of the turn is a summary still
 /// due: a call that failed, or one never made. The guard takes the notice as
-/// it answers, so a session is sent back at most once a message, and the
-/// vendor's own `stop_hook_active` stops a second round even then.
+/// it answers, so a session is sent back for it at most once a message. A
+/// notice at the end of a turn sent back already, by this guard or another
+/// hook, was left since: a background task's notice, a line of the window or
+/// the owner's message came into that turn, and the report after it is
+/// another, so the turn goes back once more for it (task 569). For all the
+/// rest the vendor's own `stop_hook_active` stops a second round.
 ///
 /// It stands on the same line as the device guard (`--guard`), in a group of
 /// its own on `Stop`, synchronous, so the turn waits for its word. Nothing
@@ -113,7 +117,17 @@ struct SummaryStopGuard: Sendable {
               let sessionID = stop.sessionID, !sessionID.isEmpty
         else { return nil }
         let commented = comments?.takeAtHand(vendor: vendor, sessionID: sessionID, reader: reader)
-        guard stop.stopHookActive != true else { return commented.map(Self.sendBack) }
+        guard stop.stopHookActive != true else {
+            // A notice at hand came after the turn was sent back, and a
+            // message of the owner's may have come with it: asked of the
+            // answer only then, so once.
+            let mark = due?.take(vendor: vendor, sessionID: sessionID)
+            let unanswered = mark == nil ? nil : answer?.reasonAtTurnsEnd(
+                vendor: vendor, transcript: stop.transcriptPath, lastMessage: stop.lastAssistantMessage)
+            let again = [unanswered, summaryOwed(mark, stop, answered: unanswered == nil), commented]
+                .compactMap { $0 }
+            return again.isEmpty ? nil : Self.sendBack(again.joined(separator: "\n\n"))
+        }
         var reasons: [String] = []
         var answered = true
         if let unanswered = answer?.reasonAtTurnsEnd(
@@ -129,21 +143,7 @@ struct SummaryStopGuard: Sendable {
         if !owed.isEmpty {
             reasons.append(AgentNotices.feedDue(owed, answered: answered, in: language))
         }
-        var summary: String?
-        if let due, let mark = due.take(vendor: vendor, sessionID: sessionID) {
-            if !answered {
-                // Owed an answer as well: it is the turn's last message.
-                summary = AgentNotices.summaryDueWithAnswer(in: language)
-            } else if mark == Self.readyTurnMark {
-                if !Self.saysNothing(stop.lastAssistantMessage) {
-                    summary = AgentNotices.readyAgain(in: language)
-                }
-            } else if mark != Self.noticeTurnMark {
-                summary = AgentNotices.summaryDue(in: language)
-            } else if !Self.quiet(stop.lastAssistantMessage) {
-                summary = AgentNotices.summaryDueAfterNotice(in: language)
-            }
-        }
+        var summary = summaryOwed(due?.take(vendor: vendor, sessionID: sessionID), stop, answered: answered)
         if let wait = waitDue(vendor: vendor, input: input, askedAt: askedAt) {
             // One reason for the two fields: one call of the tool.
             summary = [summary, AgentNotices.waitingDue(
@@ -154,6 +154,22 @@ struct SummaryStopGuard: Sendable {
         if let commented { reasons.append(commented) }
         guard !reasons.isEmpty else { return nil }
         return Self.sendBack(reasons.joined(separator: "\n\n"))
+    }
+
+    /// What the turn is sent back with for the suggestions due by the notice
+    /// [mark]. [answered]: it owes no answer to a message of the owner's.
+    private func summaryOwed(_ mark: String?, _ stop: Stop, answered: Bool) -> String? {
+        guard let mark else { return nil }
+        // Owed an answer as well: it is the turn's last message.
+        guard answered else { return AgentNotices.summaryDueWithAnswer(in: language) }
+        switch mark {
+        case Self.readyTurnMark:
+            return Self.saysNothing(stop.lastAssistantMessage) ? nil : AgentNotices.readyAgain(in: language)
+        case Self.noticeTurnMark:
+            return Self.quiet(stop.lastAssistantMessage) ? nil : AgentNotices.summaryDueAfterNotice(in: language)
+        default:
+            return AgentNotices.summaryDue(in: language)
+        }
     }
 
     private struct WaitDue { let before: String? }

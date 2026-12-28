@@ -105,7 +105,10 @@ void main() {
           state: 'critical',
         ),
       ]),
-      ['Opens once the state is warning.', 'Opens as critical once the state is critical.'],
+      [
+        'Opens once the state is warning.',
+        'Opens as critical once the state is critical.',
+      ],
     );
   });
 
@@ -311,25 +314,28 @@ void main() {
     );
   });
 
-  test('copies said as one incident are counted and summed, not one process', () {
-    // Their sum is no one process's load: «the process was using 200%» would
-    // be read as one process burning two cores.
-    expect(
-      measurementSentence(en, [
-        const RuleMeasurement(
-          subject: RuleMeasurementSubject.forgottenProcesses,
-          unit: RuleThresholdUnit.count,
-          number: 2,
-        ),
-        const RuleMeasurement(
-          subject: RuleMeasurementSubject.forgottenProcessesCPU,
-          unit: RuleThresholdUnit.cores,
-          number: 2,
-        ),
-      ]),
-      '2 copies of the program; together they were using 200% of a core',
-    );
-  });
+  test(
+    'copies said as one incident are counted and summed, not one process',
+    () {
+      // Their sum is no one process's load: «the process was using 200%» would
+      // be read as one process burning two cores.
+      expect(
+        measurementSentence(en, [
+          const RuleMeasurement(
+            subject: RuleMeasurementSubject.forgottenProcesses,
+            unit: RuleThresholdUnit.count,
+            number: 2,
+          ),
+          const RuleMeasurement(
+            subject: RuleMeasurementSubject.forgottenProcessesCPU,
+            unit: RuleThresholdUnit.cores,
+            number: 2,
+          ),
+        ]),
+        '2 copies of the program; together they were using 200% of a core',
+      );
+    },
+  );
 
   test('a measured tree says its unit once', () {
     // The value already carries its unit — the sentence that adds another one
@@ -346,21 +352,24 @@ void main() {
     );
   });
 
-  test('a measured process is said as a process, not as the tree it was in', () {
-    // The tree has its own subject and its own sentence. Reading both as "the
-    // agent" would tell the owner his agent is at one and a half cores when
-    // what is there is one script the agent forgot.
-    expect(
-      measurementSentence(en, [
-        const RuleMeasurement(
-          subject: RuleMeasurementSubject.descendantCPU,
-          unit: RuleThresholdUnit.cores,
-          number: 1.5,
-        ),
-      ]),
-      'the process was using 150% of a core',
-    );
-  });
+  test(
+    'a measured process is said as a process, not as the tree it was in',
+    () {
+      // The tree has its own subject and its own sentence. Reading both as "the
+      // agent" would tell the owner his agent is at one and a half cores when
+      // what is there is one script the agent forgot.
+      expect(
+        measurementSentence(en, [
+          const RuleMeasurement(
+            subject: RuleMeasurementSubject.descendantCPU,
+            unit: RuleThresholdUnit.cores,
+            number: 1.5,
+          ),
+        ]),
+        'the process was using 150% of a core',
+      );
+    },
+  );
 
   test('settings keep a level this build cannot name', () {
     final settings = Settings.fromJson({
@@ -566,13 +575,264 @@ void main() {
 
     expect(
       tester
-          .widget<DropdownButton<RuleSensitivity>>(
-            find.byType(DropdownButton<RuleSensitivity>),
+          .widget<DropdownButton<RuleSensitivity?>>(
+            find.byType(DropdownButton<RuleSensitivity?>),
           )
           .value,
       RuleSensitivity.off,
     );
     helper.letGo('change_setting');
     await tester.pumpAndSettle();
+  });
+
+  group('the owner\'s own numbers of a rule (task 563)', () {
+    const rule = 'host_cpu_sustained';
+    const values = {'incidents.$rule.opens_at': 60};
+    Map<String, Object?> described({
+      String sensitivity = 'medium',
+      bool own = true,
+      String? ownGrade = 'medium',
+      List<double> marks = const [60, 50],
+      int hold = 90,
+    }) => {
+      'rules': [
+        {
+          'id': rule,
+          'sensitivities': ['off', 'low', 'medium', 'high'],
+          'sensitivity': sensitivity,
+          'hold_seconds': hold,
+          'cooldown_seconds': 900,
+          if (sensitivity != 'off')
+            'thresholds': [
+              for (final (index, mark) in marks.indexed)
+                {
+                  'role': index == 0 ? 'opens' : 'staysOpen',
+                  'unit': 'percentOfMachine',
+                  'number': mark,
+                },
+            ],
+          if (own) 'own_numbers': true,
+          'own_grade': ?(own ? ownGrade : null),
+        },
+      ],
+    };
+    const said =
+        'Opens at 60% of the machine. '
+        'Stays open until 50% of the machine. '
+        'The condition has to hold for 1 min 30 s first.';
+
+    late FakeHelper helper;
+    late AppController controller;
+
+    Future<void> open(
+      WidgetTester tester,
+      Map<String, Object?> rules, {
+      Map<String, int>? numbers = values,
+      Map<String, Object?>? settings,
+    }) async {
+      tester.view.physicalSize = const Size(1400, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      helper = FakeHelper();
+      FakeNativeHost()
+        ..reply('helperStatus', 'enabled')
+        ..reply('mainAppLoginStatus', 'not_registered')
+        ..reply('setMenuWords', null);
+      helper.reply('describe_rules', rules);
+      controller = AppController(
+        client: HelperClient(
+          transport: helper,
+          delay: helper.waitBeforeReconnect,
+        ),
+        clock: () => DateTime.parse(fixedCapturedAt),
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(CentreApp(controller: controller));
+      await tester.pumpAndSettle();
+      helper.publish(snapshotJson(helperValues: numbers, settings: settings));
+      await tester.pumpAndSettle();
+      controller.openSection(DashboardSection.settings);
+      await tester.pumpAndSettle();
+    }
+
+    DropdownButton<RuleSensitivity?> list(WidgetTester tester) =>
+        tester.widget(find.byType(DropdownButton<RuleSensitivity?>));
+    Finder numbers() => find.textContaining('Opens at');
+
+    testWidgets('are named in the list and said under the rule', (
+      tester,
+    ) async {
+      await open(tester, described());
+      expect(list(tester).value, isNull);
+      expect(list(tester).items, hasLength(5));
+      expect(find.text('Own numbers').hitTestable(), findsOneWidget);
+      expect(find.text(said), findsOneWidget);
+    });
+
+    testWidgets('are neither offered nor said where there are none, nor by '
+        'an earlier helper', (tester) async {
+      await open(tester, described(own: false), numbers: null);
+      expect(list(tester).value, RuleSensitivity.medium);
+      expect(list(tester).items, hasLength(4));
+      expect(numbers(), findsNothing);
+    });
+
+    testWidgets('go with a grade chosen, before the helper answers', (
+      tester,
+    ) async {
+      await open(tester, described());
+      helper.hold('change_setting');
+      await tester.tap(find.text('Own numbers').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Medium').last);
+      await tester.pumpAndSettle();
+      expect(
+        helper.requests.lastWhere((r) => r.type == 'change_setting').payload,
+        {'key': 'incidents.$rule', 'value': 'medium'},
+      );
+      expect(list(tester).value, RuleSensitivity.medium);
+      expect(numbers(), findsNothing);
+      // A snapshot from before the change says nothing of it, though the
+      // grade is the same there.
+      helper.publish(snapshotJson(helperValues: values));
+      await tester.pumpAndSettle();
+      expect(list(tester).value, RuleSensitivity.medium);
+
+      helper.reply('describe_rules', described(own: false, marks: [85, 75]));
+      helper.letGo('change_setting');
+      helper.publish(snapshotJson(helperValues: {}));
+      await tester.pumpAndSettle();
+      expect(list(tester).value, RuleSensitivity.medium);
+      expect(list(tester).items, hasLength(4));
+      expect(controller.loadBands, const LoadBands(retain: 75, trigger: 85));
+    });
+
+    testWidgets('come back when the helper refuses the grade', (tester) async {
+      await open(tester, described());
+      helper.refuse('change_setting', code: 'invalid_request', message: 'No.');
+      await tester.tap(find.text('Own numbers').hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('High').last);
+      await tester.pumpAndSettle();
+      expect(list(tester).value, isNull);
+      expect(find.text(said), findsOneWidget);
+    });
+
+    testWidgets('wait while the rule is off, and turn it on', (tester) async {
+      final off = {
+        ...settingsJson(),
+        'rule_sensitivities': {rule: 'off'},
+      };
+      await open(
+        tester,
+        described(sensitivity: 'off', ownGrade: 'high'),
+        settings: off,
+      );
+      expect(list(tester).value, RuleSensitivity.off);
+      expect(list(tester).items, hasLength(5));
+      expect(numbers(), findsNothing);
+
+      helper.hold('change_setting');
+      await tester.tap(find.text('Off').hitTestable().last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Own numbers').last);
+      await tester.pumpAndSettle();
+      expect(
+        helper.requests.lastWhere((r) => r.type == 'change_setting').payload,
+        {'key': 'incidents.$rule', 'value': 'high', 'keep_numbers': true},
+      );
+      // By the names the helper's own tests read it by.
+      final fixture = File('protocol/fixtures/requests/change_setting.jsonl')
+          .readAsLinesSync()
+          .map((line) => (jsonDecode(line) as Map)['payload'] as Map)
+          .singleWhere((payload) => payload.length == 3);
+      expect(fixture, {
+        'key': 'incidents.battery_low',
+        'value': 'medium',
+        'keep_numbers': true,
+      });
+      expect(list(tester).value, isNull, reason: 'at once');
+      helper.letGo('change_setting');
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('are read anew when a session names them', (tester) async {
+      await open(
+        tester,
+        described(own: false, marks: [85, 75], hold: 300),
+        numbers: {},
+      );
+      expect(controller.loadBands, const LoadBands(retain: 75, trigger: 85));
+      helper.reply('describe_rules', described());
+      helper.publish(snapshotJson(helperValues: values));
+      await tester.pumpAndSettle();
+      expect(list(tester).value, isNull);
+      expect(find.text(said), findsOneWidget);
+      // The chart turns by the same marks.
+      expect(controller.loadBands, const LoadBands(retain: 50, trigger: 60));
+    });
+  });
+
+  test('a wait is said once', () {
+    List<String> said(List<RuleThreshold> thresholds, int hold) => ruleNumbers(
+      en,
+      RuleDescription(
+        id: 'stuck_process',
+        sensitivities: const [],
+        sensitivityName: 'medium',
+        hold: Duration(seconds: hold),
+        cooldown: Duration.zero,
+        thresholds: thresholds,
+      ),
+    );
+    RuleThreshold wait(RuleThresholdRole role, double number) => RuleThreshold(
+      role: role,
+      unit: RuleThresholdUnit.seconds,
+      number: number,
+    );
+    expect(said([wait(RuleThresholdRole.holdsFor, 1800)], 1800), [
+      'Holds for 30 min without a break.',
+    ]);
+    expect(
+      said([
+        wait(RuleThresholdRole.waitsWhileWorking, 3600),
+        wait(RuleThresholdRole.waitsWhileIdle, 600),
+      ], 3600),
+      [
+        'Waits 1 h while the session is working.',
+        'Waits 10 min while the session is silent or gone.',
+      ],
+    );
+    expect(said([wait(RuleThresholdRole.opens, 60)], 60), ['Opens at 1 min.']);
+    expect(said([], 300), ['The condition has to hold for 5 min first.']);
+  });
+
+  test('a threshold is said to the last digit that was set', () {
+    RuleThreshold set(RuleThresholdUnit unit, double number) => RuleThreshold(
+      role: RuleThresholdRole.opens,
+      unit: unit,
+      number: number,
+    );
+    for (final (unit, number, said) in [
+      (RuleThresholdUnit.seconds, 10.0, '10 s'),
+      (RuleThresholdUnit.seconds, 90.0, '1 min 30 s'),
+      (RuleThresholdUnit.seconds, 120.0, '2 min'),
+      (RuleThresholdUnit.seconds, 3600.0, '1 h'),
+      (RuleThresholdUnit.seconds, 86400.0, '1 d'),
+      (RuleThresholdUnit.bytes, 1500.0 * 1024 * 1024, '1.46 GB'),
+      (RuleThresholdUnit.bytes, 1536.0 * 1024 * 1024, '1.5 GB'),
+      (RuleThresholdUnit.bytes, 750.0 * 1024 * 1024, '750 MB'),
+      (RuleThresholdUnit.bytes, 101.2 * 1024 * 1024 * 1024, '101.2 GB'),
+    ]) {
+      expect(thresholdSentences(en, [set(unit, number)]), ['Opens at $said.']);
+    }
+    // The lid held without an end has no time to warn of.
+    expect(
+      thresholdSentences(en, [
+        set(RuleThresholdUnit.percentOfCharge, 30),
+        set(RuleThresholdUnit.seconds, 0),
+      ]),
+      ['Opens at 30% of the charge.'],
+    );
   });
 }

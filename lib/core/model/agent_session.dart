@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../ipc/protocol_codec.dart';
+import 'codex_question.dart';
 import 'context_window.dart';
 import 'conversation.dart';
 import 'pending_picker.dart';
@@ -193,6 +194,7 @@ class AgentSession {
     this.changes,
     this.picker,
     this.consoleQuestions = const [],
+    this.codexQuestions = const [],
     this.contextWindow,
     this.unloaded,
     this.viewer,
@@ -569,6 +571,12 @@ class AgentSession {
   /// it takes several options.
   final List<PickerQuestion> consoleQuestions;
 
+  /// The questions codex asked while its turn goes on, those still open, the
+  /// earliest first: each asking apart, as it is answered
+  /// ([CodexQuestion]). Empty for the other agents, and from a helper too
+  /// old to say.
+  final List<CodexQuestion> codexQuestions;
+
   /// How full the session's context is, as its Claude Code status line or
   /// its codex thread's file last said; nothing before its first answer,
   /// from agy, or from a helper too old to say. See [ContextWindow].
@@ -730,6 +738,7 @@ class AgentSession {
     changes: changes,
     picker: picker,
     consoleQuestions: consoleQuestions,
+    codexQuestions: codexQuestions,
     contextWindow: measured ? contextWindow : null,
     unloaded: unloaded,
     viewer: viewer,
@@ -862,6 +871,7 @@ class AgentSession {
     changes: json['changes'] == null ? null : requiredInt(json, 'changes'),
     picker: PendingPicker.fromJson(json['picker']),
     consoleQuestions: PickerQuestion.listFromJson(json['console_questions']),
+    codexQuestions: CodexQuestion.listFromJson(json['codex_questions']),
     contextWindow: ContextWindow.fromJson(json['context_window']),
   );
 
@@ -925,6 +935,7 @@ class AgentSession {
       other.conversation == conversation &&
       other.picker == picker &&
       listEquals(other.consoleQuestions, consoleQuestions) &&
+      listEquals(other.codexQuestions, codexQuestions) &&
       other.changes == changes &&
       other.contextWindow == contextWindow &&
       other.unloaded == unloaded &&
@@ -990,6 +1001,7 @@ class AgentSession {
     changes,
     picker,
     Object.hashAll(consoleQuestions),
+    Object.hashAll(codexQuestions),
     contextWindow,
     unloaded,
     viewer,

@@ -65,22 +65,22 @@ right is one panel with a column of tab buttons at the window's edge:
 **Explorer** with the files of the console's folder, **Source Control** with
 the worktrees, the changed files and git, **Tracker** with the tasks of the
 console's project, **Routines** with its routines and **Queues** with its
-queues. The Source Control and Tracker buttons count the changed files and the
-open tasks, the Routines button the routines waiting for you or for your
-**Allow**, the Queues button the commands waiting for a place. A button opens
-its tab, and the open tab's button folds the panel away and brings it back. So
-do ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S and ⌃⌘U, also under **View → Panels**. Each project
-remembers its own tab. Drag a block by its heading to move it up, down, to the
-Agents panel or onto a tab's button, where the tab opens if you hold it a
-moment; the card that opens beside the heading moves it too. A click on the
-heading folds the block. The two arrows that show in the heading under the
-pointer give the block the whole height of the panel and leave the others their
-headings; a click on another heading moves the height there, and the same
-arrows bring every block back as it stood. Each project remembers how you left
-the blocks of Explorer, Source Control, Tracker and Routines. The Agents panel
-always stays. Closing the window leaves saqlume running: click its Dock icon to
-bring the window back. To have saqlume start with your Mac, use **Open at
-login** in the same section of the settings.
+queues, the heavy runs and the queues for the devices. The Source Control and
+Tracker buttons count the changed files and the open tasks, the Routines button
+the routines waiting for you or for your **Allow**, the Queues button the
+commands waiting for a place. A button opens its tab, and the open tab's button
+folds the panel away and brings it back. So do ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S and ⌃⌘U,
+also under **View → Panels**. Each project remembers its own tab. Drag a block
+by its heading to move it up, down, to the Agents panel or onto a tab's button,
+where the tab opens if you hold it a moment; the card that opens beside the
+heading moves it too. A click on the heading folds the block. The two arrows
+that show in the heading under the pointer give the block the whole height of
+the panel and leave the others their headings; a click on another heading moves
+the height there, and the same arrows bring every block back as it stood. Each
+project remembers how you left the blocks of Explorer, Source Control, Tracker
+and Routines. The Agents panel always stays. Closing the window leaves saqlume
+running: click its Dock icon to bring the window back. To have saqlume start
+with your Mac, use **Open at login** in the same section of the settings.
 
 **A project outside git.** Where neither the project's folder nor the one its
 session works in is in a git repository, the Source Control tab holds no blocks
@@ -449,25 +449,25 @@ its count of tasks after its cells. The session holding a task or leading an
 epic is named in its card, not on its row. The + of the Backlog makes an open
 task, the + of the Deferred a deferred one; the Archive has none. The funnel in
 the heading of these three ticks which tasks it shows: by tag, each with its
-count, and by kind. The magnifier opens a line that finds a task by its number
-or the words of its title. While the filter hides tasks the heading says how
-many, and an × in the heading shows them all again. A tag pressed on a row, in
-a card or in a tab keeps only that tag's tasks. The tasks are not dragged: the
-**Epic** line in a task's card and tab moves it into another epic or out of
-any. A task you create scrolls into view; if the filter hides it, a line under
-the heading says so and **Show** brings the usual filter back. Every block
-wears the band and the ground of a section of the Agents panel in the same
-colour. An epic stands in its block as a section inside another there: in the
-block's colour a step on, its ground a step stronger, no line round it; its
-tasks are rows on that ground, one right under another, as sessions in a
-section. A release stands in the **Releases** block the same way. A line round
-anything in the tracker's blocks is the blue frame of where you are. The words
-of a row lean toward the colour of what it stands on, as a row's in a section
-of the Agents panel: its block's colour, its epic's, or, in a release's
-section, that of the **Releases** block. Nothing quiet on a coloured plate
-keeps the grey: the pills **OPEN**, **WAITS**, **DEFERRED** and **CANCELLED**,
-the cards and their buttons lean to the plate's colour too, here, in a task's
-tab and at the top of the Conversation.
+count, and by kind. The magnifier opens a line that finds a task by its number,
+the words of its title or the values of its fields. While the filter hides
+tasks the heading says how many, and an × in the heading shows them all again.
+A tag pressed on a row, in a card or in a tab keeps only that tag's tasks. The
+tasks are not dragged: the **Epic** line in a task's card and tab moves it into
+another epic or out of any. A task you create scrolls into view; if the filter
+hides it, a line under the heading says so and **Show** brings the usual filter
+back. Every block wears the band and the ground of a section of the Agents
+panel in the same colour. An epic stands in its block as a section inside
+another there: in the block's colour a step on, its ground a step stronger, no
+line round it; its tasks are rows on that ground, one right under another, as
+sessions in a section. A release stands in the **Releases** block the same way.
+A line round anything in the tracker's blocks is the blue frame of where you
+are. The words of a row lean toward the colour of what it stands on, as a row's
+in a section of the Agents panel: its block's colour, its epic's, or, in a
+release's section, that of the **Releases** block. Nothing quiet on a coloured
+plate keeps the grey: the pills **OPEN**, **WAITS**, **DEFERRED** and
+**CANCELLED**, the cards and their buttons lean to the plate's colour too,
+here, in a task's tab and at the top of the Conversation.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
 its banner, opens it at its one place in the centre. One a session in
@@ -846,20 +846,48 @@ same day anywhere. `choice` is one of a list, and `choices` some of it, kept as
 their keys in the order of the list with `, ` between. `text` is one line of at
 most 200 characters. The options of a `choice` or `choices` are its lines
 `- <key>: <name>`, or `- <key>` for an option named by its key, at most 40; the
-header keeps the key, so an option's name changes freely too. The other lines
-of the section are a hint the session gets with the type. `row` shows the value
-in the task's row, for at most two fields of a type; `owner` leaves the field
-to you, and a session that sets it is refused. A type has at most 20 fields. An
-addition takes its base's fields in their order: a field with a key of the
-base's replaces that field whole in its place, a field with a new key comes
-after them, and `### {field: <key>, drop}` takes one of the base's away. Fields
-are declared in a type's own file only: a `{field: …}` section under the
-`# Task` of a workflow file or under a stage stays in the text, with a warning.
-A field that does not read, such as one with no kind, two kinds or a `choice`
-without options, is left out, and **Tracker workflow** and the project's page
-say why by its line; the type still applies. **View what applies** writes each
-type's fields as they apply, and the file of a new type says in its comment how
-to declare one.
+header keeps the key, so an option's name changes freely too. A line
+`- <pattern>: <address>` of a `text` field makes links of its numbers (below).
+The other lines of the section are a hint the session gets with the type. `row`
+shows the value in the task's row, for at most two fields of a type; `owner`
+leaves the field to you, and a session that sets it is refused. A type has at
+most 20 fields. An addition takes its base's fields in their order: a field
+with a key of the base's replaces that field whole in its place, a field with a
+new key comes after them, and `### {field: <key>, drop}` takes one of the
+base's away. Fields are declared in a type's own file, and an epic's under
+`# Epic` of the workflow file (below): a `{field: …}` section under its
+`# Task` or under a stage stays in the text, with a warning. A field that does
+not read, such as one with no kind, two kinds or a `choice` without options, is
+left out, and **Tracker workflow** and the project's page say why by its line;
+the type still applies. **View what applies** writes each type's fields as they
+apply, and the file of a new type says in its comment how to declare one.
+
+**A field's links.** A `text` field may say how a number in it opens:
+
+```markdown
+### Tickets {field: tickets, text, row}
+- TT-{n}: https://jira.example.com/browse/TT-{n}
+Keys in Jira, a comma between.
+
+### MR {field: mr, text, row}
+- !{n}: https://gitlab.example.com/app/-/merge_requests/{n}
+- api!{n}: https://gitlab.example.com/api/-/merge_requests/{n}
+```
+
+`{n}` stands for the digits, once in the pattern and as often as you like in
+the address, which begins with `http://` or `https://`; a pattern has no
+spaces, and a field has at most 10 of them. The value stays as it was,
+`!2409, api!3362`, and each number in it is a link of its own. A number stands
+apart from the words round it, so that `api!3362` is no `!3362` and `TT-3279a`
+no link. A whole address in a `text` field is a link with nothing declared. A
+line that has `{n}` but does not read stays in the hint, with a warning.
+
+**An epic's fields.** An epic has no type, so its fields are declared where its
+stages are: sections `### … {field: …}` under `# Epic` of
+`.tracker/workflow.md`, before its first stage. They read as a type's do, links
+and all, and in an addition they lie over the base's by the same rules. An
+epic's tab, card and row show them, you edit them in its tab, and a session
+sets them with `set_fields` and `epic`.
 
 The window shows a task's fields wherever the task stands. The fields marked
 `row` that have a value make a line under the task's title in every block, the
@@ -871,11 +899,22 @@ the tip. A press on a field of a live task edits it: a month's calendar for a
 date, with an item to take the date away; the options for a choice, the chosen
 one ticked; ticks that leave the menu open for choices; and a line in place of
 the value for text, sent with Return or when you leave it and taken back with
-Esc. An empty field shows its sign with a + for you to fill in; a tab that only
-shows, of an archived task or of one another session holds, hides its empty
-fields. A value that does not do, such as a day not of the calendar or an
-option the type's file no longer has, stands as written in a quiet colour with
-a warning sign, its tip says why, and the next edit replaces it.
+Esc. A link opens its page in the browser, in a row and a card too, and a value
+with links has a pencil after it for the edit; the tab of an archived task,
+which has no card, gives such a value whole. An empty field shows its sign with
+a + for you to fill in; a tab that only shows, of an archived task or of one
+another session holds, hides its empty fields. A value that does not do, such
+as a day not of the calendar or an option the type's file no longer has, stands
+as written in a quiet colour with a warning sign, its tip says why, and the
+next edit replaces it.
+
+The search of a block looks at the fields too, and so does a session's search
+of the archive and the deferred tasks. `#12` finds number 12 alone; `12` finds
+it and what has 12 as a whole number in a `text` field, so `3367` finds
+`TT-3367` and `!3367`, and `12` finds no date and no hour. Other words are
+looked for in the title, in the values and in the names of the options chosen.
+An epic is found by its own number, title and fields as well, whichever of its
+tasks are found.
 
 A block whose tasks' types have a date field has an order button in its
 heading: **By number**, as before, and an item for each date field, under its
@@ -1366,31 +1405,36 @@ or ⌘Return, answers. In a question of several choices your own answer goes
 beside the choices marked. Esc takes the question back from the session, as Esc
 in the terminal does: the turn stops and the session waits for your prompt.
 While the card stands, the prompt is hidden and keeps what you wrote, and the
-suggestions take no clicks. When the console asks a question of its own where
-its input line stood, as Claude Code does when it resumes a long conversation,
-or Codex with a numbered list, a line over the prompt says **The console is
-waiting for an answer to its question**, and a click on it shows the console.
-An answer or a decision on a task you press meanwhile waits for it, and so does
-a prompt you send to Claude Code, and the line says so, a prompt standing quiet
-under it till it goes: they are typed into the session once you answer the
-console and a compaction you chose there has ended. A session Claude Code
-unloaded comes up in seconds, or in minutes on a busy Mac: what you send it
-meanwhile — prompts, suggestions, tasks from the tracker — waits as long as it
-takes and goes by itself, one by one in your order. The line says **The session
-is still coming up**, the prompts waiting stand under it, and Esc takes them
-back into the field. A prompt to Codex comes back into the field, refused. An
-answer or a decision goes as a note if the console closes first, and a prompt
-comes back into the field. **All**, **Goals** and **Prompts**, in a row of
-their own under the summary, choose what the page shows, and a narrow map on
-its right marks the goals, the steps and your prompts: a click on a mark brings
-that place into sight. ⌘F finds words in it, in the console too, showing the
-Conversation with all its entries; it finds in a markdown file opened in a tab
-as well: every match is marked, Return and ⌘G go to the next one, Shift-Return
-and ⇧⌘G to the one before, and Esc closes the search with the match selected.
-⌘G and ⇧⌘G go on in the open Conversation from the console too, which keeps the
-keys. In the Conversation and in a task the search goes from the bottom up: the
-first match is the lowest one, and the next is above it. Conversations are kept
-on disk ([Privacy](#privacy)).
+suggestions take no clicks. Codex asks without stopping, so its question does
+not take the prompt: it stands as a line over it, **Codex asks: …**, and a
+click opens the same card. There Esc only folds it back, with what you marked,
+and you may answer some of the questions and leave the rest. The question goes
+when Codex ends its turn. If you have opened it in Codex's console, or begun a
+line there, answer in the console: saqlume types nothing over it. When the
+console asks a question of its own where its input line stood, as Claude Code
+does when it resumes a long conversation, or Codex with a numbered list, a line
+over the prompt says **The console is waiting for an answer to its question**,
+and a click on it shows the console. An answer or a decision on a task you
+press meanwhile waits for it, and so does a prompt you send to Claude Code, and
+the line says so, a prompt standing quiet under it till it goes: they are typed
+into the session once you answer the console and a compaction you chose there
+has ended. A session Claude Code unloaded comes up in seconds, or in minutes on
+a busy Mac: what you send it meanwhile — prompts, suggestions, tasks from the
+tracker — waits as long as it takes and goes by itself, one by one in your
+order. The line says **The session is still coming up**, the prompts waiting
+stand under it, and Esc takes them back into the field. A prompt to Codex comes
+back into the field, refused. An answer or a decision goes as a note if the
+console closes first, and a prompt comes back into the field. **All**,
+**Goals** and **Prompts**, in a row of their own under the summary, choose what
+the page shows, and a narrow map on its right marks the goals, the steps and
+your prompts: a click on a mark brings that place into sight. ⌘F finds words in
+it, in the console too, showing the Conversation with all its entries; it finds
+in a markdown file opened in a tab as well: every match is marked, Return and
+⌘G go to the next one, Shift-Return and ⇧⌘G to the one before, and Esc closes
+the search with the match selected. ⌘G and ⇧⌘G go on in the open Conversation
+from the console too, which keeps the keys. In the Conversation and in a task
+the search goes from the bottom up: the first match is the lowest one, and the
+next is above it. Conversations are kept on disk ([Privacy](#privacy)).
 
 At the top of the Conversation, over its page, the summary says what the
 session is doing: its goal, which the agent writes itself through saqlume's
@@ -1472,16 +1516,17 @@ accepting its trust prompt there would. Claude
 Code looks for a trust no higher than the root of the git repository a folder
 is in, so a new repository inside a trusted folder needs its own. The home
 folder has no such button: Claude Code never keeps its trust.
-A session working in a folder other than its heading's has a **+** of its
-own: it skips the picker and starts in that session's folder, under its
-login. The folder sign on a section's heading, and in the card of a session's
-row, opens that folder in Finder; in a session's console, so does ⌥⌘R. The
-**</>** in a session's card, and ⌘O or **File → Open in Code Editor** in its
-console, open the folder in a code editor: Visual Studio Code, Cursor,
-Windsurf, VSCodium, Antigravity IDE or Zed. Where Zed puts the folder, in a
-window of its own or beside the projects of the window in front, is Zed's own
-setting `default_open_behavior`. **Settings → Code editor** picks which
-editor, or has saqlume ask each time.
+A session working in a folder other than its heading's has a **+** of its own:
+it skips the picker and starts in that session's folder, under its login. The
+folder sign on a section's heading, and in the card of a session's row, opens
+that folder in Finder, and **</>** in a session's card opens it in a code
+editor: Visual Studio Code, Cursor, Windsurf, VSCodium, Antigravity IDE or Zed.
+⌥⌘R and ⌘O, or **File → Show in Finder** and **File → Open in Code Editor**, do
+the same for what the centre shows: a session, or a project on its page. The
+buttons name these keys only there. Where Zed puts the folder, in a window of
+its own or beside the projects of the window in front, is Zed's own setting
+`default_open_behavior`. **Settings → Code editor** picks which editor, or has
+saqlume ask each time.
 
 The sessions stand in sections by folder. Tags of your own group them further
 within a folder, «regression» or «next sprint», say: **Put under a tag** on a
@@ -1810,6 +1855,18 @@ when that did not work, or when an agent's own entries are not what this build
 writes. The row carries a wrench: one press repairs the hooks of every agent,
 the same as **Repair** in Settings.
 
+An agent run with a folder of settings of its own (`CLAUDE_CONFIG_DIR`,
+`CODEX_HOME`), for a second account say, does not read the usual hooks: it
+reads its own folder alone. Run a session in such a folder with no hooks of
+saqlume's, and saqlume says so once in a notification and by a row in
+**Alerts**; the × on the row means "do not offer". The folder gets a row of its
+own in Settings under its agent, where **Install** puts the hooks, the status
+line and saqlume's server there. saqlume puts no hooks into that folder without
+the press; hooks of its own that already stand there it keeps in repair by
+itself, as it does the usual ones. When Codex's `hooks.json` there is a link to
+another folder's file, saqlume does not change it: the row says where the link
+leads and has no buttons.
+
 agy keeps its hooks under a name, and saqlume writes one name of its own into
 `~/.gemini/config/hooks.json`; every other name in that file is left exactly as
 it was. It is the global file rather than a project one, because agy reads a
@@ -2082,21 +2139,22 @@ off its cable or an iPhone the block was told to forget, keeps a dimmed row
 under its serial or UDID while the lease lasts, so the lease can still be
 released. The time the lease ends comes with its day when that is not today.
 
-A phone a live agent session holds is taken back three ways. **Take now** ends
-the session's lease at once and leases the phone to you for four hours, past
-the queue. **Ask to hand it over, take it in 5 min** and **Ask to hand it over, next in line in 5 min** give the
-session five minutes to finish: its lease now ends five minutes from now, or sooner if it
-gives the phone back, and then the phone is yours, or goes to the first in the
-queue, or is free if nobody waits. Meanwhile the card says to whom the phone
-goes and by when, and **Take now** stays in it. The session is told that the
-phone was taken or is wanted back, and by when: saqlume's session opens as a
-press on its row opens it, and the words are typed into it and sent as your
-prompt. Where saqlume cannot type it, the guard hands the note to the session
-before its next Bash command instead, and that is all a session that is not
-saqlume's gets; either way the session hears it once. A session in
-the queue gets such a note when the phone is its for ten minutes. If its turn
-is over, saqlume types the note into its console instead, even while a job or
-subagents of the session still run, and a session of Claude Code with no
+A phone a live agent session holds is taken back three ways, from its card here
+or in the block **Device queues** (below). **Take now** ends the session's
+lease at once and leases the phone to you for four hours, past the queue. **Ask
+to hand it over, take it in 5 min** and **Ask to hand it over, next in line in
+5 min** give the session five minutes to finish: its lease now ends five
+minutes from now, or sooner if it gives the phone back, and then the phone is
+yours, or goes to the first in the queue, or is free if nobody waits. Meanwhile
+the card says to whom the phone goes and by when, and **Take now** stays in it.
+The session is told that the phone was taken or is wanted back, and by when:
+saqlume's session opens as a press on its row opens it, and the words are typed
+into it and sent as your prompt. Where saqlume cannot type it, the guard hands
+the note to the session before its next Bash command instead, and that is all a
+session that is not saqlume's gets; either way the session hears it once. A
+session in the queue gets such a note when the phone is its for ten minutes. If
+its turn is over, saqlume types the note into its console instead, even while a
+job or subagents of the session still run, and a session of Claude Code with no
 console in saqlume gets one opened out of sight. If the session is at work,
 asks you something or has your draft in its prompt, the note waits for that to
 be over. The session hears of the phone once. A hand-over under way is
@@ -2328,7 +2386,17 @@ finish, new ones get no place until you let it go. A command that runs can be
 stopped from its row, one that waits is moved up or down from its card. The
 card beside a queue's heading says when and by which words of yours it was
 allowed, and removes the queue once it is empty. While a project has no queues,
-the tab says so.
+the block says so.
+
+The queues of the whole Mac stand under them, whatever project is in the
+centre, and only while they are in use: **Runs** while a heavy run goes or
+waits, a command runs past the queue, or you hold the queue, and **Device
+queues** while a phone, an emulator or a simulator is held. **Device queues**
+gives each held device a section with who holds it, in which project and until
+when, whether it is being handed over, and who waits for it in order. A press
+on a session opens it; the card beside a row says until when each one waits and
+has the buttons of the phone's card in **Devices**. A device nobody holds is
+not there: take it for yourself in **Devices**.
 
 A command stands in a queue through the same wrapper as a heavy run:
 
@@ -2458,18 +2526,28 @@ them are:
 - how often the machine is looked at, and how long the measurements and the
   incidents are kept.
 
-Two of them can go together: the longest lease is never shorter than the usual
-one. The session is told which other setting is in the way, and changes both if
-that is what you want. A shorter time to keep something deletes what is older
-for good, so the session first tells you what will go. When you raise the
-charge the lid is let go at above what the battery has now, a shut Mac goes to
-sleep two minutes later, and the notification comes first.
+A shorter time to keep something deletes what is older for good, so the session
+first tells you what will go. When you raise the charge the lid is let go at
+above what the battery has now, a shut Mac goes to sleep two minutes later, and
+the notification comes first.
 
 Some settings go together. Name one, and saqlume works out the other, and the
 session tells you what it was and what it became. Say "let the lid go at 30%",
 and the lid is held again from 35%; say "a phone for an hour at the longest",
 and the usual lease shortens to an hour too. Name both, and both are as you
 said.
+
+When an alert comes is a matter of numbers as well. **Low**, **Medium** and
+**High** in **Settings → Alerts** are ready sets of them, and you can name your
+own instead: "tell me when the processor is above 60%", "wait 15 minutes before
+you call a process stuck", "tell me about the disk under 50 GB". The rule then
+stands at **Own numbers** in the settings, with everything it goes by under its
+description, and the explanation of an alert says the same. The number you did
+not name is worked out or stays as it was. The disk is judged by gigabytes and
+by percent, whichever comes first; name one, and the session turns the other
+off and tells you so. Choosing **Low**, **Medium** or **High** again takes your
+numbers back. **Off** keeps them, and **Own numbers** in the same list turns
+the rule on with them.
 
 Four settings change only at your press: whether agents may run commands,
 whether they may take pictures, monitoring, and how long the buttons of a

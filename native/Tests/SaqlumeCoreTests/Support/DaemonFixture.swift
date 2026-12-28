@@ -420,6 +420,10 @@ final class DaemonFixture: @unchecked Sendable {
             codexTurns: codexTurns,
             embeddedHookURL: embeddedHookURL,
             hookEditor: hookConfigurationEditor ?? hookEditor,
+            // The cases' folders are temporary ones, which nobody is told of.
+            agentFolderRules: { [root] in
+                AgentFolderRules(home: root.appendingPathComponent("home"), data: $0, temporary: [])
+            },
             hookPrewarm: hookPrewarm,
             installsHooksOnFirstLaunch: installsHooksOnFirstLaunch,
             bridgeSettleDelay: .zero,
@@ -1508,11 +1512,11 @@ final class FixtureOwnerCommands: OwnerShellCommandReading, @unchecked Sendable 
     /// [text] of [kind] written at [at].
     func wrote(
         _ kind: ConversationSaid.Kind, _ text: String, at: Date, vendor: AgentVendor, sessionID: String,
-        asks: Bool = false
+        asks: Bool = false, ask: CodexAsk? = nil
     ) {
         lock.withLock {
             waiting["\(vendor.rawValue):\(sessionID)", default: []]
-                .append(.init(kind: kind, text: text, at: at, asks: asks))
+                .append(.init(kind: kind, text: text, at: at, asks: asks, ask: ask))
         }
     }
 

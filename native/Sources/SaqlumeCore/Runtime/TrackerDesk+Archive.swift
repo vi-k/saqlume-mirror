@@ -1577,7 +1577,7 @@ extension TrackerDesk {
         row.type = ownCycle ? nil : item.type
         if !ownCycle { row.alsoIn = item.alsoIn ?? [] }
         row.tags = item.tags
-        row.fields = ownCycle ? [:] : item.fields
+        row.fields = item.isRelease ? [:] : item.fields
         row.cycle = cycle
         row.stage = item.stage
         row.entered = item.entered
@@ -1657,8 +1657,8 @@ extension TrackerDesk {
         if row.kind == .task {
             row.type = doc.taskType
             row.tags = doc.tags
-            row.fields = doc.fields
         }
+        if row.kind == .task || row.kind == .epic { row.fields = doc.fields }
         row.cycle = archiveStages(of: kind, type: row.type, in: workflow)
         row.stage = doc.stage
         row.entered = doc.entered

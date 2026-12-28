@@ -169,6 +169,57 @@ void main() {
       );
     });
 
+    // Task 518: codex 0.180.0's own pictures of it
+    // (`async_questions/snapshots`). One with no ways has no `›` of its own,
+    // and the message above read as the composer: what was pasted went into
+    // the question as its answer.
+    test('a question raised while its turn goes on, by the keys under it', () {
+      for (final question in [
+        [
+          '› Перенеси журнал',
+          '',
+          '  1 of 2',
+          '',
+          '  Как назвать таблицу?',
+          '',
+          '  Type your answer',
+          '',
+          '  enter submit   ⌃] skip   ⇧→ main prompt',
+          '  ⇧← next question',
+        ],
+        ['  Second', '', '  › 1. Other', '', '  enter submit   ⌃] skip'],
+        // The owner's own words under «Other», and the owner's own keys.
+        ['  Second', '  › своё слово', '', '  f9 submit   ⌃] skip'],
+        // Wrapped in a narrow window.
+        [
+          '› Перенеси',
+          '  Second',
+          '  Type your answer',
+          '  enter submit',
+          '  ⌃] skip',
+        ],
+      ]) {
+        final screen = drawn(question);
+        expect(showsCodexQuestion(screen), isTrue, reason: '$question');
+        expect(showsCodexComposer(screen), isFalse, reason: '$question');
+      }
+      // One not raised leaves the composer be, and so do the owner's words.
+      final folded = drawn([
+        '  1 question  ⇧← to answer',
+        '',
+        '› Ask Codex to do anything',
+        '  ? for shortcuts',
+      ]);
+      expect(showsCodexQuestion(folded), isFalse);
+      expect(showsCodexComposer(folded), isTrue);
+      expect(
+        showsCodexComposer(
+          drawn(['› press submit to skip it', '  ? for help']),
+        ),
+        isTrue,
+      );
+    });
+
     test('not its list of agents, which is codex left', () {
       final list = drawn([
         '  Agent command center  Group: Project  g',
@@ -221,6 +272,13 @@ void main() {
         isTrue,
       );
       expect(showsCodexDraft(drawn([bold, '', '  gpt-6 high'])), isFalse);
+      // Blank lines of the draft's own over its words, codex's cursor after
+      // them (the review of task 518, finding 4); the footer is no draft.
+      for (final (words, held) in [('  then this', true), ('', false)]) {
+        final screen = drawn([bold, '', '', words, '', '  gpt-6 high'])
+          ..write('\x1b[4;12H');
+        expect(showsCodexDraft(screen), held, reason: words);
+      }
     });
 
     test('the composer is the last `›` line: a sent message above it is no '

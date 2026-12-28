@@ -24,6 +24,16 @@ enum HelperNumber {
   /// The number in force of [said], the snapshot's `helper_values`.
   int of(Map<String, int>? said) => said?[key] ?? byDefault;
 
+  /// Those of [said] the owner named for the rule [ruleId], or for any rule
+  /// with none given: they are there only while they are named (task 563).
+  static Map<String, int> ofRules(Map<String, int>? said, [String? ruleId]) {
+    final prefix = ruleId == null ? 'incidents.' : 'incidents.$ruleId.';
+    return {
+      for (final MapEntry(:key, :value) in (said ?? const {}).entries)
+        if (key.startsWith(prefix)) key: value,
+    };
+  }
+
   static Map<String, int>? fromJson(Object? json) => switch (json) {
     final Map<String, Object?> values => {
       for (final MapEntry(:key, :value) in values.entries)

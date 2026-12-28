@@ -481,6 +481,23 @@ final class _ShellViewState extends State<ShellView> {
     List<String> images = const [],
     void Function()? onDropped,
   }) {
+    // The answers to a question of codex's go by themselves: it goes right
+    // after their Return (the review of task 518, finding 1).
+    if (terminal.taskAlone && showsCodexComposer(terminal.shell.terminal)) {
+      terminal.afterTask((open) {
+        final went =
+            open &&
+            _sendTo(
+              terminal,
+              session,
+              text,
+              images: images,
+              onDropped: onDropped,
+            );
+        if (!went) onDropped?.call();
+      });
+      return true;
+    }
     final key = switch (session) {
       final session? => sentKeyOf(session),
       null => null,

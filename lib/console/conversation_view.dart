@@ -24,6 +24,7 @@ import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../core/model/agent_session.dart';
+import '../core/model/codex_question.dart';
 import '../core/model/conversation.dart';
 import '../core/model/pending_picker.dart';
 import '../core/model/picker_questions.dart';
@@ -50,6 +51,7 @@ import '../tracker/tracker_numbers.dart';
 import '../tracker/tracker_page.dart'
     show trackerPictureColumns, trackerPictureFill;
 import 'chosen_ways.dart';
+import 'codex_question_foot.dart';
 import 'console_font.dart';
 import 'console_link.dart';
 import 'console_palette.dart';
@@ -100,6 +102,9 @@ class ConversationView extends StatefulWidget {
     this.heldTasks,
     this.onAnswerPicker,
     this.onDeclinePicker,
+    this.onAnswerCodex,
+    this.onCodexAnswersBack,
+    this.onKeysToPrompt,
     this.pickerDrafts,
     this.pickerKeys,
     this.sent,
@@ -162,6 +167,21 @@ class ConversationView extends StatefulWidget {
   /// its card ([PickerCard.onDecline]); whether the picker took it, null
   /// when it did not reach it. None, and Esc does nothing to the card.
   final Future<bool?> Function(PendingPicker picker)? onDeclinePicker;
+
+  /// Sends the owner's answers to a question codex asked while it works on
+  /// ([CodexQuestionFoot.onAnswer]). None, codex runs in no terminal of the
+  /// window, and its question is only told of.
+  final Future<bool?> Function(CodexQuestion question, List<String?> answers)?
+  onAnswerCodex;
+
+  /// Has such answers taken back after their card went
+  /// ([CodexQuestionFoot.onBack]).
+  final bool Function(CodexQuestion question, List<String?> answers)?
+  onCodexAnswersBack;
+
+  /// Gives the keys to the prompt under the page, a question of codex's
+  /// folded or answered.
+  final VoidCallback? onKeysToPrompt;
 
   /// Where the picker's card keeps what the owner marked and typed over a
   /// restart of the window ([PickerCard.drafts]).
@@ -2416,7 +2436,39 @@ class _ConversationViewState extends State<ConversationView> {
   Widget _withPicker(Widget page) {
     final picker = widget.session.picker;
     final answer = widget.onAnswerPicker;
-    if (picker == null || answer == null) return page;
+    if (picker == null || answer == null) {
+      if (widget.session.codexQuestions.isEmpty) return page;
+      return _withFoot(
+        page,
+        CodexQuestionFoot(
+          key: ValueKey('codex-question-${widget.session.id}'),
+          session: widget.session,
+          onAnswer: widget.onAnswerCodex,
+          onBack: widget.onCodexAnswersBack,
+          drafts: widget.pickerDrafts,
+          onKeysBack: widget.onKeysToPrompt,
+        ),
+      );
+    }
+    return _withFoot(
+      page,
+      PickerCard(
+        key: ValueKey(picker.id),
+        picker: picker,
+        drafts: widget.pickerDrafts,
+        keys: widget.pickerKeys,
+        heldFor: widget.session.id,
+        onAnswer: (answers) => answer(picker, answers),
+        onDecline: switch (widget.onDeclinePicker) {
+          final decline? => () => decline(picker),
+          null => null,
+        },
+      ),
+    );
+  }
+
+  /// [page] with [foot] under it, no higher than most of the place.
+  Widget _withFoot(Widget page, Widget foot) {
     return LayoutBuilder(
       builder: (context, place) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2429,18 +2481,7 @@ class _ConversationViewState extends State<ConversationView> {
             // некрасиво» (the owner, 2026-12-02).
             child: SingleChildScrollView(
               physics: const ClampingScrollPhysics(),
-              child: PickerCard(
-                key: ValueKey(picker.id),
-                picker: picker,
-                drafts: widget.pickerDrafts,
-                keys: widget.pickerKeys,
-                heldFor: widget.session.id,
-                onAnswer: (answers) => answer(picker, answers),
-                onDecline: switch (widget.onDeclinePicker) {
-                  final decline? => () => decline(picker),
-                  null => null,
-                },
-              ),
+              child: foot,
             ),
           ),
         ],

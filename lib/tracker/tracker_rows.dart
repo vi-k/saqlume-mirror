@@ -29,6 +29,7 @@ import 'task_send.dart';
 import 'tracker_book.dart';
 import 'tracker_card.dart';
 import 'tracker_comments_first.dart';
+import 'tracker_field_line.dart';
 import 'tracker_filter.dart';
 import 'tracker_item_block.dart' show trackerItemBlock;
 import 'tracker_model.dart';
@@ -128,6 +129,7 @@ TrackerFilter trackerFilterOf(
     shelf,
   ),
   dates: TrackerDateFields.of(list.workflow),
+  workflow: list.workflow,
   today: today,
 );
 
@@ -208,6 +210,7 @@ class TrackerRows extends StatefulWidget {
     this.onCardChanged,
     this.onCloseCard,
     this.onOpenItem,
+    this.onAddress,
   });
 
   /// The project's folder, or one of its worktrees: the book tells its main
@@ -264,6 +267,9 @@ class TrackerRows extends StatefulWidget {
   /// them: the task «A task for later» made of an offer in another project
   /// (task 167).
   final void Function(String project, int number)? onOpenItem;
+
+  /// Opens a page of the web a field's value links (task 492).
+  final ValueChanged<Uri>? onAddress;
 
   /// The id of the card of the task in [folder], drawn in [view]'s block.
   /// Each view has ids of its own: the blocks share the panel, and a block
@@ -329,6 +335,7 @@ class TrackerHeldCards extends StatefulWidget {
     this.onSend,
     this.onAdd,
     this.onOpenItem,
+    this.onAddress,
     required this.builder,
   });
 
@@ -346,6 +353,9 @@ class TrackerHeldCards extends StatefulWidget {
 
   /// Opens the tab of item [number] of [project] ([TrackerRows.onOpenItem]).
   final void Function(String project, int number)? onOpenItem;
+
+  /// Opens a page of the web a field's value links ([TrackerRows.onAddress]).
+  final ValueChanged<Uri>? onAddress;
 
   final Widget Function(BuildContext context, TrackerCardsOf? cards) builder;
 
@@ -402,6 +412,9 @@ class _TrackerHeldCardsState extends State<TrackerHeldCards>
 
   @override
   ValueChanged<int>? get _openTask => null;
+
+  @override
+  ValueChanged<Uri>? get _onAddress => widget.onAddress;
 
   @override
   void Function(String project, int number)? get _openItem => widget.onOpenItem;
@@ -633,6 +646,9 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
   /// Opens the tab of a task by its number, a waiting task's card linking
   /// what it waits on (task 135); none, its numbers are no links.
   ValueChanged<int>? get _openTask;
+
+  /// Opens a page of the web a field's value links ([TrackerRows.onAddress]).
+  ValueChanged<Uri>? get _onAddress;
 
   /// Opens the tab of item [number] of [project], another project's among
   /// them ([TrackerRows.onOpenItem]).
@@ -1440,6 +1456,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final lead = epic.closed == null ? _holderOf(epic) : null;
     final writes = !epic.duplicate && !epic.headerBroken;
     return TrackerEpicCard(
+      onAddress: _onAddress,
       tint: tint,
       ground: ground,
       onOffers: writes
@@ -1601,6 +1618,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
     final writes = !item.duplicate && !item.headerBroken;
     final list = _book.list(_project);
     return TrackerTaskCard(
+      onAddress: _onAddress,
       tint: tint,
       ground: ground,
       item: item,
@@ -1939,6 +1957,9 @@ class _TrackerRowsState extends State<TrackerRows>
 
   @override
   ValueChanged<int>? get _openTask => widget.onOpen;
+
+  @override
+  ValueChanged<Uri>? get _onAddress => widget.onAddress;
 
   @override
   void Function(String project, int number)? get _openItem => widget.onOpenItem;
@@ -3403,6 +3424,15 @@ class _TrackerRowsState extends State<TrackerRows>
             ),
           ),
         ?lead,
+        ?_fieldLine(
+          context,
+          words,
+          epic.number,
+          null,
+          epic.fields,
+          tint: tint,
+          epic: true,
+        ),
         // Its own open offers wait for the owner, as a task's do: the epic
         // does not close until each is decided (task 167).
         if (epic.waitingOffers.isNotEmpty)
@@ -4176,7 +4206,8 @@ class _TrackerRowsState extends State<TrackerRows>
   /// The values of the fields of task [number] of [type] marked to show in
   /// its row (task 425), among [values], in the order its type declares
   /// them, a ` · ` between: one line under its title, as small and quiet as
-  /// its tags, cut short at its end, pressed for nothing. A value that does
+  /// its tags, cut short at its end; a number of it that opens a page takes a
+  /// press ([TrackerFieldLine]), the rest is the row's. A value that does
   /// not do for its field stands as written, quieter, after a warning. None
   /// when none has a value: the row is as it was.
   Widget? _fieldLine(
@@ -4186,12 +4217,14 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerTypeKey? type,
     Map<String, String> values, {
     required Color tint,
+    bool epic = false,
   }) {
     final shown = trackerFieldsWithValues(
       _book.list(_project)?.workflow,
       type,
       values,
       rowOnly: true,
+      epic: epic,
     );
     if (shown.isEmpty) return null;
     final theme = Theme.of(context);
@@ -4203,44 +4236,42 @@ class _TrackerRowsState extends State<TrackerRows>
     final today = clock.now();
     return Padding(
       padding: const EdgeInsets.only(top: 1),
-      child: Text.rich(
-        key: ValueKey('tracker-fields-$number'),
-        TextSpan(
-          children: [
-            for (final (index, (:field, :reading)) in shown.indexed) ...[
-              if (index > 0) const TextSpan(text: ' · '),
-              if (reading is TrackerFieldBad) ...[
-                WidgetSpan(
-                  alignment: PlaceholderAlignment.middle,
-                  child: Padding(
-                    padding: const EdgeInsets.only(right: 2),
-                    child: AgentMark(
-                      AgentSign.warning,
-                      size: (style?.fontSize ?? 11) - 1,
-                      color: quiet,
-                    ),
-                  ),
-                ),
-                TextSpan(
-                  text: reading.raw,
-                  style: TextStyle(color: quiet.withValues(alpha: 0.75)),
-                ),
-              ] else
-                TextSpan(
-                  text: trackerFieldShown(
-                    field,
-                    reading,
-                    locale: words.localeName,
-                    today: today,
-                  ),
-                ),
-            ],
-          ],
-        ),
+      child: TrackerFieldLine(
+        textKey: ValueKey('tracker-fields-$number'),
+        onAddress: widget.onAddress,
         maxLines: 1,
-        softWrap: false,
-        overflow: TextOverflow.ellipsis,
         style: style,
+        spans: (linked) => [
+          for (final (index, (:field, :reading)) in shown.indexed) ...[
+            if (index > 0) const TextSpan(text: ' · '),
+            if (reading is TrackerFieldBad) ...[
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 2),
+                  child: AgentMark(
+                    AgentSign.warning,
+                    size: (style?.fontSize ?? 11) - 1,
+                    color: quiet,
+                  ),
+                ),
+              ),
+              TextSpan(
+                text: reading.raw,
+                style: TextStyle(color: quiet.withValues(alpha: 0.75)),
+              ),
+            ] else
+              ...linked(
+                field,
+                trackerFieldShown(
+                  field,
+                  reading,
+                  locale: words.localeName,
+                  today: today,
+                ),
+              ),
+          ],
+        ],
       ),
     );
   }
@@ -4457,19 +4488,33 @@ class _TrackerRowsState extends State<TrackerRows>
           // archived task's sign of its kind (the review of task 245,
           // finding 6).
           epic: tint,
-          child: Builder(
-            builder: (context) => TrackerFirstLineBeside(
-              text: row.title,
-              style: title,
-              besideWidth: trackerPillWidth(context, says),
-              beside: TrackerPill(
-                key: ValueKey('tracker-epic-pill-${row.number}'),
-                words: says,
-                colour: trackerEpicColour(theme, TrackerEpicState.closed),
-                dim: true,
-                onPlate: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Builder(
+                builder: (context) => TrackerFirstLineBeside(
+                  text: row.title,
+                  style: title,
+                  besideWidth: trackerPillWidth(context, says),
+                  beside: TrackerPill(
+                    key: ValueKey('tracker-epic-pill-${row.number}'),
+                    words: says,
+                    colour: trackerEpicColour(theme, TrackerEpicState.closed),
+                    dim: true,
+                    onPlate: true,
+                  ),
+                ),
               ),
-            ),
+              ?_fieldLine(
+                context,
+                words,
+                row.number,
+                null,
+                row.fields,
+                tint: tint,
+                epic: true,
+              ),
+            ],
           ),
         ),
       ),

@@ -111,12 +111,16 @@ final class HelperCommandTests: XCTestCase {
         let home = URL(fileURLWithPath: "/home/a")
         let places = HelperPlaces.fromEnvironment([:], home: home, uid: 1000)
         let done = HelperInstaller.Uninstalled(
-            places: places, wasInstalled: true, telegramLeft: "locked", claudeServer: .left, trashed: false)
+            places: places, wasInstalled: true, telegramLeft: "locked", hooksLeft: ["/home/a/claude-2"],
+            claudeServer: .left, trashed: false)
 
         XCTAssertEqual(HelperCommand.said(.success(done), json: false, home: home), .init(out: """
             Saqlume helper is removed, with its hooks.
             Left: a Telegram token may still be in your wallet, which is locked.
               Unlock it and delete "Saqlume: telegram.bot-token.v1".
+            Left: hooks may still stand in these folders, whose settings cannot be read or changed.
+              Take the entries with saqlume-hook out by hand:
+              ~/claude-2
             Left: Claude Code still lists the saqlume MCP server. Remove it with:
               claude mcp remove --scope user saqlume
             Your data stays in ~/.local/share/saqlume.
@@ -127,6 +131,7 @@ final class HelperCommandTests: XCTestCase {
         XCTAssertEqual(object["result"] as? String, "uninstalled")
         XCTAssertEqual(object["telegram_left"] as? String, "locked")
         XCTAssertEqual(object["claude_server_left"] as? Bool, true)
+        XCTAssertEqual(object["hooks_left"] as? [String], ["/home/a/claude-2"])
 
         let refused = HelperCommand.said(
             .failure(.trashElsewhere(path: "/mnt/data/saqlume")), json: false, home: home)

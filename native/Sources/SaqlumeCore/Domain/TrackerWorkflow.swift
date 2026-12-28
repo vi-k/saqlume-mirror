@@ -230,12 +230,15 @@ struct TrackerWorkflow: Equatable, Sendable {
     /// The project's other repositories (`# Repositories`, task 469), nil
     /// without the heading; heeded as [sessions] are.
     let repositories: TrackerRepositories?
+    /// The fields an epic has (task 492), the sections `### … {field: …}`
+    /// under `# Epic` before its first stage, as built over its base's.
+    let epicFields: [TrackerTypeField]
 
     init(
         version: Int?, firstThing: String, cycles: [TrackerCycleKind: TrackerCycle],
         releases: TrackerReleases, warnings: [TrackerWorkflowIssue], offered: [TrackerTypeKey]? = nil,
         taskLook: TrackerTypeHeader? = nil, sessions: TrackerSessionNaming? = nil,
-        repositories: TrackerRepositories? = nil
+        repositories: TrackerRepositories? = nil, epicFields: [TrackerTypeField] = []
     ) {
         self.version = version
         self.firstThing = firstThing
@@ -246,6 +249,7 @@ struct TrackerWorkflow: Equatable, Sendable {
         self.taskLook = taskLook
         self.sessions = sessions
         self.repositories = repositories
+        self.epicFields = epicFields
     }
 
     static let maximumBytes = 65_536
@@ -298,7 +302,7 @@ extension TrackerWorkflow {
         TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases,
             warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook,
-            sessions: sessions, repositories: repositories)
+            sessions: sessions, repositories: repositories, epicFields: epicFields)
     }
 }
 
@@ -1053,11 +1057,12 @@ enum TrackerWorkflowReading {
     }
 
     /// A field's section anywhere but under the `#` heading of a type's own
-    /// file: no field, and its lines stay where they stand (task 425).
+    /// file or of the epic cycle: no field, and its lines stay where they stand (task 425).
     static func strayField(line: Int) -> TrackerWorkflowIssue {
         TrackerWorkflowIssue(
             line: line,
-            message: "A field is declared under the # heading of a type's file, types/<key>.md; it stays in the text.")
+            message: "A field is declared under the # heading of a type's file, types/<key>.md, or under # Epic of the "
+                + "workflow, before the first stage; it stays in the text.")
     }
 
     static func strayTypeSection(line: Int) -> TrackerWorkflowIssue {
@@ -1075,9 +1080,12 @@ enum TrackerWorkflowReading {
     }
 
     /// Warns of each type section among a cycle's own lines (a `#` heading's
-    /// body before its first stage): those lines are no text of anything.
-    static func warnTypeSectionsInCycle(_ heading: TrackerWorkflowHeading, warn: Warn) {
-        for chunk in heading.chunks {
+    /// body before its first stage): those lines are no text of anything. A
+    /// field's among an epic's are its fields (task 492).
+    static func warnTypeSectionsInCycle(
+        _ heading: TrackerWorkflowHeading, of kind: TrackerCycleKind, warn: Warn
+    ) {
+        for chunk in heading.chunks where !(kind == .epic && chunk.field) {
             if let opened = chunk.typed {
                 let issue = chunk.field ? strayField(line: opened.line) : typeSectionInCycle(line: opened.line)
                 warn(opened.line, issue.message)
@@ -1318,6 +1326,7 @@ private struct Parser {
         var taskLook: TrackerTypeHeader?
         var sessions: TrackerSessionNaming?
         var repositories: TrackerRepositories?
+        var epicFields: [TrackerTypeField] = []
         var draft: Draft?
         var skipping = false
 
@@ -1390,7 +1399,14 @@ private struct Parser {
                 draft = Draft(kind: kind, line: heading.line)
                 // A cycle's own lines are no text of anything; a type
                 // section among them still warns.
-                TrackerWorkflowReading.warnTypeSectionsInCycle(heading, warn: { warn($0, $1) })
+                TrackerWorkflowReading.warnTypeSectionsInCycle(heading, of: kind, warn: { warn($0, $1) })
+                if kind == .epic {
+                    let declared = TrackerTypeField.declared(in: heading.chunks, warn: { warn($0, $1) })
+                    epicFields = TrackerTypeField.limited(
+                        TrackerTypeField.composed(
+                            base: [], own: declared.own, drops: declared.drops, warn: { warn($0, $1) }),
+                        of: "An epic", warn: { warn($0.line, $1) })
+                }
                 continue
             }
 
@@ -1462,6 +1478,6 @@ private struct Parser {
                 version: version, firstThing: firstThing, cycles: cycles,
                 releases: cycles[.release] == nil ? .none : (releases ?? .accumulate),
                 warnings: warnings, offered: offered, taskLook: taskLook, sessions: sessions,
-                repositories: repositories))
+                repositories: repositories, epicFields: epicFields))
     }
 }

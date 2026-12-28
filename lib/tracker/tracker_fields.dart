@@ -34,21 +34,27 @@ enum TrackerFieldKind {
 /// the [name] the window shows.
 typedef TrackerFieldOption = ({String key, String name});
 
+/// How a number of a `text` field's value opens (task 492): `{n}` of
+/// [pattern] is its digits, the rest its letters as they stand, and they
+/// take the place of each `{n}` of [address], a page of the web.
+typedef TrackerFieldLink = ({String pattern, String address});
+
 /// The most characters a value of text holds, the helper's
 /// `TrackerTypeField.longestText`.
 const trackerFieldLongestText = 200;
 
 /// A field a type declares, as the helper's summary says it: its [key],
 /// its [name] as its file writes it, its [kind], the [options] of a choice
-/// in their order, whether its value shows in a task's row ([row]) and
-/// whether only the owner edits it ([owner]), and its [hint], the text
-/// under its heading.
+/// in their order, the [links] of a text's numbers, whether its value shows
+/// in a task's row ([row]) and whether only the owner edits it ([owner]),
+/// and its [hint], the text under its heading.
 final class TrackerTypeFieldDecl {
   const TrackerTypeFieldDecl({
     required this.key,
     required this.name,
     required this.kind,
     this.options = const [],
+    this.links = const [],
     this.row = false,
     this.owner = false,
     this.hint = '',
@@ -80,6 +86,16 @@ final class TrackerTypeFieldDecl {
               },
             ),
       ]),
+      links: List.unmodifiable(<TrackerFieldLink>[
+        for (final link in (json['links'] as List<Object?>? ?? const []))
+          if (link
+              case {
+                'pattern': final String pattern,
+                'address': final String address,
+              }
+              when pattern.split(_linkNumber).length == 2)
+            (pattern: pattern, address: address),
+      ]),
       row: json['row'] == true,
       owner: json['owner'] == true,
       hint: json['hint'] as String? ?? '',
@@ -90,6 +106,9 @@ final class TrackerTypeFieldDecl {
   final String name;
   final TrackerFieldKind kind;
   final List<TrackerFieldOption> options;
+
+  /// Of a `text` field alone; none from a helper of before task 492.
+  final List<TrackerFieldLink> links;
   final bool row;
   final bool owner;
   final String hint;
@@ -106,6 +125,133 @@ final class TrackerTypeFieldDecl {
 
 /// The shape of a field's and an option's key, the helper's.
 final _keyShape = RegExp(r'^[a-z0-9][a-z0-9-]{0,39}$');
+
+/// What stands for a number's digits in a [TrackerFieldLink].
+const _linkNumber = '{n}';
+
+/// The parts of [text], a value of [decl], that open a page of the web, in
+/// their order, each from [start] to [end] of it and its [address]: the
+/// numbers [TrackerTypeFieldDecl.links] name, and whole addresses,
+/// `https://…`, which need no word of the type's. A part stands apart: at
+/// the text's start or after a space, a comma or an opening bracket, and up
+/// to its end, a space or a mark, so that `api!3362` is no `!3362`; of two
+/// that begin at one place the longer. An address runs up to a space, or to
+/// a comma or a `;` another part begins right after, as in
+/// `https://…/2409,api!3362`. Only text has any.
+List<({int start, int end, Uri address})> trackerFieldLinks(
+  TrackerTypeFieldDecl decl,
+  String text,
+) {
+  if (decl.kind != TrackerFieldKind.text) return const [];
+  final found = <({int start, int end, Uri address})>[];
+  var at = 0;
+  while (at < text.length) {
+    if (at > 0 && !_beforeLink.hasMatch(text[at - 1])) {
+      at++;
+      continue;
+    }
+    if (_linkAt(decl, text, at) case (:final end, :final address)?) {
+      found.add((start: at, end: end, address: address));
+      at = end;
+    } else {
+      at++;
+    }
+  }
+  return found;
+}
+
+/// The longest part of [text] that begins at [at] and opens a page, as
+/// [trackerFieldLinks] says.
+({int end, Uri address})? _linkAt(
+  TrackerTypeFieldDecl decl,
+  String text,
+  int at,
+) {
+  ({int end, Uri address})? best;
+  void offer(int end, String address) {
+    if (end <= (best?.end ?? at)) return;
+    if (_webPage(address) case final page?) best = (end: end, address: page);
+  }
+
+  if (_wholeAddress.matchAsPrefix(text, at) case final match?) {
+    var end = match.end;
+    for (final mark in _betweenLinks.allMatches(match[0]!)) {
+      final next = at + mark.end;
+      if (_wholeAddress.matchAsPrefix(text, next) != null ||
+          _numberAt(decl, text, next).isNotEmpty) {
+        end = at + mark.start;
+        break;
+      }
+    }
+    final address = _withoutMarks(text.substring(at, end));
+    offer(at + address.length, address);
+  }
+  for (final (:end, :address) in _numberAt(decl, text, at)) {
+    offer(end, address);
+  }
+  return best;
+}
+
+/// The numbers [decl] names that begin at [at] of [text], each to its end.
+List<({int end, String address})> _numberAt(
+  TrackerTypeFieldDecl decl,
+  String text,
+  int at,
+) {
+  final found = <({int end, String address})>[];
+  for (final (:pattern, :address) in decl.links) {
+    final number = pattern.indexOf(_linkNumber);
+    final before = pattern.substring(0, number);
+    final after = pattern.substring(number + _linkNumber.length);
+    if (!text.startsWith(before, at)) continue;
+    final digits = _digits.matchAsPrefix(text, at + before.length)?[0];
+    if (digits == null) continue;
+    final rest = at + before.length + digits.length;
+    if (!text.startsWith(after, rest)) continue;
+    final end = rest + after.length;
+    if (end < text.length && !_afterLink.hasMatch(text[end])) continue;
+    found.add((end: end, address: address.replaceAll(_linkNumber, digits)));
+  }
+  return found;
+}
+
+final _digits = RegExp('[0-9]+');
+final _beforeLink = RegExp(r"""[\s,;(\[{<«„“"']""");
+final _afterLink = RegExp(r"""[\s,;.:!?)\]}>»“”"']""");
+final _wholeAddress = RegExp(r'https?://\S+', caseSensitive: false);
+
+/// What may stand between two parts with no space.
+final _betweenLinks = RegExp('[,;]');
+
+/// [address] without the marks after it that are the text's, not its own:
+/// a sentence's, and a closing bracket with none to pair it inside, as a
+/// link of the Conversation ends (`https://…/Foo_(bar)` keeps its own).
+String _withoutMarks(String address) {
+  var end = address.length;
+  while (end > 0) {
+    final last = address[end - 1];
+    final pair = _brackets[last];
+    if (pair != null) {
+      final kept = address.substring(0, end);
+      if (last.allMatches(kept).length <= pair.allMatches(kept).length) break;
+    } else if (!_marks.contains(last)) {
+      break;
+    }
+    end--;
+  }
+  return address.substring(0, end);
+}
+
+const _marks = ',;.:!?>»“”"\'';
+const _brackets = {')': '(', ']': '[', '}': '{'};
+
+/// [address] as a page of the web, `http` or `https` with a host; none for
+/// any other: a file of the project's says it, and a press opens it.
+Uri? _webPage(String address) {
+  final page = Uri.tryParse(address);
+  if (page == null || page.host.isEmpty) return null;
+  return page.isScheme('http') || page.isScheme('https') ? page : null;
+}
 
 /// The values a task's header or an archive's row has, by the key of their
 /// field, as the list carries them: each a string as written, none that is
@@ -286,19 +432,21 @@ String trackerFieldShown(
 String _two(int number) => '$number'.padLeft(2, '0');
 
 /// The fields a task of [type] has a value of among [values], in the order
-/// its type declares them ([TrackerWorkflowRef.fieldsOf]), each with its
-/// value read; [rowOnly], only those marked to show in its row. A value of
-/// a field the type does not declare is not among them.
+/// its type declares them ([TrackerWorkflowRef.fieldsOf]), or, with [epic],
+/// an epic ([TrackerWorkflowRef.epicFields]), each with its value read;
+/// [rowOnly], only those marked to show in its row. A value of a field that
+/// is not declared is not among them.
 List<({TrackerTypeFieldDecl field, TrackerFieldReading reading})>
 trackerFieldsWithValues(
   TrackerWorkflowRef? workflow,
   TrackerTypeKey? type,
   Map<String, String> values, {
   bool rowOnly = false,
+  bool epic = false,
 }) {
   if (workflow == null || values.isEmpty) return const [];
   return [
-    for (final field in workflow.fieldsOf(type))
+    for (final field in epic ? workflow.epicFields : workflow.fieldsOf(type))
       if (!rowOnly || field.row)
         if (values[field.key] case final raw?)
           if (trackerFieldReading(field, raw) case final reading?)

@@ -147,6 +147,15 @@ enum TrackerFields {
     /// `describe_settings` and `set_setting`, shown by the same rule.
     static let settings = ["owner_settings"]
 
+    /// The sixteenth group (task 492), the fields of an epic: `epic` of
+    /// `set_fields`. A server shows it only when the helper names it, and
+    /// refuses a call that carries it when it does not: an older helper
+    /// refuses the key.
+    static let epicFields = ["epic_fields"]
+
+    /// The tools whose calls carry a field of the sixteenth group, by field.
+    static let epicFieldFields: [String: Set<String>] = ["epic": ["set_fields"]]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

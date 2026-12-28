@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -382,6 +384,12 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
                         cardFor: widget.cardFor,
                         onCardChanged: widget.onCardChanged,
                         onOpenItem: widget.links?.trackerNumber,
+                        onAddress: switch (widget.links) {
+                          final links? => (address) => unawaited(
+                            links.open('$address'),
+                          ),
+                          null => null,
+                        },
                         onCloseCard: widget.onCloseCard,
                       )),
           ),

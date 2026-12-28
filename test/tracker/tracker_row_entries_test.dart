@@ -43,6 +43,7 @@ TrackerArchiveRow _row(
   String? type = 'feature',
   int? closeOrder,
   String? day,
+  Map<String, String>? fields,
 }) => TrackerArchiveRow(
   number: number,
   isEpic: isEpic,
@@ -55,7 +56,7 @@ TrackerArchiveRow _row(
   commit: 'abc',
   type: isEpic ? null : TrackerTypeKey.fromWire(type),
   closeOrder: closeOrder,
-  fields: {'day': ?day},
+  fields: fields ?? {'day': ?day},
 );
 
 TrackerList _list(List<TrackerItem> items, {TrackerWorkflowRef? workflow}) =>
@@ -603,6 +604,78 @@ void main() {
       'pending 1 of 10 folded',
       'closed 1 of 10 folded',
     ]);
+  });
+
+  // Words typed look for the epic itself too (task 492): by its number,
+  // its title and its fields, whatever of its tasks they find; what is
+  // chosen about tasks alone leaves an epic of none out, as before.
+  test('a search finds an epic by its number, its title and its fields', () {
+    final workflow = TrackerWorkflowRef.fromJson({
+      'origin': 'project',
+      'cycles': {'task': <Object?>[], 'epic': <Object?>[]},
+      'types': [trackerTypeJson('feature')],
+      'default_type': 'feature',
+      'epic_fields': [trackerFieldJson('tickets', 'text')],
+    });
+    TrackerFilter typed(
+      String search, {
+      Set<String> tags = const {},
+      Set<TrackerTypeKey?> hiddenTypes = const {},
+    }) => TrackerFilter(
+      search: search,
+      tags: tags,
+      hiddenTypes: hiddenTypes,
+      workflow: workflow,
+    );
+    const fields = {
+      'fields': {'tickets': 'TT-3365, TT-3367', 'gone': 'TT-1'},
+    };
+    final live = [
+      _item(10, isEpic: true, more: fields),
+      _item(11, epic: 10),
+      _item(20, isEpic: true),
+    ];
+    for (final words in ['#10', '10', '3367', 'tt-3365']) {
+      expect(_entries(live, filter: typed(words)), ['epic 10'], reason: words);
+    }
+    for (final words in ['#3367', '336', 'TT-1', '#1']) {
+      expect(_entries(live, filter: typed(words)), isEmpty, reason: words);
+    }
+    expect(_entries(live, filter: typed('3367', tags: {'ui'})), isEmpty);
+    expect(_entries(live, filter: typed('3367', hiddenTypes: {null})), isEmpty);
+
+    // In progress, and the Archive by a closed epic of the list and by a row.
+    final led = [
+      _item(10, isEpic: true, more: {...fields, ..._led}),
+      _item(20, isEpic: true, more: _led),
+    ];
+    List<int> working(String words) => [
+      for (final place in trackerWorkingPlaces(
+        _list(led, workflow: workflow),
+        waitingOnly: false,
+        filter: typed(words),
+      ))
+        place.item.number,
+    ];
+    expect(working('3367'), [10]);
+    expect(working('3368'), isEmpty);
+    final closed = [
+      _item(10, isEpic: true, more: {...fields, 'closed': '2026-12-07 10:00'}),
+      _item(20, isEpic: true, more: {'closed': '2026-12-07 10:00'}),
+    ];
+    final archive = [
+      _row(30, isEpic: true, fields: const {'tickets': 'TT-3367'}),
+      _row(31, isEpic: true),
+    ];
+    expect(
+      _entries(
+        closed,
+        archive: archive,
+        shelf: TrackerShelf.archive,
+        filter: typed('3367'),
+      ),
+      unorderedEquals(['epic 10', 'archived epic 30']),
+    );
   });
 
   test('a closed epic of the archive keeps its task on screen once folded', () {

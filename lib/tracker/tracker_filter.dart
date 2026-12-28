@@ -228,7 +228,8 @@ final class TrackerPlacing {
 /// What a block of the tracker shows of its tasks (tasks 82 and 125): every
 /// kind but [hiddenTypes] (null is «Без типа»), the tasks with any of
 /// [tags] or every task when none is ticked, and those [search] finds by the
-/// archive's rule ([trackerFound]), and those whose day of each date field
+/// archive's rule ([TrackerSearch]), the fields [workflow] declares looked
+/// at too (task 492), and those whose day of each date field
 /// of [hiddenPeriods] falls in none of the periods it hides (task 425): the
 /// days of [dates], from [today], the machine's moment when null; the
 /// groups of two fields hide together, as kinds and tags do. Which tasks
@@ -241,6 +242,7 @@ final class TrackerFilter {
     this.search = '',
     this.hiddenPeriods = const {},
     this.dates = TrackerDateFields.none,
+    this.workflow,
     this.today,
   });
 
@@ -254,6 +256,10 @@ final class TrackerFilter {
   /// The date fields the block's tasks have their days by.
   final TrackerDateFields dates;
 
+  /// The project's order of work, whose types declare the fields the words
+  /// are looked for in; none, the titles alone.
+  final TrackerWorkflowRef? workflow;
+
   /// The moment the periods are counted from; the machine's when null.
   final DateTime? today;
 
@@ -261,8 +267,8 @@ final class TrackerFilter {
   bool get usual => !narrows;
 
   /// Whether it hides a task: a kind hidden, a tag ticked, words typed or a
-  /// period hidden. An epic left with none of its tasks shown goes then
-  /// ([trackerRowEntries]).
+  /// period hidden. An epic left with none of its tasks shown goes then,
+  /// unless it is found itself ([findsEpic], [trackerRowEntries]).
   bool get narrows =>
       hiddenTypes.isNotEmpty ||
       tags.isNotEmpty ||
@@ -276,13 +282,29 @@ final class TrackerFilter {
 
   /// Whether a live task [item] is shown.
   bool shows(TrackerItem item) =>
-      _passes(item.number, item.title, item.type, item.tags) &&
+      _passes(item.number, item.title, item.type, item.tags, item.fields) &&
       _inPeriods((key) => dates.dayOf(item, key));
 
   /// Whether an archived task's [row] is shown.
   bool showsArchived(TrackerArchiveRow row) =>
-      _passes(row.number, row.title, row.type, row.tags) &&
+      _passes(row.number, row.title, row.type, row.tags, row.fields) &&
       _inPeriods((key) => dates.dayOfArchived(row, key));
+
+  /// Whether an epic of [number] and [title] with [fields] stands though none
+  /// of its tasks is shown: the words typed find it itself, by its number,
+  /// its title or a field of its own (task 492). A tag ticked, a kind or a
+  /// period hidden is about tasks, and leaves it to them.
+  bool findsEpic(int number, String title, Map<String, String> fields) =>
+      search.trim().isNotEmpty &&
+      tags.isEmpty &&
+      hiddenTypes.isEmpty &&
+      _periods.isEmpty &&
+      TrackerSearch(search).finds(
+        number: number,
+        title: title,
+        values: fields,
+        declared: () => workflow?.epicFields ?? const [],
+      );
 
   /// Whether the days [dayOf] gives by each field fall in no period hidden.
   bool _inPeriods(TrackerFieldDay? Function(String key) dayOf) {
@@ -306,22 +328,23 @@ final class TrackerFilter {
     String title,
     TrackerTypeKey? type,
     List<String> tags,
+    Map<String, String> fields,
   ) {
     if (hiddenTypes.contains(type)) return false;
     if (this.tags.isNotEmpty) {
       final ticked = {for (final tag in this.tags) tag.toLowerCase()};
       if (!tags.any((tag) => ticked.contains(tag.toLowerCase()))) return false;
     }
-    return trackerFound(
-      [(number, title)],
-      search,
-      numberOf: (row) => row.$1,
-      titleOf: (row) => row.$2,
-    ).isNotEmpty;
+    return TrackerSearch(search).finds(
+      number: number,
+      title: title,
+      values: fields,
+      declared: () => workflow?.fieldsOf(type) ?? const [],
+    );
   }
 
-  /// The owner's choice alone: [dates] and [today] are what it reads the
-  /// days by, which a list read again or a new day changes.
+  /// The owner's choice alone: [dates], [workflow] and [today] are what it
+  /// reads the fields by, which a list read again or a new day changes.
   @override
   bool operator ==(Object other) {
     if (other is! TrackerFilter ||

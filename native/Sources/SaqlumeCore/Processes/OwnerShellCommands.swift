@@ -46,6 +46,8 @@ struct ConversationSaid: Equatable, Sendable {
     /// (`request_user_input_async`), and not a message: a question calls the
     /// owner while the turn goes on, a message does not (task 403).
     var asks = false
+    /// The questions of such a one, when codex names them (task 518).
+    var ask: CodexAsk? = nil
     /// The pictures of a [Kind.pictures], each its bytes and the kind its
     /// first bytes say (`PictureFile.kind`), in the order of their marks.
     var pictures: [(data: Data, ext: String)] = []
@@ -57,6 +59,7 @@ struct ConversationSaid: Equatable, Sendable {
 
     static func == (lhs: ConversationSaid, rhs: ConversationSaid) -> Bool {
         lhs.kind == rhs.kind && lhs.text == rhs.text && lhs.at == rhs.at && lhs.asks == rhs.asks
+            && lhs.ask == rhs.ask
             && lhs.pictures.map(\.data) == rhs.pictures.map(\.data)
             && lhs.pictures.map(\.ext) == rhs.pictures.map(\.ext) && lhs.early == rhs.early
     }
@@ -423,14 +426,16 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         // A question carries its questions beside the text (task 403); a
         // message carries none.
         let questions: Any?
+        var item: Any?
         switch payload["type"] as? String {
         case "item_completed":
-            guard let item = payload["item"] as? [String: Any],
-                  item["type"] as? String == "AgentMessage", item["delivery"] as? String == "async",
-                  let content = item["content"] as? [[String: Any]] else { return nil }
+            guard let said = payload["item"] as? [String: Any],
+                  said["type"] as? String == "AgentMessage", said["delivery"] as? String == "async",
+                  let content = said["content"] as? [[String: Any]] else { return nil }
             text = content.compactMap { $0["type"] as? String == "Text" ? $0["text"] as? String : nil }
                 .joined(separator: "\n")
-            questions = item["questions"]
+            questions = said["questions"]
+            item = said["id"]
         case "agent_message":
             guard payload["delivery"] as? String == "async",
                   let message = payload["message"] as? String else { return nil }
@@ -441,7 +446,8 @@ final class DarwinOwnerShellCommands: OwnerShellCommandReading, @unchecked Senda
         }
         let asks = (questions as? [Any]).map { !$0.isEmpty } ?? false
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? nil : ConversationSaid(kind: .message, text: text, at: at, asks: asks)
+            ? nil : ConversationSaid(
+                kind: .message, text: text, at: at, asks: asks, ask: CodexAsk(item: item, questions: questions))
     }
 
     /// The pictures of one of codex's lines, if it has any: an item of the

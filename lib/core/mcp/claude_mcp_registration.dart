@@ -83,8 +83,9 @@ final class ClaudeMcpRegistration {
   final McpCommandRunner _run;
 
   /// Adds the server by [at], the path the helper published it at, or by
-  /// [serverPath] when the helper names none (task 455).
-  Future<McpOutcome> install({String? at}) => _ask([
+  /// [serverPath] when the helper names none (task 455). With [folder], into
+  /// the list Claude Code keeps in that folder of settings (task 590).
+  Future<McpOutcome> install({String? at, String? folder}) => _ask(folder, [
     'mcp',
     'add-json',
     '--scope',
@@ -93,10 +94,10 @@ final class ClaudeMcpRegistration {
     jsonEncode({'type': 'stdio', 'command': at ?? serverPath}),
   ]);
 
-  Future<McpOutcome> remove() =>
-      _ask(['mcp', 'remove', '--scope', 'user', 'saqlume']);
+  Future<McpOutcome> remove({String? folder}) =>
+      _ask(folder, ['mcp', 'remove', '--scope', 'user', 'saqlume']);
 
-  Future<McpOutcome> _ask(List<String> arguments) async {
+  Future<McpOutcome> _ask(String? folder, List<String> arguments) async {
     final executable = await claude();
     if (executable == null) return const McpNoClaude();
     final ProcessResult result;
@@ -105,7 +106,7 @@ final class ClaudeMcpRegistration {
         executable,
         arguments,
         workingDirectory: home,
-        environment: environment,
+        environment: {...environment, 'CLAUDE_CONFIG_DIR': ?folder},
         includeParentEnvironment: false,
       ).timeout(patience);
     } on ProcessException {

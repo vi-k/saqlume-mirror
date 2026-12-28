@@ -1012,9 +1012,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// (task 424). `tracker_type_unknown`.
     case typeUnknown(Int, key: TrackerTypeKey?, why: String)
     /// A field the type of task [number] does not declare, its fields
-    /// [declared] (task 425); [number] nil for a new task's.
-    /// `tracker_bad_field`.
-    case badField(number: Int?, key: String, declared: [String])
+    /// [declared] (task 425); [number] nil for a new task's; [epic] for one
+    /// an epic has not (task 492). `tracker_bad_field`.
+    case badField(number: Int?, key: String, declared: [String], epic: Bool = false)
     /// A value field [key] of task [number] does not take, [why]; the
     /// field's [kind] and the keys of its [options] (task 425).
     /// `tracker_bad_field_value`.
@@ -1691,7 +1691,14 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             return "Task \(number) has no type, and the project has no type that applies: \(Self.clause(why)). "
                 + "Fix the list types of the task heading in .tracker/workflow.md or the type's file in "
                 + ".tracker/types."
-        case let .badField(number, key, declared):
+        case let .badField(number, key, declared, true):
+            return "Epic \(number ?? 0) has no field \(key): "
+                + (declared.isEmpty
+                    ? "the project's workflow declares none for an epic."
+                    : "an epic's fields are \(declared.joined(separator: ", ")), as epic_fields of "
+                        + "describe_tracker names them.")
+                + " Nothing was written."
+        case let .badField(number, key, declared, false):
             return "The type of \(Self.task(number)) has no field \(key): "
                 + (declared.isEmpty
                     ? "it declares none."
@@ -1699,13 +1706,13 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                         + "describe_tracker names them.")
                 + " Nothing was written."
         case let .badFieldValue(number, key, kind, options, why):
-            return "The value of field \(key) of \(Self.task(number)) is \(why.message): "
+            return "The value of field \(key) of \(Self.item(number)) is \(why.message): "
                 + Self.fieldWants(kind, options: options) + " Nothing was written."
         case let .fieldChanged(number, now):
-            return "The fields of task \(number) have changed since they were read: now \(Self.fieldsSaid(now)). "
+            return "The fields of #\(number) have changed since they were read: now \(Self.fieldsSaid(now)). "
                 + "Nothing was written: repeat the edit over these values, with them as expected."
         case let .fieldOwnerOnly(number, name):
-            return "The field \"\(name)\" of \(Self.task(number)) is the owner's to set: ask the owner to set it. "
+            return "The field \"\(name)\" of \(Self.item(number)) is the owner's to set: ask the owner to set it. "
                 + "Nothing was written."
         case let .noType(why):
             return "No type of the project's applies, so no task is added: \(Self.clause(why)). Fix the list types "
@@ -1943,7 +1950,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .otherRepository(number, done, other):
             return "One task is done in one repository, and task #\(number) has work in \(done.repository) already: "
                 + done.found.joined(separator: "; ") + (done.more > 0 ? "; and \(done.more) more" : "")
-                + ". Work in \(other) is another task: offer it to the owner. If what is named here is not this "
+                + ". Work in \(other) is another task: offer it to the owner. Do not put it into this one as files: "
+                + "the reviewer does not get them. If what is named here is not this "
                 + "task's, take it out of the copy, then make this call again."
         case let .copyUnnamed(number, project, _, _):
             return "Saqlume keeps the changes of task #\(number) for the owner and does not know which working copy you "
@@ -3400,7 +3408,7 @@ actor TrackerDesk {
                 guard let declared = Self.typeChoice(of: type, in: chosen) else {
                     throw Self.typeUnknown(0, type: type, in: chosen)
                 }
-                let stored = try Self.checkedFields(values, of: declared, number: nil, by: by)
+                let stored = try Self.checkedFields(values, of: declared.fields, number: nil, by: by)
                 for field in declared.fields {
                     if case let value?? = stored[field.key] { lines.append((TrackerTypeField.headerPrefix + field.key, value)) }
                 }
@@ -8459,6 +8467,15 @@ actor TrackerDesk {
         return workflow.types.first { $0.offered }
     }
 
+    /// The fields declared for an epic ([ofEpic], task 492), or for a task of
+    /// [type] as `typeChoice(of:in:)` picks it (task 425); nil for a type the
+    /// project has not.
+    static func declaredFields(
+        ofEpic: Bool, type: TrackerTaskType?, in workflow: TrackerWorkflowChoice
+    ) -> [TrackerTypeField]? {
+        ofEpic ? workflow.workflow.epicFields : typeChoice(of: type, in: workflow)?.fields
+    }
+
     /// The refusal of a stage's change of task [number] of [type], which goes
     /// by no cycle in [workflow] (`cycle(of:type:in:)`): what the project
     /// has of the type, or of its list for a task with none.
@@ -8895,8 +8912,9 @@ actor TrackerDesk {
 
     /// The fields of task [number] take [values] (task 425): its type's, the
     /// one it goes by in [workflow] as its cycle is picked
-    /// (`typeChoice(of:in:)`). An epic, a release or a periodic task has
-    /// none (`noSuchItem`), a closed task is the archive's (`archived`). One
+    /// (`typeChoice(of:in:)`), or of epic [number] those the workflow gives
+    /// an epic (task 492). A release or a periodic task has none
+    /// (`noSuchItem`), a closed item is the archive's (`archived`). One
     /// value refused refuses the edit, and so does [expected] that is not
     /// what the header has now; the same values write nothing. A session's
     /// edit, [by], is refused on another live session's task and for a
@@ -8905,34 +8923,36 @@ actor TrackerDesk {
         number: Int, values: [String: JSONValue], expected: [String: JSONValue]?, by: TrackerAgent?,
         expecting: TrackerHeld?, workflow: TrackerWorkflowChoice?
     ) throws -> Bool {
-        if current.item(number) == nil, current.archive?.row(number)?.kind == .task {
+        if current.item(number) == nil, let kind = current.archive?.row(number)?.kind, kind == .task || kind == .epic {
             throw TrackerRefusal.archived(number)
         }
         let item = try item(number)
-        guard item.kind == .task else { throw TrackerRefusal.noSuchItem(number) }
+        guard item.kind == .task || item.isEpic else { throw TrackerRefusal.noSuchItem(number) }
         let (file, text, doc) = try readHeader(of: item)
         if let by, let held = doc.held, !isHeld(held, by: by), held != expecting {
             throw TrackerRefusal.taken(number)
         }
         let chosen = workflow ?? Self.standardWorkflow
-        guard let type = Self.typeChoice(of: doc.taskType, in: chosen), type.cycle != nil else {
+        if !item.isEpic, Self.typeChoice(of: doc.taskType, in: chosen)?.cycle == nil {
             throw Self.typeUnknown(number, type: doc.taskType, in: chosen)
         }
-        let stored = try Self.checkedFields(values, of: type, number: number, by: by)
+        let fields = Self.declaredFields(ofEpic: item.isEpic, type: doc.taskType, in: chosen) ?? []
+        let stored = try Self.checkedFields(values, of: fields, epic: item.isEpic, number: number, by: by)
         let written = doc.fields
         if let expected {
-            for key in expected.keys.sorted() where !type.fields.contains(where: { $0.key == key }) {
-                throw TrackerRefusal.badField(number: number, key: key, declared: type.fields.map(\.key))
+            for key in expected.keys.sorted() where !fields.contains(where: { $0.key == key }) {
+                throw TrackerRefusal.badField(
+                    number: number, key: key, declared: fields.map(\.key), epic: item.isEpic)
             }
-            for field in type.fields where expected.keys.contains(field.key) {
+            for field in fields where expected.keys.contains(field.key) {
                 guard Self.fieldValue(field, given: expected[field.key]!) == Self.fieldValue(field, written: written[field.key])
-                else { throw TrackerRefusal.fieldChanged(number: number, now: Self.fieldsRead(written, of: type)) }
+                else { throw TrackerRefusal.fieldChanged(number: number, now: Self.fieldsRead(written, of: fields)) }
             }
         }
         var changed = doc
         var said: [String] = []
         var notes: [TrackerNote] = []
-        for field in type.fields {
+        for field in fields {
             guard let value = stored[field.key] else { continue }
             guard value != Self.fieldValue(field, written: written[field.key]) else { continue }
             changed.setField(field.key, value)
@@ -8956,17 +8976,18 @@ actor TrackerDesk {
     }
 
     /// [values] as a header stores them, by key, nil taking one away, for a
-    /// task of [type] (task 425): a key the type does not declare, a field
+    /// task whose type declares [fields] (task 425), or an [epic]: a key not among them, a field
     /// of the owner's given by a session [by] and a value the field does not
     /// take are refused, in the order of the keys. [number] names the task,
     /// nil a new one.
     static func checkedFields(
-        _ values: [String: JSONValue], of type: TrackerTypeChoice, number: Int?, by: TrackerAgent?
+        _ values: [String: JSONValue], of fields: [TrackerTypeField], epic: Bool = false, number: Int?,
+        by: TrackerAgent?
     ) throws -> [String: String?] {
         var stored: [String: String?] = [:]
         for key in values.keys.sorted() {
-            guard let field = type.fields.first(where: { $0.key == key }) else {
-                throw TrackerRefusal.badField(number: number, key: key, declared: type.fields.map(\.key))
+            guard let field = fields.first(where: { $0.key == key }) else {
+                throw TrackerRefusal.badField(number: number, key: key, declared: fields.map(\.key), epic: epic)
             }
             if by != nil, field.owner { throw TrackerRefusal.fieldOwnerOnly(number: number, name: field.name) }
             switch field.normalized(values[key]!) {
@@ -9011,12 +9032,12 @@ actor TrackerDesk {
         }
     }
 
-    /// The fields of [type] [raw] has values of, as a session reads them
+    /// Those of [fields] [raw] has values of, as a session reads them
     /// (task 425): a value of `choices` a list of keys, of the others a
     /// string; one the field does not take as written.
-    static func fieldsRead(_ raw: [String: String], of type: TrackerTypeChoice) -> [String: JSONValue] {
+    static func fieldsRead(_ raw: [String: String], of fields: [TrackerTypeField]) -> [String: JSONValue] {
         var read: [String: JSONValue] = [:]
-        for field in type.fields {
+        for field in fields {
             guard let value = raw[field.key] else { continue }
             switch field.reading(value) {
             case .value(.null): continue
@@ -10247,6 +10268,11 @@ extension TrackerRefusal {
     /// Task [number] as a refusal of a field names it, a new task with none.
     private static func task(_ number: Int?) -> String {
         number.map { "task \($0)" } ?? "the new task"
+    }
+
+    /// The task or epic of a refusal of its fields.
+    private static func item(_ number: Int?) -> String {
+        number.map { "#\($0)" } ?? "the new task"
     }
 
     /// What a field of [kind] takes, for the words of `badFieldValue`.

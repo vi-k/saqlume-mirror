@@ -110,6 +110,7 @@ enum TrackerWorkflowMarkdown {
                 if !tags.isEmpty { title += " {" + tags.joined(separator: ", ") + "}" }
             }
             sections.append(title)
+            if kind == .epic { sections += workflow.epicFields.map(fieldSection) }
             sections += cycleSections(cycle, language: language, sharing: sharing)
         }
         if let sessions = workflow.sessions?.markdown(language) { sections.append(sessions) }
@@ -163,14 +164,15 @@ enum TrackerWorkflowMarkdown {
     }
 
     /// [field] as the section of a type's file that declares it (task 425):
-    /// `### <name> {field: <key>, <kind>[, row][, owner]}`, its options,
-    /// then its hint.
+    /// `### <name> {field: <key>, <kind>[, row][, owner]}`, its options
+    /// or its links, then its hint.
     static func fieldSection(_ field: TrackerTypeField) -> String {
         var tags = ["field: \(field.key)", field.kind.rawValue]
         if field.row { tags.append("row") }
         if field.owner { tags.append("owner") }
         var lines = ["### \(TrackerWorkflowScan.escapingOpeners(field.name)) {\(tags.joined(separator: ", "))}"]
         lines += field.options.map { "- \($0.key): \(TrackerWorkflowScan.escapingOpeners($0.name))" }
+        lines += field.links.map { "- \($0.pattern): \($0.address)" }
         let hint = field.hint.trimmingCharacters(in: .whitespacesAndNewlines)
         if !hint.isEmpty { lines.append(TrackerWorkflowScan.literal(hint)) }
         return lines.joined(separator: "\n")

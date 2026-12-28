@@ -1278,13 +1278,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   var _fixStays = false;
 
   /// The scroll of the unsent comment's words, pictures and files, of a
-  /// periodic task's tasks and of a release's: each stands a quarter of the tab high at
+  /// periodic task's tasks, of a release's and of the fields a tab only
+  /// shows (task 492): each stands a quarter of the tab high at
   /// most ([_quarterOf]). Unbounded, 100 lines unsent or an epic of 80
   /// tasks pushed «Discard» and the feed past the tab's bottom (codex's
   /// review of the archive, 2026-12-01, finding 16).
   final _unsentScroll = ScrollController();
   final _routineTasksScroll = ScrollController();
   final _releaseTasksScroll = ScrollController();
+  final _fieldsScroll = ScrollController();
 
   /// Whole lines of [grid], a quarter of [tab] and two at least; no bound
   /// in a tab of no height.
@@ -1787,6 +1789,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     _unsentScroll.dispose();
     _routineTasksScroll.dispose();
     _releaseTasksScroll.dispose();
+    _fieldsScroll.dispose();
     super.dispose();
   }
 
@@ -4091,10 +4094,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         // By all of the band, its progress too (task 541).
         onBand: () => widget.onOpenTask?.call(epic.number),
         band: _epicOverBand(context, epic, over),
-        body: [_taskPlate(context, words, task, over)],
+        body: [_taskPlate(context, words, task, over, tab)],
       );
     } else {
-      content = _taskPlate(context, words, task, null);
+      content = _taskPlate(context, words, task, null, tab);
     }
     return Column(
       key: const ValueKey('tracker-heading'),
@@ -4217,6 +4220,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     AppLocalizations words,
     TrackerTask task,
     SectionPaint? epic,
+    double tab,
   ) {
     final theme = Theme.of(context);
     final item = task.item;
@@ -4279,7 +4283,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               const SizedBox(height: 4),
               Padding(
                 padding: const EdgeInsets.only(left: 16),
-                child: _bar(context, words, task, look, narrow: narrow),
+                child: _bar(
+                  context,
+                  words,
+                  task,
+                  look,
+                  narrow: narrow,
+                  tab: tab,
+                ),
               ),
               for (final row in _underBar(context, words, item, look))
                 Padding(
@@ -5232,6 +5243,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     TrackerTask task,
     TrackerBarLook look, {
     required bool narrow,
+    required double tab,
   }) {
     final item = task.item;
     final closed = task.archived || trackerIsClosedItem(item);
@@ -5240,7 +5252,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _folderButton(words, item, look, narrow: narrow),
       if (ofTask) ?_tagsGroup(words, item, look, narrow: narrow),
       if (ofTask) _propertiesGroup(context, words, item, look, narrow: narrow),
-      if (ofTask) ?_fieldsGroup(item, look, narrow: narrow),
+      if (!item.isRelease)
+        ?_fieldsGroup(context, item, look, narrow: narrow, tab: tab),
       // A release works in no mode: its quiet word «Mode: with me» said
       // nothing one could change.
       if (!closed && _writable && !item.isRelease)
@@ -5538,21 +5551,31 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
   }
 
-  /// The fields of the task's type on the bar after its kind (task 425,
+  /// The fields of the task's type, or of an epic (task 492), on the bar
+  /// after its kind (task 425,
   /// the design's «Карточка и вкладка»), in the order the type declares
   /// them, each a [TrackerBarField]: an empty one its sign and «+» while the
   /// tab takes changes, left out on a tab that only shows. None for a type
-  /// of no fields, a routine's, or none to show.
+  /// of no fields, a routine's, or none to show. A tab that only shows
+  /// gives a value with links whole, over several lines, so its fields
+  /// stand no higher than a quarter of [tab] and scroll in it, and the
+  /// feed keeps its place under them (the review of task 492, finding 5).
   Widget? _fieldsGroup(
+    BuildContext context,
     TrackerItem item,
     TrackerBarLook look, {
     required bool narrow,
+    required double tab,
   }) {
     if (item.isRoutine) return null;
     final workflow = widget.book.list(widget.project)?.workflow;
     final writable = _writable;
     final shown = <Widget>[
-      for (final field in workflow?.fieldsOf(item.type) ?? const [])
+      for (final field
+          in (item.isEpic
+                  ? workflow?.epicFields
+                  : workflow?.fieldsOf(item.type)) ??
+              const <TrackerTypeFieldDecl>[])
         if (_fieldReading(field, item) case final reading
             when reading != null || writable)
           TrackerBarField(
@@ -5569,14 +5592,21 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     _setField(field, text, seen: true, opened: opened),
                   )
                 : null,
+            onAddress: (address) => unawaited(widget.links.open('$address')),
           ),
     ];
     if (shown.isEmpty) return null;
-    return Wrap(
+    final fields = Wrap(
       key: const ValueKey('tracker-task-fields'),
       crossAxisAlignment: WrapCrossAlignment.center,
       runSpacing: 2,
       children: shown,
+    );
+    if (writable) return fields;
+    return _scrolling(
+      _fieldsScroll,
+      _quarterOf(TrackerGrid.of(ConsoleFont.of(context)), tab),
+      fields,
     );
   }
 
@@ -5590,7 +5620,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final listed = widget.book
         .list(widget.project)
         ?.items
-        .where((other) => other.number == item.number && !other.isEpic)
+        .where(
+          (other) => other.number == item.number && other.isEpic == item.isEpic,
+        )
         .firstOrNull;
     if (listed != null) return listed.fields;
     if (item.fields.isNotEmpty) return item.fields;
@@ -6140,6 +6172,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             task,
             look,
             narrow: constraints.maxWidth < _narrowPlate,
+            tab: tab,
           ),
           ..._underBar(context, words, item, look),
           if (item.isRelease)

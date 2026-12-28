@@ -122,10 +122,10 @@ class _AlertExplanationDialog extends StatelessWidget {
     if (rule.sensitivity == RuleSensitivity.off) {
       return [words.explanationRuleOff];
     }
-    final sentences = thresholdSentences(words, rule.thresholds);
     return [
       [
         words.explanationSensitivity(switch (rule.sensitivity) {
+          _ when rule.runsByOwnNumbers => words.sensitivityOwnNumbers,
           final known? => sensitivityLabel(words, known),
           // A level this build has no word for is said as the helper said it.
           // «Medium» in its place is a fact invented in the one place whose
@@ -133,9 +133,7 @@ class _AlertExplanationDialog extends StatelessWidget {
           // belong to the level actually in force, not to that one.
           _ => rule.sensitivityName,
         }),
-        ...sentences,
-        if (rule.hold > Duration.zero)
-          words.explanationHold(formatDuration(words, rule.hold)),
+        ...ruleNumbers(words, rule),
         // A rule that repeats nothing by itself, or an owner who wants no
         // repeats: each mark is called about once.
         if (rule.cooldown == Duration.zero)

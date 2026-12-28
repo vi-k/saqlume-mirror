@@ -489,6 +489,54 @@ final class TrackerTypeFileTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(workflow(read)?.cycles[.task]).stages.map(\.id), ["material", "out"])
     }
 
+    // The lines of a text field that show how a number opens are its links,
+    // the others its hint; one written wrong stays in the hint with a
+    // warning (task 492).
+    func testTheLinksOfATextField() throws {
+        func links(_ lines: String) -> (links: [String], hint: String?, warned: [Int]) {
+            let got = declared("### MR {field: mr, text}\n" + lines)
+            return (
+                got.fields.first?.links.map { "\($0.pattern) \($0.address)" } ?? [], got.fields.first?.hint,
+                got.warnings.map(\.line)
+            )
+        }
+        var got = links("- !{n}: https://git.example/app/{n}\n- api!{n}: HTTP://git.example/{n}/{n}\nНомера.")
+        XCTAssertEqual(got.links, ["!{n} https://git.example/app/{n}", "api!{n} HTTP://git.example/{n}/{n}"])
+        XCTAssertEqual(got.hint, "Номера.")
+        XCTAssertEqual(got.warned, [])
+        // Lines of a hint, as before the task: no {n} at all, no address of
+        // the web, no list.
+        for line in [
+            "- Правила: https://git.example/rules", "- номера {n}: через запятую", "- просто строка",
+            "TT-{n}: https://jira.example/{n}", "- TT-{n}: file:///etc/{n}",
+        ] {
+            got = links(line)
+            XCTAssertEqual(got.links, [], line)
+            XCTAssertEqual(got.hint, line)
+            XCTAssertEqual(got.warned, [], line)
+        }
+        // Links written wrong.
+        for line in [
+            "- TT: https://jira.example/{n}", "- {n}-{n}: https://jira.example/{n}",
+            "- TT {n}: https://jira.example/{n}", "- TT-{n}: https://jira.example/browse",
+            "- TT-{n}: https:///{n}", "- TT-{n}: https://jira.example/a {n}",
+        ] {
+            got = links(line)
+            XCTAssertEqual(got.links, [], line)
+            XCTAssertEqual(got.hint, line)
+            XCTAssertEqual(got.warned, [3], line)
+        }
+        // The same twice, and more than a field takes: the first ones stand.
+        got = links("- !{n}: https://a.example/{n}\n- !{n}: https://b.example/{n}")
+        XCTAssertEqual(got.links, ["!{n} https://a.example/{n}"])
+        XCTAssertEqual(got.warned, [4])
+        got = links((1...12).map { "- a\($0)-{n}: https://a.example/{n}" }.joined(separator: "\n"))
+        XCTAssertEqual(got.links.count, TrackerTypeField.mostLinks)
+        XCTAssertEqual(got.warned, [13])
+        // Of text alone: elsewhere the line is an option or a hint, as it was.
+        XCTAssertEqual(declared("### День {field: day, date}\n- !{n}: https://a.example/{n}").fields.first?.links, [])
+    }
+
     // A field with no name of its own is named by its key; `drop` takes a
     // field of the base away and is no field itself (task 425).
     func testADropAndANamelessFieldRead() throws {

@@ -1236,6 +1236,88 @@ void main() {
     expect(controller.adbProblems, isEmpty);
   });
 
+  /// The block of the device queues (task 547) presses the same leases under a
+  /// name of its own: its refusals and its progress are not the devices
+  /// block's, and both blocks rest the lease's buttons meanwhile.
+  group('a press in the block of the device queues', () {
+    const device = 'R5CX61HDS1H';
+    final key = deviceQueueKey(device);
+
+    Map<String, Object?> leased() => snapshotJson()
+      ..['device_leases'] = [
+        {
+          'device': device,
+          'title': 'Galaxy',
+          'platform': 'android',
+          'holder': {'kind': 'owner'},
+          'until': '2026-08-24T12:00:00Z',
+          'apps': <Object?>[],
+          'waiting': <Object?>[],
+        },
+      ];
+
+    test('says its refusal there alone, by the device\'s name, and past the '
+        'lease', () async {
+      helper.reply('describe_adb', adbSaw());
+      final controller = await connected();
+      expect(controller.deviceQueuesShown, isFalse);
+      helper.publish(leased());
+      await pumpEventQueue();
+      expect(controller.deviceQueuesShown, isTrue);
+
+      helper.refuse('drop_device_lease', code: 'request_failed', message: 'x');
+      expect(await controller.dropDeviceLease(device, row: key), isFalse);
+      expect(controller.adbProblems, isEmpty);
+      expect(controller.deviceQueueProblems.keys, [device]);
+      expect(controller.deviceQueueProblems[device]!.name, 'Galaxy');
+
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      await controller.refreshAdb();
+      expect(controller.snapshot!.deviceLeases, isEmpty);
+      expect(controller.deviceQueueProblems[device]!.name, 'Galaxy');
+      expect(controller.deviceQueuesShown, isTrue);
+
+      controller.dismissAdbProblem(key);
+      expect(controller.deviceQueueProblems, isEmpty);
+      expect(controller.deviceQueuesShown, isFalse);
+    });
+
+    test('rests the lease in both blocks until its snapshot', () async {
+      helper
+        ..reply('drop_device_lease', {'result': 'dropped', 'device': device})
+        ..hold('drop_device_lease');
+      final controller = await connected();
+      helper.publish(leased());
+      await pumpEventQueue();
+      expect(controller.leasePressUnderWay(device), isFalse);
+
+      // From a row of the devices block: under way, and not this block's.
+      final there = controller.dropDeviceLease(device, row: '10.0.0.2:5555');
+      await pumpEventQueue();
+      expect(controller.leasePressUnderWay(device), isTrue);
+      expect(controller.leasePressUnderWay('another'), isFalse);
+      expect(controller.deviceQueuePress(device), isNull);
+      helper.letGo('drop_device_lease');
+      await there;
+      helper.publish(leased());
+      await pumpEventQueue();
+      expect(controller.leasePressUnderWay(device), isFalse);
+
+      helper.hold('drop_device_lease');
+      final here = controller.dropDeviceLease(device, row: key);
+      await pumpEventQueue();
+      expect(controller.deviceQueuePress(device), AdbPress.releaseLease);
+      expect(controller.leasePressUnderWay(device), isTrue);
+      helper.letGo('drop_device_lease');
+      await here;
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(controller.deviceQueuePress(device), isNull);
+      expect(controller.leasePressUnderWay(device), isFalse);
+    });
+  });
+
   /// Every code the owner's two lease routes can send has a sentence of its
   /// own, as every adb refusal has; the helper's English literal is for its
   /// log.
@@ -7516,6 +7598,31 @@ void main() {
         expect(controller.helperLeftovers?.claudeServer, isTrue);
       });
 
+      // Task 590: the list of a folder of settings of its own is another.
+      test('a server claude kept in a folder of its own is said', () async {
+        final controller = await withClaude('missing');
+        helper.reply('describe_hooks', {
+          'hooks': <Object?>[],
+          'folders': [
+            {
+              'vendor': 'claude',
+              'folder': '/Users/user/.claude-2',
+              'state': 'ready',
+              'reasons': <Object?>[],
+              'config_path': '/Users/user/.claude-2/settings.json',
+              'mcp': 'installed',
+            },
+          ],
+        });
+        helper.reply('remove_integrations', const {});
+        answer = ProcessResult(1, 1, '', 'no\n');
+
+        expect(await controller.removeIntegrations(), isTrue);
+
+        expect(ran.single, ['mcp', 'remove', '--scope', 'user', 'saqlume']);
+        expect(controller.helperLeftovers?.claudeServer, isTrue);
+      });
+
       test('the removal asks nothing of a server not ours', () async {
         for (final mcp in ['missing', 'conflict']) {
           final controller = await withClaude(mcp);
@@ -7793,7 +7900,9 @@ void main() {
         final controller = await connected(findCodex: () async => null);
 
         expect(controller.unshownHooks, isEmpty);
-        expect(controller.hooksAwaitingRepair, [AgentVendor.codex]);
+        expect(controller.hooksAwaitingRepair, [
+          (vendor: AgentVendor.codex, folder: null),
+        ]);
         expect(said('hooks-need-repair'), isTrue);
       });
 
@@ -7869,8 +7978,8 @@ void main() {
       final controller = await connected();
 
       expect(controller.hooksAwaitingRepair, [
-        AgentVendor.codex,
-        AgentVendor.claude,
+        (vendor: AgentVendor.codex, folder: null),
+        (vendor: AgentVendor.claude, folder: null),
       ]);
       final banner = _banners(host).single;
       expect(banner['id'], 'hooks-need-repair');
@@ -7970,6 +8079,128 @@ void main() {
         ],
         ['codex', 'claude'],
       );
+    });
+
+    /// A session of the owner's runs with a folder of settings of its own,
+    /// and saqlume's hooks are put there on their press alone (task 590).
+    group('a folder of settings of its own', () {
+      const work = '/Users/owner/.claude-work';
+      const banner = 'hook-folder:claude:$work';
+      List<Map<String, Object?>> settled() => [
+        for (final request in helper.requests)
+          if (request.type == 'settle_hook_folder') request.payload,
+      ];
+      setUp(
+        () => helper.reply('settle_hook_folder', const <String, Object?>{}),
+      );
+
+      test('is said once, and the helper keeps that it was', () async {
+        helper.reply('describe_hooks', _withFolder(work));
+        final controller = await connected();
+
+        final said = _banners(host).single;
+        expect(said['id'], banner);
+        expect(said['title'], 'Claude');
+        expect(said['body'], contains(work));
+        expect(said['section'], 'settings');
+        expect(said['anchor'], 'hooks');
+        expect(settled(), [
+          {'vendor': 'claude', 'folder': work, 'as': 'told'},
+        ]);
+
+        await controller.refreshHooks();
+        expect(_banners(host), hasLength(1));
+      });
+
+      test('told before stands among the alerts and says nothing', () async {
+        helper.reply('describe_hooks', _withFolder(work, told: true));
+        final controller = await connected();
+
+        expect(controller.hookFoldersOffered.single.folder, work);
+        expect(_banners(host), isEmpty);
+        expect(settled(), isEmpty);
+      });
+
+      test('a banner the host refused is not kept as said', () async {
+        host.fail('postNotification', PlatformException(code: 'denied'));
+        helper.reply('describe_hooks', _withFolder(work));
+        await connected();
+
+        expect(settled(), isEmpty);
+      });
+
+      test('declined, it goes from the alerts at the press', () async {
+        helper.reply('describe_hooks', _withFolder(work, told: true));
+        final controller = await connected();
+        helper.hold('settle_hook_folder');
+
+        unawaited(
+          controller.declineHookFolder(controller.hookFoldersOffered.single),
+        );
+        await pumpEventQueue();
+        expect(controller.hookFoldersOffered, isEmpty);
+        expect(settled().single['as'], 'declined');
+        expect(controller.hookFolders, hasLength(1), reason: 'in Settings');
+      });
+
+      test('a refused × puts the row back', () async {
+        helper.reply('describe_hooks', _withFolder(work, told: true));
+        final controller = await connected();
+        helper.refuse('settle_hook_folder', code: 'x', message: 'no');
+
+        await controller.declineHookFolder(
+          controller.hookFoldersOffered.single,
+        );
+
+        expect(controller.hookFoldersOffered, hasLength(1));
+        expect(controller.operationError, isNotNull);
+      });
+
+      test('a press names the folder, and is under way for it alone', () async {
+        helper.reply('describe_hooks', _withFolder(work, told: true));
+        final controller = await connected();
+        helper.hold('install_hook');
+
+        unawaited(controller.installHook(AgentVendor.claude, folder: work));
+        await pumpEventQueue();
+
+        expect(
+          controller.isInstallingHook(AgentVendor.claude, folder: work),
+          isTrue,
+        );
+        expect(controller.isInstallingHook(AgentVendor.claude), isFalse);
+        expect(
+          helper.requests.lastWhere((r) => r.type == 'install_hook').payload,
+          {'vendor': 'claude', 'folder': work},
+        );
+      });
+
+      test('behind the build, it is repaired with the others', () async {
+        helper.reply('describe_hooks', {
+          'hooks': _bridgeBehind(['claude'])['hooks'],
+          'folders': [
+            {
+              'vendor': 'claude',
+              'folder': work,
+              'state': 'needsRepair',
+              'reasons': ['bridgeStale'],
+              'config_path': '$work/settings.json',
+            },
+          ],
+        });
+        final controller = await connected();
+        expect(_banners(host).single['title'], 'Claude', reason: 'named once');
+
+        await controller.repairHooks();
+
+        expect(
+          [
+            for (final request in helper.requests)
+              if (request.type == 'install_hook') request.payload['folder'],
+          ],
+          [null, work],
+        );
+      });
     });
 
     /// The answer this page is drawn from used to be asked for only at a
@@ -8328,6 +8559,22 @@ Map<String, Object?> _bridgeBehind(
         'state': 'ready',
         'config_path': '/Users/owner/.$vendor/hooks.json',
       },
+  ],
+};
+
+/// Claude Code's hooks in place, and a session run with [folder], where none
+/// of saqlume's stand.
+Map<String, Object?> _withFolder(String folder, {bool told = false}) => {
+  ..._bridgeBehind(const [], ready: ['claude']),
+  'folders': [
+    {
+      'vendor': 'claude',
+      'folder': folder,
+      'state': 'absent',
+      'config_path': '$folder/settings.json',
+      'told': told,
+      'declined': false,
+    },
   ],
 };
 

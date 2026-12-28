@@ -1572,6 +1572,11 @@ final class SessionSummaryTests: XCTestCase {
         try await event(notice: true)
         try await event(prompt: window)
         XCTAssertNil(due.read(vendor: .codex, sessionID: Self.sessionA), "no line said yet")
+        // Suggestions alone say that the session has the tool.
+        _ = try await running.daemon.handle(
+            .setSummary(overall: nil, now: nil, suggestions: ["покажи"]), context: Self.callerA)
+        try await event(notice: true)
+        XCTAssertEqual(due.take(vendor: .codex, sessionID: Self.sessionA), SummaryStopGuard.noticeTurnMark)
 
         try await event(prompt: "почини")
         try await say(suggestions: ["покажи"])

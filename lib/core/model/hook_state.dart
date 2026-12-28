@@ -123,6 +123,11 @@ enum McpServerState {
       enumFromWireName(value, values) ?? unknown;
 }
 
+/// Whose hooks a press is about: an agent's, in its usual folder or in a
+/// [folder] of settings of its own (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, task
+/// 590).
+typedef HookPlace = ({AgentVendor vendor, String? folder});
+
 /// One vendor's hook, as `describe_hooks` describes it.
 class HookState {
   const HookState({
@@ -131,6 +136,10 @@ class HookState {
     required this.reasons,
     required this.configPath,
     this.mcp = McpServerState.unknown,
+    this.folder,
+    this.told = false,
+    this.declined = false,
+    this.linkedTo,
   });
 
   final AgentVendor vendor;
@@ -146,6 +155,30 @@ class HookState {
   /// Saqlume's MCP server for this vendor.
   final McpServerState mcp;
 
+  /// The folder of settings of its own these hooks stand in, `null` for the
+  /// agent's usual one.
+  final String? folder;
+
+  /// Whether the banner about [folder] has been shown: one is enough.
+  final bool told;
+
+  /// Whether the owner said hooks are not wanted in [folder].
+  final bool declined;
+
+  /// The file of another folder these hooks are linked to. saqlume reads it
+  /// and does not write it, so no press here can do anything.
+  final String? linkedTo;
+
+  HookPlace get place => (vendor: vendor, folder: folder);
+
+  /// Whether the owner is still to say what becomes of [folder]: nothing of
+  /// saqlume's stands there, it was not declined, and a press could install.
+  bool get offersFolder =>
+      folder != null &&
+      !declined &&
+      linkedTo == null &&
+      state == HookInstallationState.absent;
+
   factory HookState.fromJson(Map<String, Object?> json) {
     final reasons = json['reasons'];
     if (reasons != null && reasons is! List) throw invalidProtocolMessage();
@@ -159,6 +192,10 @@ class HookState {
       ),
       configPath: requiredString(json, 'config_path'),
       mcp: McpServerState.fromWire(json['mcp']),
+      folder: json['folder'] as String?,
+      told: json['told'] == true,
+      declined: json['declined'] == true,
+      linkedTo: json['linked_to'] as String?,
     );
   }
 
@@ -169,20 +206,42 @@ class HookState {
       other.state == state &&
       listEquals(other.reasons, reasons) &&
       other.configPath == configPath &&
-      other.mcp == mcp;
+      other.mcp == mcp &&
+      other.folder == folder &&
+      other.told == told &&
+      other.declined == declined &&
+      other.linkedTo == linkedTo;
 
   @override
-  int get hashCode =>
-      Object.hash(vendor, state, Object.hashAll(reasons), configPath, mcp);
+  int get hashCode => Object.hash(
+    vendor,
+    state,
+    Object.hashAll(reasons),
+    configPath,
+    mcp,
+    folder,
+    told,
+    declined,
+    linkedTo,
+  );
 
-  static List<HookState> listFromJson(Map<String, Object?> json) {
-    final hooks = json['hooks'];
+  /// The folders of settings beside the usual ones; none from a helper of
+  /// before task 590.
+  static List<HookState> foldersFromJson(Map<String, Object?> json) =>
+      json['folders'] == null ? const [] : _list(json['folders']);
+
+  static List<HookState> listFromJson(Map<String, Object?> json) =>
+      _list(json['hooks']);
+
+  static List<HookState> _list(Object? hooks) {
     if (hooks is! List) throw invalidProtocolMessage();
     return List.unmodifiable(
-      hooks.map((hook) {
-        if (hook is! Map<String, Object?>) throw invalidProtocolMessage();
-        return HookState.fromJson(hook);
-      }).toList(growable: false),
+      hooks
+          .map((hook) {
+            if (hook is! Map<String, Object?>) throw invalidProtocolMessage();
+            return HookState.fromJson(hook);
+          })
+          .toList(growable: false),
     );
   }
 }

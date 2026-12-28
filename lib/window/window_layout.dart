@@ -285,10 +285,11 @@ final class WindowLayout {
 
   /// What this build writes: 2 since the tabs, whose builds write neither
   /// the sides nor their folds; 3 since task 326; 4 since task 522, whose
-  /// builds have a tab for the routines. Read for that alone
-  /// ([routinesOutOfTracker]): a later build that adds a field leaves
-  /// everything this one knows where it was.
-  static const version = 4;
+  /// builds have a tab for the routines; 5 since task 547, whose builds have
+  /// the runs in the Queues tab. Read for these two moves alone
+  /// ([blockOutOfTab]): a later build that adds a field leaves everything
+  /// this one knows where it was.
+  static const version = 5;
 
   /// The blocks a side can hold ([movableBlocks]).
   static final List<CompactBlockKind> movable = movableBlocks;
@@ -2482,14 +2483,27 @@ final class WindowLayout {
 
     final left = blocks(value['left']);
     var tabs = tabsFromJson(value['tabs']);
+    final written = switch (value['version']) {
+      final int said => said,
+      _ => 0,
+    };
     // Written before task 522: the routines in Tracker go to their own tab,
-    // once.
-    if (tabs != null &&
-        switch (value['version']) {
-          final int written => written < 4,
-          _ => true,
-        }) {
-      tabs = routinesOutOfTracker(tabs);
+    // once, by the owner's «сделай отдельную вкладку для сценариев».
+    if (tabs != null && written < 4) {
+      tabs = blockOutOfTab(
+        tabs,
+        CompactBlockKind.trackerRoutine,
+        home: PanelTab.tracker,
+      );
+    }
+    // Before task 547: the runs in Health go to the Queues tab, once, by the
+    // owner's «Переезжает на вкладку «Очереди»».
+    if (tabs != null && written < 5) {
+      tabs = blockOutOfTab(
+        tabs,
+        CompactBlockKind.loadDesk,
+        home: PanelTab.health,
+      );
     }
     if (tabs == null) {
       final right = blocks(value['right']);

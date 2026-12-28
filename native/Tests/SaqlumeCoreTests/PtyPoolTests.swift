@@ -266,12 +266,12 @@ final class PtyPoolTests: XCTestCase {
     /// force, and never for a rule that is off.
     func testHoldersAreAskedForOnlyFromTheMarkAnIncidentStaysOpenAt() {
         let pool = { (used: Int) in PtyPool(used: used, limit: 100) }
-        XCTAssertTrue(DefaultRules.ptyPoolNamesHolders(pool(75), sensitivity: .medium))
-        XCTAssertFalse(DefaultRules.ptyPoolNamesHolders(pool(74), sensitivity: .medium))
-        XCTAssertTrue(DefaultRules.ptyPoolNamesHolders(pool(85), sensitivity: .low))
-        XCTAssertFalse(DefaultRules.ptyPoolNamesHolders(pool(84), sensitivity: .low))
-        XCTAssertTrue(DefaultRules.ptyPoolNamesHolders(pool(65), sensitivity: .high))
-        XCTAssertFalse(DefaultRules.ptyPoolNamesHolders(pool(100), sensitivity: .off))
+        XCTAssertTrue(DefaultRules.ptyPoolNamesHolders(pool(75), at: .medium))
+        XCTAssertFalse(DefaultRules.ptyPoolNamesHolders(pool(74), at: .medium))
+        XCTAssertTrue(DefaultRules.ptyPoolNamesHolders(pool(85), at: .low))
+        XCTAssertFalse(DefaultRules.ptyPoolNamesHolders(pool(84), at: .low))
+        XCTAssertTrue(DefaultRules.ptyPoolNamesHolders(pool(65), at: .high))
+        XCTAssertFalse(DefaultRules.ptyPoolNamesHolders(pool(100), at: nil))
     }
 
     // MARK: - Helpers

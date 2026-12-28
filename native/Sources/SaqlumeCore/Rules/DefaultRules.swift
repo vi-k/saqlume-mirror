@@ -18,39 +18,27 @@ enum DefaultRules {
     /// the 99th percentile is 65.6% and the busiest single reading 96.9%. Medium
     /// opens between the 99th and the 99.9th, which with a five-minute hold is
     /// sustained load rather than work.
-    private static func hostCPUBand(_ sensitivity: RuleSensitivity.Active) -> HostCPUBand {
-        switch sensitivity {
-        case .low:
-            HostCPUBand(
-                trigger: MachineCPUShare(percent: 95),
-                retain: MachineCPUShare(percent: 85)
-            )
-        case .medium:
-            HostCPUBand(
-                trigger: MachineCPUShare(percent: 85),
-                retain: MachineCPUShare(percent: 75)
-            )
-        case .high:
-            HostCPUBand(
-                trigger: MachineCPUShare(percent: 70),
-                retain: MachineCPUShare(percent: 60)
-            )
-        }
+    private static func hostCPUBand(_ grade: RuleGrade) -> HostCPUBand {
+        HostCPUBand(
+            trigger: MachineCPUShare(percent: Double(grade[RuleNumbers.hostCPUOpens])),
+            retain: MachineCPUShare(percent: Double(grade[RuleNumbers.hostCPUCloses]))
+        )
     }
 
     static let sustainedHostCPU = RuleDefinition(
         id: "host_cpu_sustained",
         duration: 300,
         cooldown: 900,
-        thresholds: { sensitivity, _ in
-            let band = hostCPUBand(sensitivity)
+        numbers: [RuleNumbers.hostCPUOpens, RuleNumbers.hostCPUCloses, RuleNumbers.hostCPUHolds],
+        thresholds: { grade, _ in
+            let band = hostCPUBand(grade)
             return [
                 RuleThreshold(role: .opens, unit: .percentOfMachine, number: band.trigger.percent),
                 RuleThreshold(role: .staysOpen, unit: .percentOfMachine, number: band.retain.percent),
             ]
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
-        let band = hostCPUBand(sensitivity)
+    ) { input, dateOverride, targetPhases, grade in
+        let band = hostCPUBand(grade)
         let value = input.host.cpuPercent
         let measured = RuleMeasurement(
             subject: .machineCPU,
@@ -103,14 +91,14 @@ enum DefaultRules {
         recoveryDuration: 60,
         cooldown: 900,
         sensitivities: [.off, .low, .medium],
-        thresholds: { sensitivity, _ in
-            discreteThresholds(sensitivity, lesser: "warning", critical: "critical")
+        thresholds: { grade, _ in
+            discreteThresholds(grade.level, lesser: "warning", critical: "critical")
         }
-    ) { input, dateOverride, _, sensitivity in
+    ) { input, dateOverride, _, grade in
         let disposition: RuleDisposition = switch input.host.memoryPressure {
         case .unknown: .unavailable
         case .normal: .clear
-        case .warning: reportsTheLesserState(sensitivity) ? .triggered(.warning) : .clear
+        case .warning: reportsTheLesserState(grade.level) ? .triggered(.warning) : .clear
         case .critical: .triggered(.critical)
         }
         return [RuleObservation(
@@ -155,27 +143,27 @@ enum DefaultRules {
     /// 1.7 GiB. Two gibibytes — the first number written here for `low` — was
     /// above that maximum, which would have made the least sensitive setting
     /// indistinguishable from off. A setting that cannot fire is not a setting.
-    private static func swapGrowthBand(_ sensitivity: RuleSensitivity.Active) -> ByteBand {
-        switch sensitivity {
-        case .low: ByteBand(trigger: 3 * gibibyte / 2, retain: 3 * gibibyte / 4)
-        case .medium: ByteBand(trigger: gibibyte, retain: gibibyte / 2)
-        case .high: ByteBand(trigger: gibibyte / 2, retain: gibibyte / 4)
-        }
+    private static func swapGrowthBand(_ grade: RuleGrade) -> ByteBand {
+        ByteBand(
+            trigger: UInt64(grade[RuleNumbers.swapOpens]) * mebibyte,
+            retain: UInt64(grade[RuleNumbers.swapCloses]) * mebibyte
+        )
     }
 
     static let swapGrowth = RuleDefinition(
         id: "swap_growth",
         duration: 0,
         cooldown: 900,
-        thresholds: { sensitivity, _ in
-            let band = swapGrowthBand(sensitivity)
+        numbers: [RuleNumbers.swapOpens, RuleNumbers.swapCloses],
+        thresholds: { grade, _ in
+            let band = swapGrowthBand(grade)
             return [
                 RuleThreshold(role: .opens, unit: .bytes, number: Double(band.trigger)),
                 RuleThreshold(role: .staysOpen, unit: .bytes, number: Double(band.retain)),
             ]
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
-        let band = swapGrowthBand(sensitivity)
+    ) { input, dateOverride, targetPhases, grade in
+        let band = swapGrowthBand(grade)
         let observedAt = hostObservationDate(input, override: dateOverride)
         guard let growth = input.swapGrowthBytesInLastFiveMinutes else {
             return [unavailableHostObservation(
@@ -233,13 +221,13 @@ enum DefaultRules {
         recoveryDuration: 60,
         cooldown: 900,
         sensitivities: [.off, .low, .medium],
-        thresholds: { sensitivity, _ in
-            discreteThresholds(sensitivity, lesser: "serious", critical: "critical")
+        thresholds: { grade, _ in
+            discreteThresholds(grade.level, lesser: "serious", critical: "critical")
         }
-    ) { input, dateOverride, _, sensitivity in
+    ) { input, dateOverride, _, grade in
         let disposition: RuleDisposition = switch input.host.thermalState {
         case .unknown, .nominal, .fair: .clear
-        case .serious: reportsTheLesserState(sensitivity) ? .triggered(.warning) : .clear
+        case .serious: reportsTheLesserState(grade.level) ? .triggered(.warning) : .clear
         case .critical: .triggered(.critical)
         }
         return [RuleObservation(
@@ -273,21 +261,18 @@ enum DefaultRules {
         let retain: Int
     }
 
-    private static func processBurstBand(_ sensitivity: RuleSensitivity.Active) -> CountBand {
-        switch sensitivity {
-        case .low: CountBand(trigger: 120, retain: 80)
-        case .medium: CountBand(trigger: 60, retain: 40)
-        case .high: CountBand(trigger: 30, retain: 20)
-        }
+    private static func processBurstBand(_ grade: RuleGrade) -> CountBand {
+        CountBand(trigger: grade[RuleNumbers.burstOpens], retain: grade[RuleNumbers.burstCloses])
     }
 
     static let processBurst = RuleDefinition(
         id: "process_burst",
         duration: 300,
         cooldown: 900,
-        thresholds: { sensitivity, _ in countThresholds(processBurstBand(sensitivity)) }
-    ) { input, dateOverride, targetPhases, sensitivity in
-        let band = processBurstBand(sensitivity)
+        numbers: [RuleNumbers.burstOpens, RuleNumbers.burstCloses, RuleNumbers.burstHolds],
+        thresholds: { grade, _ in countThresholds(processBurstBand(grade)) }
+    ) { input, dateOverride, targetPhases, grade in
+        let band = processBurstBand(grade)
         let observedAt = hostObservationDate(input, override: dateOverride)
         guard let count = input.newProcessCountInLastTwoMinutes else {
             return [unavailableHostObservation(
@@ -324,14 +309,8 @@ enum DefaultRules {
         )]
     }
 
-    private static func identicalDescendantBand(
-        _ sensitivity: RuleSensitivity.Active
-    ) -> CountBand {
-        switch sensitivity {
-        case .low: CountBand(trigger: 40, retain: 20)
-        case .medium: CountBand(trigger: 20, retain: 10)
-        case .high: CountBand(trigger: 10, retain: 5)
-        }
+    private static func identicalDescendantBand(_ grade: RuleGrade) -> CountBand {
+        CountBand(trigger: grade[RuleNumbers.copiesOpen], retain: grade[RuleNumbers.copiesClose])
     }
 
     /// Sustained rather than instantaneous, for the reason the other runaway rules
@@ -347,9 +326,10 @@ enum DefaultRules {
         id: "identical_descendants",
         duration: 300,
         cooldown: 900,
-        thresholds: { sensitivity, _ in countThresholds(identicalDescendantBand(sensitivity)) }
-    ) { input, dateOverride, targetPhases, sensitivity in
-        let band = identicalDescendantBand(sensitivity)
+        numbers: [RuleNumbers.copiesOpen, RuleNumbers.copiesClose, RuleNumbers.copiesHold],
+        thresholds: { grade, _ in countThresholds(identicalDescendantBand(grade)) }
+    ) { input, dateOverride, targetPhases, grade in
+        let band = identicalDescendantBand(grade)
         guard let observed = input.agents else { return [] }
         let targets = uniqueAgents(observed)
         var observations = targets.map { agent -> RuleObservation in
@@ -401,43 +381,29 @@ enum DefaultRules {
     /// in a hundred readings — and it is the hook silence, not the core, that
     /// decides. Those were whole trees; since 2026-09-25 the rule weighs a tree
     /// less the descendants judged on their own, which can only read lower.
-    private static func suspectedLoopBand(_ sensitivity: RuleSensitivity.Active) -> LoopBand {
-        switch sensitivity {
-        case .low:
-            LoopBand(
-                trigger: CoreEquivalents(cores: 2),
-                retain: CoreEquivalents(cores: 1.5),
-                silence: 1_200
-            )
-        case .medium:
-            LoopBand(
-                trigger: CoreEquivalents(cores: 1),
-                retain: CoreEquivalents(cores: 0.7),
-                silence: 600
-            )
-        case .high:
-            LoopBand(
-                trigger: CoreEquivalents(cores: 0.7),
-                retain: CoreEquivalents(cores: 0.5),
-                silence: 300
-            )
-        }
+    private static func suspectedLoopBand(_ grade: RuleGrade) -> LoopBand {
+        LoopBand(
+            trigger: grade.cores(RuleNumbers.loopOpens),
+            retain: grade.cores(RuleNumbers.loopOpens, keeping: (150, 70, 50)),
+            silence: grade.seconds(RuleNumbers.loopSilent)
+        )
     }
 
     static let suspectedLoop = RuleDefinition(
         id: "suspected_agent_loop",
         duration: 300,
         cooldown: 900,
-        thresholds: { sensitivity, _ in
-            let band = suspectedLoopBand(sensitivity)
+        numbers: [RuleNumbers.loopOpens, RuleNumbers.loopSilent, RuleNumbers.loopHolds],
+        thresholds: { grade, _ in
+            let band = suspectedLoopBand(grade)
             return [
                 RuleThreshold(role: .opens, unit: .cores, number: band.trigger.cores),
                 RuleThreshold(role: .staysOpen, unit: .cores, number: band.retain.cores),
                 RuleThreshold(role: .silence, unit: .seconds, number: band.silence),
             ]
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
-        let band = suspectedLoopBand(sensitivity)
+    ) { input, dateOverride, targetPhases, grade in
+        let band = suspectedLoopBand(grade)
         guard let observed = input.agents else { return [] }
         let targets = uniqueAgents(observed)
         var observations = targets.map { agent -> RuleObservation in
@@ -519,32 +485,18 @@ enum DefaultRules {
         let whileWorking: TimeInterval
     }
 
-    private static func forgottenDescendantBand(
-        _ sensitivity: RuleSensitivity.Active
-    ) -> DescendantBand {
-        switch sensitivity {
-        case .low:
-            DescendantBand(
-                trigger: CoreEquivalents(cores: 1),
-                retain: CoreEquivalents(cores: 0.8),
-                whileIdle: 1_800,
-                whileWorking: 10_800
-            )
-        case .medium:
-            DescendantBand(
-                trigger: CoreEquivalents(cores: 0.7),
-                retain: CoreEquivalents(cores: 0.5),
-                whileIdle: 600,
-                whileWorking: 3_600
-            )
-        case .high:
-            DescendantBand(
-                trigger: CoreEquivalents(cores: 0.5),
-                retain: CoreEquivalents(cores: 0.35),
-                whileIdle: 300,
-                whileWorking: 1_800
-            )
-        }
+    private static func forgottenDescendantBand(_ grade: RuleGrade) -> DescendantBand {
+        DescendantBand(
+            trigger: grade.cores(RuleNumbers.forgottenOpens),
+            retain: grade.cores(RuleNumbers.forgottenOpens, keeping: (80, 50, 35)),
+            whileIdle: grade.seconds(RuleNumbers.forgottenIdle),
+            whileWorking: grade.seconds(RuleNumbers.forgottenWorking)
+        )
+    }
+
+    /// The lowest load the rule can say anything of, at `grade`.
+    static func forgottenDescendantFloor(_ grade: RuleGrade) -> CoreEquivalents {
+        forgottenDescendantBand(grade).retain
     }
 
     /// How long a live session has to have reported nothing before what it left
@@ -632,8 +584,9 @@ enum DefaultRules {
         // the mistake this rule cannot afford to make.
         duration: 3_600,
         cooldown: 900,
-        thresholds: { sensitivity, _ in
-            let band = forgottenDescendantBand(sensitivity)
+        numbers: [RuleNumbers.forgottenOpens, RuleNumbers.forgottenIdle, RuleNumbers.forgottenWorking],
+        thresholds: { grade, _ in
+            let band = forgottenDescendantBand(grade)
             return [
                 RuleThreshold(role: .opens, unit: .cores, number: band.trigger.cores),
                 RuleThreshold(role: .staysOpen, unit: .cores, number: band.retain.cores),
@@ -646,8 +599,8 @@ enum DefaultRules {
             ]
         },
         foldsIncidents: forgottenTogether
-    ) { input, dateOverride, targetPhases, sensitivity in
-        let band = forgottenDescendantBand(sensitivity)
+    ) { input, dateOverride, targetPhases, grade in
+        let band = forgottenDescendantBand(grade)
         guard let observed = input.descendants else { return [] }
         let targets = uniqueDescendants(observed)
         var observations = targets.map { descendant -> RuleObservation in
@@ -716,13 +669,12 @@ enum DefaultRules {
         let holdsFor: TimeInterval
     }
 
-    private static func stuckProcessBand(_ sensitivity: RuleSensitivity.Active) -> StuckBand {
-        switch sensitivity {
-        case .low: StuckBand(trigger: CoreEquivalents(cores: 0.8), holdsFor: 3_600)
-        case .medium: StuckBand(trigger: CoreEquivalents(cores: 0.4), holdsFor: 1_800)
-        case .high: StuckBand(trigger: CoreEquivalents(cores: 0.25), holdsFor: 900)
-        }
+    private static func stuckProcessBand(_ grade: RuleGrade) -> StuckBand {
+        StuckBand(trigger: grade.cores(RuleNumbers.stuckOpens), holdsFor: grade.seconds(RuleNumbers.stuckHolds))
     }
+
+    /// The lowest load the rule can say anything of, at `grade`.
+    static func stuckProcessFloor(_ grade: RuleGrade) -> CoreEquivalents { stuckProcessBand(grade).trigger }
 
     private static func uniqueStuckCandidates(
         _ candidates: [StuckProcessRuleInput]
@@ -740,15 +692,16 @@ enum DefaultRules {
         // moves. This is only the fallback, and it is the most patient of the three.
         duration: 3_600,
         cooldown: 900,
-        thresholds: { sensitivity, _ in
-            let band = stuckProcessBand(sensitivity)
+        numbers: [RuleNumbers.stuckOpens, RuleNumbers.stuckHolds],
+        thresholds: { grade, _ in
+            let band = stuckProcessBand(grade)
             return [
                 RuleThreshold(role: .opens, unit: .cores, number: band.trigger.cores),
                 RuleThreshold(role: .holdsFor, unit: .seconds, number: band.holdsFor),
             ]
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
-        let band = stuckProcessBand(sensitivity)
+    ) { input, dateOverride, targetPhases, grade in
+        let band = stuckProcessBand(grade)
         guard let observed = input.stuckCandidates else { return [] }
         let targets = uniqueStuckCandidates(observed)
         var observations = targets.map { candidate -> RuleObservation in
@@ -800,32 +753,46 @@ enum DefaultRules {
     /// The one rule with two dimensions and two severities: free space counts as
     /// low when either the bytes or the share of the disk falls under the mark.
     private struct DiskBand {
-        let critical: Double
-        let warning: Double
-        let retain: Double
+        struct Mark {
+            let bytes: UInt64
+            let percent: Double
 
-        /// Gibibytes and percent move together here, which is what let a single
-        /// number describe each step.
-        func bytes(_ mark: Double) -> UInt64 { UInt64(mark) * gibibyte }
+            /// A measure the owner turned off is 0, and nothing is under it.
+            func isOver(_ free: UInt64, _ share: Double) -> Bool { free < bytes || share < percent }
+        }
+
+        let critical: Mark
+        let warning: Mark
+        /// A fifth above the warning, so that a few files do not open and
+        /// close it by turns.
+        var retain: Mark { Mark(bytes: warning.bytes / 5 * 6, percent: warning.percent * 6 / 5) }
     }
 
     /// Not measured, and honestly cannot be from this record: the machine has run
     /// between 585 and 605 GiB free all along, so no reading has ever come near
     /// any of these marks.
-    private static func lowDiskBand(_ sensitivity: RuleSensitivity.Active) -> DiskBand {
-        switch sensitivity {
-        case .low: DiskBand(critical: 2, warning: 5, retain: 6)
-        case .medium: DiskBand(critical: 3, warning: 10, retain: 12)
-        case .high: DiskBand(critical: 5, warning: 20, retain: 24)
+    private static func lowDiskBand(_ grade: RuleGrade) -> DiskBand {
+        func mark(_ gib: RuleNumber, _ percent: RuleNumber) -> DiskBand.Mark {
+            DiskBand.Mark(bytes: UInt64(grade[gib]) * gibibyte, percent: Double(grade[percent]))
         }
+        return DiskBand(
+            critical: mark(RuleNumbers.diskCriticalGiB, RuleNumbers.diskCriticalPercent),
+            warning: mark(RuleNumbers.diskWarnsGiB, RuleNumbers.diskWarnsPercent)
+        )
     }
 
     static let lowDiskSpace = RuleDefinition(
         id: "low_disk_space",
         duration: 0,
         cooldown: 900,
-        thresholds: { sensitivity, _ in
-            let band = lowDiskBand(sensitivity)
+        numbers: [
+            RuleNumbers.diskWarnsGiB,
+            RuleNumbers.diskWarnsPercent,
+            RuleNumbers.diskCriticalGiB,
+            RuleNumbers.diskCriticalPercent,
+        ],
+        thresholds: { grade, _ in
+            let band = lowDiskBand(grade)
             // Two facts per role, because free space runs out two ways at once and
             // either one opens the incident. Nothing else in the set does this.
             return [
@@ -834,13 +801,13 @@ enum DefaultRules {
                 (.staysOpen, band.retain),
             ].flatMap { role, mark in
                 [
-                    RuleThreshold(role: role, unit: .bytes, number: Double(band.bytes(mark))),
-                    RuleThreshold(role: role, unit: .percentOfDisk, number: mark),
-                ]
+                    RuleThreshold(role: role, unit: .bytes, number: Double(mark.bytes)),
+                    RuleThreshold(role: role, unit: .percentOfDisk, number: mark.percent),
+                ].filter { $0.number != 0 }
             }
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
-        let band = lowDiskBand(sensitivity)
+    ) { input, dateOverride, targetPhases, grade in
+        let band = lowDiskBand(grade)
         let bytes = input.host.diskFreeBytes
         let percent = input.host.diskFreePercent
         let freeBytes = RuleMeasurement(
@@ -854,12 +821,12 @@ enum DefaultRules {
             number: percent
         )
         let disposition: RuleDisposition
-        if bytes < band.bytes(band.critical) || percent < band.critical {
+        if band.critical.isOver(bytes, percent) {
             disposition = .triggered(.critical)
-        } else if bytes < band.bytes(band.warning) || percent < band.warning {
+        } else if band.warning.isOver(bytes, percent) {
             disposition = .triggered(.warning)
         } else if isActive(hostTarget, in: targetPhases),
-                  bytes < band.bytes(band.retain) || percent < band.retain {
+                  band.retain.isOver(bytes, percent) {
             disposition = .retained
         } else {
             disposition = .clear
@@ -885,21 +852,19 @@ enum DefaultRules {
     /// the owner's machine holds 20 to 40 of 511, four to eight percent, and no
     /// work of his comes near 70. The only readings near the top are the one
     /// leak there has been — 511 of 511 on 2026-11-03.
-    private static func ptyPoolBand(_ sensitivity: RuleSensitivity.Active) -> PtyPoolBand {
-        switch sensitivity {
-        case .low: PtyPoolBand(critical: 97, warning: 90, retain: 85)
-        case .medium: PtyPoolBand(critical: 95, warning: 80, retain: 75)
-        case .high: PtyPoolBand(critical: 90, warning: 70, retain: 65)
-        }
+    private static func ptyPoolBand(_ grade: RuleGrade) -> PtyPoolBand {
+        let warning = Double(grade[RuleNumbers.terminalsWarn])
+        return PtyPoolBand(
+            critical: Double(grade[RuleNumbers.terminalsCritical]), warning: warning, retain: warning - 5)
     }
 
     /// Whether this cycle should ask who holds the pool: only from the mark an
     /// open incident stays open at, and never for a rule that is off. Below it
     /// the rule can say nothing that needs a name, and the census walks every
     /// descriptor of every process to find one.
-    static func ptyPoolNamesHolders(_ pool: PtyPool, sensitivity: RuleSensitivity) -> Bool {
-        guard let active = sensitivity.active else { return false }
-        return pool.percent >= ptyPoolBand(active).retain
+    static func ptyPoolNamesHolders(_ pool: PtyPool, at grade: RuleGrade?) -> Bool {
+        guard let grade else { return false }
+        return pool.percent >= ptyPoolBand(grade).retain
     }
 
     /// The machine's pseudo-terminals are running out.
@@ -919,17 +884,18 @@ enum DefaultRules {
         id: "pty_pool_low",
         duration: 0,
         cooldown: 900,
-        thresholds: { sensitivity, _ in
-            let band = ptyPoolBand(sensitivity)
+        numbers: [RuleNumbers.terminalsWarn, RuleNumbers.terminalsCritical],
+        thresholds: { grade, _ in
+            let band = ptyPoolBand(grade)
             return [
                 RuleThreshold(role: .opensCritical, unit: .percentOfPtyPool, number: band.critical),
                 RuleThreshold(role: .opens, unit: .percentOfPtyPool, number: band.warning),
                 RuleThreshold(role: .staysOpen, unit: .percentOfPtyPool, number: band.retain),
             ]
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
+    ) { input, dateOverride, targetPhases, grade in
         guard let reading = input.ptyPool else { return [] }
-        let band = ptyPoolBand(sensitivity)
+        let band = ptyPoolBand(grade)
         let percent = reading.pool.percent
         var measurements = [
             RuleMeasurement(subject: .ptysInUse, unit: .count, number: Double(reading.pool.used)),
@@ -971,13 +937,8 @@ enum DefaultRules {
     ///
     /// All three stand above it, and that is the point of them: a warning that
     /// arrives together with the thing it warns about is a report.
-    private static func lidChargeMark(_ sensitivity: RuleSensitivity.Active, release: Double) -> Double {
-        let above: Double = switch sensitivity {
-        case .low: 5
-        case .medium: 10
-        case .high: 20
-        }
-        return min(release + above, 100)
+    private static func lidChargeMark(_ grade: RuleGrade, release: Double) -> Double {
+        min(release + Double(grade[RuleNumbers.lidWarnsAhead]), 100)
     }
 
     /// How much of the shut-lid budget has to be left before the rule speaks.
@@ -1047,12 +1008,13 @@ enum DefaultRules {
         id: "lid_hold_ending",
         duration: 0,
         cooldown: 900,
-        thresholds: { sensitivity, settings in
+        numbers: [RuleNumbers.lidWarnsAhead],
+        thresholds: { grade, settings in
             [
                 RuleThreshold(
                     role: .opens,
                     unit: .percentOfCharge,
-                    number: lidChargeMark(sensitivity, release: settings.lidReleasePercent)
+                    number: lidChargeMark(grade, release: settings.lidReleasePercent)
                 ),
                 // Said in the same unit the measurement beside it is said in, which
                 // is only possible because the budget it is computed from arrives
@@ -1061,7 +1023,7 @@ enum DefaultRules {
                     role: .opens,
                     unit: .seconds,
                     number: settings.lidHoldTimeLimitSeconds > 0
-                        ? lidBudgetMark(sensitivity, budget: settings.lidHoldTimeLimitSeconds)
+                        ? lidBudgetMark(grade.level, budget: settings.lidHoldTimeLimitSeconds)
                         : 0
                 ),
                 // Neither of these is a number of this rule's own: they are where
@@ -1078,13 +1040,13 @@ enum DefaultRules {
                 ),
             ]
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
+    ) { input, dateOverride, targetPhases, grade in
         // A cycle that could not read the hold is not a cycle in which nothing is
         // held: saying `clear` here would call an open incident recovered on missing
         // evidence.
         guard let lid = input.lidHold else { return [] }
         let observedAt = hostObservationDate(input, override: dateOverride)
-        let mark = lidChargeMark(sensitivity, release: lid.releasePercent)
+        let mark = lidChargeMark(grade, release: lid.releasePercent)
         var measurements: [RuleMeasurement] = []
         if let battery = lid.battery {
             measurements.append(RuleMeasurement(
@@ -1133,7 +1095,7 @@ enum DefaultRules {
         // number is right now — the same reading `SleepDecision` gives it.
         let falling = lid.holdingShut ? lid.battery.flatMap { $0.isCharging ? nil : $0.percent } : nil
         let running = remaining.flatMap { left in
-            budget.map { left < lidBudgetMark(sensitivity, budget: $0) } == true ? left : nil
+            budget.map { left < lidBudgetMark(grade.level, budget: $0) } == true ? left : nil
         }
         let disposition: RuleDisposition
         let reason: RuleReason
@@ -1169,13 +1131,7 @@ enum DefaultRules {
     /// Chosen rather than measured, and the owner was told so. A blip while Wi-Fi
     /// changes its mind is over in a dozen seconds; the outage of 2026-09-07
     /// lasted twenty-two minutes.
-    static func nameServiceWindow(_ sensitivity: RuleSensitivity.Active) -> TimeInterval {
-        switch sensitivity {
-        case .low: 120
-        case .medium: 60
-        case .high: 30
-        }
-    }
+    static func nameServiceWindow(_ grade: RuleGrade) -> TimeInterval { grade.seconds(RuleNumbers.networkHolds) }
 
     /// The machine cannot turn a name into an address while agents are working.
     ///
@@ -1198,14 +1154,15 @@ enum DefaultRules {
         duration: nameServiceWindow(.medium),
         cooldown: 900,
         announces: .recoveryOnly,
-        thresholds: { sensitivity, _ in
+        numbers: [RuleNumbers.networkHolds],
+        thresholds: { grade, _ in
             [RuleThreshold(
                 role: .opens,
                 unit: .seconds,
-                number: nameServiceWindow(sensitivity)
+                number: nameServiceWindow(grade)
             )]
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
+    ) { input, dateOverride, targetPhases, grade in
         // Two readings that are not «the network is fine»: a cycle that could not
         // ask, and a cycle in which the process scan did not run. The second
         // matters as much as the first here, because «nobody is working» is half
@@ -1214,7 +1171,7 @@ enum DefaultRules {
             return []
         }
         let observedAt = hostObservationDate(input, override: dateOverride)
-        let window = nameServiceWindow(sensitivity)
+        let window = nameServiceWindow(grade)
 
         // The only thing that closes it. Not «the agents finished»: while the
         // network is still gone the all-clear could not be delivered anyway, and
@@ -1443,12 +1400,9 @@ enum DefaultRules {
         let warning: Double
     }
 
-    private static func batteryBand(_ sensitivity: RuleSensitivity.Active) -> ChargeBand {
-        switch sensitivity {
-        case .low: ChargeBand(critical: 5, warning: 15)
-        case .medium: ChargeBand(critical: 10, warning: 20)
-        case .high: ChargeBand(critical: 15, warning: 30)
-        }
+    private static func batteryBand(_ grade: RuleGrade) -> ChargeBand {
+        ChargeBand(
+            critical: Double(grade[RuleNumbers.batteryCritical]), warning: Double(grade[RuleNumbers.batteryWarns]))
     }
 
     /// How far the charge has to climb back above the warning before the incident
@@ -1470,8 +1424,9 @@ enum DefaultRules {
         id: "battery_low",
         duration: 0,
         cooldown: 900,
-        thresholds: { sensitivity, _ in
-            let band = batteryBand(sensitivity)
+        numbers: [RuleNumbers.batteryWarns, RuleNumbers.batteryCritical],
+        thresholds: { grade, _ in
+            let band = batteryBand(grade)
             return [
                 RuleThreshold(role: .opensCritical, unit: .percentOfCharge, number: band.critical),
                 RuleThreshold(role: .opens, unit: .percentOfCharge, number: band.warning),
@@ -1482,7 +1437,7 @@ enum DefaultRules {
                 ),
             ]
         }
-    ) { input, dateOverride, targetPhases, sensitivity in
+    ) { input, dateOverride, targetPhases, grade in
         // No reading is no evidence: a Mac without a battery, a source that would
         // not answer, or a cycle that never read it. `clear` would call an open
         // incident recovered on nothing.
@@ -1504,7 +1459,7 @@ enum DefaultRules {
                 measurements: charge
             )]
         }
-        let band = batteryBand(sensitivity)
+        let band = batteryBand(grade)
         let disposition: RuleDisposition
         if battery.percent < band.critical {
             disposition = .triggered(.critical)
@@ -1559,12 +1514,8 @@ enum DefaultRules {
     /// The marks a limit is called about at. 90 and 100% are the owner's own
     /// (2026-12-23), the other two steps stand beside them; the high one calls
     /// at 100% too, a third time.
-    static func limitBand(_ sensitivity: RuleSensitivity.Active) -> LimitBand {
-        switch sensitivity {
-        case .low: LimitBand(low: 95, critical: 100)
-        case .medium: LimitBand(low: 90, critical: 100)
-        case .high: LimitBand(low: 80, critical: 95)
-        }
+    static func limitBand(_ grade: RuleGrade) -> LimitBand {
+        LimitBand(low: grade[RuleNumbers.limitWarns], critical: grade[RuleNumbers.limitCritical])
     }
 
     /// A limit of a login of Claude, or of codex, is running out (task 446).
@@ -1578,8 +1529,9 @@ enum DefaultRules {
         duration: 0,
         cooldown: 0,
         announces: .nothing,
-        thresholds: { sensitivity, _ in
-            let band = limitBand(sensitivity)
+        numbers: [RuleNumbers.limitWarns, RuleNumbers.limitCritical],
+        thresholds: { grade, _ in
+            let band = limitBand(grade)
             return [
                 RuleThreshold(role: .opensCritical, unit: .percentOfLimit, number: Double(band.critical)),
                 RuleThreshold(role: .opens, unit: .percentOfLimit, number: Double(band.low)),
@@ -1653,6 +1605,7 @@ enum DefaultRules {
     static let hookEvidenceFreshness: TimeInterval = 30
     private static let hostTarget = "host"
     private static let gibibyte = UInt64(1_073_741_824)
+    private static let mebibyte = UInt64(1_048_576)
 
     private static func unavailableHostObservation(
         _ reason: RuleReason,

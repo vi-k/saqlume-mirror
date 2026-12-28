@@ -263,6 +263,7 @@ final class SecondRepositoryRouteTests: XCTestCase {
         var refused = await refusal { try await self.take(2, mine) }
         XCTAssertEqual(refused?.code, "tracker_other_repository")
         XCTAssertTrue(refused?.said.contains("not committed: p") ?? false, refused?.said ?? "")
+        XCTAssertTrue(refused?.said.contains("the reviewer does not get them") ?? false, refused?.said ?? "")
         api.git(["clean", "-fdq"], in: copy)
         try await take(2, mine)
 

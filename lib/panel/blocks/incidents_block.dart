@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
+import '../../core/model/hook_state.dart';
 import '../../core/model/incident.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/rules/rule_copy.dart';
@@ -49,6 +50,10 @@ class IncidentsBlock extends StatefulWidget {
     this.onHoverRepair,
     this.onRepairHooks,
     this.onOpenHooks,
+    this.hookFolders = const [],
+    this.home = '',
+    this.onHoverHookFolder,
+    this.onDeclineHookFolder,
     this.onOpenIncident,
   });
 
@@ -82,6 +87,16 @@ class IncidentsBlock extends StatefulWidget {
   /// beside the side has no buttons for a hook row, and the press is the row's
   /// own.
   final VoidCallback? onRepairHooks;
+
+  /// The agents' folders of settings of their own with no hooks of saqlume's
+  /// ([AppController.hookFoldersOffered], task 590), and the owner's home,
+  /// which their paths are said from.
+  final List<HookState> hookFolders;
+  final String home;
+  final void Function(HookState? folder, Rect row)? onHoverHookFolder;
+
+  /// The × on such a row: hooks are not wanted there.
+  final void Function(HookState folder)? onDeclineHookFolder;
 
   /// A click on the repair row anywhere but its wrench: where the hooks are
   /// said, rather than the section of this block. No rule opened that row, and
@@ -183,6 +198,38 @@ class _IncidentsBlockState extends State<IncidentsBlock> {
             IncidentSeverity.warning,
             key: Key('hook-${vendor.name}'),
           ),
+        ),
+      for (final folder in widget.hookFolders)
+        CompactRow(
+          key: ValueKey(('hook-folder-row', folder.vendor, folder.folder)),
+          label: words.panelHookFolderBare(
+            formatHomePath(folder.folder!, home: widget.home),
+          ),
+          onTap: acted(
+            const Act(OwnerAction.alertPress, what: ActOf.hooks),
+            widget.onOpenHooks,
+          ),
+          onHover: switch (widget.onHoverHookFolder) {
+            final hover? => (inside, row) => hover(inside ? folder : null, row),
+            null => null,
+          },
+          mark: severityMarkWidget(
+            IncidentSeverity.warning,
+            key: Key('hook-folder-${folder.folder}'),
+          ),
+          trailing: switch (widget.onDeclineHookFolder) {
+            final decline? => RowAction.sign(
+              key: Key('hook-folder-decline-${folder.folder}'),
+              sign: AgentMark(
+                AgentSign.cross,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              tooltip: words.rowActionHookFolderDecline,
+              act: const Act(OwnerAction.alertPress, what: ActOf.dismiss),
+              onPressed: () => decline(folder),
+            ),
+            null => null,
+          },
         ),
     ];
     // No count on the heading: the rows are the count, the line under it

@@ -268,7 +268,8 @@ extension LiveHelperDaemon {
                 lowPowerMode: dependencies.lowPowerMode(),
                 limits: limits,
                 monotonicTime: dependencies.monotonicClock(),
-                sensitivities: shared.settings().ruleSensitivities
+                sensitivities: shared.settings().ruleSensitivities,
+                numbers: ruleSettings.numbers
             )
         )
         await tellTelegramOfLimits()
@@ -296,7 +297,7 @@ extension LiveHelperDaemon {
             ownerTerminal: sessions?.ownerTerminal,
             // Read as the full cycle reads it: a stamp left out here is an
             // empty one, which the window takes for changed hooks.
-            hookConfigurationStamp: dependencies.hookEditor.configurationStamp(),
+            hookConfigurationStamp: hookStamp,
             unloadedSessions: previousUnloaded,
             viewers: previousViewers,
             // The desk knows its leases whatever the scan did; only the rows
@@ -318,6 +319,21 @@ extension LiveHelperDaemon {
     /// — so it cannot hide anything the rule would have spoken about. Argued in
     /// `docs/records/2026-08-30-forgotten-descendant-design.md`.
     static let descendantCPUFloor = CoreEquivalents(cores: 0.3)
+
+    /// The same where the owner named a lower mark: what the rule judges has to
+    /// reach it.
+    var descendantFloor: CoreEquivalents {
+        ruleSettings.grade(of: DefaultRules.forgottenDescendant)
+            .map { min(Self.descendantCPUFloor, DefaultRules.forgottenDescendantFloor($0)) } ?? Self.descendantCPUFloor
+    }
+
+    var stuckProcessFloor: CoreEquivalents {
+        ruleSettings.grade(of: DefaultRules.stuckProcess)
+            .map { min(Self.stuckProcessCPUFloor, DefaultRules.stuckProcessFloor($0)) } ?? Self.stuckProcessCPUFloor
+    }
+
+    /// What the rules are judged by now.
+    nonisolated var ruleSettings: RuleSettings { RuleSettings(shared.settings(), tuned) }
 
     /// And no more than this many in one cycle, busiest first. Twenty processes over
     /// a third of a core each is already a machine in trouble, and the twenty-first
@@ -350,7 +366,8 @@ extension LiveHelperDaemon {
         processorCount: Int,
         observedAt: Date,
         adopters: ProcessAdopters? = nil,
-        sharedServers: Set<ProcessIdentity> = []
+        sharedServers: Set<ProcessIdentity> = [],
+        floor: CoreEquivalents = descendantCPUFloor
     ) -> [DescendantRuleInput] {
         for session in sessions {
             guard let aggregate = aggregatesBySession[session.id] else { continue }
@@ -375,7 +392,7 @@ extension LiveHelperDaemon {
             guard let sessionID = membership.sessionID(of: process.identity),
                   !roots.contains(process.identity) else { return nil }
             let cores = process.cpuPercent.cores(processorCount: processorCount)
-            guard cores >= descendantCPUFloor else { return nil }
+            guard cores >= floor else { return nil }
             let session = sessionsByID[sessionID]
             return DescendantRuleInput(
                 targetIdentity: descendantTarget(process.identity),
@@ -452,7 +469,8 @@ extension LiveHelperDaemon {
         membership: DescendantMembership,
         measuredSystemProcesses: [(sample: SystemProcessSample, cores: CoreEquivalents)],
         processorCount: Int,
-        observedAt: Date
+        observedAt: Date,
+        floor: CoreEquivalents = stuckProcessCPUFloor
     ) -> [StuckProcessRuleInput] {
         var carried: [StuckProcessRuleInput] = []
 
@@ -463,7 +481,7 @@ extension LiveHelperDaemon {
             guard membership.sessionID(of: process.identity) == nil,
                   !sessionRoots.contains(process.identity) else { continue }
             let cores = process.cpuPercent.cores(processorCount: processorCount)
-            guard cores >= stuckProcessCPUFloor else { continue }
+            guard cores >= floor else { continue }
             carried.append(StuckProcessRuleInput(
                 targetIdentity: "owner-\(process.identity.pid)-\(process.identity.startTime)",
                 programName: process.basename,
@@ -473,7 +491,7 @@ extension LiveHelperDaemon {
             ))
         }
 
-        for (sample, cores) in measuredSystemProcesses where cores >= stuckProcessCPUFloor {
+        for (sample, cores) in measuredSystemProcesses where cores >= floor {
             carried.append(StuckProcessRuleInput(
                 targetIdentity: sample.identityKey,
                 programName: sample.basename,
@@ -1067,6 +1085,21 @@ extension LiveHelperDaemon {
         return name
     }
 
+    /// The stamp of every hook configuration the helper knows of: the usual
+    /// ones and the folders of settings of their own.
+    var hookStamp: String {
+        HookConfigurationEditor.stamp(dependencies.hookEditor.configurationStamp(), with: agentFolders.present)
+    }
+
+    /// The folder of settings of its own a session runs with, by the job's
+    /// word where it runs one.
+    static func settingsFolder(
+        of session: TrackedAgentSession, runningJob job: String?, in jobs: any ClaudeJobReading
+    ) -> String? {
+        session.vendor == .codex
+            ? session.codexHome : login(of: session, runningJob: job, in: jobs).configDirectory
+    }
+
     /// A bundle rebuilt or updated under a running helper carries a bridge the
     /// published one is not, and the helper that would mend it at its start
     /// has not started. By the owner's word of 2026-10-08 this one does:
@@ -1088,6 +1121,7 @@ extension LiveHelperDaemon {
             after: previous,
             settle: dependencies.bridgeSettleDelay,
             manager: foundation.hookManager,
+            folders: agentFolders,
             logger: foundation.logger
         )
     }
@@ -1112,10 +1146,7 @@ extension LiveHelperDaemon {
     func ptyPoolInput(_ pool: PtyPool?, processes: [ProcessSnapshot]?) -> PtyPoolRuleInput? {
         guard let pool else { return nil }
         guard let processes,
-              DefaultRules.ptyPoolNamesHolders(
-                  pool,
-                  sensitivity: shared.settings().sensitivity(for: DefaultRules.ptyPoolLow.id)
-              ) else {
+              DefaultRules.ptyPoolNamesHolders(pool, at: ruleSettings.grade(of: DefaultRules.ptyPoolLow)) else {
             return PtyPoolRuleInput(pool: pool, holders: nil)
         }
         var census = ptyHolderCensus ?? PtyHolderCensus(
@@ -1303,7 +1334,8 @@ extension LiveHelperDaemon {
             membership: &descendantMembership,
             processorCount: processProvider.processorCount,
             observedAt: host.capturedAt,
-            sharedServers: delta.treeShape.detached
+            sharedServers: delta.treeShape.detached,
+            floor: descendantFloor
         )
         let agentRuleInputs = delta.sessions.compactMap { session -> AgentRuleInput? in
             guard let aggregate = aggregatesBySession[session.id] else { return nil }
@@ -1354,7 +1386,8 @@ extension LiveHelperDaemon {
             membership: descendantMembership,
             measuredSystemProcesses: measuredSystemProcesses,
             processorCount: processProvider.processorCount,
-            observedAt: host.capturedAt
+            observedAt: host.capturedAt,
+            floor: stuckProcessFloor
         )
         pendingAgentSamples.append(contentsOf: agentSamples)
         if pendingAgentSamples.count > 360 {
@@ -1392,7 +1425,8 @@ extension LiveHelperDaemon {
                 lowPowerMode: dependencies.lowPowerMode(),
                 limits: limits,
                 monotonicTime: dependencies.monotonicClock(),
-                sensitivities: shared.settings().ruleSensitivities
+                sensitivities: shared.settings().ruleSensitivities,
+                numbers: ruleSettings.numbers
             )
         )
         await tellTelegramOfLimits()
@@ -1426,6 +1460,16 @@ extension LiveHelperDaemon {
             invocations: dependencies.processInvocations
         )
         let parentSessions = Self.parentSessions(of: delta.sessions)
+        // The owner's own sessions alone: what a program or another session
+        // starts runs with the folder it was given.
+        for session in delta.sessions
+        where session.origin == .owner && session.parentSessionID == nil
+            && parentSessions[session.rootIdentity] == nil {
+            if let folder = Self.settingsFolder(
+                of: session, runningJob: delta.jobs[session.id], in: dependencies.claudeJobs) {
+                agentFolders.note(folder, of: session.vendor)
+            }
+        }
         let sessionRoots = Dictionary(
             delta.sessions.map { ($0.rootIdentity, (id: $0.id, name: $0.rowName)) },
             uniquingKeysWith: { first, _ in first }
@@ -1524,10 +1568,13 @@ extension LiveHelperDaemon {
         // moments and their first lines together, so the banner says the
         // question whose episode the row shows.
         var openQuestions: [String: [OpenQuestion]] = [:]
+        // And those he may still answer, for the window (task 518).
+        var openAsks: [String: [PendingCodexQuestion]] = [:]
         for session in delta.sessions.prefix(256) where session.vendor == .codex {
             guard let id = writtenConversation(of: session) else { continue }
             takeCodexTurnFailures(threadID: id, cwdBasename: session.cwdBasename)
             takeOwnerCommands(vendor: .codex, sessionID: id)
+            openAsks[session.id] = sessionConversations.openAsks(sessionID: id)
             let open = openCodexQuestions(sessionID: id)
             guard !open.isEmpty else { continue }
             openQuestions[session.id] = open.map { (at: $0.at, words: Self.questionWords($0.text)) }
@@ -1655,6 +1702,7 @@ extension LiveHelperDaemon {
                     conversation: sessionConversations.mark(vendor: $0.vendor, ids: spokenIDs(of: $0)),
                     picker: pickerDesk.picker(vendor: $0.vendor, ids: [$0.agentSessionID]),
                     consoleQuestions: consoleQuestions[$0.id],
+                    codexQuestions: openAsks[$0.id],
                     threadId: delta.threads[$0.id]?.id ?? delta.shownThreads[$0.id],
                     previousThreadId: previousThread(of: $0),
                     waiting: $0.waiting
@@ -1730,7 +1778,7 @@ extension LiveHelperDaemon {
             systemProcessesVisible: systemProcessesVisible,
             pinned: consumers.pinned,
             ownerTerminal: sessions.ownerTerminal,
-            hookConfigurationStamp: dependencies.hookEditor.configurationStamp(),
+            hookConfigurationStamp: hookStamp,
             unloadedSessions: greyRows,
             viewers: delta.viewers.prefix(256).map {
                 ViewerSession(

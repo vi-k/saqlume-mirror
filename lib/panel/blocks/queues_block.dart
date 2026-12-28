@@ -536,8 +536,8 @@ const _askTint = Color(0xFFE0912F);
 const _askWords = Color(0xFF7A4A00);
 
 /// «Decline» and «Allow» under what a session asks. They take no press for
-/// [armDelay] after they came or what stands over them changed: a press
-/// meant for what stood there must not land on «Allow».
+/// [armDelay] after they came, what stands over them changed or they moved on
+/// screen: a press meant for what stood there must not land on «Allow».
 class _AskButtons extends StatefulWidget {
   const _AskButtons({
     required this.id,
@@ -561,11 +561,29 @@ class _AskButtonsState extends State<_AskButtons> {
   var _armed = false;
   Timer? _arming;
 
+  /// Where the buttons stood on screen after the last frame.
+  Offset? _stood;
+
   @override
   void initState() {
     super.initState();
     _arm();
+    _watchPlace();
   }
+
+  /// Arms the buttons anew once a frame drew them elsewhere: whatever came or
+  /// went above, in this block or in another of the tab, the pointer now rests
+  /// on a button it was not aimed at. Asks for no frame of its own.
+  void _watchPlace() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted) return;
+    if (context.findRenderObject() case final RenderBox box
+        when box.attached && box.hasSize) {
+      final at = box.localToGlobal(Offset.zero);
+      if (_stood case final stood? when stood != at) _arm();
+      _stood = at;
+    }
+    _watchPlace();
+  });
 
   @override
   void didUpdateWidget(_AskButtons old) {

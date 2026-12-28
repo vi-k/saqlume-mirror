@@ -1911,6 +1911,8 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(started.type, "tracker_review_started")
         XCTAssertEqual(started.payload?["phase"], .string("reviewer"))
         XCTAssertEqual(started.payload?["agent"], .string("codex"))
+        guard case let .string(gets)? = started.payload?["reviewer_gets"] else { return XCTFail("no reviewer_gets") }
+        XCTAssertTrue(gets.contains("none of the files put into the task"), gets)
         let twice = await session("start_review", ["task": .number(1), "folder": .string(project)])
         XCTAssertEqual(twice.error?.code, "tracker_review_going")
         // Its holder waits for the review (`AgentSession.reviewing`).
@@ -20550,5 +20552,56 @@ extension TrackerRouteTests {
         }
         XCTAssertThrowsError(
             try HelperRouteRequest.decode(kind: .trackerWorkflow, payload: ["action": .string("type_use"), "key": bug]))
+    }
+
+    // MARK: - The fields of an epic (task 492)
+
+    /// A session reads what an epic's fields are and its values, sets them,
+    /// and finds the epic by them; the change goes to nobody but the feed.
+    func testASessionReadsAndSetsTheFieldsOfAnEpic() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        try """
+            <!-- saqlume-workflow: extends -->
+            # Epic
+            ### Tickets {field: tickets, text, row}
+            - TT-{n}: https://jira.example/browse/TT-{n}
+
+            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+        await running.daemon.trackerState.desks[project]?.rescan()
+        await running.daemon.runSamplingCycle()
+
+        let list = try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller)
+        guard case .array(let declared)? = list.payload["epic_fields"], case .object(let field)? = declared.first
+        else { return XCTFail("no epic_fields: \(list.payload.keys.sorted())") }
+        XCTAssertEqual(field["key"], .string("tickets"))
+        let index = await desk.index()
+        let epic = try XCTUnwrap(index.items.first { $0.isEpic })
+
+        let set = try await running.daemon.handle(
+            try Self.agent(
+                .setFields,
+                ["epic": .number(Double(epic.number)), "fields": .object(["tickets": .string("TT-3365, TT-3367")])]),
+            context: Self.sessionCaller)
+        XCTAssertEqual(set.payload["changed"], .bool(true))
+        let read = try await running.daemon.handle(
+            try Self.describe(["epic": .number(Double(epic.number))]), context: Self.sessionCaller)
+        XCTAssertEqual(read.payload["fields"], .object(["tickets": .string("TT-3365, TT-3367")]))
+        let doc = TrackerFormat.parse(
+            try String(contentsOfFile: project + "/.tracker/" + epic.folder + "/epic.md", encoding: .utf8))
+        XCTAssertEqual(
+            doc.entries.last?.text.trimmingCharacters(in: .newlines),
+            "field tickets set by tracker: TT-3365, TT-3367")
+
+        // Exactly one of a task and an epic.
+        for wrong in [["fields": JSONValue.object(["tickets": .null])],
+            ["task": .number(1), "epic": .number(1), "fields": .object(["tickets": .null])]]
+        {
+            XCTAssertThrowsError(try Self.agent(.setFields, wrong), "\(wrong)")
+        }
+        await running.runtime.shutdown()
     }
 }

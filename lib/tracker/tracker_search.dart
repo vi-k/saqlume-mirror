@@ -1,6 +1,6 @@
 /// How the tracker's rows are searched and ordered, by the helper's rules:
-/// the archive's search (`TrackerArchive.search`), which the tracker
-/// block's filter searches by too (task 82).
+/// those of the archive (`TrackerArchive.search`), which the filters of the
+/// tracker's blocks search by too (task 82).
 library;
 
 import 'tracker_model.dart';
@@ -38,44 +38,80 @@ final _stamp = RegExp(
   r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$',
 );
 
-/// The rows of [newestFirst] that [query] finds, in their order, by the
-/// helper's rule (`TrackerArchive.search`): nothing typed finds them all; a
-/// number, `12` or `#12`, finds its row; other words find the titles that
-/// hold them, whatever the letters' case.
-List<TrackerArchiveRow> trackerArchiveFound(
-  List<TrackerArchiveRow> newestFirst,
-  String query,
-) => trackerFound(
-  newestFirst,
-  query,
-  numberOf: (row) => row.number,
-  titleOf: (row) => row.title,
-);
+/// What is typed into a search of the tracker, and what it finds, by the
+/// helper's rule (`TrackerSearch`), held to it by one table of cases,
+/// `protocol/fixtures/tracker-field-search.json` (task 492).
+///
+/// Nothing typed finds all. `#12` finds the number alone; `12` the number,
+/// and what has 12 as a whole number in a field of text; other words find
+/// the title or the words of a field that hold them, in any case.
+final class TrackerSearch {
+  factory TrackerSearch(String query) {
+    final text = query.trim();
+    final hash = text.startsWith('#');
+    final digits = hash ? text.substring(1) : text;
+    final number = _number.hasMatch(digits) ? int.tryParse(digits) : null;
+    if (number == null) return TrackerSearch._(text.toLowerCase(), null, null);
+    final whole = !hash && !text.startsWith(RegExp('[+-]'));
+    return TrackerSearch._(
+      '',
+      number,
+      whole ? RegExp('(?<![0-9]|[0-9][.:/-])$text(?![0-9]|[.:/-][0-9])') : null,
+    );
+  }
 
-/// The [rows] that [query] finds, in their order, by the rule of
-/// [trackerArchiveFound]; the helper searches the deferred tasks by it too
-/// (task 76).
-List<T> trackerFound<T>(
-  List<T> rows,
-  String query, {
-  required int Function(T row) numberOf,
-  required String Function(T row) titleOf,
-}) {
-  final text = query.trim();
-  if (text.isEmpty) return rows;
-  final digits = text.startsWith('#') ? text.substring(1) : text;
-  final number = _number.hasMatch(digits) ? int.tryParse(digits) : null;
-  if (number != null) {
+  const TrackerSearch._(this._needle, this._asked, this._inText);
+
+  /// The words typed in small letters; none for a number.
+  final String _needle;
+  final int? _asked;
+
+  /// The number typed as it stands whole in a text: no digit beside it, nor
+  /// one past a single `.`, `:`, `-` or `/`, so that 12 is not in
+  /// `2026-12-28`, `12:30` or `1.12`. None for `#12`, which no field has.
+  final RegExp? _inText;
+
+  /// Whether it finds the item of [number] and [title] with [values], the
+  /// lines of its header, of the fields [declared]: a value of a field not
+  /// declared is not looked at, as nothing shows it.
+  bool finds({
+    required int number,
+    required String title,
+    Map<String, String> values = const {},
+    List<TrackerTypeFieldDecl> Function()? declared,
+  }) {
+    if (_asked case final asked?) {
+      if (number == asked) return true;
+      final inText = _inText;
+      if (inText == null || values.isEmpty || declared == null) return false;
+      return declared().any(
+        (field) =>
+            field.kind == TrackerFieldKind.text &&
+            (values[field.key]?.contains(inText) ?? false),
+      );
+    }
+    if (title.toLowerCase().contains(_needle)) return true;
+    if (values.isEmpty || declared == null) return false;
+    return declared().any(
+      (field) => _words(
+        field,
+        values[field.key],
+      ).any((word) => word.toLowerCase().contains(_needle)),
+    );
+  }
+
+  /// The words of [value] of [field]: as written, and the names of the
+  /// options it chose, which the window shows in place of their keys.
+  static Iterable<String> _words(TrackerTypeFieldDecl field, String? value) {
+    if (value == null) return const [];
     return [
-      for (final row in rows)
-        if (numberOf(row) == number) row,
+      value,
+      if (trackerFieldReading(field, value) case TrackerFieldChosen(
+        :final keys,
+      ))
+        for (final key in keys) ?field.option(key)?.name,
     ];
   }
-  final needle = text.toLowerCase();
-  return [
-    for (final row in rows)
-      if (titleOf(row).toLowerCase().contains(needle)) row,
-  ];
 }
 
 /// A whole number as Swift's `Int(String)` reads one: a sign, then digits.

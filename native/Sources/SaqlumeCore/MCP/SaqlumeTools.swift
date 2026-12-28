@@ -509,7 +509,9 @@ enum SaqlumeTools {
             properties: [
                 "keys": .object([
                     "type": .string("array"), "items": .object(["type": .string("string")]),
-                    "description": .string("Only these settings, each in full and with its last ten changes."),
+                    "description": .string(
+                        "Only these settings, each in full and with its last ten changes. A rule of incidents.* answers "
+                            + "with its numbers too, which the owner may name: when it speaks and for how long it waits."),
                 ]),
                 "changes": .object([
                     "type": .string("boolean"),
@@ -558,6 +560,12 @@ enum SaqlumeTools {
                         "true once the owner was told what a shorter term deletes for good and said to go on; without "
                             + "it such a change is refused, setting_loses."),
                 ]),
+                "keep_numbers": .object([
+                    "type": .string("boolean"),
+                    "description": .string(
+                        "With a grade of incidents.*: true leaves the numbers the owner named for that alert, as to turn "
+                            + "it on again with them; without it a grade takes them back, and numbers_gone says which."),
+                ]),
                 "quote": .object([
                     "type": .string("string"),
                     "description": .string("The owner's words that ask for it, as they wrote them."),
@@ -592,15 +600,17 @@ enum SaqlumeTools {
         "describe_tracker",
         "Read this project's task tracker: epics, tasks, a task's request and "
             + "conversation. The list has what is open; closed tasks and epics are in the archive. "
-            + "archive finds them by title or by number (12 or #12), newest first, at most 50; "
+            + "archive finds them by title, by a field's value or by number (#12, or 12, which finds the "
+            + "whole number in a field of text too), newest first, at most 50; "
             + "task or epic reads a closed one too, with archived: true; only the owner reopens it. "
             + "Tasks the owner deferred are left out of the list, which counts them in deferred; "
-            + "deferred finds them by title or by number, the larger number first, at most 50, "
+            + "deferred finds them so too, the larger number first, at most 50, "
             + "and an epic's answer lists its own. In the list, yours: true marks the open items "
             + "you hold or lead, and you names you; without you it could not tell who you are. "
             + "The list's types are the project's task types (key, name, offered, sign, problem, fields): a "
             + "task is given one with offered: true. A task with values of its type's fields has fields, and "
-            + "field_problems for a value that does not do. "
+            + "field_problems for a value that does not do; an epic's fields are epic_fields, a list like a "
+            + "type's. "
             + "Give at most one of task, epic, release, archive and deferred. Reading a task or an epic "
             + "marks the "
             + "owner's entries in its conversation read: the owner sees a check by them. An entry the "
@@ -633,7 +643,7 @@ enum SaqlumeTools {
             + "decision you need of them (not post_task), set_question to close "
             + "such a question, answer_comments for the owner's comments on the changes, add_epic for a new epic, add_release for a new release, move_task to "
             + "move a task into an epic or out of one, or into a release or out of one, set_type for a task's type, "
-            + "set_fields for the values of its fields, set_request to correct "
+            + "set_fields for the values of its fields or an epic's, set_request to correct "
             + "the request of a task or an epic, put_file for a design, plan or report, start_review to have "
             + "Saqlume review a stage (review_brief and judge_brief where it is not among your tools), "
             + "post_review for what you do with a round's findings, and propose_edit and set_edit for an "
@@ -661,14 +671,14 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "maxLength": .number(1024),
                 "description": .string(
-                    "Words of a closed task's or epic's title, or its number: the archive's rows that "
+                    "Words of a closed task's or epic's title or fields, or its number: the archive's rows that "
                         + "match. An empty string lists the newest."),
             ]),
             "deferred": .object([
                 "type": .string("string"),
                 "maxLength": .number(1024),
                 "description": .string(
-                    "Words of a deferred task's title, or its number: the deferred tasks that match, the "
+                    "Words of a deferred task's title or fields, or its number: the deferred tasks that match, the "
                         + "larger number first, at most 50. An empty string lists the first 50 of them all; "
                         + "the list's deferred says how many there are."),
             ]),
@@ -728,8 +738,10 @@ enum SaqlumeTools {
             + "the approach changed, the third and on quote the owner's words (tracker_design_round). A review "
             + "that waits or that the owner stopped begins again only with quote (tracker_review_held); one "
             + "going is refused (tracker_review_going). The answer says who reviews, or until when nobody "
-            + "can. Then end your turn: Saqlume tells you the result, or why the review waits, typed into "
-            + "your console or with your next call.",
+            + "can, and in reviewer_gets what the reviewer gets: of the files put into the task the documents "
+            + "accepted at its gates alone, each as it was accepted, without what was changed in it since, and on "
+            + "design files too. Then end your turn: Saqlume tells you the result, or why the review waits, typed "
+            + "into your console or with your next call.",
         properties: [
             "task": taskNumber,
             "folder": .object([
@@ -1599,22 +1611,24 @@ enum SaqlumeTools {
         required: ["text", "reason"]
     )
 
-    /// `set_fields`: the values of a live task's fields (task 425), as the
-    /// owner edits them in its tab.
+    /// `set_fields`: the values of the fields of a live task (task 425) or
+    /// epic (task 492), as the owner edits them in its tab.
     private static let setFieldsTool = tool(
         "set_fields",
-        "Sets the values of a live task's fields: the fields its type declares, which describe_tracker "
-            + "lists in types[].fields, with their kinds and options. A date is YYYY-MM-DD, a choice one "
+        "Sets the values of the fields of a live task or epic, exactly one of task and epic: those the "
+            + "task's type declares, which describe_tracker lists in types[].fields, or an epic's, in "
+            + "epic_fields, with their kinds and options. A date is YYYY-MM-DD, a choice one "
             + "option's key, choices a list of keys, text one line; null takes a value away. All go in or "
-            + "none: a field the type lacks (tracker_bad_field) or a value it does not take "
+            + "none: a field it lacks (tracker_bad_field) or a value it does not take "
             + "(tracker_bad_field_value) refuses the call, and a field marked owner is the owner's "
             + "(owner_only). With expected, the values you read, a field changed since is refused "
             + "(tracker_field_changed) with the values now. Any session may, unless another live session "
-            + "holds the task (tracker_taken). The feed gets a note of each field changed; the same values "
+            + "holds it (tracker_taken). The feed gets a note of each field changed; the same values "
             + "change nothing (changed: false). offer_rename, when there, is about the name of this session: "
             + "do as it says, in place of take_task's.",
         properties: [
             "task": taskNumber,
+            "epic": epicNumber,
             "fields": .object([
                 "type": .string("object"),
                 "maxProperties": .number(20),
@@ -1628,7 +1642,7 @@ enum SaqlumeTools {
                     "The values of these fields as you read them, by key; null for one with none."),
             ]),
         ],
-        required: ["task", "fields"]
+        required: ["fields"]
     )
 
     /// `add_epic`: a new epic, last among the epics (task 106).
@@ -2723,6 +2737,19 @@ enum SaqlumeTools {
         var arguments = given
         for (field, tools) in TrackerFields.typeFieldFields where tools.contains(tool) { arguments[field] = nil }
         return arguments
+    }
+
+    /// [tools] for a helper from before task 492 (`TrackerFields.epicFields`):
+    /// `set_fields` of a task alone.
+    static func withoutEpicFields(_ tools: [JSONValue]) -> [JSONValue] {
+        without(nil, fields: TrackerFields.epicFieldFields, in: tools).map { tool in
+            guard case var .object(listed) = tool, listed["name"] == .string("set_fields"),
+                case var .object(schema)? = listed["inputSchema"]
+            else { return tool }
+            schema["required"] = .array([.string("task"), .string("fields")])
+            listed["inputSchema"] = .object(schema)
+            return .object(listed)
+        }
     }
 
     /// [tools] for a helper from before task 447 (`TrackerFields.ownersWords`):

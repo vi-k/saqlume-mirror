@@ -33,6 +33,7 @@ import '../../l10n/app_localizations.dart';
 import '../../launch/launch_controller.dart';
 import '../../panel/blocks/agent_marks.dart';
 import '../../panel/blocks/agent_sections.dart';
+import '../../shared/path_cut_text.dart';
 import '../../shared/rules/rule_copy.dart';
 import '../../shared/section_page.dart';
 import '../../tracker/tracker_model.dart';
@@ -1190,6 +1191,8 @@ class _RuleRow extends StatelessWidget {
     final theme = Theme.of(context);
     final words = AppLocalizations.of(context)!;
     final copy = ruleCopy(words)[rule.id];
+    final own = rule.runsByOwnNumbers;
+    final numbers = ruleNumbers(words, rule).join(' ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
@@ -1211,13 +1214,18 @@ class _RuleRow extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (own && numbers.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(numbers, style: theme.textTheme.bodySmall),
+                ],
               ],
             ),
           ),
           const SizedBox(width: 10),
           if (rule.sensitivity case final current?)
-            DropdownButton<RuleSensitivity>(
-              value: current,
+            // None is the owner's own numbers.
+            DropdownButton<RuleSensitivity?>(
+              value: own ? null : current,
               isDense: true,
               itemHeight: null,
               iconSize: 16,
@@ -1226,15 +1234,21 @@ class _RuleRow extends StatelessWidget {
               onChanged: actedOn(
                 (v) => Act(
                   OwnerAction.settingChange,
-                  what: ActOf.ruleSensitivity,
+                  what: v == null
+                      ? ActOf.ruleOwnNumbers
+                      : ActOf.ruleSensitivity,
                   to: v,
                 ),
                 (chosen) {
-                  if (chosen == null) return;
-                  controller.changeSetting(
-                    HelperSetting.incident(rule.id),
-                    chosen,
-                  );
+                  if (chosen != null) {
+                    controller.gradeRule(rule.id, chosen);
+                  } else if (!own) {
+                    controller.gradeRule(
+                      rule.id,
+                      rule.ownGrade ?? RuleSensitivity.medium,
+                      keepNumbers: true,
+                    );
+                  }
                 },
               ),
               items: [
@@ -1242,6 +1256,11 @@ class _RuleRow extends StatelessWidget {
                   DesktopMenuItem(
                     value: value,
                     child: Text(sensitivityLabel(words, value)),
+                  ),
+                if (rule.ownNumbers)
+                  DesktopMenuItem(
+                    value: null,
+                    child: Text(words.sensitivityOwnNumbers),
                   ),
               ],
             )
@@ -1870,6 +1889,17 @@ class _UninstallCardState extends State<_UninstallCard> {
             words.settingsRemoveLeftTelegramUnavailable(
               HelperLeftovers.tokenEntry,
             ),
+          if (left.hooks.isNotEmpty)
+            words.settingsRemoveLeftHooks(
+              left.hooks
+                  .map(
+                    (folder) => formatHomePath(
+                      folder,
+                      home: Platform.environment['HOME'] ?? '',
+                    ),
+                  )
+                  .join(', '),
+            ),
           if (left.claudeServer)
             words.settingsRemoveLeftClaudeServer(HelperLeftovers.claudeRemoval),
         ].join('\n');
@@ -1990,7 +2020,7 @@ class _HooksCardState extends State<_HooksCard> {
                       Act(
                         OwnerAction.settingsPress,
                         what: ActOf.hookInstall,
-                        to: carrier,
+                        to: carrier.vendor,
                       ),
                       _install(carrier),
                     ),
@@ -1999,23 +2029,61 @@ class _HooksCardState extends State<_HooksCard> {
                 ],
               ),
             ),
-        for (final vendor in _vendors)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            // A `Wrap`, like the row of buttons above it: three buttons behind
-            // a fixed-width name ran off the edge of a narrow window, and had
-            // since they were written.
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                SizedBox(width: 120, child: Text(vendorLabel(words, vendor))),
-                ..._row(words, vendor),
-              ],
+        for (final vendor in _vendors) ...[
+          _line(
+            SizedBox(width: 120, child: Text(vendorLabel(words, vendor))),
+            _row(words, (vendor: vendor, folder: null)),
+          ),
+          for (final folder in _controller.hookFolders)
+            if (folder.vendor == vendor)
+              _line(
+                _folderName(context, folder.folder!),
+                _row(words, folder.place),
+                key: ValueKey(('hook-folder', vendor, folder.folder)),
+              ),
+        ],
+      ],
+    );
+  }
+
+  // A `Wrap`, like the row of buttons above it: three buttons behind a
+  // fixed-width name ran off the edge of a narrow window, and had since they
+  // were written.
+  Widget _line(Widget name, List<Widget> row, {Key? key}) => Padding(
+    key: key,
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: [name, ...row],
+    ),
+  );
+
+  /// A folder of settings of its own under its agent (task 590), set in from
+  /// the agent's name; a long path loses its left, for the last folder is
+  /// what tells one from another.
+  Widget _folderName(BuildContext context, String path) {
+    final short = formatHomePath(
+      path,
+      home: Platform.environment['HOME'] ?? '',
+    );
+    final last = short.lastIndexOf('/') + 1;
+    return Tooltip(
+      message: path,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(start: 16),
+        child: SizedBox(
+          width: 200,
+          child: PathCutText(
+            short,
+            loud: TextRange(start: last, end: short.length),
+            quietStyle: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-      ],
+        ),
+      ),
     );
   }
 
@@ -2030,12 +2098,34 @@ class _HooksCardState extends State<_HooksCard> {
     return named.isEmpty ? hookInstallingVendors : named;
   }
 
-  List<Widget> _row(AppLocalizations words, AgentVendor vendor) {
-    final state = _stateOf(vendor);
+  List<Widget> _row(AppLocalizations words, HookPlace place) {
+    final state = _stateOf(place);
+    // The hooks are another folder's file: what stands is said, and nothing is
+    // offered, for no press writes there.
+    if (_hookOf(place)?.linkedTo case final linkedTo?) {
+      return [
+        if (switch (state) {
+              HookInstallationState.absent => words.settingsHookAbsent,
+              HookInstallationState.ready => words.settingsHookReady,
+              HookInstallationState.needsRepair => _needsRepairLine(
+                words,
+                place,
+              ),
+              _ => null,
+            }
+            case final line?)
+          Text(line),
+        Text(
+          words.settingsHookLinked(
+            formatHomePath(linkedTo, home: Platform.environment['HOME'] ?? ''),
+          ),
+        ),
+      ];
+    }
     // The first launch writes the hooks of an agent the Mac has not got, and
     // «Installed» read as if the agent were there; the press for Claude's MCP
     // server would only fail on it. Its hooks work once the agent comes.
-    if (_missing.contains(vendor)) {
+    if (_missing.contains(place.vendor)) {
       return [
         Text(
           keysAreLinux
@@ -2044,7 +2134,7 @@ class _HooksCardState extends State<_HooksCard> {
         ),
         if (state == HookInstallationState.ready ||
             state == HookInstallationState.needsRepair)
-          _removeButton(words, vendor),
+          _removeButton(words, place),
       ];
     }
     return switch (state) {
@@ -2054,69 +2144,81 @@ class _HooksCardState extends State<_HooksCard> {
       null || HookInstallationState.unknown => [
         FilledButton.tonal(
           onPressed: acted(
-            Act(OwnerAction.settingsPress, what: ActOf.hookInstall, to: vendor),
-            _install(vendor),
+            Act(
+              OwnerAction.settingsPress,
+              what: ActOf.hookInstall,
+              to: place.vendor,
+            ),
+            _install(place),
           ),
-          child: _installing(vendor, words.settingsInstall),
+          child: _installing(place, words.settingsInstall),
         ),
         OutlinedButton(
           onPressed: acted(
-            Act(OwnerAction.settingsPress, what: ActOf.hookInstall, to: vendor),
-            _install(vendor),
+            Act(
+              OwnerAction.settingsPress,
+              what: ActOf.hookInstall,
+              to: place.vendor,
+            ),
+            _install(place),
           ),
-          child: _installing(vendor, words.settingsRepair),
+          child: _installing(place, words.settingsRepair),
         ),
-        _removeButton(words, vendor),
+        _removeButton(words, place),
       ],
       HookInstallationState.absent => [
         Text(words.settingsHookAbsent),
         FilledButton.tonal(
           onPressed: acted(
-            Act(OwnerAction.settingsPress, what: ActOf.hookInstall, to: vendor),
-            _install(vendor),
+            Act(
+              OwnerAction.settingsPress,
+              what: ActOf.hookInstall,
+              to: place.vendor,
+            ),
+            _install(place),
           ),
-          child: _installing(vendor, words.settingsInstall),
+          child: _installing(place, words.settingsInstall),
         ),
       ],
       HookInstallationState.ready => [
         Text(words.settingsHookReady),
-        ..._server(words, vendor),
+        ..._server(words, place),
         // The server alone is missing: the same press puts it in.
-        if (_hookOf(vendor)?.mcp == McpServerState.missing)
+        if (_hookOf(place)?.mcp == McpServerState.missing)
           FilledButton.tonal(
             onPressed: acted(
               Act(
                 OwnerAction.settingsPress,
                 what: ActOf.hookInstall,
-                to: vendor,
+                to: place.vendor,
               ),
-              _install(vendor),
+              _install(place),
             ),
-            child: _installing(vendor, words.settingsInstall),
+            child: _installing(place, words.settingsInstall),
           ),
-        _removeButton(words, vendor),
+        _removeButton(words, place),
       ],
       HookInstallationState.needsRepair => [
-        Text(_needsRepairLine(words, vendor)),
-        ..._server(words, vendor),
-        if (_pressCanHelp(vendor))
+        Text(_needsRepairLine(words, place)),
+        ..._server(words, place),
+        if (_pressCanHelp(place))
           FilledButton.tonal(
             onPressed: acted(
               Act(
                 OwnerAction.settingsPress,
                 what: ActOf.hookInstall,
-                to: vendor,
+                to: place.vendor,
               ),
-              _install(vendor),
+              _install(place),
             ),
-            child: _installing(vendor, words.settingsRepair),
+            child: _installing(place, words.settingsRepair),
           ),
-        _removeButton(words, vendor),
+        _removeButton(words, place),
       ],
       // Installing and removing would both fail on this file, so nothing is
       // offered: a button that always refuses is worse than saying so.
       HookInstallationState.unreadable => [
-        Text(words.settingsHookUnreadable(_pathOf(vendor))),
+        Text(words.settingsHookUnreadable(_pathOf(place))),
       ],
     };
   }
@@ -2129,8 +2231,8 @@ class _HooksCardState extends State<_HooksCard> {
   /// it was. The bridge is the other: it is every row's, and its press stands
   /// once above them. A word this build has no sentence for keeps the press, as
   /// it always did: the button beside it is the point.
-  bool _pressCanHelp(AgentVendor vendor) {
-    final reasons = _hookOf(vendor)?.reasons ?? const <HookRepairReason>[];
+  bool _pressCanHelp(HookPlace place) {
+    final reasons = _hookOf(place)?.reasons ?? const <HookRepairReason>[];
     return reasons.isEmpty ||
         reasons.any(
           (reason) =>
@@ -2146,8 +2248,8 @@ class _HooksCardState extends State<_HooksCard> {
   /// What stands of Saqlume's MCP server beside a hook that stands. Nothing
   /// for an agent that gets none, or a helper that does not say: a row about
   /// a server the press would not install is a promise the press breaks.
-  List<Widget> _server(AppLocalizations words, AgentVendor vendor) => [
-    if (switch (_hookOf(vendor)?.mcp) {
+  List<Widget> _server(AppLocalizations words, HookPlace place) => [
+    if (switch (_hookOf(place)?.mcp) {
           McpServerState.installed => words.settingsMcpInstalled,
           McpServerState.missing => words.settingsMcpMissing,
           McpServerState.conflict => words.settingsMcpConflict,
@@ -2157,47 +2259,51 @@ class _HooksCardState extends State<_HooksCard> {
       Text(line),
   ];
 
-  Widget _removeButton(AppLocalizations words, AgentVendor vendor) =>
-      TextButton(
-        onPressed: acted(
-          Act(OwnerAction.settingsPress, what: ActOf.hookRemove, to: vendor),
-          _underWay(vendor) ? null : () => _controller.removeHook(vendor),
-        ),
-        child: _pressed(
-          words.settingsRemove,
-          going: _controller.isRemovingHook(vendor),
-        ),
-      );
+  Widget _removeButton(AppLocalizations words, HookPlace place) => TextButton(
+    onPressed: acted(
+      Act(OwnerAction.settingsPress, what: ActOf.hookRemove, to: place.vendor),
+      _underWay(place)
+          ? null
+          : () => _controller.removeHook(place.vendor, folder: place.folder),
+    ),
+    child: _pressed(
+      words.settingsRemove,
+      going: _controller.isRemovingHook(place.vendor, folder: place.folder),
+    ),
+  );
 
   /// A press waits on the helper, and for Claude on Claude Code as well: the
   /// row says which press is under way, and takes no other until it is done.
-  bool _underWay(AgentVendor vendor) =>
-      _controller.isInstallingHook(vendor) ||
-      _controller.isRemovingHook(vendor);
+  bool _underWay(HookPlace place) =>
+      _controller.isInstallingHook(place.vendor, folder: place.folder) ||
+      _controller.isRemovingHook(place.vendor, folder: place.folder);
 
-  VoidCallback? _install(AgentVendor vendor) =>
-      _underWay(vendor) ? null : () => _controller.installHook(vendor);
+  VoidCallback? _install(HookPlace place) => _underWay(place)
+      ? null
+      : () => _controller.installHook(place.vendor, folder: place.folder);
 
-  Widget _installing(AgentVendor vendor, String label) =>
-      _pressed(label, going: _controller.isInstallingHook(vendor));
+  Widget _installing(HookPlace place, String label) => _pressed(
+    label,
+    going: _controller.isInstallingHook(place.vendor, folder: place.folder),
+  );
 
-  HookState? _hookOf(AgentVendor vendor) {
-    for (final hook in _controller.hooks) {
-      if (hook.vendor == vendor) return hook;
+  HookState? _hookOf(HookPlace place) {
+    for (final hook in [..._controller.hooks, ..._controller.hookFolders]) {
+      if (hook.place == place) return hook;
     }
     return null;
   }
 
-  HookInstallationState? _stateOf(AgentVendor vendor) =>
-      _controller.knowsHooks ? _hookOf(vendor)?.state : null;
+  HookInstallationState? _stateOf(HookPlace place) =>
+      _controller.knowsHooks ? _hookOf(place)?.state : null;
 
-  String _pathOf(AgentVendor vendor) => _hookOf(vendor)?.configPath ?? '';
+  String _pathOf(HookPlace place) => _hookOf(place)?.configPath ?? '';
 
   /// What is wrong with this row alone. When the only fault is the shared
   /// bridge, the row says what it is — installed — and the sentence above says
   /// what is wrong with it; the button is the same either way.
-  String _needsRepairLine(AppLocalizations words, AgentVendor vendor) {
-    final reasons = _reasons(words, vendor);
+  String _needsRepairLine(AppLocalizations words, HookPlace place) {
+    final reasons = _reasons(words, place);
     return reasons.isEmpty
         ? words.settingsHookReady
         : words.settingsHookNeedsRepair(reasons);
@@ -2207,8 +2313,8 @@ class _HooksCardState extends State<_HooksCard> {
   /// declares. What belongs to the bridge is left out — it is said once above
   /// the rows — and so is a word this build has no sentence for: the button
   /// beside it is already the point.
-  String _reasons(AppLocalizations words, AgentVendor vendor) => [
-    for (final reason in _hookOf(vendor)?.reasons ?? const <HookRepairReason>[])
+  String _reasons(AppLocalizations words, HookPlace place) => [
+    for (final reason in _hookOf(place)?.reasons ?? const <HookRepairReason>[])
       ?hookRepairReasonLabel(words, reason),
   ].join(', ');
 
@@ -2217,11 +2323,12 @@ class _HooksCardState extends State<_HooksCard> {
   /// names it names it for all of them — and a press on that hook's behalf
   /// republishes it for all of them. Only a hook that stands is ever told its
   /// bridge is at fault, so the press cannot install one that is absent.
-  (AgentVendor, HookRepairReason)? get _bridgeFault {
+  (HookPlace, HookRepairReason)? get _bridgeFault {
     if (!_controller.knowsHooks) return null;
-    for (final hook in _controller.hooks) {
+    for (final hook in [..._controller.hooks, ..._controller.hookFolders]) {
+      if (hook.linkedTo != null) continue;
       for (final reason in hook.reasons) {
-        if (_isBridgeFault(reason)) return (hook.vendor, reason);
+        if (_isBridgeFault(reason)) return (hook.place, reason);
       }
     }
     return null;

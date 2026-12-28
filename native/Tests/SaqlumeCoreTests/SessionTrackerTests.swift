@@ -1050,11 +1050,12 @@ final class SessionTrackerTests: XCTestCase {
         arguments: CountingArgumentReader,
         windows: Set<pid_t> = [42, 43],
         loaded: ServerThreads? = nil,
-        index: ThreadIndex = ThreadIndex(names: [:])
+        index: ThreadIndex = ThreadIndex(names: [:]),
+        folders: [pid_t: String] = [:]
     ) -> SessionTracker {
         makeTracker(
             argumentClassifier: SharedServerClassifier(pids: [50]),
-            metadataReader: SharedServerWindows(pids: windows, index: index, loaded: loaded),
+            metadataReader: SharedServerWindows(pids: windows, index: index, loaded: loaded, folders: folders),
             arguments: arguments
         )
     }
@@ -1246,6 +1247,42 @@ final class SessionTrackerTests: XCTestCase {
         )
         let working = try XCTUnwrap(turn.sessions.first { $0.rootIdentity.pid == 42 })
         XCTAssertEqual(working.stateSource, .hook, "the event names the window's own thread")
+    }
+
+    /// Two accounts in one project, the windows opened seconds apart: the
+    /// thread of each is on the server of its own folder of settings, and the
+    /// window opened last is not to take both (review of task 590).
+    func testAThreadGoesToAWindowOfItsOwnFolderOfSettings() throws {
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let project = "/Users/example/development"
+        func started(_ process: ProcessSnapshot, after seconds: TimeInterval) -> ProcessSnapshot {
+            let at = UInt64((base.timeIntervalSince1970 + seconds) * 1_000_000)
+            return ProcessSnapshot(
+                identity: ProcessIdentity(pid: process.identity.pid, startTime: at, uid: 501),
+                parentPID: process.parentPID, resolvedExecutablePath: process.resolvedExecutablePath,
+                cwd: process.cwd, cpuPercent: process.cpuPercent, residentBytes: process.residentBytes,
+                basename: process.basename, tty: process.tty)
+        }
+        let machine = sharedServerMachine(secondWindowCWD: project)
+        let processes = [
+            started(machine[0], after: 0), started(machine[1], after: 2), started(machine[2], after: 1),
+        ]
+        for folders in [[43: "/accounts/two"], [42: "/accounts/one", 43: "/accounts/two"]] as [[pid_t: String]] {
+            var first = LoadedAgentThread(
+                id: "thread-a", cwd: project, loadedAt: base.addingTimeInterval(3), name: "one")
+            first.folder = folders[42]
+            var second = LoadedAgentThread(
+                id: "thread-b", cwd: project, loadedAt: base.addingTimeInterval(4), name: "two")
+            second.folder = folders[43]
+            let tracker = sharedServerTracker(
+                arguments: CountingArgumentReader(models: [:]), loaded: ServerThreads([first, second]),
+                folders: folders)
+
+            let rows = tracker.reconcile(processes: processes, events: [], now: base.addingTimeInterval(5)).sessions
+
+            XCTAssertEqual(rows.first { $0.rootIdentity.pid == 42 }?.agentSessionID, "thread-a")
+            XCTAssertEqual(rows.first { $0.rootIdentity.pid == 43 }?.agentSessionID, "thread-b")
+        }
     }
 
     /// `/new` loads a new thread and leaves the old one loaded for a minute,
@@ -6891,6 +6928,29 @@ final class SessionTrackerTests: XCTestCase {
         }
     }
 
+    /// And one that called when the helper before this one went (task 550).
+    func testABackgroundSessionFirstSeenAtRestCallsForAnEpisodeNotSeen() throws {
+        let parked = Date(timeIntervalSince1970: 1_777_000_400)
+        let now = parked.addingTimeInterval(86_400)
+        let kept = KeptEpisode(
+            fileSaidAt: ExactMoment(parked.addingTimeInterval(600)),
+            waitingSince: ExactMoment(parked.addingTimeInterval(599)),
+            attention: .unseen)
+        for (episode, attention) in [(kept, SessionAttention.unseen), (kept.with(.seen), .seen)] {
+            let tracker = backgroundTracker(files: MetadataPerProcess(byPID: backgroundFiles(parkedAt: parked)))
+            let machine = backgroundMachine(window: false)
+            let job = try XCTUnwrap(machine.first { $0.identity.pid == 72 })
+            tracker.recall([SessionTracker.rowID(vendor: .claude, identity: job.identity): episode])
+            for seconds in [0.0, 5, 10] {
+                let delta = tracker.reconcile(
+                    processes: machine, events: [], now: now.addingTimeInterval(seconds))
+                let row = try XCTUnwrap(delta.sessions.first { $0.rootIdentity.pid == 72 })
+                XCTAssertEqual(row.attention, attention, "\(seconds)")
+                XCTAssertEqual(row.waitingSince, parked.addingTimeInterval(599), "\(seconds)")
+            }
+        }
+    }
+
     /// Left at work, it is a row: something is running on his machine and on
     /// his limits with no window to say so. The end of that turn is one he has
     /// not seen, so the row waits and calls him like any other — and once he
@@ -7633,6 +7693,12 @@ private struct SharedServerWindows: AgentSessionMetadataReading {
     let pids: Set<pid_t>
     let index: ThreadIndex
     var loaded: ServerThreads?
+    /// The windows started with a folder of settings of their own.
+    var folders: [pid_t: String] = [:]
+
+    func settingsFolder(of identity: ProcessIdentity, vendor: AgentVendor) -> String? {
+        folders[identity.pid]
+    }
 
     func metadata(
         for identity: ProcessIdentity,
@@ -8478,6 +8544,313 @@ extension SessionTrackerTests {
                 XCTAssertEqual(row.askedMidTurnSince, asks ? shelled.at(10) : nil, "at \(second) s")
                 XCTAssertEqual(row.attention, asks ? .unseen : nil, "at \(second) s")
             }
+        }
+    }
+}
+
+private extension KeptEpisode {
+    func with(_ attention: SessionAttention) -> KeptEpisode {
+        var episode = self
+        episode.attention = attention
+        return episode
+    }
+}
+
+/// A restarted helper goes on with the episodes of the one before it, for the
+/// sessions that never said what they wait for (task 550).
+extension SessionTrackerTests {
+    /// One session under helpers that come one after another, each told what
+    /// the one before it kept.
+    private final class RestartWorld {
+        let reader = ScriptedSessionMetadataReader()
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let make: (ScriptedSessionMetadataReader) -> SessionTracker
+        var tracker: SessionTracker
+
+        init(_ make: @escaping (ScriptedSessionMetadataReader) -> SessionTracker) {
+            self.make = make
+            tracker = make(reader)
+        }
+
+        func at(_ second: TimeInterval) -> Date { base.addingTimeInterval(second) }
+
+        func file(_ state: AgentSessionState, at second: TimeInterval) {
+            reader.metadata = AgentSessionMetadata(name: "kj", reportedState: state, stateReportedAt: at(second))
+        }
+
+        func restart() {
+            let kept = tracker.episodes
+            tracker = make(reader)
+            tracker.recall(kept)
+        }
+    }
+
+    private func restartWorld() -> RestartWorld {
+        RestartWorld { [self] in makeTracker(metadataReader: $0) }
+    }
+
+    private func row(_ world: RestartWorld, _ second: TimeInterval) throws -> TrackedAgentSession {
+        try XCTUnwrap(world.tracker.reconcile(
+            processes: [agentSnapshot()], events: [], now: world.at(second)).sessions.first)
+    }
+
+    func testAWaitSeenIsNotCalledAgainByARestartedHelper() throws {
+        let world = restartWorld()
+        world.file(.working, at: 0)
+        _ = try row(world, 1)
+        world.file(.waitingInput, at: 9)
+        let since = try XCTUnwrap(row(world, 10).waitingSince)
+        world.restart()
+        let calling = try row(world, 100)
+        XCTAssertEqual(calling.attention, .unseen, "not seen yet, it calls on")
+        XCTAssertEqual(calling.waitingSince, since, "since the same moment")
+
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: calling.id))
+        // Twice: what was recalled is kept again.
+        for second in [200.0, 300] {
+            world.restart()
+            for later in [0.0, 5, 10] {
+                let seen = try row(world, second + later)
+                XCTAssertEqual(seen.attention, .seen, "at \(second + later)")
+                XCTAssertEqual(seen.waitingSince, since, "at \(second + later)")
+            }
+        }
+    }
+
+    func testAnotherTurnWhileNoHelperRanCallsAnew() throws {
+        let world = restartWorld()
+        world.file(.waitingInput, at: 0)
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: try row(world, 1).id))
+        world.file(.waitingInput, at: 50)
+        world.restart()
+        let row = try row(world, 60)
+        XCTAssertEqual(row.attention, .unseen)
+        XCTAssertEqual(row.waitingSince, world.at(60))
+    }
+
+    func testAJobSeenIsNotCalledAgainByARestartedHelper() throws {
+        let world = restartWorld()
+        world.file(.backgroundJob, at: 0)
+        _ = try row(world, 1)
+        world.restart()
+        XCTAssertNil(try row(world, 300).attention, "ten minutes have not gone by")
+        world.restart()
+        let calling = try row(world, 602)
+        XCTAssertEqual(calling.attention, .unseen, "the count goes on over the restarts")
+        XCTAssertEqual(calling.jobHeldSince, world.at(1))
+        world.restart()
+        XCTAssertEqual(try row(world, 610).attention, .unseen, "a call not answered is not lost")
+
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: calling.id))
+        world.restart()
+        for second in [700.0, 705, 1_400] {
+            XCTAssertEqual(try row(world, second).attention, .seen, "at \(second)")
+        }
+        let late = try row(world, 1_802)
+        XCTAssertTrue(late.jobAsksOutLoud, "half an hour of the job, not of the helper")
+        XCTAssertEqual(late.jobHeldSince, world.at(1))
+    }
+
+    func testAQuestionSeenIsNotCalledAgainByARestartedHelper() throws {
+        let world = questionWorld()
+        _ = try world.tick(0, hook(world, "PreToolUse", 0))
+        world.questions = [2]
+        let asked = try world.tick(5)
+        XCTAssertEqual(asked.attention, .unseen)
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id))
+
+        let next = QuestionWorld(tracker: makeTracker(), process: world.process)
+        next.tracker.recall(world.tracker.episodes)
+        _ = try next.tick(10)
+        next.questions = [2]
+        let again = try next.tick(15, hook(next, "PostToolUse", 14))
+        XCTAssertEqual(again.askedMidTurnSince, next.at(2))
+        XCTAssertEqual(again.attention, .seen)
+        next.questions = [2, 17]
+        XCTAssertEqual(try next.tick(20).attention, .unseen, "a later one calls")
+    }
+
+    /// A row not back yet keeps its episode, and one that never comes leaves
+    /// nothing behind.
+    func testAnEpisodeWaitsForItsRowAndNotForever() throws {
+        let world = restartWorld()
+        world.file(.waitingInput, at: 0)
+        _ = try row(world, 1)
+        world.restart()
+        _ = world.tracker.reconcile(processes: [], events: [], now: world.at(10))
+        XCTAssertEqual(world.tracker.episodes.count, 1)
+        _ = world.tracker.reconcile(processes: [], events: [], now: world.at(10 + SessionTracker.recallPatience))
+        XCTAssertEqual(world.tracker.episodes, [:])
+    }
+
+    /// The count that begins again at every cycle while he sits at the
+    /// terminal is no write a cycle.
+    func testTheBookWritesOnlyWhatMoved() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("session-episodes.json")
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        func kept(_ second: TimeInterval) -> KeptEpisode {
+            KeptEpisode(backgroundSince: ExactMoment(base.addingTimeInterval(second)), jobHeldSince: ExactMoment(base))
+        }
+        let book = KeptEpisodeBook(url: url)
+        book.keep(["row": kept(0)])
+        book.keep(["row": kept(30)])
+        XCTAssertEqual(KeptEpisodeBook(url: url).episodes, ["row": kept(0)])
+        book.keep(["row": kept(61)])
+        XCTAssertEqual(KeptEpisodeBook(url: url).episodes, ["row": kept(61)])
+        book.keep([:])
+        XCTAssertEqual(KeptEpisodeBook(url: url).episodes, [:])
+        try Data("{".utf8).write(to: url)
+        XCTAssertEqual(KeptEpisodeBook(url: url).episodes, [:], "a broken file is an empty book")
+    }
+}
+
+/// What a restarted helper cannot read in any file: the stop a job's word
+/// stands behind, and which rest the owner saw (the review of task 550,
+/// round 1).
+extension SessionTrackerTests {
+    /// A background session with its job, under helpers that come one after
+    /// another.
+    private final class JobWorld {
+        let reader = ScriptedSessionMetadataReader()
+        let jobs = FixtureClaudeJobReader()
+        let base = Date(timeIntervalSince1970: 1_777_000_400)
+        let make: (JobWorld) -> SessionTracker
+        let process: ProcessSnapshot
+        lazy var tracker = make(self)
+
+        init(process: ProcessSnapshot, _ make: @escaping (JobWorld) -> SessionTracker) {
+            self.process = process
+            self.make = make
+        }
+
+        func at(_ second: TimeInterval) -> Date { base.addingTimeInterval(second) }
+
+        func file(_ state: AgentSessionState, at second: TimeInterval) {
+            reader.metadata = AgentSessionMetadata(
+                name: "kj", reportedState: state, stateReportedAt: at(second), sessionIDs: ["s"], jobID: "19826431")
+        }
+
+        func job(_ word: String, at second: TimeInterval, out kinds: [String] = ["local_bash"]) {
+            jobs.set([ClaudeJob(
+                id: "19826431", name: "kj", cwd: "/Users/example/project", state: word, updatedAt: at(second),
+                sessionID: "s", inFlight: kinds, nothingOut: kinds.isEmpty, detail: "Какой ответ?",
+                workOut: !kinds.isEmpty)])
+        }
+
+        func restart() {
+            let kept = tracker.episodes
+            tracker = make(self)
+            tracker.recall(kept)
+        }
+
+        func row(_ second: TimeInterval, stop: TimeInterval? = nil) throws -> TrackedAgentSession {
+            let events = stop.map { [HookEvent(
+                vendor: .claude, event: "Stop", sessionID: "s", cwdBasename: "project", timestamp: at($0))] } ?? []
+            return try XCTUnwrap(
+                tracker.reconcile(processes: [process], events: events, now: at(second)).sessions.first)
+        }
+    }
+
+    private func jobWorld() -> JobWorld {
+        JobWorld(process: claudeSnapshot(pid: 42)) { [self] in makeTracker(metadataReader: $0.reader, jobs: $0.jobs) }
+    }
+
+    func testAJobsQuestionSeenIsNotCalledAgainByARestartedHelper() throws {
+        for seen in [true, false] {
+            let world = jobWorld()
+            world.file(.backgroundJob, at: 10.01)
+            world.job("blocked", at: 10.02)
+            let asked = try world.row(12, stop: 10)
+            XCTAssertEqual(asked.askedMidTurnSince, world.at(10))
+            if seen { XCTAssertTrue(world.tracker.acknowledgeSession(id: asked.id, since: world.at(10))) }
+            for second in [710.0, 1_500] {
+                world.restart()
+                for later in [0.0, 5] {
+                    let row = try world.row(second + later)
+                    XCTAssertEqual(row.askedMidTurnSince, world.at(10), "at \(second + later)")
+                    XCTAssertEqual(row.attention, seen ? .seen : .unseen, "at \(second + later)")
+                }
+            }
+            // The work is over: the wait left is the question's.
+            world.file(.waitingInput, at: 1_600)
+            world.job("blocked", at: 1_600, out: [])
+            let waiting = try world.row(1_601)
+            XCTAssertEqual(waiting.state, .waitingInput)
+            XCTAssertEqual(waiting.waitingSince, world.at(10))
+            XCTAssertEqual(waiting.attention, seen ? .seen : .unseen)
+        }
+    }
+
+    /// Claude Code 2.1.304 leaves `busy` in the session's file for the whole
+    /// job: only the stop told that the turn was over.
+    func testAJobBehindAStaleFileCallsOnAfterARestart() throws {
+        let world = jobWorld()
+        world.file(.working, at: -100)
+        world.job("working", at: 10.02)
+        _ = try world.row(12, stop: 10)
+        XCTAssertEqual(try world.row(620).attention, .unseen)
+        world.restart()
+        for second in [700.0, 705] {
+            let row = try world.row(second)
+            XCTAssertEqual(row.state, .backgroundJob, "at \(second)")
+            XCTAssertEqual(row.attention, .unseen, "at \(second)")
+        }
+
+        // The job has spoken since: another turn may be going.
+        let kept = world.tracker.episodes
+        world.job("working", at: 720)
+        let next = jobWorld()
+        next.file(.working, at: -100)
+        next.job("working", at: 720)
+        next.tracker.recall(kept)
+        XCTAssertEqual(try next.row(730).state, .working)
+    }
+
+    /// What he saw was the delay of the session's own work; with nothing left
+    /// to wake the session it calls, as it does without a restart.
+    func testAnOverdueSeenIsNotTheWaitThatFollowsIt() throws {
+        let world = jobWorld()
+        world.file(.waitingInput, at: 1)
+        world.job("done", at: 1, out: [])
+        let word = SessionWait(
+            whom: .own, what: "Жду ревью", saidAt: ExactMoment(world.at(0)), since: ExactMoment(world.at(1)),
+            carriedAt: nil, term: nil, renewal: nil, basis: [], seen: false)
+        func waits(waker: Bool) -> [String: HeardWait] {
+            [SessionTracker.waitKey(.claude, "s"): HeardWait(
+                word: word, until: world.at(60), hasWaker: waker, timersOf: nil)]
+        }
+        world.tracker.setWaits(waits(waker: true))
+        let late = try world.row(70)
+        XCTAssertEqual(late.waiting?.overdue, true)
+        XCTAssertTrue(world.tracker.acknowledgeSession(id: late.id, since: world.at(1)))
+        XCTAssertEqual(try world.row(75).attention, .seen)
+
+        world.restart()
+        world.tracker.setWaits(waits(waker: false))
+        for second in [80.0, 85] {
+            let row = try world.row(second)
+            XCTAssertEqual(row.attention, .unseen, "at \(second)")
+            XCTAssertEqual(row.waitingSince, world.at(80), "at \(second)")
+        }
+    }
+
+    /// A background session no window shows answered while no helper ran.
+    func testABackgroundAnswerGivenWhileNoHelperRanCalls() throws {
+        let parked = Date(timeIntervalSince1970: 1_777_000_400)
+        let tracker = backgroundTracker(files: MetadataPerProcess(byPID: backgroundFiles(parkedAt: parked)))
+        let machine = backgroundMachine(window: false)
+        let job = try XCTUnwrap(machine.first { $0.identity.pid == 72 })
+        let before = ExactMoment(parked.addingTimeInterval(-500))
+        tracker.recall([SessionTracker.rowID(vendor: .claude, identity: job.identity): KeptEpisode(
+            fileSaidAt: before, waitingSince: before, attention: .seen)])
+        for seconds in [100.0, 105] {
+            let delta = tracker.reconcile(
+                processes: machine, events: [], now: parked.addingTimeInterval(seconds))
+            let row = try XCTUnwrap(delta.sessions.first { $0.rootIdentity.pid == 72 })
+            XCTAssertEqual(row.attention, .unseen, "\(seconds)")
         }
     }
 }

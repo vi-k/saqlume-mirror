@@ -176,6 +176,8 @@ class RuleDescription {
     required this.hold,
     required this.cooldown,
     this.thresholds = const [],
+    this.ownNumbers = false,
+    this.ownGrade,
   });
 
   final String id;
@@ -195,18 +197,37 @@ class RuleDescription {
   /// off, because a rule that is off is measuring by nothing.
   final List<RuleThreshold> thresholds;
 
+  /// Whether the owner named numbers of it over the grade's (task 563).
+  /// A helper from before them never says so.
+  final bool ownNumbers;
+
+  /// The grade those numbers stand on, for turning the rule on with them.
+  final RuleSensitivity? ownGrade;
+
+  /// Whether it is judged by them now: off, it is judged by nothing.
+  bool get runsByOwnNumbers => ownNumbers && sensitivity != RuleSensitivity.off;
+
   RuleSensitivity? get sensitivity => sensitivityFromWire(sensitivityName);
 
   /// The same rule running at [value], measuring by the same thresholds
   /// until the helper says the new ones.
-  RuleDescription runningAt(RuleSensitivity value) => RuleDescription(
-    id: id,
-    sensitivities: sensitivities,
-    sensitivityName: sensitivityWireName(value),
-    hold: hold,
-    cooldown: cooldown,
-    thresholds: thresholds,
-  );
+  RuleDescription runningAt(RuleSensitivity value) =>
+      _with(sensitivityName: sensitivityWireName(value));
+
+  /// The same rule without the owner's numbers.
+  RuleDescription get withoutOwnNumbers => _with(ownNumbers: false);
+
+  RuleDescription _with({String? sensitivityName, bool? ownNumbers}) =>
+      RuleDescription(
+        id: id,
+        sensitivities: sensitivities,
+        sensitivityName: sensitivityName ?? this.sensitivityName,
+        hold: hold,
+        cooldown: cooldown,
+        thresholds: thresholds,
+        ownNumbers: ownNumbers ?? this.ownNumbers,
+        ownGrade: ownGrade,
+      );
 
   factory RuleDescription.fromJson(
     Map<String, Object?> json,
@@ -225,6 +246,8 @@ class RuleDescription {
       for (final value in (json['thresholds'] as List<Object?>? ?? const []))
         if (value is Map<String, Object?>) RuleThreshold.fromJson(value),
     ],
+    ownNumbers: json['own_numbers'] == true,
+    ownGrade: sensitivityFromWire(json['own_grade']),
   );
 }
 

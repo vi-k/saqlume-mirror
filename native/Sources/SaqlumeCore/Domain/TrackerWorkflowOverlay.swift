@@ -29,6 +29,10 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         let line: Int
         var sections: [Section] = []
         var events: [Event] = []
+        /// The fields under the epic heading and those of the base it takes
+        /// away (task 492).
+        var fields: [TrackerTypeField] = []
+        var fieldDrops: [TrackerTypeFieldDrop] = []
     }
 
     /// A stage section: what the heading says about itself, not yet what it
@@ -171,8 +175,12 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                     offered = named.offered
                     taskLook = named.look
                 }
-                current = (kind, Cycle(line: heading.line))
-                TrackerWorkflowReading.warnTypeSectionsInCycle(heading, warn: warn)
+                var cycle = Cycle(line: heading.line)
+                TrackerWorkflowReading.warnTypeSectionsInCycle(heading, of: kind, warn: warn)
+                if kind == .epic {
+                    (cycle.fields, cycle.fieldDrops) = TrackerTypeField.declared(in: heading.chunks, warn: warn)
+                }
+                current = (kind, cycle)
                 continue
             }
 
@@ -281,6 +289,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
             }
         }
 
+        let epicFields = composedEpicFields(over: base.epicFields, of: composed[.epic], warnings: &warnings)
         let mode: TrackerReleases
         if composed[.release] == nil {
             mode = .none
@@ -295,7 +304,32 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
                 firstThing: Self.append(base.firstThing, firstThing),
                 cycles: composed, releases: mode, warnings: warnings,
                 offered: offered ?? base.offered, taskLook: taskLook.map { $0.over(base.taskLook) } ?? base.taskLook,
-                sessions: sessions, repositories: repositories))
+                sessions: sessions, repositories: repositories, epicFields: epicFields))
+    }
+
+    /// The fields of an epic: this addition's over [base], by the rules of a
+    /// type's (`TrackerTypeField.composed`, `limited`), a field of its own
+    /// warned of at its line and one of the base at the epic heading (task
+    /// 492). None without [cycle], as a full file has none.
+    private func composedEpicFields(
+        over base: [TrackerTypeField], of cycle: TrackerCycle?, warnings: inout [TrackerWorkflowIssue]
+    ) -> [TrackerTypeField] {
+        guard let own = cycles[.epic] else { return base }
+        guard cycle != nil else {
+            if let field = own.fields.first {
+                warnings.append(
+                    TrackerWorkflowIssue(
+                        line: field.line, message: "The workflow has no epic cycle; the epic's fields are skipped."))
+            }
+            return []
+        }
+        let composed = TrackerTypeField.composed(base: base, own: own.fields, drops: own.fieldDrops) {
+            warnings.append(TrackerWorkflowIssue(line: $0, message: $1))
+        }
+        return TrackerTypeField.limited(composed, of: "An epic") { field, message in
+            warnings.append(
+                TrackerWorkflowIssue(line: own.fields.contains(field) ? field.line : own.line, message: message))
+        }
     }
 
     /// The task cycle of this addition laid over [base], with the

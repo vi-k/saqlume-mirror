@@ -51,6 +51,7 @@ void main() {
         'trackerRoutineOnce',
         'trackerRoutineArchive',
         'queues',
+        'deviceQueues',
       ]);
       expect(ids(arrangedChartRows(rows)), [
         'charts1',
@@ -97,6 +98,7 @@ void main() {
         'trackerRoutineOnce',
         'trackerRoutineArchive',
         'queues',
+        'deviceQueues',
       ]);
       expect(arrangedRows(rows), rows);
     },
@@ -165,16 +167,24 @@ void main() {
   // «чтобы у каждого проекта было своё состояние блоков ToDo, Git и
   // Explorer» (the owner, 2026-12-25, task 521).
   test('the blocks of a project are those of its five tabs', () {
-    expect(CompactBlockKind.values.where(blockOfProject).toSet(), {
-      for (final tab in [
-        PanelTab.tracker,
-        PanelTab.routines,
-        PanelTab.queues,
-        PanelTab.source,
-        PanelTab.explorer,
-      ])
-        ...?initialTabBlocks[tab],
-    });
+    // The runs and the devices are the whole machine's (task 547).
+    const machineQueues = {
+      CompactBlockKind.loadDesk,
+      CompactBlockKind.deviceQueues,
+    };
+    expect(
+      CompactBlockKind.values.where(blockOfProject).toSet(),
+      {
+        for (final tab in [
+          PanelTab.tracker,
+          PanelTab.routines,
+          PanelTab.queues,
+          PanelTab.source,
+          PanelTab.explorer,
+        ])
+          ...?initialTabBlocks[tab],
+      }..removeAll(machineQueues),
+    );
   });
 
   // «основную ветку помести свёрнутой наверх» (the owner, 2026-11-29):

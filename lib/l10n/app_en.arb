@@ -75,6 +75,25 @@
       }
     }
   },
+  "durationSeconds": "{count} s",
+  "@durationSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "durationMinutesSeconds": "{minutes} min {seconds} s",
+  "@durationMinutesSeconds": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
   "durationHours": "{count} h",
   "@durationHours": {
     "placeholders": {
@@ -484,6 +503,17 @@
         "type": "String"
       },
       "cores": {
+        "type": "String"
+      },
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "reasonStuckProcessHeldLong": "{program} kept the processor busy without a break for {duration}",
+  "@reasonStuckProcessHeldLong": {
+    "placeholders": {
+      "program": {
         "type": "String"
       },
       "duration": {
@@ -1723,6 +1753,7 @@
   "sensitivityLow": "Low",
   "sensitivityMedium": "Medium",
   "sensitivityHigh": "High",
+  "sensitivityOwnNumbers": "Own numbers",
   "thresholdOpensAt": "Opens at {value}.",
   "@thresholdOpensAt": {
     "placeholders": {
@@ -1956,6 +1987,15 @@
       }
     }
   },
+  "settingsHookLinked": "hooks.json here is a link to {path}, so saqlume does not change it",
+  "@settingsHookLinked": {
+    "description": "In place of the buttons on the line of a Codex settings folder whose hooks.json is a link to another folder's file.",
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
   "settingsHookUnreadable": "{path} cannot be read; repair it by hand",
   "@settingsHookUnreadable": {
     "placeholders": {
@@ -1993,6 +2033,40 @@
   "hooksNeedRepairBanner": "Agent hooks need repair: press the wrench on the row in the panel, or Repair in Settings",
   "@hooksNeedRepairBanner": {
     "description": "Body of the banner said once when the agents' hooks need repair, and the sentence under the pointer on the panel's row when the fault is not the bridge. The wrench is the button on that row; Repair is the button in Settings."
+  },
+  "panelHookFolderBare": "No hooks: {folder}",
+  "@panelHookFolderBare": {
+    "description": "Row in the panel's alerts block: a session of the user's runs with a settings folder of its own (CLAUDE_CONFIG_DIR, CODEX_HOME) that has no saqlume hooks. Kept short: the column is narrow, the sentence is under the pointer.",
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "hookFolderBanner": "It runs with the settings of {folder}, where saqlume has no hooks. You can install them in Settings",
+  "@hookFolderBanner": {
+    "description": "Body of the banner said once for a settings folder of its own without saqlume's hooks; the title is the agent's name.",
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "hookFolderMeans": "{vendor} runs with settings of its own in {folder}, and saqlume has no hooks there. Without them saqlume only guesses what the session is doing, and does not guard phones, the run queue or its settings file. A click opens the settings, where you can install them.",
+  "@hookFolderMeans": {
+    "description": "The sentence under the pointer on the row panelHookFolderBare.",
+    "placeholders": {
+      "vendor": {
+        "type": "String"
+      },
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "rowActionHookFolderDecline": "Don't offer here",
+  "@rowActionHookFolderDecline": {
+    "description": "Tooltip of the × on the row panelHookFolderBare: the row goes and this folder is not offered again. The folder keeps its line in Settings."
   },
   "settingsInstall": "Install",
   "settingsRepair": "Repair",
@@ -2084,6 +2158,8 @@
   "@settingsRemoveLeftTelegramUnavailable": {"description": "Linux: after removal no secret store answered, so the Telegram token may remain.", "placeholders": {"entry": {"type": "String"}}},
   "settingsRemoveLeftClaudeServer": "Claude Code still lists the saqlume MCP server. Remove it with: {command}",
   "@settingsRemoveLeftClaudeServer": {"description": "After removal Claude Code still lists the saqlume MCP server.", "placeholders": {"command": {"type": "String"}}},
+  "settingsRemoveLeftHooks": "saqlume could not read or change the settings in {folders}, and its hooks may still be there. Take the entries with saqlume-hook out by hand.",
+  "@settingsRemoveLeftHooks": {"description": "After removal: settings folders of their own (CLAUDE_CONFIG_DIR, CODEX_HOME) whose files could not be read or changed. saqlume-hook is the program the entries name.", "placeholders": {"folders": {"type": "String"}}},
   "releaseChecksOff": "Update checks are off.",
   "releaseNoFeed": "This build has no release feed to check.",
   "releaseCurrent": "saqlume {version} is the latest release.",
@@ -6732,7 +6808,7 @@
   },
   "rowActionRevealInFinder": "Show in Finder",
   "@rowActionRevealInFinder": {
-    "description": "Tooltip of the folder in the card of a terminal with no agent: the folder its shell stands in, in a Finder window."
+    "description": "Tooltip of the folder in the card of a terminal with no agent: the folder its shell stands in, in a Finder window; also in the card of a session the centre does not show."
   },
   "rowActionRevealInFinderLinux": "Show in File Manager",
   "@rowActionRevealInFinderLinux": {
@@ -6754,7 +6830,7 @@
   },
   "rowActionOpenInEditor": "Open in {editor} (⌘O)",
   "@rowActionOpenInEditor": {
-    "description": "Tooltip of the </> button in a session's card when saqlume knows which code editor to open its folder with: the remembered one or the only one there is. {editor} is the editor's application name, such as Visual Studio Code.",
+    "description": "Tooltip of the </> button in a session's card when saqlume knows which code editor to open its folder with: the remembered one or the only one there is. {editor} is the editor's application name, such as Visual Studio Code. The key opens the folder of what the centre shows, so it is named only on the card of the session in the centre and on a project's page; elsewhere the button says worktreeOpenInEditor.",
     "placeholders": {
       "editor": {
         "type": "String"
@@ -6772,7 +6848,7 @@
   },
   "rowActionOpenInCodeEditor": "Open in a code editor (⌘O)",
   "@rowActionOpenInCodeEditor": {
-    "description": "Tooltip of the </> button in a session's card when saqlume will ask which of several code editors to open its folder with."
+    "description": "Tooltip of the </> button in a session's card when saqlume will ask which of several code editors to open its folder with. The key opens the folder of what the centre shows, so it is named only on the card of the session in the centre and on a project's page; elsewhere the button says worktreeOpenInCodeEditor."
   },
   "rowActionOpenInCodeEditorLinux": "Open in a code editor (Ctrl+Shift+O)",
   "@rowActionOpenInCodeEditorLinux": {
@@ -6780,7 +6856,7 @@
   },
   "rowActionRevealSessionFolder": "Show in Finder (⌥⌘R)",
   "@rowActionRevealSessionFolder": {
-    "description": "Tooltip of the folder button in a session's card: the session's folder in a Finder window. ⌥⌘R does the same for the conversation in the console."
+    "description": "Tooltip of the folder button in a session's card: the session's folder in a Finder window. The key opens the folder of what the centre shows, so it is named only on the card of the session in the centre and on a project's page; elsewhere the button says rowActionRevealInFinder."
   },
   "rowActionRevealSessionFolderLinux": "Show in File Manager (Ctrl+Alt+Shift+R)",
   "@rowActionRevealSessionFolderLinux": {
@@ -6799,7 +6875,7 @@
   },
   "menuOpenInEditor": "Open in Code Editor",
   "@menuOpenInEditor": {
-    "description": "Item of the app's File menu (⌘O): the folder of the conversation in the console, in a code editor."
+    "description": "Item of the app's File menu (⌘O): the folder of the session or the project in the centre, in a code editor."
   },
   "menuOpenInBrowser": "Open in Browser",
   "@menuOpenInBrowser": {
@@ -6807,7 +6883,7 @@
   },
   "menuRevealInFinder": "Show in Finder",
   "@menuRevealInFinder": {
-    "description": "Item of the app's File menu (⌥⌘R): the folder of the conversation in the console, in a Finder window."
+    "description": "Item of the app's File menu (⌥⌘R): the folder of the session or the project in the centre, in a Finder window."
   },
   "menuCopyPath": "Copy Path",
   "@menuCopyPath": {
@@ -7239,7 +7315,7 @@
   },
   "worktreeOpenInEditor": "Open in {editor}",
   "@worktreeOpenInEditor": {
-    "description": "Tooltip of </> in the card of a row of the Worktree block: the worktree's folder in the code editor chosen in Settings. No ⌘O: that key opens the folder of the conversation in the centre.",
+    "description": "Tooltip of </> in the card of a row of the Worktree block: the worktree's folder in the code editor chosen in Settings; also </> in the card of a session the centre does not show. No ⌘O: that key opens the folder of what the centre shows.",
     "placeholders": {
       "editor": {
         "type": "String",
@@ -7249,7 +7325,7 @@
   },
   "worktreeOpenInCodeEditor": "Open in a code editor",
   "@worktreeOpenInCodeEditor": {
-    "description": "Tooltip of </> in the card of a row of the Worktree block while Settings ask which editor each time."
+    "description": "Tooltip of </> in the card of a row of the Worktree block while Settings ask which editor each time; also in the card of a session the centre does not show."
   },
   "worktreeRemove": "Delete worktree",
   "@worktreeRemove": {
@@ -8060,6 +8136,31 @@
   "pickerDeclineNotSent": "Not delivered: the helper did not answer. Esc again, or answer in the console",
   "@pickerDeclineNotSent": {
     "description": "In red at the foot of the conversation's picker card once Esc, which takes the question back from the session, did not reach Saqlume's helper: the card is back as it was."
+  },
+  "codexQuestionAsks": "Codex asks:",
+  "@codexQuestionAsks": {
+    "description": "Opens the one-line notice at the foot of a Codex session's conversation, over the prompt field, while Codex waits for an answer to a question and works on; the question's first line follows."
+  },
+  "codexQuestionAnswer": "Answer",
+  "@codexQuestionAnswer": {
+    "description": "At the end of that line, on the right: a press opens the question with its options."
+  },
+  "codexQuestionAnswerOf": "Answer · {count}",
+  "@codexQuestionAnswerOf": {
+    "description": "As codexQuestionAnswer, when Codex asks several questions; count is how many.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "codexQuestionElsewhere": "answer where Codex runs",
+  "@codexQuestionElsewhere": {
+    "description": "In place of codexQuestionAnswer when that Codex runs in no terminal of Saqlume's window: the question cannot be answered from here."
+  },
+  "codexQuestionNotSent": "Not sent: the Codex console shows a question or a line you have typed. Answer there, or clear it and send again",
+  "@codexQuestionNotSent": {
+    "description": "In red under the opened question when the answer could not be typed into the Codex console; the answers stay in the card."
   },
   "conversationPrompt": "Prompt for the session: Enter sends, Shift-Enter starts a new line",
   "@conversationPrompt": {
@@ -12143,6 +12244,22 @@
   "@tabQueues": {"description": "Name of the tab of the right panel with the project's queues (task 544)."},
   "blockQueues": "Queues",
   "@blockQueues": {"description": "The heading of the block of the project's queues (task 544)."},
+  "blockDeviceQueues": "Device queues",
+  "@blockDeviceQueues": {"description": "The heading of the block of the phones, emulators and simulators somebody holds, each with who waits for it (task 547)."},
+  "deviceQueueWaiting": "{count} waiting",
+  "@deviceQueueWaiting": {"description": "At the right of a held phone's heading in the block of the device queues: how many sessions wait for it.", "placeholders": {"count": {"type": "int"}}},
+  "deviceQueueClaim": "Its turn came, the session has not taken it yet",
+  "@deviceQueueClaim": {"description": "Under the holder of a phone given to it from the queue that it has not taken yet."},
+  "leaseWaitingTitle": "Waiting:",
+  "@leaseWaitingTitle": {"description": "Over the numbered lines of who waits for a held phone, on its card in the block of the device queues."},
+  "leaseWaitingUntil": "{place}. {who}, until {time}",
+  "@leaseWaitingUntil": {"description": "One who waits for a held phone, by its place in the line, and the time it waits until.", "placeholders": {"place": {"type": "int"}, "who": {"type": "String"}, "time": {"type": "String"}}},
+  "tabQueuesIdleRuns": "Runs will show here once they are in use",
+  "@tabQueuesIdleRuns": {"description": "The line of a tab whose only blocks are those of the machine's queues, the runs among them and the device queues not, while nobody uses them."},
+  "tabQueuesIdleDevices": "Device queues will show here once a device is taken",
+  "@tabQueuesIdleDevices": {"description": "The same, with the device queues and not the runs."},
+  "tabQueuesIdleBoth": "Runs and device queues will show here once they are in use",
+  "@tabQueuesIdleBoth": {"description": "The same, with both."},
   "queuesOf": "Queues · {project}",
   "@queuesOf": {"description": "The heading of the block of the project's queues carried to a tab that is not about the project of the console.", "placeholders": {"project": {"type": "String"}}},
   "queuesNone": "The project has no queues",

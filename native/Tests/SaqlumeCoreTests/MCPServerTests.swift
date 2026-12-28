@@ -1506,6 +1506,7 @@ final class MCPServerTests: XCTestCase {
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
             .string("task_folder"), .string("line_comments"), .string("session_folder"),
             .string("session_waiting"), .string("project_queues"), .string("owner_settings"),
+            .string("epic_fields"),
         ]))
     }
 
@@ -1724,6 +1725,36 @@ final class MCPServerTests: XCTestCase {
                 XCTAssertEqual(text(of: result).contains("settings_unsupported"), !known, text(of: result))
                 XCTAssertEqual(helper.asked.last?.route == "set_setting", known)
             }
+        }
+    }
+
+    /// The sixteenth group (task 492): `epic` of set_fields is listed and
+    /// passed on only when the helper names it; to an older one the tool
+    /// stands as it was, of a task alone.
+    func testTheFieldsOfAnEpicAreSetOnlyByAHelperThatKnowsThem() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                case let .array(named)? = caller["tracker_fields"]
+            else { return XCTFail("no fields") }
+            caller["tracker_fields"] = .array(named + (known ? TrackerFields.epicFields : []).map(JSONValue.string))
+            helper.answer("describe_caller", .object(caller))
+            helper.answer("set_fields", .object(["number": .number(3)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+            let listed = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_fields" })
+            let schema = try XCTUnwrap(tool["inputSchema"] as? [String: Any])
+            XCTAssertEqual((schema["properties"] as? [String: Any])?["epic"] != nil, known)
+            XCTAssertEqual(schema["required"] as? [String], known ? ["fields"] : ["task", "fields"])
+            let fields: JSONValue = .object(["tickets": .string("TT-1")])
+            let ofEpic = try await resultOf(
+                server.handle(call(3, "set_fields", ["epic": .number(3), "fields": fields])))
+            XCTAssertEqual(text(of: ofEpic).contains("tracker_fields_unsupported"), !known, text(of: ofEpic))
+            XCTAssertEqual(helper.asked.last?.arguments["epic"], known ? .number(3) : nil)
+            _ = await server.handle(call(4, "set_fields", ["task": .number(4), "fields": fields]))
+            XCTAssertEqual(helper.asked.last?.arguments["task"], .number(4))
         }
     }
 

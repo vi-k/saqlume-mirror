@@ -289,6 +289,13 @@ extension LiveHelperDaemon {
             if let cut = event.cutKind, cut != HookEvent.cutBySession {
                 sessionConversations.add(.cut, text: cut, vendor: event.vendor, sessionID: event.sessionID, at: moment)
             }
+            // Nor are codex's questions open once its turn is over with no
+            // words of its own in History (task 518).
+            if event.vendor == .codex, event.subagentID == nil,
+               event.event == "Interrupt" || event.event == "SessionEnd" || event.event == "Stop" && event.answer == nil {
+                sessionConversations.turnStopped(
+                    vendor: .codex, sessionID: event.sessionID, cut: event.event == "Interrupt", at: moment)
+            }
             if event.startedByNotice == true, event.subagentID == nil {
                 noteNoticeTurn(vendor: event.vendor, sessionID: event.sessionID)
             } else if event.event == "UserPromptSubmit", event.subagentID == nil, event.prompt == nil {
@@ -335,18 +342,23 @@ extension LiveHelperDaemon {
                     : []
                 sessionConversations.add(
                     .prompt, text: prompt, vendor: event.vendor, sessionID: event.sessionID, at: moment,
-                    pictures: pictures
+                    answers: event.answeredQuestions, pictures: pictures
                 )
                 saidPlace?.say(sessionConversations.lastPrompt(vendor: event.vendor, sessionID: event.sessionID))
                 if Self.isWindowsLine(prompt) {
                     noteNoticeTurn(vendor: event.vendor, sessionID: event.sessionID)
                 } else {
                     await noteOwnersMessage(
-                        ask, whole: prompt, answering: event.event != "UserPromptSubmit", vendor: event.vendor,
+                        ask, whole: prompt,
+                        answering: event.event != "UserPromptSubmit" || event.answeredQuestions != nil,
+                        vendor: event.vendor,
                         sessionID: event.sessionID)
                 }
-                // Typed words alone: a picker's answer comes by another hook.
-                if event.event == "UserPromptSubmit", event.subagentID == nil {
+                // Typed words alone: a picker's answer comes by another hook,
+                // and an answer to codex's question is no word to the
+                // tracker either: the option pressed is the session's own
+                // writing, and «принимаю» in it would accept a stage.
+                if event.event == "UserPromptSubmit", event.subagentID == nil, event.answeredQuestions == nil {
                     await putOwnersWordsIntoTheFeeds(
                         prompt, vendor: event.vendor, sessionID: event.sessionID, process: event.process?.identity,
                         at: event.timestamp, pictures: event.pictures ?? [])
@@ -497,23 +509,48 @@ extension LiveHelperDaemon {
             // Reading files and hashing seven megabytes of bridge, so it goes the
             // same way installation does: off the actor, where a wait would stall
             // sampling, IPC and Telegram for its whole length.
-            let answer = try await Self.offActor(foundation?.hookManager) { manager in
+            let answer = try await Self.offActor(foundation?.hookManager) { [agentFolders] manager in
                 HookStates(
                     hooks: AgentVendor.installationOrder.map(manager.state(vendor:)),
+                    folders: agentFolders.present.map { folder in
+                        var state = manager.on(folder).state(vendor: folder.vendor)
+                        state.folder = folder.path
+                        state.told = folder.told
+                        state.declined = folder.declined
+                        state.linkedTo = folder.hooksLinkedTo
+                        return state
+                    },
                     mcpServer: manager.publishedMCPPath()
                 )
             }
             return try response(type: "hook_states", value: answer ?? HookStates(hooks: []))
-        case let .installHook(vendor):
+        case let .installHook(vendor, path):
             await initialHookSetup?.value
+            let folder = try await hookFolder(path, of: vendor, context: context)
             // Publication runs an external binary and waits for it. Doing that on the
             // actor would stall sampling, IPC and Telegram for the whole wait.
-            try await Self.offActor(foundation?.hookManager) { try $0.install(vendor: vendor) }
+            try await Self.offActor(foundation?.hookManager) { manager in
+                try (folder.map(manager.on) ?? manager).install(vendor: vendor)
+            }
+            if let folder { agentFolders.settle(folder, declined: false) }
             return HelperRouteResponse(type: "hook_installed", payload: ["vendor": .string(vendor.rawValue)])
-        case let .removeHook(vendor):
+        case let .removeHook(vendor, path):
             await initialHookSetup?.value
-            try await Self.offActor(foundation?.hookManager) { try $0.remove(vendor: vendor) }
+            let folder = try await hookFolder(path, of: vendor, context: context)
+            try await Self.offActor(foundation?.hookManager) { manager in
+                if let folder { try manager.remove(from: folder) } else { try manager.remove(vendor: vendor) }
+            }
+            // What the owner took out is not offered to them again.
+            if let folder { agentFolders.settle(folder, declined: true) }
             return HelperRouteResponse(type: "hook_removed", payload: ["vendor": .string(vendor.rawValue)])
+        case let .settleHookFolder(vendor, path, word):
+            if let folder = try await hookFolder(path, of: vendor, context: context) {
+                switch word {
+                case .told: agentFolders.settle(folder, told: true)
+                case .declined: agentFolders.settle(folder, declined: true)
+                }
+            }
+            return HelperRouteResponse(type: "hook_folder_settled", payload: ["vendor": .string(vendor.rawValue)])
         case let .setTelegramToken(token):
             try await requireWindow(context)
             if shared.settings().telegramEnabled {
@@ -677,8 +714,8 @@ extension LiveHelperDaemon {
             return try await addRelease(title: title, context: context)
         case let .setRequest(target, text, reason):
             return try await setRequest(target, text: text, reason: reason, context: context)
-        case let .setFields(task, fields, expected):
-            return try await setTaskFields(task, fields: fields, expected: expected, context: context)
+        case let .setFields(target, fields, expected):
+            return try await setTaskFields(target, fields: fields, expected: expected, context: context)
         case let .postTask(target, text):
             return try await postTask(try await formerTarget(target, context: context), text: text, context: context)
         case let .takeTask(target, slug, folder):
@@ -777,13 +814,15 @@ extension LiveHelperDaemon {
         case .describeRules:
             // Read from the engine that actually runs rather than rebuilt from the
             // default set, so the catalogue cannot describe rules other than these.
-            return try response(
-                type: "rule_catalogue",
-                value: RuleCatalogue(
-                    rules: await requireStore().incidents
-                        .ruleDescriptions(settings: RuleSettings(shared.settings(), tuned))
-                )
-            )
+            var rules = try await requireStore().incidents
+                .ruleDescriptions(settings: RuleSettings(shared.settings(), tuned))
+            let desk = try requireFoundation().settings
+            for index in rules.indices where rules[index].ownNumbers == true && rules[index].ownGrade == nil {
+                guard case let .text(grade)? = await desk.gradeUnderNumbers(
+                    of: SettingCatalog.incidentKey(rules[index].id)) else { continue }
+                rules[index].ownGrade = RuleSensitivity(rawValue: grade)
+            }
+            return try response(type: "rule_catalogue", value: RuleCatalogue(rules: rules))
         case .checkForUpdates:
             let releaseChecks = try requireFoundation().releaseChecks
             return try response(type: "release_status", value: try await releaseChecks.check())
@@ -981,7 +1020,11 @@ extension LiveHelperDaemon {
             for vendor in AgentVendor.installationOrder {
                 try await Self.offActor(foundation?.hookManager) { try $0.remove(vendor: vendor) }
             }
+            let left = try await Self.offActor(foundation?.hookManager) { [agentFolders] in
+                $0.removeAll(in: agentFolders.present)
+            }
             var payload: [String: JSONValue] = [:]
+            if let left, !left.isEmpty { payload["hooks_left"] = .array(left.map(JSONValue.string)) }
             if let left = try await removeTelegramForUninstall() { payload["telegram_left"] = .string(left) }
             return HelperRouteResponse(type: "integrations_removed", payload: payload)
         case .shutdownHelper:
@@ -991,6 +1034,17 @@ extension LiveHelperDaemon {
             }
             return HelperRouteResponse(type: "shutdown_accepted", payload: [:])
         }
+    }
+
+    /// The folder a press on its row names, and the usual one for none. The
+    /// owner chose hooks there by a press (task 590), so only the window's
+    /// request counts, for a folder the helper has named itself.
+    private func hookFolder(
+        _ path: String?, of vendor: AgentVendor, context: RequestContext
+    ) async throws -> AgentFolder? {
+        guard let path else { return nil }
+        try await requireWindow(context)
+        return try agentFolders.folder(path, of: vendor)
     }
 
     /// What a Claude Code status line said of the limits of its session's

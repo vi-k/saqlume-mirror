@@ -109,7 +109,6 @@ void main() {
         _charts,
         _processes,
         _devices,
-        _loadDesk,
       ]);
       expect(away.tabOf(_git), PanelTab.source);
       expect(away.blocksOf(PanelTab.tracker), isEmpty);
@@ -309,7 +308,6 @@ void main() {
         _charts,
         _processes,
         _devices,
-        _loadDesk,
       ]);
 
       final moved = away.carriedToTab(
@@ -469,15 +467,15 @@ void main() {
       expect(placed.guestUnder[_devices], _charts);
       // With a repository alone the charts are on the Git tab.
       final carried = bare(placed)
-          .carriedToTab(_loadDesk, PanelTab.health, beside: _alerts);
+          .carriedToTab(_processes, PanelTab.health, beside: _alerts);
       expect(carried.guestUnder[_devices], _charts);
       final again = neither(carried).blocksOf(PanelTab.health);
       expect(again.indexOf(_devices), again.indexOf(_charts) + 1);
 
       // Moved itself, it is written by where it stands.
       final moved = bare(placed)
-          .carriedToTab(_devices, PanelTab.health, beside: _loadDesk);
-      expect(moved.guestUnder[_devices], _loadDesk);
+          .carriedToTab(_devices, PanelTab.health, beside: _alerts);
+      expect(moved.guestUnder[_devices], _alerts);
     });
 
     // The review of 2026-12-27: the guest kept its place under a block that is
@@ -485,7 +483,9 @@ void main() {
     test('a block put under such a guest, or one over it carried down, stands '
         'where it was put', () {
       final placed = neither(
-        withGuests([_charts]).carriedToTab(_devices, PanelTab.source),
+        withGuests([_charts])
+            .carriedToTab(_loadDesk, PanelTab.health)
+            .carriedToTab(_devices, PanelTab.source),
       ).carriedToTab(_devices, PanelTab.health, beside: _charts);
       expect(placed.guestUnder[_devices], _charts);
 

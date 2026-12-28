@@ -130,6 +130,10 @@ struct HookEvent: Codable, Equatable, Sendable {
     /// The `Stop` ends a turn a stop hook had sent back (`stop_hook_active`):
     /// the turn of the `Stop` before it, not another. True or nil.
     let resumed: Bool?
+    /// The names of codex's questions the owner answers in [prompt]
+    /// (`CodexQuestionReply`), from codex's `UserPromptSubmit`; [question]
+    /// has their words. Nil with none (task 518).
+    let answeredQuestions: [String]?
 
     /// The process of the session the owner typed into, as its bridge found
     /// it above itself (`NoticeReader.session`), on `UserPromptSubmit`: the
@@ -189,7 +193,8 @@ struct HookEvent: Codable, Equatable, Sendable {
         outTasks: [String]? = nil,
         timers: Int? = nil,
         silent: Bool? = nil,
-        resumed: Bool? = nil
+        resumed: Bool? = nil,
+        answeredQuestions: [String]? = nil
     ) {
         self.vendor = vendor
         self.event = event
@@ -220,6 +225,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         self.timers = timers == 0 ? nil : timers
         self.silent = silent == true ? true : nil
         self.resumed = resumed == true ? true : nil
+        self.answeredQuestions = answeredQuestions?.isEmpty == true ? nil : answeredQuestions
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
@@ -252,6 +258,7 @@ struct HookEvent: Codable, Equatable, Sendable {
         case timers
         case silent
         case resumed
+        case answeredQuestions
         case process
     }
 }
@@ -381,6 +388,9 @@ extension HookEvent.CodingKeys {
             .ignorable
         // A helper before task 529 keeps no waits of sessions.
         case .outTasks, .timers, .silent, .resumed:
+            .ignorable
+        // A helper before task 518 keeps no questions of codex's to answer.
+        case .answeredQuestions:
             .ignorable
         }
     }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/services.dart';
@@ -100,6 +101,7 @@ typedef _RuleSettings = ({
   Duration repeat,
   Duration lid,
   int charge,
+  Map<String, int> numbers,
 });
 
 /// The beat the application keeps time by, for what it hands in by name.
@@ -988,6 +990,7 @@ final class AppController extends ChangeNotifier {
   List<RuleDescription> _rules = const [];
   var _helperKnowsHooks = true;
   List<HookState> _hooks = const [];
+  List<HookState> _hookFolders = const [];
 
   /// Where the helper published `saqlume-mcp`, from the same answer.
   McpServerPlace _mcpServerPlace = const McpServerUnsaid();
@@ -2181,13 +2184,15 @@ final class AppController extends ChangeNotifier {
 
   /// The settings the helper's description of the rules depends on: the
   /// sensitivities, how often Telegram repeats an alert, how long a shut lid
-  /// is held and the charge it is let go at. None before the first snapshot.
+  /// is held, the charge it is let go at and the owner's own numbers. None
+  /// before the first snapshot.
   _RuleSettings? get _ruleSettings => switch (_snapshot?.settings) {
     final settings? => (
       grades: settings.ruleSensitivities,
       repeat: settings.telegramUpdateInterval,
       lid: settings.lidHoldTimeLimit,
       charge: HelperNumber.lidReleaseCharge.of(_snapshot?.helperNumbers),
+      numbers: HelperNumber.ofRules(_snapshot?.helperNumbers),
     ),
     null => null,
   };
@@ -2208,6 +2213,7 @@ final class AppController extends ChangeNotifier {
     if (asked.repeat == now.repeat &&
         asked.lid == now.lid &&
         asked.charge == now.charge &&
+        mapEquals(asked.numbers, now.numbers) &&
         mapEquals(asked.grades, now.grades)) {
       return;
     }
@@ -2217,25 +2223,50 @@ final class AppController extends ChangeNotifier {
   /// The rules as the helper last described them, each running at the
   /// sensitivity it has now, asked or in force, though the helper has not
   /// described it so yet. Its thresholds stay the ones the helper gave: the
-  /// numbers are the helper's to say.
+  /// numbers are the helper's to say. A grade chosen takes the owner's own
+  /// numbers back at once, too.
   List<RuleDescription> get rules {
     final described = _rulesAt?.grades ?? const {};
     final grades = settings.ruleSensitivities;
-    return List.unmodifiable([
-      for (final rule in _rules)
-        if (grades[rule.id] == described[rule.id])
-          rule
-        else
-          switch (grades[rule.id]) {
+    RuleDescription graded(RuleDescription rule) =>
+        grades[rule.id] == described[rule.id]
+        ? rule
+        : switch (grades[rule.id]) {
             // At its default the setting is not carried.
             null => rule.runningAt(RuleSensitivity.medium),
             final name => switch (sensitivityFromWire(name)) {
               final value? => rule.runningAt(value),
               null => rule,
             },
-          },
+          };
+    return List.unmodifiable([
+      for (final rule in _rules)
+        if (rule.ownNumbers && !_hasOwnNumbers(rule.id))
+          graded(rule).withoutOwnNumbers
+        else
+          graded(rule),
     ]);
   }
+
+  /// Whether the owner's numbers of [ruleId] still stand, though the helper
+  /// has not described the rule without them yet.
+  bool _hasOwnNumbers(String ruleId) =>
+      _settingsAsked[HelperSetting.incidentKey(ruleId)]?.dropsNumbersOf ==
+          null &&
+      HelperNumber.ofRules(_snapshot?.helperNumbers, ruleId).isNotEmpty;
+
+  /// Chooses the grade [value] for [ruleId], which takes the owner's own
+  /// numbers of it back, or with [keepNumbers] turns it on with them.
+  Future<bool> gradeRule(
+    String ruleId,
+    RuleSensitivity value, {
+    bool keepNumbers = false,
+  }) => _changeSetting(
+    HelperSetting.incident(ruleId),
+    value,
+    keepNumbers: keepNumbers,
+    dropsNumbersOf: keepNumbers || value == RuleSensitivity.off ? null : ruleId,
+  );
 
   /// Where the chart turns orange and red: the load rule's own thresholds at
   /// the setting it runs at, or the rule's medium band until the helper has
@@ -2332,10 +2363,18 @@ final class AppController extends ChangeNotifier {
   Future<bool> changeSetting<T extends Object>(
     HelperSetting<T> setting,
     T value,
-  ) {
+  ) => _changeSetting(setting, value);
+
+  Future<bool> _changeSetting<T extends Object>(
+    HelperSetting<T> setting,
+    T value, {
+    bool keepNumbers = false,
+    String? dropsNumbersOf,
+  }) {
     final asked = _SettingAsked(
       laid: (settings) => setting.laid(settings, value),
       after: _settingsAsked[setting.key],
+      dropsNumbersOf: dropsNumbersOf,
     );
     _settingsAsked[setting.key] = asked;
     _notify();
@@ -2343,7 +2382,11 @@ final class AppController extends ChangeNotifier {
       try {
         await _client.request<Map<String, Object?>>(
           type: 'change_setting',
-          payload: {'key': setting.key, 'value': setting.wire(value)},
+          payload: {
+            'key': setting.key,
+            'value': setting.wire(value),
+            if (keepNumbers) 'keep_numbers': true,
+          },
         );
         asked.answered = true;
       } catch (_) {
@@ -2396,14 +2439,20 @@ final class AppController extends ChangeNotifier {
   /// of each.
   final _settingsAsked = <String, _SettingAsked>{};
 
-  /// Takes away what [settings], the helper's word now, answer: it has
+  /// Takes away what [snapshot], the helper's word now, answers: it has
   /// written the setting and says what it has, or says the same already. An
   /// earlier ask of the same setting still on its way says nothing of the
   /// later one.
-  void _settleSettingsAsked(Settings settings) => _settingsAsked.removeWhere(
+  void _settleSettingsAsked(Snapshot snapshot) => _settingsAsked.removeWhere(
     (_, asked) =>
         asked.answered ||
-        (asked.after?.answered ?? true) && asked.laid(settings) == settings,
+        (asked.after?.answered ?? true) &&
+            asked.laid(snapshot.settings) == snapshot.settings &&
+            (asked.dropsNumbersOf == null ||
+                HelperNumber.ofRules(
+                  snapshot.helperNumbers,
+                  asked.dropsNumbersOf,
+                ).isEmpty),
   );
 
   /// One click to the window the work is going on in.
@@ -3142,11 +3191,14 @@ final class AppController extends ChangeNotifier {
   /// What stands afterwards is the helper's to say, so the row cannot be drawn
   /// ahead of it; it says the press is under way instead
   /// ([isInstallingHook]), from the press until the last answer.
-  Future<void> installHook(AgentVendor vendor) =>
-      _changeHook(vendor, installing: true, () async {
+  ///
+  /// With [folder], the hooks of that folder of settings alone (task 590),
+  /// one the helper named itself.
+  Future<void> installHook(AgentVendor vendor, {String? folder}) =>
+      _changeHook((vendor: vendor, folder: folder), installing: true, () async {
         await _client.request<Map<String, Object?>>(
           type: 'install_hook',
-          payload: {'vendor': agentVendorToJson(vendor)},
+          payload: {'vendor': agentVendorToJson(vendor), 'folder': ?folder},
         );
         // The button he just pressed is drawn from this answer, so it is asked
         // again before he can wonder whether the press did anything.
@@ -3157,62 +3209,99 @@ final class AppController extends ChangeNotifier {
         // By the path the helper names; with none published, no server, as
         // the helper puts none beside another vendor's hook (task 455).
         if (vendor == AgentVendor.claude &&
-            _serverOf(vendor) == McpServerState.missing &&
+            _serverOf(vendor, folder: folder) == McpServerState.missing &&
             _mcpServerPlace is! McpServerUnpublished) {
-          await _changeClaudeServer(adding: true);
+          await _changeClaudeServer(adding: true, folder: folder);
         }
       });
 
   /// Takes the vendor's hook out, said under way as [installHook] is
   /// ([isRemovingHook]).
-  Future<void> removeHook(AgentVendor vendor) =>
-      _changeHook(vendor, installing: false, () async {
-        await _client.request<Map<String, Object?>>(
-          type: 'remove_hook',
-          payload: {'vendor': agentVendorToJson(vendor)},
-        );
-        await refreshHooks();
-        if (vendor == AgentVendor.claude &&
-            _serverOf(vendor) == McpServerState.installed) {
-          await _changeClaudeServer(adding: false);
-        }
-      });
+  Future<void> removeHook(AgentVendor vendor, {String? folder}) => _changeHook(
+    (vendor: vendor, folder: folder),
+    installing: false,
+    () async {
+      await _client.request<Map<String, Object?>>(
+        type: 'remove_hook',
+        payload: {'vendor': agentVendorToJson(vendor), 'folder': ?folder},
+      );
+      await refreshHooks();
+      if (vendor == AgentVendor.claude &&
+          _serverOf(vendor, folder: folder) == McpServerState.installed) {
+        await _changeClaudeServer(adding: false, folder: folder);
+      }
+    },
+  );
+
+  /// Offers hooks for [folder] no more: the owner's × on its row. The row
+  /// goes with the press; the settings keep theirs, where hooks can still be
+  /// installed.
+  Future<void> declineHookFolder(HookState folder) => _attempt(() async {
+    _hookFoldersDeclined.add(folder.place);
+    _notify();
+    try {
+      await _settleHookFolder(folder.place, as: 'declined');
+      await refreshHooks();
+    } finally {
+      _hookFoldersDeclined.remove(folder.place);
+      _notify();
+    }
+  });
+
+  /// The folders whose × the helper has not answered yet.
+  final _hookFoldersDeclined = <HookPlace>{};
+
+  Future<void> _settleHookFolder(HookPlace place, {required String as}) =>
+      _client.request<Map<String, Object?>>(
+        type: 'settle_hook_folder',
+        payload: {
+          'vendor': agentVendorToJson(place.vendor),
+          'folder': place.folder,
+          'as': as,
+        },
+      );
 
   Future<void> _changeHook(
-    AgentVendor vendor,
+    HookPlace place,
     Future<void> Function() change, {
     required bool installing,
   }) async {
     final pressed = (installing: installing, ask: ++_hookAsks);
-    _hookPresses[vendor] = pressed;
+    _hookPresses[place] = pressed;
     try {
       await _attempt(change);
     } finally {
-      if (_hookPresses[vendor] == pressed) {
-        _hookPresses.remove(vendor);
+      if (_hookPresses[place] == pressed) {
+        _hookPresses.remove(place);
         _notify();
       }
     }
   }
 
-  /// The hooks being installed or removed, by vendor: which, and which ask
+  /// The hooks being installed or removed, by place: which, and which ask
   /// it was.
-  final _hookPresses = <AgentVendor, ({bool installing, int ask})>{};
+  final _hookPresses = <HookPlace, ({bool installing, int ask})>{};
   var _hookAsks = 0;
 
   /// Whether the vendor's hook is being installed or repaired, until every
   /// answer it waits on is in.
-  bool isInstallingHook(AgentVendor vendor) =>
-      _hookPresses[vendor]?.installing ?? false;
+  bool isInstallingHook(AgentVendor vendor, {String? folder}) =>
+      _hookPresses[(vendor: vendor, folder: folder)]?.installing ?? false;
 
   /// Whether the vendor's hook is being taken out.
-  bool isRemovingHook(AgentVendor vendor) =>
-      _hookPresses[vendor]?.installing == false;
+  bool isRemovingHook(AgentVendor vendor, {String? folder}) =>
+      _hookPresses[(vendor: vendor, folder: folder)]?.installing == false;
 
-  McpServerState? _serverOf(AgentVendor vendor) =>
-      _hooks.where((hook) => hook.vendor == vendor).firstOrNull?.mcp;
+  McpServerState? _serverOf(AgentVendor vendor, {String? folder}) =>
+      [..._hooks, ..._hookFolders]
+          .where((hook) => hook.place == (vendor: vendor, folder: folder))
+          .firstOrNull
+          ?.mcp;
 
-  Future<void> _changeClaudeServer({required bool adding}) async {
+  Future<void> _changeClaudeServer({
+    required bool adding,
+    String? folder,
+  }) async {
     final registration = _claudeMcp;
     if (registration == null) return;
     final outcome = adding
@@ -3221,8 +3310,9 @@ final class AppController extends ChangeNotifier {
               McpServerAt(:final path) => path,
               _ => null,
             },
+            folder: folder,
           )
-        : await registration.remove();
+        : await registration.remove(folder: folder);
     // The row says what Claude's file says now, whatever Claude answered.
     await refreshHooks();
     if (outcome is! McpDone) throw _ClaudeMcpFailed(outcome, adding: adding);
@@ -3236,14 +3326,14 @@ final class AppController extends ChangeNotifier {
   /// is asked twice: a press that could not help it the first time will not
   /// help it the second.
   Future<void> repairHooks() async {
-    final asked = <AgentVendor>{};
+    final asked = <HookPlace>{};
     while (true) {
       final next = hooksAwaitingRepair
-          .where((vendor) => !asked.contains(vendor))
+          .where((place) => !asked.contains(place))
           .firstOrNull;
       if (next == null) return;
       asked.add(next);
-      await installHook(next);
+      await installHook(next.vendor, folder: next.folder);
     }
   }
 
@@ -3261,6 +3351,7 @@ final class AppController extends ChangeNotifier {
         payload: const {},
       );
       _hooks = HookState.listFromJson(payload);
+      _hookFolders = HookState.foldersFromJson(payload);
       _mcpServerPlace = McpServerPlace.fromJson(payload);
       _helperKnowsHooks = true;
       _hooksAnswered = true;
@@ -3400,9 +3491,57 @@ final class AppController extends ChangeNotifier {
   /// pressable for that long gets pressed five times.
   AdbPress? adbUnderWay(String key) => _adbUnderWay[key];
 
-  /// All of [adbUnderWay] at once, as it stands now: what the devices block
-  /// is built again for.
+  /// All of [adbUnderWay] at once, as it stands now, those of the device
+  /// queues among them, whose lease rests in the devices block too: what both
+  /// blocks are built again for.
   Map<String, AdbPress> get adbPressesUnderWay => Map.of(_adbUnderWay);
+
+  /// The phone each lease press was last made about, by the name the press
+  /// waits under: several rows may be one phone's.
+  final Map<String, String> _leasePressedOn = {};
+
+  /// Whether a press on the lease of [device] is on its way, from whichever
+  /// row or block.
+  bool leasePressUnderWay(String device) => _leasePressedOn.entries.any(
+    (pressed) =>
+        pressed.value == device &&
+        switch (_adbUnderWay[pressed.key]) {
+          AdbPress.takeLease ||
+          AdbPress.releaseLease ||
+          AdbPress.handOverLease => true,
+          _ => false,
+        },
+  );
+
+  /// The press made on [device] in the block of the device queues whose answer
+  /// has not come back yet.
+  AdbPress? deviceQueuePress(String device) =>
+      _adbUnderWay[deviceQueueKey(device)];
+
+  /// What a phone was called when its lease was last pressed in the block of
+  /// the device queues: a refusal may outlive the lease that said the name.
+  final Map<String, String> _deviceQueueNames = {};
+
+  /// What the last press on each phone in the block of the device queues could
+  /// not do, by the phone, with the name it went by then. It stands until it is
+  /// read or the phone is pressed there again: a release done and not written
+  /// down is said with the lease gone already.
+  Map<String, ({String name, String said})> get deviceQueueProblems =>
+      Map.unmodifiable({
+        for (final MapEntry(:key, :value) in _adbProblems.entries)
+          if (key.startsWith(deviceQueuePrefix))
+            if (key.substring(deviceQueuePrefix.length) case final device)
+              device: (
+                name: _deviceQueueNames[device] ?? device,
+                said: value.said,
+              ),
+      });
+
+  /// Whether the block of the device queues has anything to show: a phone
+  /// somebody holds, or a refusal of a press made there.
+  bool get deviceQueuesShown =>
+      (_snapshot?.deviceLeases.isNotEmpty ?? false) ||
+      _adbProblems.keys.any((key) => key.startsWith(deviceQueuePrefix));
 
   Future<bool> connectDeviceOverWifi(String serial, {int port = 5555}) =>
       _adbCommand(serial, AdbPress.toWifi, {
@@ -3701,6 +3840,11 @@ final class AppController extends ChangeNotifier {
     Map<String, Object?> extra = const {},
   }) async {
     _adbUnderWay[row] = press;
+    _leasePressedOn[row] = device;
+    if (row == deviceQueueKey(device)) {
+      _deviceQueueNames[device] =
+          _snapshot?.deviceLeases[device]?.title ?? device;
+    }
     final kind = _rowOf(row);
     _adbProblems.remove(row);
     _notify();
@@ -3883,6 +4027,15 @@ final class AppController extends ChangeNotifier {
 
   /// See [LoadDeskPresses.problems].
   Map<String, String> get loadDeskProblems => _loadPresses.problems;
+
+  /// Whether the runs block has anything to show: the desk is in use
+  /// ([LoadDesk.inUse]) or the helper keeps none, a press could not be done, or
+  /// the hold waits for its answer.
+  bool get loadDeskShown =>
+      _snapshot != null &&
+      ((loadDesk?.inUse ?? true) ||
+          loadDeskProblems.isNotEmpty ||
+          loadPressUnderWay(loadDeskHoldKey));
 
   /// Moves every [loadDeskBeatPeriod] while runs hold or wait, so that the
   /// block their time is drawn in is drawn again with no new snapshot.
@@ -4359,7 +4512,8 @@ final class AppController extends ChangeNotifier {
   /// sentence and no other; [dismissAdbProblem] clears one by hand; and a
   /// sentence goes by itself once its row has — see [_takeAdb].
   Map<String, String> get adbProblems => Map.unmodifiable({
-    for (final MapEntry(:key, :value) in _adbProblems.entries) key: value.said,
+    for (final MapEntry(:key, :value) in _adbProblems.entries)
+      if (!key.startsWith(deviceQueuePrefix)) key: value.said,
   });
 
   /// Takes the sentence under one row away once the owner has read it.
@@ -4427,6 +4581,18 @@ final class AppController extends ChangeNotifier {
 
   List<HookState> get hooks => _hooks;
 
+  /// The agents' folders of settings of their own the helper has seen a
+  /// session of the owner's run with, and what stands in them (task 590).
+  List<HookState> get hookFolders => _hookFolders;
+
+  /// Those with no hooks of saqlume's whose × nobody pressed: a row each
+  /// among the panel's alerts.
+  List<HookState> get hookFoldersOffered => [
+    for (final folder in _hookFolders)
+      if (folder.offersFolder && !_hookFoldersDeclined.contains(folder.place))
+        folder,
+  ];
+
   /// The vendors whose hook stands in the configuration and will not run
   /// until the agent has shown it to the owner — Codex's `/hooks`.
   ///
@@ -4484,20 +4650,21 @@ final class AppController extends ChangeNotifier {
     );
   }
 
-  /// The vendors whose hook a press here would repair.
+  /// The places whose hooks a press here would repair.
   ///
   /// Trust alone is not that: Codex records it on its own screen, and it has
   /// a row and a banner of its own. Everything else a standing hook can be
   /// told is lifted by writing it again — the same line the settings page
   /// draws its buttons by.
-  List<AgentVendor> get hooksAwaitingRepair => [
-    for (final hook in _hooks)
+  List<HookPlace> get hooksAwaitingRepair => [
+    for (final hook in [..._hooks, ..._hookFolders])
       if (hook.state == HookInstallationState.needsRepair &&
+          hook.linkedTo == null &&
           (hook.reasons.isEmpty ||
               hook.reasons.any(
                 (reason) => reason != HookRepairReason.hooksNotTrusted,
               )))
-        hook.vendor,
+        hook.place,
   ];
 
   Future<bool> setTelegramToken(String token) => _command(() async {
@@ -4673,11 +4840,13 @@ final class AppController extends ChangeNotifier {
   Future<bool> removeIntegrations() => _command(() async {
     _telegramLeft = null;
     _claudeServerLeft = false;
+    _hooksLeft = const [];
     final said = await _client.request<Map<String, Object?>>(
       type: 'remove_integrations',
       payload: const {},
     );
     if (said['telegram_left'] case final String left) _telegramLeft = left;
+    _hooksLeft = HelperLeftovers.foldersFromJson(said);
     // Linux: `saqlume-helper uninstall` does it, with or without a window.
     if (NativeControl.linux == null) await _removeClaudeServerForGood();
   });
@@ -4690,12 +4859,26 @@ final class AppController extends ChangeNotifier {
     final registration = _claudeMcp;
     if (registration == null) return;
     await refreshHooks();
-    if (_serverOf(AgentVendor.claude) != McpServerState.installed) return;
-    await registration.remove();
+    final folders = _claudeFoldersWithServer;
+    final usual = _serverOf(AgentVendor.claude) == McpServerState.installed;
+    if (folders.isEmpty && !usual) return;
+    for (final folder in folders) {
+      await registration.remove(folder: folder.folder);
+    }
+    if (usual) await registration.remove();
     await refreshHooks();
     _claudeServerLeft =
-        _serverOf(AgentVendor.claude) == McpServerState.installed;
+        _serverOf(AgentVendor.claude) == McpServerState.installed ||
+        _claudeFoldersWithServer.isNotEmpty;
   }
+
+  /// The folders of settings of their own whose Claude Code lists our server.
+  List<HookState> get _claudeFoldersWithServer => [
+    for (final folder in _hookFolders)
+      if (folder.vendor == AgentVendor.claude &&
+          folder.mcp == McpServerState.installed)
+        folder,
+  ];
 
   /// Whether Claude Code still lists the server after [removeIntegrations].
   bool _claudeServerLeft = false;
@@ -4704,6 +4887,9 @@ final class AppController extends ChangeNotifier {
   /// was locked or out of reach. The uninstall after it reads the channel
   /// already off and says nothing of it (review of task 111, finding 4).
   String? _telegramLeft;
+
+  /// The folders of settings [removeIntegrations] could not clear of hooks.
+  List<String> _hooksLeft = const [];
 
   /// Asks the helper to stop. The answer arrives before the process is gone, so
   /// the caller has to watch the socket rather than believe this reply.
@@ -4982,16 +5168,17 @@ final class AppController extends ChangeNotifier {
   /// [removeIntegrations] when the uninstall had none.
   HelperLeftovers? get helperLeftovers {
     if (NativeControl.linux == null) {
-      return _claudeServerLeft
-          ? const HelperLeftovers(claudeServer: true)
+      return _claudeServerLeft || _hooksLeft.isNotEmpty
+          ? HelperLeftovers(claudeServer: _claudeServerLeft, hooks: _hooksLeft)
           : null;
     }
     final left = _native.helperLeftovers;
     final telegram = left?.telegram ?? _telegramLeft;
-    if (left == null && telegram == null) return null;
+    if (left == null && telegram == null && _hooksLeft.isEmpty) return null;
     return HelperLeftovers(
       telegram: telegram,
       claudeServer: left?.claudeServer ?? false,
+      hooks: left == null || left.hooks.isEmpty ? _hooksLeft : left.hooks,
     );
   }
 
@@ -5273,7 +5460,7 @@ final class AppController extends ChangeNotifier {
 
   void _acceptSnapshot(Snapshot sent) {
     final snapshot = sent.onTerminals(_ttyLeaders);
-    _settleSettingsAsked(snapshot.settings);
+    _settleSettingsAsked(snapshot);
     _settingAsksAnswered.removeWhere(
       (id, taken) => taken || !snapshot.settingAsks.any((ask) => ask.id == id),
     );
@@ -6431,10 +6618,21 @@ final class AppController extends ChangeNotifier {
       if (awaitingRepair.isNotEmpty)
         'hooks-need-repair': (
           title: [
-            for (final vendor in awaitingRepair) vendorLabel(words, vendor),
+            for (final vendor in {
+              for (final hook in awaitingRepair) hook.vendor,
+            })
+              vendorLabel(words, vendor),
           ].join(', '),
           body: words.hooksNeedRepairBanner,
         ),
+      // Once for a folder, whichever window and helper: the helper keeps
+      // that it was told. The banner stays in the centre till it is settled.
+      for (final folder in hookFoldersOffered)
+        if (!folder.told || _announcedHooks.contains(_folderBanner(folder)))
+          _folderBanner(folder): (
+            title: vendorLabel(words, folder.vendor),
+            body: words.hookFolderBanner(_homeShort(folder.folder!)),
+          ),
     };
     // A banner about Codex's hook a window before a restart left in the
     // centre stands as it is until the look for Codex has answered: taken
@@ -6466,6 +6664,7 @@ final class AppController extends ChangeNotifier {
               section: DashboardSection.settings.name,
               anchor: DashboardAnchor.hooks.name,
             )
+            .then((_) => _toldHookFolder(entry.key))
             .catchError((Object _) {
               // The next answer can say it again if the host refused it.
               _announcedHooks.remove(entry.key);
@@ -6473,6 +6672,24 @@ final class AppController extends ChangeNotifier {
       );
     }
   }
+
+  static String _folderBanner(HookState folder) =>
+      'hook-folder:${folder.vendor.name}:${folder.folder}';
+
+  /// Has the helper keep that the banner [id] was shown, if it was about a
+  /// folder. A refusal says nothing: the banner may come once more.
+  Future<void> _toldHookFolder(String id) async {
+    final folder = _hookFolders
+        .where((folder) => _folderBanner(folder) == id)
+        .firstOrNull;
+    if (folder == null) return;
+    try {
+      await _settleHookFolder(folder.place, as: 'told');
+    } catch (_) {}
+  }
+
+  static String _homeShort(String path) =>
+      formatHomePath(path, home: Platform.environment['HOME'] ?? '');
 
   /// Linux names the file manager where the Mac names the Finder.
   static bool get _onLinux => PlacesSystem.current == PlacesSystem.linux;
@@ -6758,13 +6975,16 @@ final class _ClaudeMcpFailed implements Exception {
 
 /// A setting asked of the helper ([AppController.changeSetting]).
 final class _SettingAsked {
-  _SettingAsked({required this.laid, required this.after});
+  _SettingAsked({required this.laid, required this.after, this.dropsNumbersOf});
 
   /// The settings with what was asked laid on them.
   final Settings Function(Settings settings) laid;
 
   /// The ask of the same setting before this one.
   final _SettingAsked? after;
+
+  /// The rule whose numbers of the owner's own it takes back.
+  final String? dropsNumbersOf;
 
   /// Whether the helper has answered it, be it with a refusal.
   bool answered = false;

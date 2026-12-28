@@ -20,6 +20,7 @@ import '../core/model/adb_facts.dart';
 import '../core/model/agent_session.dart';
 import '../core/model/device_lease.dart';
 import '../core/model/helper_setting.dart';
+import '../core/model/hook_state.dart';
 import '../core/model/host_series.dart';
 import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
@@ -55,6 +56,7 @@ import 'blocks/agents_block.dart';
 import 'blocks/changes_block.dart';
 import 'blocks/chart_block.dart';
 import 'blocks/consumers_block.dart';
+import 'blocks/device_queues_block.dart';
 import 'blocks/devices_block.dart';
 import 'blocks/files_block.dart';
 import 'blocks/git_block.dart';
@@ -315,6 +317,7 @@ class _CompactPanelState extends State<CompactPanel>
   ProcessGroup? _hoveredConsumer;
   AgentVendor? _hoveredHook;
   bool _hoveredRepair = false;
+  HookState? _hoveredHookFolder;
 
   /// A pinned program with nothing of it running, by its name: a line of the
   /// processes block that is not a process.
@@ -466,6 +469,9 @@ class _CompactPanelState extends State<CompactPanel>
 
   void _hoverRepair(bool inside, Rect row) => _hover(row: row, repair: inside);
 
+  void _hoverHookFolder(HookState? folder, Rect row) =>
+      _hover(row: row, hookFolder: folder);
+
   void _hoverPhone(PhoneOnRow? phone, Rect row, RowCardActions? actions) =>
       _hover(row: row, phone: phone, actions: actions);
 
@@ -494,6 +500,7 @@ class _CompactPanelState extends State<CompactPanel>
     Incident? incident,
     ProcessGroup? consumer,
     AgentVendor? hook,
+    HookState? hookFolder,
     PhoneOnRow? phone,
     int? place,
     bool repair = false,
@@ -511,6 +518,7 @@ class _CompactPanelState extends State<CompactPanel>
       incident: incident,
       consumer: consumer,
       hook: hook,
+      hookFolder: hookFolder,
       phone: phone,
       place: place,
       repair: repair,
@@ -632,6 +640,9 @@ class _CompactPanelState extends State<CompactPanel>
           : shown.key == consumer.key;
     }
     if (row.hook case final hook?) return _hoveredHook == hook;
+    if (row.hookFolder case final folder?) {
+      return _hoveredHookFolder?.place == folder.place;
+    }
     if (row.phone case final phone?) return _hoveredPhone?.key == phone.key;
     if (row.pinned case final program?) return _hoveredPinned == program;
     if (row.terminal case final id?) return _hoveredTerminal == id;
@@ -656,6 +667,7 @@ class _CompactPanelState extends State<CompactPanel>
       _hoveredIncident = row.incident;
       _hoveredConsumer = row.consumer;
       _hoveredHook = row.hook;
+      _hoveredHookFolder = row.hookFolder;
       _hoveredRepair = row.repair;
       _hoveredPhone = row.phone;
       _hoveredPinned = row.pinned;
@@ -997,6 +1009,7 @@ class _CompactPanelState extends State<CompactPanel>
       _hoveredIncident != null ||
       _hoveredConsumer != null ||
       _hoveredHook != null ||
+      _hoveredHookFolder != null ||
       _hoveredRepair ||
       _hoveredPhone != null ||
       _hoveredPinned != null ||
@@ -1018,6 +1031,7 @@ class _CompactPanelState extends State<CompactPanel>
       _hoveredIncident = null;
       _hoveredConsumer = null;
       _hoveredHook = null;
+      _hoveredHookFolder = null;
       _hoveredRepair = false;
       _hoveredPhone = null;
       _hoveredPinned = null;
@@ -1179,6 +1193,12 @@ class _CompactPanelState extends State<CompactPanel>
       return IncidentHoverCard(incident: incident);
     }
     if (_hoveredHook != null) return const HookHoverCard();
+    if (_hoveredHookFolder case final folder?) {
+      return HookFolderHoverCard(
+        folder: folder,
+        home: Platform.environment['HOME'] ?? '',
+      );
+    }
     if (_hoveredRepair) {
       return AppSelector(
         select: (controller) => hookBridgeFault(controller.hooks),
@@ -1709,9 +1729,17 @@ class _CompactPanelState extends State<CompactPanel>
       silence: controller.helperSilence,
       heard: controller.helperLastHeard,
       connected: controller.isConnected,
+      // The blocks that stand only while there is something in them: see
+      // [_shows].
+      runs: controller.loadDeskShown,
+      devices: controller.deviceQueuesShown,
     ),
     builder: (context, side) {
-      final arranged = widget.blocks;
+      final arranged = [
+        for (final kind in widget.blocks)
+          if (!_comesAndGoes(kind) || _shows(kind)) kind,
+      ];
+      _forgetHiddenCard();
       Widget list(Widget? copy) => _blockList(context, arranged, copy, (kind) {
         return BlockFit(
           key: ValueKey(('fit', kind)),
@@ -1749,7 +1777,8 @@ class _CompactPanelState extends State<CompactPanel>
               heldOff: side.heldOff,
               unread: side.unread,
               // Source Control and Tracker are about the project of the
-              // console in the centre, and their blocks leave its name to
+              // console in the centre — the Queues are not, with the machine's
+              // under the project's — and their blocks leave its name to
               // the console, as the Project's panel beside it did: see
               // [BlockNamesProject].
               child: BlockTab(
@@ -1759,7 +1788,6 @@ class _CompactPanelState extends State<CompactPanel>
                       widget.tab != PanelTab.source &&
                       widget.tab != PanelTab.tracker &&
                       widget.tab != PanelTab.routines &&
-                      widget.tab != PanelTab.queues &&
                       widget.tab != PanelTab.explorer,
                   child: Opacity(
                     opacity: side.stale ? _staleOpacity : 1,
@@ -1807,9 +1835,67 @@ class _CompactPanelState extends State<CompactPanel>
       widget.blocks.where((kind) => _folds(kind) && _shows(kind)).length > 1;
 
   /// Whether the block of [kind] draws anything here: the main checkout's
-  /// files are none while the session works in that checkout itself.
-  bool _shows(CompactBlockKind kind) =>
-      kind != CompactBlockKind.mainFiles || _mainBeside;
+  /// files are none while the session works in that checkout itself, and the
+  /// machine's queues while nobody uses them — the owner's «Только когда ими
+  /// пользуются» (task 547).
+  bool _shows(CompactBlockKind kind) => switch (kind) {
+    CompactBlockKind.mainFiles => _mainBeside,
+    CompactBlockKind.loadDesk => widget.controller.loadDeskShown,
+    CompactBlockKind.deviceQueues => widget.controller.deviceQueuesShown,
+    _ => true,
+  };
+
+  /// Whether the block of [kind] is left out of the side whole, heading and
+  /// all, while it has nothing to show ([_shows]). The main checkout's files
+  /// draw nothing themselves instead: they are asked for as they stand there.
+  static bool _comesAndGoes(CompactBlockKind kind) =>
+      kind == CompactBlockKind.loadDesk ||
+      kind == CompactBlockKind.deviceQueues;
+
+  /// Whether [section] is the card of a row or of the heading of a block left
+  /// out now ([_comesAndGoes]).
+  bool _ofHiddenBlock(String? section) =>
+      section != null &&
+      widget.blocks.any(
+        (kind) =>
+            _comesAndGoes(kind) &&
+            !_shows(kind) &&
+            (section == '$blockCardPrefix${kind.name}' ||
+                switch (kind) {
+                  CompactBlockKind.loadDesk => LoadDeskBlock.ownsKey(section),
+                  _ => DeviceQueuesBlock.ownsKey(section),
+                }),
+      );
+
+  /// Closes the card of a block that has just gone from the side, and the one
+  /// about to open: the block is not there to close it, and a row that leaves
+  /// the tree tells the pointer nothing. After the frame: the close is a
+  /// `setState`.
+  void _forgetHiddenCard() {
+    if (!_ofHiddenBlock(_hoveredSection) && !_ofHiddenBlock(_under?.section)) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_ofHiddenBlock(_under?.section)) {
+        _under = null;
+        _cardBridge?.cancel();
+      }
+      if (_ofHiddenBlock(_hoveredSection)) _closeCard();
+    });
+  }
+
+  /// What a tab with none of its blocks in sight says: how one comes back when
+  /// every block was carried away, and otherwise what will stand here.
+  String _emptyTab(AppLocalizations words) => switch ((
+    widget.blocks.contains(CompactBlockKind.loadDesk),
+    widget.blocks.contains(CompactBlockKind.deviceQueues),
+  )) {
+    (true, true) => words.tabQueuesIdleBoth,
+    (true, false) => words.tabQueuesIdleRuns,
+    (false, true) => words.tabQueuesIdleDevices,
+    (false, false) => words.compactTabEmpty,
+  };
 
   /// Whether the watch of the console's checkout knows a main checkout
   /// beside it ([GitWatch.mainBeside]); yes without a watch to ask.
@@ -1940,7 +2026,7 @@ class _CompactPanelState extends State<CompactPanel>
               10,
             ),
             child: Text(
-              words.compactTabEmpty,
+              _emptyTab(words),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -2350,10 +2436,17 @@ class _CompactPanelState extends State<CompactPanel>
       CompactBlockKind.alerts => IncidentsBlock(
         incidents: snapshot?.incidents ?? const [],
         unshownHooks: widget.controller.unshownHooks,
+        hookFolders: widget.controller.hookFoldersOffered,
+        home: Platform.environment['HOME'] ?? '',
         hooksNeedRepair: widget.controller.hooksAwaitingRepair.isNotEmpty,
         onHover: _hoverIncident,
         onHoverHook: _hoverHook,
         onHoverRepair: _hoverRepair,
+        onHoverHookFolder: _hoverHookFolder,
+        onDeclineHookFolder: (folder) {
+          _closeCard();
+          unawaited(widget.controller.declineHookFolder(folder));
+        },
         onRepairHooks: widget.controller.repairHooks,
         onOpenHooks: () => widget.host.openSection(
           DashboardSection.settings,
@@ -2387,6 +2480,7 @@ class _CompactPanelState extends State<CompactPanel>
         pinned: widget.controller.settings.pinnedDevices.toSet(),
         problems: widget.controller.adbProblems,
         underWay: widget.controller.adbUnderWay,
+        leaseUnderWay: widget.controller.leasePressUnderWay,
         onDismissProblem: widget.controller.dismissAdbProblem,
         onHover: _hoverPhone,
         cardFor: _hoveredPhone?.key,
@@ -2452,6 +2546,46 @@ class _CompactPanelState extends State<CompactPanel>
         onOpenTask: (project, number) =>
             widget.sources?.links?.pressItem?.call(project, number),
         onDismissProblem: widget.controller.dismissLoadProblem,
+        onHover: _hoverSection,
+        cardFor: _hoveredSection,
+        onCardChanged: _refreshCard,
+        onCloseCard: _closeCard,
+      ),
+      CompactBlockKind.deviceQueues => DeviceQueuesBlock(
+        leases: _leases,
+        problems: widget.controller.deviceQueueProblems,
+        pressOf: widget.controller.deviceQueuePress,
+        leaseUnderWay: widget.controller.leasePressUnderWay,
+        sessionOf: _sessionRow,
+        link: _sessionLink,
+        home: Platform.environment['HOME'] ?? '',
+        onDrop: (device) => unawaited(
+          widget.controller.dropDeviceLease(
+            device,
+            row: deviceQueueKey(device),
+          ),
+        ),
+        onSeize: (device) => unawaited(
+          _tellHolder(
+            device,
+            widget.controller.seizeDeviceLease(
+              device,
+              row: deviceQueueKey(device),
+            ),
+          ),
+        ),
+        onHandOver: (device, to) => unawaited(
+          _tellHolder(
+            device,
+            widget.controller.handOverDeviceLease(
+              device,
+              row: deviceQueueKey(device),
+              to: to,
+            ),
+          ),
+        ),
+        onDismissProblem: (device) =>
+            widget.controller.dismissAdbProblem(deviceQueueKey(device)),
         onHover: _hoverSection,
         cardFor: _hoveredSection,
         onCardChanged: _refreshCard,
@@ -2779,6 +2913,7 @@ class _CompactPanelState extends State<CompactPanel>
           snapshot?.incidents,
           controller.unshownHooks,
           controller.hooksAwaitingRepair.isNotEmpty,
+          controller.hookFoldersOffered,
         ],
         CompactBlockKind.processes => [
           controller.topConsumers,
@@ -2829,6 +2964,21 @@ class _CompactPanelState extends State<CompactPanel>
               if (_sessionRow(id) case final row?)
                 (panelLabel(row), row.vendor),
           ],
+        ],
+        CompactBlockKind.deviceQueues => [
+          snapshot?.deviceLeases,
+          controller.deviceQueueProblems,
+          controller.adbPressesUnderWay,
+          // The name, the sign and the project of each session's row.
+          for (final lease
+              in snapshot?.deviceLeases.values ?? const <DeviceLease>[])
+            for (final holder in [
+              lease.holder,
+              for (final waiter in lease.waiting) waiter.holder,
+            ])
+              if (holder case SessionHolder(rowId: final id?))
+                if (_sessionRow(id) case final row?)
+                  (panelLabel(row), row.vendor, row.project),
         ],
         CompactBlockKind.queues => [
           controller.projectQueues,
@@ -3122,6 +3272,7 @@ class _Hovered {
     this.incident,
     this.consumer,
     this.hook,
+    this.hookFolder,
     this.phone,
     this.place,
     this.repair = false,
@@ -3139,6 +3290,7 @@ class _Hovered {
   final Incident? incident;
   final ProcessGroup? consumer;
   final AgentVendor? hook;
+  final HookState? hookFolder;
   final PhoneOnRow? phone;
   final int? place;
   final bool repair;
@@ -3166,6 +3318,7 @@ class _Hovered {
       incident == null &&
       consumer == null &&
       hook == null &&
+      hookFolder == null &&
       phone == null &&
       pinned == null &&
       terminal == null &&

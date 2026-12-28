@@ -25,6 +25,8 @@ struct SettingCatalog: Sendable {
     let pairs: [SettingPair]
     let host: SettingHost
     private let byKey: [String: SettingSpec]
+    private let pairOf: [String: SettingPair]
+    private let numbersOf: [String: [String]]
 
     init(
         specs: [SettingSpec] = SettingCatalog.all, pairs: [SettingPair] = SettingCatalog.allPairs,
@@ -34,14 +36,22 @@ struct SettingCatalog: Sendable {
         self.specs = specs
         self.host = host
         byKey = Dictionary(specs.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        pairOf = Dictionary(
+            pairs.flatMap { [($0.lower, $0), ($0.upper, $0)] }, uniquingKeysWith: { first, _ in first })
+        numbersOf = specs.reduce(into: [:]) { found, spec in
+            if let rule = spec.rule { found[rule, default: []].append(spec.key) }
+        }
     }
 
     subscript(key: String) -> SettingSpec? { byKey[key] }
 
-    func pair(with key: String) -> SettingPair? { pairs.first { $0.other(than: key) != nil } }
+    func pair(with key: String) -> SettingPair? { pairOf[key] }
+
+    /// The numbers of the rule `key`; none of any other setting.
+    func numbers(of key: String) -> [String] { numbersOf[key] ?? [] }
 
     static let all: [SettingSpec] =
-        runs + sleep + general + ofHelper + incidents + ofTheOwner + ofWindow
+        runs + sleep + general + ofHelper + incidents + incidentNumbers + ofTheOwner + ofWindow
 
     private static let runs: [SettingSpec] = [
         SettingSpec(
@@ -85,9 +95,20 @@ struct SettingValues: Sendable {
 
     /// The value of `key` in force; nil for a key that is no setting.
     func value(of key: String) -> SettingValue? {
-        guard let spec = catalog[key] else { return nil }
-        return changed[key] ?? fitted(key, spec.byDefault(catalog.host)) ?? spec.byDefault(catalog.host)
+        guard let standing = standing(key) else { return nil }
+        return changed[key] ?? fitted(key, standing) ?? standing
     }
+
+    /// The value of `key` while neither it nor its other half is named: the
+    /// default, and for a number of a rule what its grade gives.
+    func standing(_ key: String) -> SettingValue? {
+        guard let spec = catalog[key] else { return nil }
+        return spec.stands?(self) ?? spec.byDefault(catalog.host)
+    }
+
+    /// Whether `key` is a number of a rule that is off: no grade gives it
+    /// then, and a line alone keeps what the owner named.
+    func isUngraded(_ key: String) -> Bool { catalog[key]?.rule.map { level(of: $0) == nil } ?? false }
 
     /// The setting `key` goes by, being a half of a pair of which only the
     /// other was changed.
@@ -100,18 +121,19 @@ struct SettingValues: Sendable {
     /// The value of `key` its other half gives it, where that is not the
     /// default.
     func counted(_ key: String) -> SettingValue? {
-        guard leader(of: key) != nil, let value = value(of: key), value != catalog[key]?.byDefault(catalog.host)
+        guard leader(of: key) != nil, let value = value(of: key), value != standing(key)
         else { return nil }
         return value
     }
 
-    /// `standing` of `key`, or what it has to be beside its changed other half.
-    func fitted(_ key: String, _ standing: SettingValue) -> SettingValue? {
+    /// `current` of `key`, or what it has to be beside its changed other half.
+    func fitted(_ key: String, _ current: SettingValue) -> SettingValue? {
         guard let pair = catalog.pair(with: key), let other = pair.other(than: key),
-              case let .integer(value)? = changed[other], case let .integer(standing) = standing,
+              case let .integer(value)? = changed[other], case let .integer(current) = current,
+              case let .integer(own)? = standing(key), case let .integer(others)? = standing(other),
               case let .integer(range)? = catalog[key]?.kind(catalog.host)
         else { return nil }
-        let fitted = pair.fitted(key, standing, beside: value)
+        let fitted = pair.fitted(key, current, beside: value, standing: own, against: others)
         return .integer(min(max(fitted, range.lowerBound), range.upperBound))
     }
 

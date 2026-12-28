@@ -76,14 +76,20 @@ String closedIncidentSentence(
       trigger != null &&
       incident.status == IncidentStatus.recovered &&
       reason.code == RuleReasonCode.stuckProcessHolding) {
-    return words.reasonStuckProcessHeld(
-      reason.program ?? words.reasonProcessGone,
-      formatCoreShare(trigger),
-      formatDuration(
-        words,
-        closedAt.difference(conditionTrueSince(incident, rule)),
-      ),
+    final program = reason.program ?? words.reasonProcessGone;
+    final held = formatDuration(
+      words,
+      closedAt.difference(conditionTrueSince(incident, rule)),
     );
+    // The mark is today's, and the incident may have opened at a lower one:
+    // what it opened with says whether it was above.
+    final opened = incident.openedMeasurements
+        .where((one) => one.subject == RuleMeasurementSubject.processCPU)
+        .firstOrNull
+        ?.number;
+    return opened == null || opened > trigger
+        ? words.reasonStuckProcessHeld(program, formatCoreShare(trigger), held)
+        : words.reasonStuckProcessHeldLong(program, held);
   }
   return incidentSentence(
     words,

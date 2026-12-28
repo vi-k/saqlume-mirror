@@ -430,8 +430,8 @@ final class NativeControl {
   }
 
   /// Whether «File → Open in Code Editor» (⌘O) and «Show in Finder» (⌥⌘R)
-  /// have a folder to open: the conversation in the console has one, and for
-  /// the first the Mac has an editor. Told on a change only.
+  /// have a folder to open: the session or the project in the centre has one,
+  /// and for the first the Mac has an editor. Told on a change only.
   ///
   /// A host older than the items has nothing to make available.
   /// «Tools → Delete the Tracker of …» under [title], which names the
@@ -1298,8 +1298,8 @@ class ViewMenuLabels {
   final String robots;
   final String cups;
 
-  /// «File»'s items on ⌘O and ⌥⌘R: the folder of the conversation in the
-  /// console, in a code editor and in the Finder.
+  /// «File»'s items on ⌘O and ⌥⌘R: the folder of the session or the project
+  /// in the centre, in a code editor and in the Finder.
   final String openInEditor;
   final String revealInFinder;
 

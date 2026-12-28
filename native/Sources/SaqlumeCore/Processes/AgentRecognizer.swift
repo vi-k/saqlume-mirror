@@ -357,6 +357,10 @@ struct EphemeralArguments: Sendable {
     /// say whether this process is the one they are about.
     let login: ClaudeLogin
 
+    /// `CODEX_HOME`, the folder of settings a codex was started with, or
+    /// nothing. A spelling like `login`: inherited by every child of codex.
+    let codexHome: String?
+
     /// The store named the way the owner's alias names it (`c1` for
     /// `~/.claude-auth-1`), and nothing for the shared one.
     var accountSlot: String? { login.accountSlot }
@@ -409,6 +413,7 @@ struct EphemeralArguments: Sendable {
         namesListen: Bool = false,
         namesBackground: Bool = false,
         login: ClaudeLogin = .unnamed,
+        codexHome: String? = nil,
         codexThreadID: String? = nil,
         namesReconnect: Bool = false,
         windowMark: SaqlumeWindowMark = .none,
@@ -426,6 +431,7 @@ struct EphemeralArguments: Sendable {
         self.namesListen = namesListen
         self.namesBackground = namesBackground
         self.login = login
+        self.codexHome = codexHome
         self.codexThreadID = codexThreadID
         self.namesReconnect = namesReconnect
         self.windowMark = windowMark
@@ -958,6 +964,8 @@ struct DarwinEphemeralArgumentReader: EphemeralArgumentReading {
             namesListen: namesListen(inArguments: all),
             namesBackground: namesBackground(inArguments: all),
             login: ClaudeLogin(environment: environment),
+            codexHome: environment.first { $0.hasPrefix("CODEX_HOME=") }
+                .map { String($0.dropFirst("CODEX_HOME=".count)) }.flatMap { $0.isEmpty ? nil : $0 },
             codexThreadID: codexThreadID(inEnvironment: environment),
             namesReconnect: all.dropFirst().contains("--reconnect"),
             windowMark: windowMark(inEnvironment: environment),

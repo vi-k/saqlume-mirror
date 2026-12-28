@@ -29,7 +29,7 @@ final class SettingCatalogTests: XCTestCase {
         XCTAssertEqual(
             SettingCatalog.all.filter { $0.lock != .none }.map(\.key),
             ["agents.run_commands", "agents.take_pictures", "agents.watch", "consent.arm_delay"])
-        XCTAssertEqual(SettingCatalog.all.count, 85)
+        XCTAssertEqual(SettingCatalog.all.count, 116)
     }
 
     /// A rule without its words would be found by nobody, and words without
@@ -43,7 +43,7 @@ final class SettingCatalogTests: XCTestCase {
     func testTheRulesWhoseSettingsActAlikeSayTheSameOfEach() {
         let settings = RuleSettings(Settings(sleepMode: .off))
         for rule in DefaultRules.all {
-            let said = rule.sensitivities.compactMap(\.active).map { rule.thresholds($0, settings) }
+            let said = rule.sensitivities.compactMap(\.active).map { rule.thresholds(RuleGrade($0), settings) }
             XCTAssertEqual(rule.gradesAlike, said.allSatisfy(\.isEmpty), rule.id)
             if !rule.gradesAlike { XCTAssertNotEqual(said.first, said.last, rule.id) }
         }

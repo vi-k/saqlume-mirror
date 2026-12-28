@@ -340,7 +340,8 @@ extension LiveHelperDaemon {
     /// `start_review` (task 390): the app reviews the stage of the task the
     /// caller holds, or leads (`TrackerDesk.startReview`): its reviewer and
     /// its judge run unseen, and the session hears of the result. The answer
-    /// says who reviews, or until when nobody can.
+    /// says who reviews, or until when nobody can, and what the reviewer is
+    /// given (`ReviewerGets`).
     func startReview(
         task number: Int, folder: String, files: [String]?, reason: String?, quote: String?, context: RequestContext
     ) async throws -> HelperRouteResponse {
@@ -378,6 +379,7 @@ extension LiveHelperDaemon {
         var payload: [String: JSONValue] = [
             "number": .number(Double(number)), "stage": .string(run.stage), "brief": .number(Double(run.brief)),
             "phase": .string(run.phase.rawValue), "step": .string(run.step.rawValue),
+            "reviewer_gets": .string(await place.desk.reviewerGets(run.brief, of: written.item, doc: written.doc).text),
         ]
         if let agent = run.agent { payload["agent"] = .string(agent.written) }
         if let until = run.until { payload["until"] = .string(RoutineFormat.stamp(until, zone: .current)) }
@@ -904,18 +906,19 @@ extension LiveHelperDaemon {
         ])
     }
 
-    /// `set_fields`: the fields of live task `number` take `fields` (task
-    /// 425), as the owner's edit in the window, held to the fields of its
-    /// type; a field of the owner's is refused. Any session edits a task no
+    /// `set_fields`: the fields of live task or epic `target` take `fields`
+    /// (tasks 425 and 492), as the owner's edit in the window, held to the
+    /// fields of its type or of an epic; a field of the owner's is refused. Any session edits a task no
     /// other live session holds, as `setRequest`; `expected`, what the
     /// session read, refuses the edit when the header says otherwise now.
     /// The answer says whether anything changed and the fields after.
     func setTaskFields(
-        _ number: Int, fields: [String: JSONValue], expected: [String: JSONValue]?, context: RequestContext
+        _ target: TrackerTarget, fields: [String: JSONValue], expected: [String: JSONValue]?, context: RequestContext
     ) async throws -> HelperRouteResponse {
+        guard let number = target.number else { throw HelperRouteValidationError.invalidPayload }
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
-        try Self.check(.task(number), in: place.index)
+        try Self.check(target, in: place.index)
         let held = try await heldElsewhere(number, by: agent, place: place)
         let choice = trackerWorkflow(project: place.index.project)
         // The task as this very write found it: an edit between the read
@@ -932,7 +935,9 @@ extension LiveHelperDaemon {
             "changed": .bool(written.wrote),
             "fields": .object([:]),
         ]
-        payload.merge(Self.sessionFields(written.doc.fields, type: written.doc.taskType, in: choice)) { $1 }
+        payload.merge(
+            Self.sessionFields(
+                written.doc.fields, ofEpic: written.item.isEpic, type: written.doc.taskType, in: choice)) { $1 }
         if let before,
             let offer = fillOffer(before: before, after: written.item, by: agent, index: written.index, choice: choice)
         {

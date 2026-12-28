@@ -913,6 +913,7 @@ void main() {
           'result': 'uninstalled',
           'telegram_left': 'locked',
           'claude_server_left': true,
+          'hooks_left': ['/home/a/claude-2'],
         }),
       );
       final linux = host();
@@ -920,6 +921,7 @@ void main() {
       expect(ran.single, [installed, 'uninstall', '--json']);
       expect(linux.lastLeftovers?.telegram, 'locked');
       expect(linux.lastLeftovers?.claudeServer, isTrue);
+      expect(linux.lastLeftovers?.hooks, ['/home/a/claude-2']);
 
       answers[installed] = (_) => said(jsonEncode({'result': 'uninstalled'}));
       await linux.removeHelper();

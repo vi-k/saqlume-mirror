@@ -411,8 +411,9 @@ _ByDay? _byDayOf(
 /// stands its rows as [order] says ([_archiveEntries]), by the time closed
 /// with none; the other blocks by number with none, or by a day of
 /// [order] from [today], the machine's moment ([TrackerRowOrderByDay]). An
-/// epic stands with
-/// no task shown, unless [filter] narrows ([TrackerFilter.narrows]). A
+/// epic stands with no task shown, unless [filter] narrows
+/// ([TrackerFilter.narrows]) and does not find the epic itself
+/// ([TrackerFilter.findsEpic]). A
 /// folded live epic is its heading and the tasks of [here] alone, those
 /// whose tab is on screen. Releases are not among the rows: their block has
 /// them.
@@ -495,7 +496,10 @@ List<TrackerRowEntry> trackerRowEntries({
               archived[epic.folder] ?? const <TrackerArchiveRow>[],
             )
             case (final items, final rows)
-            when items.isNotEmpty || rows.isNotEmpty || !narrows)
+            when items.isNotEmpty ||
+                rows.isNotEmpty ||
+                !narrows ||
+                filter.findsEpic(epic.number, epic.title, epic.fields))
           (
             number: epic.number,
             key: epic.folder,
@@ -693,7 +697,11 @@ List<TrackerRowEntry> _archiveEntries({
   final places = <_Dated>[...loose];
   for (final epic in closedEpics) {
     final members = ofLive[epic.folder] ?? const <_Dated>[];
-    if (members.isEmpty && narrows) continue;
+    if (members.isEmpty &&
+        narrows &&
+        !filter.findsEpic(epic.number, epic.title, epic.fields)) {
+      continue;
+    }
     final folded = byTime && folds.epics.contains(epic.number);
     places.add(
       dated(
@@ -721,7 +729,11 @@ List<TrackerRowEntry> _archiveEntries({
   }
   for (final epic in archivedEpics) {
     final members = ofArchived[epic.number] ?? const <_Dated>[];
-    if (members.isEmpty && narrows) continue;
+    if (members.isEmpty &&
+        narrows &&
+        !filter.findsEpic(epic.number, epic.title, epic.fields)) {
+      continue;
+    }
     places.add(
       dated(
         epic.number,
@@ -877,7 +889,7 @@ List<TrackerWorkingPlace> trackerSessionPlaces(
 /// task of its waiting, and no closed task. [filter] hides a task waiting as
 /// any other, «Да, как любую другую задачу» (the owner, task 448), but no
 /// release; an epic left with no task while it narrows goes, unless it waits
-/// itself. The closed ones of a section are its closed live tasks and the
+/// itself or is found itself ([TrackerFilter.findsEpic]). The closed ones of a section are its closed live tasks and the
 /// archived ones of [archive].
 List<TrackerWorkingPlace> trackerWorkingPlaces(
   TrackerList list, {
@@ -950,7 +962,13 @@ List<TrackerWorkingPlace> trackerWorkingPlaces(
     final itself = waits(epic);
     final waiting = itself || tasks.any(waits);
     if (waitingOnly && !waiting) continue;
-    if (filter.narrows && !itself && tasks.isEmpty && closed.isEmpty) continue;
+    if (filter.narrows &&
+        !itself &&
+        tasks.isEmpty &&
+        closed.isEmpty &&
+        !filter.findsEpic(epic.number, epic.title, epic.fields)) {
+      continue;
+    }
     places.add((
       place: (
         item: epic,

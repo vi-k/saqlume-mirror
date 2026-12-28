@@ -206,6 +206,10 @@ protocol AgentSessionMetadataReading: Sendable {
     /// whose vendor has no such server, or when the server could not be asked:
     /// a window then keeps what it had.
     func threads(loadedBy servers: [ProcessIdentity], vendor: AgentVendor) -> [LoadedAgentThread]?
+
+    /// The folder of settings of its own a process was started with; nothing
+    /// for the usual one, and from a reader that knows of no other.
+    func settingsFolder(of identity: ProcessIdentity, vendor: AgentVendor) -> String?
 }
 
 extension AgentSessionMetadataReading {
@@ -214,6 +218,10 @@ extension AgentSessionMetadataReading {
     }
 
     func threads(loadedBy servers: [ProcessIdentity], vendor: AgentVendor) -> [LoadedAgentThread]? {
+        nil
+    }
+
+    func settingsFolder(of identity: ProcessIdentity, vendor: AgentVendor) -> String? {
         nil
     }
 }
@@ -232,6 +240,9 @@ struct LoadedAgentThread: Equatable, Sendable {
     let cwd: String?
     let loadedAt: Date
     let name: String?
+    /// The folder of settings of its own its server keeps
+    /// (`AgentSessionMetadataReading.settingsFolder`); nil for the usual one.
+    var folder: String? = nil
 }
 
 struct NoAgentSessionMetadataReader: AgentSessionMetadataReading {

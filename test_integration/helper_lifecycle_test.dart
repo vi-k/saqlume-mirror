@@ -135,8 +135,9 @@ final class HelperSupervisor {
   HelperSupervisor() {
     // `sun_path` holds 104 bytes, and the socket lives several directories under
     // the home. A deep temporary directory does not fit, and the helper then
-    // silently never listens.
-    _home = Directory('$_homeRoot/$_homePrefix${_suffix()}');
+    // silently never listens. The pid says whose the home is
+    // (`scripts/reap_test_helpers.sh`).
+    _home = Directory('$_homeRoot/$_homePrefix$pid-${_suffix()}');
     _home.createSync(recursive: true);
   }
 

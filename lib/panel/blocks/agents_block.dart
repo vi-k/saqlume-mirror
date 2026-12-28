@@ -18,6 +18,7 @@ import '../../l10n/app_localizations.dart';
 import '../../launch/launch_login.dart';
 import '../../launch/new_session_rules.dart';
 import '../../project/worktree_list.dart' show RepoHost;
+import '../../shared/folder_labels.dart';
 import '../../shared/path_cut_text.dart';
 import '../block_arrangement.dart';
 import '../block_menu.dart';
@@ -764,6 +765,11 @@ mixin _SessionCardMaking<T extends StatefulWidget> on State<T> {
     final logins = block.onWakeUnder == null
         ? const <LaunchLogin>[]
         : loginsToSwitchTo(session, block.logins);
+    final centre = (
+      job: block.consoleJob,
+      tty: block.consoleTty,
+      row: block.consoleRow,
+    );
     return _sessionButtons(
       context,
       session: session,
@@ -823,11 +829,7 @@ mixin _SessionCardMaking<T extends StatefulWidget> on State<T> {
       // в центре».
       endsRefused: endsOnlyInCentre(
         session,
-        centre: (
-          job: block.consoleJob,
-          tty: block.consoleTty,
-          row: block.consoleRow,
-        ),
+        centre: centre,
         consoleTerminals: block.consoleTerminals,
         windowTerminals: block.windowTerminals,
       ),
@@ -854,6 +856,12 @@ mixin _SessionCardMaking<T extends StatefulWidget> on State<T> {
         _ => null,
       },
       editorName: block.editorName,
+      keysOpenFolder: showsInCentre(
+        session,
+        job: centre.job,
+        row: centre.row,
+        tty: centre.tty,
+      ),
     );
   }
 
@@ -3191,6 +3199,11 @@ List<Widget> _sessionButtons(
   /// Its folder in a code editor, named [editorName] when it is known.
   VoidCallback? onOpenInEditor,
   String? editorName,
+
+  /// Whether ⌥⌘R and ⌘O open this session's folder, and the tooltips of
+  /// [onReveal]'s and [onOpenInEditor]'s buttons name them: they open the
+  /// folder of what the centre shows (task 595).
+  bool keysOpenFolder = false,
 }) {
   final theme = Theme.of(context);
   final words = AppLocalizations.of(context)!;
@@ -3269,9 +3282,7 @@ List<Widget> _sessionButtons(
           finderSign(theme.brightness),
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        tooltip: (keysAreLinux
-            ? words.rowActionRevealSessionFolderLinux
-            : words.rowActionRevealSessionFolder),
+        tooltip: revealFolderLabel(words, keys: keysOpenFolder),
         act: Act(OwnerAction.folderReveal, session: session),
         onPressed: onReveal,
       ),
@@ -3282,16 +3293,7 @@ List<Widget> _sessionButtons(
           codeSign(theme.brightness),
           color: theme.colorScheme.onSurfaceVariant,
         ),
-        tooltip: switch (editorName) {
-          final name? =>
-            (keysAreLinux
-                ? words.rowActionOpenInEditorLinux(name)
-                : words.rowActionOpenInEditor(name)),
-          null =>
-            (keysAreLinux
-                ? words.rowActionOpenInCodeEditorLinux
-                : words.rowActionOpenInCodeEditor),
-        },
+        tooltip: openInEditorLabel(words, editorName, keys: keysOpenFolder),
         act: Act(OwnerAction.folderEdit, session: session),
         onPressed: onOpenInEditor,
       ),

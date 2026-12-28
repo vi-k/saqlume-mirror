@@ -2633,6 +2633,14 @@ void main() {
         ),
       ],
       'default_type': 'post',
+      'epic_fields': [
+        trackerFieldJson(
+          'tickets',
+          'text',
+          name: 'Tickets',
+          links: {'TT-{n}': 'https://jira.example/browse/TT-{n}'},
+        ),
+      ],
     };
 
     /// The fields of 13 as the helper keeps them: a change writes its
@@ -2709,8 +2717,12 @@ void main() {
       'expected': expected,
     };
 
+    /// Opens [key]'s edit: by its pencil, when its value is a link.
     Future<void> open(WidgetTester tester, String key) async {
-      await tester.tap(_key('tracker-task-field-$key'));
+      final pencil = _key('tracker-task-field-$key-pencil');
+      await tester.tap(
+        pencil.evaluate().isEmpty ? _key('tracker-task-field-$key') : pencil,
+      );
       await tester.pumpAndSettle();
     }
 
@@ -2736,8 +2748,10 @@ void main() {
         expect(signsOf(tester, _key('tracker-task-field-kind')), [
           AgentSign.checklist,
         ]);
+        // A value with a link to press has a pencil to edit it by.
         expect(signsOf(tester, _key('tracker-task-field-links')), [
           AgentSign.comment,
+          AgentSign.pencil,
         ]);
         // On the bar, with the type and the tags.
         expect(
@@ -2874,6 +2888,172 @@ void main() {
           );
         }
       });
+    });
+
+    ConsoleLinks pages(List<Uri> opened) => ConsoleLinks(
+      opener: _Opener(opened),
+      home: '/tmp',
+      hostNames: const {},
+      note: (_) {},
+      beep: () {},
+    );
+
+    // The fields of an epic (task 492): each number opens its page, and the
+    // rest of the button, the space between two among it, the edit.
+    testWidgets('a number of an epic opens its page, beside it the edit', (
+      tester,
+    ) async {
+      final opened = <Uri>[];
+      final epic = {
+        ..._item(isEpic: true),
+        'fields': {'tickets': 'TT-3365, TT-3367'},
+      };
+      await pumpTab(
+        tester,
+        list: _list(items: [epic], workflow: workflow),
+        answer: {...task(), 'item': epic},
+        links: pages(opened),
+      );
+      expect(shown(tester, 'tickets'), 'TT-3365, TT-3367');
+      expect(_key('tracker-task-field-day'), findsNothing);
+      await tester.tapOnText(find.textRange.ofSubstring('TT-3367'));
+      await tester.pumpAndSettle();
+      expect(opened, [Uri.parse('https://jira.example/browse/TT-3367')]);
+      expect(_key('tracker-task-field-tickets-words'), findsNothing);
+
+      await tester.tapOnText(
+        find.textRange.ofSubstring(
+          ', ',
+          descendentOf: _key('tracker-task-field-tickets'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        fieldText(tester, 'tracker-task-field-tickets-words'),
+        'TT-3365, TT-3367',
+      );
+      await tester.enterText(
+        _key('tracker-task-field-tickets-words'),
+        'TT-3367',
+      );
+      await answered(
+        tester,
+        () => tester.testTextInput.receiveAction(TextInputAction.done),
+      );
+      expect(fieldChanges(), [
+        setFields({'tickets': 'TT-3367'}, {'tickets': 'TT-3365, TT-3367'}),
+      ]);
+      expect(opened, hasLength(1));
+    });
+
+    // An archived task has no card: its tab gives a value with links whole,
+    // over several lines, or the last would open nowhere (task 492).
+    testWidgets('a tab that only shows gives the links whole', (tester) async {
+      final opened = <Uri>[];
+      final value = [for (var n = 1; n <= 7; n++) 'https://example.com/a/$n']
+          .join(', ');
+      for (final fields in [
+        {'links': value},
+        {'links': 'x' * 180},
+      ]) {
+        archiveOf({
+          'v1': [
+            {
+              ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+              'type': 'post',
+            },
+          ],
+        });
+        helper.reply('tracker_archived_task', {
+          ...task(),
+          'item': {
+            ..._item(type: 'post'),
+            'status': 'done',
+            'closed': '2026-11-30T14:02:11+05:00',
+            'fields': fields,
+          },
+          'archived': true,
+          'row': {
+            ..._archivedRow(13, 'The feed with pictures', '13-feed'),
+            'type': 'post',
+            'fields': fields,
+          },
+        });
+        await pumpTab(
+          tester,
+          list: _list(items: const [], archive: 'v1', workflow: workflow),
+          links: pages(opened),
+        );
+        final field = tester.getRect(_key('tracker-task-field-links'));
+        final linked = fields['links'] == value;
+        expect(
+          field.height,
+          linked ? greaterThan(30) : 20,
+          reason: 'words with no link stay a line',
+        );
+        expect(_key('tracker-task-field-links-pencil'), findsNothing);
+        if (linked) {
+          expect(field.right, lessThanOrEqualTo(800));
+          await tester.tapOnText(find.textRange.ofSubstring('/a/7'));
+          await tester.pump();
+          expect(opened, [Uri.parse('https://example.com/a/7')]);
+        }
+        await leaveTab(tester);
+      }
+    });
+
+    // The review of task 492, finding 5: whole links over many lines took the
+    // feed's place in a low tab.
+    testWidgets('links given whole leave a low tab its feed', (tester) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(320, 320);
+      addTearDown(tester.view.reset);
+      final opened = <Uri>[];
+      final row = {
+        ..._archivedRow(13, 'Feed', '13-feed'),
+        'type': 'post',
+        'fields': {
+          'links': [for (var n = 1; n <= 7; n++) 'https://example.com/a/$n']
+              .join(', '),
+        },
+      };
+      archiveOf({
+        'v1': [row],
+      });
+      helper.reply('tracker_archived_task', {
+        ...task(),
+        'item': {
+          ..._item(type: 'post'),
+          'title': 'Feed',
+          'status': 'done',
+          'closed': '2026-11-30T14:02:11+05:00',
+          'fields': row['fields'],
+        },
+        'archived': true,
+        'row': row,
+      });
+      await pumpTab(
+        tester,
+        list: _list(items: const [], archive: 'v1', workflow: workflow),
+        links: pages(opened),
+      );
+      expect(tester.takeException(), isNull);
+      final feed = tester.getRect(_key('tracker-feed'));
+      expect(feed.height, greaterThan(60));
+      expect(feed.bottom, lessThanOrEqualTo(320));
+      final field = _key('tracker-task-field-links');
+      final room = tester.getRect(
+        find.ancestor(of: field, matching: find.byType(SingleChildScrollView)),
+      );
+      expect(tester.getSize(field).height, greaterThan(room.height));
+      expect(room.height, lessThanOrEqualTo(80), reason: 'a quarter');
+
+      await tester.drag(field, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await tester.tapOnText(find.textRange.ofSubstring('/a/7'));
+      await tester.pump();
+      expect(opened, [Uri.parse('https://example.com/a/7')]);
     });
 
     testWidgets('a read-only tab hides empty fields', (tester) async {

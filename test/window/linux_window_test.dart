@@ -573,6 +573,57 @@ void main() {
       await opened.consoles.conductor.releaseAll();
     });
 
+    // Task 595: the item works over codex now, whose conversation may be in
+    // another folder than the shell; the terminal's hint promises its own.
+    testWidgets('Control-Alt-Shift-R is the terminal\'s while it has the '
+        'keys, the menu\'s item over codex or not', (tester) async {
+      final world = FakeConsoleWorld();
+      addTearDown(world.cleanUp);
+      final said = actionsHeard();
+      final opened = await openWindow(
+        tester,
+        helper,
+        layout: WindowLayout.initial.showing(DashboardSection.settings),
+        snapshot: snapshotJson(),
+        world: world,
+      );
+      await chord(tester, LogicalKeyboardKey.keyT);
+      final terminal = opened.consoles.conductor.shellTerminals.single;
+      for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      helper.publish(
+        snapshotJson(
+          agents: [
+            agentSessionJson(
+              id: 'codex-row',
+              vendor: 'codex',
+              tty: terminal.shell.tty,
+              cwd: '~/work/panel',
+              own: true,
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(NativeControl.linux!.menu.finder, isTrue);
+      final pty = world.ptys.last;
+      pty.written.clear();
+
+      await chord(tester, LogicalKeyboardKey.keyR, alt: true);
+
+      expect(
+        [
+          for (final line in said)
+            if (line['event'] == 'folder_reveal') line['by'],
+        ],
+        ['key'],
+        reason: 'the terminal showed its folder, not the menu',
+      );
+      expect(pty.written, isEmpty, reason: 'the terminal\'s own, not codex\'s');
+      await opened.consoles.conductor.releaseAll();
+    });
+
     // Task 112: a banner of a session in a terminal of the window names only
     // its terminal; a press brings that terminal into the centre, and the
     // runner raises the window. A number not the window's raises nothing.

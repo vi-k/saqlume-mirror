@@ -47,7 +47,7 @@ extension LiveHelperDaemon {
         let settings = shared.settings()
         let standings = limitCallBook.step(
             LimitReading.readings(claude: rateLimitBook, codex: codexRateLimitBook),
-            band: settings.sensitivity(for: DefaultRules.limitLow.id).active.map(DefaultRules.limitBand),
+            band: RuleSettings(settings, tuned).grade(of: DefaultRules.limitLow).map(DefaultRules.limitBand),
             slack: tuned[.limitStepBack], now: now)
         if !settings.telegramEnabled {
             // Nor later: turned on in an hour, it would bring what is over.

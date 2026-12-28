@@ -106,10 +106,16 @@ Map<String, Object?> trackerFieldJson(
   bool row = false,
   bool owner = false,
   String hint = '',
+  Map<String, String> links = const {},
 }) => {
   'key': key,
   'name': name ?? key,
   'kind': kind,
+  if (links.isNotEmpty)
+    'links': [
+      for (final MapEntry(key: pattern, value: address) in links.entries)
+        {'pattern': pattern, 'address': address},
+    ],
   'options': [
     for (final option in options)
       {'key': option, 'name': names[option] ?? option},

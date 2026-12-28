@@ -12,9 +12,11 @@ void main() {
   late List<({String executable, List<String> arguments, String? folder})>
   calls;
   late ProcessResult answer;
+  late Map<String, String> given;
 
   setUp(() {
     calls = [];
+    given = const {'HOME': '/Users/owner', 'PATH': '/usr/bin'};
     answer = ProcessResult(1, 0, 'Added stdio MCP server saqlume', '');
   });
 
@@ -42,10 +44,18 @@ void main() {
             folder: workingDirectory,
           ));
           expect(includeParentEnvironment, isFalse);
-          expect(environment, {'HOME': '/Users/owner', 'PATH': '/usr/bin'});
+          expect(environment, given);
           return pending ?? Future.value(answer);
         },
   );
+
+  test('a folder of settings of its own is named to claude', () async {
+    given = {...given, 'CLAUDE_CONFIG_DIR': '/Users/owner/.claude-work'};
+    await registration().install(folder: '/Users/owner/.claude-work');
+    await registration().remove(folder: '/Users/owner/.claude-work');
+
+    expect(calls.map((call) => call.arguments[1]), ['add-json', 'remove']);
+  });
 
   test('install runs add-json with the stable path', () async {
     final outcome = await registration().install();

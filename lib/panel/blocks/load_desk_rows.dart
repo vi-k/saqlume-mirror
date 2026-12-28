@@ -1,12 +1,8 @@
-import 'dart:io';
-
 import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
 import '../../app/formatting.dart';
-import '../../console/project_files.dart' show checkoutOf;
-import '../../console/project_history.dart' show projectOf;
 import '../../core/model/agent_session.dart';
 import '../../core/model/load_desk.dart';
 import '../../core/model/load_pause.dart';
@@ -21,6 +17,7 @@ import '../hover_card.dart';
 import 'agent_marks.dart';
 import 'agents_block.dart' show markMoving, panelLabel;
 import 'load_desk_block.dart';
+import 'run_place.dart';
 import 'session_sections.dart' show sessionNameColour;
 import 'vendor_mark.dart';
 
@@ -253,9 +250,8 @@ class LoadDeskRows {
   /// of them (task 526).
   LoadDeskRow? _cardOpened;
 
-  /// The project and the checkout of each folder runs were started in, as
-  /// git leaves them: read once per folder.
-  final Map<String, ({String project, String? copy})> _where = {};
+  /// The project and the checkout of each folder runs were started in.
+  final _places = RunPlaces();
 
   /// What the keys of a queue's rows begin with: the tokens are the
   /// machine's, but the numbers of the places are each desk's own.
@@ -480,7 +476,7 @@ class LoadDeskRows {
     final quiet = quieted(theme, theme.textTheme.bodySmall);
     final known = _sessionRowOf(run.session);
     final key = keyOf(run);
-    final (:project, :copy) = _whereOf(run.cwd);
+    final (:project, :copy) = _places.of(run.cwd);
     return CompactRow(
       key: ValueKey(key),
       mark: Tooltip(
@@ -979,37 +975,11 @@ class LoadDeskRows {
     final what = view.queue != null || command == run.label
         ? run.label
         : '${run.label} · $command';
-    final (:project, :copy) = _whereOf(run.cwd);
+    final (:project, :copy) = _places.of(run.cwd);
     return words.loadRunWhat(
       what,
       copy == null ? project : words.loadRunWhere(project, copy),
     );
-  }
-
-  /// The project of [cwd] by git, whichever worktree or subfolder of it the
-  /// run was started in, and the worktree's name when it is not the main
-  /// checkout.
-  ({String project, String? copy}) _whereOf(String cwd) => _where.putIfAbsent(
-    cwd,
-    () {
-      final project = projectOf(cwd);
-      final checkout = checkoutOf(
-        cwd,
-        exists: (path) =>
-            FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound,
-      );
-      return (
-        project: _base(project),
-        copy: checkout == null || checkout == project ? null : _base(checkout),
-      );
-    },
-  );
-
-  static String _base(String path) {
-    final trimmed = path.endsWith('/') && path.length > 1
-        ? path.substring(0, path.length - 1)
-        : path;
-    return trimmed.substring(trimmed.lastIndexOf('/') + 1);
   }
 
   /// The row of [key] as the newest desk has it, wherever it stands there,

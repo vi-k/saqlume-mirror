@@ -61,7 +61,8 @@ extension TrackerWorkflow {
         cycles[.task] = cycle
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
-            offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories)
+            offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories,
+            epicFields: epicFields)
     }
 
     /// This workflow with [sessions] for the names of the project's sessions
@@ -70,7 +71,8 @@ extension TrackerWorkflow {
         guard self.sessions != sessions || self.repositories != repositories else { return self }
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
-            offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories)
+            offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories,
+            epicFields: epicFields)
     }
 }
 

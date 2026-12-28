@@ -4276,7 +4276,7 @@ extension TrackerDeskTests {
         _ = try await desk.apply(.setStatus(number: 4, status: .done))
         let day: [String: JSONValue] = ["day": .string("2026-12-23")]
         let epic = await refusal { try await self.setFields(desk, day, number: 2, workflow: choice) }
-        XCTAssertEqual(epic, .noSuchItem(2))
+        XCTAssertEqual(epic, .badField(number: 2, key: "day", declared: [], epic: true))
         let ofRelease = await refusal { try await self.setFields(desk, day, number: release.number, workflow: choice) }
         XCTAssertEqual(ofRelease, .noSuchItem(release.number))
         let closed = await refusal { try await self.setFields(desk, day, number: 4, workflow: choice) }
@@ -4295,6 +4295,57 @@ extension TrackerDeskTests {
         guard case .typeUnknown(1, key: TrackerTypedProject.post, why: _)? = unknown else {
             return XCTFail("\(String(describing: unknown))")
         }
+    }
+
+    /// An epic takes the fields its workflow gives it, as a task its type's
+    /// (task 492): by the owner and by a session, refused as a task's are,
+    /// and found by them in the archive once closed.
+    func testAnEpicTakesTheFieldsOfItsWorkflow() async throws {
+        let desk = try await createdDesk()
+        let choice = try TrackerTypedProject.choice(
+            in: project + "/epic-fields",
+            workflow: """
+                <!-- saqlume-workflow: extends -->
+                # Epic
+                ### Tickets {field: tickets, text}
+                ### Day {field: day, date, owner}
+                """, types: [:])
+        XCTAssertEqual(choice.workflow.epicFields.map(\.key), ["tickets", "day"])
+        _ = try await desk.apply(.addEpic(title: "Эпик", after: nil))
+        try await addTask(desk, "Задача")
+        let file = "1-epik/epic.md"
+        let index = try await setFields(
+            desk, ["tickets": .string("TT-3365, TT-3367"), "day": .string("2026-12-23")], workflow: choice)
+        XCTAssertEqual(index.item(1)?.fields, ["tickets": "TT-3365, TT-3367", "day": "2026-12-23"])
+        XCTAssertEqual(TrackerFormat.parse(read(file)).value("field.day"), "2026-12-23")
+        XCTAssertEqual(subjects().first, "Fields of #1")
+
+        let agent = TrackerAgent(holder: "claude s1", author: "session s1")
+        let owners = await refusal {
+            try await self.setFields(desk, ["day": .null], by: agent, workflow: choice)
+        }
+        XCTAssertEqual(owners, .fieldOwnerOnly(number: 1, name: "Day"))
+        let stale = await refusal {
+            try await self.setFields(
+                desk, ["tickets": .string("TT-1")], expected: ["tickets": .null], by: agent, workflow: choice)
+        }
+        guard case .fieldChanged(1, now: _)? = stale else { return XCTFail("\(String(describing: stale))") }
+        _ = try await setFields(
+            desk, ["tickets": .string("TT-3367")], expected: ["tickets": .string("TT-3365, TT-3367")], by: agent,
+            workflow: choice)
+        let doc = TrackerFormat.parse(read(file))
+        XCTAssertEqual(doc.fields["tickets"], "TT-3367")
+        XCTAssertEqual(doc.entries.last?.author, "note")
+        // A task has none of them.
+        let ofTask = await refusal { try await self.setFields(desk, ["tickets": .string("x")], number: 2, workflow: choice) }
+        XCTAssertEqual(ofTask, .badField(number: 2, key: "tickets", declared: []))
+        // Closed, its row keeps them, and the archive's search finds it.
+        let closed = try await desk.apply(.setStatus(number: 1, status: .done, workflow: choice))
+        XCTAssertEqual(closed.archive?.row(1)?.fields, ["tickets": "TT-3367", "day": "2026-12-23"])
+        XCTAssertEqual(
+            closed.archive?.search("3367", limit: nil) { _ in choice.workflow.epicFields }.map(\.number), [1])
+        let late = await refusal { try await self.setFields(desk, ["tickets": .null], workflow: choice) }
+        XCTAssertEqual(late, .archived(1))
     }
 
     /// A field of the owner's alone is a session's to ask for, not to set.

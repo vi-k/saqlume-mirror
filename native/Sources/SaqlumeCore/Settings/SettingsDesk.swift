@@ -15,6 +15,9 @@ actor SettingsDesk {
         let changed: Bool
         /// The other half of its pair, which went with it.
         var also: SettingMove?
+        /// The owner's numbers of a rule that its grade took back, and the
+        /// halves that went by them.
+        var gone: [SettingMove] = []
     }
 
     enum Refusal: Error, Equatable, Sendable {
@@ -319,9 +322,11 @@ actor SettingsDesk {
     ///
     /// `from` is the value the new one was made from: somebody changed it
     /// since, and nothing is written. `chosen` is when the owner chose it,
-    /// where that was earlier than now.
+    /// where that was earlier than now. A grade of a rule takes back the
+    /// numbers the owner named, but with `keepNumbers`.
     func change(
         _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
+        keepNumbers: Bool = false,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> Outcome {
         await look(now: true)
@@ -330,7 +335,8 @@ actor SettingsDesk {
 
         let before = values
         let was = before.value(of: key) ?? spec.byDefault(catalog.host)
-        let planned = said(in: writing(key, asked, in: standing() ?? Data()))
+        let planned = said(in: writing(key, asked, keepNumbers: keepNumbers, in: standing() ?? Data()))
+        let going = taken(by: key, asked, keepNumbers: keepNumbers).filter { read.changed[$0] != nil }
         let now = planned.value(of: key) ?? spec.byDefault(catalog.host)
         // A wrong line of the key, one that repeats it too, is put right.
         let stands = !settled.reading.problems.contains { $0.concerns(key) } && settled.trouble == nil
@@ -338,7 +344,7 @@ actor SettingsDesk {
         // Named just as the other half gave it, it gets a line and stays so.
         let recorded = planned.changed[key] == nil || values.changed[key] != nil
         // Asked for the default outright, the line goes even if it says it.
-        if stands, was == now, recorded, along == nil,
+        if stands, was == now, recorded, along == nil, going.isEmpty,
            value != nil || values.changed[key] == nil {
             return Outcome(was: was, now: now, changed: false)
         }
@@ -347,13 +353,18 @@ actor SettingsDesk {
         guard let author = allowed(journal.lastChosen(key)) else { throw Refusal.ownerWord(key) }
         // The half that goes along was somebody's choice too.
         if let along, allowed(journal.lastChosen(along.key)) == nil { throw Refusal.ownerWord(key) }
+        // So was each number a grade takes back, and the grade a number goes
+        // over: older words undo neither.
+        for other in going + [spec.rule].compactMap({ $0 }) where allowed(journal.lastChosen(other)) == nil {
+            throw Refusal.ownerWord(other)
+        }
         // Judged by what the file will say, which the owner may be writing in:
         // the other half of a pair there may be one that is not in force.
         var against: Refusal?
         var after = before
         do {
             try store.change { data in
-                let new = writing(key, asked, in: data)
+                let new = writing(key, asked, keepNumbers: keepNumbers, in: data)
                 against = conflict(of: key, in: new)
                 after = said(in: new)
                 return against == nil ? new : data
@@ -364,6 +375,11 @@ actor SettingsDesk {
         if let against { throw against }
         // A spoiled line put right to what was in force is no change of it.
         let moment = chosen.map { min($0, clock()) }
+        for number in going where after.changed[number] == nil {
+            note(
+                number, was: read.changed[number], now: nil, by: author, at: moment,
+                also: Self.unnamed(with: number, from: before, to: after).flatMap { going.contains($0.key) ? nil : $0 })
+        }
         if let other = catalog.pair(with: key)?.other(than: key), read.changed[other] != after.changed[other] {
             note(
                 other, was: read.changed[other] ?? before.counted(other), now: after.changed[other], by: author,
@@ -377,7 +393,32 @@ actor SettingsDesk {
         await take()
         return Outcome(
             was: was, now: values.value(of: key) ?? now, changed: true,
-            also: SettingMove(with: key, from: before, to: values))
+            also: SettingMove(with: key, from: before, to: values), gone: Self.gone(going, from: before, to: values))
+    }
+
+    /// The numbers a change of `key` to `value` takes back: a rule's, when a
+    /// grade is chosen for it.
+    private func taken(by key: String, _ value: SettingValue?, keepNumbers: Bool) -> [String] {
+        keepNumbers || value == .text(RuleSensitivity.off.rawValue) ? [] : values.catalog.numbers(of: key)
+    }
+
+    /// What became of the numbers `keys` once their lines went, and of the
+    /// halves that went by them.
+    private static func gone(_ keys: [String], from before: SettingValues, to after: SettingValues) -> [SettingMove] {
+        keys.flatMap { key -> [SettingMove] in
+            guard let was = before.value(of: key), let now = after.value(of: key) else { return [] }
+            let along = unnamed(with: key, from: before, to: after).flatMap { keys.contains($0.key) ? nil : $0 }
+            return [SettingMove(key, was: was, now: now)] + [along].compactMap { $0 }
+        }
+    }
+
+    /// The grade the rule `key` stands at, or stood at before it was turned
+    /// off: the one its numbers were named over.
+    func gradeUnderNumbers(of key: String) -> SettingValue? {
+        let off = SettingValue.text(RuleSensitivity.off.rawValue)
+        if let value = values.value(of: key), value != off { return value }
+        let turned = journal.changes.last { $0.key == key && $0.now == off && $0.was != off }
+        return turned?.was ?? values.catalog[key]?.byDefault(values.catalog.host)
     }
 
     /// Writes into the journal a change made elsewhere: of a setting under the
@@ -435,22 +476,27 @@ actor SettingsDesk {
     }
 
     /// What a change would make of `key`, with nothing changed.
-    func preview(_ key: String, to value: SettingValue?, from: SettingValue? = nil) async throws -> Outcome {
+    func preview(
+        _ key: String, to value: SettingValue?, from: SettingValue? = nil, keepNumbers: Bool = false
+    ) async throws -> Outcome {
         await look(now: true)
         let (spec, asked) = try taking(key, value)
         let byDefault = spec.byDefault(values.catalog.host)
         let was = values.value(of: key) ?? byDefault
-        var (now, also) = (asked ?? byDefault, SettingMove?.none)
+        var (now, also, gone) = (asked ?? byDefault, SettingMove?.none, [SettingMove]())
         if let standing = standing() {
-            let new = writing(key, asked, in: standing)
+            let new = writing(key, asked, keepNumbers: keepNumbers, in: standing)
             if let against = conflict(of: key, in: new) { throw against }
             let after = said(in: new)
             (now, also) = (after.value(of: key) ?? now, SettingMove(with: key, from: values, to: after))
+            gone = Self.gone(
+                taken(by: key, asked, keepNumbers: keepNumbers).filter { read.changed[$0] != nil }, from: values,
+                to: after)
         }
         if let from, was != now, spec.kind(values.catalog.host).taking(from) != was {
             throw Refusal.movedOn(key, was)
         }
-        return Outcome(was: was, now: now, changed: false, also: also)
+        return Outcome(was: was, now: now, changed: false, also: also, gone: gone)
     }
 
     /// The file as it is; nil when it does not read.
@@ -474,19 +520,25 @@ actor SettingsDesk {
     /// half of a pair, which the owner did not name, goes with it: its line
     /// goes too where it is told by this one, and is moved to the nearest that
     /// does where the two no longer go together.
-    private func writing(_ key: String, _ value: SettingValue?, in data: Data) -> Data {
+    private func writing(_ key: String, _ value: SettingValue?, keepNumbers: Bool, in data: Data) -> Data {
         let catalog = values.catalog
-        guard let byDefault = catalog[key]?.byDefault(catalog.host) else { return data }
+        let data = taken(by: key, value, keepNumbers: keepNumbers)
+            .reduce(data) { SettingsFile.replacing($1, with: nil, in: $0) }
+        let told = said(in: data)
+        guard let byDefault = told.standing(key) else { return data }
+        // What a grade gives is no line; with the rule off there is no grade.
+        let always = value != nil && told.isUngraded(key)
         let bare = SettingsFile.replacing(key, with: nil, in: data)
         guard let pair = catalog.pair(with: key), let other = pair.other(than: key) else {
-            return SettingsFile.replacing(key, with: value == byDefault ? nil : value, in: data)
+            return SettingsFile.replacing(key, with: value == byDefault && !always ? nil : value, in: data)
         }
-        // The half that is told by the other has no default of its own.
-        guard let wanted = value ?? (pair.leads(other) ? said(in: bare).value(of: key) : byDefault)
+        // The half that is told by the other has no default of its own, and a
+        // number of a rule goes back to where the other leaves it.
+        guard let wanted = value ?? (pair.leads(other) || pair.apart == .nearest ? said(in: bare).value(of: key) : byDefault)
         else { return data }
         var base = data
         if !SettingsFile.parse(data, catalog: catalog).broken.contains(other) {
-            var beside = said(in: data)
+            var beside = told
             beside.changed[key] = wanted
             if pair.leads(key) {
                 base = SettingsFile.replacing(other, with: nil, in: data)
@@ -501,7 +553,7 @@ actor SettingsDesk {
         // No line where it is so without one, unless the owner named it: the
         // other half, moved later, would count it anew. One that is told by
         // the other goes with it named or not.
-        let needless = said(in: without).value(of: key) == wanted
+        let needless = !always && said(in: without).value(of: key) == wanted
             && (value == nil || wanted == byDefault || pair.leads(other))
         return needless ? without : SettingsFile.replacing(key, with: wanted, in: base)
     }
@@ -540,7 +592,12 @@ actor SettingsDesk {
     // MARK: - Telling
 
     private func tell(since before: SettingValues) async {
-        let moved = values.catalog.specs.map(\.key).filter { before.value(of: $0) != values.value(of: $0) }
+        let moved = values.catalog.specs.filter { spec in
+            before.value(of: spec.key) != values.value(of: spec.key)
+                // A number named just as the grade gives it is the owner's all
+                // the same, and the window says so.
+                || spec.rule != nil && (before.changed[spec.key] == nil) != (values.changed[spec.key] == nil)
+        }.map(\.key)
         guard !moved.isEmpty else {
             // What this call found in force may still be on its way.
             await telling?.value

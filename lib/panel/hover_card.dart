@@ -2143,6 +2143,36 @@ class LeasedDeviceHoverCard extends StatelessWidget {
   }
 }
 
+/// The card of a held phone in the block of the device queues: what it is, who
+/// holds it, and who waits for it until when. Nothing of how the phone is
+/// reached: the helper is asked that only while the devices block is on screen.
+class DeviceQueueHoverCard extends StatelessWidget {
+  const DeviceQueueHoverCard(this.lease, {super.key, this.link});
+
+  final DeviceLease lease;
+
+  /// The way to the rows of the sessions: see [LeaseFacts].
+  final SessionRowLink? link;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return HoverCardSurface(
+      children: [
+        Text(
+          lease.title ?? lease.device,
+          style: theme.textTheme.titleSmall,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (lease.title != null)
+          Text(lease.device, style: cardPathStyle(theme)),
+        LeaseFacts(lease, link: link, terms: true),
+      ],
+    );
+  }
+}
+
 /// What the card of a held phone says of its lease, a group of its own under
 /// what the phone is: who holds it until when, whether that session is still
 /// there, what it said it would install, and who waits behind it.
@@ -2151,9 +2181,14 @@ class LeasedDeviceHoverCard extends StatelessWidget {
 /// and says the same of either. See
 /// `docs/records/2026-11-04-device-lease-design.md`, «Панель».
 class LeaseFacts extends StatelessWidget {
-  const LeaseFacts(this.lease, {super.key, this.link});
+  const LeaseFacts(this.lease, {super.key, this.link, this.terms = false});
 
   final DeviceLease lease;
+
+  /// Whether each who waits stands on a line of its own, by its place, with
+  /// the time it waits until: the card of the device queues, which is about the
+  /// line.
+  final bool terms;
 
   /// The way to the rows of the holding and the waiting sessions. With it,
   /// their names are links with the sign of their program before them
@@ -2179,6 +2214,7 @@ class LeaseFacts extends StatelessWidget {
             name: leaseHolderName(words, session),
             id: session.rowId,
             live: session.live,
+            until: waiter.until,
           ),
     ];
     return Padding(
@@ -2226,14 +2262,53 @@ class LeaseFacts extends StatelessWidget {
           // install beside it; quiet, in the style a card names things by.
           if (lease.apps.isNotEmpty)
             Text(lease.apps.join(', '), style: cardPathStyle(theme)),
-          if (waiting.isNotEmpty)
+          if (waiting.isNotEmpty && terms)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(words.leaseWaitingTitle, style: style),
+                for (final (index, each) in waiting.indexed)
+                  Text.rich(
+                    sentenceAround(
+                      (who) => words.leaseWaitingUntil(
+                        index + 1,
+                        who,
+                        formatClockTimeAhead(
+                          words,
+                          each.until,
+                          now: clock.now(),
+                        ),
+                      ),
+                      each.name,
+                      valueStyle: TextStyle(
+                        color: sessionNameColour(context, each.id),
+                      ),
+                      valueSpan: sessionNameSpan(
+                        context,
+                        name: each.name,
+                        id: each.id,
+                        link: link,
+                        live: each.live,
+                        style: style,
+                        key: 'lease-waiting',
+                      ),
+                    ),
+                    style: style,
+                  ),
+              ],
+            )
+          else if (waiting.isNotEmpty)
             Text.rich(
               sentenceAround(
                 words.leaseWaiting,
                 waiting.map((each) => each.name).join(', '),
                 valueSpan: sessionNamesSpan(
                   context,
-                  waiting,
+                  [
+                    for (final each in waiting)
+                      (name: each.name, id: each.id, live: each.live),
+                  ],
                   link: link,
                   style: style,
                   key: 'lease-waiting',
@@ -2621,6 +2696,37 @@ class HookHoverCard extends StatelessWidget {
       children: [
         Text(
           words.hookNotShownBanner,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+/// What the row of a folder of settings without saqlume's hooks stands for
+/// (task 590): whose it is, the path whole, and what is missed there.
+class HookFolderHoverCard extends StatelessWidget {
+  const HookFolderHoverCard({
+    super.key,
+    required this.folder,
+    required this.home,
+  });
+
+  final HookState folder;
+
+  /// The owner's home, which the path is said from.
+  final String home;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    return HoverCardSurface(
+      children: [
+        Text(
+          words.hookFolderMeans(
+            vendorLabel(words, folder.vendor),
+            formatHomePath(folder.folder!, home: home),
+          ),
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],

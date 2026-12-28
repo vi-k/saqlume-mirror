@@ -86,8 +86,14 @@ final class PickerDraft {
     _ => null,
   };
 
-  /// Null when [json] is not a draft of [questions].
-  static PickerDraft? fromJson(Object? json, List<String> questions) {
+  /// Null when [json] is not a draft of [questions]; with [part], nor of
+  /// more questions with these among them.
+  static PickerDraft? fromJson(
+    Object? json,
+    List<String> questions, {
+    bool part = false,
+  }) {
+    if (part) json = _partOf(json, questions);
     if (json is! Map<String, Object?>) return null;
     final texts = json['questions'];
     final picked = json['picked'];
@@ -145,6 +151,36 @@ final class PickerDraft {
       since: sinceOf(json),
     );
   }
+
+  /// The draft [json] with [questions] alone, each with what it had; [json]
+  /// itself where it has no others, or not all of these.
+  static Object? _partOf(Object? json, List<String> questions) {
+    if (json is! Map<String, Object?>) return json;
+    final all = json['questions'];
+    if (all is! List || all.length <= questions.length) return json;
+    final places = [for (final each in questions) all.indexOf(each)];
+    if (places.contains(-1)) return json;
+    List<Object?>? some(Object? list) =>
+        list is List && list.length == all.length
+        ? [for (final place in places) list[place]]
+        : null;
+    int? now(Object? place) {
+      final at = place is int ? places.indexOf(place) : -1;
+      return at < 0 ? null : at;
+    }
+
+    final focus = now(json['focus']);
+    return {
+      ...json,
+      'questions': questions,
+      'picked': some(json['picked']),
+      'own': some(json['own']),
+      'at': some(json['at']),
+      'tab': now(json['tab']),
+      'focus': focus,
+      if (focus == null) 'selection': null,
+    };
+  }
 }
 
 /// The pickers' drafts kept over a restart of the window, by session:
@@ -190,12 +226,14 @@ final class PickerDrafts {
   /// kept since to sweep it (codex's review of 2026-12-03, finding 10).
   /// With [since], the picker's ([PendingPicker.since]), a draft of
   /// another picker of the session is none, and goes: its picker is gone,
-  /// answered in the terminal, its turn ended or taken back by Esc.
+  /// answered in the terminal, its turn ended or taken back by Esc. [part]:
+  /// see [PickerDraft.fromJson].
   PickerDraft? of(
     String id,
     List<String> questions, {
     DateTime? since,
     DateTime? now,
+    bool part = false,
   }) {
     final file = _file(id);
     if (file == null) return null;
@@ -209,7 +247,7 @@ final class PickerDrafts {
         drop(id);
         return null;
       }
-      return PickerDraft.fromJson(json, questions);
+      return PickerDraft.fromJson(json, questions, part: part);
     } on FileSystemException {
       return null;
     } on FormatException {

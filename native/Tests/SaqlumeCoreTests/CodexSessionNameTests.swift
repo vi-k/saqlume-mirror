@@ -430,7 +430,7 @@ final class CodexSessionNameTests: XCTestCase {
         let home = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: home) }
-        let isMarked = CodexSessionNameReader.windowMarks(home: home)
+        let isMarked = CodexSessionNameReader.windowMarks(codexHome: home.appendingPathComponent(".codex"))
         XCTAssertFalse(isMarked("thread-a"), "no directory yet")
 
         let marks = home.appendingPathComponent(".codex/tui-thread-reference-capabilities")

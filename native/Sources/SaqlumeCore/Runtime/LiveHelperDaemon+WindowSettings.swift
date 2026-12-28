@@ -78,8 +78,12 @@ extension LiveHelperDaemon {
         SettingCatalog.ofWindow.reduce(into: [:]) { $0[$1.key] = values.value(of: $1.key)?.json }
     }
 
-    /// The helper's numbers the window says in its words (`helperValues`).
+    /// The helper's numbers the window says in its words (`helperValues`), and
+    /// those the owner named for a rule: by them it knows to read the rules anew.
     static func helperValues(_ values: SettingValues) -> [String: Int] {
-        SettingCatalog.saidByWindow.reduce(into: [:]) { $0[$1.key] = values[$1] }
+        let own = values.catalog.specs.reduce(into: [String: Int]()) { found, spec in
+            if spec.rule != nil, case let .integer(value)? = values.changed[spec.key] { found[spec.key] = value }
+        }
+        return SettingCatalog.saidByWindow.reduce(into: own) { $0[$1.key] = values[$1] }
     }
 }

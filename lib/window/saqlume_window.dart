@@ -72,7 +72,8 @@ import '../panel/blocks/agents_block.dart'
         markLamp,
         markMoving,
         panelLabel,
-        sessionMark;
+        sessionMark,
+        showsInCentre;
 import '../panel/blocks/git_block.dart' show gitFolderOf;
 import '../panel/blocks/queues_block.dart' show commandsWaitingIn;
 import '../panel/blocks/session_sections.dart';
@@ -1917,6 +1918,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       HardwareKeyboard.instance,
     );
     if (command == null) return null;
+    // A terminal with the keys shows its own folder, the one its shell
+    // stands in, as on the Mac: codex in it may work in another (task 595).
+    if (command.method == 'revealFolder' && _terminalHasKeys) return null;
     _menuTook.add(event.physicalKey);
     _menuCommand(command);
     return KeyEventResult.handled;
@@ -2224,10 +2228,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   static const _codexLook = Duration(milliseconds: 500);
 
-  /// How long a codex launch waits for its row and its composer: a codex
-  /// that showed neither by then, gone or held at a screen of its own, is
-  /// the owner's to name, and anything typed later could land in a line the
-  /// owner has begun.
+  /// How long a codex launch waits for its composer: a codex that showed
+  /// none by then, gone or held at a screen of its own, is the owner's to
+  /// name, and anything typed later could land in a line the owner has
+  /// begun. Its row is waited for while codex goes ([ShellTerminal.late]).
   static const _codexPatience = Duration(minutes: 1);
 
   /// Between codex reading `/rename <name>` ([codexComposerReads]) and its
@@ -2259,12 +2263,27 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final now = clock.now();
     final terminals = widget.consoles.shellTerminals;
     for (final terminal in terminals) {
+      if (terminal.late case final late?) {
+        if (_codexEnded(terminal)) {
+          terminal.late = null;
+        } else if (rows.where(terminal.holdsCodex).firstOrNull
+            case final row?) {
+          terminal.late = null;
+          _meetCodexRow(terminal, late, row);
+        }
+      }
       final launch = terminal.launching;
       if (launch == null) continue;
+      final row = rows.where(terminal.holdsCodex).firstOrNull;
+      // Another codex, run by hand where the launch's ended, is not its row.
+      if (row != null && !_codexEnded(terminal)) {
+        _meetCodexRow(terminal, launch, row);
+      }
       if (now.difference(launch.at) > _codexPatience) {
         terminal.launching = null;
         _putPrompt(terminal, launch);
         if (!launch.named) terminal.unnamed = launch.name;
+        if (!launch.marked) terminal.late = launch;
         unawaited(
           widget.native.consoleNote(
             launch.named
@@ -2274,19 +2293,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         );
         _reportShellTerminals();
         continue;
-      }
-      final row = rows.where(terminal.holdsCodex).firstOrNull;
-      if (row != null && !launch.marked) {
-        launch.marked = true;
-        carryLaunchPrompt(terminal.launchId, row);
-        if (row.own != true) {
-          unawaited(
-            widget.controller.setSessionOwn(sessionId: row.id, own: true),
-          );
-        }
-        if (launch.sectionId case final section?) {
-          unawaited(widget.controller.setSessionSection(row.id, section));
-        }
       }
       final screen = terminal.shell.terminal;
       if (!launch.typed &&
@@ -2331,6 +2337,25 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           (launch.prompt == null || launch.prompted)) {
         terminal.launching = null;
       }
+    }
+  }
+
+  /// The helper's row [row] of the codex [launch] started in [terminal] has
+  /// come: it is Saqlume's, goes into the launch's section, and takes what
+  /// was written in the launch's Conversation. Once a launch.
+  void _meetCodexRow(
+    ShellTerminal terminal,
+    CodexLaunch launch,
+    AgentSession row,
+  ) {
+    if (launch.marked) return;
+    launch.marked = true;
+    carryLaunchPrompt(terminal.launchId, row);
+    if (row.own != true) {
+      unawaited(widget.controller.setSessionOwn(sessionId: row.id, own: true));
+    }
+    if (launch.sectionId case final section?) {
+      unawaited(widget.controller.setSessionSection(row.id, section));
     }
   }
 
@@ -3429,18 +3454,35 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
-  /// The folder of the conversation in the console in the centre: its row's,
-  /// as the card's buttons have it, or the console's own while the row has
-  /// none. Nothing over a page or a terminal with no agent.
-  String? get _consoleFolder {
+  /// The folder of what the centre shows (task 595): the project's whose
+  /// page it is, or the session's — its row's, as the card's buttons have it,
+  /// or the console's own while the row has none. Nothing over another page
+  /// or a terminal with no agent.
+  ///
+  /// The row is found as the card finds whether it is in the centre
+  /// ([showsInCentre]): the card names ⌘O and ⌥⌘R by it.
+  String? get _centreFolder {
+    final controller = widget.controller;
+    if (centreProjectShown(controller, widget.consoles) case final folder?) {
+      return folder;
+    }
+    final centre = controller.centreShows;
+    final row =
+        sessionInCentre(controller, widget.consoles) ??
+        controller.agentRows
+            .where(
+              (row) => showsInCentre(
+                row,
+                job: centre.job,
+                row: centre.row,
+                tty: centre.tty,
+              ),
+            )
+            .firstOrNull;
+    if (row?.cwd case final folder?) return folder;
+    if (!controller.centreHoldsConsole) return null;
     final console = widget.consoles.shown;
-    final job = console?.job;
-    if (!widget.controller.centreHoldsConsole || console == null) return null;
-    if (job == null) return null;
-    final row = widget.controller.agentRows
-        .where((row) => row.jobId == job)
-        .firstOrNull;
-    return row?.cwd ?? console.folder ?? console.launch?.folder;
+    return console?.folder ?? console?.launch?.folder;
   }
 
   @override
@@ -3509,10 +3551,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   /// «File → Open in Code Editor» (⌘O) and «Show in Finder» (⌥⌘R):
-  /// available while the conversation in the console has a folder, the
-  /// first only while the Mac has an editor. Told on a change only.
+  /// available while what the centre shows has a folder ([_centreFolder]),
+  /// the first only while the Mac has an editor. Told on a change only.
   void _tellFolderMenu() {
-    final folder = _consoleFolder != null;
+    final folder = _centreFolder != null;
     final told = (
       editor: folder && _codeEditors.installed.isNotEmpty,
       finder: folder,
@@ -3951,9 +3993,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           editFromMenu(action);
         }
       case 'openInEditor':
-        // «File → Open in Code Editor», ⌘O: the conversation's folder, as
-        // </> in its card opens it.
-        if (_consoleFolder case final folder?) {
+        // «File → Open in Code Editor», ⌘O: the folder of the session or of
+        // the project in the centre, as </> in its card or on its page opens
+        // it.
+        if (_centreFolder case final folder?) {
           act(const Act(OwnerAction.folderEdit, by: ActBy.menu));
           unawaited(_host.openInEditor(context, folder));
         }
@@ -3969,7 +4012,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         unawaited(_removeTracker());
       case 'revealFolder':
         // «File → Show in Finder», ⌥⌘R where no terminal took the keys.
-        if (_consoleFolder case final folder?) {
+        if (_centreFolder case final folder?) {
           act(const Act(OwnerAction.folderReveal, by: ActBy.menu));
           _host.revealFolder(folder);
         }

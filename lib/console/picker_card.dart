@@ -81,7 +81,11 @@ class PickerCard extends StatefulWidget {
     required this.picker,
     required this.onAnswer,
     this.onDecline,
+    this.onFold,
     this.drafts,
+    this.draftFor,
+    this.draftNames,
+    this.onBackUnseen,
     this.keys,
     this.heldFor,
   });
@@ -114,9 +118,26 @@ class PickerCard extends StatefulWidget {
   /// their own upper rule ([ConversationOffers.ruled]).
   static ValueListenable<String?> get hidden => _hiddenPicker;
 
+  /// Whether the answers to the picker [id] are held or on their way.
+  static bool sends(String id) => _pickerSends.containsKey(id);
+
   /// Where the card keeps what the owner marked and typed; none, it is
   /// lost with the card.
   final PickerDrafts? drafts;
+
+  /// What [drafts] keep them by; none, the session, which waits on one
+  /// picker at a time. Codex asks more while its first questions stand, and
+  /// each has a draft of its own.
+  final String? draftFor;
+
+  /// What each question's part of the draft goes by, in their order; none,
+  /// its text. A draft of more questions gives these their own: codex lets
+  /// go of those answered in its console, and the rest stand on.
+  final List<String>? draftNames;
+
+  /// Has the answers held that the owner took back, no card of the picker
+  /// left to have them again ([heldFor]).
+  final void Function(List<String?> answers)? onBackUnseen;
 
   /// Sends the answers, one a question in its order, null for a question
   /// left unanswered; whether the picker took them, and null when they did
@@ -127,6 +148,12 @@ class PickerCard extends StatefulWidget {
   /// the picker took it — false when it no longer waited —, and null when
   /// it did not reach it. None, and Esc does nothing.
   final Future<bool?> Function()? onDecline;
+
+  /// Puts the card away, the owner's Esc, with nothing told to the session
+  /// and what was marked and written kept: a question codex works on over
+  /// ([CodexQuestionFoot]). In place of [onDecline]. With no answer at all
+  /// there is nothing to send codex: «Submit» shows the first question then.
+  final VoidCallback? onFold;
 
   @override
   State<PickerCard> createState() => _PickerCardState();
@@ -153,6 +180,9 @@ final class _PickerSend extends ChangeNotifier {
   var answered = false;
 
   void _tell() => notifyListeners();
+
+  /// Whether a card of the picker hears it.
+  bool get _heard => hasListeners;
 }
 
 /// See [_PickerSend].
@@ -330,10 +360,14 @@ class _PickerCardState extends State<PickerCard> {
       ? _sendKeys.context
       : _rowOf(at, _at[at].clamp(0, _questions[at].options.length));
 
-  /// The texts of the picker's questions, which its draft is kept with.
-  List<String> get _texts => [
-    for (final question in _questions) question.question,
-  ];
+  /// See [PickerCard.draftFor].
+  String get _draftFor => widget.draftFor ?? widget.picker.sessionId;
+
+  /// What the picker's draft is kept with, by question: its text, or see
+  /// [PickerCard.draftNames].
+  List<String> get _texts =>
+      widget.draftNames ??
+      [for (final question in _questions) question.question];
 
   @override
   void initState() {
@@ -352,9 +386,10 @@ class _PickerCardState extends State<PickerCard> {
     final draft =
         _sending?.draft ??
         widget.drafts?.of(
-          widget.picker.sessionId,
+          _draftFor,
           _texts,
           since: widget.picker.since,
+          part: widget.draftNames != null,
         );
     if (draft != null) _restore(draft);
     // One question has no tabs, «Submit» none: a draft of the build before
@@ -512,7 +547,7 @@ class _PickerCardState extends State<PickerCard> {
   /// is not: the send has its own copy of the draft.
   void _keep() {
     if (_busy) return;
-    widget.drafts?.keep(widget.picker.sessionId, _draft);
+    widget.drafts?.keep(_draftFor, _draft);
   }
 
   /// What is marked and typed as it stands, and where the card stands.
@@ -575,6 +610,9 @@ class _PickerCardState extends State<PickerCard> {
   /// the owner's own words: the journal tells of it, never of the words.
   void _send(List<String?> answers, {int? option}) {
     if (_busy) return;
+    if (widget.onFold != null && answers.every((answer) => answer == null)) {
+      return _go(0);
+    }
     act(
       Act(
         OwnerAction.questionAnswer,
@@ -592,7 +630,9 @@ class _PickerCardState extends State<PickerCard> {
     _keep();
     final picker = widget.picker;
     final drafts = widget.drafts;
+    final draftFor = _draftFor;
     final onAnswer = widget.onAnswer;
+    final onBackUnseen = widget.onBackUnseen;
     final send = _pickerSends[picker.id] = _PickerSend(_draft);
     setState(() {
       _hear(send);
@@ -607,14 +647,14 @@ class _PickerCardState extends State<PickerCard> {
         answers: answers,
         go: () {
           // Dropped as the answers go, as [_deliver] does.
-          drafts?.drop(picker.sessionId);
+          drafts?.drop(draftFor);
           unawaited(
             onAnswer(answers).then((taken) {
               _pickerSends.remove(picker.id);
               if (taken != true) heldSends.pickerFailed(row, picker.id);
               // Not reached: the question still waits, and the owner's
               // words wait with it, the card shown or not.
-              if (taken == null) drafts?.keep(picker.sessionId, send.draft);
+              if (taken == null) drafts?.keep(draftFor, send.draft);
               send
                 ..taken = taken
                 ..answered = true
@@ -624,9 +664,11 @@ class _PickerCardState extends State<PickerCard> {
         },
         back: () {
           _pickerSends.remove(picker.id);
+          final heard = send._heard;
           send
             ..back = true
             .._tell();
+          if (!heard) onBackUnseen?.call(answers);
         },
       ),
     );
@@ -641,7 +683,7 @@ class _PickerCardState extends State<PickerCard> {
     // Dropped as the answers go, not when the helper's word comes back: a
     // word come late took the draft of the picker the session asked next
     // (codex's review of 2026-12-03, finding 5).
-    widget.drafts?.drop(widget.picker.sessionId);
+    widget.drafts?.drop(_draftFor);
     final taken = await widget.onAnswer(answers);
     if (!mounted) return;
     _answered(taken);
@@ -674,10 +716,24 @@ class _PickerCardState extends State<PickerCard> {
   /// says. The draft is dropped as the Esc goes, and kept again if it
   /// comes back.
   bool _decline() {
+    final fold = widget.onFold;
     final decline = widget.onDecline;
-    if (decline == null || _refused || _busy) return false;
+    if (decline == null && fold == null || _refused || _busy) return false;
     for (final (index, focus) in _focus.indexed) {
       if (focus.hasFocus && _own[index].value.composing.isValid) return false;
+    }
+    if (fold != null) {
+      act(
+        Act(
+          OwnerAction.questionFold,
+          by: ActBy.key,
+          on: true,
+          row: widget.picker.sessionId,
+          count: _questions.length,
+        ),
+      );
+      fold();
+      return true;
     }
     act(
       Act(
@@ -690,8 +746,8 @@ class _PickerCardState extends State<PickerCard> {
       _declining = true;
       _undelivered = false;
     });
-    widget.drafts?.drop(widget.picker.sessionId);
-    unawaited(_declined(decline()));
+    widget.drafts?.drop(_draftFor);
+    unawaited(_declined(decline!()));
     return true;
   }
 

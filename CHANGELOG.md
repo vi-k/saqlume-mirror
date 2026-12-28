@@ -10,6 +10,22 @@ and this project uses
 
 ### Added
 
+- **Links in fields, and fields of an epic.** A text field of a task type can
+  say how a number in it opens, `- TT-{n}: https://…/TT-{n}`, several patterns
+  a field; then each number in the task's row, card and tab opens its page, and
+  so does a whole address in any text field. An epic has fields too, declared
+  under `# Epic` in `.tracker/workflow.md`, and `set_fields` sets them with
+  `epic`. The search of a block, and a session's search of the archive and the
+  deferred tasks, looks at the fields: `3367` finds the task with `TT-3367`,
+  `#3367` that number alone. An epic is now found by its own number, title and
+  fields.
+- **Hooks in an agent's own folder of settings.** Claude Code and Codex can run
+  with another folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), for a second account
+  say, and saqlume had no hooks there and did not say so. Now it says it once,
+  in a notification and by a row in **Alerts**, and the folder has a row of its
+  own in Settings, where **Install** puts the hooks, the status line and the
+  server in. No hooks are put there without your press. Sessions of such a
+  folder are also told apart when two of them work in one project.
 - **A session that has finished asks whether to end it.** Once a session's last
   task, epic or release is closed and it has cleaned up after itself, its row
   says **finished**, and its Conversation asks over the prompt: **End the
@@ -131,6 +147,15 @@ and this project uses
   five hours' reset is told only if they had been used up. A limit running out
   stands among the alerts until it resets, and **Settings → Alerts** moves the
   marks or turns the calls off.
+- **Answer codex's questions in the Conversation.** What codex asks while it
+  works stands as a line over the prompt, and a press opens it with its ways,
+  as a question of Claude Code's. The prompt stays yours: you may write to
+  codex and answer nothing, and Esc folds the question back with what you
+  marked. You may answer some of several questions and leave the rest. If
+  codex's console has something typed or a question open, nothing is sent there
+  and your answer stays on the card; if the turn is over by then, it waits in
+  the prompt. A codex in another terminal shows its question and is answered
+  there.
 - **A question codex asks while it works calls you.** When codex asks you
   something with its ways (`request_user_input_async`) and goes on with the
   turn, its row calls as a waiting one does, the robot ringing, and a banner
@@ -1249,6 +1274,21 @@ and this project uses
 
 ### Fixed
 
+- **⌘O and ⌥⌘R work on a project's page.** They open the project's folder in
+  the code editor and in Finder, as the page's own buttons do, and the buttons
+  name them. ⌘O works over a Codex session too; until now both opened only the
+  folder of a Claude Code session in the centre. The card of a session names
+  the keys only while that session is in the centre: they never opened the
+  folder of another.
+- **What you have seen stays seen.** After an update of saqlume, or a restart
+  of its helper, a session that waits for you, or that a background job holds,
+  called again though you had marked it **Seen**, and the count of how long
+  the job holds it began anew. Now both go on from where they were; a turn that
+  ended in between still calls.
+- **A session's request to change a setting waits for you.** After an update of
+  saqlume, or a restart of its helper, the plaque with **Change** and **Keep as
+  is** went away with no answer, and the session, told that one would come,
+  waited for it. Now the plaque stays till you press.
 - **A prompt with a file's name in it shows once.** A name whose letters keep
   their marks apart, as many a file's on a Mac does (`й`, `ё`, `ĭ`), left the
   prompt in the Conversation twice, once quiet and once as sent, and could have
@@ -1258,12 +1298,26 @@ and this project uses
   quote, while the copy brought the bar `│` of every line but the first. Now
   where the selection starts decides: on the bar, the bars are highlighted and
   copied on every line of the quote; on the words, neither.
+- **So is a message's mark.** A selection over several messages highlighted
+  only the words, while the copy brought the `⏺` of every message but the
+  first. Now it goes by the start here too: from the mark, the marks and the
+  indents under them are highlighted and copied, with the bars of quotes; from
+  the words, none of them. The time on the right is never copied, and the
+  indent of an item inside a list, copied before, is highlighted as well.
 - **Words stay apart in a copy.** Where a line wrapped before a bold word, a
   code word or a link, the copy ran it into the word before: `cd` and **ef**
   came out as `cdef`. The space is copied now.
 - **A click, then Shift and a click, selects.** In the same places the text
   between a click and a click with Shift is selected; before, something had to
   be selected with a drag first.
+- **The last report of a session has its suggestions.** When a background task
+  ended while a session was finishing its turn, the report it wrote then stood
+  with nothing to press under it: the suggestions were left under the one
+  before. The session is asked for new ones now.
+- **What you begin to write to a new Codex session stays.** Written in its
+  Conversation before the session showed up in the panel, it was lost when that
+  took longer than a minute, and the session was not in the section you started
+  it from. Both hold now, however long it takes.
 - **What you send a session still coming up gets there.** A session Claude Code
   unloaded takes seconds to come up, or minutes on a busy Mac, and a message
   sent meanwhile came back after ten seconds. Now it waits as long as it takes,

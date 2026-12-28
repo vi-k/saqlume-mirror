@@ -98,7 +98,6 @@ final class HelperValueSpecsTests: XCTestCase {
         for pair in catalog.pairs {
             let (lower, upper) = (try range(pair.lower), try range(pair.upper))
             let step = pair.strict ? 1 : 0
-            XCTAssertLessThanOrEqual(lower.upperBound + pair.gap, upper.upperBound, "the distance fits: \(pair.lower)")
             XCTAssertLessThanOrEqual(lower.upperBound + step, upper.upperBound, pair.lower)
             XCTAssertGreaterThanOrEqual(upper.lowerBound - step, lower.lowerBound, pair.upper)
         }

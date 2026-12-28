@@ -36,6 +36,7 @@ import 'package:saqlume/panel/blocks/agent_sections.dart';
 import 'package:saqlume/panel/blocks/agents_block.dart';
 import 'package:saqlume/panel/blocks/chart_block.dart';
 import 'package:saqlume/panel/blocks/consumers_block.dart';
+import 'package:saqlume/panel/blocks/device_queues_block.dart';
 import 'package:saqlume/panel/blocks/devices_block.dart';
 import 'package:saqlume/panel/blocks/incidents_block.dart';
 import 'package:saqlume/panel/blocks/load_desk_block.dart';
@@ -339,7 +340,7 @@ void main() {
       final signs = {
         for (final kind in CompactBlockKind.values) ?blockSign(kind),
       };
-      expect(signs, hasLength(20));
+      expect(signs, hasLength(21));
       expect(blockSign(CompactBlockKind.agents), isNull);
 
       await open(tester, snapshot: snapshotJson(), side: WindowSide.right);
@@ -5766,6 +5767,49 @@ void main() {
       );
       expect(drawnOrder(tester), isEmpty);
       expect(find.text('Drag a block here'), findsOneWidget);
+    });
+
+    /// The blocks of the machine's queues are there, only nobody uses them
+    /// (task 547): the panel says what will stand here instead.
+    testWidgets('a panel whose blocks have nothing to show says what will '
+        'stand there', (tester) async {
+      Map<String, Object?> only(Set<CompactBlockKind> kinds) => snapshotJson(
+        loadDesk: {
+          'held': false,
+          'places': 2,
+          'files': true,
+          'holders': <Object?>[],
+          'waiting': <Object?>[],
+          'outside': <Object?>[],
+          'orders': 0,
+        },
+        settings: settingsJson(
+          compactBlocks: [
+            for (final kind in compactBlockOrder)
+              compactBlockJson(kind.name, shown: kinds.contains(kind)),
+          ],
+        ),
+      );
+      const runs = CompactBlockKind.loadDesk;
+      const devices = CompactBlockKind.deviceQueues;
+      await open(tester, snapshot: only({runs}));
+      expect(drawnOrder(tester), isEmpty);
+      expect(
+        find.text('Runs will show here once they are in use'),
+        findsOneWidget,
+      );
+      helper.publish(only({devices}));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Device queues will show here once a device is taken'),
+        findsOneWidget,
+      );
+      helper.publish(only({runs, devices}));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Runs and device queues will show here once they are in use'),
+        findsOneWidget,
+      );
     });
 
     /// The owner's word of 2026-09-22: the charts are one block. Six blocks of
@@ -22462,12 +22506,11 @@ void main() {
         expect(_signIn(tester, 'row-editor-mmm-id'), AgentSign.code);
         expect(
           tester.widget<RowAction>(button).tooltip,
-          'Open in Visual Studio Code (⌘O)',
+          'Open in Visual Studio Code',
         );
-        // The keys of «File»: they open the conversation in the console.
         expect(
           tester.widget<RowAction>(inCard('row-reveal-mmm-id')).tooltip,
-          'Show in Finder (⌥⌘R)',
+          'Show in Finder',
         );
         await ontoCard(tester, mouse, 'mmm');
         await tester.tap(button);
@@ -22494,8 +22537,40 @@ void main() {
 
         expect(
           tester.widget<RowAction>(inCard('row-editor-mmm-id')).tooltip,
-          'Open in a code editor (⌘O)',
+          'Open in a code editor',
         );
+      });
+
+      // Task 595: ⌘O and ⌥⌘R open the folder of what the centre shows, and
+      // the card of any other session names no key.
+      testWidgets('names the keys on the card of the session in the centre '
+          'alone', (tester) async {
+        final host = _RecordingHost()..codeEditors = editors([code]);
+        await host.codeEditors.refresh();
+        await open(
+          tester,
+          withCentre: true,
+          host: host,
+          centreTty: 'ttys042',
+          snapshot: snapshotJson(
+            agents: [
+              {...working('mmm-id', 'mmm', cwd: '~/d/my'), 'tty': 'ttys042'},
+              working('nnn-id', 'nnn', cwd: '~/d/my'),
+            ],
+          ),
+        );
+        String? tooltip(String key) =>
+            tester.widget<RowAction>(inCard(key)).tooltip;
+
+        final mouse = await cardOver(tester, 'mmm');
+        expect(tooltip('row-editor-mmm-id'), 'Open in Visual Studio Code (⌘O)');
+        expect(tooltip('row-reveal-mmm-id'), 'Show in Finder (⌥⌘R)');
+
+        await mouse.moveTo(tester.getCenter(rowBox('nnn')));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(tooltip('row-editor-nnn-id'), 'Open in Visual Studio Code');
+        expect(tooltip('row-reveal-nnn-id'), 'Show in Finder');
       });
 
       testWidgets('a Mac with no editor has no </>', (tester) async {
@@ -23283,6 +23358,85 @@ void main() {
     });
   });
 
+  /// The queues for the devices, on the same tab (task 547): there while a
+  /// device is held, its presses the devices block's own.
+  group('device queues', () {
+    const device = 'R5CX61HDS1H';
+
+    Map<String, Object?> held({Map<String, Object?>? handover}) =>
+        snapshotJson()
+          ..['device_leases'] = [
+            {
+              'device': device,
+              'title': 'Galaxy',
+              'platform': 'android',
+              'holder': {
+                'kind': 'session',
+                'vendor': 'claude',
+                'name': 'app-1',
+                'live': true,
+              },
+              'until': '2026-08-24T12:00:00Z',
+              'apps': <Object?>[],
+              'waiting': <Object?>[],
+              'handover': ?handover,
+            },
+          ];
+
+    Future<TestGesture> onHolder(WidgetTester tester) async {
+      final row = find.byKey(const ValueKey('device-queue:$device/holder'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(row));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      return mouse;
+    }
+
+    testWidgets('stand while a device is held, and their card goes with them', (
+      tester,
+    ) async {
+      await open(tester, withCentre: true, snapshot: snapshotJson());
+      expect(find.byType(DeviceQueuesBlock), findsNothing);
+      helper.publish(held());
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceQueuesBlock), findsOneWidget);
+      expect(find.text('Device queues'), findsOneWidget);
+      await onHolder(tester);
+      expect(find.byType(DeviceQueueHoverCard), findsOneWidget);
+
+      helper.publish(snapshotJson());
+      await tester.pumpAndSettle();
+      expect(find.byType(DeviceQueuesBlock), findsNothing);
+      expect(find.byType(DeviceQueueHoverCard), findsNothing);
+      expect(find.byType(HoverCardButtons), findsNothing);
+    });
+
+    testWidgets('a device is asked back from the card', (tester) async {
+      helper.reply('hand_over_device_lease', {
+        'result': 'handing_over',
+        'device': device,
+      });
+      await open(tester, withCentre: true, snapshot: held());
+      await onHolder(tester);
+      await tester.tap(find.byKey(const Key('lease-hand-over-$device')));
+      await tester.pump();
+      final asked = helper.requests.singleWhere(
+        (request) => request.type == 'hand_over_device_lease',
+      );
+      expect(asked.payload['device'], device);
+      expect(asked.payload['to'], 'owner');
+      helper.publish(
+        held(handover: {'to': 'owner', 'until': '2026-08-24T09:05:00Z'}),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Handing it to you by'), findsWidgets);
+    });
+  });
+
   /// A project's queue, in the tab of its own (task 544): its presses go
   /// through the panel to the helper, a stop and a removal after a question.
   group('queues', () {
@@ -23411,8 +23565,8 @@ void main() {
     });
   });
 
-  /// The runs of the helper's load desk, in Health under the devices (task
-  /// 151): the hold in the heading and the stop on a holder's row go through
+  /// The runs of the helper's load desk, on the Queues tab (tasks 151 and
+  /// 547): the hold in the heading and the stop on a holder's row go through
   /// the panel to the helper, each shown at once, the stop after a question.
   group('load desk', () {
     Map<String, Object?> holder({bool stopping = false}) => {
@@ -23470,15 +23624,21 @@ void main() {
         if (request.type == type) request.payload,
     ];
 
-    testWidgets('stands in Health under the devices, named «Runs»', (
+    testWidgets('stands while the desk is in use, named «Runs»', (
       tester,
     ) async {
       await open(tester, snapshot: snapshotJson(loadDesk: desk()));
+      expect(find.byType(LoadDeskBlock), findsNothing);
+      helper.publish(snapshotJson(loadDesk: desk(holders: [holder()])));
+      await tester.pumpAndSettle();
       expect(loadBlock(), findsOneWidget);
-      expect(
-        find.descendant(of: loadBlock(), matching: find.text('free: 2 of 2')),
-        findsOneWidget,
-      );
+      // Held by the owner, an empty one stands too: there it is let go.
+      helper.publish(snapshotJson(loadDesk: desk(held: true)));
+      await tester.pumpAndSettle();
+      expect(loadBlock(), findsOneWidget);
+      helper.publish(snapshotJson(loadDesk: desk()));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoadDeskBlock), findsNothing);
       // No desk: the one line, and still the block.
       helper.publish(snapshotJson());
       await tester.pumpAndSettle();
@@ -23503,7 +23663,10 @@ void main() {
       helper
         ..reply('set_load_hold', {'held': true, 'changed': true, 'saved': true})
         ..hold('set_load_hold');
-      await open(tester, snapshot: snapshotJson(loadDesk: desk()));
+      await open(
+        tester,
+        snapshot: snapshotJson(loadDesk: desk(holders: [holder()])),
+      );
       // A pump, not a settling: the helper thinks while the case looks, and
       // a settling would wait out the request's limit.
       await tester.ensureVisible(find.byKey(const Key('load-hold')));
@@ -23530,6 +23693,53 @@ void main() {
       helper.publish(snapshotJson(loadDesk: desk()));
       await tester.pumpAndSettle();
       expect(find.text('held'), findsNothing);
+    });
+
+    /// The runs block goes whole, the row with it: nothing in it is left to
+    /// close the card, and the panel does.
+    testWidgets('the card of the block\'s heading, open or about to, goes with '
+        'the block', (tester) async {
+      final busy = snapshotJson(loadDesk: desk(holders: [holder()]));
+      await open(
+        tester,
+        withCentre: true,
+        side: WindowSide.right,
+        blockMenu: (kind, {extra = const []}) => Text('menu ${kind.name}'),
+        snapshot: busy,
+      );
+      final heading = find.text('Runs');
+      final card = find.text('menu loadDesk');
+      await tester.ensureVisible(heading);
+      await tester.pumpAndSettle();
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      final at = tester.getCenter(heading);
+      await mouse.moveTo(at);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(card, findsOneWidget);
+
+      helper.publish(snapshotJson(loadDesk: desk()));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoadDeskBlock), findsNothing);
+      expect(card, findsNothing);
+
+      // Gone before the quarter of a second its card waits.
+      await mouse.moveTo(Offset.zero);
+      helper.publish(busy);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(heading);
+      await tester.pumpAndSettle();
+      await mouse.moveTo(tester.getCenter(heading));
+      await tester.pump(const Duration(milliseconds: 100));
+      helper.publish(snapshotJson(loadDesk: desk()));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byType(LoadDeskBlock), findsNothing);
+      expect(card, findsNothing);
     });
 
     /// The card of a run is about the run by its key, and the run that ends

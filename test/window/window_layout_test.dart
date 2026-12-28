@@ -37,6 +37,11 @@ const alerts = CompactBlockKind.alerts;
 const processes = CompactBlockKind.processes;
 const devices = CompactBlockKind.devices;
 const loadDesk = CompactBlockKind.loadDesk;
+const queueBlocks = [
+  CompactBlockKind.queues,
+  loadDesk,
+  CompactBlockKind.deviceQueues,
+];
 const agents = CompactBlockKind.agents;
 const backlog = CompactBlockKind.trackerBacklog;
 const trackerWorking = CompactBlockKind.trackerWorking;
@@ -99,7 +104,6 @@ void main() {
         charts,
         processes,
         devices,
-        loadDesk,
       ]);
       expect(first.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(first.blocksOf(PanelTab.tracker), [
@@ -110,7 +114,7 @@ void main() {
         trackerArchive,
       ]);
       expect(first.blocksOf(PanelTab.routines), routineBlocks);
-      expect(first.blocksOf(PanelTab.queues), [CompactBlockKind.queues]);
+      expect(first.blocksOf(PanelTab.queues), queueBlocks);
       expect(first.arranged, isFalse);
       expect(first.centre, DashboardSection.overview);
       expect(first.leftWidth, 300);
@@ -148,8 +152,7 @@ void main() {
         trackerReleases,
         trackerDeferred,
         trackerArchive,
-        loadDesk,
-        CompactBlockKind.queues,
+        ...queueBlocks,
       });
     });
   });
@@ -171,16 +174,10 @@ void main() {
         alerts,
         charts,
         processes,
-        loadDesk,
         devices,
       ]);
       final source = back.carriedToTab(charts, PanelTab.source);
-      expect(source.blocksOf(PanelTab.health), [
-        alerts,
-        processes,
-        loadDesk,
-        devices,
-      ]);
+      expect(source.blocksOf(PanelTab.health), [alerts, processes, devices]);
       expect(source.blocksOf(PanelTab.source), [
         worktrees,
         changes,
@@ -197,9 +194,9 @@ void main() {
       final first = layout(left: [devices]);
       expect(identical(first.carriedToLeft(devices), first), isTrue);
       expect(
-        identical(first.carriedToTab(loadDesk, PanelTab.health), first),
+        identical(first.carriedToTab(processes, PanelTab.health), first),
         isTrue,
-        reason: 'the runs stand last in Health with the devices away',
+        reason: 'the processes stand last in Health with the devices away',
       );
     });
 
@@ -510,7 +507,6 @@ void main() {
         charts,
         alerts,
         devices,
-        loadDesk,
       ]);
       expect(seeded.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(seeded.blocksOf(PanelTab.tracker), [
@@ -607,12 +603,7 @@ void main() {
       // What the old keys said is in the tabs and their memory.
       final again = WindowLayout.decode(read.encode())!;
       expect(again.left, [devices]);
-      expect(again.blocksOf(PanelTab.health), [
-        charts,
-        alerts,
-        processes,
-        loadDesk,
-      ]);
+      expect(again.blocksOf(PanelTab.health), [charts, alerts, processes]);
       expect(again.tabMemory, {
         noProjectPlace: (tab: PanelTab.health, folded: true),
       });
@@ -1643,7 +1634,6 @@ void main() {
         charts,
         processes,
         devices,
-        loadDesk,
       ]);
     });
 
@@ -1676,7 +1666,6 @@ void main() {
         charts,
         devices,
         processes,
-        loadDesk,
       ]);
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.tracker), isEmpty);
@@ -1689,7 +1678,6 @@ void main() {
         charts,
         processes,
         devices,
-        loadDesk,
       ]);
       expect(empty.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(empty.blocksOf(PanelTab.tracker), [
@@ -2283,12 +2271,7 @@ void main() {
       expect(read.left, [devices]);
       // A stored Sleep line, a block no more, is dropped, and so are the
       // incidents, which stand over the agents now.
-      expect(read.blocksOf(PanelTab.health), [
-        alerts,
-        charts,
-        processes,
-        loadDesk,
-      ]);
+      expect(read.blocksOf(PanelTab.health), [alerts, charts, processes]);
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.tracker), [
         trackerReleases,
@@ -2884,12 +2867,7 @@ void main() {
           .carriedToLeft(devices);
       expect(moved.left, [git, devices]);
       expect(moved.tabOf(devices), isNull);
-      expect(moved.blocksOf(PanelTab.health), [
-        alerts,
-        charts,
-        processes,
-        loadDesk,
-      ]);
+      expect(moved.blocksOf(PanelTab.health), [alerts, charts, processes]);
       expect(moved.arranged, isTrue);
     });
 
@@ -2932,12 +2910,7 @@ void main() {
           'chart_rows': [],
         })!;
         expect(layout.left, [devices]);
-        expect(layout.blocksOf(PanelTab.health), [
-          charts,
-          alerts,
-          processes,
-          loadDesk,
-        ]);
+        expect(layout.blocksOf(PanelTab.health), [charts, alerts, processes]);
         // The Changes, new to it, over the Git block: see [arrangedBlocks].
         expect(layout.blocksOf(PanelTab.source), [changes, git, worktrees]);
         expect(layout.blocksOf(PanelTab.tracker), [
@@ -2966,7 +2939,6 @@ void main() {
         devices,
         alerts,
         processes,
-        loadDesk,
       ]);
       expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(layout.blocksOf(PanelTab.tracker), [
@@ -2987,12 +2959,7 @@ void main() {
         'hidden': ['charts', 'git'],
       })!;
       expect(layout.left, [processes]);
-      expect(layout.blocksOf(PanelTab.health), [
-        alerts,
-        devices,
-        charts,
-        loadDesk,
-      ]);
+      expect(layout.blocksOf(PanelTab.health), [alerts, devices, charts]);
       expect(layout.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(layout.blocksOf(PanelTab.tracker), [
         trackerReleases,
@@ -3044,7 +3011,6 @@ void main() {
         alerts,
         processes,
         devices,
-        loadDesk,
       ]);
       expect(read.blocksOf(PanelTab.source), [worktrees, changes]);
       expect(read.blocksOf(PanelTab.tracker), [
@@ -3079,7 +3045,6 @@ void main() {
         devices,
         charts,
         processes,
-        loadDesk,
       ]);
       expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       expect(read.blocksOf(PanelTab.tracker), [
@@ -3118,7 +3083,6 @@ void main() {
           devices,
           charts,
           processes,
-          loadDesk,
         ], reason: '$tabs');
         expect(read.blocksOf(PanelTab.source), [worktrees, changes, git]);
       }
@@ -3238,6 +3202,86 @@ void main() {
       ]);
     });
 
+    // Task 547: «Переезжает на вкладку «Очереди»».
+    group('the runs go to the Queues tab once', () {
+      WindowLayout read({
+        Object? version = 4,
+        List<CompactBlockKind> left = const [],
+        required Map<PanelTab, List<CompactBlockKind>> tabs,
+      }) => WindowLayout.fromJson({
+        'version': ?version,
+        'left': [for (final kind in left) kind.name],
+        'tabs': [
+          for (final MapEntry(key: tab, value: blocks) in tabs.entries)
+            {
+              'id': tab.name,
+              'blocks': [for (final kind in blocks) kind.name],
+            },
+        ],
+      })!;
+
+      test('out of Health, wherever in it they stood', () {
+        const health = [alerts, charts, processes, devices];
+        for (final version in [4, 3, 2, null]) {
+          for (var at = 0; at <= health.length; at++) {
+            final layout = read(
+              version: version,
+              tabs: {
+                PanelTab.health: [...health]..insert(at, loadDesk),
+                PanelTab.queues: [CompactBlockKind.queues],
+              },
+            );
+            final reason = '$version $at';
+            expect(layout.blocksOf(PanelTab.health), health, reason: reason);
+            expect(
+              layout.blocksOf(PanelTab.queues),
+              queueBlocks,
+              reason: reason,
+            );
+          }
+        }
+      });
+
+      test('put on the left or in another tab, they stay', () {
+        final left = read(
+          left: [loadDesk, git],
+          tabs: {
+            PanelTab.health: [charts],
+          },
+        );
+        expect(left.left, [loadDesk, git]);
+        final source = read(
+          tabs: {
+            PanelTab.source: [loadDesk, git],
+          },
+        );
+        expect(source.tabOf(loadDesk), PanelTab.source);
+        for (final layout in [left, source]) {
+          expect(layout.blocksOf(PanelTab.queues), [
+            CompactBlockKind.queues,
+            CompactBlockKind.deviceQueues,
+          ]);
+        }
+      });
+
+      test('put back into Health by the owner, they stay there', () {
+        final back = read(
+          tabs: {
+            PanelTab.health: [loadDesk, charts],
+          },
+        ).carriedToTab(loadDesk, PanelTab.health, beside: charts);
+        final again = WindowLayout.decode(back.encode())!;
+        expect(again.tabOf(loadDesk), PanelTab.health);
+        expect(again.blocksOf(PanelTab.health), back.blocksOf(PanelTab.health));
+      });
+
+      test('a layout from before the tabs has them under the queues', () {
+        final layout = WindowLayout.decode('{"right":["loadDesk","charts"]}')!;
+        expect(layout.blocksOf(PanelTab.queues), queueBlocks);
+        expect(layout.tabOf(charts), PanelTab.health);
+      });
+    });
+
     // Task 522: «сделай отдельную вкладку для сценариев».
     group('the routines go to their tab once', () {
       String stored({
@@ -3295,7 +3339,7 @@ void main() {
 
       test('one from before the queues gets them in their tab', () {
         final read = WindowLayout.decode(stored(tasks: tasks))!;
-        expect(read.blocksOf(PanelTab.queues), [CompactBlockKind.queues]);
+        expect(read.blocksOf(PanelTab.queues), queueBlocks);
       });
 
       test('put on the left or in another tab, they stay, the new ones '
@@ -3319,7 +3363,7 @@ void main() {
         final moved = WindowLayout.decode(
           stored(tasks: [trackerRoutine, ...tasks]),
         )!;
-        expect(moved.toJson()['version'], 4);
+        expect(moved.toJson()['version'], WindowLayout.version);
         final back = moved.carriedToTab(
           trackerRoutine,
           PanelTab.tracker,
@@ -3723,12 +3767,7 @@ void main() {
         PanelTab.queues,
       ]);
       expect(made.blocksOf(PanelTab.explorer), [openFiles, mainFiles, files]);
-      expect(made.blocksOf(PanelTab.health), [
-        devices,
-        charts,
-        processes,
-        loadDesk,
-      ]);
+      expect(made.blocksOf(PanelTab.health), [devices, charts, processes]);
       expect(made.blocksOf(PanelTab.source), [worktrees, changes]);
       expect(made.blocksOf(PanelTab.tracker), [
         trackerReleases,
@@ -3768,7 +3807,6 @@ void main() {
         charts,
         processes,
         devices,
-        loadDesk,
       ]);
       expect(read.blocksOf(PanelTab.source), [git, worktrees, changes]);
       expect(read.blocksOf(PanelTab.tracker), [
@@ -3912,7 +3950,7 @@ void main() {
     test('a block carried onto the tab it stands last in changes nothing', () {
       final layout = WindowLayout.initial;
       expect(
-        identical(layout.carriedToTab(loadDesk, PanelTab.health), layout),
+        identical(layout.carriedToTab(devices, PanelTab.health), layout),
         isTrue,
       );
       expect(
@@ -3946,12 +3984,7 @@ void main() {
     test('a block carried onto another tab leaves its own', () {
       final layout = WindowLayout.initial;
       final last = layout.carriedToTab(charts, PanelTab.tracker);
-      expect(last.blocksOf(PanelTab.health), [
-        alerts,
-        processes,
-        devices,
-        loadDesk,
-      ]);
+      expect(last.blocksOf(PanelTab.health), [alerts, processes, devices]);
       expect(last.blocksOf(PanelTab.tracker), [
         trackerReleases,
         trackerWorking,

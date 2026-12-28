@@ -157,20 +157,15 @@ extension SettingCatalog {
             brief: "alert: " + (ruleBriefs[rule.id] ?? rule.id),
             what: "How readily Saqlume raises an alert: " + (ruleWords[rule.id] ?? "") + (alike
                 ? " low, medium and high act alike; off turns it off."
-                : " off never does, and each grade up speaks sooner."),
+                : " off never does, and each grade up speaks sooner.")
+                + (rule.numbers.isEmpty
+                    ? "" : " The owner may name numbers of their own over a grade, in the settings under this key. Choosing "
+                        + "a grade takes them back, so set it first; off keeps them."),
             unit: nil, applies: .atOnce,
             kind: { _ in .choice(grades) },
             byDefault: { _ in .text(RuleSensitivity.medium.rawValue) },
             alike: alike ? RuleSensitivity.allCases.filter { $0 != .off }.map { .text($0.rawValue) } : [],
-            idle: { _, around in
-                switch rule.id {
-                case DefaultRules.lidHoldEnding.id, DefaultRules.lidHoldBroken.id: around.noLid
-                case DefaultRules.lidHoldAtRisk.id:
-                    around.noLid ?? (around.linux ? "it never happens on Linux" : nil)
-                case DefaultRules.lowPowerMode.id: around.linux ? "it never happens on Linux" : nil
-                default: nil
-                }
-            })
+            idle: { values, around in idle(rule.id, values, around) })
     }
 
     static func incidentKey(_ rule: String) -> String { "incidents.\(rule)" }

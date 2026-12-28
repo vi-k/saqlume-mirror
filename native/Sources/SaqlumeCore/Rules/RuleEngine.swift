@@ -29,17 +29,20 @@ final class RuleEngine {
         let settings = asked.settings
         return rules.filter(\.isEnabled).map { rule in
             let chosen = settings.sensitivity(for: rule.id)
+            let grade = asked.grade(of: rule)
             return RuleDescription(
                 id: rule.id,
                 sensitivities: rule.sensitivities,
                 sensitivity: chosen,
-                holdSeconds: rule.duration,
+                holdSeconds: grade.map(rule.wait) ?? rule.duration,
                 // What the owner chose, not what the rule declared: the panel says
                 // this number back to him as «repeats no more than once in X», and
                 // a rule's own cooldown stopped deciding that when the setting
                 // arrived. A rule that announces nothing repeats nothing.
                 cooldownSeconds: rule.announces == .nothing ? 0 : settings.telegramUpdateSeconds,
-                thresholds: chosen.active.map { rule.thresholds($0, asked) } ?? []
+                thresholds: grade.map { rule.thresholds($0, asked) } ?? [],
+                ownNumbers: asked.hasNumbers(rule) ? true : nil,
+                ownGrade: asked.hasNumbers(rule) && chosen != .off ? chosen : nil
             )
         }
     }
@@ -125,6 +128,7 @@ final class RuleEngine {
                 )
                 continue
             }
+            let grade = RuleGrade(level, input.numbers[rule.id] ?? [:])
             var targetPhases: [String: RulePhase] = [:]
             for (key, state) in states where key.ruleID == rule.id {
                 targetPhases[key.targetIdentity] = state.phase
@@ -133,7 +137,7 @@ final class RuleEngine {
             where key.ruleID == rule.id && targetPhases[key.targetIdentity] == nil {
                 targetPhases[key.targetIdentity] = .normal
             }
-            let observations = rule.evaluator(input, dateOverride, targetPhases, level)
+            let observations = rule.evaluator(input, dateOverride, targetPhases, grade)
                 .sorted { $0.targetIdentity < $1.targetIdentity }
 
             var spoken: [(group: String?, transition: RuleTransition)] = []
@@ -155,6 +159,7 @@ final class RuleEngine {
                     observation,
                     to: key,
                     for: rule,
+                    wait: rule.wait(at: grade),
                     monotonicTime: monotonicTime
                 ) {
                     spoken.append((group, transition))
@@ -170,6 +175,7 @@ final class RuleEngine {
         _ observation: RuleObservation,
         to key: RuleStateKey,
         for rule: RuleDefinition,
+        wait: TimeInterval,
         monotonicTime: TimeInterval
     ) -> RuleTransition? {
         var state = states[key] ?? RuleState()
@@ -183,7 +189,7 @@ final class RuleEngine {
             // The wait belongs to the observation when the observation states one:
             // a rule whose wait depends on what it just saw cannot express that in
             // a definition written once at startup.
-            let hold = observation.hold ?? rule.duration
+            let hold = observation.hold ?? wait
             if hold == 0 {
                 state = activeState(
                     openedAt: observedAt,
@@ -231,7 +237,7 @@ final class RuleEngine {
             // Read from this observation rather than from the one that started the
             // waiting: a session that goes quiet over a process already burning
             // should shorten the wait, not serve out the one it began with.
-            let hold = observation.hold ?? rule.duration
+            let hold = observation.hold ?? wait
             guard monotonicTime - pendingSince >= hold else {
                 states[key] = state
                 return nil

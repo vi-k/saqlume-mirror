@@ -427,19 +427,16 @@ struct TrackerArchive: Equatable, Sendable {
             })
     }
 
-    /// Empty query: all rows. `12` or `#12`: the row with that number.
-    /// Otherwise a case-insensitive substring of the title. Newest `closed`
-    /// first (compared as dates), then by number descending; undated last.
-    func search(_ query: String, limit: Int?) -> [TrackerArchiveRow] {
-        let text = query.trimmingCharacters(in: .whitespaces)
-        let found: [TrackerArchiveRow]
-        if text.isEmpty {
-            found = newestFirst
-        } else if let number = Int(text.hasPrefix("#") ? String(text.dropFirst()) : text) {
-            found = newestFirst.filter { $0.number == number }
-        } else {
-            let needle = text.lowercased()
-            found = newestFirst.filter { $0.title.lowercased().contains(needle) }
+    /// The rows [query] finds (`TrackerSearch`), by number, title and the
+    /// values of the fields [declared] gives a row (task 492). Newest
+    /// `closed` first (compared as dates), then by number descending;
+    /// undated last.
+    func search(
+        _ query: String, limit: Int?, declared: (TrackerArchiveRow) -> [TrackerTypeField] = { _ in [] }
+    ) -> [TrackerArchiveRow] {
+        let search = TrackerSearch(query)
+        let found = newestFirst.filter { row in
+            search.finds(number: row.number, title: row.title, values: row.fields) { declared(row) }
         }
         if let limit { return Array(found.prefix(max(limit, 0))) }
         return found

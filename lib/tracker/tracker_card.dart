@@ -8,6 +8,7 @@ import '../panel/compact_block.dart' show panelRule;
 import '../panel/hover_card.dart';
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/whole_commands.dart' show wholeCommands;
+import 'tracker_field_line.dart';
 import 'tracker_model.dart';
 import 'tracker_page.dart' show trackerWhen;
 import 'tracker_pill.dart';
@@ -133,9 +134,14 @@ class TrackerTaskCard extends StatelessWidget {
     this.onOpenTask,
     this.onOffers,
     this.onQuestion,
+    this.onAddress,
     this.tint,
     this.ground,
   });
+
+  /// Opens a page of the web a field's value links (task 492); none, the
+  /// values are no links.
+  final ValueChanged<Uri>? onAddress;
 
   /// The colour of the section of the row the card is of, and the ground
   /// of that row, which the card stands on ([HoverCardSurface.ground]); a
@@ -234,72 +240,6 @@ class TrackerTaskCard extends StatelessWidget {
     );
   }
 
-  /// Every field of the task's type with a value (task 425), a line each,
-  /// «Name · value», in the order the type declares them, under its tags;
-  /// a value that does not do as written, after a warning, and why. None
-  /// when none has a value.
-  Widget? _fields(
-    BuildContext context,
-    AppLocalizations words,
-    TextStyle? body,
-  ) {
-    final shown = trackerFieldsWithValues(workflow, item.type, item.fields);
-    if (shown.isEmpty) return null;
-    final quiet = cardQuietColour(Theme.of(context));
-    final today = clock.now();
-    return Column(
-      key: const ValueKey('tracker-card-fields'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final (:field, :reading) in shown)
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Text.rich(
-              key: ValueKey('tracker-card-field-${field.key}'),
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: '${field.name} · ',
-                    style: TextStyle(color: quiet),
-                  ),
-                  if (reading is TrackerFieldBad) ...[
-                    WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 3),
-                        child: AgentMark(
-                          AgentSign.warning,
-                          size: (body?.fontSize ?? 12) - 1,
-                          color: quiet,
-                        ),
-                      ),
-                    ),
-                    TextSpan(
-                      text: '${reading.raw}  ',
-                      style: TextStyle(color: quiet),
-                    ),
-                    TextSpan(
-                      text: words.trackerFieldProblem(reading.problem),
-                      style: TextStyle(color: quiet.withValues(alpha: 0.8)),
-                    ),
-                  ] else
-                    TextSpan(
-                      text: trackerFieldShown(
-                        field,
-                        reading,
-                        locale: words.localeName,
-                        today: today,
-                      ),
-                    ),
-                ],
-              ),
-              style: body,
-            ),
-          ),
-      ],
-    );
-  }
-
   Widget _build(BuildContext context, ThemeData outer) {
     final theme = Theme.of(context);
     final words = AppLocalizations.of(context)!;
@@ -368,7 +308,7 @@ class TrackerTaskCard extends StatelessWidget {
             keyOf: (tag) => ValueKey('tracker-card-tag-$tag'),
           ),
         ],
-        ?_fields(context, words, body),
+        ?_cardFields(context, words, workflow, item, body, onAddress),
         const SizedBox(height: 6),
         if (status != null || holder != null) ...[
           Row(
@@ -539,6 +479,80 @@ class TrackerTaskCard extends StatelessWidget {
   }
 }
 
+/// Every field of [item]'s type, or of an epic, with a value (task 425), a
+/// line each, «Name · value», in the order declared; a value that does not
+/// do as written, after a warning, and why; a number that opens a page a
+/// link to it ([TrackerFieldLine], task 492). None when none has a value.
+Widget? _cardFields(
+  BuildContext context,
+  AppLocalizations words,
+  TrackerWorkflowRef? workflow,
+  TrackerItem item,
+  TextStyle? body,
+  ValueChanged<Uri>? onAddress,
+) {
+  final shown = trackerFieldsWithValues(
+    workflow,
+    item.type,
+    item.fields,
+    epic: item.isEpic,
+  );
+  if (shown.isEmpty) return null;
+  final quiet = cardQuietColour(Theme.of(context));
+  final today = clock.now();
+  return Column(
+    key: const ValueKey('tracker-card-fields'),
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      for (final (:field, :reading) in shown)
+        Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: TrackerFieldLine(
+            textKey: ValueKey('tracker-card-field-${field.key}'),
+            onAddress: onAddress,
+            style: body,
+            spans: (linked) => [
+              TextSpan(
+                text: '${field.name} · ',
+                style: TextStyle(color: quiet),
+              ),
+              if (reading is TrackerFieldBad) ...[
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 3),
+                    child: AgentMark(
+                      AgentSign.warning,
+                      size: (body?.fontSize ?? 12) - 1,
+                      color: quiet,
+                    ),
+                  ),
+                ),
+                TextSpan(
+                  text: '${reading.raw}  ',
+                  style: TextStyle(color: quiet),
+                ),
+                TextSpan(
+                  text: words.trackerFieldProblem(reading.problem),
+                  style: TextStyle(color: quiet.withValues(alpha: 0.8)),
+                ),
+              ] else
+                ...linked(
+                  field,
+                  trackerFieldShown(
+                    field,
+                    reading,
+                    locale: words.localeName,
+                    today: today,
+                  ),
+                ),
+            ],
+          ),
+        ),
+    ],
+  );
+}
+
 /// The statuses the breakdown of an epic's card counts, in the order it says
 /// them: what is not done yet, the most under way first, the deferred last
 /// (task 76): they count in no bar, but keep the epic open. Done ones the
@@ -569,6 +583,7 @@ class TrackerEpicCard extends StatelessWidget {
     required this.count,
     this.onOffers,
     this.onQuestion,
+    this.onAddress,
     required this.leadName,
     required this.leadVendor,
     this.leadRow,
@@ -580,6 +595,9 @@ class TrackerEpicCard extends StatelessWidget {
     this.tint,
     this.ground,
   });
+
+  /// See [TrackerTaskCard.onAddress].
+  final ValueChanged<Uri>? onAddress;
 
   /// See [TrackerTaskCard.tint] and [TrackerTaskCard.ground]: the section
   /// of the heading the card is of.
@@ -754,6 +772,7 @@ class TrackerEpicCard extends StatelessWidget {
           around: tasks,
         ),
         Text(words.trackerCardMode(epic.mode.name), style: body),
+        ?_cardFields(context, words, workflow, epic, body, onAddress),
         if (total > 0) ...[
           const SizedBox(height: 6),
           Text(words.trackerCardEpicDone(done, total), style: body),

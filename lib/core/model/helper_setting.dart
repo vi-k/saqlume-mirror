@@ -108,10 +108,12 @@ final class HelperSetting<T extends Object> {
   /// How readily the rule [ruleId] raises an alert.
   static HelperSetting<RuleSensitivity> incident(String ruleId) =>
       HelperSetting._(
-        'incidents.$ruleId',
+        incidentKey(ruleId),
         sensitivityWireName,
         (settings, value) => settings.withRuleSensitivity(ruleId, value),
       );
+
+  static String incidentKey(String ruleId) => 'incidents.$ruleId';
 
   static Object _itself(Object value) => value;
   static Object _name(Enum value) => value.name;

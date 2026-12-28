@@ -836,7 +836,7 @@ final class DefaultRulesTests: XCTestCase {
                 try input(at: date, stuckCandidates: [stuckProcess(cores: 1.0, at: date)]),
                 nil,
                 [:],
-                sensitivity
+                RuleGrade(sensitivity)
             ).first?.hold
         }
 

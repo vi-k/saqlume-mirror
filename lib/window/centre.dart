@@ -24,7 +24,8 @@ import '../console/console_link.dart';
 import '../console/console_session.dart';
 import '../console/console_view.dart';
 import '../console/conversation_offers.dart' show SessionOffers;
-import '../console/conversation_prompt.dart' show ConsoleQuestion;
+import '../console/conversation_prompt.dart'
+    show ConsoleQuestion, promptDraftKey;
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
@@ -36,6 +37,7 @@ import '../console/shell_terminal.dart';
 import '../console/shell_view.dart';
 import '../core/ipc/helper_client.dart';
 import '../core/model/agent_session.dart';
+import '../core/model/codex_question.dart';
 import '../core/model/conversation.dart' show HistoryFilter;
 import '../core/native/native_control.dart';
 import '../dashboard/alerts/alerts_page.dart';
@@ -86,6 +88,7 @@ import '../tracker/tracker_stage_actions.dart'
     show trackerStageActions, trackerStageNameOf;
 import '../tracker/tracker_task_view.dart';
 import '../tracker/tracker_working_view.dart';
+import 'codex_answers.dart';
 import 'consent_plaque.dart';
 import 'consent_request.dart';
 import 'console_width.dart';
@@ -1172,6 +1175,38 @@ class _CentrePagesState extends State<CentrePages> {
     );
   }
 
+  /// Sends the answers to a question of codex's [row], in the terminal of the
+  /// window it runs in ([answerCodexQuestion]); none where it runs in none.
+  /// Bound to that terminal: the answers held a few seconds go to it once
+  /// another is shown.
+  Future<bool?> Function(CodexQuestion question, List<String?> answers)?
+  _answersCodex(AgentSession? row) {
+    if (row == null || row.vendor != AgentVendor.codex) return null;
+    final terminal = _terminalShown(controller, conductor);
+    if (terminal == null || !terminal.holdsCodex(row)) return null;
+    final draft = promptDraftKey(row);
+    return (question, answers) => answerCodexQuestion(
+      terminal,
+      () => _rowNow(row.id),
+      question,
+      answers,
+      draft: draft,
+    );
+  }
+
+  AgentSession? _rowNow(String id) =>
+      controller.agentRows.where((each) => each.id == id).firstOrNull;
+
+  /// Has the answers to a question of codex's [row] that the owner took back
+  /// after its card went ([codexAnswersBack]).
+  bool Function(CodexQuestion question, List<String?> answers)?
+  _codexAnswersBack(AgentSession? row) {
+    if (row == null || row.vendor != AgentVendor.codex) return null;
+    final draft = promptDraftKey(row);
+    return (question, answers) =>
+        codexAnswersBack(_rowNow(row.id), question, answers, draft: draft);
+  }
+
   /// The session's row the centre shows the agent of, under [key]: codex's
   /// in a terminal shown, a job's in its console; none over a page, a
   /// launch, a terminal with no agent in it.
@@ -2134,6 +2169,8 @@ class _CentrePagesState extends State<CentrePages> {
                                   read: controller.conversation,
                                   onAnswerPicker: controller.answerPicker,
                                   onDeclinePicker: controller.declinePicker,
+                                  onAnswerCodex: _answersCodex(row),
+                                  onCodexAnswersBack: _codexAnswersBack(row),
                                   onAnswerPermission:
                                       controller.answerPermission,
                                   pickerDrafts: conductor.pickerDrafts,
@@ -2346,6 +2383,7 @@ class _CentrePagesState extends State<CentrePages> {
           project: folder,
           onSend: widget.shownProject.send,
           onOpenItem: _openNumber,
+          onAddress: (address) => unawaited(widget.links.open('$address')),
           onAdd: key == null
               ? null
               : (project, epic) => _open(
@@ -2462,6 +2500,7 @@ class _CentrePagesState extends State<CentrePages> {
         project: project,
         onSend: same ? widget.shownProject.send : null,
         onOpenItem: _openNumber,
+        onAddress: (address) => unawaited(widget.links.open('$address')),
         onAdd: (project, epic) => _open(
           tabs,
           trackerNewTabPath(project, tracker.newDraftId(), epic: epic),

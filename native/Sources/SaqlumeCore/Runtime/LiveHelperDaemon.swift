@@ -35,6 +35,9 @@ enum LiveHelperDaemonError: Error, Equatable, LocalizedError, Sendable {
     /// the owner keeps on agents: the run policy, captures, or monitoring
     /// itself; or sent a route of the window's alone (`requireWindow`).
     case ownerOnlySetting
+    /// A folder of settings the helper has seen no session of the owner's
+    /// run with, or one that is gone (`AgentFolderBook`).
+    case unknownHookFolder
 
     var errorDescription: String? {
         switch self {
@@ -44,6 +47,7 @@ enum LiveHelperDaemonError: Error, Equatable, LocalizedError, Sendable {
         case .telegramTokenMissing: "telegram_token_missing"
         case .telegramTransitionFailed: "telegram_transition_failed"
         case .ownerOnlySetting: "owner_only_setting"
+        case .unknownHookFolder: "unknown_hook_folder"
         }
     }
 }
@@ -77,6 +81,8 @@ extension LiveHelperDaemonError: HelperRouteFailure {
             "saqlume could not change the Telegram channel."
         case .ownerOnlySetting:
             "Only the owner can change this setting in saqlume's settings."
+        case .unknownHookFolder:
+            "saqlume knows no such folder of settings, or it is gone from the disk."
         }
     }
 }
@@ -230,6 +236,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     let codexTurns: (any CodexTurnStopping)?
     let embeddedHookURL: URL?
     let hookEditor: any HookConfigurationEditing
+    /// Which folders of settings of their own are the owner's to hear of, by
+    /// the helper's data: a case's own lie in a temporary one.
+    let agentFolderRules: @Sendable (URL) -> AgentFolderRules
     let hookPrewarm: StableHookManager.Prewarm
     /// Only the account's own installation may configure agents automatically.
     /// Test compositions must opt in with an editor for their temporary home.
@@ -376,7 +385,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
                     trust: SystemServices.executableTrust(
                         rememberingIn: LiveHelperDaemon.signaturesURL(in: baseDirectory))
                 ),
-                metadataReader: AgentSessionMetadataReaders([
+                metadataReader: SettingsFolderReaders(usual: AgentSessionMetadataReaders([
                     DarwinAgentSessionMetadataReader(),
                     // Second, and it only ever answers about codex: the first one
                     // owns Claude Code and is the cheaper of the two — it reads a
@@ -385,7 +394,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
                     // Third, and it only ever answers about agy, whose session
                     // publishes nothing but the lock it holds open.
                     AgyConversationReader(),
-                ]),
+                ])),
                 // Named here for the same reason, and it is the same home: the
                 // model a session did not put on its command line is the one its
                 // vendor's settings name.
@@ -401,7 +410,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         },
         claudeJobs: any ClaudeJobReading = DarwinClaudeJobReader(),
         codexThreads: any CodexThreadFactsReading = DarwinCodexThreadFacts(),
-        sessionFiles: any AgentSessionMetadataReading = DarwinAgentSessionMetadataReader(),
+        sessionFiles: any AgentSessionMetadataReading = SettingsFolderReaders(
+            usual: DarwinAgentSessionMetadataReader()),
         ownerCommands: any OwnerShellCommandReading = DarwinOwnerShellCommands(),
         codexTurnFailures: any CodexTurnFailureReading = DarwinCodexTurnFailures(),
         compactionEnds: any CompactionEndReading = DarwinCompactionEnds(),
@@ -440,6 +450,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         codexTurns: (any CodexTurnStopping)? = nil,
         embeddedHookURL: URL? = nil,
         hookEditor: any HookConfigurationEditing = HookConfigurationEditor(),
+        agentFolderRules: @escaping @Sendable (URL) -> AgentFolderRules = { AgentFolderRules(data: $0) },
         hookPrewarm: @escaping StableHookManager.Prewarm = {
             try StableHookManager.runSilentPrewarm($0)
         },
@@ -527,6 +538,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.codexTurns = codexTurns
         self.embeddedHookURL = embeddedHookURL
         self.hookEditor = hookEditor
+        self.agentFolderRules = agentFolderRules
         self.hookPrewarm = hookPrewarm
         self.installsHooksOnFirstLaunch = installsHooksOnFirstLaunch
         self.bridgeSettleDelay = bridgeSettleDelay
@@ -638,6 +650,12 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// What sessions said about their own work, kept beside the settings.
     /// See `LiveHelperDaemon+Summary.swift`.
     nonisolated let sessionSummaries: SessionSummaryBook
+    /// Since when the rows call or hold a job, and what of it the owner has
+    /// seen, for the helper after this one (task 550).
+    nonisolated let keptEpisodes: KeptEpisodeBook
+    /// The folders of settings of their own the owner's sessions run with
+    /// (task 590).
+    nonisolated let agentFolders: AgentFolderBook
     /// Each session's own conversation, kept on disk beside the summaries.
     /// See `LiveHelperDaemon+Summary.swift`.
     nonisolated let sessionConversations: SessionConversationBook
@@ -897,10 +915,15 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var settingsMoveTrouble: String?
     /// What is kept beside the settings under the owner's lock (task 560).
     var settingLocks = SettingLocks()
+    /// The last writing of them failed: what they hold is not on disk.
+    var settingLocksUnkept = false
     /// Why the line of one of them could not be written, once told.
     var settingLinesTrouble: String?
     /// The changes of them that wait for the owner's press.
     var settingAsks = SettingAsks(mark: String(UUID().uuidString.prefix(8)).lowercased())
+    /// Till when an ask kept over a restart waits for its session to be seen
+    /// again (`settleSettingSessions`).
+    var settingAsksRecalledUntil: Date?
     /// The owner's answers on their way to the sessions: about settings and
     /// about queues (task 544).
     var ownerAnswers: [OwnerAnswer] = []
@@ -933,7 +956,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The hook configurations' stamp Codex's server state was last read
     /// at, and whether it gave Codex's sessions the lease tools. See
     /// `readCodexLeaseTools()`.
-    var codexLeaseToolsReading: (stamp: String, tools: Bool)?
+    var codexLeaseToolsReading: String?
     /// The checkout each folder a row works in belongs to, read once a folder.
     /// See `GitProject`.
     var gitProjects = GitProjects()
@@ -1126,6 +1149,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         self.baseDirectory = baseDirectory
         self.places = places
         sessionSummaries = SessionSummaryBook(url: Self.summariesURL(in: baseDirectory), keptFor: nil)
+        keptEpisodes = KeptEpisodeBook(url: Self.episodesURL(in: baseDirectory))
+        agentFolders = AgentFolderBook(
+            url: Self.agentFoldersURL(in: baseDirectory), rules: dependencies.agentFolderRules(baseDirectory))
         sessionConversations = Self.conversationBook(in: baseDirectory)
         self.bundle = bundle
         self.termination = termination
@@ -1158,6 +1184,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         self.baseDirectory = baseDirectory
         self.places = places ?? HelperPlaces(base: baseDirectory)
         sessionSummaries = SessionSummaryBook(url: Self.summariesURL(in: baseDirectory), keptFor: nil)
+        keptEpisodes = KeptEpisodeBook(url: Self.episodesURL(in: baseDirectory))
+        agentFolders = AgentFolderBook(
+            url: Self.agentFoldersURL(in: baseDirectory), rules: dependencies.agentFolderRules(baseDirectory))
         sessionConversations = Self.conversationBook(in: baseDirectory)
         self.bundle = bundle
         self.termination = termination
@@ -1295,6 +1324,10 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         baseDirectory.appendingPathComponent("codex-limits.json")
     }
 
+    static func agentFoldersURL(in baseDirectory: URL) -> URL {
+        baseDirectory.appendingPathComponent("agent-folders.json")
+    }
+
     static func limitCallsURL(in baseDirectory: URL) -> URL {
         baseDirectory.appendingPathComponent("limit-calls.json")
     }
@@ -1413,7 +1446,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             // The same permission and the same task: a copy on temporary data
             // publishes nothing, and everything that waits for the first
             // setup waits for this.
-            initialHookSetup = InitialHookSetup.mend(manager: foundation.hookManager, logger: logger)
+            initialHookSetup = InitialHookSetup.mend(
+                manager: foundation.hookManager, folders: agentFolders, logger: logger)
         }
         if dependencies.installsHooksOnFirstLaunch {
             bridgeSource = (source, BridgeSourceStamp(at: source))
@@ -1454,6 +1488,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
 
     func startSessions() throws {
         sessions = dependencies.makeSessionTracker(baseDirectory)
+        sessions?.recall(keptEpisodes.episodes)
     }
 
     func startSleep() throws {

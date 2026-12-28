@@ -268,8 +268,7 @@ final class HookBridgeRunnerTests: XCTestCase {
     /// The end of a turn under the guard's flag is the stop guard's
     /// (`SummaryStopGuard`): a summary the helper left due sends the turn
     /// back once, in the shape Claude Code and Codex both read from `Stop`.
-    /// Nothing due, a turn the vendor already sent back, and agy, which has
-    /// no guard, let it end.
+    /// Nothing due and agy, which has no guard, let it end.
     func testTheStopGuardSendsTheTurnBackOnceWhenTheSummaryIsDue() throws {
         let run = FileManager.default.temporaryDirectory
             .appendingPathComponent("stop-\(UUID().uuidString)", isDirectory: true)
@@ -291,7 +290,6 @@ final class HookBridgeRunnerTests: XCTestCase {
 
             try due.put("due", vendor: vendor, sessionID: "session-1")
             XCTAssertNil(try stop(vendor, flag: false), "the event handler's line, \(vendor)")
-            XCTAssertNil(try stop(vendor, active: true), "sent back already, \(vendor)")
             let output = try XCTUnwrap(try stop(vendor), "\(vendor)")
             XCTAssertEqual(output.last, 0x0A)
             let printed = try XCTUnwrap(try JSONSerialization.jsonObject(with: output) as? [String: Any])
@@ -304,6 +302,45 @@ final class HookBridgeRunnerTests: XCTestCase {
 
         try due.put("due", vendor: .agy, sessionID: "session-1")
         XCTAssertNil(try stop(.agy))
+    }
+
+    /// Task 569: a turn sent back already goes back once more when a notice
+    /// was left since, as by a background task that ended in it: the report
+    /// after it had no suggestions of its own. The notice is taken, so it
+    /// goes back no third time, and a quiet end of it is let be.
+    func testATurnSentBackGoesBackAgainForANoticeLeftSince() throws {
+        let run = FileManager.default.temporaryDirectory
+            .appendingPathComponent("again-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: run) }
+        let due = LeaseNoticeBox(
+            socketURL: run.appendingPathComponent("helper.sock"), folder: LeaseNoticeBox.summaryDueFolder)
+        let stopGuard = SummaryStopGuard(due: due)
+        func stop(_ vendor: AgentVendor, said: String, active: Bool) throws -> String? {
+            let input = try JSONSerialization.data(withJSONObject: [
+                "session_id": "s", "hook_event_name": "Stop", "stop_hook_active": active,
+                "last_assistant_message": said,
+            ] as [String: Any])
+            return stopGuard.answer(vendor: vendor, input: input).map { String(decoding: $0, as: UTF8.self) }
+        }
+        let report = "The full check has passed, and the branch is ready to be landed on main."
+        for vendor in [AgentVendor.claude, .codex] {
+            try due.put("due", vendor: vendor, sessionID: "s")
+            XCTAssertNotNil(try stop(vendor, said: report, active: false), "\(vendor)")
+            XCTAssertNil(try stop(vendor, said: report, active: true), "nothing left since, \(vendor)")
+
+            try due.put(SummaryStopGuard.noticeTurnMark, vendor: vendor, sessionID: "s")
+            let again = try XCTUnwrap(stop(vendor, said: report, active: true), "\(vendor)")
+            XCTAssertTrue(again.contains("in a turn they did not start"), again)
+            XCTAssertNil(try stop(vendor, said: report, active: true), "once a notice, \(vendor)")
+
+            try due.put(SummaryStopGuard.noticeTurnMark, vendor: vendor, sessionID: "s")
+            XCTAssertNil(try stop(vendor, said: "Still running.", active: true), "quiet, \(vendor)")
+            XCTAssertNil(due.read(vendor: vendor, sessionID: "s"), "\(vendor)")
+
+            try due.put("due", vendor: vendor, sessionID: "s")
+            let asked = try XCTUnwrap(stop(vendor, said: report, active: true), "the owner's message, \(vendor)")
+            XCTAssertTrue(asked.contains("since the owner's last message"), asked)
+        }
     }
 
     /// Task 447: what the session owes the tracker's feeds comes in the same

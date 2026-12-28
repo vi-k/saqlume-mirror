@@ -25,10 +25,12 @@ import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/history_slot.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/picker_card.dart';
+import 'package:saqlume/console/picker_drafts.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/console/ways_blocked.dart';
 import 'package:saqlume/core/model/agent_session.dart';
+import 'package:saqlume/core/model/codex_question.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/native/native_control.dart';
@@ -96,6 +98,11 @@ void main() {
     Future<bool?> Function(PendingPicker picker, List<String?> answers)?
     onAnswerPicker,
     Future<bool?> Function(PendingPicker picker)? onDeclinePicker,
+    Future<bool?> Function(CodexQuestion question, List<String?> answers)?
+    onAnswerCodex,
+    bool Function(CodexQuestion question, List<String?> answers)?
+    onCodexAnswersBack,
+    PickerDrafts? pickerDrafts,
     FocusNode? consoleKeys,
     VoidCallback? onPromptChose,
     PromptDrafts? promptDrafts,
@@ -137,6 +144,9 @@ void main() {
                   links: links,
                   onAnswerPicker: onAnswerPicker,
                   onDeclinePicker: onDeclinePicker,
+                  onAnswerCodex: onAnswerCodex,
+                  onCodexAnswersBack: onCodexAnswersBack,
+                  pickerDrafts: pickerDrafts,
                   promptDrafts: promptDrafts,
                   onOpenFile: onOpenFile,
                   offers: offers,
@@ -2593,6 +2603,374 @@ void main() {
       await show(tester, place: over, consoleKeys: keys);
       await tester.pump();
       expect(written(tester), 'черновик');
+    });
+
+    // Task 518: codex works on while it asks, so its question leaves the
+    // prompt's field where it is.
+    group("codex's question", () {
+      final line = find.byWidgetPredicate(
+        (widget) => switch (widget.key) {
+          ValueKey(value: ('codex-question-line', _)) => true,
+          _ => false,
+        },
+      );
+      final card = find.byKey(const ValueKey('picker-card'));
+      final refused = find.byKey(const ValueKey('codex-question-not-sent'));
+
+      AgentSession asking(
+        String id, {
+        bool asks = true,
+        int count = 1,
+        int from = 1,
+        int times = 1,
+      }) => AgentSession.fromJson({
+        ...agentSessionJson(id: id, vendor: 'codex', state: 'working'),
+        'conversation': {'key': 'codex:$id', 'length': 1},
+        if (asks)
+          'codex_questions': [
+            for (var time = 1; time <= times; time++)
+              {
+                'id': '$id-$time:$from',
+                'session_id': id,
+                'since': '2026-12-27T17:04:00Z',
+                'questions': [
+                  for (var at = from; at <= count; at++)
+                    {
+                      'question': 'Вопрос $at?${time == 1 ? '' : ' Раз $time'}',
+                      'options': [
+                        {'label': 'Да'},
+                        {'label': 'Нет'},
+                      ],
+                    },
+                ],
+                'names': [for (var at = from; at <= count; at++) 'n$at'],
+              },
+          ],
+      });
+
+      /// The seconds an answer is held, gone.
+      Future<void> due(WidgetTester tester) async {
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pump();
+      }
+
+      testWidgets('stands as a line over the field, which keeps its keys, '
+          'and opens on a press; Escape folds it, its marks kept', (
+        tester,
+      ) async {
+        final sent = <List<String?>>[];
+        Future<bool?> answer(CodexQuestion _, List<String?> answers) async {
+          sent.add(answers);
+          return true;
+        }
+
+        final folder = Directory.systemTemp.createTempSync('codex-question-');
+        addTearDown(() => folder.deleteSync(recursive: true));
+        await show(
+          tester,
+          place: over,
+          row: asking('cq-fold', count: 2),
+          onAnswerCodex: answer,
+          pickerDrafts: PickerDrafts(folder.path),
+        );
+        await tester.pump();
+        expect(line, findsOneWidget);
+        expect(card, findsNothing);
+        expect(field, findsOneWidget);
+        await tester.enterText(field, 'мимо вопроса');
+
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(card, findsOneWidget);
+        expect(PickerCard.holdsKeys(), isTrue);
+        expect(written(tester), 'мимо вопроса');
+        await tester.tap(find.text('Нет'));
+        await tester.pump();
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump();
+        expect(card, findsNothing);
+        expect(line, findsOneWidget);
+        expect(PickerCard.holdsKeys(), isFalse);
+        expect(sent, isEmpty);
+
+        // Opened again and sent with the second left unanswered.
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        await tester.tap(find.textContaining('✔'));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('picker-answer')));
+        await due(tester);
+        expect(sent, [
+          ['Нет', null],
+        ]);
+        expect(line, findsNothing);
+
+        // The one left unanswered stands under a line of its own.
+        await show(
+          tester,
+          place: over,
+          row: asking('cq-fold', count: 2, from: 2),
+          onAnswerCodex: answer,
+          pickerDrafts: PickerDrafts(folder.path),
+        );
+        await tester.pump();
+        expect(card, findsNothing);
+        expect(line, findsOneWidget);
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(card, findsOneWidget);
+        expect(find.text('Вопрос 2?'), findsOneWidget);
+        await tester.tap(find.text('Да'));
+        await due(tester);
+        expect(sent.last, ['Да']);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('stands beside another asked later, either answered first, '
+          'each with its own marks', (tester) async {
+        final sent = <(String, List<String?>)>[];
+        final folder = Directory.systemTemp.createTempSync('codex-question-');
+        addTearDown(() => folder.deleteSync(recursive: true));
+        await show(
+          tester,
+          place: over,
+          row: asking('cq-two', count: 2, times: 2),
+          onAnswerCodex: (question, answers) async {
+            sent.add((question.picker.id, answers));
+            return true;
+          },
+          pickerDrafts: PickerDrafts(folder.path),
+        );
+        await tester.pump();
+        expect(line, findsNWidgets(2));
+        await tester.tap(line.first);
+        await tester.pump();
+        await tester.pump();
+        await tester.tap(find.text('Нет'));
+        await tester.pump();
+
+        // The later opened folds the first, and goes first.
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(card, findsOneWidget);
+        expect(find.text('Вопрос 1? Раз 2'), findsOneWidget);
+        await tester.tap(find.text('Да'));
+        await tester.pump();
+        await tester.tap(find.text('Да'));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('picker-answer')));
+        await due(tester);
+        expect(sent, hasLength(1));
+        expect(sent.single.$1, 'cq-two-2:1');
+        expect(sent.single.$2, ['Да', 'Да']);
+
+        expect(line, findsOneWidget);
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        await tester.tap(find.textContaining('✔'));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('picker-answer')));
+        await due(tester);
+        expect(sent.last.$1, 'cq-two-1:1');
+        expect(sent.last.$2, ['Нет', null]);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('not sent, comes back with what was marked and says why', (
+        tester,
+      ) async {
+        bool? taken;
+        await show(
+          tester,
+          place: over,
+          row: asking('cq-refused'),
+          onAnswerCodex: (_, _) async => taken,
+        );
+        await tester.pump();
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        await tester.tap(find.text('Да'));
+        await tester.pump();
+        expect(card, findsNothing, reason: 'held');
+        await due(tester);
+        expect(card, findsOneWidget);
+        expect(refused, findsOneWidget);
+        expect(find.text('●'), findsOneWidget);
+
+        taken = true;
+        await tester.tap(find.text('Да'));
+        await tester.pump();
+        expect(refused, findsNothing);
+        await due(tester);
+        expect(card, findsNothing);
+        expect(refused, findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The review of task 518, finding 5.
+      testWidgets('answers taken back once codex asks no more are not lost', (
+        tester,
+      ) async {
+        final folder = Directory.systemTemp.createTempSync('codex-question-');
+        addTearDown(() => folder.deleteSync(recursive: true));
+        final sent = <List<String?>>[];
+        final back = <List<String?>>[];
+        Future<void> draw({required bool asks}) => show(
+          tester,
+          place: over,
+          row: asking('cq-back', asks: asks),
+          onAnswerCodex: (_, answers) async {
+            sent.add(answers);
+            return true;
+          },
+          onCodexAnswersBack: (_, answers) {
+            back.add(answers);
+            return true;
+          },
+          pickerDrafts: PickerDrafts(folder.path),
+        );
+        for (final asks in [true, false]) {
+          await draw(asks: true);
+          await tester.pump();
+          await tester.pump();
+          if (card.evaluate().isEmpty) {
+            await tester.tap(line);
+            await tester.pump();
+            await tester.pump();
+          }
+          await tester.tap(find.text('Да'));
+          await tester.pump();
+          await draw(asks: asks);
+          await tester.pump();
+          expect(heldSends.undoLast('cq-back'), isTrue);
+          await tester.pump();
+          expect(
+            back,
+            asks
+                ? isEmpty
+                : [
+                    ['Да'],
+                  ],
+            reason: 'asks: $asks',
+          );
+          expect(card, asks ? findsOneWidget : findsNothing);
+        }
+        await due(tester);
+        expect(sent, isEmpty);
+        expect(
+          folder.listSync(),
+          isEmpty,
+          reason: 'the field has them, no draft is left',
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The review of task 518, finding 6.
+      testWidgets('answered in part in the console, keeps open what was '
+          'written to the rest', (tester) async {
+        final folder = Directory.systemTemp.createTempSync('codex-question-');
+        addTearDown(() => folder.deleteSync(recursive: true));
+        Future<void> draw({int from = 1}) => show(
+          tester,
+          place: over,
+          row: asking('cq-part', count: 2, from: from),
+          onAnswerCodex: (_, _) async => true,
+          pickerDrafts: PickerDrafts(folder.path),
+        );
+        await draw();
+        await tester.pump();
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Вопрос 2?'), findsOneWidget);
+        final own = find.descendant(
+          of: card,
+          matching: find.byType(EditableText),
+        );
+        await tester.enterText(own.first, 'свои слова');
+        await tester.pump();
+
+        await draw(from: 2);
+        await tester.pump();
+        await tester.pump();
+        expect(card, findsOneWidget);
+        expect(
+          tester.widget<EditableText>(own.first).controller.text,
+          'свои слова',
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // The review of task 518, finding 7.
+      testWidgets('with nothing answered sends nothing, and shows the first '
+          'question', (tester) async {
+        final sent = <List<String?>>[];
+        await show(
+          tester,
+          place: over,
+          row: asking('cq-none', count: 2),
+          onAnswerCodex: (_, answers) async {
+            sent.add(answers);
+            return null;
+          },
+        );
+        await tester.pump();
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        await tester.tap(find.textContaining('✔'));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('picker-answer')));
+        await due(tester);
+        expect(sent, isEmpty);
+        expect(refused, findsNothing);
+        expect(card, findsOneWidget);
+        expect(find.text('Вопрос 1?'), findsWidgets);
+        expect(find.byKey(const ValueKey('picker-answer')), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('goes once codex asks no more', (tester) async {
+        Future<bool?> answer(CodexQuestion _, List<String?> _) async => true;
+        await show(
+          tester,
+          place: over,
+          row: asking('cq-gone'),
+          onAnswerCodex: answer,
+        );
+        await tester.pump();
+        await tester.tap(line);
+        await tester.pump();
+        await tester.pump();
+        expect(card, findsOneWidget);
+        await show(
+          tester,
+          place: over,
+          row: asking('cq-gone', asks: false),
+          onAnswerCodex: answer,
+        );
+        await tester.pump();
+        expect(card, findsNothing);
+        expect(line, findsNothing);
+        expect(field, findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      testWidgets('of a codex in no terminal of the window takes no press', (
+        tester,
+      ) async {
+        await show(tester, place: over, row: asking('cq-elsewhere'));
+        await tester.pump();
+        expect(line, findsOneWidget);
+        await tester.tap(line);
+        await tester.pump();
+        expect(card, findsNothing);
+        expect(find.text('ответь там, где открыт Codex'), findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
     });
 
     // Task 282: «добавить вставку картинок в промпт в Беседе».

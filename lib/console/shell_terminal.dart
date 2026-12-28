@@ -137,6 +137,12 @@ final class ShellTerminal {
   /// `docs/records/2026-10-22-codex-new-session-design.md`.
   CodexLaunch? launching;
 
+  /// The launch the window waited for no longer, whose row the helper has
+  /// not shown yet: nothing more is typed for it, and its row still takes
+  /// its mark, its section and what was written in its Conversation when it
+  /// comes, while its codex goes (task 566).
+  CodexLaunch? late;
+
   /// The name «New Session» asked for the codex it started here and the
   /// window could not type in time ([CodexLaunch]), until codex calls its
   /// conversation by it or leaves: the card of its row offers the
@@ -210,12 +216,20 @@ final class ShellTerminal {
   /// [images] go first, each a paste of its own: codex takes a path for a
   /// picture only alone in its paste, one to a paste (task 282, measured
   /// 2026-12-13). A prompt of pictures alone pastes no words.
+  ///
+  /// With [stands] the words are of use only while it says so, and only by
+  /// themselves: the answers to a question of codex's ([taskAlone]). It is
+  /// asked again as the Return is due; no more, the words are wiped off the
+  /// composer and dropped, not sent as the start of another turn (the
+  /// review of task 518, findings 1 and 2).
   bool sendTask(
     String text, {
     List<String> images = const [],
+    bool Function()? stands,
     void Function()? onSent,
     void Function()? onDropped,
   }) {
+    if (taskAlone || stands != null && taskWaits) return false;
     final screen = shell.terminal;
     if (images.isNotEmpty) {
       if (!showsCodexComposer(screen)) return false;
@@ -236,6 +250,7 @@ final class ShellTerminal {
       taskNote = null;
       _taskSent.clear();
       _taskDropped.clear();
+      _taskStands = stands;
       _taskWaited = Duration.zero;
     }
     // A draft being checked is no longer the whole: the next Return checks
@@ -277,6 +292,7 @@ final class ShellTerminal {
       _taskReturn = Timer(_taskPoll, _returnDue);
       return;
     }
+    if (!_stillStands) return _wipeTask();
     // Due as pasted: the words are there.
     if (_taskWaited == Duration.zero) return _pressReturn();
     // Back after a list: sent only if the draft is the words, whole.
@@ -300,10 +316,43 @@ final class ShellTerminal {
     if (draft != null &&
         _draftText(draft) == _draftText(words) &&
         showsCodexComposer(shell.terminal)) {
-      _pressReturn();
+      _stillStands ? _pressReturn() : _wipeTask();
     } else {
       _dropTask();
     }
+  }
+
+  /// See [sendTask]'s `stands`.
+  bool Function()? _taskStands;
+  bool get _stillStands => _taskStands?.call() ?? true;
+
+  /// Whether the task that waits goes by itself: another is refused till
+  /// its Return, or till it is dropped ([afterTask]).
+  bool get taskAlone => taskWaits && _taskStands != null;
+
+  /// Calls [then] once the task that waits was sent or dropped, before the
+  /// keys kept meanwhile go: what [then] pastes, they come after. False,
+  /// the terminal closes or is let go, and nothing is to be pasted.
+  void afterTask(void Function(bool open) then) => _afterTask.add(then);
+  final _afterTask = <void Function(bool open)>[];
+
+  void _callAfterTask({bool open = true}) {
+    final calls = [..._afterTask];
+    _afterTask.clear();
+    for (final call in calls) {
+      call(open);
+    }
+  }
+
+  /// The words of the task that waits wiped off codex's composer, then
+  /// dropped. Ctrl+C on a composer with words in it clears them and nothing
+  /// more (`BottomPane::on_ctrl_c`, 0.180.0); on an empty one it would cut
+  /// the turn or arm the quit, so none is pressed there.
+  void _wipeTask() {
+    if (shell.commandSince != null && showsCodexDraft(shell.terminal)) {
+      shell.type('\x03');
+    }
+    _dropTask();
   }
 
   /// [text] as a draft is compared: its line ends codex's own, none after
@@ -318,6 +367,7 @@ final class ShellTerminal {
     for (final call in sent) {
       call();
     }
+    _callAfterTask();
     _letKeysGo();
   }
 
@@ -378,7 +428,8 @@ final class ShellTerminal {
   void _letKeysGo({bool pressed = true}) {
     if (!pressed) _keysHeld.removeWhere((key) => key == '\r');
     if (_disposed) _keysHeld.clear();
-    if (_keysHeld.isEmpty) return;
+    // Another task went in first ([afterTask]): they go after its Return.
+    if (_keysHeld.isEmpty || taskWaits) return;
     if (!pressed && !showsCodexComposer(shell.terminal)) return _keysWait();
     final keys = [..._keysHeld];
     _keysHeld.clear();
@@ -429,10 +480,10 @@ final class ShellTerminal {
   void dropTask() {
     if (!taskWaits) return;
     _taskReturn?.cancel();
-    _dropTask();
+    _dropTask(open: false);
   }
 
-  void _dropTask() {
+  void _dropTask({bool open = true}) {
     final note = taskNote;
     final dropped = [..._taskDropped];
     _forgetTask();
@@ -440,6 +491,7 @@ final class ShellTerminal {
     for (final call in dropped) {
       call();
     }
+    _callAfterTask(open: open);
     _letKeysGo(pressed: false);
   }
 
@@ -452,6 +504,7 @@ final class ShellTerminal {
     taskNote = null;
     _taskSent.clear();
     _taskDropped.clear();
+    _taskStands = null;
   }
 
   /// What the senders of [taskText] are to call once its Return was
@@ -644,6 +697,7 @@ final class CodexLaunch {
 /// shows stand above the composer, and are no question.
 bool showsCodexQuestion(Terminal terminal) {
   if (showsCodexAgentList(terminal)) return false;
+  if (_showsRaisedQuestion(terminal)) return true;
   final buffer = terminal.buffer;
   final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
   for (var y = buffer.height - 1; y >= first; y--) {
@@ -672,6 +726,7 @@ bool showsCodexComposer(Terminal terminal) => _composerLine(terminal) != null;
 /// [showsCodexComposer].
 int? _composerLine(Terminal terminal) {
   if (showsCodexAgentList(terminal)) return null;
+  if (_showsRaisedQuestion(terminal)) return null;
   final buffer = terminal.buffer;
   final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
   for (var y = buffer.height - 1; y >= first; y--) {
@@ -681,6 +736,31 @@ int? _composerLine(Terminal terminal) {
   }
   return null;
 }
+
+/// Whether [terminal] shows a question codex asked while its turn goes on
+/// raised in the composer's place, told by the keys under it, `enter submit
+/// ⌃] skip` (0.180.0): one with no ways has no `›` of its own, and the last
+/// line that opens with it is a message sent above, which read as the
+/// composer. What was pasted then went into the question as its answer (the
+/// owner's task 518). The keys may be the owner's own and wrap in a narrow
+/// window; cut there, they tell nothing.
+bool _showsRaisedQuestion(Terminal terminal) {
+  final buffer = terminal.buffer;
+  final first = (buffer.height - terminal.viewHeight).clamp(0, buffer.height);
+  final foot = <String>[];
+  for (var y = buffer.height - 1; y >= first && foot.length < 3; y--) {
+    final line = buffer.lines[y].getText().trim();
+    if (line.isNotEmpty) foot.insert(0, line);
+  }
+  return _raisedKeys.hasMatch(foot.join('\n'));
+}
+
+/// Two hints of keys apart by their spaces or by a wrap: words of the owner's
+/// own in the composer read otherwise.
+final _raisedKeys = RegExp(
+  r'^\S+ submit(?: {2,}|\n)\S+ skip(?=\s|$)',
+  multiLine: true,
+);
 
 /// Whether codex's composer on [terminal]'s screen reads [text] and nothing
 /// else: codex has read the keys typed into it. A codex just started draws
@@ -744,18 +824,28 @@ String? _shellLineWords(Terminal terminal) {
 const _shellMark = 0x21;
 
 /// Whether codex's composer on [terminal]'s screen holds words of the
-/// owner's: its line, see [showsCodexComposer], and the lines under it up to the blank one over the footer, have a cell
-/// past the `›` that is neither blank nor faint. An empty composer shows its
-/// hint faint, `Ask Codex to do anything`. Codex's own wrap and a blank line
+/// owner's: its line, see [showsCodexComposer], and the lines under it up to
+/// the blank one over the footer, have a cell past the `›` that is neither
+/// blank nor faint. A draft may have a blank line of its own: codex keeps
+/// its cursor in the composer, and the lines down to the cursor are the
+/// draft's too (the review of task 518, finding 4); one on the screen's last
+/// words, the footer, was caught halfway through a frame. An empty composer shows
+/// its hint faint, `Ask Codex to do anything`. Codex's own wrap and a blank line
 /// of the draft cannot be told from the screen: this says whether there is
 /// a draft, not what it is — `takeCodexDraft` asks codex for that.
 bool showsCodexDraft(Terminal terminal) {
   final composer = _composerLine(terminal);
   if (composer == null) return false;
   final buffer = terminal.buffer;
+  var cursor = terminal.cursorVisibleMode ? buffer.absoluteCursorY : -1;
+  if (![
+    for (var y = cursor + 1; y < buffer.height; y++) buffer.lines[y],
+  ].any((line) => line.getText().trim().isNotEmpty)) {
+    cursor = -1;
+  }
   for (var y = composer; y < buffer.height; y++) {
     final line = buffer.lines[y];
-    if (y > composer && line.getText().trim().isEmpty) break;
+    if (y > composer && y > cursor && line.getText().trim().isEmpty) break;
     var x = 0;
     if (y == composer) {
       while (x < line.length && line.getCodePoint(x) != _mark) {

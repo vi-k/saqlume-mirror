@@ -43,8 +43,10 @@ final class MdScreenLine {
     this.table,
     this.ground = MdGround.none,
     this.room = false,
+    this.frameRoom = false,
     this.bars,
     this.blankAt,
+    this.frame,
   });
 
   /// The node it is drawn for.
@@ -70,6 +72,11 @@ final class MdScreenLine {
   /// that line.
   final bool room;
 
+  /// Whether it is one of the blank lines a frame keeps before its words
+  /// ([MdFrame.room]), the first of them, with its mark and its time, too:
+  /// nothing of the text.
+  final bool frameRoom;
+
   /// The units of a quote's bars before its words, the space after each
   /// among them; null on a line of no quote.
   final ({int from, int to})? bars;
@@ -78,7 +85,17 @@ final class MdScreenLine {
   /// a character of its own there, the `>` of a lone one; null on any other
   /// line. None of its units has a source to tell it by.
   final int? blankAt;
+
+  /// What of it is its frame's ([MdFrame]); null out of one, and on a line
+  /// with nothing drawn.
+  final MdFrameUnits? frame;
 }
+
+/// The units of a line that are its frame's: its [mark], none but on its
+/// first line, among the [lead] before its own; its aside from [aside] on,
+/// the line's end when it has none. [start] is where the frame's parts start
+/// in the source.
+typedef MdFrameUnits = ({int mark, int lead, int aside, int start});
 
 /// A [MdDoc] laid out in screen lines [columns] wide, each line built for
 /// its node when it is asked for.
@@ -751,7 +768,7 @@ final class MdLayout {
     // The frame's room, its mark and aside on the first of its lines.
     final room = _opens(index) ? _frameAt(index)!.room : 0;
     for (var at = 0; at < room; at++) {
-      final line = _Line(index, ground: ground);
+      final line = _Line(index, ground: ground, frameRoom: true);
       if (at == 0) {
         _enter(line, index, first: true, room: true);
         _leave(line, index, first: true, room: true);
@@ -806,11 +823,16 @@ final class MdLayout {
     final mark = _heads(index, first: first, room: room) ? frame.mark : null;
     if (mark == null) {
       line.pad(MdFrame.lead);
-      return;
+    } else {
+      line
+        ..add(mark, -1, frame.ink | frame.markInk)
+        ..pad(math.max(0, MdFrame.lead - line.column));
     }
-    line
-      ..add(mark, -1, frame.ink | frame.markInk)
-      ..pad(math.max(0, MdFrame.lead - line.column));
+    line.frame = (
+      mark: mark?.length ?? 0,
+      lead: line.sources.length,
+      start: frame.start,
+    );
   }
 
   /// The frame's aside on the right of its first line.
@@ -818,6 +840,7 @@ final class MdLayout {
     final aside = _frameAt(index)?.aside;
     if (aside == null || !_heads(index, first: first, room: room)) return;
     line
+      ..aside = line.sources.length
       ..pad(math.max(1, columns - aside.length - line.column))
       // In its words' colour on a ground of their own, as «История 2»'s;
       // another session's name and time in its yellow, «время и имя тоже
@@ -1568,12 +1591,14 @@ final class _Line {
     this.continues = false,
     this.table,
     this.ground = MdGround.none,
+    this.frameRoom = false,
   });
 
   final int node;
   final bool continues;
   final MdTableLine? table;
   final int ground;
+  final bool frameRoom;
   final text = StringBuffer();
   final columns = <int>[];
   final sources = <int>[];
@@ -1585,6 +1610,10 @@ final class _Line {
 
   /// [MdScreenLine.blankAt].
   int? blankAt;
+
+  /// [MdScreenLine.frame], and where its aside starts, once drawn.
+  ({int mark, int lead, int start})? frame;
+  int? aside;
 
   /// [chars] from [source] in [ink], each unit a column wide.
   void add(String chars, int source, int ink) {
@@ -1619,8 +1648,18 @@ final class _Line {
     continues: continues,
     table: table,
     ground: ground,
+    frameRoom: frameRoom,
     bars: bars,
     blankAt: blankAt,
+    frame: switch (frame) {
+      null => null,
+      final frame => (
+        mark: frame.mark,
+        lead: frame.lead,
+        aside: aside ?? sources.length,
+        start: frame.start,
+      ),
+    },
   );
 }
 

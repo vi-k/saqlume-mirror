@@ -312,6 +312,176 @@ final class SettingsDeskTests: XCTestCase {
         XCTAssertEqual(next.changes.count, 2, "a start notes nothing twice")
     }
 
+    // MARK: - The numbers of a rule (task 563)
+
+    private let rule = "incidents.host_cpu_sustained"
+    private var opens: String { "\(rule).opens_at" }
+    private var closes: String { "\(rule).closes_at" }
+    private var holds: String { "\(rule).holds_for" }
+
+    private func grade(
+        _ desk: SettingsDesk, _ value: String?, keeping: Bool = false, _ key: String? = nil
+    ) async throws -> SettingsDesk.Outcome {
+        let value = value.map(SettingValue.text)
+        let seen = try await desk.preview(key ?? rule, to: value, keepNumbers: keeping)
+        let done = try await desk.change(key ?? rule, to: value, keepNumbers: keeping) { [author = said()] _ in author }
+        XCTAssertEqual(seen.gone, done.gone, "the preview says which go")
+        return done
+    }
+
+    private func now(_ desk: SettingsDesk, _ keys: String...) async -> [String?] {
+        let values = await desk.values
+        return keys.map { values.value(of: $0)?.literal }
+    }
+
+    /// Without a line the pair would give 70 and the grade 75: the owner said
+    /// both, so both stay.
+    func testANumberEqualToTheGradesIsALineWhereThePairWouldGiveAnother() async throws {
+        let desk = desk()
+        let first = try await set(desk, opens, 80)
+        XCTAssertEqual(first.also?.now, .integer(70))
+        _ = try await set(desk, closes, 75)
+        XCTAssertTrue(try onDisk().contains("\(closes) = 75"))
+        let found = await now(desk, opens, closes)
+        XCTAssertEqual(found, ["80", "75"])
+        // Named as the grade has it, alone, it changes nothing and is no line.
+        let same = try await set(desk, holds, 5)
+        XCTAssertFalse(same.changed)
+        XCTAssertFalse(try onDisk().contains(holds))
+    }
+
+    func testAGradeTakesTheNumbersBackAndOffDoesNot() async throws {
+        let desk = desk()
+        _ = try await set(desk, opens, 60)
+        _ = try await set(desk, holds, 2)
+        var done = try await grade(desk, "off")
+        XCTAssertEqual(done.gone, [])
+        XCTAssertTrue(try onDisk().contains("\(opens) = 60"))
+        // Turned on with them, on the grade they were named over.
+        var stood = await desk.gradeUnderNumbers(of: rule)
+        XCTAssertEqual(stood, .text("medium"))
+        done = try await grade(desk, "medium", keeping: true)
+        XCTAssertEqual(done.gone, [])
+        var found = await now(desk, opens, closes, holds)
+        XCTAssertEqual(found, ["60", "50", "2"])
+
+        // The same grade again, chosen, takes them back.
+        done = try await grade(desk, "medium")
+        XCTAssertEqual(
+            done.gone, [
+                SettingMove(opens, was: .integer(60), now: .integer(85)),
+                SettingMove(closes, was: .integer(50), now: .integer(75)),
+                SettingMove(holds, was: .integer(2), now: .integer(5)),
+            ])
+        found = await now(desk, opens, closes, holds)
+        XCTAssertEqual(found, ["85", "75", "5"])
+        XCTAssertFalse(try onDisk().contains("incidents."))
+        let journal = await desk.journal
+        XCTAssertNil(journal.last(of: opens)?.now)
+        XCTAssertEqual(journal.last(of: opens)?.was, .integer(60))
+        XCTAssertNil(journal.last(of: holds)?.now)
+
+        _ = try await grade(desk, "high")
+        _ = try await set(desk, opens, 60)
+        _ = try await grade(desk, "off")
+        stood = await desk.gradeUnderNumbers(of: rule)
+        XCTAssertEqual(stood, .text("high"))
+        // Back to its default is a grade too.
+        done = try await grade(desk, nil)
+        XCTAssertEqual(done.gone.map(\.key), [opens, closes])
+    }
+
+    /// With the rule off there is no grade to equal.
+    func testANumberOfARuleThatIsOffIsAlwaysALine() async throws {
+        let desk = desk()
+        _ = try await grade(desk, "off")
+        _ = try await set(desk, opens, 85)
+        XCTAssertTrue(try onDisk().contains("\(opens) = 85"))
+        _ = try await grade(desk, "low", keeping: true)
+        let found = await now(desk, opens, closes)
+        XCTAssertEqual(found, ["85", "75"])
+        _ = try await set(desk, opens, nil)
+        let back = await now(desk, opens, closes)
+        XCTAssertEqual(back, ["95", "85"], "the grade in force gives it")
+    }
+
+    /// The owner's own hand in the file: what is written is in force.
+    func testAGradeWrittenByHandTakesNothingBack() async throws {
+        try edit("\(rule) = high\n\(opens) = 60\n")
+        let desk = desk()
+        await desk.look()
+        clock.pass(60)
+        try edit("\(rule) = low\n\(opens) = 60\n")
+        await desk.look()
+        let found = await now(desk, opens, closes, holds)
+        XCTAssertEqual(found, ["60", "50", "5"])
+    }
+
+    /// A grade the owner chose a moment ago is later than words said before
+    /// it, and a number chosen since is not taken back by them either; one
+    /// request may do both.
+    func testOlderWordsUndoNeitherTheGradeNorTheNumbers() async throws {
+        let desk = desk()
+        let earlier = clock.now
+        clock.pass(60)
+        func late(_ key: String, _ value: SettingValue) async throws {
+            let author = said()
+            _ = try await desk.change(key, to: value) { last in
+                if case let .session(_, _, _, wordsAt)? = last?.by, earlier < wordsAt { return nil }
+                return author
+            }
+        }
+        _ = try await grade(desk, "high")
+        do {
+            try await late(opens, .integer(60))
+            XCTFail("goes over the grade chosen since")
+        } catch { XCTAssertEqual(error as? SettingsDesk.Refusal, .ownerWord(rule)) }
+        _ = try await set(desk, opens, 60)
+        XCTAssertEqual(try onDisk().contains("\(opens) = 60"), true, "the words that chose the grade serve")
+        _ = try await grade(desk, nil)
+        let next = self.desk()
+        _ = try await next.change(opens, to: .integer(70), by: said())
+        let named = opens
+        do {
+            _ = try await next.change(rule, to: .text("low")) { last in last?.key == named ? nil : .window }
+            XCTFail("takes back the number named since")
+        } catch { XCTAssertEqual(error as? SettingsDesk.Refusal, .ownerWord(opens)) }
+    }
+
+    /// The urgent mark goes only as far as it has to.
+    func testTheUrgentMarkOfTheChargeKeepsBelowTheOther() async throws {
+        let desk = desk()
+        let (warns, critical) = ("incidents.battery_low.warns_at", "incidents.battery_low.critical_at")
+        var done = try await set(desk, warns, 25)
+        XCTAssertNil(done.also)
+        done = try await set(desk, warns, 8)
+        XCTAssertEqual([done.also?.was, done.also?.now], [.integer(10), .integer(4)])
+        done = try await set(desk, critical, 25)
+        XCTAssertEqual([done.also?.key], [warns])
+        XCTAssertEqual(done.also?.now, .integer(35))
+    }
+
+    /// Two that do not agree in the file: neither is in force.
+    func testNumbersThatDoNotAgreeInTheFile() async throws {
+        try edit("\(opens) = 60\n\(closes) = 70\n")
+        let desk = desk()
+        let found = await now(desk, opens, closes)
+        XCTAssertEqual(found, ["85", "75"])
+        let problems = await desk.problems
+        XCTAssertEqual(problems?.kind, "against")
+    }
+
+    /// The window says whose a number is.
+    func testANumberNamedAsTheGradeHasItIsToldOf() async throws {
+        let desk = desk()
+        _ = try await grade(desk, "off")
+        let heard = Heard()
+        await desk.onMove { keys, _ in await heard.hear(keys.count) }
+        _ = try await set(desk, opens, 85)
+        let told = await heard.values
+        XCTAssertEqual(told, [1])
+    }
+
     /// One who keeps the values for themselves hears those in force at once,
     /// and each change after.
     func testAFollowerHasTheValuesFromTheStart() async throws {

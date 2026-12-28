@@ -374,7 +374,10 @@ final class OwnerShellCommandsTests: XCTestCase {
         XCTAssertEqual(codexReader(file).newSaid(vendor: .codex, sessionID: thread, after: nil, turn: .answered), [
             ConversationSaid(kind: .between, text: "Читаю правила.", at: moment("2026-11-05T06:09:22.403Z")),
             ConversationSaid(kind: .message, text: "Какой вид взять?\n- Короткий\n- Полный",
-                             at: moment("2026-11-05T06:09:24.344Z"), asks: true),
+                             at: moment("2026-11-05T06:09:24.344Z"), asks: true,
+                             ask: CodexAsk(id: "0000", questions: [
+                                 .init(title: "Какой вид взять?", options: ["Короткий", "Полный"]),
+                             ])),
             ConversationSaid(kind: .message, text: "Первая часть готова, продолжаю.",
                              at: moment("2026-12-07T06:29:32.354Z")),
         ])

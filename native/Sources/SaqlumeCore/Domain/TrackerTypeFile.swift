@@ -233,26 +233,8 @@ struct TrackerTypeFile: Equatable, Sendable {
                 signInvalid: signInvalid, colourInvalid: colourInvalid)
             // The intro's type sections are no stage's: they stay in it. Its
             // fields' sections are the type's fields, and no part of it.
-            var keys: Set<String> = []
-            for chunk in title.chunks {
-                if chunk.field {
-                    switch TrackerTypeField.parse(chunk, warn: warn) {
-                    case .field(let field)?:
-                        guard keys.insert(field.key).inserted else {
-                            warn(field.line, Self.declaredTwice(field.key))
-                            continue
-                        }
-                        fields.append(field)
-                    case .drop(let drop)?:
-                        guard keys.insert(drop.key).inserted else {
-                            warn(drop.line, Self.declaredTwice(drop.key))
-                            continue
-                        }
-                        fieldDrops.append(drop)
-                    case nil: break
-                    }
-                    continue
-                }
+            (fields, fieldDrops) = TrackerTypeField.declared(in: title.chunks, warn: warn)
+            for chunk in title.chunks where !chunk.field {
                 if let opened = chunk.typed {
                     warnings.append(TrackerWorkflowReading.strayTypeSection(line: opened.line))
                 }
@@ -295,10 +277,6 @@ struct TrackerTypeFile: Equatable, Sendable {
                 key: key, header: header, intro: intro, document: $0, base: base, markLine: markLine,
                 fields: fields, fieldDrops: fieldDrops)
         }
-    }
-
-    private static func declaredTwice(_ key: String) -> String {
-        "The field \(key) is declared twice in the file; the second is skipped."
     }
 
     /// The sign a `sign` tag names: with the extension `.svg` or `.png` an

@@ -218,7 +218,8 @@ extension LiveHelperDaemon {
     /// clears neither the session's suggestions nor its field.
     ///
     /// So the summary is left as it is, and a session that has said a line
-    /// is told to pass them, by a notice of its own kind
+    /// or passed suggestions, and so has the tool, is told to pass them, by
+    /// a notice of its own kind
     /// (`SummaryStopGuard.noticeTurnMark`): the stop guard sends the turn back
     /// for it only if the session told the owner something in it. Its
     /// suggestions of the turn before do not stand for the report of this
@@ -228,7 +229,7 @@ extension LiveHelperDaemon {
     func noteNoticeTurn(vendor: AgentVendor, sessionID: String) {
         guard vendor != .agy,
               let summary = sessionSummaries.summary(vendor: vendor, ids: [sessionID]),
-              summary.overallAt != nil || summary.nowAt != nil,
+              summary.overallAt != nil || summary.nowAt != nil || summary.suggestionsAt != nil,
               // A session that said it may be ended owes nothing more.
               summary.readyToEndAt == nil,
               summaryDueBox?.read(vendor: vendor, sessionID: sessionID) == nil
@@ -491,7 +492,8 @@ extension LiveHelperDaemon {
                 text, kind: kind, inTheSecondOf: said.at, vendor: vendor, sessionID: sessionID
             ) else { continue }
             sessionConversations.add(
-                kind, text: text, vendor: vendor, sessionID: sessionID, at: said.at, asks: said.asks
+                kind, text: text, vendor: vendor, sessionID: sessionID, at: said.at, asks: said.asks,
+                ask: said.ask
             )
         }
     }

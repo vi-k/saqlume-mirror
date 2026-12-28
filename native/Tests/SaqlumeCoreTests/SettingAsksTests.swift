@@ -39,7 +39,7 @@ final class SettingAsksTests: XCTestCase {
         let new = asks.ask(commands, to: .text("allow"), by: thread("new", on: "window"), why: "two", at: now + 1)
         XCTAssertNotEqual(new.id, old.id)
         XCTAssertEqual(new.why, "two")
-        asks.follow { $0.holder == "codex old" ? "server" : $0.row }
+        asks.follow { $0.session?.holder == "codex old" ? "server" : $0.session?.row }
         XCTAssertEqual(asks.all.map(\.id), [old.id, new.id])
         XCTAssertEqual(asks.all.map { $0.session?.row }, ["server", "window"])
         let again = asks.ask(commands, to: .text("allow"), by: thread("old", on: "server"), why: "three", at: now + 2)
@@ -94,7 +94,7 @@ final class SettingAsksTests: XCTestCase {
         XCTAssertEqual(asks.settle { _ in .text("allow") }, [first])
         XCTAssertEqual(asks.all, [second])
         asks.offer([pictures: .text("deny")], keys: keys, at: now)
-        asks.follow { $0.row == "a" ? "a" : nil }
+        asks.follow { $0.session?.row == "a" ? "a" : nil }
         XCTAssertEqual(asks.all.map(\.key), [pictures])
     }
 

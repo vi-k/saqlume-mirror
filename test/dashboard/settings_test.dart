@@ -1862,7 +1862,9 @@ void main() {
       'data_directory_basename': 'saqlume',
       'service_management_owned_by_ui': true,
     });
-    helper.reply('remove_integrations', <String, Object?>{});
+    helper.reply('remove_integrations', <String, Object?>{
+      'hooks_left': ['/opt/work/claude-2', '/opt/work/codex-2'],
+    });
     await openSettings(
       tester,
       claudeMcp: ClaudeMcpRegistration(
@@ -1885,6 +1887,9 @@ void main() {
     expect(host.calls.map((call) => call.method), contains('unregisterHelper'));
     expect(
       find.text(
+        'saqlume could not read or change the settings in /opt/work/claude-2, '
+        '/opt/work/codex-2, and its hooks may still be there. Take the entries '
+        'with saqlume-hook out by hand.\n'
         'Claude Code still lists the saqlume MCP server. Remove it with: '
         'claude mcp remove --scope user saqlume',
       ),

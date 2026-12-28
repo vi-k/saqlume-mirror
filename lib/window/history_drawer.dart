@@ -26,6 +26,7 @@ import '../console/sent_prompts.dart' show SentPrompt, sentKeyOf, sentPrompts;
 import '../console/session_end_card.dart';
 import '../console/session_words.dart' show HeldTasks;
 import '../core/model/agent_session.dart';
+import '../core/model/codex_question.dart';
 import '../core/model/conversation.dart';
 import '../core/model/pending_picker.dart';
 import '../core/platform/platform_keys.dart';
@@ -77,6 +78,8 @@ class HistoryDrawer extends StatefulWidget {
     this.onOffersPlace,
     this.onAnswerPicker,
     this.onDeclinePicker,
+    this.onAnswerCodex,
+    this.onCodexAnswersBack,
     this.pickerDrafts,
     this.promptDrafts,
     this.keys,
@@ -122,6 +125,16 @@ class HistoryDrawer extends StatefulWidget {
   /// ([ConversationView.onDeclinePicker]); null when it did not reach the
   /// helper.
   final Future<bool?> Function(PendingPicker picker)? onDeclinePicker;
+
+  /// Sends the owner's answers to a question codex asked while it works on
+  /// ([ConversationView.onAnswerCodex]).
+  final Future<bool?> Function(CodexQuestion question, List<String?> answers)?
+  onAnswerCodex;
+
+  /// Has such answers taken back after their card went
+  /// ([ConversationView.onCodexAnswersBack]).
+  final bool Function(CodexQuestion question, List<String?> answers)?
+  onCodexAnswersBack;
 
   /// Where that picker's card keeps its draft over a restart of the window
   /// ([ConversationView.pickerDrafts]).
@@ -702,6 +715,9 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
             heldTasks: widget.heldTasks,
             onAnswerPicker: widget.onAnswerPicker,
             onDeclinePicker: widget.onDeclinePicker,
+            onAnswerCodex: widget.onAnswerCodex,
+            onCodexAnswersBack: widget.onCodexAnswersBack,
+            onKeysToPrompt: _keysToPrompt,
             pickerDrafts: widget.pickerDrafts,
             pickerKeys: _pickerKeys,
             // On the page, a press on them one on the page: History's own

@@ -185,3 +185,39 @@ extension TrackerDocument {
         }
     }
 }
+
+/// What the reviewer of a round is given of its task, as the answer of
+/// `start_review` tells the session (task 575): it had put a change to another
+/// repository into the task as files, and five rounds passed on work the
+/// reviewer never saw.
+struct ReviewerGets: Equatable, Sendable {
+    /// A document accepted at a gate, given as it was accepted.
+    struct Document: Equatable, Sendable {
+        let stage: String
+        let name: String
+        /// The task's file is another now: the reviewer has the older text.
+        let changed: Bool
+    }
+
+    /// The commit the reviewer's clone stands on; nil in a project outside
+    /// git, whose folder is read as it is.
+    let commit: String?
+    /// The files of the task the stage's work is: a design's.
+    let subject: [String]
+    let accepted: [Document]
+
+    /// In English, as all the tools say to an agent.
+    var text: String {
+        let work = commit.map { "a clone of commit \($0.prefix(12))" } ?? "the project's folder as it is"
+        let files =
+            subject + accepted.map {
+                "\($0.name) as accepted at stage \($0.stage)"
+                    + ($0.changed ? ", without what was changed in it since" : "")
+            }
+        return "The reviewer gets \(work), the task's request with the owner's words and answers, and "
+            + (files.isEmpty
+                ? "none of the files put into the task: "
+                : "of the files put into the task only " + files.joined(separator: "; ") + ". No other reaches them: ")
+            + "a change to another repository put there is not reviewed and needs a task of its own."
+    }
+}

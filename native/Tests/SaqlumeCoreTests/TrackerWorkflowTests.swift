@@ -1686,7 +1686,8 @@ final class TrackerWorkflowTests: XCTestCase {
 
     /// The warning of a field declared outside a type's file (task 425).
     private let strayField =
-        "A field is declared under the # heading of a type's file, types/<key>.md; it stays in the text."
+        "A field is declared under the # heading of a type's file, types/<key>.md, or under # Epic of the "
+        + "workflow, before the first stage; it stays in the text."
 
     // A field is declared in a type's own file alone: before any heading and
     // among the task cycle's own lines of `workflow.md` it warns, and its
@@ -1726,6 +1727,76 @@ final class TrackerWorkflowTests: XCTestCase {
         }
         XCTAssertEqual(read.warnings.map(\.line), [3])
         XCTAssertEqual(read.warnings.map(\.message), [strayField])
+    }
+
+    // The sections of fields before the first stage of the epic cycle are an
+    // epic's fields, and show_effective writes them back (task 492).
+    func testTheEpicCycleDeclaresTheFieldsOfAnEpic() throws {
+        let text = """
+            # Task
+            ## Build {id: build}
+            Work.
+            ## Accept {gate}
+            # Epic
+            ### Tickets {field: tickets, text, row}
+            - TT-{n}: https://jira.example/browse/TT-{n}
+            The keys, a comma between.
+            ### Links {field: links, drop}
+            ### Again {field: tickets, date}
+            ## Plan {id: plan}
+            Plan it.
+            """
+        let workflow = parsed(text)
+        XCTAssertEqual(workflow.epicFields.map(\.key), ["tickets"])
+        let field = try XCTUnwrap(workflow.epicFields.first)
+        XCTAssertEqual(field.kind, .text)
+        XCTAssertTrue(field.row)
+        XCTAssertEqual(
+            field.links, [.init(pattern: "TT-{n}", address: "https://jira.example/browse/TT-{n}")])
+        XCTAssertEqual(field.hint, "The keys, a comma between.")
+        XCTAssertEqual(workflow.cycles[.epic]!.stage("plan")!.text, "Plan it.")
+        XCTAssertEqual(workflow.warnings.map(\.line).sorted(), [9, 10], "\(workflow.warnings)")
+
+        for language in AppLanguage.Resolved.allCases {
+            let written = TrackerWorkflowMarkdown.render(workflow, language: language, note: nil)
+            let read = parsed(written)
+            XCTAssertEqual(read.epicFields.map(\.key), ["tickets"], written)
+            XCTAssertEqual(read.epicFields.first?.links, field.links, written)
+            XCTAssertEqual(read.epicFields.first?.hint, field.hint, written)
+            XCTAssertEqual(read.warnings, [], written)
+        }
+    }
+
+    // An addition's fields of an epic lie over the base's as a type's do:
+    // one of a base's key stands in its place, `drop` takes one away, a new
+    // one goes last; without a word of them the base's stand (task 492).
+    func testAnAdditionLaysItsFieldsOfAnEpicOverTheBases() throws {
+        let base = parsed(
+            """
+            # Task
+            ## Build {id: build, gate}
+            # Epic
+            ### Tickets {field: tickets, text}
+            ### Day {field: day, date}
+            ## Plan {id: plan}
+            """)
+        func over(_ epic: String, _ base: TrackerWorkflow) throws -> TrackerWorkflow {
+            try TrackerWorkflowOverlay.parse("<!-- saqlume-workflow: extends -->\n" + epic).get().applied(to: base).get()
+        }
+        let laid = try over(
+            """
+            # Epic
+            ### MR {field: mr, text, row}
+            ### Keys {field: tickets, text, owner}
+            ### {field: day, drop}
+            ### {field: none, drop}
+            """, base)
+        XCTAssertEqual(laid.epicFields.map(\.key), ["tickets", "mr"])
+        XCTAssertEqual(laid.epicFields.map(\.name), ["Keys", "MR"])
+        XCTAssertTrue(laid.epicFields[0].owner)
+        XCTAssertEqual(laid.warnings.map(\.line), [6], "\(laid.warnings)")
+        XCTAssertEqual(laid.cycles[.epic]!.stages.map(\.id), ["plan"])
+        XCTAssertEqual(try over("# Task\n## Build {id: build}\nMore.\n", base).epicFields.map(\.key), ["tickets", "day"])
     }
 
     // A field under a stage, of the task cycle or another, is no type

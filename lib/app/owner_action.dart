@@ -204,6 +204,10 @@ enum OwnerAction {
   /// A question was put away unanswered.
   questionDecline,
 
+  /// A question codex asked while it works on was opened, or with `on`
+  /// folded into its line again: `count` is how many it asks.
+  questionFold,
+
   /// A permission was answered: `option` is the option's place from 1.
   permissionAnswer,
 
@@ -537,6 +541,7 @@ enum ActOf {
   rowCount,
   rowOrder,
   ruleSensitivity,
+  ruleOwnNumbers,
   run,
   runPolicy,
   saveTracker,

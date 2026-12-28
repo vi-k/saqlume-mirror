@@ -381,6 +381,7 @@ void main() {
     Brightness? brightness,
     Map<CompactBlockKind, DrawerColour>? colours,
     bool foldedAtFirst = false,
+    ValueChanged<Uri>? onAddress,
   }) async {
     // The groups of an epic are folded at first (task 525): those not closed
     // unfolded here in every block, unless a case says otherwise, for the
@@ -537,6 +538,7 @@ void main() {
                             book: book,
                             window: window,
                             onOpen: opened.add,
+                            onAddress: onAddress,
                             view: shownView.value ?? rowsView,
                             onAdd: added.add,
                             onSend: onSend,
@@ -5642,6 +5644,65 @@ void main() {
           findsNothing,
         );
       });
+    });
+
+    // Task 492: a number of a row opens its page and not the task; the
+    // words beside it are the row's. An epic has fields of its own.
+    testWidgets('a number of a row opens its page, the rest the task', (
+      tester,
+    ) async {
+      final linked = {
+        ...workflow,
+        'types': [
+          trackerTypeJson(
+            'feature',
+            stages: ['design', 'build', 'acceptance'],
+            fields: [
+              trackerFieldJson(
+                'mr',
+                'text',
+                row: true,
+                links: {
+                  '!{n}': 'https://git.example/app/{n}',
+                  'api!{n}': 'https://git.example/api/{n}',
+                },
+              ),
+            ],
+          ),
+        ],
+        'epic_fields': [
+          trackerFieldJson(
+            'tickets',
+            'text',
+            row: true,
+            links: {'TT-{n}': 'https://jira.example/TT-{n}'},
+          ),
+        ],
+      };
+      final pages = <Uri>[];
+      final (:opened, book: _, added: _, panel: _, cards: _) = await pumpRows(
+        tester,
+        [
+          _item(1, isEpic: true, fields: {'tickets': 'TT-3365'}),
+          _item(2, epic: 1, fields: {'mr': '!2409, api!3362'}),
+        ],
+        workflow: linked,
+        onAddress: pages.add,
+      );
+      expect(said(tester, 'tracker-fields-1'), 'TT-3365');
+      expect(said(tester, 'tracker-fields-2'), '!2409, api!3362');
+      await tester.tapOnText(find.textRange.ofSubstring('api!3362'));
+      await tester.tapOnText(find.textRange.ofSubstring('TT-3365'));
+      await tester.pumpAndSettle();
+      expect(pages, [
+        Uri.parse('https://git.example/api/3362'),
+        Uri.parse('https://jira.example/TT-3365'),
+      ]);
+      expect(opened, isEmpty);
+      await tester.tapOnText(find.textRange.ofSubstring(', '));
+      await tester.pumpAndSettle();
+      expect(opened, [2]);
+      expect(pages, hasLength(2));
     });
 
     testWidgets('the field line stands above the tags', (tester) async {

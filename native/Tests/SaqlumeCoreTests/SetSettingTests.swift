@@ -264,8 +264,12 @@ final class SetSettingTests: XCTestCase {
             guard case let .array(lines) = group else { return [] }
             return lines.compactMap { if case let .string(line) = $0 { line } else { nil } }
         }
-        XCTAssertEqual(lines.count, SettingCatalog.all.count)
-        for spec in SettingCatalog.all {
+        // The numbers of a rule are told of at its own line.
+        let listed = SettingCatalog.all.filter { $0.rule == nil }
+        XCTAssertEqual(lines.count, listed.count)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("incidents.battery_low = ") && $0.hasSuffix("; has numbers") })
+        XCTAssertFalse(lines.contains { $0.hasPrefix("incidents.memory_pressure = ") && $0.hasSuffix("; has numbers") })
+        for spec in listed {
             XCTAssertEqual(lines.filter { $0.hasPrefix(spec.key + " = ") && $0.contains(spec.brief) }.count, 1, spec.key)
         }
         XCTAssertTrue(runs.contains { if case let .string(line) = $0 {
@@ -329,6 +333,86 @@ final class SetSettingTests: XCTestCase {
         guard case let .array(changes)? = all.payload["changes"], case let .object(last)? = changes.first
         else { return XCTFail("\(all.payload)") }
         XCTAssertEqual(last["also"], went)
+    }
+
+    /// «Предупреждай при 60 %»: the number, what goes with it, and what a grade
+    /// chosen later takes back (task 563).
+    func testANumberOfARuleIsNamedAndTheGradeTakesItBack() async throws {
+        let rule = "incidents.host_cpu_sustained"
+        let (opens, closes) = ("\(rule).opens_at", "\(rule).closes_at")
+        func ask(_ key: String, _ value: JSONValue, _ words: String, keeping: Bool = false) async throws -> [String: JSONValue] {
+            try await self.ask(
+                SettingChangeRequest(key: key, value: value, keepNumbers: keeping, quote: words)).payload
+        }
+        func row(_ key: String) async throws -> [String: JSONValue] {
+            let read = try await describe(SettingsQuestion(keys: [rule]))
+            guard case let .array(rows)? = read.payload["settings"] else { return [:] }
+            return rows.lazy.compactMap { if case let .object(row) = $0, row["key"] == .string(key) { row } else { nil } }
+                .first ?? [:]
+        }
+        try await hear("предупреждай о процессоре при 60 %")
+        let named = try await ask(opens, .number(60), "при 60 %")
+        XCTAssertEqual(named["in_effect"], .bool(true))
+        XCTAssertEqual(
+            named["also"], .object(["key": .string(closes), "was": .number(75), "now": .number(50)]))
+        var (found, half) = (try await row(opens), try await row(closes))
+        XCTAssertEqual([found["value"], found["changed"], found["goes_by"]], [.number(60), .bool(true), nil])
+        XCTAssertEqual([half["value"], half["changed"], half["goes_by"]], [.number(50), .bool(false), .string(opens)])
+        found = try await row("\(rule).holds_for")
+        XCTAssertEqual([found["value"], found["goes_by"]], [.number(5), .string(rule)])
+        found = try await row(rule)
+        XCTAssertEqual([found["value"], found["own_grade"]], [.string("medium"), .string("medium")])
+        let all = try await describe()
+        guard case let .object(groups)? = all.payload["groups"], case let .array(lines)? = groups["incidents"]
+        else { return XCTFail("\(all.payload)") }
+        XCTAssertTrue(lines.contains {
+            if case let .string(line) = $0 { line.hasPrefix(rule) && line.hasSuffix("; own numbers: opens_at 60") } else { false }
+        }, "\(lines)")
+
+        // Off keeps them, says what a number of it does, and on again has them.
+        try await hear("выключи процессор")
+        _ = try await ask(rule, .string("off"), "выключи")
+        try await hear("нет, при 65 %")
+        let idle = try await ask(opens, .number(65), "при 65 %")
+        XCTAssertEqual(idle["in_effect"], .bool(false))
+        guard case let .string(why)? = idle["no_effect"] else { return XCTFail("\(idle)") }
+        XCTAssertTrue(why.contains("keep_numbers"), why)
+        found = try await row(rule)
+        XCTAssertEqual([found["value"], found["own_grade"]], [.string("off"), .string("medium")])
+        let on = try await ask(rule, .string("medium"), "при 65 %", keeping: true)
+        XCTAssertNil(on["numbers_gone"])
+        found = try await row(opens)
+        XCTAssertEqual(found["value"], .number(65))
+
+        // The grade, and what it takes back, told to the owner.
+        try await hear("верни среднюю")
+        let back = try await ask(rule, .string("medium"), "верни среднюю")
+        XCTAssertEqual(back["changed"], .bool(true))
+        XCTAssertEqual(back["numbers_gone"], .array([
+            .object(["key": .string(opens), "was": .number(65), "now": .number(85)]),
+            .object(["key": .string(closes), "was": .number(55), "now": .number(75)]),
+        ]))
+        guard case let .string(note)? = back["note"] else { return XCTFail("\(back)") }
+        XCTAssertTrue(note.contains("numbers_gone"), note)
+    }
+
+    /// The owner names gibibytes, and the share of the disk would speak first.
+    func testNoMeasureOfTheDiskLeftDoesNothing() async throws {
+        let words = "о диске не предупреждай ни по гигабайтам, ни по процентам"
+        try await hear(words)
+        let disk = "incidents.low_disk_space"
+        func zero(_ name: String) async throws -> [String: JSONValue] {
+            try await ask(SettingChangeRequest(key: "\(disk).\(name)", value: .number(0), quote: words)).payload
+        }
+        let one = try await zero("warns_percent")
+        XCTAssertEqual(one["in_effect"], .bool(true))
+        XCTAssertEqual(
+            one["effect_was"],
+            .string("an alert with less than 10 GiB or 10% of the disk free, a critical one under 3 GiB or 3% of the disk"))
+        XCTAssertEqual(one["effect_now"], .string("an alert with less than 10 GiB free, a critical one under 3 GiB"))
+        let both = try await zero("warns_gib")
+        XCTAssertEqual(both["in_effect"], .bool(false))
+        XCTAssertEqual(both["no_effect"], .string("both \(disk).warns_gib and \(disk).warns_percent are 0"))
     }
 
     func testTheChangesAreToldTheLatestFirst() async throws {

@@ -110,6 +110,37 @@ final class ChangeSettingTests: XCTestCase {
         XCTAssertEqual(Set(changed), ["app.theme", "agents.take_pictures", "incidents.swap_growth"])
     }
 
+    /// What the window shows of a rule, and how it turns one on with the
+    /// numbers it had (task 563).
+    func testTheRulesAreDescribedWithTheOwnersNumbers() async throws {
+        try await start()
+        let rule = "incidents.battery_low"
+        func described() async throws -> RuleDescription {
+            let answer = try await running.daemon.handle(.describeRules, context: .inProcess)
+            let rules = try ProtocolCodec.decodeDomain(RuleCatalogue.self, from: answer.payload).rules
+            return try XCTUnwrap(rules.first { $0.id == "battery_low" })
+        }
+        var found = try await described()
+        XCTAssertNil(found.ownNumbers)
+        XCTAssertNil(found.ownGrade)
+        _ = try await press(rule, .string("high"))
+        _ = try await press("\(rule).warns_at", .number(40))
+        found = try await described()
+        XCTAssertEqual([found.ownNumbers, found.sensitivity == .high, found.ownGrade == .high], [true, true, true])
+        XCTAssertEqual(found.thresholds.map(\.number), [15, 40, 43])
+        _ = try await press(rule, .string("off"))
+        found = try await described()
+        XCTAssertEqual([found.ownNumbers, found.sensitivity == .off, found.ownGrade == .high], [true, true, true])
+        _ = try await running.daemon.handle(
+            .changeSetting(SettingChangeRequest(key: rule, value: .string("high"), keepNumbers: true)), context: .inProcess)
+        found = try await described()
+        XCTAssertEqual(found.thresholds.map(\.number), [15, 40, 43])
+        _ = try await press(rule, .string("high"))
+        found = try await described()
+        XCTAssertNil(found.ownNumbers)
+        XCTAssertEqual(found.thresholds.map(\.number), [15, 30, 33])
+    }
+
     // MARK: - What follows
 
     /// Sleep is settled with the change, before any cycle, whoever made it.

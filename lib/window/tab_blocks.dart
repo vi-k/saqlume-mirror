@@ -19,14 +19,13 @@ final List<CompactBlockKind> movableBlocks = List.unmodifiable([
 /// The blocks of each tab before the owner moves any: the machine's in
 /// Health, the incidents first, the console's project's checkouts in Source
 /// Control, its tasks in Tracker, its routines in Routines, its queues in
-/// Queues.
+/// Queues, those of the machine under them.
 const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   PanelTab.health: [
     CompactBlockKind.alerts,
     CompactBlockKind.charts,
     CompactBlockKind.processes,
     CompactBlockKind.devices,
-    CompactBlockKind.loadDesk,
   ],
   PanelTab.explorer: [
     CompactBlockKind.openFiles,
@@ -55,7 +54,11 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
     CompactBlockKind.trackerRoutine,
     CompactBlockKind.trackerRoutineArchive,
   ],
-  PanelTab.queues: [CompactBlockKind.queues],
+  PanelTab.queues: [
+    CompactBlockKind.queues,
+    CompactBlockKind.loadDesk,
+    CompactBlockKind.deviceQueues,
+  ],
 };
 
 /// The blocks under the agents on the left, and those of each tab that
@@ -89,7 +92,8 @@ typedef TabBlocks = ({
 /// tracker block, [CompactBlockKind.trackerBacklog]) wherever it is; such a layout
 /// also has its Releases and In progress put in the order of task 125 over
 /// the Backlog, once, when the three stand on one side — the Deferred it
-/// does not name is the sign of it ([_trackerInNewOrder]). None of the rest
+/// does not name is the sign of it ([_trackerInNewOrder]). The project's
+/// queues come first in their tab, over the machine's. None of the rest
 /// is to be changed in place.
 TabBlocks arrangedBlocks(
   Iterable<CompactBlockKind> left,
@@ -159,7 +163,8 @@ TabBlocks arrangedBlocks(
       }
       final home = into.putIfAbsent(PanelTab.homeOf(kind), () => []);
       if (kind == CompactBlockKind.alerts ||
-          kind == CompactBlockKind.openFiles) {
+          kind == CompactBlockKind.openFiles ||
+          kind == CompactBlockKind.queues) {
         home.insert(0, kind);
         continue;
       }
@@ -197,18 +202,18 @@ void _trackerInNewOrder(List<List<CompactBlockKind>> sides) {
   }
 }
 
-/// [tabs] of a layout written before task 522 with the routines out of the
-/// Tracker tab, for the tab of their own: once ([WindowLayout.fromJson]), by the
-/// owner's «сделай отдельную вкладку для сценариев». On the left or in any
-/// other tab they were put by the owner and stay.
-Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> routinesOutOfTracker(
+/// [tabs] of a layout written before [moved] had a new home with it out of
+/// [home], its tab till then: once ([WindowLayout.fromJson]). On the left or in
+/// any other tab it was put by the owner and stays.
+Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> blockOutOfTab(
   Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs,
-) => [
+  CompactBlockKind moved, {
+  required PanelTab home,
+}) => [
   for (final MapEntry(key: tab, value: blocks) in tabs)
     MapEntry(tab, [
       for (final kind in blocks)
-        if (tab != PanelTab.tracker || kind != CompactBlockKind.trackerRoutine)
-          kind,
+        if (tab != home || kind != moved) kind,
     ]),
 ];
 

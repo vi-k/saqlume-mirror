@@ -213,6 +213,10 @@ final class HookEventFieldTests: XCTestCase {
                 cwd: "/Users/me/saqlume"
             ),
             HookEvent(
+                vendor: .codex, event: "UserPromptSubmit", sessionID: "session-1", cwdBasename: "saqlume",
+                timestamp: moment, prompt: "Yes", question: "Which?", answeredQuestions: ["name"]
+            ),
+            HookEvent(
                 vendor: .claude, event: "PreToolUse", sessionID: "session-1", cwdBasename: "saqlume",
                 timestamp: moment, run: HeavyRunCall(nil)
             ),
@@ -236,13 +240,15 @@ final class HookEventFieldTests: XCTestCase {
         // who began it (task 318), the session's model (task 329), and who
         // cut a turn (task 189), the pictures sent with the words (task
         // 401), the folder it stands in (task 453), the run of a Bash
-        // call (task 463), and what the end of a turn left out (task 529).
+        // call (task 463), what the end of a turn left out (task 529), and
+        // codex's questions the owner answered (task 518).
         let payload = try HookEvent.withEveryField.payload()
 
         XCTAssertEqual(
             payload[HookEvent.ignorableKey],
             .array([
-                .string("asked_tool"), .string("asked_what"), .string("compaction"), .string("cwd"), .string("failure"),
+                .string("answered_questions"), .string("asked_tool"), .string("asked_what"),
+                .string("compaction"), .string("cwd"), .string("failure"),
                 .string("failure_text"), .string("interrupt_source"), .string("model"), .string("out_tasks"),
                 .string("pictures"), .string("process"), .string("resumed"), .string("run"), .string("silent"),
                 .string("timers"),
@@ -305,7 +311,8 @@ extension HookEvent {
         outTasks: ["b1a2"],
         timers: 1,
         silent: true,
-        resumed: true
+        resumed: true,
+        answeredQuestions: ["name"]
         )
         event.process = HookEvent.Process(ProcessIdentity(pid: 4242, startTime: 7, uid: getuid()))
         return event

@@ -407,6 +407,78 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
             "\(doc().entries.map(\.text))")
     }
 
+    /// The session hears what the reviewer gets (task 575): a file put into
+    /// the task is none of it, and an accepted document goes as accepted.
+    func testTheSessionIsToldWhatTheReviewerGets() async throws {
+        let desk = try await working("design", entered: "design", more: [("mode", "auto")])
+        put("design.md", "решение")
+        put("sheet.html", "лист")
+        try await ReviewFlow.layDesignReviewed(taskFile(), zone: zone, desk: desk)
+        func gets(_ n: Int) async throws -> ReviewerGets {
+            let index = await desk.index()
+            let item = try XCTUnwrap(index.item(1))
+            return await desk.reviewerGets(n, of: item, doc: doc())
+        }
+        _ = try await desk.apply(
+            .agentStage(
+                number: 1, by: a, stage: "plan", skip: nil, workflow: gated, expecting: nil,
+                files: ["design.md", "sheet.html"]))
+        for stage in ["build", "review"] {
+            _ = try await desk.apply(
+                .agentStage(number: 1, by: a, stage: stage, skip: nil, workflow: workflow, expecting: nil))
+        }
+        put("sheet.html", "лист, правка")
+        put("other-repository.patch", "+ строка")
+        let head = commit("work")
+        _ = try await desk.apply(brief(files: nil, workflow: workflow))
+
+        let given = try await gets(1)
+        XCTAssertEqual(
+            given,
+            ReviewerGets(
+                commit: head, subject: [],
+                accepted: [
+                    .init(stage: "design", name: "design.md", changed: false),
+                    .init(stage: "design", name: "sheet.html", changed: true),
+                ]))
+        XCTAssertTrue(given.text.contains(head.prefix(12)), given.text)
+        XCTAssertTrue(
+            given.text.contains(
+                "of the files put into the task only design.md as accepted at stage design; sheet.html as accepted at "
+                    + "stage design, without what was changed in it since."), given.text)
+        XCTAssertFalse(given.text.contains("other-repository.patch"))
+
+        // A round that goes on after its gate is passed anew, with the sheet
+        // as it is now and a document of another name: its package is as it
+        // was, and so is the answer.
+        var anew = doc()
+        anew.setAcceptedFiles(
+            [
+                TrackerAcceptedFile(stage: "design", name: "sheet.html", blob: blob("лист, правка"), byOwner: true),
+                TrackerAcceptedFile(stage: "design", name: "other.md", blob: blob("другое"), byOwner: true),
+            ], of: "design")
+        let index = await desk.index()
+        let after = await desk.reviewerGets(1, of: try XCTUnwrap(index.item(1)), doc: anew)
+        XCTAssertEqual(
+            after.accepted,
+            [
+                .init(stage: "design", name: "sheet.html", changed: true),
+                .init(stage: "design", name: "design.md", changed: false),
+            ])
+    }
+
+    func testOnDesignTheReviewerGetsTheFilesNamed() async throws {
+        let desk = try await working("design", entered: "design")
+        put("design.md", "решение")
+        put("notes.txt", "черновик")
+        _ = try await desk.apply(brief())
+        let index = await desk.index()
+        let item = try XCTUnwrap(index.item(1))
+        let given = await desk.reviewerGets(1, of: item, doc: doc())
+        XCTAssertEqual(given.subject, ["design.md"])
+        XCTAssertEqual(given.accepted, [])
+    }
+
     /// The owner's words since are in the summary of the task, so the brief
     /// asked for anew is another, and the one before stays as it was.
     func testABriefAskedForAnewIsAnotherAndTheOldOneStays() async throws {

@@ -435,8 +435,9 @@ final class MidTurnAnswerGuardTests: XCTestCase {
             due: due, language: .ru,
             answer: MidTurnAnswerGuard(language: .ru, timeZone: TimeZone(identifier: "UTC")!)
         )
-        func reason() throws -> String? {
-            guard let output = stopGuard.answer(vendor: .claude, input: try run.input(event: "Stop")) else { return nil }
+        func reason(active: Bool = false) throws -> String? {
+            guard let output = stopGuard.answer(
+                vendor: .claude, input: try run.input(event: "Stop", active: active)) else { return nil }
             let object = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
             XCTAssertEqual(object["decision"] as? String, "block")
             return object["reason"] as? String
@@ -458,6 +459,15 @@ final class MidTurnAnswerGuardTests: XCTestCase {
         // of 2026-12-07).
         XCTAssertFalse(both.contains("ни слова"), both)
         XCTAssertTrue(both.contains("Ответ владельцу напиши после этого вызова, последним сообщением хода."), both)
+
+        // Another message while the turn sent back goes on: its end asks for
+        // the answer too, once.
+        try due.put("due", vendor: .claude, sessionID: "session-1")
+        let again = try XCTUnwrap(try reason(active: true))
+        XCTAssertTrue(again.contains("в чате так и нет твоего ответа"), again)
+        XCTAssertFalse(again.contains("ни слова"), again)
+        XCTAssertTrue(again.contains("suggestions"), again)
+        XCTAssertNil(try reason(active: true))
 
         try run.write([Self.prompt("разбери"), Self.queued("сколько?"), Self.say("Семь.")])
         XCTAssertNil(try reason())

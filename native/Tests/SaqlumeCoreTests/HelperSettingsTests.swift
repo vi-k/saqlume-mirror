@@ -11,7 +11,7 @@ final class HelperSettingsTests: XCTestCase {
             HelperSettings.fields.map(\.key).sorted(),
             SettingCatalog.all.map(\.key)
                 .filter { ![Setting.runsAtOnce.key, Setting.runsExtra.key].contains($0) && !SettingCatalog.isOfWindow($0) }
-                .filter { key in !SettingCatalog.ofHelper.contains { $0.key == key } }
+                .filter { key in !(SettingCatalog.ofHelper + SettingCatalog.incidentNumbers).contains { $0.key == key } }
                 .sorted())
         XCTAssertEqual(
             HelperSettings.ofState.map(\.key),

@@ -112,6 +112,25 @@ String formatBytes(AppLocalizations words, int bytes) {
   return '${value.toStringAsFixed(digits)} ${units[unit]}';
 }
 
+/// [bytes] somebody set: [formatBytes], but with as many digits, up to two,
+/// as it takes to say that number and no other: `1.46 GB` for 1500 MB.
+String formatSetBytes(AppLocalizations words, int bytes) {
+  final units = words.bytePrefixes.split(' ');
+  var value = bytes.toDouble();
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  for (final (digits, places) in const [(0, 1), (1, 10)]) {
+    if (digits == 0 && value < 100 && unit > 0) continue;
+    if ((value * places - (value * places).round()).abs() < 1e-6) {
+      return '${value.toStringAsFixed(digits)} ${units[unit]}';
+    }
+  }
+  return '${value.toStringAsFixed(2)} ${units[unit]}';
+}
+
 /// A count of tokens as Claude Code writes it in `/context`, in any language:
 /// `850`, `1.2K`, `123K`, `1M`, `1.5M`. Thousands and millions are decimal,
 /// and a tenth stands only below ten of the unit, where it still says
@@ -199,6 +218,16 @@ String formatDuration(AppLocalizations words, Duration length) {
   return hours == 0
       ? words.durationDays(days)
       : words.durationDaysHours(days, hours);
+}
+
+/// A [length] somebody set: [formatDuration], but with the seconds of less
+/// than an hour, `10 s` and `1 min 30 s`.
+String formatSetDuration(AppLocalizations words, Duration length) {
+  final seconds = length.inSeconds % Duration.secondsPerMinute;
+  if (seconds == 0 || length.inHours > 0) return formatDuration(words, length);
+  return length.inMinutes == 0
+      ? words.durationSeconds(seconds)
+      : words.durationMinutesSeconds(length.inMinutes, seconds);
 }
 
 /// [formatDuration] that keeps its minutes past a day: «2 д 3 ч 14 мин»

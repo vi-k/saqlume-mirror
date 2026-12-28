@@ -1,0 +1,339 @@
+{
+  "comment": "What a search of the tracker finds by its fields (task 492): the helper's TrackerSearchTests and the window's test/tracker/tracker_search_test.dart read each of cases, an item of number, title and values searched by query, against the fields type_file declares, which the summary carries as fields. A field not declared is not looked at.",
+  "type_file": "# Перенос\nПеренос из Jira.\n\n### Тикеты {field: tickets, text, row}\n- TT-{n}: https://jira.example/browse/TT-{n}\nКлючи Jira через запятую.\n\n### MR {field: mr, text, row}\n- !{n}: https://git.example/app/-/merge_requests/{n}\n- api!{n}: https://git.example/api/-/merge_requests/{n}\n- Правила: https://git.example/rules\n\n### День {field: day, date}\n\n### Где {field: where, choices}\n- p12: Продакшен 12\n- dev: Стенд\n\n## Реализация {id: build, gate}\nСделай.\n",
+  "fields": [
+    {
+      "key": "tickets",
+      "name": "Тикеты",
+      "kind": "text",
+      "options": [],
+      "links": [
+        {
+          "pattern": "TT-{n}",
+          "address": "https://jira.example/browse/TT-{n}"
+        }
+      ],
+      "row": true,
+      "owner": false,
+      "hint": "Ключи Jira через запятую."
+    },
+    {
+      "key": "mr",
+      "name": "MR",
+      "kind": "text",
+      "options": [],
+      "links": [
+        {
+          "pattern": "!{n}",
+          "address": "https://git.example/app/-/merge_requests/{n}"
+        },
+        {
+          "pattern": "api!{n}",
+          "address": "https://git.example/api/-/merge_requests/{n}"
+        }
+      ],
+      "row": true,
+      "owner": false,
+      "hint": "- Правила: https://git.example/rules"
+    },
+    {
+      "key": "day",
+      "name": "День",
+      "kind": "date",
+      "options": [],
+      "row": false,
+      "owner": false,
+      "hint": ""
+    },
+    {
+      "key": "where",
+      "name": "Где",
+      "kind": "choices",
+      "options": [
+        {
+          "key": "p12",
+          "name": "Продакшен 12"
+        },
+        {
+          "key": "dev",
+          "name": "Стенд"
+        }
+      ],
+      "row": false,
+      "owner": false,
+      "hint": ""
+    }
+  ],
+  "cases": [
+    {
+      "query": "",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": true
+    },
+    {
+      "query": "  ",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": true
+    },
+    {
+      "query": "#7",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": true
+    },
+    {
+      "query": "7",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": true
+    },
+    {
+      "query": " 7 ",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": true
+    },
+    {
+      "query": "#8",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": false
+    },
+    {
+      "query": "8",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": false
+    },
+    {
+      "query": "12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "!12"
+      },
+      "finds": true
+    },
+    {
+      "query": "#12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "!12"
+      },
+      "finds": false
+    },
+    {
+      "query": "+12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "!12"
+      },
+      "finds": false
+    },
+    {
+      "query": "12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "!123"
+      },
+      "finds": false
+    },
+    {
+      "query": "12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "!312"
+      },
+      "finds": false
+    },
+    {
+      "query": "12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "day": "2026-12-28"
+      },
+      "finds": false
+    },
+    {
+      "query": "28",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "day": "2026-12-28"
+      },
+      "finds": false
+    },
+    {
+      "query": "12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "tickets": "выкат 2026-12-28 в 12:30, версия 1.12"
+      },
+      "finds": false
+    },
+    {
+      "query": "12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "tickets": "выкат 2026-12-28, TT-12"
+      },
+      "finds": true
+    },
+    {
+      "query": "3367",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "tickets": "TT-3365, TT-3367"
+      },
+      "finds": true
+    },
+    {
+      "query": "3367",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "!3367."
+      },
+      "finds": true
+    },
+    {
+      "query": "3367",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "https://git.example/app/-/merge_requests/3367"
+      },
+      "finds": true
+    },
+    {
+      "query": "3367",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "https://git.example/app/2026/3367"
+      },
+      "finds": false
+    },
+    {
+      "query": "12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "where": "p12"
+      },
+      "finds": false
+    },
+    {
+      "query": "p12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "where": "p12"
+      },
+      "finds": true
+    },
+    {
+      "query": "продакшен",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "where": "p12, dev"
+      },
+      "finds": true
+    },
+    {
+      "query": "стенд",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "where": "DEV"
+      },
+      "finds": true
+    },
+    {
+      "query": "стенд",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "where": "p12"
+      },
+      "finds": false
+    },
+    {
+      "query": "tt-33",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "tickets": "TT-3365"
+      },
+      "finds": true
+    },
+    {
+      "query": "TT-3365",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "tickets": "tt-3365"
+      },
+      "finds": true
+    },
+    {
+      "query": "2026-12",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "day": "2026-12-28"
+      },
+      "finds": true
+    },
+    {
+      "query": "ЭКРАН",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": true
+    },
+    {
+      "query": "кнопка",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {},
+      "finds": false
+    },
+    {
+      "query": "TT-9",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "former": "TT-9"
+      },
+      "finds": false
+    },
+    {
+      "query": "9",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "former": "TT-9"
+      },
+      "finds": false
+    }
+  ]
+}

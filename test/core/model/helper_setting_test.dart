@@ -18,8 +18,11 @@ void main() {
       'protocol/fixtures/requests/change_setting.jsonl',
     ).readAsLinesSync())
       if ((jsonDecode(line) as Map)['payload']
-          case {'key': final String key, 'value': final Object value}
-          when WindowSetting.named(key) == null)
+          case {'key': final String key, 'value': final Object value} &&
+              final Map payload
+          // A rule turned on with the owner's numbers: the test of its row.
+          when WindowSetting.named(key) == null &&
+              !payload.containsKey('keep_numbers'))
         (key, value),
   ];
 

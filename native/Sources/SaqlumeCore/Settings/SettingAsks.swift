@@ -48,14 +48,14 @@ struct SettingAsk: Equatable, Sendable {
     }
 }
 
-/// The asks that wait. Those of the sessions live as long as the helper; those
-/// of the file are read out of it anew.
+/// The asks that wait. Those of the sessions are kept with the state, over a
+/// restart of the helper too: a session is told not to ask again while one
+/// waits (task 594). Those of the file are read out of it anew.
 struct SettingAsks: Equatable, Sendable {
     /// What a reason may take of the plaque.
     static let longestReason = 300
 
-    /// Tells this helper's asks from those of the one before, which the window
-    /// may still show.
+    /// Tells the asks this helper took from those of the one before.
     let mark: String
     private var count = 0
     private var ofSessions: [SettingAsk] = []
@@ -91,6 +91,15 @@ struct SettingAsks: Equatable, Sendable {
         return ask
     }
 
+    /// The sessions' asks, for the state to keep.
+    var kept: [KeptSettingAsk] { ofSessions.compactMap(KeptSettingAsk.init) }
+
+    /// Takes up what the helper before this one kept.
+    mutating func recall(_ kept: [KeptSettingAsk]) { ofSessions = kept.compactMap(\.ask) }
+
+    /// Whether `ask` was taken by a helper before this one.
+    func isRecalled(_ ask: SettingAsk) -> Bool { ask.session != nil && !ask.id.hasPrefix("s\(mark)-") }
+
     /// What the settings file proposes now, in the order of `keys`: a line
     /// written otherwise is another ask, one that stands keeps its place.
     mutating func offer(_ offered: [String: SettingValue], keys: [String], at now: Date) {
@@ -112,9 +121,9 @@ struct SettingAsks: Equatable, Sendable {
 
     /// Puts each ask on the row its session is on now; one that `row` finds on
     /// none is gone, and its ask with it.
-    mutating func follow(_ row: (SettingAsk.Session) -> String?) {
+    mutating func follow(_ row: (SettingAsk) -> String?) {
         ofSessions = ofSessions.compactMap { ask in
-            guard var session = ask.session, let now = row(session) else { return nil }
+            guard var session = ask.session, let now = row(ask) else { return nil }
             session.row = now
             return SettingAsk(
                 id: ask.id, key: ask.key, value: ask.value, asker: .session(session), why: ask.why, at: ask.at)

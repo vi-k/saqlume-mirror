@@ -65,6 +65,12 @@ enum ConversationEntryKind: String, Codable, Equatable, Sendable {
     /// A window built before it passes it over, as a helper built before it
     /// drops it from the book's file.
     case pictures
+    /// A turn of codex's ended with no words of its own: the owner cut it,
+    /// it said nothing at its end, or codex was closed. No text, and the
+    /// window shows nothing for it: the questions codex asked in the turn
+    /// are not open after it (`openAsks`, task 518). Passed over as
+    /// [pictures] is.
+    case stopped
 }
 
 /// One message of a session's conversation, as its hook gave it.
@@ -76,6 +82,12 @@ struct ConversationEntry: Codable, Equatable, Sendable {
     /// than its message: `true` or nothing, and written only so — a helper
     /// or a window built before it passes the field over (task 403).
     var asks: Bool?
+    /// The questions of such a one, for the window to answer them: a helper
+    /// or a window built before it passes the field over (task 518).
+    var ask: CodexAsk?
+    /// Of a prompt that answers codex's questions: the names of those it
+    /// answers (`CodexAsk.name`). Passed over as [ask] is.
+    var answers: [String]?
     /// The names of the pictures sent with a prompt, or of an entry of
     /// [ConversationEntryKind.pictures], in the conversation's folder of
     /// pictures (`SessionConversationBook.picturesFolder`), in the order of
@@ -273,12 +285,54 @@ final class SessionConversationBook: @unchecked Sendable {
     /// but for a prompt with [pictures], the names `keepPictures` gave.
     func add(
         _ kind: ConversationEntryKind, text: String, vendor: AgentVendor, sessionID: String, at moment: Date,
-        asks: Bool = false, pictures: [String] = []
+        asks: Bool = false, ask: CodexAsk? = nil, answers: [String]? = nil, pictures: [String] = []
     ) {
         add(
             kind, text: text, vendor: vendor, sessionID: sessionID, at: moment, unlessSaid: false, asks: asks,
-            pictures: pictures
+            ask: ask, answers: answers, pictures: pictures
         )
+    }
+
+    /// The turn codex goes on with in the session's conversation is over
+    /// with no words of its own ([ConversationEntryKind.stopped]). Written
+    /// whether a question of it is open or not: one asked right before may
+    /// be read from codex's log after this. None in a conversation not
+    /// begun, nor twice over; nor, but for a turn the owner [cut], where the
+    /// book holds no word since the end it knows: that end stands.
+    func turnStopped(vendor: AgentVendor, sessionID: String, cut: Bool, at moment: Date) {
+        let key = Self.key(vendor, sessionID)
+        lock.withLock {
+            guard var conversation = kept[key], let last = conversation.entries.last, last.kind != .stopped
+            else { return }
+            let sinceEnd = conversation.entries.reversed().prefix { !Self.ends.contains($0.kind) }
+            guard cut || sinceEnd.contains(where: { ![.suggestions, .now, .task].contains($0.kind) }) else { return }
+            append(ConversationEntry(kind: .stopped, text: Self.noWords, at: moment), to: &conversation, key: key)
+        }
+    }
+
+    /// What says a turn is over.
+    private static let ends: Set<ConversationEntryKind> = [.answer, .failure, .cut, .stopped]
+
+    /// The questions of codex's in the session's conversation the owner may
+    /// still answer, by the call they came with, the earliest first, the
+    /// latest `PendingCodexQuestion.mostBytes` of them: codex lets go of one by
+    /// its answer, which names it, and of all as the turn ends — no other
+    /// message of the owner's takes one away, unlike the call to him
+    /// ([openQuestions]).
+    func openAsks(sessionID: String) -> [PendingCodexQuestion] {
+        let entries = lock.withLock { kept[Self.key(.codex, sessionID)]?.entries ?? [] }
+        guard entries.contains(where: { $0.ask != nil }) else { return [] }
+        func second(_ entry: ConversationEntry) -> TimeInterval { floor(entry.at.timeIntervalSince1970) }
+        let ended = entries.filter { Self.ends.contains($0.kind) }.map(second).max()
+        let answered = Set(entries.flatMap { $0.answers ?? [] })
+        return PendingCodexQuestion.fitting(
+            entries.filter { $0.ask != nil && second($0) > ended ?? -.infinity }
+                .sorted { $0.at < $1.at }
+                .compactMap { entry in
+                    entry.ask.flatMap {
+                        PendingCodexQuestion($0, sessionID: sessionID, at: entry.at, answered: answered)
+                    }
+                })
     }
 
     /// Copies of the pictures at [paths], sent with a prompt of the session,
@@ -486,7 +540,8 @@ final class SessionConversationBook: @unchecked Sendable {
 
     private func add(
         _ kind: ConversationEntryKind, text: String, vendor: AgentVendor, sessionID: String, at moment: Date,
-        unlessSaid: Bool, sinceAnswer: Bool = false, asks: Bool = false, pictures: [String] = []
+        unlessSaid: Bool, sinceAnswer: Bool = false, asks: Bool = false, ask: CodexAsk? = nil,
+        answers: [String]? = nil, pictures: [String] = []
     ) {
         // The owner's message keeps the marks of a picker's questions, which
         // the window inks (`SessionSummary.questionStart`). A prompt of
@@ -509,7 +564,7 @@ final class SessionConversationBook: @unchecked Sendable {
                 return
             }
             let entry = ConversationEntry(
-                kind: kind, text: text, at: moment, asks: asks ? true : nil,
+                kind: kind, text: text, at: moment, asks: asks ? true : nil, ask: ask, answers: answers,
                 pictures: pictured ? pictures : nil
             )
             append(entry, to: &conversation, key: key)

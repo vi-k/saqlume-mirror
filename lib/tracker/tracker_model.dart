@@ -1538,6 +1538,7 @@ final class TrackerWorkflowRef {
     this.defaultType = TrackerTypeKey.feature,
     this.shortName,
     this.sessionFields,
+    this.epicFields = const [],
   });
 
   factory TrackerWorkflowRef.fromJson(Map<String, Object?> json) {
@@ -1571,6 +1572,7 @@ final class TrackerWorkflowRef {
         final List<Object?> keys => List.unmodifiable(keys.whereType<String>()),
         _ => null,
       },
+      epicFields: _fieldDecls(json['epic_fields']),
     );
   }
 
@@ -1585,6 +1587,10 @@ final class TrackerWorkflowRef {
   /// null from a helper of before task 533, which takes no short name of the
   /// window either.
   final List<String>? sessionFields;
+
+  /// The fields an epic has, declared under the workflow's `# Эпик` (task
+  /// 492); none from a helper of before it.
+  final List<TrackerTypeFieldDecl> epicFields;
 
   /// The stages of the cycle of a task and of an epic, in order. A task's
   /// is the cycle of the workflow's `# Задача`, the [TrackerStageMark.except]
@@ -1701,6 +1707,12 @@ final class TrackerWorkflowRef {
       };
 }
 
+/// The fields a type or the epics have, as the helper's summary lists them.
+List<TrackerTypeFieldDecl> _fieldDecls(Object? json) => List.unmodifiable([
+  for (final field in (json as List<Object?>? ?? const []))
+    if (field is Map<String, Object?>) ?TrackerTypeFieldDecl.fromJson(field),
+]);
+
 /// The stages of a cycle as the helper lists them, each with a key.
 List<TrackerStageMark> trackerStageMarks(Object? value) => List.unmodifiable([
   for (final stage in (value as List<Object?>? ?? const []))
@@ -1799,11 +1811,7 @@ final class TrackerTypeInfo {
       },
       // None from a helper from before task 425; a field of a kind this
       // build does not know is left out.
-      fields: List.unmodifiable([
-        for (final field in (json['fields'] as List<Object?>? ?? const []))
-          if (field is Map<String, Object?>)
-            ?TrackerTypeFieldDecl.fromJson(field),
-      ]),
+      fields: _fieldDecls(json['fields']),
     );
   }
 

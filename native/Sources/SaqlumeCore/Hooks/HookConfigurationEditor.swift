@@ -166,6 +166,9 @@ struct HookConfigurationEditor {
     /// whole state, rewritten by every session it starts.
     private let claudeConfigURL: URL
     private let agyHooksURL: URL
+    /// The one agent whose files these are, for a folder of settings of its
+    /// own; nil for the usual files of all.
+    private let only: AgentVendor?
     private let now: () -> Date
     private let beforeReplace: (URL) throws -> Void
     private let beforeStageArtifact: (URL, HookConfigurationArtifactKind) throws -> Void
@@ -181,6 +184,7 @@ struct HookConfigurationEditor {
         // its owner has trusted, and Saqlume knows nothing of which folders those
         // are; this one is read wherever agy runs.
         agyHooksURL = homeDirectory.appendingPathComponent(".gemini/config/hooks.json")
+        only = nil
         now = Date.init
         beforeReplace = { _ in }
         beforeStageArtifact = { _, _ in }
@@ -211,11 +215,29 @@ struct HookConfigurationEditor {
             .deletingLastPathComponent()
             .appendingPathComponent(".claude.json")
         self.agyHooksURL = agyHooksURL
+        only = nil
         self.now = now
         self.beforeReplace = beforeReplace
         self.beforeStageArtifact = beforeStageArtifact
         self.beforeRename = beforeRename
         self.beforeDirectorySync = beforeDirectorySync
+    }
+
+    /// The files of [vendor] alone in a folder of settings of its own, the
+    /// one `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names (task 590). Claude Code
+    /// keeps its servers inside such a folder, not beside it.
+    init(folder: URL, of vendor: AgentVendor) {
+        codexHooksURL = folder.appendingPathComponent("hooks.json")
+        codexConfigURL = folder.appendingPathComponent("config.toml")
+        claudeSettingsURL = folder.appendingPathComponent("settings.json")
+        claudeConfigURL = folder.appendingPathComponent(".claude.json")
+        agyHooksURL = folder.appendingPathComponent("hooks.json")
+        only = vendor
+        now = Date.init
+        beforeReplace = { _ in }
+        beforeStageArtifact = { _, _ in }
+        beforeRename = { _, _ in }
+        beforeDirectorySync = { _ in }
     }
 
     /// Writes this vendor's hooks at `bridgeURL`, and for Claude does to its
@@ -258,7 +280,10 @@ struct HookConfigurationEditor {
         let configuration: Data
         let standing: [OwnedHandler]
         do {
-            guard case let .existing(data, _) = try snapshot(at: configurationURL) else {
+            // Codex in a folder of settings of its own reads its hooks through
+            // a link, and so is it judged; writing goes past no link.
+            let read = only == .codex ? configurationURL.resolvingSymlinksInPath() : configurationURL
+            guard case let .existing(data, _) = try snapshot(at: read) else {
                 return HookConfigurationReading(state: .absent, configPath: path)
             }
             configuration = data
@@ -679,7 +704,8 @@ struct HookConfigurationEditor {
     /// one Saqlume recognises without writing anything of its own into it, and
     /// then installing has to fail out loud rather than guess at a file.
     private func configurationURL(for vendor: AgentVendor) -> URL? {
-        switch vendor {
+        guard only == nil || only == vendor else { return nil }
+        return switch vendor {
         case .codex: codexHooksURL
         case .claude: claudeSettingsURL
         case .agy: agyHooksURL

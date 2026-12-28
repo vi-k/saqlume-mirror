@@ -5,12 +5,13 @@ import '../../app/action_log.dart';
 import '../../app/formatting.dart';
 import '../../core/model/adb_facts.dart';
 import '../../core/model/device_lease.dart';
-import '../../core/model/helper_numbers.dart';
 import '../../core/model/ios_facts.dart';
 import '../../l10n/app_localizations.dart';
 import '../compact_block.dart';
 import 'agent_marks.dart';
 import 'agents_block.dart';
+import 'lease_presses.dart';
+import 'names_apart.dart';
 import 'platform_mark.dart';
 
 /// What a row of the devices block is about: a phone the adb server lists, or
@@ -206,6 +207,7 @@ class DevicesBlock extends StatefulWidget {
     this.pinned = const {},
     this.problems = const {},
     this.underWay,
+    this.leaseUnderWay,
     this.onHover,
     this.onSwitchToWifi,
     this.onConnectAgain,
@@ -291,6 +293,11 @@ class DevicesBlock extends StatefulWidget {
 
   /// Which press on that row is still waiting for its answer, if any.
   final AdbPress? Function(String key)? underWay;
+
+  /// Whether a press on the lease of a phone, by [PhoneOnRow.identity], is on
+  /// its way, whichever row or block it was made in: its lease buttons rest,
+  /// so that a second press does not go after the first.
+  final bool Function(String device)? leaseUnderWay;
 
   /// Which phone the pointer is on, as the row last saw it. The card is drawn
   /// by the panel in the window's overlay beside the side, so the block only
@@ -529,18 +536,10 @@ class _DevicesBlockState extends State<DevicesBlock> {
   /// An emulator is counted by its port instead: `emulator -read-only` runs
   /// one AVD twice, both answer with its name, and the AVD, which is the
   /// identity its lease goes by, would leave two rows saying the same.
-  Map<String, String> _names(List<PhoneOnRow> phones) {
-    final met = <String, Set<String>>{};
-    for (final phone in phones) {
-      met.putIfAbsent(_nameOf(phone), () => <String>{}).add(_who(phone));
-    }
-    return {
-      for (final phone in phones)
-        phone.key: met[_nameOf(phone)]!.length > 1
-            ? _named(_nameOf(phone), _who(phone))
-            : _nameOf(phone),
-    };
-  }
+  Map<String, String> _names(List<PhoneOnRow> phones) => namesApart([
+    for (final phone in phones)
+      (key: phone.key, name: _nameOf(phone), identity: _who(phone)),
+  ]);
 
   /// What [_names] tells [phone] from its namesakes by: its identity, or a
   /// running emulator's port.
@@ -548,11 +547,6 @@ class _DevicesBlockState extends State<DevicesBlock> {
     DeviceOnRow(:final device) when device.isEmulator => device.serial,
     _ => phone.identity,
   };
-
-  /// A phone the server prints no model for is already called by its serial,
-  /// and saying it twice says nothing the second time.
-  static String _named(String name, String identity) =>
-      identity == name ? name : '$name · $identity';
 
   String _nameOf(PhoneOnRow phone) => switch (phone) {
     DeviceOnRow(:final device) => device.name,
@@ -631,22 +625,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
       switch (widget.underWay?.call(key)) {
         final press? => CompactRow(
           key: ValueKey('adb-under-way-$key'),
-          label: switch (press) {
-            AdbPress.toWifi => words.adbPressToWifi,
-            AdbPress.connectAgain => words.adbPressConnectAgain,
-            AdbPress.forget => words.adbPressForget,
-            AdbPress.disconnect => words.adbPressDisconnect,
-            AdbPress.startServer => words.adbPressStartServer,
-            AdbPress.prepare => words.adbPressPrepare,
-            AdbPress.pair => words.adbPressPair,
-            AdbPress.takeLease => words.adbPressTakeLease,
-            AdbPress.releaseLease => words.adbPressReleaseLease,
-            AdbPress.handOverLease => words.adbPressHandOverLease,
-            AdbPress.showEmulator => words.adbPressShowEmulator,
-            AdbPress.startEmulator => words.adbPressStartEmulator,
-            AdbPress.showSimulator => words.adbPressShowEmulator,
-            AdbPress.startSimulator => words.adbPressStartSimulator,
-          },
+          label: adbPressWords(words, press),
           dimmed: true,
           wraps: true,
         ),
@@ -1131,7 +1110,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
   /// The press on the phone's lease: «Отпустить» on a held phone, whoever
   /// holds it, and «Занять» on a free one. A live session's phone, where the
   /// panel wires them, has the three ways to take it back instead
-  /// ([_takeBackActions]).
+  /// ([leasePresses]).
   ///
   /// After the presses of the row's own kind, which keep their order and the
   /// place the hand finds them in —
@@ -1146,21 +1125,22 @@ class _DevicesBlockState extends State<DevicesBlock> {
     final words = AppLocalizations.of(context)!;
     final device = phone.identity;
     final pressKey = _pressKey(phone);
+    VoidCallback? press(VoidCallback act) =>
+        _leaseBusy(device) ? null : _press(pressKey, act);
     if (widget.leases[device] case final lease?) {
-      if (_takeBackActions(context, lease, pressKey) case final back?) {
-        return back;
-      }
       final drop = widget.onDropLease;
-      if (drop == null) return const [];
-      return [
-        RowAction.sign(
-          key: Key('lease-drop-$device'),
-          sign: _button(context, AgentSign.padlockCrossed),
-          tooltip: words.rowActionReleaseLease,
-          act: const Act(OwnerAction.devicePress, what: ActOf.leaseDrop),
-          onPressed: _press(pressKey, () => drop(device, pressKey)),
-        ),
-      ];
+      final seize = widget.onSeizeLease;
+      final handOver = widget.onHandOverLease;
+      return leasePresses(
+        context,
+        lease,
+        press: press,
+        onDrop: drop == null ? null : () => drop(device, pressKey),
+        onSeize: seize == null ? null : () => seize(device, pressKey),
+        onHandOver: handOver == null
+            ? null
+            : (to) => handOver(device, pressKey, to),
+      );
     }
     final take = widget.onTakeLease;
     if (take == null) return const [];
@@ -1174,68 +1154,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
         sign: _button(context, AgentSign.padlockSolid),
         tooltip: words.rowActionTakeLease,
         act: const Act(OwnerAction.devicePress, what: ActOf.leaseTake),
-        onPressed: _press(pressKey, () => take(device, pressKey)),
-      ),
-    ];
-  }
-
-  /// The three ways to take back a phone a live session holds
-  /// (`rowActionSeizeLease`, `rowActionHandOverLease`,
-  /// `rowActionHandOverToQueue`), and the first alone while a hand-over runs: the owner
-  /// may still change his mind and take it now. Nothing — the plain release
-  /// stands — for the owner's own lease, a session that ended (nobody is
-  /// left to finish) and a panel that wired none of them.
-  List<Widget>? _takeBackActions(
-    BuildContext context,
-    DeviceLease lease,
-    String pressKey,
-  ) {
-    final seize = widget.onSeizeLease;
-    final handOver = widget.onHandOverLease;
-    if (seize == null || handOver == null) return null;
-    if (lease.holder case SessionHolder(live: true)) {
-    } else {
-      return null;
-    }
-    final words = AppLocalizations.of(context)!;
-    final device = lease.device;
-    Widget button(
-      String key,
-      ActOf what,
-      AgentSign sign,
-      String tip,
-      VoidCallback press,
-    ) => RowAction.sign(
-      key: Key('$key-$device'),
-      sign: _button(context, sign),
-      tooltip: tip,
-      act: Act(OwnerAction.devicePress, what: what),
-      onPressed: _press(pressKey, press),
-    );
-    final now = button(
-      'lease-seize',
-      ActOf.leaseSeize,
-      AgentSign.padlockSolid,
-      words.rowActionSeizeLease,
-      () => seize(device, pressKey),
-    );
-    if (lease.handover != null) return [now];
-    final handover = HelperNumbers.of(context, HelperNumber.handoverMinutes);
-    return [
-      now,
-      button(
-        'lease-hand-over',
-        ActOf.leaseHandOver,
-        AgentSign.hourglass,
-        words.rowActionHandOverLease(handover),
-        () => handOver(device, pressKey, HandoverTarget.owner),
-      ),
-      button(
-        'lease-release-after',
-        ActOf.leaseToQueue,
-        AgentSign.padlockCrossed,
-        words.rowActionHandOverToQueue(handover),
-        () => handOver(device, pressKey, HandoverTarget.queue),
+        onPressed: press(() => take(device, pressKey)),
       ),
     ];
   }
@@ -1505,7 +1424,29 @@ class _DevicesBlockState extends State<DevicesBlock> {
   }
 
   bool _busy(String key) => widget.underWay?.call(key) != null;
+
+  /// Whether a press on the lease of [device] is on its way, here or in the
+  /// block of the device queues.
+  bool _leaseBusy(String device) => widget.leaseUnderWay?.call(device) ?? false;
 }
+
+/// What a press on a phone is doing, while its answer is on the way.
+String adbPressWords(AppLocalizations words, AdbPress press) => switch (press) {
+  AdbPress.toWifi => words.adbPressToWifi,
+  AdbPress.connectAgain => words.adbPressConnectAgain,
+  AdbPress.forget => words.adbPressForget,
+  AdbPress.disconnect => words.adbPressDisconnect,
+  AdbPress.startServer => words.adbPressStartServer,
+  AdbPress.prepare => words.adbPressPrepare,
+  AdbPress.pair => words.adbPressPair,
+  AdbPress.takeLease => words.adbPressTakeLease,
+  AdbPress.releaseLease => words.adbPressReleaseLease,
+  AdbPress.handOverLease => words.adbPressHandOverLease,
+  AdbPress.showEmulator => words.adbPressShowEmulator,
+  AdbPress.startEmulator => words.adbPressStartEmulator,
+  AdbPress.showSimulator => words.adbPressShowEmulator,
+  AdbPress.startSimulator => words.adbPressStartSimulator,
+};
 
 /// The colour of a held phone's lock, by whose the lease is: a session's in
 /// the colour the panel says a session's name in ([sessionColour]), the owner's in the blue of

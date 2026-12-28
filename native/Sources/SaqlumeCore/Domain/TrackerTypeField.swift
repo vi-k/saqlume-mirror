@@ -19,6 +19,15 @@ struct TrackerTypeField: Equatable, Sendable {
         let name: String
     }
 
+    /// How a number of a `text` value opens (task 492), a line
+    /// `- TT-{n}: https://…/TT-{n}`: `{n}` of [pattern] is its digits, the
+    /// rest its letters, and they take the place of each `{n}` of [address],
+    /// a page of the web. The window finds them in a value.
+    struct Link: Equatable, Sendable {
+        let pattern: String
+        let address: String
+    }
+
     let key: String
     /// The section's heading, the key when it has none.
     let name: String
@@ -34,9 +43,15 @@ struct TrackerTypeField: Equatable, Sendable {
     let hint: String
     /// The line of the section's heading.
     let line: Int
+    /// The links of a `text` field, in the order written; none for the
+    /// others.
+    var links: [Link] = []
 
     /// The most options a field has.
     static let mostOptions = 40
+
+    /// The most links a field has.
+    static let mostLinks = 10
 
     /// What a field's section reads as: a field, or `drop`, a field of the
     /// base taken away.
@@ -133,9 +148,24 @@ struct TrackerTypeField: Equatable, Sendable {
         let listed = kind == .choice || kind == .choices
         var options: [Option] = []
         var hint: [String] = []
+        var links: [Link] = []
         var overflowed = false
         for (offset, text) in chunk.lines.dropFirst().enumerated() {
             let at = line + 1 + offset
+            if kind == .text, let read = link(text) {
+                switch read {
+                case .failure(let why):
+                    warn(at, why.message + "; the line is read as the hint.")
+                    hint.append(text)
+                case .success(let link) where links.contains(where: { $0.pattern == link.pattern }):
+                    warn(at, "The link \(link.pattern) is given twice; the second is skipped.")
+                case .success where links.count == mostLinks:
+                    if !overflowed { warn(at, "A field takes at most \(mostLinks) links; the rest are skipped.") }
+                    overflowed = true
+                case .success(let link): links.append(link)
+                }
+                continue
+            }
             guard listed, text.hasPrefix("- ") else {
                 hint.append(text)
                 continue
@@ -179,7 +209,60 @@ struct TrackerTypeField: Equatable, Sendable {
         return .field(
             TrackerTypeField(
                 key: key, name: title.isEmpty ? key : title, kind: kind, options: options, row: row, owner: owner,
-                hint: TrackerWorkflowScan.joined(hint), line: line))
+                hint: TrackerWorkflowScan.joined(hint), line: line, links: links))
+    }
+
+    /// Why a line of a link is none.
+    private struct BadLink: Error {
+        let message: String
+    }
+
+    /// The link of [text], a line `- <pattern>: <address>` with an address
+    /// of the web, or why it is none; nil for a line that declares none: any
+    /// other, and one with no `{n}` at all, which a file of before task 492
+    /// may have as its hint.
+    private static func link(_ text: String) -> Result<Link, BadLink>? {
+        guard text.hasPrefix("- "), let colon = text.range(of: ": ") else { return nil }
+        let pattern = text[..<colon.lowerBound].dropFirst(2).trimmingCharacters(in: .whitespaces)
+        let address = text[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+        let lowered = address.lowercased()
+        guard lowered.hasPrefix("http://") || lowered.hasPrefix("https://") else { return nil }
+        let numbers = pattern.components(separatedBy: "{n}").count - 1
+        guard numbers > 0 || address.contains("{n}") else { return nil }
+        guard numbers == 1, !pattern.contains(where: \.isWhitespace) else {
+            return .failure(BadLink(message: "The link \"\(pattern)\" needs one {n} and no spaces before its colon"))
+        }
+        guard address.contains("{n}") else {
+            return .failure(BadLink(message: "The address of the link \(pattern) has no {n}"))
+        }
+        guard !address.contains(where: \.isWhitespace),
+            let host = URLComponents(string: address.replacingOccurrences(of: "{n}", with: "1"))?.host, !host.isEmpty
+        else { return .failure(BadLink(message: "The address of the link \(pattern) is no address of the web")) }
+        return .success(Link(pattern: pattern, address: address))
+    }
+
+    /// The fields the sections of [chunks] declare, in the order written,
+    /// and those they drop, each key once: the lines under the `#` heading of
+    /// a type's file, and of the epic cycle of a workflow (task 492).
+    static func declared(
+        in chunks: [TrackerWorkflowChunk], warn: TrackerWorkflowReading.Warn
+    ) -> (own: [TrackerTypeField], drops: [TrackerTypeFieldDrop]) {
+        var own: [TrackerTypeField] = []
+        var drops: [TrackerTypeFieldDrop] = []
+        var keys: Set<String> = []
+        func first(_ key: String, _ line: Int) -> Bool {
+            if keys.insert(key).inserted { return true }
+            warn(line, "The field \(key) is declared twice in the file; the second is skipped.")
+            return false
+        }
+        for chunk in chunks where chunk.field {
+            switch parse(chunk, warn: warn) {
+            case .field(let field)?: if first(field.key, field.line) { own.append(field) }
+            case .drop(let drop)?: if first(drop.key, drop.line) { drops.append(drop) }
+            case nil: break
+            }
+        }
+        return (own, drops)
     }
 }
 
@@ -219,15 +302,15 @@ extension TrackerTypeField {
 
     /// [fields] held to a type's limits (task 425): the first `mostFields`,
     /// the `row` tag of those past the first `mostRows` in a row taken off.
-    /// [warn] names each field cut or untagged.
+    /// [warn] names each field cut or untagged, [owner] whose they are.
     static func limited(
-        _ fields: [TrackerTypeField], warn: (_ field: TrackerTypeField, _ message: String) -> Void
+        _ fields: [TrackerTypeField], of owner: String = "A type", warn: (_ field: TrackerTypeField, _ message: String) -> Void
     ) -> [TrackerTypeField] {
         var kept: [TrackerTypeField] = []
         var rows = 0
         for field in fields {
             guard kept.count < mostFields else {
-                warn(field, "A type has at most \(mostFields) fields; the field \(field.key) is skipped.")
+                warn(field, "\(owner) has at most \(mostFields) fields; the field \(field.key) is skipped.")
                 continue
             }
             guard field.row else {
@@ -237,7 +320,7 @@ extension TrackerTypeField {
             guard rows < mostRows else {
                 warn(
                     field,
-                    "A type shows at most \(mostRows) fields in its row; the field \(field.key) loses its row tag.")
+                    "\(owner) shows at most \(mostRows) fields in its row; the field \(field.key) loses its row tag.")
                 kept.append(field.withoutRow)
                 continue
             }
@@ -249,7 +332,8 @@ extension TrackerTypeField {
 
     private var withoutRow: TrackerTypeField {
         TrackerTypeField(
-            key: key, name: name, kind: kind, options: options, row: false, owner: owner, hint: hint, line: line)
+            key: key, name: name, kind: kind, options: options, row: false, owner: owner, hint: hint, line: line,
+            links: links)
     }
 }
 

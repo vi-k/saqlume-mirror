@@ -253,6 +253,7 @@ enum HelperCommand: Equatable {
                     "data": .string(done.places.data.path), "trashed": .bool(done.trashed),
                 ]
                 if let left = done.telegramLeft { object["telegram_left"] = .string(left) }
+                if !done.hooksLeft.isEmpty { object["hooks_left"] = .array(done.hooksLeft.map(JSONValue.string)) }
                 if done.claudeServer == .left { object["claude_server_left"] = .bool(true) }
                 return Said(out: encode(object))
             }
@@ -267,6 +268,11 @@ enum HelperCommand: Equatable {
                 out += "Left: Telegram was on, and no secret store answered to remove its token.\n"
                     + "  If one holds it, delete \"\(tokenEntry)\".\n"
             default: break
+            }
+            if !done.hooksLeft.isEmpty {
+                out += "Left: hooks may still stand in these folders, whose settings cannot be read or changed.\n"
+                    + "  Take the entries with saqlume-hook out by hand:\n"
+                    + done.hooksLeft.map { "  \(HostWords.tilde($0, home: home.path))\n" }.joined()
             }
             if done.claudeServer == .left {
                 out += "Left: Claude Code still lists the saqlume MCP server. Remove it with:\n  \(claudeRemoval)\n"

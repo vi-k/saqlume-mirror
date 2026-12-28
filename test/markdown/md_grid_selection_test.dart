@@ -148,7 +148,7 @@ void main() {
     (String, String) both(MdLayout layout, int from) {
       final to = layout.doc.text.length;
       return (
-        mdCopyShown(layout, MdSelection(from, to, bars: true)),
+        mdCopyShown(layout, MdSelection(from, to, on: MdStart.bars)),
         mdCopyShown(layout, MdSelection(from, to)),
       );
     }
@@ -194,7 +194,7 @@ void main() {
       expect(starts, isNot(contains(from)), reason: 'the start is inside');
       final rest = '│ ${narrow.doc.text.substring(from)}';
       for (final doc in [narrow, wide]) {
-        expect(mdCopyShown(doc, MdSelection(from, to, bars: true)), rest);
+        expect(mdCopyShown(doc, MdSelection(from, to, on: MdStart.bars)), rest);
       }
     });
 
@@ -210,7 +210,7 @@ void main() {
           expect(lines.join('\n'), withBars);
           expect(left, without);
           // Not when the selection ends before it.
-          final one = MdSelection(2, text.indexOf('one') + 3, bars: true);
+          final one = MdSelection(2, text.indexOf('one') + 3, on: MdStart.bars);
           expect(mdCopyShown(doc, one), '│ one');
         }
       }
@@ -228,7 +228,7 @@ void main() {
           MdSelection(
             mdCaretAt(doc, from.$1, from.$2),
             mdCaretAt(doc, to.$1, to.$2),
-            bars: mdOnBars(doc.line(from.$1), from.$2),
+            on: mdStartOn(doc.line(from.$1), from.$2),
           ),
         );
         return [for (final l in said.split('\n')) l.trimRight()].join('\n');
@@ -257,10 +257,171 @@ void main() {
     test('are the start of a press on them or left of them', () {
       final line = framed('> a').line(0);
       expect(line.text, '⏺ │ a');
-      expect(mdOnBars(line, 0), isTrue);
-      expect(mdOnBars(line, 2.9), isTrue);
-      expect(mdOnBars(line, 3.1), isFalse);
-      expect(mdOnBars(framed('a').line(0), 0), isFalse);
+      expect(mdStartOn(line, 1.1), MdStart.bars);
+      expect(mdStartOn(line, 2.9), MdStart.bars);
+      expect(mdStartOn(line, 3.1), MdStart.words);
+      expect(mdStartOn(framed('> a\n\n> b').line(2), 0), MdStart.bars);
+    });
+  });
+
+  // The owner's words of 2026-12-27, of `⏺` and the other marks: «если
+  // выделение начинается с них, то выделать и копировать и вместе с ними,
+  // и отступами. если без них - то и без отступов».
+  group("a message's mark", () {
+    /// Messages of [texts], a mark and a time each.
+    MdLayout messages(List<String> texts, {int columns = 40, int room = 0}) {
+      final frames = <MdFrame>[];
+      var at = 0;
+      for (final text in texts) {
+        frames.add(MdFrame(start: at, mark: '⏺', aside: '18:55', room: room));
+        at += text.length + 2;
+      }
+      return MdLayout(
+        MdDoc.parse(texts.join('\n\n'), frames: frames),
+        look: MdLook.text,
+        columns: columns,
+      );
+    }
+
+    /// What is copied of all of [layout] from each start.
+    (String, String, String) each(MdLayout layout) {
+      String from(MdStart on) =>
+          mdCopyShown(layout, MdSelection(0, layout.doc.text.length, on: on));
+      return (from(MdStart.words), from(MdStart.bars), from(MdStart.marks));
+    }
+
+    test('goes with every message and its indent, or with none', () {
+      expect(each(messages(['one\n\nmore', 'two'])), (
+        'one\n\nmore\n\ntwo',
+        'one\n\nmore\n\ntwo',
+        '⏺ one\n\n  more\n\n⏺ two',
+      ));
+    });
+
+    test('takes the bars of a quote with it, and no bar takes it', () {
+      expect(each(messages(['a\n\n> b', '> c'])), (
+        'a\n\nb\n\nc',
+        'a\n\n│ b\n\n│ c',
+        '⏺ a\n\n  │ b\n\n⏺ │ c',
+      ));
+    });
+
+    test('leaves the markers and the indents of a list to the text', () {
+      expect(each(messages(['a\n\n- b\n  - c', '1. d'])), (
+        'a\n\n- b\n  - c\n\n1. d',
+        'a\n\n- b\n  - c\n\n1. d',
+        '⏺ a\n\n  - b\n    - c\n\n⏺ 1. d',
+      ));
+    });
+
+    test('leaves the common indent of code out', () {
+      final (words, _, marks) = each(messages(['a\n\n```\n  b\n\n    c\n```']));
+      expect(words, 'a\n\nb\n\n  c');
+      expect(marks, '⏺ a\n\n  b\n\n    c');
+    });
+
+    test('goes with a table, whose time stays out', () {
+      final (words, _, marks) = each(messages(['| abc |\n|---|\n| b |', 'c']));
+      expect(words, '┌─────┐\n│ abc │\n├─────┤\n│ b   │\n└─────┘\n\nc');
+      expect(
+        marks,
+        '⏺ ┌─────┐\n  │ abc │\n  ├─────┤\n  │ b   │\n  └─────┘\n\n⏺ c',
+      );
+    });
+
+    test('goes from its line over the room for pictures', () {
+      final doc = messages(['one', 'two'], room: 2);
+      expect(doc.line(0).text, startsWith('⏺ '));
+      final (words, _, marks) = each(doc);
+      expect(words, isNot(contains('⏺')));
+      expect(words, isNot(contains('18:55')));
+      expect('⏺'.allMatches(marks), hasLength(2));
+      expect(marks, startsWith('⏺'));
+      expect(marks, isNot(contains('18:55')));
+    });
+
+    test('is copied with no lines of the room for pictures', () {
+      final (words, bars, marks) = each(messages(['one', 'two'], room: 3));
+      expect(words, 'one\n\ntwo');
+      expect(bars, 'one\n\ntwo');
+      expect(marks, '⏺ \n  one\n\n⏺ \n  two');
+    });
+
+    test('over the room for pictures starts its own message, not the one '
+        'before', () {
+      const table = '| a |\n|---|\n| b |';
+      final doc = messages([table, 'two'], room: 3);
+      final two = doc.doc.text.indexOf('two');
+      final head = [
+        for (var i = 0; i < doc.lineCount; i++)
+          if (doc.line(i).text.startsWith('⏺')) i,
+      ].last;
+      for (var line = head; line < head + 3; line++) {
+        for (final column in [0.5, 1.5, 30.0]) {
+          expect(mdCaretAt(doc, line, column), two, reason: '$line $column');
+        }
+      }
+      final selection = mdWholeTables(
+        doc.doc,
+        MdSelection(
+          mdCaretAt(doc, head, 0.5),
+          doc.doc.text.length,
+          on: mdStartOn(doc.line(head), 0.5),
+        ),
+      );
+      expect(mdCopyShown(doc, selection), '⏺ \n  two');
+      // Dragged down to the picture, the message before is all there is.
+      expect(
+        mdCopyShown(doc, mdWholeTables(doc.doc, MdSelection(0, two))),
+        isNot(contains('two')),
+      );
+    });
+
+    test('stands once before a line the room wraps', () {
+      final doc = messages(['one two three four five'], columns: 16);
+      expect(doc.lineCount, greaterThan(1));
+      expect(each(doc).$3, '⏺ one two three four five');
+    });
+
+    test('is the start of a press on it, not beside it nor under it', () {
+      final doc = messages(['one\n\nmore']);
+      expect(mdStartOn(doc.line(0), 0.9), MdStart.marks);
+      expect(mdStartOn(doc.line(0), 1.1), MdStart.words);
+      expect(mdStartOn(doc.line(2), 0), MdStart.words);
+      expect(mdStartOn(messages(['> a']).line(0), 0.5), MdStart.marks);
+    });
+
+    // What is painted is what is copied: a wrap's lead alone is not, as the
+    // copy joins it to the line before.
+    test('and all else is painted as it is copied', () {
+      final doc = messages([
+        'a\n\n- b\n  - c\n\n> d\n>\n> - e',
+        '| f |\n|---|\n| g |',
+        '- h\n\n  ```\n  i\n\n    j\n  ```',
+      ]);
+      for (final on in MdStart.values) {
+        for (final (from, to) in [(0, doc.doc.text.length), (0, 9), (6, 30)]) {
+          final selection = mdWholeTables(
+            doc.doc,
+            MdSelection(from, to, on: on),
+          );
+          final indents = mdCommonIndents(doc, selection);
+          int? before;
+          final painted = StringBuffer();
+          for (var i = 0; i < doc.lineCount; i++) {
+            final taken = mdTaken(doc, i, selection, indents, before);
+            before = taken.before;
+            for (var u = 0; u < taken.units.length; u++) {
+              if (taken.units[u]) painted.write(doc.line(i).text[u]);
+            }
+          }
+          expect(
+            mdCopyShown(doc, selection).replaceAll('\n', ''),
+            '$painted',
+            reason: '$selection',
+          );
+        }
+      }
     });
   });
 

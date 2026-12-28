@@ -557,7 +557,9 @@ extension LiveHelperDaemon {
         if let number = page.number {
             return answer(archive.row(number).map { [Self.archiveRowObject($0)] } ?? [], next: nil)
         }
-        let found = Self.archivePage(archive.search(page.query ?? "", limit: nil), from: page.cursor ?? 0)
+        let choice = trackerWorkflow(project: desk.project)
+        let found = Self.archivePage(archive.search(page.query ?? "", limit: nil, declared: Self.archivedFields(in: choice)),
+            from: page.cursor ?? 0)
         return answer(found.rows, next: found.next)
     }
 
@@ -773,15 +775,18 @@ extension LiveHelperDaemon {
         let notes = index.notes.map(JSONValue.string) ?? .null
 
         if let archive {
-            let found = try Self.sessionArchive(of: index).search(archive, limit: Self.trackerArchiveSearchRows)
             let choice = trackerWorkflow(project: project)
+            let found = try Self.sessionArchive(of: index).search(
+                archive, limit: Self.trackerArchiveSearchRows, declared: Self.archivedFields(in: choice))
             return HelperRouteResponse(type: "tracker_archive_search", payload: [
                 "rows": .array(found.map { Self.sessionArchiveRow($0, choice: choice) }), "notes": notes,
             ])
         }
         if let deferred {
-            let found = index.deferredTasks(matching: deferred, limit: Self.trackerArchiveSearchRows)
             let choice = trackerWorkflow(project: project)
+            let found = index.deferredTasks(matching: deferred, limit: Self.trackerArchiveSearchRows) {
+                TrackerDesk.declaredFields(ofEpic: false, type: $0.type, in: choice) ?? []
+            }
             return HelperRouteResponse(type: "tracker_deferred_search", payload: [
                 "rows": .array(found.map { Self.compact($0, in: index, choice: choice) }), "notes": notes,
             ])
@@ -878,6 +883,8 @@ extension LiveHelperDaemon {
             // The keys add_task and set_type take (task 424), and the
             // fields of each (task 425).
             "types": Self.sessionTypes(choice),
+            // And those of an epic (task 492).
+            "epic_fields": .array(choice.workflow.epicFields.map(Self.fieldSummary)),
         ]
         if let caller { payload["you"] = .string(caller.holder) }
         return HelperRouteResponse(type: "tracker_overview", payload: payload)
@@ -1515,23 +1522,30 @@ extension LiveHelperDaemon {
         }
         if let origin = item.routineOrigin { fields["routine"] = .string(origin.value) }
         // The fields of its type it has values of (task 425), with [choice].
-        if let choice { fields.merge(sessionFields(item.fields, type: item.type, in: choice)) { $1 } }
+        if let choice { fields.merge(sessionFields(item.fields, ofEpic: item.isEpic, type: item.type, in: choice)) { $1 } }
         return .object(fields)
     }
 
-    /// The values of the fields of a task of [type] in [choice] its header
-    /// has, [raw], as a session reads them (task 425): `fields`, a value of
+    /// The fields an archive's row is searched by (task 492): its type's, an
+    /// epic's own.
+    static func archivedFields(in choice: TrackerWorkflowChoice) -> (TrackerArchiveRow) -> [TrackerTypeField] {
+        { TrackerDesk.declaredFields(ofEpic: $0.kind == .epic, type: $0.type, in: choice) ?? [] }
+    }
+
+    /// The values of the fields of a task of [type] in [choice], or of an
+    /// epic ([ofEpic]), its header has, [raw], as a session reads them (task 425): `fields`, a value of
     /// `choices` a list of keys and of the others a string, and
     /// `field_problems`, why a value does not do, which `fields` carries as
     /// written; each left out with none. A field the type does not declare
     /// is not shown.
     static func sessionFields(
-        _ raw: [String: String], type: TrackerTaskType?, in choice: TrackerWorkflowChoice
+        _ raw: [String: String], ofEpic: Bool, type: TrackerTaskType?, in choice: TrackerWorkflowChoice
     ) -> [String: JSONValue] {
-        guard !raw.isEmpty, let declared = TrackerDesk.typeChoice(of: type, in: choice) else { return [:] }
+        guard !raw.isEmpty, let declared = TrackerDesk.declaredFields(ofEpic: ofEpic, type: type, in: choice)
+        else { return [:] }
         var fields: [String: JSONValue] = [:]
         var problems: [String: JSONValue] = [:]
-        for field in declared.fields {
+        for field in declared {
             guard let value = raw[field.key] else { continue }
             switch field.reading(value) {
             case .value(.null): continue
@@ -1556,7 +1570,7 @@ extension LiveHelperDaemon {
             object["fields"] = nil
             payload["item"] = .object(object)
         }
-        payload.merge(sessionFields(item.fields, type: item.type, in: choice)) { $1 }
+        payload.merge(sessionFields(item.fields, ofEpic: item.isEpic, type: item.type, in: choice)) { $1 }
     }
 
     /// A row of the archive as a session's search reads it: the index's
@@ -1564,7 +1578,7 @@ extension LiveHelperDaemon {
     static func sessionArchiveRow(_ row: TrackerArchiveRow, choice: TrackerWorkflowChoice) -> JSONValue {
         guard case var .object(object) = archiveRowObject(row) else { return archiveRowObject(row) }
         object["fields"] = nil
-        object.merge(sessionFields(row.fields, type: row.type, in: choice)) { $1 }
+        object.merge(sessionFields(row.fields, ofEpic: row.kind == .epic, type: row.type, in: choice)) { $1 }
         return .object(object)
     }
 
@@ -3479,6 +3493,8 @@ extension LiveHelperDaemon {
             // cycle, or `{releases: none}`, they do not.
             "releases": .bool(choice.workflow.releases == .accumulate),
             "types": .array(types),
+            // The fields an epic has (task 492).
+            "epic_fields": .array(choice.workflow.epicFields.map(fieldSummary)),
             "default_type": TrackerDesk.offeredTypes(choice).first.map { .string($0.rawValue) } ?? .null,
             // The project's own short name, null without one, and the keys
             // of the fields a task's session goes by before it (task 533).
@@ -3489,10 +3505,11 @@ extension LiveHelperDaemon {
 
     /// A field a type declares as the window's summary and a session's
     /// `types` carry it (task 425, `protocol/fixtures/tracker-type-fields.json`):
-    /// its key, name, kind, options with their names, whether it stands in
+    /// its key, name, kind, options with their names, the links of a text's
+    /// numbers when there are some (task 492), whether it stands in
     /// the row, whether the owner alone sets it, and its hint.
     static func fieldSummary(_ field: TrackerTypeField) -> JSONValue {
-        .object([
+        var summary: [String: JSONValue] = [
             "key": .string(field.key),
             "name": .string(field.name),
             "kind": .string(field.kind.rawValue),
@@ -3500,7 +3517,12 @@ extension LiveHelperDaemon {
             "row": .bool(field.row),
             "owner": .bool(field.owner),
             "hint": .string(field.hint),
-        ])
+        ]
+        if !field.links.isEmpty {
+            summary["links"] = .array(
+                field.links.map { .object(["pattern": .string($0.pattern), "address": .string($0.address)]) })
+        }
+        return .object(summary)
     }
 
     /// The project's own file of [type]: its `.tracker/types/<key>.md`,
@@ -3706,9 +3728,9 @@ struct TrackerTaskView: Sendable {
         if row.kind == .task {
             item.release = row.release
             item.alsoIn = row.alsoIn.isEmpty ? nil : row.alsoIn
-            // The values of its fields as its header keeps them (task 425).
-            item.fields = doc.fields
         }
+        // The values of its fields as its header keeps them (tasks 425, 492).
+        if row.kind == .task || row.kind == .epic { item.fields = doc.fields }
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
     }
 

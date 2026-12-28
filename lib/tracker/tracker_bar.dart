@@ -87,6 +87,7 @@ class TrackerBarButton extends StatefulWidget {
     required this.tip,
     this.menu = false,
     this.lit = false,
+    this.grows = false,
     this.onTap,
     this.quiet,
   });
@@ -95,6 +96,10 @@ class TrackerBarButton extends StatefulWidget {
   final String tip;
   final bool menu;
   final bool lit;
+
+  /// Whether it stands as high as its words need, for a value given whole
+  /// over several lines; else a line of the bar.
+  final bool grows;
   final VoidCallback? onTap;
 
   /// The colour of the ▾.
@@ -126,7 +131,10 @@ class _TrackerBarButtonState extends State<TrackerBarButton> {
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             child: Container(
-              height: trackerBarHeight,
+              height: widget.grows ? null : trackerBarHeight,
+              constraints: widget.grows
+                  ? const BoxConstraints(minHeight: trackerBarHeight)
+                  : null,
               padding: const EdgeInsets.symmetric(horizontal: 4),
               decoration: BoxDecoration(
                 color: lit

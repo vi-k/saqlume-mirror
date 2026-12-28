@@ -23,6 +23,8 @@ struct SettingChangeRequest: Equatable, Sendable {
     var preview = false
     /// The owner knows what the change deletes for good and wants it.
     var lossTold = false
+    /// A grade of a rule leaves the numbers the owner named over it (task 563).
+    var keepNumbers = false
     /// The owner's words that ask for it, as the session quotes them.
     var quote: String?
     /// Why, for the owner who answers it (task 560).
@@ -92,19 +94,30 @@ extension LiveHelperDaemon {
         let catalog = values.catalog
         // Asked of the window, so only for one who asks about these.
         let installed = await installed(for: asked.keys ?? [])
-        let specs = try (asked.keys ?? []).map { key in
+        // A rule answers with its numbers.
+        var keys: [String] = []
+        for key in (asked.keys ?? []).flatMap({ [$0] + catalog.numbers(of: $0) }) where !keys.contains(key) {
+            keys.append(key)
+        }
+        let specs = try keys.map { key in
             guard let spec = catalog[key] else { throw SettingRefusal.unknown(key) }
             return spec
         }
-        let rows = specs.map { spec -> JSONValue in
-            let byDefault = spec.byDefault(catalog.host)
+        var grades: [String: SettingValue] = [:]
+        for key in keys where !values.ownNumbers(of: key).isEmpty {
+            grades[key] = await desk.gradeUnderNumbers(of: key)
+        }
+        let rows = specs.map { [grades] spec -> JSONValue in
+            let byDefault = values.standing(spec.key) ?? spec.byDefault(catalog.host)
             let value = values.value(of: spec.key) ?? byDefault
             var fields: [String: JSONValue] = [
                 "key": .string(spec.key), "what": .string(spec.what), "value": value.json,
                 "default": byDefault.json, "allowed": .string(spec.kind(catalog.host).allowed),
             ]
             fields["changed"] = .bool(values.changed[spec.key] != nil)
-            fields["goes_by"] = values.leader(of: spec.key).map(JSONValue.string)
+            fields["goes_by"] = (values.leader(of: spec.key) ?? (values.changed[spec.key] == nil ? spec.rule : nil))
+                .map(JSONValue.string)
+            fields["own_grade"] = grades[spec.key]?.json
             fields["applies"] = .string(spec.applies.words)
             fields["no_effect"] = spec.idle?(values, around).map(JSONValue.string)
             fields["unit"] = spec.unit.map(JSONValue.string)
@@ -147,7 +160,7 @@ extension LiveHelperDaemon {
     private static func briefly(_ values: SettingValues) -> JSONValue {
         let catalog = values.catalog
         var groups: [String: [JSONValue]] = [:]
-        for spec in catalog.specs {
+        for spec in catalog.specs where spec.rule == nil {
             let byDefault = spec.byDefault(catalog.host)
             let value = values.value(of: spec.key) ?? byDefault
             var line = "\(spec.key) = \(value.literal)"
@@ -156,6 +169,14 @@ extension LiveHelperDaemon {
             }
             line += ": \(spec.brief)"
             if case .owner = spec.lock { line += "; owner confirms" }
+            let own = values.ownNumbers(of: spec.key).map { key in
+                "\(key.dropFirst(spec.key.count + 1)) \(values.changed[key]?.literal ?? "")"
+            }
+            if !own.isEmpty {
+                line += "; own numbers: " + own.joined(separator: ", ")
+            } else if !catalog.numbers(of: spec.key).isEmpty {
+                line += "; has numbers"
+            }
             groups[String(spec.key.prefix { $0 != "." }), default: []].append(.string(line))
         }
         return .object(groups.mapValues(JSONValue.array))
@@ -179,7 +200,7 @@ extension LiveHelperDaemon {
         let outcome: SettingsDesk.Outcome
         let lost: String?
         do {
-            let seen = try await desk.preview(asked.key, to: value, from: from)
+            let seen = try await desk.preview(asked.key, to: value, from: from, keepNumbers: asked.keepNumbers)
             lost = spec.lost(from: seen.was, to: seen.now)
             if asked.preview {
                 outcome = seen
@@ -192,7 +213,9 @@ extension LiveHelperDaemon {
                     heard += await place.desk.heardWords(
                         heardBy: agent.holder, process: agent.process, sinceTaken: true)
                 }
-                outcome = try await changeSetting(asked.key, to: value, from: from) { [heard] last in
+                outcome = try await changeSetting(
+                    asked.key, to: value, from: from, keepNumbers: asked.keepNumbers
+                ) { [heard] last in
                     SettingPermission.words(asked.quote, since: last, among: heard).map {
                         .session(
                             id: agent.holder, name: agent.title,
@@ -208,6 +231,7 @@ extension LiveHelperDaemon {
         var values = try await settingValues()
         values.changed[asked.key] = outcome.now
         if let also = outcome.also { values.changed[also.key] = also.now }
+        if asked.preview { for gone in outcome.gone { values.changed[gone.key] = nil } }
         var idle = spec.idle?(values, settingSurroundings())
         if outcome.was != outcome.now, spec.alike.contains(outcome.was), spec.alike.contains(outcome.now) {
             idle = idle ?? "it acts the same at both"
@@ -215,18 +239,23 @@ extension LiveHelperDaemon {
 
         var payload: [String: JSONValue] = [
             "key": .string(asked.key), "was": outcome.was.json, "now": outcome.now.json,
-            "default": spec.byDefault(catalog.host).json, "changed": .bool(outcome.changed),
+            "default": (values.standing(asked.key) ?? spec.byDefault(catalog.host)).json,
+            "changed": .bool(outcome.changed),
             "applies": .string(spec.applies.words),
             "in_effect": .bool(!asked.preview && !spec.applies.needsRestart && idle == nil),
         ]
         payload["no_effect"] = idle.map(JSONValue.string)
         payload["also"] = outcome.also?.json
+        if !outcome.gone.isEmpty { payload["numbers_gone"] = .array(outcome.gone.map(\.json)) }
         if asked.preview {
             payload["preview"] = .bool(true)
             payload["loses"] = lost.map(JSONValue.string)
         }
         if let effect = spec.effect {
-            payload["effect_was"] = .string(effect(outcome.was, values))
+            var before = values
+            before.changed[asked.key] = outcome.was
+            if let also = outcome.also { before.changed[also.key] = also.was }
+            payload["effect_was"] = .string(effect(outcome.was, before))
             payload["effect_now"] = .string(effect(outcome.now, values))
         }
         var note = asked.preview
@@ -235,6 +264,11 @@ extension LiveHelperDaemon {
         if let also = outcome.also {
             note += " \(also.key) \(asked.preview ? "would go" : "went") with it, from \(also.was.literal) to "
                 + "\(also.now.literal): tell the owner that too. If they named another value for it, set that next."
+        }
+        if !outcome.gone.isEmpty {
+            note += " The grade \(asked.preview ? "would take" : "took") back the numbers the owner had named "
+                + "(numbers_gone): tell them which, and what each is now. If they wanted those kept, send the grade with "
+                + "keep_numbers: true instead\(asked.preview ? "." : ", and set the numbers again.")"
         }
         if asked.key == Setting.runsAtOnce.key, let runs = await loadDeskWiring.desk?.state().holders.count, runs > 0 {
             note += " \(runs) \(runs == 1 ? "run" : "runs") under way go on to the end with the share they began with."

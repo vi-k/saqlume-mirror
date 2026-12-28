@@ -108,7 +108,12 @@ enum HookSanitizer {
         let timestamp = try parsedTimestamp(in: object) ?? receivedAt
         let basename = try cwdBasename(cwd)
         let model = sessionsModel(event: event, in: object)
+        // The owner's answers to codex's questions come in a tag of codex's
+        // own (task 518).
+        let reply = vendor == .codex && event == "UserPromptSubmit"
+            ? (object["prompt"] as? String).flatMap(CodexQuestionReply.init) : nil
         let prompt: String? = switch (vendor, event) {
+        case (.codex, "UserPromptSubmit") where reply != nil: reply.flatMap(repliedAnswers)
         case (_, "UserPromptSubmit"):
             isScheduledTurn(object) ? nil : ownersWords(object["prompt"] as? String)
         case (.claude, "PostToolUse"): pickedAnswer(object)
@@ -120,7 +125,7 @@ enum HookSanitizer {
         // The picker's questions with the answer to them, and only once it
         // is sent: sent with none, they come alone (`answeredNothing`).
         let question = vendor == .claude && event == "PostToolUse" && (prompt != nil || answeredNothing(object))
-            ? pickerQuestions(object) : nil
+            ? pickerQuestions(object) : reply.flatMap(repliedQuestions)
         let scheduledPrompt = vendor == .claude && event == "PostToolUse" ? armedWords(object) : nil
         let tookStep = event == "PostToolUse" && takesStep(object) ? true : nil
         let startedByNotice = event == "UserPromptSubmit" && !isScheduledTurn(object)
@@ -172,7 +177,8 @@ enum HookSanitizer {
             outTasks: vendor == .claude && event == "Stop" ? outTasks(object) : nil,
             timers: vendor == .claude && event == "Stop" ? timers(object) : nil,
             silent: event == "Stop" && isSilent(object["last_assistant_message"] as? String),
-            resumed: event == "Stop" && object["stop_hook_active"] as? Bool == true
+            resumed: event == "Stop" && object["stop_hook_active"] as? Bool == true,
+            answeredQuestions: reply?.answers.map(\.name)
         )
     }
 
@@ -355,10 +361,11 @@ enum HookSanitizer {
     /// showed as his: «посмотри на промпт соседней сессии. что это?». A text
     /// the owner pasted first is his, though Claude Code wraps it in a tag
     /// too, `<pasted_content id="…">` ([pastedTag]): «#48 принимаю» pasted
-    /// so went into no feed (task 58's review).
+    /// so went into no feed (task 58's review). So is an answer to codex's
+    /// question whose tag is broken: read whole, it is [repliedAnswers].
     static func ownersWords(_ text: String?) -> String? {
         guard let text, !opensWithNoticeMark(text) else { return nil }
-        if let tag = openingTag(text), tag != pastedTag { return nil }
+        if let tag = openingTag(text), tag != pastedTag, tag != CodexQuestionReply.tag { return nil }
         return SessionSummary.answerText(text)
     }
 
@@ -478,6 +485,19 @@ enum HookSanitizer {
             said.append(lines.joined(separator: "\n"))
         }
         return said.isEmpty ? nil : SessionSummary.answerText(said.joined(separator: "\n\n"))
+    }
+
+    /// The owner's answers to codex's questions, as [pickedAnswer] says
+    /// those to Claude Code's picker, and no shorter than he wrote them.
+    static func repliedAnswers(_ reply: CodexQuestionReply) -> String? {
+        SessionSummary.answerText(
+            reply.answers.map { picked($0.question, $0.answer) }.joined(separator: "; "), keepingQuestions: true)
+    }
+
+    /// The questions they answer, as [pickerQuestions] says a picker's.
+    static func repliedQuestions(_ reply: CodexQuestionReply) -> String? {
+        SessionSummary.answerText(
+            reply.answers.compactMap { SessionSummary.line($0.question) }.joined(separator: "\n\n"))
     }
 
     /// One question and the answer picked for it, the question and its

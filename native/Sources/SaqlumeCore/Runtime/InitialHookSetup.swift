@@ -71,8 +71,10 @@ enum InitialHookSetup {
     /// asked to press «Repair» for it after every update; by his word of
     /// 2026-10-08 the helper does it. A failure is only logged — the state
     /// stays what it was, and the panel goes on asking for the press.
-    static func mend(manager: StableHookManager, logger: DiagnosticsLogger) -> Task<Void, Never> {
-        Task.detached { mendNow(manager: manager, logger: logger, when: "start") }
+    static func mend(
+        manager: StableHookManager, folders: AgentFolderBook, logger: DiagnosticsLogger
+    ) -> Task<Void, Never> {
+        Task.detached { mendNow(manager: manager, folders: folders, logger: logger, when: "start") }
     }
 
     /// The same for a helper that is already running when its bundle changes
@@ -84,6 +86,7 @@ enum InitialHookSetup {
         after previous: Task<Void, Never>?,
         settle: Duration,
         manager: StableHookManager,
+        folders: AgentFolderBook,
         logger: DiagnosticsLogger
     ) -> Task<Void, Never> {
         Task.detached {
@@ -96,23 +99,40 @@ enum InitialHookSetup {
                 seen = now
             }
             guard seen != nil else { return }
-            mendNow(manager: manager, logger: logger, when: "bundle_changed")
+            mendNow(manager: manager, folders: folders, logger: logger, when: "bundle_changed")
         }
     }
 
-    private static func mendNow(manager: StableHookManager, logger: DiagnosticsLogger, when: String) {
+    /// The usual files first, then every folder of settings of its own where
+    /// saqlume's hooks stand (task 590); one that refuses leaves the rest to
+    /// mend. Whether the bridge lagged is asked before: the first of them
+    /// publishes it.
+    private static func mendNow(
+        manager: StableHookManager, folders: AgentFolderBook, logger: DiagnosticsLogger, when: String
+    ) {
         publishCompanions(manager: manager, logger: logger, when: when)
+        let lagged = manager.bridgeLags
+        mended(logger: logger, when: when) { try manager.mendBridge() }
+        for folder in folders.present {
+            mended(folder.vendor, logger: logger, when: when) { try manager.mend(folder, lagged: lagged) }
+        }
+    }
+
+    private static func mended(
+        _ folderOf: AgentVendor? = nil, logger: DiagnosticsLogger, when: String, _ mend: () throws -> Bool
+    ) {
+        let whose = folderOf.map { ["folder_of": DiagnosticLogValue.string($0.rawValue)] } ?? [:]
         do {
-            if try manager.mendBridge() {
+            if try mend() {
                 try? logger.log(level: .info, event: "hooks.bridge.mended", fields: [
                     "component": .string("hooks"), "when": .string(when),
-                ])
+                ].merging(whose) { $1 })
             }
         } catch {
             try? logger.log(level: .error, event: "hooks.bridge.mend_failed", fields: [
                 "component": .string("hooks"), "when": .string(when),
                 "reason": .string(String(describing: type(of: error))),
-            ])
+            ].merging(whose) { $1 })
         }
     }
 

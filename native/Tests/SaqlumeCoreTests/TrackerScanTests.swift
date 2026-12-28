@@ -642,17 +642,19 @@ final class TrackerScanTests: XCTestCase {
     }
 
     /// Task 425: a task carries its `field.*` lines as written, the first
-    /// of a key twice; an epic carries none, and the wire leaves an empty
-    /// one out.
+    /// of a key twice; so does an epic (task 492), a release carries none,
+    /// and the wire leaves an empty one out.
     func testATaskCarriesItsFieldLines() throws {
         write(
             "1-post/task.md",
             "---\ntitle: Post\nfield.day: 2026-12-23\nfield.channels: ru, en\nfield.day: 2026-12-24\n"
                 + "field.: x\nfieldday: y\n---\n")
         write("2-epic/epic.md", "---\ntitle: Epic\nfield.day: 2026-12-23\n---\n")
+        write("3-release/release.md", "---\ntitle: 0.6\nfield.day: 2026-12-23\n---\n")
         let index = scan()
         XCTAssertEqual(index.item(1)?.fields, ["day": "2026-12-23", "channels": "ru, en"])
-        XCTAssertEqual(index.item(2)?.fields, [:])
+        XCTAssertEqual(index.item(2)?.fields, ["day": "2026-12-23"])
+        XCTAssertEqual(index.item(3)?.fields, [:])
         let data = try JSONEncoder().encode(try XCTUnwrap(index.item(1)))
         XCTAssertEqual(try JSONDecoder().decode(TrackerItem.self, from: data), index.item(1))
     }

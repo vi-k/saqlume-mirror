@@ -210,6 +210,91 @@ final class SettingAskDaemonTests: XCTestCase {
 
     // MARK: - Monitoring
 
+    /// A session is told not to ask again while one waits, so the ask waits
+    /// over a restart of the helper too (task 594).
+    func testAnAskWaitsOverARestart() async throws {
+        try await ask(commands, .string("allow"), why: "Нужна сборка")
+        let shown = try await shownOne()
+        await running.runtime.shutdown()
+
+        running = try await fixture.start()
+        // Its session is not the owner's till the window has said so.
+        for _ in 0..<3 {
+            fixture.clock.advance(by: 5)
+            await running.daemon.runSamplingCycle()
+            let still = try await shownOne()
+            XCTAssertEqual(still, shown)
+        }
+        try await own("lead", true)
+        try await turn(goes: true)
+        // The same again is the one that waits, another takes its place.
+        try await ask(commands, .string("allow"))
+        let same = try await shownOne()
+        XCTAssertEqual(same.id, shown.id)
+
+        try await press(shown.id, true)
+        let policy = await policy()
+        XCTAssertEqual(policy, .allow)
+        let note = try await readNote()
+        XCTAssertEqual(
+            note, "Saqlume: the owner agreed: agents.run_commands is now \"allow\" (it was \"ask\").")
+        XCTAssertEqual(locks().waiting, [])
+        await running.runtime.shutdown()
+        running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let left = await asks()
+        XCTAssertEqual(left, [], "an answered one is not kept")
+    }
+
+    /// An ask that could not be written down is written with the next cycle.
+    func testAnAskThatDidNotReachTheDiskIsWrittenAgain() async throws {
+        let state = fixture.root.appendingPathComponent(HelperStateFile.name)
+        let aside = fixture.root.appendingPathComponent("aside.json")
+        try FileManager.default.moveItem(at: state, to: aside)
+        try FileManager.default.createDirectory(
+            at: state.appendingPathComponent("in-the-way"), withIntermediateDirectories: true)
+        try await ask(commands, .string("allow"))
+        let waiting = await asks()
+        XCTAssertEqual(waiting.count, 1)
+        try FileManager.default.removeItem(at: state)
+        try FileManager.default.moveItem(at: aside, to: state)
+        XCTAssertEqual(locks().waiting, [])
+
+        fixture.clock.advance(by: 5)
+        await running.daemon.runSamplingCycle()
+        XCTAssertEqual(locks().waiting.count, 1)
+    }
+
+    /// One whose session ended while no helper ran goes at the first look.
+    func testAnAskKeptOverARestartGoesWithItsSession() async throws {
+        try await ask(commands, .string("allow"))
+        XCTAssertEqual(locks().waiting.count, 1)
+        await running.runtime.shutdown()
+        fixture.processProvider.list([Self.process(Self.window, 1, DaemonFixture.windowPath)])
+        running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let left = await asks()
+        XCTAssertEqual(left, [])
+        XCTAssertEqual(locks().waiting, [])
+    }
+
+    /// One whose session never comes back as the owner's does not wait for
+    /// ever.
+    func testAnAskKeptOverARestartWaitsForItsSessionAWhile() async throws {
+        try await ask(commands, .string("allow"))
+        await running.runtime.shutdown()
+        running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        try await own("lead", false)
+        await running.daemon.runSamplingCycle()
+        var left = await asks()
+        XCTAssertEqual(left.count, 1)
+        fixture.clock.advance(by: LiveHelperDaemon.recalledAskPatience)
+        await running.daemon.runSamplingCycle()
+        left = await asks()
+        XCTAssertEqual(left, [])
+    }
+
     func testMonitoringIsTurnedOffByThePressAndOnByNoSession() async throws {
         try await ask("agents.watch", .bool(false))
         try await ask(commands, .string("allow"), by: 4_344)

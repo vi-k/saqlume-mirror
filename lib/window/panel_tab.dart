@@ -87,8 +87,7 @@ enum PanelTab {
     CompactBlockKind.alerts ||
     CompactBlockKind.charts ||
     CompactBlockKind.processes ||
-    CompactBlockKind.devices ||
-    CompactBlockKind.loadDesk => health,
+    CompactBlockKind.devices => health,
     CompactBlockKind.worktrees ||
     CompactBlockKind.changes ||
     CompactBlockKind.git => source,
@@ -101,7 +100,9 @@ enum PanelTab {
     CompactBlockKind.trackerRoutineOnce ||
     CompactBlockKind.trackerRoutine ||
     CompactBlockKind.trackerRoutineArchive => routines,
-    CompactBlockKind.queues => queues,
+    CompactBlockKind.queues ||
+    CompactBlockKind.loadDesk ||
+    CompactBlockKind.deviceQueues => queues,
     CompactBlockKind.files ||
     CompactBlockKind.openFiles ||
     CompactBlockKind.mainFiles => explorer,
