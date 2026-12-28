@@ -15,6 +15,7 @@ import '../console/console_palette.dart';
 import '../tracker/tracker_feed.dart' show TrackerPictureSizes;
 import '../tracker/tracker_grid.dart';
 import '../tracker/tracker_mosaic.dart';
+import 'smaller_image.dart';
 
 /// How the pictures of an entry are laid out on a page of [cell]s, at most
 /// [tallest] lines high: their sizes read once, their mosaics kept.
@@ -185,14 +186,15 @@ class EntryPictures extends StatelessWidget {
       final size = Size(cells.columns * cell.width, cells.rows * cell.height);
       final at = sizes.decodeAt(path, size, ratio, cover: true);
       return press(
-        Image.file(
-          File(path),
+        Image(
+          image: SmallerFileImage(
+            File(path),
+            scale: at == null ? sizes.scaleOf(path) : at.width / size.width,
+            smaller: at,
+          ),
           key: ValueKey('$keys-image-$id-$name'),
-          scale: at == null ? sizes.scaleOf(path) : at.width / size.width,
           width: size.width,
           height: size.height,
-          cacheWidth: at?.width,
-          cacheHeight: at?.height,
           // Filling its cells: their rounding stretches it by less than half
           // a cell either way.
           fit: BoxFit.fill,
@@ -253,13 +255,11 @@ class EntryPictures extends StatelessWidget {
                         child: Align(
                           alignment: Alignment.topLeft,
                           child: press(
-                            Image.file(
-                              File(path),
+                            Image(
+                              image: SmallerFileImage(File(path), smaller: at),
                               key: ValueKey('$keys-image-$id-$key'),
                               width: width,
                               height: height,
-                              cacheWidth: at?.width,
-                              cacheHeight: at?.height,
                               fit: BoxFit.cover,
                               errorBuilder: (context, error, stack) =>
                                   missing(name, Size(width, height)),

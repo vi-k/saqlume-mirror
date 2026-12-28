@@ -258,6 +258,6 @@ void main() {
     ]);
 
     expect(result.stderr, '');
-    expect((result.stdout as String).trim(), '130 10 10');
+    expect((result.stdout as String).trim(), '165 10 10');
   });
 }

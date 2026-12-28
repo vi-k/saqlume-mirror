@@ -46,6 +46,7 @@ import '../shared/dialogs/stop_dialog.dart';
 import '../shared/whole_commands.dart' show CopiedAsWritten;
 import '../tracker/tracker_filter.dart' show TrackerShelf;
 import '../window/panel_tab.dart';
+import '../window/tab_blocks.dart' show lastInTab;
 import '../window/window_layout.dart';
 import 'block_arrangement.dart';
 import 'block_carry.dart';
@@ -164,6 +165,7 @@ class _CompactPanelState extends State<CompactPanel>
     widget.controller.addListener(_keepDevicesFresh);
     widget.host.codeEditors.addListener(_editorsChanged);
     _listenForCheckout();
+    _listenForProject();
   }
 
   @override
@@ -177,6 +179,7 @@ class _CompactPanelState extends State<CompactPanel>
       _closeCard();
     }
     _listenForCheckout();
+    _listenForProject();
     if (old.controller != widget.controller) {
       old.controller.removeListener(_closeCardOfEndedSession);
       old.controller.removeListener(_keepDevicesFresh);
@@ -210,6 +213,7 @@ class _CompactPanelState extends State<CompactPanel>
     widget.controller.removeListener(_keepDevicesFresh);
     widget.host.codeEditors.removeListener(_editorsChanged);
     _checkoutTold?.removeListener(_followMainBeside);
+    _projectTold?.removeListener(_followProject);
     // The waits outlive the pointer by design; they must not outlive the panel.
     _cardBridge?.cancel();
     _wayTimer?.cancel();
@@ -1743,8 +1747,11 @@ class _CompactPanelState extends State<CompactPanel>
       // The block that stands only while there is something in it: see
       // [_shows].
       devices: controller.deviceQueuesShown,
+      // Whether a tall block has their room to take: see [_offersTall].
+      queues: _projectHasQueues(),
     ),
     builder: (context, side) {
+      _hasQueues = _projectHasQueues();
       final arranged = [
         for (final kind in widget.blocks)
           if (!_comesAndGoes(kind) || _shows(kind)) kind,
@@ -1838,11 +1845,50 @@ class _CompactPanelState extends State<CompactPanel>
   }
 
   /// Whether a block of the side may be made tall: there is another whose
-  /// room it would take. The agents are none: they take what they need as
-  /// before.
+  /// room it would take, the queues of the project among them. The agents are
+  /// none: they take what they need as before.
   bool get _offersTall =>
       widget.sources != null &&
-      widget.blocks.where((kind) => _folds(kind) && _shows(kind)).length > 1;
+      widget.blocks.where((kind) => _folds(kind) && _shows(kind)).length +
+              (_hasQueues ? 1 : 0) >
+          1;
+
+  /// Whether the console's project has a queue, and the side shows them.
+  bool _projectHasQueues() {
+    final shown = widget.sources?.shown;
+    if (shown == null || !widget.blocks.contains(CompactBlockKind.queues)) {
+      return false;
+    }
+    final project = shown.queueProject;
+    return widget.controller.projectQueues?.any(
+          (queue) => queue.project == project,
+        ) ??
+        false;
+  }
+
+  late bool _hasQueues = _projectHasQueues();
+
+  /// What says that another console's project is shown; the queues themselves
+  /// come with the controller, which [_blocks] asks.
+  Listenable? _projectTold;
+
+  void _listenForProject() {
+    _projectTold?.removeListener(_followProject);
+    _projectTold = widget.blocks.contains(CompactBlockKind.queues)
+        ? widget.sources?.shown
+        : null;
+    _projectTold?.addListener(_followProject);
+  }
+
+  void _followProject() {
+    if (!mounted || _projectHasQueues() == _hasQueues) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _followProject());
+      return;
+    }
+    setState(() {});
+  }
 
   /// Whether the block of [kind] draws anything here: the main checkout's
   /// files are none while the session works in that checkout itself, and the
@@ -1948,11 +1994,16 @@ class _CompactPanelState extends State<CompactPanel>
   static bool _standsFirst(CompactBlockKind kind) =>
       kind == CompactBlockKind.agents;
 
+  /// The block under all the others of its tab: the queues of the project
+  /// ([lastInTab]). A block carried onto them stands over them.
+  static bool _standsLast(CompactBlockKind kind) => kind == lastInTab;
+
   /// The blocks of the side, in its height ([SideFit]), and [copy] of a
   /// block carried at its end, where it would go put down below the last.
   ///
   /// With [CompactPanel.carry], every block takes a block carried onto it, and
-  /// the agents take one first under them.
+  /// the agents take one first under them, the project's queues one last over
+  /// them, where [copy] stands too.
   Widget _blockList(
     BuildContext context,
     List<CompactBlockKind> arranged,
@@ -1967,11 +2018,16 @@ class _CompactPanelState extends State<CompactPanel>
     ];
     final movable = [
       for (final kind in arranged)
-        if (!_standsFirst(kind)) kind,
+        if (!_standsFirst(kind) && !_standsLast(kind)) kind,
+    ];
+    final last = [
+      for (final kind in arranged)
+        if (_standsLast(kind)) kind,
     ];
     return SideFit(
       slots: [
-        for (final kind in carry == null ? arranged : [...head, ...movable])
+        for (final kind
+            in carry == null ? arranged : [...head, ...movable, ...last])
           _fit(kind),
       ],
       // The head and two rows at least: the owner's word of 2026-11-09.
@@ -1983,7 +2039,7 @@ class _CompactPanelState extends State<CompactPanel>
       // room a scrolling side ended in. None over the agents, which stand
       // on their own air: «у первого блока в панели излишне большой отступ
       // сверху» (2026-11-09).
-      top: arranged.isEmpty || _standsFirst(arranged.first)
+      top: arranged.isEmpty || blockIsPinned(arranged.first)
           ? 0
           : blockSideAir - blockGroundAir,
       bottom: blockSideAir - blockGroundAir,
@@ -2013,6 +2069,16 @@ class _CompactPanelState extends State<CompactPanel>
               child: open(kind),
             ),
         ?copy,
+        if (carry != null)
+          for (final kind in last)
+            BlockDrop(
+              key: ValueKey('block-drop-${kind.name}'),
+              carry: carry,
+              kind: kind,
+              landing: (beside: movable.lastOrNull, before: false),
+              copyOver: true,
+              child: open(kind),
+            ),
         // A tab every block was carried away from would read as broken. The
         // sentence says how one comes back; the Window card it once led to
         // went with the tabs, and no other page puts a block anywhere.
@@ -2594,6 +2660,11 @@ class _CompactPanelState extends State<CompactPanel>
       CompactBlockKind.queues => switch (widget.sources) {
         final sources? => QueuesBlock(
           shown: sources.shown,
+          window: sources.window,
+          sectionSides: _sectionSides,
+          onShowAll: _tall == null
+              ? null
+              : () => sources.window.setTall(widget.tab, null),
           queues: widget.controller.projectQueues,
           proposals: widget.controller.queueProposals,
           problems: widget.controller.queueProblems,
@@ -2835,11 +2906,11 @@ class _CompactPanelState extends State<CompactPanel>
           ? null
           : kind.section,
       host: widget.host,
-      // The agents stand where they stand: no ⋯ to send them elsewhere, and
-      // no heading to carry them by.
-      child: switch ((widget.blockMenu, kind)) {
-        (_, CompactBlockKind.agents) || (null, _) => shown,
-        (final menu?, _) => BlockMenuSlot(
+      // These stand where they stand: no ⋯ to send them elsewhere, and no
+      // heading to carry them by.
+      child: switch (blockIsPinned(kind) ? null : widget.blockMenu) {
+        null => shown,
+        final menu => BlockMenuSlot(
           button: menu(kind, extra: _menuItems(kind)),
           carried: widget.carry == null ? null : kind,
           child: shown,
@@ -3031,10 +3102,10 @@ class _CompactPanelState extends State<CompactPanel>
   /// блоки в правых панелях сворачиваемыми», and every block carried under
   /// the agents, by his word of 2026-11-09, «да, и слева сделай так же»: a
   /// grey section with its card, as on the right. The agents fold their own
-  /// way, by their views and sections. The incidents fold as any other
+  /// way, by their views and sections, and the project's queues by theirs. The incidents fold as any other
   /// block since they left the agents for Health: «блок можно как и другие
   /// переносить и разворачивать» (the owner, 2026-11-11).
-  bool _folds(CompactBlockKind kind) => kind != CompactBlockKind.agents;
+  bool _folds(CompactBlockKind kind) => !blockIsPinned(kind);
 
   /// What the ⋯ of [kind] offers of the block's own, over the places it
   /// can go to: the lengths of the list of processes, by the owner's word

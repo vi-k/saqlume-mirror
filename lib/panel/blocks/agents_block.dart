@@ -26,12 +26,12 @@ import '../block_arrangement.dart';
 import '../block_menu.dart';
 import '../compact_block.dart';
 import '../hover_card.dart';
-import '../palette_strip.dart';
 import '../panel_host.dart';
 import '../session_presses.dart';
 import 'agent_marks.dart';
 import 'agent_sections.dart';
 import 'section_colours.dart';
+import 'section_palette.dart';
 import 'session_sections.dart';
 import 'vendor_mark.dart';
 
@@ -1947,32 +1947,22 @@ class _AgentsBlockState extends State<AgentsBlock>
       };
     }
 
-    /// The circle in a section's card, in the section's colour: filled when
-    /// the owner chose it, a ring when he did not. A press opens the set in
-    /// the card, and a second one closes it.
-    Widget colouring(String id, String fold) => RowAction.sign(
-      key: Key('section-colour-$id'),
-      sign: AgentMark(
-        paintOf(fold)?.byOwner ?? false
-            ? AgentSign.swatch
-            : AgentSign.swatchRing,
-        color:
-            tintOf(fold) ?? sectionHueColour(SectionHue.grey, theme.brightness),
-      ),
-      tooltip: words.compactSectionColour,
-      act: null,
+    /// The circle in the card of the section [id]: see [sectionColourAction].
+    Widget colouring(String id, String fold) => sectionColourAction(
+      context,
+      id: id,
+      paint: paintOf(fold),
       onPressed: () {
         setState(() => _pickerFor = _pickerFor == id ? null : id);
         widget.onCardChanged?.call();
       },
     );
 
-    /// The set of colours in the card of the section [id] while it is open: a disc for each, a ring for the one it shows, and «↺» while the
-    /// colour is the owner's, which takes it away. A pick is drawn at once.
+    /// The set of colours in the card of the section [id] while it is open
+    /// ([sectionPalette]). A pick is drawn at once.
     Widget? picker(String id, String fold) {
       final onColour = widget.onColour;
       if (_pickerFor != id || onColour == null) return null;
-      final paint = paintOf(fold);
       final name = fold;
       void pick(SectionHue? hue) {
         setState(() {
@@ -1992,28 +1982,11 @@ class _AgentsBlockState extends State<AgentsBlock>
         );
       }
 
-      return Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: PaletteStrip(
-          place: ActOf.section,
-          hueKey: (hue) => Key('section-colour-$id-${hue.name}'),
-          ringed: paint?.hue,
-          onHue: pick,
-          reset: paint?.byOwner ?? false
-              ? (
-                  key: Key('section-colour-reset-$id'),
-                  tooltip: words.compactSectionColourReset,
-                  onPressed: acted(
-                    const Act(
-                      OwnerAction.colourChoice,
-                      place: ActOf.section,
-                      on: false,
-                    ),
-                    () => pick(null),
-                  )!,
-                )
-              : null,
-        ),
+      return sectionPalette(
+        context,
+        id: id,
+        paint: paintOf(fold),
+        onPick: pick,
       );
     }
 

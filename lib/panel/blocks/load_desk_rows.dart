@@ -175,6 +175,7 @@ class LoadDeskView {
     required this.desk,
     this.queue,
     this.ofBranch = false,
+    this.tint,
     this.problems = const {},
     this.underWay,
     this.sessionOf,
@@ -201,6 +202,9 @@ class LoadDeskView {
   /// Whether that is a branch's queue ([ProjectQueue.branch]): its rows are
   /// named by the branches landed, and where they stand is on the card.
   final bool ofBranch;
+
+  /// The colour of the section the rows stand in ([CompactRow.tint]).
+  final Color? tint;
   final Map<String, String> problems;
   final bool Function(String key)? underWay;
   final AgentSession? Function(String id)? sessionOf;
@@ -341,14 +345,14 @@ class LoadDeskRows {
           label: commands ? words.queueNoFiles : words.loadDeskNoFiles,
           wraps: true,
           dimmed: true,
+          tint: view.tint,
           mark: AgentMark(
             AgentSign.info,
             size: 12,
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-      if (problems[loadDeskHoldKey] case final said?)
-        _problem(context, loadDeskHoldKey, said),
+      ?holdProblem(context),
       // A run's sentence whose row the block does not draw: it ended.
       for (final MapEntry(:key, :value) in problems.entries)
         if (key != loadDeskHoldKey && !drawn.contains(loadRunKey(key)))
@@ -360,6 +364,7 @@ class LoadDeskRows {
             label: loadBusyWords(words, busy),
             wraps: true,
             dimmed: true,
+            tint: view.tint,
             startsGroup: entry.group != null,
             groupLabel: _groupLabel(words, entry.group),
             mark: AgentMark(
@@ -381,6 +386,14 @@ class LoadDeskRows {
       ],
     ];
   }
+
+  /// What the owner's hold could not do; the button is on the heading, and so
+  /// this is in sight while the rows are folded away.
+  CompactRow? holdProblem(BuildContext context) =>
+      switch (view.problems[loadDeskHoldKey]) {
+        final said? => _problem(context, loadDeskHoldKey, said),
+        null => null,
+      };
 
   CompactRow _problem(BuildContext context, String key, String said) =>
       CompactRow(
@@ -445,6 +458,7 @@ class LoadDeskRows {
         mark: LoadPlaceMark(place, kind: LoadPlaceKind.outside),
         label: label ?? words.loadOutsideUnlabelled,
         dimmed: true,
+        tint: view.tint,
         startsGroup: groupLabel != null,
         groupLabel: groupLabel,
         lit: view.cardFor == key,
@@ -473,7 +487,7 @@ class LoadDeskRows {
     required void Function(bool inside, Rect rect)? onHover,
   }) {
     final theme = Theme.of(context);
-    final quiet = quieted(theme, theme.textTheme.bodySmall);
+    final quiet = quietIn(theme, theme.textTheme.bodySmall, view.tint);
     final known = _sessionRowOf(run.session);
     final key = keyOf(run);
     final (:project, :copy) = _places.of(run.cwd);
@@ -493,6 +507,7 @@ class LoadDeskRows {
         run.command.join(' '),
         copy == null ? project : words.loadRunWhere(project, copy),
       ),
+      tint: view.tint,
       startsGroup: groupLabel != null,
       groupLabel: groupLabel,
       lit: view.cardFor == key,
@@ -545,7 +560,7 @@ class LoadDeskRows {
     required void Function(bool inside, Rect rect)? onHover,
   }) {
     final theme = Theme.of(context);
-    final quiet = quieted(theme, theme.textTheme.bodySmall);
+    final quiet = quietIn(theme, theme.textTheme.bodySmall, view.tint);
     final now = clock.now();
     final known = _sessionRow(run);
     final name = _name(words, run);
@@ -656,6 +671,7 @@ class LoadDeskRows {
       label: routine != null
           ? '${routine.title} · ${_what(words, run)}'
           : _what(words, run),
+      tint: view.tint,
       startsGroup: groupLabel != null,
       groupLabel: groupLabel,
       lit: view.cardFor == key,
@@ -792,8 +808,12 @@ class LoadDeskRows {
     );
   }
 
-  /// «held» under its hint, for a heading; null while the desk is not.
-  Widget? heldSign(BuildContext context) {
+  /// The side of the sign of a pause in [heldSign].
+  static const double heldSignSide = 10;
+
+  /// «held» under its hint, for a heading; null while the desk is not. [short]
+  /// is the sign of a pause alone, for a heading with no room for the word.
+  Widget? heldSign(BuildContext context, {bool short = false}) {
     if (!view.desk.held) return null;
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
@@ -804,20 +824,26 @@ class LoadDeskRows {
       message: view.queue == null
           ? words.loadDeskHeldHint
           : words.queueHeldHint,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // A queue's heading is short of room, and the word says it all.
-          if (view.queue == null) ...[
-            SignBeside(
-              style: style,
-              child: AgentMark(AgentSign.pause, size: 10, color: owner),
+      child: short
+          ? AgentMark(AgentSign.pause, size: heldSignSide, color: owner)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // A queue's heading is short of room, and the word says it all.
+                if (view.queue == null) ...[
+                  SignBeside(
+                    style: style,
+                    child: AgentMark(
+                      AgentSign.pause,
+                      size: heldSignSide,
+                      color: owner,
+                    ),
+                  ),
+                  const SizedBox(width: 3),
+                ],
+                Text(words.loadDeskHeld, maxLines: 1, style: style),
+              ],
             ),
-            const SizedBox(width: 3),
-          ],
-          Text(words.loadDeskHeld, maxLines: 1, style: style),
-        ],
-      ),
     );
   }
 
@@ -888,7 +914,7 @@ class LoadDeskRows {
     height: 10,
     child: CircularProgressIndicator(
       strokeWidth: 1.5,
-      color: quieted(theme, theme.textTheme.bodySmall)?.color,
+      color: quietIn(theme, theme.textTheme.bodySmall, view.tint)?.color,
     ),
   );
 

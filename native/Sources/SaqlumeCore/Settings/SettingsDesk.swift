@@ -607,8 +607,8 @@ actor SettingsDesk {
     }
 
     /// `data` with the shortcut `value` given to `key`, and the one it had to
-    /// `other`. A line that names it too and is not in force goes: it might
-    /// come first now.
+    /// `other`. A line that names either too and is not in force goes: it
+    /// might come first now.
     private func trading(_ key: String, _ value: SettingValue?, with other: String?, in data: Data) -> Data {
         let catalog = values.catalog
         let told = said(in: data)
@@ -617,8 +617,10 @@ actor SettingsDesk {
             SettingsFile.replacing(key, with: value == told.standing(key) ? nil : value, in: data)
         }
         let wanted = value ?? told.standing(key)
-        let idle = catalog.shortcuts.filter {
-            $0 != key && $0 != other && wanted != .text("") && named[$0] == wanted && told.changed[$0] == nil
+        let moving = [wanted, other == nil ? nil : told.value(of: key)].filter { $0 != .text("") }
+        let idle = catalog.shortcuts.filter { shortcut in
+            shortcut != key && shortcut != other && told.changed[shortcut] == nil
+                && named[shortcut].map { moving.contains($0) } == true
         }
         let given = written(
             wanted, for: key, in: idle.reduce(data) { SettingsFile.replacing($1, with: nil, in: $0) })

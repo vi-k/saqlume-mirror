@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../app/app_dialog.dart';
 import '../core/model/helper_numbers.dart';
+import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/compact_block.dart' show quietIn;
 import 'line_comment_card.dart' show lineCommentPlace;
@@ -127,6 +128,7 @@ Future<bool> showLostComments(
           Text(
             words.lineCommentsLostBody(
               HelperNumbers.of(context, HelperNumber.summaryKeptDays),
+              WindowValues.of(context)[WindowNumber.trackerDraftsKept],
             ),
           ),
           for (final draft in comments) ...[

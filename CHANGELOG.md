@@ -1281,6 +1281,10 @@ and this project uses
 
 ### Fixed
 
+- **Small words stay whole in the pictures of a feed.** A large sheet or
+  screenshot in a task's feed, in the Conversation or waiting over a field lost
+  strokes of its small letters, and thin lines with them, when it stood more
+  than twice smaller than it is. Now it is made smaller with nothing lost.
 - **A copied table cell has its words alone.** ⌘C on a chosen cell of a
   Markdown file with a link by a label, `[words][label]`, copied its marks too;
   now it copies what the cell shows.

@@ -63,7 +63,7 @@ extension LiveHelperDaemon {
         // that; the window takes its own one at once still.
         let ownerAnswers = policy == .ask || dependencies.ownerChoosesCaptures
         let found = try await callWindow(
-            "capture", arguments: arguments, 
+            "capture", arguments: arguments,
             timeout: ownerAnswers ? .seconds(tuned[.pictureWait] + Self.captureWaitsLonger) : nil
         )
         return HelperRouteResponse(type: "captured", payload: found)

@@ -57,6 +57,9 @@ struct NativeControl {
   // unknown.
   gint bound_width;
   gint bound_height;
+  // The size of the monitor that room was on: another has other room.
+  gint bound_screen_width;
+  gint bound_screen_height;
   // The least size of the window as Dart last said it, before the screen
   // limits it; 0 before that.
   gint least_width;
@@ -348,14 +351,9 @@ gboolean window_in_sight() {
          !control_state->iconified && !control_state->obscured;
 }
 
-// Narrows width × height to what the window may take: the bound a
-// maximized window had, and the monitor's work area, which X11 tells
-// (on Wayland it is the whole monitor).
-void fit(gint* width, gint* height) {
-  if (control_state->bound_width > 0) {
-    *width = MIN(*width, control_state->bound_width);
-    *height = MIN(*height, control_state->bound_height);
-  }
+// The monitor the window is on, or the first one before it is on any; null
+// with none.
+GdkMonitor* window_monitor() {
   GtkWidget* widget = GTK_WIDGET(control_state->window);
   GdkDisplay* display = gtk_widget_get_display(widget);
   GdkWindow* surface = gtk_widget_get_window(widget);
@@ -364,6 +362,34 @@ void fit(gint* width, gint* height) {
                          : gdk_display_get_primary_monitor(display);
   if (monitor == nullptr && gdk_display_get_n_monitors(display) > 0) {
     monitor = gdk_display_get_monitor(display, 0);
+  }
+  return monitor;
+}
+
+// Keeps the room a maximized window has, with the size of the monitor it is
+// on.
+void keep_bound(gint width, gint height) {
+  control_state->bound_width = width;
+  control_state->bound_height = height;
+  GdkRectangle screen = {0, 0, 0, 0};
+  GdkMonitor* monitor = window_monitor();
+  if (monitor != nullptr) gdk_monitor_get_geometry(monitor, &screen);
+  control_state->bound_screen_width = screen.width;
+  control_state->bound_screen_height = screen.height;
+}
+
+// Narrows width × height to what the window may take: the room a maximized
+// window had, on a monitor of that size alone, and the monitor's work area,
+// which X11 tells (on Wayland it is the whole monitor).
+void fit(gint* width, gint* height) {
+  GdkRectangle screen = {0, 0, 0, 0};
+  GdkMonitor* monitor = window_monitor();
+  if (monitor != nullptr) gdk_monitor_get_geometry(monitor, &screen);
+  if (control_state->bound_width > 0 &&
+      screen.width == control_state->bound_screen_width &&
+      screen.height == control_state->bound_screen_height) {
+    *width = MIN(*width, control_state->bound_width);
+    *height = MIN(*height, control_state->bound_height);
   }
   if (monitor == nullptr) return;
   GdkRectangle area;
@@ -404,8 +430,7 @@ gboolean resized_quietly(gpointer data) {
   gint height = 0;
   gtk_window_get_size(control_state->window, &width, &height);
   if (maximized) {
-    control_state->bound_width = width;
-    control_state->bound_height = height;
+    keep_bound(width, height);
   } else {
     // Out of maximized GTK gives back the size before it, the first
     // launch's too, which may stand under the panels.
@@ -991,8 +1016,9 @@ void method_called(FlMethodChannel* channel, FlMethodCall* call,
     const gdouble bound_width = number_argument(arguments, "boundWidth");
     const gdouble bound_height = number_argument(arguments, "boundHeight");
     if (bound_width > 0 && bound_height > 0) {
-      control_state->bound_width = static_cast<gint>(bound_width);
-      control_state->bound_height = static_cast<gint>(bound_height);
+      // Kept from the last run, and taken for this monitor's.
+      keep_bound(static_cast<gint>(bound_width),
+                 static_cast<gint>(bound_height));
     }
     if (bool_argument(arguments, "maximized")) {
       gtk_window_maximize(control_state->window);

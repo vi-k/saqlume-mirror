@@ -8989,6 +8989,7 @@ void main() {
       ),
       List<Map<String, Object?>> agents = const [],
       bool untilNamed = true,
+      WindowValues? values,
     }) async {
       final world = FakeConsoleWorld();
       addTearDown(world.cleanUp);
@@ -9019,6 +9020,9 @@ void main() {
         chooseFolder: ({required hidden, startingAt}) async =>
             '/Users/owner/work/panel',
       );
+      if (values != null) {
+        opened.window.takeSettings((layout) => layout.withValues(values));
+      }
       final side = tester.widget<CompactPanel>(find.byType(CompactPanel).first);
       side.host.newSession(from);
       await tester.pumpAndSettle();
@@ -9729,12 +9733,17 @@ void main() {
           'patience of $minutes min, the name sent and the composer empty', (
         tester,
       ) async {
-        final it = await launchCodex(tester, from: fromTracker);
+        final it = await launchCodex(
+          tester,
+          from: fromTracker,
+          values: WindowValues.fromJson({
+            'sessions.codex_prompt_wait': minutes * 60,
+          }),
+        );
+        // A launch goes by the wait it began with.
         it.opened.window.takeSettings(
           (layout) => layout.withValues(
-            WindowValues.fromJson({
-              'sessions.codex_prompt_wait': minutes * 60,
-            })!,
+            WindowValues.fromJson({'sessions.codex_prompt_wait': 10})!,
           ),
         );
         final row = agentSessionJson(
@@ -13311,7 +13320,9 @@ void main() {
     tester,
   ) async {
     var diskAsks = 0;
+    var values = const WindowValues();
     final launches = LaunchController(
+      values: () => values,
       home: '/Users/owner',
       listHome: () async => const [],
       folderExists: (_) {
@@ -13334,7 +13345,7 @@ void main() {
     );
     addTearDown(launches.dispose);
     await launches.load();
-    await openWindow(
+    final opened = await openWindow(
       tester,
       helper,
       snapshot: snapshotJson(),
@@ -13375,6 +13386,14 @@ void main() {
     expect(told('setRecentFolders', 'folders').last, [
       {'path': '/Users/owner/other/panel', 'title': '~/other/panel'},
       {'path': '/Users/owner/work/panel', 'title': '~/work/panel'},
+    ]);
+
+    // Fewer of them by the settings file: the menu is told at once.
+    values = WindowValues.fromJson({'launch.recent': 1})!;
+    opened.window.takeSettings((layout) => layout.withValues(values));
+    await tester.pumpAndSettle();
+    expect(told('setRecentFolders', 'folders').last, [
+      {'path': '/Users/owner/other/panel', 'title': 'panel'},
     ]);
   });
 }

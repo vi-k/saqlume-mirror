@@ -183,6 +183,19 @@ void main() {
       }
     });
 
+    // Task 598: the queues of the project stand last, guests or none.
+    test('put down last in the Queues tab stands over the project\'s', () {
+      const queues = CompactBlockKind.queues;
+      const deviceQueues = CompactBlockKind.deviceQueues;
+      final away = bare(withGuests([_loadDesk]));
+      expect(away.blocksOf(PanelTab.queues), [_loadDesk, deviceQueues, queues]);
+      final put = away.carriedToTab(_loadDesk, PanelTab.queues);
+      const last = [deviceQueues, _loadDesk, queues];
+      expect(put.blocksOf(PanelTab.queues), last);
+      expect(bare(written(put)).blocksOf(PanelTab.queues), last);
+      expect(put.guestUnder, {_loadDesk: deviceQueues});
+    });
+
     test('put back where a fresh layout has it once its neighbour is gone', () {
       final moved = bare(withGuests([_git]))
           .carriedToTab(_git, PanelTab.source, beside: _worktrees)
@@ -523,7 +536,11 @@ void main() {
             for (final tab in PanelTab.values)
               if (layout.takesBlocks(tab)) tab,
           ];
-          final all = [for (final tab in open) ...layout.blocksOf(tab)];
+          final all = [
+            for (final tab in open)
+              for (final kind in layout.blocksOf(tab))
+                if (!blockIsPinned(kind)) kind,
+          ];
           final kind = all[random.nextInt(all.length)];
           final tab = open[random.nextInt(open.length)];
           // The pair of files goes together, by cases of its own.
@@ -535,7 +552,8 @@ void main() {
           if (there.isEmpty) continue;
           final beside = there[random.nextInt(there.length)];
           if (blockPartner(beside) != null) continue;
-          final before = random.nextBool();
+          // Under the block that is always the last nothing goes.
+          final before = blockIsPinned(beside) || random.nextBool();
           final want = [...there]
             ..insert(there.indexOf(beside) + (before ? 0 : 1), kind);
           path.add('$missing $kind ${before ? 'over' : 'under'} $beside');

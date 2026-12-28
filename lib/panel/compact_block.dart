@@ -86,6 +86,7 @@ class CompactRow extends CompactEntry {
     this.markBesideWords = false,
     this.trailing,
     this.trailingAction,
+    this.actionFills = false,
     this.onHover,
     this.dimmed = false,
     this.slanted = false,
@@ -111,7 +112,7 @@ class CompactRow extends CompactEntry {
     this.tint,
     this.loudPart,
     this.hint,
-  });
+  }) : assert(!actionFills || trailingAction != null && trailing == null);
 
   /// What the row stands for, when the rows can change places. A press that
   /// began on a row has to end on the same row even if a snapshot moved it
@@ -220,6 +221,11 @@ class CompactRow extends CompactEntry {
   /// took its width from the words beside it, and a holder's «1240% · 59 мин»
   /// lost its end at the narrowest panel (task 150, review 1, finding 7).
   final Widget? trailingAction;
+
+  /// Whether [trailingAction] has the whole width past the mark, for a row
+  /// of buttons that go one under the other where the width is not enough;
+  /// nothing else of the row is drawn beside them then.
+  final bool actionFills;
 
   /// Called when the pointer comes over the row and when it leaves, with the
   /// bounds of the row itself.
@@ -1570,6 +1576,21 @@ const double _markWidth = 16;
 /// mark read as the first letter of the name beside it.
 const double _markGap = 4;
 
+/// The room for the name of a section that folds, and for what stands after it
+/// on its heading ([CompactSection.actions]), in a [CompactBlock] [width] wide
+/// with its own padding, [agentsSectionReach] and [sides].
+double sectionHeadingRoom(double width, EdgeInsets sides) =>
+    width -
+    // The block's transparent line, then the section's insets, its sign and
+    // its arrow.
+    2 * _frameGap -
+    2 * (panelSidePadding - _frameGap - agentsSectionReach) -
+    sides.horizontal -
+    2 * _sectionInset -
+    _markWidth -
+    _markGap -
+    12;
+
 /// The width of [CompactRow.secondMark]'s column: the largest sign it holds.
 const double _secondMarkWidth = 12;
 
@@ -2517,6 +2538,10 @@ class CompactBlock extends StatelessWidget {
         ],
         CompactSection() => [
           Padding(
+            // On what stands among the others: a section come over this one
+            // would else make it anew, and with it the carry it is the
+            // target of.
+            key: ValueKey('section-place-${entry.id}'),
             padding: sectionSides ?? EdgeInsets.symmetric(horizontal: inset),
             child: _section(
               theme,
@@ -2861,6 +2886,7 @@ class CompactBlock extends StatelessWidget {
                   ],
                   Expanded(
                     child: switch (row.hint) {
+                      _ when row.actionFills => row.trailingAction!,
                       final hint? => Tooltip(
                         message: hint,
                         child: _label(theme, row),
@@ -2868,7 +2894,8 @@ class CompactBlock extends StatelessWidget {
                       null => _label(theme, row),
                     },
                   ),
-                  if (row.trailing != null || row.trailingAction != null)
+                  if (row.trailing != null ||
+                      row.trailingAction != null && !row.actionFills)
                     const SizedBox(width: 6),
                   if (row.trailing case final trailing?) ...[
                     // Sized to what it says, and nothing more. Given a share
@@ -2889,7 +2916,7 @@ class CompactBlock extends StatelessWidget {
                       child: trailing,
                     ),
                   ],
-                  ?row.trailingAction,
+                  if (!row.actionFills) ?row.trailingAction,
                 ],
               ),
             ),
@@ -3429,7 +3456,9 @@ class _CarriedHeadingState extends State<_CarriedHeading> {
   bool _held = false;
 
   void _hold(bool held) {
-    if (held != _held) setState(() => _held = held);
+    // The pointer that went down here says it is up here too, and by then the
+    // heading may be gone: its session or its queue ended under the carry.
+    if (mounted && held != _held) setState(() => _held = held);
   }
 
   @override
@@ -3532,7 +3561,8 @@ class _SectionDropState extends State<_SectionDrop> {
     onAcceptWithDetails: (details) {
       final before = _before ?? true;
       setState(() => _before = null);
-      widget.carry!.onDrop(details.data.id, before: before);
+      // None by now when the others went while it was carried.
+      widget.carry?.onDrop(details.data.id, before: before);
     },
     builder: (context, candidates, _) {
       final carried = candidates.firstOrNull;

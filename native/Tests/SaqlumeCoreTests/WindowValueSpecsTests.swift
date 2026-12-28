@@ -267,4 +267,15 @@ final class ShortcutDeskTests: XCTestCase {
         let problems = await desk.problems
         XCTAssertNil(problems)
     }
+    /// Nor does a line that named in vain the one the first gives away: it is
+    /// the other's now.
+    func testALineThatNamedTheGivenOneInVainGoesToo() async throws {
+        try Data("\(session) = \"cmd+k\"\n\(overview) = \"cmd+k\"\n".utf8).write(to: file)
+        let desk = desk()
+        let done = try await change(desk, session, "cmd+y", swap: "keys.history")
+        XCTAssertEqual(done.also, SettingMove("keys.history", was: .text("cmd+y"), now: .text("cmd+k")))
+        XCTAssertEqual(try lines().sorted(), ["keys.history = \"cmd+k\"", "\(session) = \"cmd+y\""])
+        let problems = await desk.problems
+        XCTAssertNil(problems)
+    }
 }

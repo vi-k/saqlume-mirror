@@ -8,11 +8,13 @@ import '../console/drawer_colour.dart';
 import '../console/held_view.dart';
 import '../console/offers_place.dart';
 import '../console/session_heading.dart';
+import '../core/model/project_queue.dart';
 import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
 import '../core/model/window_values.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
+import '../panel/blocks/section_colours.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
 import '../tracker/tracker_model.dart' show TrackerDatePeriod, TrackerTypeKey;
 import 'panel_tab.dart';
@@ -113,6 +115,23 @@ final class WindowController extends ChangeNotifier {
   /// of where it went, as one sent into a folded side once did.
   void sendBlockToTab(CompactBlockKind kind, PanelTab tab) =>
       _change(_layout.carriedToTab(kind, tab).shownTab(tab));
+
+  void setQueueFolded(String project, String name, {required bool folded}) =>
+      _change(_layout.withQueueFolded(project, name, folded: folded));
+
+  void setQueueColour(String project, String name, SectionHue? hue) =>
+      _change(_layout.withQueueColour(project, name, hue));
+
+  void setQueueOrder(String project, List<String> order) =>
+      _change(_layout.withQueueOrder(project, order));
+
+  /// Tells of the queues the helper has now; null from one that shows none.
+  void seeQueues(List<ProjectQueue>? queues) {
+    if (queues == null) return;
+    final next = _layout.seeingQueues(queues);
+    // Told on every word of the helper: nothing is encoded for no change.
+    if (!identical(next, _layout)) _change(next);
+  }
 
   void setChartRows(List<CompactBlockChoice> rows) =>
       _press(WindowSetting.chartRows, _layout.withChartRows(rows));

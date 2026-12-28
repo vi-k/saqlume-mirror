@@ -8,6 +8,7 @@ import '../panel/blocks/agent_marks.dart';
 import '../tracker/tracker_feed.dart' show TrackerPictureSizes;
 import '../tracker/tracker_grid.dart';
 import 'app_buttons.dart' show PlainPress;
+import 'smaller_image.dart';
 
 /// A picture waiting over a field: its file, the name shown where it does
 /// not read, and what its × does.
@@ -159,10 +160,8 @@ final class _WaitingPicturesState extends State<WaitingPictures> {
           SizedBox(
             width: thumb.width,
             height: thumb.height,
-            child: Image.file(
-              File(picture.path),
-              cacheWidth: at?.width,
-              cacheHeight: at?.height,
+            child: Image(
+              image: SmallerFileImage(File(picture.path), smaller: at),
               fit: BoxFit.contain,
               errorBuilder: (context, error, stack) => Text(
                 picture.name,

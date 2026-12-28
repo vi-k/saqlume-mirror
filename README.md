@@ -73,14 +73,16 @@ folds the panel away and brings it back. So do ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘
 also under **View → Panels**. Each project remembers its own tab. Drag a block
 by its heading to move it up, down, to the Agents panel or onto a tab's button,
 where the tab opens if you hold it a moment; the card that opens beside the
-heading moves it too. A click on the heading folds the block. The two arrows
-that show in the heading under the pointer give the block the whole height of
-the panel and leave the others their headings; a click on another heading moves
-the height there, and the same arrows bring every block back as it stood. Each
-project remembers how you left the blocks of Explorer, Source Control, Tracker
-and Routines. The Agents panel always stays. Closing the window leaves saqlume
-running: click its Dock icon to bring the window back. To have saqlume start
-with your Mac, use **Open at login** in the same section of the settings.
+heading moves it too. A click on the heading folds the block. The project's
+queues stay at the bottom of their tab: of them you move the queues among
+themselves (see **Project queues**). The two arrows that show in the heading
+under the pointer give the block the whole height of the panel and leave the
+others their headings; a click on another heading moves the height there, and
+the same arrows bring every block back as it stood. Each project remembers how
+you left the blocks of Explorer, Source Control, Tracker and Routines. The
+Agents panel always stays. Closing the window leaves saqlume running: click its
+Dock icon to bring the window back. To have saqlume start with your Mac, use
+**Open at login** in the same section of the settings.
 
 **A project outside git.** Where neither the project's folder nor the one its
 session works in is in a git repository, the Source Control tab holds no blocks
@@ -2388,19 +2390,27 @@ nothing is made. Changing the places or the purpose and removing the queue go
 the same way, and only while nobody stands in it.
 
 The **Queues** tab of the right panel (⌃⌘U) shows the queues of the project
-whose console is in the centre: what each is for, how many of its places are
-taken, which commands hold them and which wait, each with its session or
-**terminal**. The button in a queue's heading holds it: commands that run
-finish, new ones get no place until you let it go. A command that runs can be
-stopped from its row, one that waits is moved up or down from its card. The
-card beside a queue's heading says when and by which words of yours it was
+whose console is in the centre, each a block of its own under the heading
+**Queues** with the project's name: what the queue is for, how many of its
+places are taken, which commands hold them and which wait, each with its
+session or **terminal**. The button in a queue's heading holds it: commands
+that run finish, new ones get no place until you let it go. A command that runs
+can be stopped from its row, one that waits is moved up or down from its card.
+The card beside a queue's heading says when and by which words of yours it was
 allowed, and removes the queue once it is empty. While a project has no queues,
 the block says so.
 
-The queues of the whole Mac stand under them, whatever project is in the
-centre: **Runs** and **Device queues**. **Runs** is always there and says so
-when no heavy run goes or waits; **Device queues** comes only while a phone, an
-emulator or a simulator is held. **Device queues** gives each held device a
+A click on a queue's heading folds it down to its name and count. Drag a
+heading to put the queue over or under another of the project; the circle in
+the heading's card gives the queue a colour, and the bent arrow there takes it
+away. Each project keeps the order, the colours and the folds of its queues.
+Until you move one, the merges come first and the other queues after them by
+name. Once you have moved one, a new queue comes last.
+
+The queues of the whole Mac stand over the project's, whatever project is in
+the centre: **Runs** and **Device queues**. **Runs** is always there and says
+so when no heavy run goes or waits; **Device queues** comes only while a phone,
+an emulator or a simulator is held. **Device queues** gives each held device a
 section with who holds it, in which project and until when, whether it is being
 handed over, and who waits for it in order. A press on a session opens it; the
 card beside a row says until when each one waits and has the buttons of the
@@ -2648,8 +2658,8 @@ answers for that one picture. **Allow this session** answers for every
 picture the session asks for until it ends or you choose **Always deny**.
 **Remember the answer for all sessions** makes the answer the setting. The plaque is not in the picture: it is taken
 once the plaque has left the screen. The agent waits for your answer for up to
-two minutes; then it is told you have not answered yet, the plaque goes, and
-its next request asks again. A program outside every session, such as your
+two minutes, unless you asked for another wait; then it is told you have not
+answered yet, the plaque goes, and its next request asks again. A program outside every session, such as your
 terminal or a script of yours, is refused pictures.
 
 **A command run as saqlume.** An agent can ask saqlume to run a command for

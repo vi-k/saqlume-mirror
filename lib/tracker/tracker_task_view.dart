@@ -44,6 +44,7 @@ import '../panel/compact_block.dart'
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/picture_intake.dart';
 import '../shared/sign_beside.dart';
+import '../shared/smaller_image.dart';
 import '../shared/undo_apart.dart';
 import '../shared/waiting_pictures.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
@@ -1310,7 +1311,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   /// The pixels to decode a thumbnail [size] over the field at: see
   /// [TrackerPictureSizes.decodeAt].
-  ({int width, int height})? _thumbAt(String path, Size size) =>
+  PixelSize? _thumbAt(String path, Size size) =>
       _sizes.decodeAt(path, size, MediaQuery.devicePixelRatioOf(context));
 
   /// The owner's entry the field edits, while it does: its words are in
@@ -3888,10 +3889,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                         SizedBox(
                           width: thumb.width,
                           height: thumb.height,
-                          child: Image.file(
-                            File(path),
-                            cacheWidth: _thumbAt(path, thumb)?.width,
-                            cacheHeight: _thumbAt(path, thumb)?.height,
+                          child: Image(
+                            image: SmallerFileImage(
+                              File(path),
+                              smaller: _thumbAt(path, thumb),
+                            ),
                             fit: BoxFit.contain,
                             errorBuilder: (context, error, stack) =>
                                 const SizedBox.shrink(),

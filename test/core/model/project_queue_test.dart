@@ -217,6 +217,26 @@ void main() {
       expect(queuesInOrder(null, '/p/app'), isEmpty);
     });
 
+    test('stand as the owner left them, those he never saw last', () {
+      final queues = read(
+        queues: [
+          for (final name in ['server', '@zeta', 'deploy', '@alpha'])
+            queueJson(name: name),
+        ],
+      ).queues;
+      List<String> of(List<String> kept) => [
+        for (final queue in queuesInOrder(queues, '/p/app', kept: kept))
+          queue.name,
+      ];
+      expect(of(['deploy', 'gone', '@zeta']), [
+        'deploy',
+        '@zeta',
+        '@alpha',
+        'server',
+      ]);
+      expect(of(const []), ['@alpha', '@zeta', 'server', 'deploy']);
+    });
+
     test('are proposed with neither places nor purpose', () {
       final asked = read(
         proposals: [
@@ -261,6 +281,47 @@ void main() {
       ]) {
         expect(one(landingJson()), isNot(one(other)));
       }
+    });
+  });
+
+  group('the order after one is carried', () {
+    List<String>? moved(
+      String name,
+      String beside, {
+      bool before = false,
+      List<String> kept = const [],
+      List<String> shown = const ['a', 'b', 'c'],
+    }) => queueOrderMoved(
+      kept: kept,
+      shown: shown,
+      moved: name,
+      beside: beside,
+      before: before,
+    );
+
+    test('has it over the other or under it', () {
+      expect(moved('a', 'c'), ['b', 'c', 'a']);
+      expect(moved('c', 'a', before: true), ['c', 'a', 'b']);
+      expect(moved('a', 'b'), ['b', 'a', 'c']);
+    });
+
+    test('is none where it would stand as it stood', () {
+      expect(moved('a', 'a'), isNull);
+      expect(moved('a', 'b', before: true), isNull);
+      expect(moved('b', 'a'), isNull);
+      expect(moved('gone', 'a'), isNull);
+      expect(moved('a', 'gone'), isNull);
+    });
+
+    test('keeps those not here now after the one they stood after', () {
+      expect(moved('c', 'a', before: true, kept: ['a', 'x', 'y', 'b', 'c']), [
+        'c',
+        'a',
+        'x',
+        'y',
+        'b',
+      ]);
+      expect(moved('a', 'c', kept: ['x', 'a', 'b', 'c']), ['x', 'b', 'c', 'a']);
     });
   });
 }

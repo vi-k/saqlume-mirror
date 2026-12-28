@@ -12,6 +12,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../console/console_link.dart';
 import '../project/folder_watcher.dart';
 import '../shared/path_names.dart';
+import '../shared/smaller_image.dart';
 import '../tracker/tracker_image_scale.dart';
 import 'md_grid_view.dart' show mdLinkPath;
 
@@ -67,88 +68,29 @@ bool _isSvg(String path) => path.toLowerCase().endsWith('.svg');
 
 /// A raster picture's image, kept by the file as it was read, and no wider
 /// than [across] pixels.
-///
-/// It is made smaller here and not by the decoder ([ResizeImage]), which
-/// blends four neighbouring points for each pixel and, more than twice
-/// smaller, drops the rest: a sheet six times smaller lost strokes of its
-/// words.
-final class MdPictureImage extends FileImage {
-  MdPictureImage(this.picture, {this.across}) : super(File(picture.path));
+final class MdPictureImage extends SmallerFileImage {
+  MdPictureImage(this.picture, {int? across})
+    : super(
+        File(picture.path),
+        smaller: across == null
+            ? null
+            : (
+                width: across,
+                height: math.max(
+                  1,
+                  (across * picture.size.height / picture.size.width).round(),
+                ),
+              ),
+      );
 
   final MdPictureFile picture;
-  final int? across;
-
-  @override
-  ImageStreamCompleter loadImage(FileImage key, ImageDecoderCallback decode) =>
-      super.loadImage(key, (buffer, {getTargetSize}) async {
-        final codec = await decode(buffer, getTargetSize: getTargetSize);
-        final across = this.across;
-        // The frames of one that moves are shown as they are, one at a time.
-        return across == null || codec.frameCount > 1
-            ? codec
-            : _SmallerCodec(codec, across);
-      });
 
   @override
   bool operator ==(Object other) =>
-      other is MdPictureImage &&
-      other.picture == picture &&
-      other.across == across;
+      super == other && other is MdPictureImage && other.picture == picture;
 
   @override
-  int get hashCode => Object.hash(picture, across);
-}
-
-/// The one frame of [_whole], drawn [_across] pixels wide.
-final class _SmallerCodec implements ui.Codec {
-  const _SmallerCodec(this._whole, this._across);
-
-  final ui.Codec _whole;
-  final int _across;
-
-  @override
-  int get frameCount => _whole.frameCount;
-
-  @override
-  int get repetitionCount => _whole.repetitionCount;
-
-  @override
-  Future<ui.FrameInfo> getNextFrame() async {
-    final frame = await _whole.getNextFrame();
-    final whole = frame.image;
-    if (whole.width <= _across) return frame;
-    final down = math.max(1, (whole.height * _across / whole.width).round());
-    final recorder = ui.PictureRecorder();
-    ui.Canvas(recorder).drawImageRect(
-      whole,
-      Offset.zero & Size(whole.width.toDouble(), whole.height.toDouble()),
-      Offset.zero & Size(_across.toDouble(), down.toDouble()),
-      ui.Paint()..filterQuality = FilterQuality.medium,
-    );
-    final drawing = recorder.endRecording();
-    try {
-      return _SmallerFrame(
-        frame.duration,
-        await drawing.toImage(_across, down),
-      );
-    } finally {
-      drawing.dispose();
-      whole.dispose();
-    }
-  }
-
-  @override
-  void dispose() => _whole.dispose();
-}
-
-final class _SmallerFrame implements ui.FrameInfo {
-  const _SmallerFrame(this.duration, this.image);
-
-  @override
-  final Duration duration;
-
-  @override
-  final ui.Image image;
+  int get hashCode => Object.hash(super.hashCode, picture);
 }
 
 /// An SVG's loader, kept by the file as it was read.

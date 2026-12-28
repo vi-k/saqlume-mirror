@@ -28,6 +28,7 @@ import 'package:saqlume/tracker/tracker_model.dart'
         trackerPageKey,
         trackerTabPath;
 import 'package:saqlume/window/panel_tab.dart';
+import 'package:saqlume/window/tab_blocks.dart';
 import 'package:saqlume/window/tab_rail.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -38,11 +39,9 @@ const alerts = CompactBlockKind.alerts;
 const processes = CompactBlockKind.processes;
 const devices = CompactBlockKind.devices;
 const loadDesk = CompactBlockKind.loadDesk;
-const queueBlocks = [
-  CompactBlockKind.queues,
-  loadDesk,
-  CompactBlockKind.deviceQueues,
-];
+const queues = CompactBlockKind.queues;
+const deviceQueues = CompactBlockKind.deviceQueues;
+const queueBlocks = [loadDesk, deviceQueues, queues];
 const agents = CompactBlockKind.agents;
 const backlog = CompactBlockKind.trackerBacklog;
 const trackerWorking = CompactBlockKind.trackerWorking;
@@ -134,7 +133,7 @@ void main() {
       );
     });
 
-    test('the agents are not a block a side can hold', () {
+    test('the agents and the queues are not blocks a side can hold', () {
       expect(WindowLayout.movable, isNot(contains(agents)));
       expect(WindowLayout.movable.toSet(), {
         alerts,
@@ -153,8 +152,10 @@ void main() {
         trackerReleases,
         trackerDeferred,
         trackerArchive,
-        ...queueBlocks,
+        loadDesk,
+        deviceQueues,
       });
+      expect(WindowLayout.movable, isNot(contains(queues)));
     });
   });
 
@@ -393,6 +394,16 @@ void main() {
         final wide = kept.resized(WindowSide.left, 700, windowWidth: 3000);
         expect(WindowLayout.decode(wide.encode())!.leftWidth, 700);
         expect(layout().toJson().containsKey('window_values'), isFalse);
+      });
+
+      test('with the least over the most still open a window', () {
+        final crossed = layout().toJson()
+          ..['window_values'] = {
+            'window.left_least': 900,
+            'window.right_least': 1000,
+          };
+        final kept = WindowLayout.decode(jsonEncode(crossed))!;
+        expect((kept.leftWidth, kept.rightWidth), (900, 1000));
       });
     });
 
@@ -3068,7 +3079,10 @@ void main() {
           for (final tab in PanelTab.values) ...layout.blocksOf(tab),
         ];
         expect(standing.length, standing.toSet().length, reason: name);
-        expect(standing.toSet(), WindowLayout.movable.toSet(), reason: name);
+        expect(standing.toSet(), {
+          ...WindowLayout.movable,
+          lastInTab,
+        }, reason: name);
         expect(layout.tabs.keys, [
           for (final tab in PanelTab.values)
             if (tab.holdsBlocks) tab,
@@ -3302,7 +3316,7 @@ void main() {
               version: version,
               tabs: {
                 PanelTab.health: [...health]..insert(at, loadDesk),
-                PanelTab.queues: [CompactBlockKind.queues],
+                PanelTab.queues: [queues],
               },
             );
             final reason = '$version $at';
@@ -3331,10 +3345,7 @@ void main() {
         );
         expect(source.tabOf(loadDesk), PanelTab.source);
         for (final layout in [left, source]) {
-          expect(layout.blocksOf(PanelTab.queues), [
-            CompactBlockKind.queues,
-            CompactBlockKind.deviceQueues,
-          ]);
+          expect(layout.blocksOf(PanelTab.queues), [deviceQueues, queues]);
         }
       });
 
@@ -3349,10 +3360,136 @@ void main() {
         expect(again.blocksOf(PanelTab.health), back.blocksOf(PanelTab.health));
       });
 
-      test('a layout from before the tabs has them under the queues', () {
+      test('a layout from before the tabs has them over the queues', () {
         final layout = WindowLayout.decode('{"right":["loadDesk","charts"]}')!;
         expect(layout.blocksOf(PanelTab.queues), queueBlocks);
         expect(layout.tabOf(charts), PanelTab.health);
+      });
+    });
+
+    // Task 598: «общие очереди машины надо наверх», «перемещать очереди на
+    // другую вкладку не надо».
+    group('the queues of the project stand last in their tab', () {
+      WindowLayout read({
+        List<CompactBlockKind> left = const [],
+        required Map<PanelTab, List<CompactBlockKind>> tabs,
+      }) => WindowLayout.fromJson({
+        'version': 5,
+        'left': [for (final kind in left) kind.name],
+        'tabs': [
+          for (final MapEntry(key: tab, value: blocks) in tabs.entries)
+            {
+              'id': tab.name,
+              'blocks': [for (final kind in blocks) kind.name],
+            },
+        ],
+      })!;
+
+      test('wherever a layout before had them', () {
+        final written = {
+          'first': (
+            read(
+              tabs: {
+                PanelTab.queues: [queues, loadDesk, deviceQueues],
+              },
+            ),
+            queueBlocks,
+          ),
+          'the machine\'s in the owner\'s order': (
+            read(
+              tabs: {
+                PanelTab.queues: [deviceQueues, queues, loadDesk],
+              },
+            ),
+            [deviceQueues, loadDesk, queues],
+          ),
+          'with a block of another tab under them': (
+            read(
+              tabs: {
+                PanelTab.queues: [queues, loadDesk, deviceQueues, git],
+              },
+            ),
+            [loadDesk, deviceQueues, git, queues],
+          ),
+          'on the left': (
+            read(
+              left: [queues],
+              tabs: {
+                PanelTab.queues: [loadDesk, deviceQueues],
+              },
+            ),
+            queueBlocks,
+          ),
+          'in another tab': (
+            read(
+              tabs: {
+                PanelTab.source: [queues, git],
+                PanelTab.queues: [loadDesk, deviceQueues],
+              },
+            ),
+            queueBlocks,
+          ),
+          'before the machine\'s came': (
+            read(
+              tabs: {
+                PanelTab.queues: [queues],
+              },
+            ),
+            queueBlocks,
+          ),
+        };
+        for (final MapEntry(key: name, value: (layout, expected))
+            in written.entries) {
+          expect(layout.blocksOf(PanelTab.queues), expected, reason: name);
+          expect(layout.left, isNot(contains(queues)), reason: name);
+          expect(layout.tabOf(queues), PanelTab.queues, reason: name);
+          final again = WindowLayout.decode(layout.encode())!;
+          expect(again.blocksOf(PanelTab.queues), expected, reason: name);
+        }
+      });
+
+      test('a block put down last or under them stands over them', () {
+        final last = WindowLayout.initial.carriedToTab(git, PanelTab.queues);
+        expect(last.blocksOf(PanelTab.queues), [
+          loadDesk,
+          deviceQueues,
+          git,
+          queues,
+        ]);
+        final under = WindowLayout.initial.carriedToTab(
+          git,
+          PanelTab.queues,
+          beside: queues,
+        );
+        expect(under.blocksOf(PanelTab.queues), last.blocksOf(PanelTab.queues));
+        // Standing there already, it goes nowhere: no copy of it shows.
+        expect(
+          identical(last.carriedToTab(git, PanelTab.queues), last),
+          isTrue,
+        );
+      });
+
+      test('they are carried nowhere', () {
+        final layout = WindowLayout.initial;
+        expect(
+          identical(layout.carriedToTab(queues, PanelTab.source), layout),
+          isTrue,
+        );
+        expect(identical(layout.carriedToLeft(queues), layout), isTrue);
+      });
+
+      test('tall in a layout before, they are not now', () {
+        final layout = WindowLayout.fromJson({
+          'version': 5,
+          'kept_blocks': {
+            'projects': {
+              WindowLayout.initial.blocksPlace: {
+                'tall': {'queues': 'queues'},
+              },
+            },
+          },
+        })!;
+        expect(layout.tallOn(PanelTab.queues), isNull);
       });
     });
 

@@ -97,6 +97,13 @@ enum PanelFold {
   };
 }
 
+/// Whether the block of [kind] is a heading over sections of its own rather
+/// than a block like the rest: the agents, first on the left, and the queues
+/// of the project, last in their tab. It is carried nowhere, folds only by its
+/// sections, wears no colour but theirs and is never the tall one of its side.
+bool blockIsPinned(CompactBlockKind kind) =>
+    kind == CompactBlockKind.agents || kind == CompactBlockKind.queues;
+
 /// The name a whole block of [kind] is folded under in the settings, beside
 /// the [PanelFold]s: `block:` and the kind's own name, which is as stable as
 /// the arrangement that carries it. See `BlockFold`.

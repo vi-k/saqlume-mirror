@@ -277,13 +277,13 @@ enum SaqlumeTools {
         #if os(Linux)
         "A PNG picture of the screen or of one app's window, as the owner sees it. On this "
             + "computer the owner picks the screen, a window or an area in the desktop's own dialog "
-            + "every time, and the call waits up to two minutes for them: app only tells them what "
+            + "every time, and the call waits up to two minutes for them unless changed: app only tells them what "
             + "to pick, and a refusal there is capture_denied. saqlume's own window (app saqlume) "
             + "is taken without the dialog."
         #else
         "A PNG picture of the main display, or of the topmost window of one app, as the owner "
             + "sees it. Unless the owner allowed pictures for good or for this session, they "
-            + "are asked first, and the call waits up to two minutes for their answer."
+            + "are asked first, and the call waits up to two minutes for their answer unless changed."
         #endif
     }
 

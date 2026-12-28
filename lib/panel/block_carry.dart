@@ -114,7 +114,8 @@ class _BlockCarriedHeadingState extends State<BlockCarriedHeading> {
 /// heading opens room over the block while the heading's middle is over the
 /// block's upper half, and under it over the lower half, as a section of the
 /// agents does. With [landing] given, the copy stands under the child
-/// wherever over it the heading is, and the block goes there.
+/// wherever over it the heading is, or over it with [copyOver], and the block
+/// goes there.
 ///
 /// A drop that leaves the block where it stands shows no copy
 /// ([BlockCarry.fits]), and the block's own heading over itself is one.
@@ -125,6 +126,7 @@ class BlockDrop extends StatefulWidget {
     required this.kind,
     required this.child,
     this.landing,
+    this.copyOver = false,
   });
 
   final BlockCarry carry;
@@ -134,8 +136,9 @@ class BlockDrop extends StatefulWidget {
   final CompactBlockKind? kind;
 
   /// Where the carried block goes wherever over the child it is let go: the
-  /// agents' — first under them.
+  /// agents' — first under them, and the project's queues' — last over them.
   final BlockLanding? landing;
+  final bool copyOver;
   final Widget child;
 
   @override
@@ -188,7 +191,9 @@ class _BlockDropState extends State<BlockDrop> {
           carried != null && at != null && widget.carry.fits(carried.kind, at)
           ? at
           : null;
-      final over = shown != null && widget.landing == null && shown.before;
+      final over =
+          shown != null &&
+          (widget.landing == null ? shown.before : widget.copyOver);
       final under = shown != null && !over;
       // Under the agents, when it is not a block's own.
       final name = (widget.kind ?? CompactBlockKind.agents).name;

@@ -12349,6 +12349,8 @@
   "@queueRemoveBody": {"description": "In the question before a queue is removed.", "placeholders": {"name": {"type": "String"}}},
   "queueCardPlaces": "Places taken: {taken} of {places}",
   "@queueCardPlaces": {"description": "On a queue's card.", "placeholders": {"taken": {"type": "int"}, "places": {"type": "int"}}},
+  "queueCardWaiting": "Places taken: {taken} of {places}, waiting: {waiting}",
+  "@queueCardWaiting": {"description": "On a queue's card while commands wait for its places.", "placeholders": {"taken": {"type": "int"}, "places": {"type": "int"}, "waiting": {"type": "int"}}},
   "queueCardFree": "{places, plural, =1{Places: 1, free} other{Places: {places}, all free}}",
   "@queueCardFree": {"description": "On the card of a queue nobody holds a place of.", "placeholders": {"places": {"type": "int"}}},
   "queueCardAllowed": "Allowed {when}",
@@ -13128,10 +13130,10 @@
       }
     }
   },
-  "lineCommentsLostBody": "The changes they were on are no longer kept: the sessions were cleared or have been silent for {days, plural, =1{a day} other{{days} days}}. The comments go by themselves 30 days after they were last touched.",
+  "lineCommentsLostBody": "The changes they were on are no longer kept: the sessions were cleared or have been silent for {days, plural, =1{a day} other{{days} days}}. The comments go by themselves {kept, plural, =1{a day} other{{kept} days}} after they were last touched.",
   "@lineCommentsLostBody": {
-    "description": "Under the title of the list lineCommentsLost opens.",
-    "placeholders": {"days": {"type": "int"}}
+    "description": "Under the title of the list lineCommentsLost opens. days: how long the changes of a silent session are kept; kept: how long the comments are (the setting tracker.drafts_kept).",
+    "placeholders": {"days": {"type": "int"}, "kept": {"type": "int"}}
   },
   "lineCommentsLostTip": "The changes they were on are gone; press to copy or delete them",
   "@lineCommentsLostTip": {

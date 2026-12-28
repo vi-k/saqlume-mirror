@@ -11,10 +11,11 @@ import 'blocks/session_sections.dart';
 import 'palette_strip.dart';
 
 /// Whether a block of [kind] wears a colour the owner chooses: every block
-/// of the panels but the agents, which have their sections' colours. «дать
+/// of the panels but the agents and the project's queues, which have their
+/// sections' colours. «дать
 /// выбор цвета всем блокам в панелях, по умолчанию серый, и, как в беседе,
 /// возможность выбрать цвет сессии» (task 54, the owner, 2026-12-01).
-bool blockTakesColour(CompactBlockKind kind) => kind != CompactBlockKind.agents;
+bool blockTakesColour(CompactBlockKind kind) => !blockIsPinned(kind);
 
 /// Whether a block of [kind] may wear the machine's colour
 /// ([DrawerColour.machine]): the blocks that tell of the machine. «добавь

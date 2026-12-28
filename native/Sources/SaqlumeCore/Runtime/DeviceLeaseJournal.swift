@@ -14,7 +14,8 @@ import Foundation
 /// the rest is pruned, in memory and in the store, at every write and at the
 /// load.
 actor DeviceLeaseJournal {
-    static let keptPerPhone = 20
+    /// As many as the card may show: the most of `panel.lease_rows`.
+    static let keptPerPhone = 30
     static let keptFor: TimeInterval = 7 * 24 * 3_600
 
     private var keptFor: TimeInterval

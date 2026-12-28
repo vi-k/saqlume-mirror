@@ -13,6 +13,7 @@ import 'package:saqlume/changes/lost_comments.dart';
 import 'package:saqlume/changes/picture_view.dart';
 import 'package:saqlume/changes/task_changes.dart';
 import 'package:saqlume/changes/task_changes_book.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/dashboard/dashboard_theme.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
@@ -250,21 +251,25 @@ void main() {
     );
     final answers = <bool>[];
     await tester.pumpWidget(
-      MaterialApp(
-        theme: dashboardLightTheme,
-        localizationsDelegates: localizationDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async =>
-                answers.add(await showLostComments(context, [drafts])),
-            child: const Text('open'),
+      WindowValuesScope(
+        values: WindowValues.fromJson({'tracker.drafts_kept': 3})!,
+        child: MaterialApp(
+          theme: dashboardLightTheme,
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async =>
+                  answers.add(await showLostComments(context, [drafts])),
+              child: const Text('open'),
+            ),
           ),
         ),
       ),
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('themselves 3 days after'), findsOneWidget);
     expect(find.text('Comments not sent: 4'), findsOneWidget);
     expect(find.text('a.dart, line 2'), findsNWidgets(3));
     await tester.tap(find.byKey(const ValueKey('lost-comments-copy')));

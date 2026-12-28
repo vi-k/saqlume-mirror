@@ -63,9 +63,12 @@ void main() {
       'Ещё 45 минут',
     ]);
     expect(ru.trackerLimitByWordGives('minutes', 41), ' — ещё 41 минуту');
-    expect(ru.lineCommentsLostBody(1), contains('в ней 1 день не было'));
-    expect(ru.lineCommentsLostBody(3), contains('в ней 3 дня не было'));
-    expect(ru.lineCommentsLostBody(7), contains('в ней 7 дней не было'));
+    expect(ru.lineCommentsLostBody(1, 30), contains('в ней 1 день не было'));
+    expect(ru.lineCommentsLostBody(3, 30), contains('в ней 3 дня не было'));
+    expect(ru.lineCommentsLostBody(7, 30), contains('в ней 7 дней не было'));
+    expect(ru.lineCommentsLostBody(7, 1), contains('уйдут через 1 день'));
+    expect(ru.lineCommentsLostBody(7, 3), contains('уйдут через 3 дня'));
+    expect(ru.lineCommentsLostBody(7, 30), contains('уйдут через 30 дней'));
     expect(
       ru.rowActionHandOverLease(7),
       'Попросить отдать, через 7 мин забрать',
@@ -87,7 +90,7 @@ void main() {
       );
     }
     expect(en.trackerLimitMoreTime(1), '1 more minute');
-    expect(en.lineCommentsLostBody(1), contains('silent for a day.'));
+    expect(en.lineCommentsLostBody(1, 30), contains('silent for a day.'));
     expect(
       en.trackerNoteStageMore('minutes', 45, 'Review'),
       'the owner gave stage “Review” another 45 minutes',

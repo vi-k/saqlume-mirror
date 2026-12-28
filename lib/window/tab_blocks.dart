@@ -3,7 +3,8 @@ import 'panel_tab.dart';
 
 /// The blocks a side of the window can hold, as `WindowLayout.movable`
 /// keeps them. The agents are not among them: they are the first thing on
-/// the left, always, and the left side stands always. A stored layout that
+/// the left, always, and the left side stands always. Nor are the project's
+/// queues, the last thing in their tab ([lastInTab]). A stored layout that
 /// names a block no longer among them — the Sleep line, which stood under
 /// the agents until 2026-11-11 — loses the name on the next read, as it
 /// would any name it does not know. The incidents are among them since
@@ -13,13 +14,20 @@ import 'panel_tab.dart';
 /// `docs/records/2026-11-06-right-panel-tabs-design.md`.
 final List<CompactBlockKind> movableBlocks = List.unmodifiable([
   for (final kind in CompactBlockKind.values)
-    if (!kind.isChartRow && kind != CompactBlockKind.agents) kind,
+    if (!kind.isChartRow && !blockIsPinned(kind)) kind,
 ]);
+
+/// The block that stands under all the others of its home tab and is carried
+/// nowhere: the queues of the project, a heading over a block for each. The
+/// owner's words of 2026-12-28 (task 598): «общие очереди машины надо наверх»,
+/// «очереди проекта сделать как сейчас агенты», «перемещать очереди на другую
+/// вкладку не надо».
+const CompactBlockKind lastInTab = CompactBlockKind.queues;
 
 /// The blocks of each tab before the owner moves any: the machine's in
 /// Health, the incidents first, the console's project's checkouts in Source
 /// Control, its tasks in Tracker, its routines in Routines, its queues in
-/// Queues, those of the machine under them.
+/// Queues, those of the machine over them.
 const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   PanelTab.health: [
     CompactBlockKind.alerts,
@@ -55,9 +63,9 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
     CompactBlockKind.trackerRoutineArchive,
   ],
   PanelTab.queues: [
-    CompactBlockKind.queues,
     CompactBlockKind.loadDesk,
     CompactBlockKind.deviceQueues,
+    lastInTab,
   ],
 };
 
@@ -93,8 +101,8 @@ typedef TabBlocks = ({
 /// also has its Releases and In progress put in the order of task 125 over
 /// the Backlog, once, when the three stand on one side — the Deferred it
 /// does not name is the sign of it ([_trackerInNewOrder]). The project's
-/// queues come first in their tab, over the machine's. None of the rest
-/// is to be changed in place.
+/// queues stand last in their tab whatever a layout says ([lastInTab]). None
+/// of the rest is to be changed in place.
 TabBlocks arrangedBlocks(
   Iterable<CompactBlockKind> left,
   Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs,
@@ -117,7 +125,7 @@ TabBlocks arrangedBlocks(
   }
   for (final blocks in initialTabBlocks.values) {
     for (final kind in blocks) {
-      if (!placed.add(kind)) continue;
+      if (kind == lastInTab || !placed.add(kind)) continue;
       // Under the Backlog, the Archive under the Deferred, wherever they
       // stand.
       final after = switch (kind) {
@@ -163,8 +171,7 @@ TabBlocks arrangedBlocks(
       }
       final home = into.putIfAbsent(PanelTab.homeOf(kind), () => []);
       if (kind == CompactBlockKind.alerts ||
-          kind == CompactBlockKind.openFiles ||
-          kind == CompactBlockKind.queues) {
+          kind == CompactBlockKind.openFiles) {
         home.insert(0, kind);
         continue;
       }
@@ -173,6 +180,7 @@ TabBlocks arrangedBlocks(
     }
   }
   _keepPairsTogether([under, ...into.values]);
+  into.putIfAbsent(PanelTab.homeOf(lastInTab), () => []).add(lastInTab);
   return (
     left: List.unmodifiable(under),
     tabs: Map.unmodifiable({

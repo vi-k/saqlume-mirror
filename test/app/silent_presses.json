@@ -112,7 +112,6 @@
     "BlockAction.sign.onPressed: () { if (menu.isOpen) return menu.close(); onOpen?.call(); menu.open()…"
   ],
   "lib/panel/blocks/agents_block.dart": [
-    "RowAction.sign.onPressed: () { setState(() => _pickerFor = _pickerFor == id ? null : id); widget…",
     "BlockAction.sign.onPressed: onPressed",
     "_MenuItem.onTap: () => onPick(section.id)",
     "_MenuItem.onTap: () => onPick(null)",
@@ -127,6 +126,9 @@
   "lib/panel/blocks/load_desk_rows.dart": [
     "CompactRow.onTap: _openSession(known)",
     "CompactRow.onTap: routine != null ? _openTask(routine) : _openSession(known)"
+  ],
+  "lib/panel/blocks/section_palette.dart": [
+    "RowAction.sign.onPressed: onPressed"
   ],
   "lib/panel/blocks/tracker_backlog_block.dart": [
     "TextButton.onPressed: start.onPressed"

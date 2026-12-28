@@ -663,12 +663,17 @@ final class CodexLaunch {
   CodexLaunch({
     required this.name,
     required this.at,
+    required this.patience,
     this.sectionId,
     this.prompt,
   });
 
   final String name;
   final DateTime at;
+
+  /// How long it waits for its composer: a launch keeps what the settings
+  /// said when it began.
+  final Duration patience;
   final String? sectionId;
   final String? prompt;
 
@@ -838,9 +843,8 @@ bool showsCodexDraft(Terminal terminal) {
   if (composer == null) return false;
   final buffer = terminal.buffer;
   var cursor = terminal.cursorVisibleMode ? buffer.absoluteCursorY : -1;
-  if (![
-    for (var y = cursor + 1; y < buffer.height; y++) buffer.lines[y],
-  ].any((line) => line.getText().trim().isNotEmpty)) {
+  if (![for (var y = cursor + 1; y < buffer.height; y++) buffer.lines[y]]
+      .any((line) => line.getText().trim().isNotEmpty)) {
     cursor = -1;
   }
   for (var y = composer; y < buffer.height; y++) {

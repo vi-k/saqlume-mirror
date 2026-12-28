@@ -206,7 +206,7 @@ extension SettingCatalog {
             "How many of the last starts of sessions Saqlume offers to repeat.",
             unit: "starts", 1...50, byDefault: 10, loses: "the earlier of the remembered starts, at the next one"),
         value(
-            "devices.start_wait", brief: "how long phones wait and are kept, how long an emulator may start",
+            "devices.start_wait", brief: "how long an emulator or a simulator may start",
             "How long an emulator or a simulator started from the window may take before Saqlume says that it did not "
                 + "start.",
             unit: "seconds", 30...600, byDefault: 90, applies: .toNewOnes("starts after it")),
@@ -252,12 +252,13 @@ extension SettingCatalog {
             unit: "seconds", 10...600, byDefault: 60, applies: .toNewOnes("sessions started after it")),
         value(
             "agents.asks_of_session", brief: "how many commands of one session may wait",
-            "How many commands one session may ask Saqlume's window to run at a time, those that wait for the owner "
-                + "and those that run.",
+            "How many commands of one session may wait at a time for the owner to let Saqlume's window run them. Those "
+                + "that run are not counted, nor are a session's whose commands the owner allowed.",
             unit: "commands", 1...10, byDefault: 3, idle: { $0.commandsRefused ?? $1.noCommands }),
         value(
             "agents.asks_of_all", brief: "how many commands of all sessions may wait",
-            "How many commands all sessions together may ask Saqlume's window to run at a time.",
+            "How many commands of all sessions together may wait at a time for the owner to let Saqlume's window run "
+                + "them.",
             unit: "commands", 1...40, byDefault: 12, idle: { $0.commandsRefused ?? $1.noCommands }),
         value(
             "agents.commands_kept", brief: "how many commands run for agents are kept",

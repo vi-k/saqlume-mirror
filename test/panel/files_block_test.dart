@@ -50,6 +50,9 @@ void main() {
   /// What the filter looks through, by root; a root not here never answers.
   late Map<String, Completer<List<String>?>> every;
 
+  /// The roots asked for all their files, in turn.
+  late List<String> asked;
+
   setUp(() {
     root = Directory.systemTemp.createTempSync('files_block_test');
     home = root.resolveSymbolicLinksSync();
@@ -72,6 +75,7 @@ void main() {
     files = _Files(() => disk);
     beeps = 0;
     every = {};
+    asked = [];
     links =
         ConsoleLinks(
             opener: NoLinkOpener(),
@@ -144,7 +148,10 @@ void main() {
     doubleClick: () async => const Duration(seconds: 30),
     files: files,
     beep: () => beeps++,
-    everyFile: (root) => (every[root] ??= Completer()).future,
+    everyFile: (root) {
+      asked.add(root);
+      return (every[root] ??= Completer()).future;
+    },
   );
 
   /// The blocks [kinds], main or not, in a side [height] tall, over
@@ -851,6 +858,31 @@ void main() {
   Finder filterField() => find.byKey(const ValueKey('files-filter-field'));
 
   // The second round of the Explorer, agreed by the owner on 2026-11-30.
+  // The review of task 564: the owner did not find a file, asked for a
+  // higher limit, and looks again with the filter still open.
+  testWidgets('another limit of the search lists the root anew under an open '
+      'filter, the old list standing till then', (tester) async {
+    shownProject.show(project, folder: near);
+    await pumpBlock(tester);
+    await tester.tap(find.byKey(const ValueKey('files-filter')));
+    await tester.pumpAndSettle();
+    await tester.enterText(filterField(), 'data');
+    every[near]!.complete(['docs/guide.md', 'docs/data.dart']);
+    await tester.pumpAndSettle();
+    expect(find.text('data.dart'), findsOneWidget);
+
+    final again = every[near] = Completer();
+    await pumpBlock(
+      tester,
+      values: WindowValues.fromJson({'files.search_limit': 100000})!,
+    );
+    expect(asked, [near, near]);
+    expect(find.text('data.dart'), findsOneWidget);
+    again.complete(['docs/data.dart', 'lib/data_more.dart']);
+    await tester.pumpAndSettle();
+    expect(find.text('data_more.dart'), findsOneWidget);
+  });
+
   testWidgets('the filter leaves the files whose names hold what is typed, '
       'through the whole root, their folders open; Esc gives the tree back', (
     tester,

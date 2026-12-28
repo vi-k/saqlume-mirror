@@ -93,15 +93,20 @@ String queueId(String project, String name) => '$project\u0000$name';
 String? landingBranch(String name) =>
     name.startsWith('@') ? name.substring(1) : null;
 
-/// The queues of [project] as the window lists them: the branch the landings go
-/// into when none is named, the other branches by name, then the project's own
-/// in the helper's order.
-List<ProjectQueue> queuesInOrder(List<ProjectQueue>? queues, String? project) {
+/// The queues of [project] as the window lists them: by [kept], the names in
+/// the order the owner left them, and then the rest — the branch the landings
+/// go into when none is named, the other branches by name, the project's own in
+/// the helper's order.
+List<ProjectQueue> queuesInOrder(
+  List<ProjectQueue>? queues,
+  String? project, {
+  List<String> kept = const [],
+}) {
   final its = [
     for (final queue in queues ?? const <ProjectQueue>[])
       if (queue.project == project) queue,
   ];
-  return [
+  final fresh = [
     ...its.where((queue) => queue.landing != null),
     ...its
         .where((queue) => queue.landing == null && queue.branch != null)
@@ -109,6 +114,42 @@ List<ProjectQueue> queuesInOrder(List<ProjectQueue>? queues, String? project) {
       ..sort((one, other) => one.name.compareTo(other.name)),
     ...its.where((queue) => queue.landing == null && queue.branch == null),
   ];
+  if (kept.isEmpty) return fresh;
+  final byName = {for (final queue in fresh) queue.name: queue};
+  return [
+    for (final name in kept) ?byName.remove(name),
+    // Those left, in the order they came: a removed key keeps the others'.
+    ...byName.values,
+  ];
+}
+
+/// The order to keep once [moved] is put before [beside] or after it among
+/// [shown], the queues of a project as they stand; null where that changes
+/// nothing, or where either of them is gone.
+///
+/// The names of [kept] not shown now stay in it, each right after the one it
+/// stood after: a branch's queue comes and goes with its landings.
+List<String>? queueOrderMoved({
+  required List<String> kept,
+  required List<String> shown,
+  required String moved,
+  required String beside,
+  required bool before,
+}) {
+  if (moved == beside || !shown.contains(moved)) return null;
+  final order = [
+    for (final name in shown)
+      if (name != moved) name,
+  ];
+  final at = order.indexOf(beside);
+  if (at < 0) return null;
+  order.insert(before ? at : at + 1, moved);
+  if (order.indexOf(moved) == shown.indexOf(moved)) return null;
+  for (final (at, name) in kept.indexed) {
+    if (shown.contains(name)) continue;
+    order.insert(at == 0 ? 0 : order.indexOf(kept[at - 1]) + 1, name);
+  }
+  return order;
 }
 
 /// How a branch takes in what its target got since.

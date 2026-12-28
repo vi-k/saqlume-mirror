@@ -887,6 +887,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // The panel's old arrangement, the first time the window is opened: the
     // controller of the layout knows whether it has already been arranged.
     widget.window.seedFrom(controller.settings);
+    widget.window.seeQueues(controller.projectQueues);
     _rememberTheme(controller.settings.theme);
   }
 
@@ -2100,6 +2101,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         ..launching = CodexLaunch(
           name: launch.name,
           at: clock.now(),
+          patience: _codexPatience,
           prompt: launch.prompt,
         )
         ..forCodex = true;
@@ -2146,6 +2148,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       ..launching = CodexLaunch(
         name: launch.name,
         at: clock.now(),
+        patience: _codexPatience,
         sectionId: launch.sectionId,
         prompt: launch.prompt,
       )
@@ -2290,7 +2293,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       if (row != null && !_codexEnded(terminal)) {
         _meetCodexRow(terminal, launch, row);
       }
-      if (now.difference(launch.at) > _codexPatience) {
+      if (now.difference(launch.at) > launch.patience) {
         terminal.launching = null;
         _putPrompt(terminal, launch);
         if (!launch.named) terminal.unnamed = launch.name;
@@ -2937,7 +2940,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// The «File» menu's recent folders, told on a change only.
   void _tellRecentFolders() {
     final launches = widget.launches;
-    final from = <Object?>[launches.memory.launches];
+    final from = <Object?>[
+      launches.memory.launches,
+      widget.window.layout.values[WindowNumber.recentLaunches],
+    ];
     final made = _recentFrom;
     if (made != null && listEquals(made, from)) return;
     _recentFrom = from;
@@ -3666,6 +3672,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // A tab put over the centre's terminal, or taken off it.
     _tellTerminals();
     _tellKeys();
+    // How many of them is the settings file's to say.
+    _tellRecentFolders();
     _tellSignMotion();
     _tellSignStyle();
     _tellChangesMenu();

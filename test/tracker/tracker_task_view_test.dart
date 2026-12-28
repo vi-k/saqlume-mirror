@@ -47,6 +47,7 @@ import 'package:saqlume/panel/blocks/section_colours.dart'
 import 'package:saqlume/panel/compact_block.dart' show loudIn, tintedGround;
 import 'package:saqlume/shared/app_buttons.dart' show PlainPress;
 import 'package:saqlume/shared/sign_beside.dart';
+import 'package:saqlume/shared/smaller_image.dart';
 import 'package:saqlume/tracker/routine_rule_choice.dart';
 import 'package:saqlume/tracker/tracker_bar.dart'
     show TrackerBarButton, TrackerBarSeparator;
@@ -1217,7 +1218,7 @@ void main() {
 
     final picture = tester.widget<Image>(_key('tracker-image-2-img-1.png'));
     // Decoded at the size it stands at.
-    final file = (picture.image as ResizeImage).imageProvider as FileImage;
+    final file = picture.image as SmallerFileImage;
     expect(file.file.path, '$folder/img-1.png');
     expect(feedText(tester), contains('Done:'));
     // No higher than the feed less two lines of words: «вертикальная
@@ -5874,23 +5875,23 @@ void main() {
     // Tiles: pixels enough to fill the tile, far fewer than the file's.
     for (final name in ['img-1.png', 'img-2.png']) {
       final tile = tester.widget<Image>(_key('tracker-image-0-$name'));
-      final resized = tile.image as ResizeImage;
-      expect(resized.width! / ratio, greaterThanOrEqualTo(tile.width! - 0.5));
-      expect(resized.height! / ratio, greaterThanOrEqualTo(tile.height! - 0.5));
+      final resized = (tile.image as SmallerFileImage).smaller!;
+      expect(resized.width / ratio, greaterThanOrEqualTo(tile.width! - 0.5));
+      expect(resized.height / ratio, greaterThanOrEqualTo(tile.height! - 0.5));
       expect(resized.width, lessThan(2426));
     }
     // One alone: pixels enough for the cells it stands in, 600 points
     // across at most, far fewer than the file's.
     final alone = tester.widget<Image>(_key('tracker-image-1-img-3.png'));
-    final resized = alone.image as ResizeImage;
+    final resized = (alone.image as SmallerFileImage).smaller!;
     expect(resized.width, lessThan(2426));
     // Its size given before it is decoded: the feed does not grow after
     // it opened (2026-11-20).
     expect(alone.width, lessThanOrEqualTo(600));
     expect(alone.height, isNotNull);
     _wholeCells(Size(alone.width!, alone.height!), consoleCell());
-    expect(resized.width! / ratio, greaterThanOrEqualTo(alone.width! - 0.5));
-    expect(resized.height! / ratio, greaterThanOrEqualTo(alone.height! - 0.5));
+    expect(resized.width / ratio, greaterThanOrEqualTo(alone.width! - 0.5));
+    expect(resized.height / ratio, greaterThanOrEqualTo(alone.height! - 0.5));
     expect(
       tester.getSize(_key('tracker-image-1-img-3.png')),
       Size(alone.width!, alone.height!),

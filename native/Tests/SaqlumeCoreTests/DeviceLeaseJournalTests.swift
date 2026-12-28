@@ -96,8 +96,8 @@ final class DeviceLeaseJournalTests: XCTestCase {
         await connection.close()
     }
 
-    /// The journal prunes as it writes: twenty-five records on one phone
-    /// leave twenty, in memory and in the table alike, and a record a week
+    /// The journal prunes as it writes: thirty-five records on one phone
+    /// leave thirty, in memory and in the table alike, and a record a week
     /// old is gone from both.
     func testTheJournalPrunesOnWrite() async throws {
         let (store, connection, fixture) = try await makeStore()
@@ -108,11 +108,11 @@ final class DeviceLeaseJournalTests: XCTestCase {
 
         let stale = record("P2", at: Self.now.addingTimeInterval(-8 * Self.day))
         try await journal.record([stale])
-        let many = (0..<25).map { record("P1", at: Self.now, app: "com.\($0)") }
+        let many = (0..<35).map { record("P1", at: Self.now, app: "com.\($0)") }
         for one in many { try await journal.record([one]) }
 
         let shown = await journal.snapshot()
-        XCTAssertEqual(shown, Array(many.suffix(20).reversed()))
+        XCTAssertEqual(shown, Array(many.suffix(30).reversed()))
         let stored = try await store.journal()
         XCTAssertEqual(stored, shown)
         await connection.close()
@@ -138,14 +138,14 @@ final class DeviceLeaseJournalTests: XCTestCase {
 
     /// A record written after the clock stepped back is older than those
     /// before it, and takes its place by `at` in memory as in the table: a
-    /// phone full to twenty then loses the oldest record in both, not the
+    /// phone full to thirty then loses the oldest record in both, not the
     /// one at the bottom of memory.
     func testAClockSteppedBackKeepsMemoryInTheTablesOrder() async throws {
         let (store, connection, fixture) = try await makeStore()
         defer { fixture.remove() }
         let journal = DeviceLeaseJournal(store: store, clock: { Self.now })
         try await journal.load()
-        let many = (0..<20).map { record("P1", at: Self.now.addingTimeInterval(Double(-$0)), app: "com.\($0)") }
+        let many = (0..<30).map { record("P1", at: Self.now.addingTimeInterval(Double(-$0)), app: "com.\($0)") }
         for one in many.reversed() { try await journal.record([one]) }
         let back = record("P1", at: Self.now.addingTimeInterval(-10.5), app: "com.back")
         let same = record("P1", at: Self.now, app: "com.same")
@@ -158,7 +158,7 @@ final class DeviceLeaseJournalTests: XCTestCase {
         XCTAssertEqual(shown, stored)
         XCTAssertEqual(
             shown.compactMap(\.app),
-            ["com.same", "com.0"] + (1...10).map { "com.\($0)" } + ["com.back"] + (11...17).map { "com.\($0)" }
+            ["com.same", "com.0"] + (1...10).map { "com.\($0)" } + ["com.back"] + (11...27).map { "com.\($0)" }
         )
         await connection.close()
     }
@@ -212,18 +212,26 @@ final class DeviceLeaseJournalTests: XCTestCase {
         await second.close()
     }
 
-    /// A load prunes what a store holds beyond twenty a phone, as a write does.
+    /// The card may ask for all the journal keeps of a phone, and for no more.
+    func testAPhoneKeepsAsManyAsTheCardMayShow() throws {
+        let host = SettingHost(cores: 8, memoryBytes: 16 << 30)
+        let rows = try XCTUnwrap(SettingCatalog(host: host)["panel.lease_rows"])
+        guard case let .integer(range) = rows.kind(host) else { return XCTFail("\(rows)") }
+        XCTAssertEqual(DeviceLeaseJournal.keptPerPhone, range.upperBound)
+    }
+
+    /// A load prunes what a store holds beyond thirty a phone, as a write does.
     func testTheLoadPrunesAnOverfullStore() async throws {
         let (store, connection, fixture) = try await makeStore()
         defer { fixture.remove() }
-        let many = (0..<22).map { record("P1", at: Self.now.addingTimeInterval(Double(-$0))) }
+        let many = (0..<32).map { record("P1", at: Self.now.addingTimeInterval(Double(-$0))) }
         try await store.append(many)
 
         let journal = DeviceLeaseJournal(store: store, clock: { Self.now })
         try await journal.load()
 
         let shown = await journal.snapshot()
-        XCTAssertEqual(shown, Array(many.prefix(20)))
+        XCTAssertEqual(shown, Array(many.prefix(30)))
         let stored = try await store.journal()
         XCTAssertEqual(stored, shown)
         await connection.close()

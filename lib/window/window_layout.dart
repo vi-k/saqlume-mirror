@@ -14,6 +14,7 @@ import '../console/routine_runs.dart' show RoutineRef;
 import '../console/session_heading.dart';
 import '../console/shell_place.dart' show isTerminalId;
 import '../core/model/conversation.dart' show HistoryFilter;
+import '../core/model/project_queue.dart';
 import '../core/model/protocol_values.dart';
 import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
@@ -21,6 +22,7 @@ import '../core/model/window_values.dart';
 import '../markdown/md_doc.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_colour.dart';
+import '../panel/blocks/section_colours.dart';
 import '../tracker/tracker_filter.dart'
     show TrackerEpicGroup, TrackerShelf, trackerPeriodsOf;
 import '../tracker/tracker_model.dart'
@@ -35,6 +37,7 @@ import 'file_tabs.dart';
 import 'guest_blocks.dart';
 import 'history_drawer_place.dart';
 import 'kept_blocks.dart';
+import 'kept_queues.dart';
 import 'panel_tab.dart';
 import 'project_page_layout.dart';
 import 'session_panes.dart';
@@ -116,6 +119,7 @@ final class WindowLayout {
     Map<String, String?> todoFiles = const {},
     bool waitingOnlyAtFirst = false,
     KeptBlocks keptBlocks = const KeptBlocks(),
+    KeptQueues keptQueues = const KeptQueues(),
     Set<String> trackerAllReleases = const {},
     Set<String> trackerArchiveByNumber = const {},
     Map<String, String> trackerRowOrder = const {},
@@ -177,6 +181,7 @@ final class WindowLayout {
       todoFiles: todoFiles,
       waitingOnlyAtFirst: waitingOnlyAtFirst,
       keptBlocks: keptBlocks,
+      keptQueues: keptQueues,
       trackerAllReleases: trackerAllReleases,
       trackerArchiveByNumber: trackerArchiveByNumber,
       trackerRowOrder: trackerRowOrder,
@@ -234,6 +239,7 @@ final class WindowLayout {
     required this.todoFiles,
     required this.waitingOnlyAtFirst,
     required this.keptBlocks,
+    required this.keptQueues,
     required this.trackerAllReleases,
     required this.trackerArchiveByNumber,
     required this.trackerRowOrder,
@@ -476,6 +482,9 @@ final class WindowLayout {
   /// The blocks as the owner left them in each project, and the tall ones.
   final KeptBlocks keptBlocks;
 
+  /// What he left of the projects' queues on the Queues tab.
+  final KeptQueues keptQueues;
+
   /// Whether the In progress block keeps only those waiting for the owner
   /// at [blocksPlace], «ждут меня», or shows all at work (task 82).
   bool get trackerWaitingOnly => _here.waitingOnly ?? waitingOnlyAtFirst;
@@ -493,7 +502,11 @@ final class WindowLayout {
   /// The block over the whole height of [tab], or of the left side for
   /// null; none while it shows them all.
   CompactBlockKind? tallOn(PanelTab? tab) =>
-      keptBlocks.tallOn(tab, blocksPlace);
+      switch (keptBlocks.tallOn(tab, blocksPlace)) {
+        // The queues, tall in a layout written before task 598, are none now.
+        final kind? when movable.contains(kind) => kind,
+        _ => null,
+      };
 
   /// The projects whose Releases block shows the closed releases too, under
   /// the open ones: «все» rather than «открытые» (task 82).
@@ -740,7 +753,11 @@ final class WindowLayout {
         other: _without(blocks, carried),
     };
     final into = tabs.putIfAbsent(tab, () => []);
-    _put(into, carried, at: _landing(into, carried, beside, before: before));
+    final at = _landing(into, carried, beside, before: before);
+    // Last is over the block that is always the last: a guest's place is not
+    // put right by [arrangedBlocks], which sees no guests.
+    final last = into.indexOf(lastInTab);
+    _put(into, carried, at: last < 0 ? at : math.min(at, last));
     return _rearranged(_without(left, carried), tabs);
   }
 
@@ -874,17 +891,18 @@ final class WindowLayout {
   /// The widths a side of the window may have.
   (double, double) limitsOf(WindowSide side) => _limitsBy(values, side);
 
-  static (double, double) _limitsBy(WindowValues values, WindowSide side) =>
-      switch (side) {
-        WindowSide.left => (
-          values[WindowNumber.leftLeast].toDouble(),
-          values[WindowNumber.leftMost].toDouble(),
-        ),
-        WindowSide.right => (
-          values[WindowNumber.rightLeast].toDouble(),
-          values[WindowNumber.rightMost].toDouble(),
-        ),
-      };
+  /// The most is never under the least: the helper sends the two in step, but
+  /// a kept layout is read before it speaks, and a window must start by any.
+  static (double, double) _limitsBy(WindowValues values, WindowSide side) {
+    final (least, most) = switch (side) {
+      WindowSide.left => (WindowNumber.leftLeast, WindowNumber.leftMost),
+      WindowSide.right => (WindowNumber.rightLeast, WindowNumber.rightMost),
+    };
+    return (
+      values[least].toDouble(),
+      math.max(values[least], values[most]).toDouble(),
+    );
+  }
 
   /// What the centre keeps while there is any room to keep it in.
   double get _centreLeast => values[WindowNumber.centreLeast].toDouble();
@@ -1294,6 +1312,34 @@ final class WindowLayout {
       tallOn(tab) == kind
       ? this
       : copyWith(keptBlocks: keptBlocks.withTall(tab, blocksPlace, kind));
+
+  /// The queue [name] of [project] folded, or opened.
+  WindowLayout withQueueFolded(
+    String project,
+    String name, {
+    required bool folded,
+  }) => _withQueues(
+    project,
+    keptQueues.at(project).withFolded(name, folded: folded),
+  );
+
+  /// The queue [name] of [project] in [hue], or grey again for none.
+  WindowLayout withQueueColour(String project, String name, SectionHue? hue) =>
+      _withQueues(project, keptQueues.at(project).withColour(name, hue));
+
+  /// The queues of [project] in [order].
+  WindowLayout withQueueOrder(String project, List<String> order) =>
+      _withQueues(project, keptQueues.at(project).withOrder(order));
+
+  WindowLayout _withQueues(String project, ProjectQueues queues) =>
+      copyWith(keptQueues: keptQueues.withProject(project, queues));
+
+  /// The same layout when [queues] has none new to a kept order: see
+  /// [KeptQueues.seeing].
+  WindowLayout seeingQueues(List<ProjectQueue> queues) {
+    final next = keptQueues.seeing(queues);
+    return identical(next, keptQueues) ? this : copyWith(keptQueues: next);
+  }
 
   /// The side [kind] stands on with no other block tall, which would leave
   /// [kind] its heading alone.
@@ -2257,6 +2303,7 @@ final class WindowLayout {
     int? Function()? consoleBold,
     Map<String, String?>? todoFiles,
     KeptBlocks? keptBlocks,
+    KeptQueues? keptQueues,
     Set<String>? trackerAllReleases,
     Set<String>? trackerArchiveByNumber,
     Map<String, String>? trackerRowOrder,
@@ -2320,6 +2367,7 @@ final class WindowLayout {
       todoFiles: todoFiles ?? this.todoFiles,
       waitingOnlyAtFirst: waitingOnlyAtFirst,
       keptBlocks: keptBlocks ?? this.keptBlocks,
+      keptQueues: keptQueues ?? this.keptQueues,
       trackerAllReleases: trackerAllReleases ?? this.trackerAllReleases,
       trackerArchiveByNumber:
           trackerArchiveByNumber ?? this.trackerArchiveByNumber,
@@ -2394,6 +2442,7 @@ final class WindowLayout {
     'todo_files': todoFiles,
     if (waitingOnlyAtFirst) 'tracker_waiting_only': true,
     'kept_blocks': keptBlocks.toJson(),
+    if (keptQueues.projects.isNotEmpty) 'queues': keptQueues.toJson(),
     // Null values are written: they are the first of their tabs.
     if (guestUnder.isNotEmpty)
       'guest_under': {
@@ -2789,6 +2838,7 @@ final class WindowLayout {
       }),
       waitingOnlyAtFirst: value['tracker_waiting_only'] == true,
       keptBlocks: KeptBlocks.fromJson(value['kept_blocks']),
+      keptQueues: KeptQueues.fromJson(value['queues']),
       trackerAllReleases: Set.unmodifiable({
         if (value['tracker_all_releases'] case final List stored)
           ...stored.whereType<String>(),

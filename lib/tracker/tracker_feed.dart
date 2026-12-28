@@ -35,6 +35,7 @@ import '../panel/blocks/agent_marks.dart';
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/button_shape.dart';
 import '../shared/entry_pictures.dart';
+import '../shared/smaller_image.dart' show PixelSize;
 import 'tracker_answer.dart';
 import 'tracker_book.dart' show TrackerSpot;
 import 'tracker_directory.dart';
@@ -81,7 +82,7 @@ final class TrackerPictureSizes {
   /// a feed of 325 of them was «очень медленно» (the owner's word of
   /// 2026-11-20), the image cache holding a few and decoding the rest
   /// again on every build.
-  ({int width, int height})? decodeAt(
+  PixelSize? decodeAt(
     String path,
     Size box,
     double ratio, {

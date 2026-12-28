@@ -177,7 +177,7 @@ class _FilesBlockState extends State<FilesBlock> {
   /// Every file of the root [_everyOf], looked through once the filter
   /// opens on it; none until it is listed.
   List<String>? _every;
-  String? _everyOf;
+  (String, int)? _everyOf;
 
   /// The rows chosen with Command and Shift, by their paths: what the
   /// Trash, a move and a console take together. The owner's word of
@@ -756,20 +756,19 @@ class _FilesBlockState extends State<FilesBlock> {
     });
   }
 
-  /// Lists every file of [root] for the filter, once for each root.
+  /// Lists every file of [root] for the filter, once for each root and each
+  /// limit of the search; under another limit the old list stands till then.
   void _lookThrough(String root) {
-    if (_everyOf == root) return;
-    _everyOf = root;
-    _every = null;
+    final most = WindowValues.of(context)[WindowNumber.searchLimit];
+    final asked = (root, most);
+    if (_everyOf == asked) return;
+    if (_everyOf?.$1 != root) _every = null;
+    _everyOf = asked;
     final list =
-        widget.everyFile ??
-        everyFileOnDisk(
-          git: findGit(),
-          most: WindowValues.now(context)[WindowNumber.searchLimit],
-        );
+        widget.everyFile ?? everyFileOnDisk(git: findGit(), most: most);
     unawaited(
       list(root).then((found) {
-        if (!mounted || _everyOf != root) return;
+        if (!mounted || _everyOf != asked) return;
         setState(() => _every = found ?? const []);
       }),
     );
