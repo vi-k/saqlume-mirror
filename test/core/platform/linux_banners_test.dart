@@ -11,7 +11,16 @@ class _Server implements BannerServer {
   String? name = ':1.20';
   int _next = 40;
   final shown =
-      <({int replaces, String title, bool quiet, List<String> actions})>[];
+      <
+        ({
+          int replaces,
+          String title,
+          String body,
+          bool quiet,
+          bool stays,
+          List<String> actions,
+        })
+      >[];
   final closedNumbers = <int>[];
 
   @override
@@ -21,11 +30,14 @@ class _Server implements BannerServer {
     required String body,
     required List<String> actions,
     required bool quiet,
+    required bool stays,
   }) async {
     shown.add((
       replaces: replaces,
       title: title,
+      body: body,
       quiet: quiet,
+      stays: stays,
       actions: actions,
     ));
     return replaces > 0 ? replaces : ++_next;

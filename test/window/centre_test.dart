@@ -75,6 +75,7 @@ import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../markdown/md_grid_helpers.dart';
+import '../markdown/md_picture_files.dart';
 import '../support/action_log_heard.dart';
 import '../support/centre_app.dart';
 import '../support/claude_screens.dart';
@@ -1731,7 +1732,7 @@ void main() {
         final view = await source();
         expect(view.place, isNull, reason: 'the scroll is no text offset');
 
-        view.onPlace!(1200);
+        view.onPlace!(1200, 0);
         await tester.pump(const Duration(seconds: 1));
         expect(window.layout.fileTabs[row]!.places, {page: 640});
         expect(window.layout.fileTabs[row]!.anchors, {page: '#/3'});
@@ -1867,6 +1868,50 @@ void main() {
         );
       },
     );
+
+    testWidgets('a file left for its tall picture opens again in the middle '
+        'of it', (tester) async {
+      // Task 517.
+      final picture = '${File(a).parent.path}/tall.png';
+      File(picture).writeAsBytesSync(pngOf(80, 900));
+      File(a).writeAsStringSync('${paragraphs()}\n\n![](tall.png)\n\nend');
+      final (_, consoles) = await console(tester);
+      await cmdClick(tester, consoles, a);
+      await drawn(tester);
+      final view = find.byType(MarkdownView);
+      ScrollPosition scroll() => tester
+          .state<ScrollableState>(
+            find.descendant(of: view, matching: find.byType(Scrollable)),
+          )
+          .position;
+      final rows = mdGridUnder(tester, view);
+      await settleIo(
+        tester,
+        () => rows.mdLayout!.pictureRows.values.any((it) => it.rows > 6),
+      );
+      final layout = rows.mdLayout!;
+      final cell = rows.cellSize.height;
+      scroll().jumpTo(
+        (layout.firstLineOf(layout.pictureRows.keys.single) + 5) * cell,
+      );
+      await tester.pump();
+      await tester.pump();
+      final left = scroll().pixels;
+      final shown = find.descendant(of: view, matching: find.byType(Image));
+      final at = tester.getRect(shown);
+      await tester.tapAt(
+        Offset(at.center.dx, tester.getTopLeft(view).dy + 20),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(view, findsNothing, reason: "the picture's own tab is shown");
+      expect(window.layout.fileTabs['job:975e0f1b']!.shown, picture);
+
+      await cmdClick(tester, consoles, a);
+      await drawn(tester);
+      expect(scroll().pixels, left);
+      expect(tester.getRect(shown), at);
+    });
 
     testWidgets('a link with a line opens the tab at that line', (
       tester,

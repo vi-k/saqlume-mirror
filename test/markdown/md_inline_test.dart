@@ -185,6 +185,48 @@ void main() {
     expect(all.single.target, 'a.png');
   });
 
+  // Task 517: a badge's address was its picture's, `target ??= target` of
+  // the bracket closed first.
+  test('a picture in a link leads where the link does', () {
+    final all = runs('[![build](b.svg)](https://ci.dev) and ![x](y.png)');
+    expect(all.first.text, 'build');
+    expect(all.first.target, 'https://ci.dev');
+    expect(all.first.picture, 'b.svg');
+    expect(all.last.target, 'y.png');
+    expect(all.last.picture, 'y.png');
+    expect(runs('[t](u)').single.picture, isNull);
+    // An address of the link's own words stays theirs.
+    final inner = runs('[![a](p.png) <https://c.d>](u)');
+    expect(inner.last.target, 'https://c.d');
+  });
+
+  test('a picture without a caption is its file name, asked for', () {
+    List<MdRun> pictured(String text) =>
+        mdRuns(MdDoc.parse(text, pictures: true), 0);
+    void name(String text, String shown, {String? target}) {
+      final run = pictured(text).single;
+      expect(run.text, shown, reason: text);
+      expect(run.standIn, isTrue, reason: text);
+      expect(
+        [for (final at in run.sources) text[at]].join(),
+        shown,
+        reason: 'each unit at its place in $text',
+      );
+      if (target != null) expect(run.target, target, reason: text);
+    }
+
+    name('![](docs/shots/a.png)', 'a.png', target: 'docs/shots/a.png');
+    name('![ ](a.png "title")', 'a.png');
+    name('![](<my shots/a b.png>)', 'a b.png', target: 'my shots/a b.png');
+    name('[![](img/b.svg)](https://ci.dev)', 'b.svg', target: 'https://ci.dev');
+    name('![](data:image/png;base64,AAAA/BB)', 'data:image/png');
+    name('![](https://x.dev/y/)', 'y');
+    name('![][shot]\n\n[shot]: a.png', 'shot', target: 'a.png');
+    expect(pictured('![cap](a.png)').single.standIn, isFalse);
+    expect(pictured('![]()'), isEmpty);
+    expect(runs('![](a.png)'), isEmpty, reason: 'only where asked for');
+  });
+
   test('escapes lose their backslash', () {
     final all = runs(r'\*a\*');
     expect(all.map((run) => run.text).join(), '*a*');

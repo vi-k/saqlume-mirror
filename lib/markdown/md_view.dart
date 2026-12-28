@@ -19,6 +19,7 @@ import 'md_inline.dart' show MdRange;
 import 'md_layout.dart' show mdSourceInks;
 import 'md_map.dart';
 import 'md_over.dart';
+import 'md_pictures.dart';
 
 /// A markdown file, or a plain text file ([plain]), read only, on the
 /// console's grid ([MdGridView]), as its [look] says: the source, every
@@ -50,6 +51,7 @@ class MarkdownView extends StatefulWidget {
     this.symbols = false,
     this.tonesOf = codeTonesAway,
     this.place,
+    this.placeLines = 0,
     this.jump,
     this.change,
     this.onPlace,
@@ -114,6 +116,11 @@ class MarkdownView extends StatefulWidget {
   /// see [MdGridView.place].
   final int? place;
 
+  /// Lines from [place]'s own line to the top, as [onPlace] told them: a
+  /// file left in the middle of a tall picture opens there again. In the
+  /// text look alone.
+  final int placeLines;
+
   /// The line a link named, 1 for the first, or the heading it named by
   /// its section, `notes.md#раздел` ([mdHeadingNode], task 406), to show at
   /// the top once the text is read; a new [number] goes there again, though
@@ -131,8 +138,9 @@ class MarkdownView extends StatefulWidget {
   static const changeLead = 3;
 
   /// Told the source offset at the top as the text is scrolled, and where
-  /// a [jump] went.
-  final ValueChanged<int>? onPlace;
+  /// a [jump] went; with it the lines from its own line to the top
+  /// ([placeLines]), 0 but in the text look.
+  final void Function(int place, int lines)? onPlace;
 
   /// In [MdLook.changes], told after a frame how many changes the file has
   /// and which one stands at the top, -1 before the first: once they are
@@ -216,7 +224,8 @@ final _readFrom = Expando<({String raw, String? held})>();
 }
 
 /// A markdown file's [raw] text read away from the window, in an isolate,
-/// as its tab reads it ([MdDoc.parse], its HTML comments hidden), and kept
+/// as its tab reads it ([MdDoc.parse], its HTML comments hidden and its
+/// lines of pictures apart), and kept
 /// for the grid to find ([mdKeepParsed]). Reading `docs/architecture.md`,
 /// 728 KB, its blocks held the window a tenth of a second in the tests'
 /// VM, more on a debug build (task 302).
@@ -226,7 +235,8 @@ Future<MdDoc> mdMarkdownAway(String raw) async {
   return doc;
 }
 
-MdDoc _parseMarkdown(String raw) => MdDoc.parse(raw, hideComments: true);
+MdDoc _parseMarkdown(String raw) =>
+    MdDoc.parse(raw, hideComments: true, pictures: true);
 
 /// A text file's [raw] text read away from the window, in an isolate: its
 /// ANSI escape codes ([mdAnsiRead]), the language its lines hold when it
@@ -351,9 +361,16 @@ class _MarkdownViewState extends State<MarkdownView> {
   Int32List? _jointInks;
   Object? _jointInksOf;
 
+  /// A markdown file's pictures (task 517), kept as the grid is made again.
+  MdPictureBook? _pictures;
+
+  MdPictureBook? _picturesOf() =>
+      widget.plain ? null : MdPictureBook(folder: _folder, links: widget.links);
+
   @override
   void initState() {
     super.initState();
+    _pictures = _picturesOf();
     widget.lines?._view = this;
     widget.document.addListener(_changed);
     _read();
@@ -365,6 +382,14 @@ class _MarkdownViewState extends State<MarkdownView> {
     if (!identical(old.lines, widget.lines)) {
       if (identical(old.lines?._view, this)) old.lines?._view = null;
       widget.lines?._view = this;
+    }
+    if (old.path != widget.path ||
+        old.plain != widget.plain ||
+        !identical(old.links, widget.links)) {
+      // The grid, built after this, still listens to the old one till then.
+      final was = _pictures;
+      WidgetsBinding.instance.addPostFrameCallback((_) => was?.dispose());
+      _pictures = _picturesOf();
     }
     if (identical(old.document, widget.document)) {
       _aim();
@@ -382,6 +407,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     if (identical(widget.lines?._view, this)) widget.lines?._view = null;
     widget.document.removeListener(_changed);
     _moved.dispose();
+    _pictures?.dispose();
     super.dispose();
   }
 
@@ -404,7 +430,12 @@ class _MarkdownViewState extends State<MarkdownView> {
         }
       }
       if (widget.plain ||
-          mdKnownParsed(raw, hideComments: true, symbols: widget.symbols) ==
+          mdKnownParsed(
+                raw,
+                hideComments: true,
+                pictures: true,
+                symbols: widget.symbols,
+              ) ==
               null) {
         _next = raw;
         if (!_away) _readAway();
@@ -716,7 +747,7 @@ class _MarkdownViewState extends State<MarkdownView> {
     _jumped = place;
     _flash = (start: place, end: end < 0 ? _text.length : end);
     _grid = GlobalKey();
-    widget.onPlace?.call(place);
+    widget.onPlace?.call(place, 0);
   }
 
   /// The line, 1 for the first, of the heading whose anchor is [section]
@@ -860,9 +891,20 @@ class _MarkdownViewState extends State<MarkdownView> {
         links: widget.links,
         folder: widget.folder ?? _folder,
         fileFolder: _folder,
+        pictures: _pictures,
         place: place,
+        placeLines: _jumped == null && widget.look == MdLook.text
+            ? widget.placeLines
+            : 0,
         flash: flash,
-        onPlace: onPlace,
+        onPlace: onPlace == null
+            ? null
+            : (place) => onPlace(
+                place,
+                widget.look == MdLook.text
+                    ? _grid.currentState?.topLines ?? 0
+                    : 0,
+              ),
         moved: moved,
         onDismiss: widget.onDismiss,
         accentHeadings: true,
@@ -912,7 +954,7 @@ class _MarkdownViewState extends State<MarkdownView> {
                 _shownChange = null;
               }
               _tellChanges();
-              onPlace?.call(diff.fileOf(source));
+              onPlace?.call(diff.fileOf(source), 0);
             },
       moved: moved,
       onDismiss: widget.onDismiss,

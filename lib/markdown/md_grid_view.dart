@@ -29,6 +29,8 @@ import 'md_inline.dart';
 import 'md_layout.dart';
 import 'md_over.dart';
 import 'md_pan.dart';
+import 'md_picture_boxes.dart';
+import 'md_pictures.dart';
 import 'md_text.dart' show MdTable, mdCellRanges, mdSlug;
 
 export '../console/task_files.dart' show MdTaskFolder, taskFoldersWaitLimit;
@@ -95,6 +97,7 @@ MdDoc? mdKnownParsed(
   String text, {
   List<MdFrame> frames = const [],
   bool hideComments = false,
+  bool pictures = false,
   bool plain = false,
   String? language,
   Uint8List? tones,
@@ -107,6 +110,7 @@ MdDoc? mdKnownParsed(
       doc.text == text &&
       doc.numbers == numbers &&
       (plain || doc.hidesComments == hideComments) &&
+      (plain || doc.pictures == pictures) &&
       doc.plain == plain &&
       doc.language == language &&
       identical(doc.tones, tones) &&
@@ -117,13 +121,15 @@ MdDoc? mdKnownParsed(
 );
 
 /// [text] read with [frames], its HTML comments hidden when
-/// [hideComments], as [MdDoc.parse] reads it, or as plain lines
+/// [hideComments] and its lines of pictures apart when [pictures], as
+/// [MdDoc.parse] reads it, or as plain lines
 /// ([MdDoc.plain]) when [plain], a code file's in [language] and [tones],
 /// a text file's in its ANSI [looks]; or as it was read last.
 MdDoc mdParsed(
   String text, {
   List<MdFrame> frames = const [],
   bool hideComments = false,
+  bool pictures = false,
   bool plain = false,
   String? language,
   Uint8List? tones,
@@ -136,6 +142,7 @@ MdDoc mdParsed(
     text,
     frames: frames,
     hideComments: hideComments,
+    pictures: pictures,
     plain: plain,
     language: language,
     tones: tones,
@@ -158,6 +165,7 @@ MdDoc mdParsed(
           text,
           frames: frames,
           hideComments: hideComments,
+          pictures: pictures,
           numbers: numbers,
         );
   _parsed.insert(0, doc);
@@ -176,6 +184,7 @@ MdLayout mdLaidOut(
   int startLines = 0,
   bool fromStart = false,
   Map<int, int> rooms = const {},
+  Map<int, MdPictureRows> pictureRows = const {},
 }) {
   for (final (index, layout) in _laidOut.indexed) {
     if (identical(layout.doc, doc) &&
@@ -183,7 +192,8 @@ MdLayout mdLaidOut(
         layout.columns == columns &&
         layout.startLines == startLines &&
         layout.fromStart == fromStart &&
-        mapEquals(layout.rooms, rooms)) {
+        mapEquals(layout.rooms, rooms) &&
+        mapEquals(layout.pictureRows, pictureRows)) {
       if (index > 0) _laidOut.insert(0, _laidOut.removeAt(index));
       return layout;
     }
@@ -196,6 +206,7 @@ MdLayout mdLaidOut(
     startLines: startLines,
     fromStart: fromStart,
     rooms: rooms,
+    pictureRows: pictureRows,
   );
   _laidOut.insert(0, layout);
   if (_laidOut.length > _kept) _laidOut.removeLast();
@@ -318,6 +329,7 @@ class MdGridView extends StatefulWidget {
     this.diff,
     this.over,
     this.onLine,
+    this.pictures,
   }) : look = look == MdLook.changes ? MdLook.source : look;
 
   final String text;
@@ -525,6 +537,12 @@ class MdGridView extends StatefulWidget {
   /// review of task 182, finding 1).
   final Object? pageKey;
 
+  /// The pictures of the file, read and followed (task 517): with it a line
+  /// of the text that is pictures alone shows them in the text look, over
+  /// their captions. The view tells it which to follow; its holder, who
+  /// closes it, keeps it as the view is made again.
+  final MdPictureBook? pictures;
+
   /// Whether a link's address is its owner's to open: a Command-click on
   /// such a link calls [onAddress] with it, and nothing else opens it. As
   /// a tracker's `#12`, whose address names a task's tab.
@@ -703,6 +721,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     widget.text,
     frames: widget.frames,
     hideComments: widget.hideComments,
+    pictures: widget.pictures != null,
     plain: widget.plain,
     language: widget.language,
     tones: widget.tones,
@@ -760,6 +779,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
 
   /// Whether Command is held, by [_point]: the hand over [_pointed].
   var _command = false;
+
+  /// Whether a picture is under the mouse: a press opens it.
+  var _onPicture = false;
 
   /// The mouse's last place while it drags a selection, global.
   Offset? _dragAt;
@@ -837,6 +859,8 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       slideTo: _slideTo,
     );
     widget.chosen?._view = this;
+    widget.pictures?.addListener(_picturesRead);
+    _followPictures();
     _scroll.addListener(_scrolled);
     _query.addListener(_queried);
     HardwareKeyboard.instance.addHandler(_keyChanged);
@@ -1425,6 +1449,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// left in its room drew the button, and an entry come under the bottom
   /// drew none (the review of task 87).
   void _laidOut() {
+    if (_pictured.isNotEmpty) _lookAroundAfterFrame();
     if (_roomEndAfterFrame) return;
     _roomEndAfterFrame = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1465,6 +1490,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// [moved], closes the menus over it ([_movedUnderMenus]).
   void _scrolled({bool moved = true}) {
     _tellLine();
+    _lookAround();
     if (moved) _movedUnderMenus();
     final end = _atEnd;
     if (end != _wasAtEnd) {
@@ -1502,6 +1528,10 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       if (old.chosen?._view == this) old.chosen!._view = null;
       widget.chosen?._view = this;
     }
+    if (!identical(old.pictures, widget.pictures)) {
+      old.pictures?.removeListener(_picturesRead);
+      widget.pictures?.addListener(_picturesRead);
+    }
     if (_finding && !widget.findable) {
       _finding = false;
       _found = const [];
@@ -1521,6 +1551,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     }
     if (old.text == widget.text &&
         old.hideComments == widget.hideComments &&
+        (old.pictures == null) == (widget.pictures == null) &&
         old.plain == widget.plain &&
         old.language == widget.language &&
         (!identical(old.tones, widget.tones) ||
@@ -1539,6 +1570,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       }
     } else if (old.text != widget.text ||
         old.hideComments != widget.hideComments ||
+        (old.pictures == null) != (widget.pictures == null) ||
         old.plain != widget.plain ||
         old.language != widget.language ||
         !listEquals(old.frames, widget.frames)) {
@@ -1562,6 +1594,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       }
       if (old.text != widget.text) _carrySelection();
     }
+    _followPictures();
     if (_finding &&
         (old.text != widget.text ||
             old.look != widget.look ||
@@ -1583,6 +1616,8 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     if (widget.chosen case final chosen? when chosen._view == this) {
       chosen._view = null;
     }
+    widget.pictures?.removeListener(_picturesRead);
+    _picturesSeen.dispose();
     HardwareKeyboard.instance.removeHandler(_keyChanged);
     _away.dispose();
     _clickTimer?.cancel();
@@ -1919,13 +1954,24 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     // 2026-11-11, «при нажатии в любом другом месте закрывай меню»: the
     // grid is its anchor, whose presses the menu counts as its own.
     if (_menu.isOpen) _menu.close();
+    final picture = _pictureAt(event.position);
     if (event.buttons & kSecondaryButton != 0) {
-      _pressRight(event.position, event.localPosition);
+      if (picture == null) {
+        _pressRight(event.position, event.localPosition);
+      } else {
+        // The menu its caption has.
+        _offerRight(
+          _linkTo(picture.target),
+          event.position,
+          event.localPosition,
+        );
+      }
       return;
     }
     if (event.buttons & kPrimaryButton == 0) return;
     _press = null;
     _commandAt = null;
+    _picturePress = null;
     // The scrollbar's press drags or pages the view; the text does not
     // see it, nor counts it a click (task 35, the owner's word of
     // 2026-12-14: «при перемотке за ползунок почему-то начинает за ним
@@ -1933,6 +1979,16 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     if (_onScrollbar(event.position)) {
       _clickTimer?.cancel();
       _clicks = 0;
+      return;
+    }
+    if (picture != null) {
+      _clickTimer?.cancel();
+      _clicks = 0;
+      _picturePress = (
+        at: event.position,
+        picture: picture,
+        command: primaryHeld(),
+      );
       return;
     }
     if (_pressTable(event)) return;
@@ -1974,6 +2030,202 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     _tellBusy();
   }
 
+  /// The nodes of [_doc] that are lines of pictures, and the text they are
+  /// of; none without [MdGridView.pictures].
+  List<int> _pictured = const [];
+  MdDoc? _picturedOf;
+
+  /// The rows of [_pictured] in sight, and the ones less than a view away:
+  /// these alone are drawn, so that a file of two hundred screenshots does
+  /// not decode them all. By their numbers among the rows and not by their
+  /// nodes: words written into the file above them leave them as they are.
+  final _picturesSeen = ValueNotifier<MdPictureRange?>(null);
+  MdPictureRange? _picturesNear;
+
+  /// Where the pictures of each node shown stand, as [_over] laid them out.
+  Map<int, MdPictureBoxes> _boxes = const {};
+
+  void _picturesRead() => setState(() {});
+
+  /// Has [MdGridView.pictures] follow the text's pictures: in the text look,
+  /// which alone shows them.
+  void _followPictures() {
+    final book = widget.pictures;
+    if (!identical(_picturedOf, _doc)) {
+      _picturedOf = _doc;
+      _pictured = [
+        for (final (index, node) in _doc.nodes.indexed)
+          if (node.pictures.isNotEmpty) index,
+      ];
+    }
+    book?.show({
+      if (widget.look == MdLook.text)
+        for (final node in _pictured)
+          for (final picture in _doc.nodes[node].pictures) picture.address,
+    });
+    if (_picturesNear != null || _pictured.isEmpty) return;
+    // Before the first layout: the ones about the place it opens at.
+    final place = widget.place ?? 0;
+    final at = _pictured.indexWhere((node) => _doc.nodes[node].end > place);
+    final around = at < 0 ? _pictured.length : at;
+    _picturesNear = (first: around - 1, last: around + 2);
+  }
+
+  var _looksAround = false;
+
+  void _lookAroundAfterFrame() {
+    if (_looksAround) return;
+    _looksAround = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _looksAround = false;
+      if (mounted) _lookAroundNow();
+    });
+  }
+
+  /// Takes [_picturesSeen] and [_picturesNear] anew.
+  void _lookAround() {
+    if (_pictured.isEmpty) return;
+    // Told by a scroll in the middle of a layout, not before its end.
+    afterLayout(() {
+      if (mounted) _lookAroundNow();
+    });
+  }
+
+  void _lookAroundNow() {
+    final grid = _grid;
+    final layout = grid?.mdLayout;
+    if (grid == null || layout == null || !grid.hasSize) return;
+    if (layout.pictureRows.isEmpty) return;
+    final cell = grid.cellSize.height;
+    final top = grid.viewTop, height = grid.size.height;
+
+    /// The rows with a line between [from] and [to], points of the text.
+    MdPictureRange? between(double from, double to) {
+      int? first, last;
+      for (final (number, node) in _pictured.indexed) {
+        final rows = layout.pictureRows[node];
+        if (rows == null || !layout.counted(node)) continue;
+        final start = layout.firstLineOf(node) * cell;
+        if (start >= to) break;
+        if (start + rows.rows * cell <= from) continue;
+        first ??= number;
+        last = number;
+      }
+      return first == null ? null : (first: first, last: last!);
+    }
+
+    _picturesSeen.value = between(top, top + height);
+    final near = between(top - height, top + 2 * height);
+    if (near == null || near == _picturesNear) return;
+    setState(() => _picturesNear = near);
+  }
+
+  /// Lays the pictures read out in a view of [constraints].
+  void _placePictures(BoxConstraints constraints, MdGlyphs glyphs) {
+    final book = widget.pictures;
+    if (book == null || widget.look != MdLook.text) {
+      _boxes = const {};
+      return;
+    }
+    final cell = glyphs.cell;
+    final columns = math.max(
+      1,
+      ((constraints.maxWidth - 2 * RenderMdGrid.inset) / cell.width).floor(),
+    );
+    final height = constraints.hasBoundedHeight
+        ? constraints.maxHeight
+        : widget.maxHeight ?? MediaQuery.heightOf(context);
+    final boxes = <int, MdPictureBoxes>{};
+    for (final index in _pictured) {
+      final node = _doc.nodes[index];
+      final files = [
+        for (final picture in node.pictures) book.of(picture.address),
+      ];
+      if (files.nonNulls.isEmpty) continue;
+      boxes[index] = MdPictureBoxes.of(
+        files,
+        width: math.max(1, columns - mdPrefixOf(node)) * cell.width,
+        height: height,
+        cell: cell,
+      );
+    }
+    _boxes = boxes;
+  }
+
+  /// The lines [_boxes] take. The captions go when every picture is shown
+  /// and none has one.
+  Map<int, MdPictureRows> get _pictureRows => {
+    for (final MapEntry(key: node, value: boxes) in _boxes.entries)
+      node: (
+        rows: boxes.rows,
+        words:
+            boxes.places.contains(null) ||
+            _doc.nodes[node].pictures.any((picture) => picture.alt.isNotEmpty),
+      ),
+  };
+
+  /// The rows of pictures to draw now: those near and one either side.
+  List<MdOverItem> _pictureItems(MdGlyphs glyphs) {
+    final near = _picturesNear;
+    final book = widget.pictures;
+    if (near == null || book == null) return const [];
+    return [
+      for (
+        var number = math.max(0, near.first - 1);
+        number <= math.min(near.last + 1, _pictured.length - 1);
+        number++
+      )
+        if (_boxes[_pictured[number]] case final boxes?)
+          MdOverItem(
+            line: _pictured[number],
+            spot: MdOverSpot.picture,
+            key: ValueKey(('pictures', number)),
+            child: MdPictureRow(
+              files: [
+                for (final picture in _doc.nodes[_pictured[number]].pictures)
+                  book.of(picture.address),
+              ],
+              captions: [
+                for (final picture in _doc.nodes[_pictured[number]].pictures)
+                  picture.alt,
+              ],
+              boxes: boxes,
+              line: glyphs.cell.height,
+              number: number,
+              seen: _picturesSeen,
+              onSpoiled: (file) => unawaited(book.spoiled(file)),
+            ),
+          ),
+    ];
+  }
+
+  /// The picture shown at [global]; null off one.
+  MdPicture? _pictureAt(Offset global) {
+    final grid = _grid;
+    if (grid == null || _boxes.isEmpty) return null;
+    final local = grid.globalToLocal(global);
+    if (!(Offset.zero & grid.size).contains(local)) return null;
+    final node = grid.nodeAt(local);
+    final place = node == null ? null : grid.overRect(node, MdOverSpot.picture);
+    if (node == null || place == null) return null;
+    final index = _boxes[node]?.hit(local - place.topLeft);
+    return index == null ? null : _doc.nodes[node].pictures[index];
+  }
+
+  /// Where a press on a picture went down, with Command or without, and
+  /// that picture: let go there, it opens the picture, or with Command
+  /// where its link leads.
+  ({Offset at, MdPicture picture, bool command})? _picturePress;
+
+  /// A press on a picture let go at [at].
+  void _upOnPicture(Offset at) {
+    final press = _picturePress;
+    _picturePress = null;
+    if (press == null || (at - press.at).distance > kTouchSlop) return;
+    final (at: _, :picture, :command) = press;
+    _openLink(_linkTo(command ? picture.target : picture.address), press.at);
+  }
+
   /// Whether [global] is on what stands over the text ([MdGridView.over]).
   bool _overAt(Offset global) {
     final layer = _grid?.parent;
@@ -1984,10 +2236,10 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   Widget _over(
     ViewportOffset offset,
     MdGlyphs glyphs,
-    Widget Function(MdOver? over) grid,
+    Widget Function(MdOver? over, Map<int, MdPictureRows> pictures) grid,
   ) {
     final over = widget.over;
-    if (over == null) return grid(null);
+    if (over == null && widget.pictures == null) return grid(null, const {});
     // Off the grid's own keys: Space in a comment's field would scroll it.
     final keys = Focus.maybeOf(context, scopeOk: true, createDependency: false);
     return LayoutBuilder(
@@ -2002,7 +2254,8 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
           ),
           line: glyphs.cell.height,
         );
-        final what = over(context, space);
+        _placePictures(constraints, glyphs);
+        final what = over?.call(context, space) ?? const MdOver();
         Widget offKeys(Widget child) => Focus(
           parentNode: keys,
           canRequestFocus: false,
@@ -2023,6 +2276,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
                   key: item.key,
                   child: offKeys(item.child),
                 ),
+              ..._pictureItems(glyphs),
             ],
             pointed: switch (what.pointed) {
               (:final line, :final child) => (
@@ -2032,7 +2286,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
               null => null,
             },
           ),
-          grid: grid(what),
+          grid: grid(what, _pictureRows),
         );
       },
     );
@@ -2254,6 +2508,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   void _cancel(PointerCancelEvent event) {
     _press = null;
     _commandAt = null;
+    _picturePress = null;
     _up(event);
   }
 
@@ -2443,8 +2698,15 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// the tasks' folders still coming ([_awaitedAt]); [orElse] is done
   /// when what it waited for names nothing, on the page as it was, the
   /// press's taking the cell.
-  bool _openAt(Offset global, {bool inCell = false, void Function()? orElse}) {
-    final link = _linkAt(global, inCell: inCell);
+  bool _openAt(Offset global, {bool inCell = false, void Function()? orElse}) =>
+      _openLink(_linkAt(global, inCell: inCell), global, orElse: orElse);
+
+  /// Opens [link], what a press at [global] found, as [_openAt] says.
+  bool _openLink(
+    ({String text, bool anchor, bool own})? link,
+    Offset global, {
+    void Function()? orElse,
+  }) {
     if (link != null && link.own) {
       widget.onAddress?.call(link.text);
     } else if (link != null && link.anchor) {
@@ -2563,11 +2825,16 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   void _point() {
     final at = _hoverAt;
     final pointed = at == null ? null : _linkRangeAt(at);
+    final onPicture = at != null && _pictureAt(at) != null;
     final command = primaryHeld();
-    if ((pointed == _pointed && command == _command) || !mounted) return;
+    if (!mounted ||
+        pointed == _pointed && command == _command && onPicture == _onPicture) {
+      return;
+    }
     setState(() {
       _pointed = pointed;
       _command = command;
+      _onPicture = onPicture;
     });
   }
 
@@ -2604,24 +2871,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     if (!_doc.linksAt(source)) return null;
     // The source look draws a link's marks too, `[`, `](`, the address and
     // `)`, without the link's ink: every one of them opens it.
-    if (_targetAt(line.node, source) case final target?) {
-      if (target.startsWith('#')) {
-        return (text: target.substring(1), anchor: true, own: false);
-      }
-      if (widget.ownsAddress?.call(target) ?? false) {
-        return (text: target, anchor: false, own: true);
-      }
-      // A file's link is its own folder's. A session's page has no file:
-      // its link's address is a bare path, read as the console reads one,
-      // from the main checkout of a worktree and from the folders of its
-      // tasks too ([_folderOf]).
-      final base = widget.fileFolder;
-      return (
-        text: base == null ? target : mdLinkPath(target, folder: base),
-        anchor: false,
-        own: false,
-      );
-    }
+    if (_targetAt(line.node, source) case final target?) return _linkTo(target);
     final row = _sourceLineOf(source);
     final words = _doc.sourceLines[row];
     final index = source - _doc.lineStarts[row];
@@ -2637,6 +2887,26 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       }
     }
     return (text: text, anchor: false, own: false);
+  }
+
+  /// The link whose address is [target], as [_linkAt] gives it.
+  ({String text, bool anchor, bool own}) _linkTo(String target) {
+    if (target.startsWith('#')) {
+      return (text: target.substring(1), anchor: true, own: false);
+    }
+    if (widget.ownsAddress?.call(target) ?? false) {
+      return (text: target, anchor: false, own: true);
+    }
+    // A file's link is its own folder's. A session's page has no file:
+    // its link's address is a bare path, read as the console reads one,
+    // from the main checkout of a worktree and from the folders of its
+    // tasks too ([_folderOf]).
+    final base = widget.fileFolder;
+    return (
+      text: base == null ? target : mdLinkPath(target, folder: base),
+      anchor: false,
+      own: false,
+    );
   }
 
   /// The source line [source] is in.
@@ -2671,15 +2941,22 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       [for (var i = range.start; i < range.end; i++) start + i],
       references: _doc.references,
       numbers: _doc.numbers,
+      pictures: _doc.pictures,
     );
   }
 
   /// The address of the link whose text or marks hold [source], in [node].
+  /// In the source look a picture's own marks, `![…](a.png)`, lead to it
+  /// even in a link, whose address stands there by itself; the text look
+  /// has its caption alone, which leads where the link does (task 517).
   String? _targetAt(int node, int source) {
     final runs = _runsAt(node, source);
+    final written = widget.look != MdLook.text;
     for (final run in runs) {
       if (run.target == null) continue;
-      if (run.sources.contains(source)) return run.target;
+      if (run.sources.contains(source)) {
+        return written ? run.picture ?? run.target : run.target;
+      }
     }
     // A mark of a link: inside the link's own wrap, the one that opens with
     // `[`, `![` or `<`; an emphasis around the link does not open it.
@@ -2689,7 +2966,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       for (final wrap in run.wraps) {
         if (source < wrap.start || source >= wrap.end) continue;
         if (const {'[', '!', '<'}.contains(text[wrap.start])) {
-          return run.target;
+          return text[wrap.start] == '!' ? run.picture : run.target;
         }
       }
     }
@@ -2709,6 +2986,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
 
   void _up(PointerEvent event) {
     if (event is PointerUpEvent) {
+      _upOnPicture(event.position);
       _upInTable();
       final at = _commandAt;
       _commandAt = null;
@@ -2766,7 +3044,11 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     if (_cellsTable case final table?) {
       final text = markdown || widget.look == MdLook.source
           ? mdCopyTable(table, _cells)
-          : mdCopyFramed(table, _cells);
+          : mdCopyFramed(
+              table,
+              _cells,
+              text: (cell) => mdPlain(cell, pictures: _doc.pictures),
+            );
       unawaited(Clipboard.setData(ClipboardData(text: text)));
       return;
     }
@@ -3103,9 +3385,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
           TapRegion(groupId: widget.tapGroup, child: item),
       ],
       child: MouseRegion(
-        cursor: _pointed == null || !_command
-            ? MouseCursor.defer
-            : SystemMouseCursors.click,
+        cursor: _onPicture || _pointed != null && _command
+            ? SystemMouseCursors.click
+            : MouseCursor.defer,
         onEnter: _hover,
         onHover: _hover,
         onExit: _leave,
@@ -3140,13 +3422,14 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
             child: _over(
               offset,
               glyphs,
-              (over) => _Grid(
+              (over, pictures) => _Grid(
                 key: _gridKey,
                 doc: _doc,
                 look: widget.look,
                 numbered: widget.numbered,
                 diff: widget.diff,
                 rooms: over?.rooms ?? const {},
+                pictureRows: pictures,
                 picked: over?.picked,
                 offset: offset,
                 glyphs: glyphs,
@@ -3229,6 +3512,7 @@ class _Grid extends LeafRenderObjectWidget {
     this.numbered = false,
     this.diff,
     this.rooms = const {},
+    this.pictureRows = const {},
     this.picked,
     required this.offset,
     required this.glyphs,
@@ -3270,6 +3554,7 @@ class _Grid extends LeafRenderObjectWidget {
   /// The blank lines kept under source lines, and the source lines marked
   /// at the left edge ([MdOver]).
   final Map<int, int> rooms;
+  final Map<int, MdPictureRows> pictureRows;
   final ({int first, int last})? picked;
   final ViewportOffset offset;
   final MdGlyphs glyphs;
@@ -3319,6 +3604,7 @@ class _Grid extends LeafRenderObjectWidget {
     numbered: numbered,
     diff: diff,
     rooms: rooms,
+    pictureRows: pictureRows,
     picked: picked,
     offset: offset,
     glyphs: glyphs,
@@ -3357,6 +3643,7 @@ class _Grid extends LeafRenderObjectWidget {
     ..numbered = numbered
     ..diff = diff
     ..rooms = rooms
+    ..pictureRows = pictureRows
     ..picked = picked
     ..offset = offset
     ..glyphs = glyphs
@@ -3393,6 +3680,7 @@ class RenderMdGrid extends RenderBox
     this._numbered = false,
     this._diff,
     this._rooms = const {},
+    this._pictureRows = const {},
     this._picked,
     required this._offset,
     required this._glyphs,
@@ -3495,7 +3783,8 @@ class RenderMdGrid extends RenderBox
 
   /// Lines from [_hold]'s own line to the one at the top, when that one
   /// draws no source of its own: a frame's room, the pictures of a task's
-  /// entry over it, comes back at the top rather than the words under it.
+  /// entry over it, comes back at the top rather than the words under it,
+  /// and so does the middle of a tall picture of a file ([topLines]).
   int _holdLines;
 
   /// How far into the line at the top the view stands, in points, when it is
@@ -3527,8 +3816,10 @@ class RenderMdGrid extends RenderBox
     _holdPart = math.max(0, viewTop) % cellSize.height;
   }
 
-  /// Lines from [topSource]'s own line up to the line at the top: below
-  /// zero when the top draws no source, as a frame's room; 0 otherwise.
+  /// Lines from [topSource]'s own line to the line at the top: below zero
+  /// when the top draws no source, as a frame's room, and past zero when it
+  /// is among the lines of a node's pictures, whose source is the first of
+  /// them; 0 otherwise.
   int get topLines {
     final layout = _layout;
     final source = topSource;
@@ -3537,7 +3828,18 @@ class RenderMdGrid extends RenderBox
       0,
       layout.lineCount - 1,
     );
-    return math.min(0, top - layout.lineNear(source));
+    final lines = top - layout.lineNear(source);
+    return layout.line(top).picture ? lines : math.min(0, lines);
+  }
+
+  /// The line [lines] from the one of [source], as [topLines] says them, in
+  /// a [layout] whose pictures may take more lines or fewer: at most the
+  /// last of them.
+  int _heldLine(MdLayout layout, int source, int lines) {
+    final near = layout.lineNear(source);
+    if (lines <= 0) return math.max(0, near + lines);
+    final rows = layout.pictureRows[layout.nodeAt(near)]?.rows ?? 1;
+    return near + math.min(lines, rows - 1);
   }
 
   /// Lines the layout counted above since it was laid out last: by a count
@@ -3738,6 +4040,16 @@ class RenderMdGrid extends RenderBox
     if (mapEquals(value, _rooms)) return;
     _keepTop();
     _rooms = value;
+    _layout = null;
+    markNeedsLayout();
+  }
+
+  /// The lines kept for the pictures of a node ([MdLayout.pictureRows]).
+  Map<int, MdPictureRows> _pictureRows;
+  set pictureRows(Map<int, MdPictureRows> value) {
+    if (mapEquals(value, _pictureRows)) return;
+    _keepTop();
+    _pictureRows = value;
     _layout = null;
     markNeedsLayout();
   }
@@ -4089,7 +4401,9 @@ class RenderMdGrid extends RenderBox
   @override
   Rect? overRect(int line, MdOverSpot spot) {
     final layout = _layout;
-    if (layout == null || _look != MdLook.source) return null;
+    if (layout == null) return null;
+    if (spot == MdOverSpot.picture) return _pictureRect(layout, line);
+    if (_look != MdLook.source) return null;
     final cell = cellSize;
     final two = 2 * cell.width;
     Rect at(double x, int drawn, double width) =>
@@ -4112,7 +4426,24 @@ class RenderMdGrid extends RenderBox
           drawn.last,
           two,
         );
+      case MdOverSpot.picture:
+        return null;
     }
+  }
+
+  /// The blank lines kept for the pictures of [node], from the left of its
+  /// text; null while they are not laid out.
+  Rect? _pictureRect(MdLayout layout, int node) {
+    final rows = layout.pictureRows[node];
+    if (rows == null || !layout.counted(node)) return null;
+    final cell = cellSize;
+    final before = layout.leftOf(node) * cell.width;
+    return Rect.fromLTWH(
+      left + before,
+      layout.firstLineOf(node) * cell.height - viewTop,
+      math.max(0, textWidth - before),
+      rows.rows * cell.height,
+    );
   }
 
   /// The source line drawn under [local]; null on the lines kept under one,
@@ -4312,6 +4643,7 @@ class RenderMdGrid extends RenderBox
             atLeast: rows == null ? null : math.max(3 * rows, 300),
             fromStart: !startsAtEnd,
             rooms: _look == MdLook.source ? _rooms : const {},
+            pictureRows: _look == MdLook.text ? _pictureRows : const {},
           );
     final hold = _hold;
     if (hold != null && layout.doc.text.isNotEmpty && _offset.hasPixels) {
@@ -4348,9 +4680,7 @@ class RenderMdGrid extends RenderBox
       _hold = null;
       final nodes = layout.doc.nodes;
       final atStart = _holdTop && nodes.isNotEmpty && hold <= nodes.first.start;
-      final line = atStart
-          ? 0
-          : math.max(0, layout.lineNear(hold) + _holdLines);
+      final line = atStart ? 0 : _heldLine(layout, hold, _holdLines);
       _holdLines = 0;
       _holdTop = false;
       final target = math.min(line * cellSize.height + _holdPart, most);

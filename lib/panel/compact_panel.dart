@@ -168,6 +168,13 @@ class _CompactPanelState extends State<CompactPanel>
   @override
   void didUpdateWidget(CompactPanel old) {
     super.didUpdateWidget(old);
+    // Another tab of the side, chosen with a key while the pointer rests on
+    // the card: its row and its block left with the tab before, so nothing
+    // would keep the card true or close it.
+    if (old.tab != widget.tab) {
+      _under = null;
+      _closeCard();
+    }
     _listenForCheckout();
     if (old.controller != widget.controller) {
       old.controller.removeListener(_closeCardOfEndedSession);

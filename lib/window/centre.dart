@@ -259,8 +259,10 @@ class _CentrePagesState extends State<CentrePages> {
   /// я ухожу и возвращаюсь», then «да, помни через рестарт». Written to the
   /// layout ([FileTabs.places]) once the scrolling stops, [_placeWait]
   /// after, so a restart opens there too. An html file's source is kept
-  /// here alone: the layout has its page's scroll.
-  final _places = <String, int>{};
+  /// here alone: the layout has its page's scroll. The lines from it to the
+  /// top, as in the middle of a tall picture (task 517), live with the
+  /// window ([MarkdownView.placeLines]).
+  final _places = <String, ({int place, int lines})>{};
 
   /// How each picture was zoomed and moved, by its path, while the window
   /// lives: a tab shown again opens it there, not fitted anew. Task 24 of
@@ -552,13 +554,13 @@ class _CentrePagesState extends State<CentrePages> {
     widget.window.showFileTab(key, null);
   }
 
-  void _placed(String key, String path, int place) {
+  void _placed(String key, String path, int place, int lines) {
     if (_jump
         case (key: final at, path: final file, line: _, anchor: _, number: _)
         when at == key && file == path) {
       _jump = null;
     }
-    _places[path] = place;
+    _places[path] = (place: place, lines: lines);
     // An html file's place in the layout is its page's scroll
     // ([_pagePlaced]): its source's lives with the window.
     if (consoleLinkIsTabPage(path)) return;
@@ -2452,8 +2454,9 @@ class _CentrePagesState extends State<CentrePages> {
               : MdLook.text,
           base: base,
           place:
-              _places[shown] ??
+              _places[shown]?.place ??
               (consoleLinkIsTabPage(shown) ? null : tabs!.places[shown]),
+          placeLines: _places[shown]?.lines ?? 0,
           jump: switch (_jump) {
             (
               key: final at,
@@ -2466,7 +2469,7 @@ class _CentrePagesState extends State<CentrePages> {
               (line: line, anchor: anchor, number: number),
             _ => null,
           },
-          onPlace: (place) => _placed(files!, shown, place),
+          onPlace: (place, lines) => _placed(files!, shown, place, lines),
           onDismiss: _escOn(files, shown),
         );
       },

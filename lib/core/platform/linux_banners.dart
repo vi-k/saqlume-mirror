@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show immutable;
+import 'package:flutter/foundation.dart' show immutable, visibleForTesting;
 import 'package:flutter/services.dart';
 
 /// What the runner does with the desktop's notification server,
@@ -12,13 +12,15 @@ abstract interface class BannerServer {
   /// Shows a banner, in place of the one numbered [replaces] when it is not
   /// 0, and answers the server's number of it. [actions] are the buttons'
   /// ids and titles in turn; a press on the banner itself is the action
-  /// `default`, which the runner adds.
+  /// `default`, which the runner adds. One that [stays] is not taken off the
+  /// screen by the time.
   Future<int> notify({
     required int replaces,
     required String title,
     required String body,
     required List<String> actions,
     required bool quiet,
+    required bool stays,
   });
 
   /// Takes the banner numbered [number] away.
@@ -44,19 +46,30 @@ class RunnerBannerServer implements BannerServer {
     required String body,
     required List<String> actions,
     required bool quiet,
+    required bool stays,
   }) async {
     final number = await _channel.invokeMethod<int>('notify', {
       'replaces': replaces,
       'title': title,
-      'body': body,
+      'body': markupOf(body),
       'actions': actions,
       'quiet': quiet,
+      'stays': stays,
     });
     if (number == null || number <= 0) {
       throw PlatformException(code: 'notify_failed');
     }
     return number;
   }
+
+  /// [body] as the server is to read it: a banner's body is markup, and
+  /// Plasma drops a tag it does not know, so a session's `List<String>` came
+  /// out as `List`. The title is plain text.
+  @visibleForTesting
+  static String markupOf(String body) => body
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
 
   @override
   Future<void> close(int number) =>
@@ -81,6 +94,7 @@ class LinuxBanner {
     this.section,
     this.anchor,
     this.item,
+    this.consent,
     this.buttons = const [],
   });
 
@@ -93,6 +107,10 @@ class LinuxBanner {
   final String? section;
   final String? anchor;
   final String? item;
+
+  /// The request a press leads to, as `openConsentSession` takes it: the
+  /// banner of [LinuxConsentBanner].
+  final String? consent;
   final List<({String id, String title})> buttons;
 
   LinuxBanner numbered(int number) => LinuxBanner(
@@ -105,6 +123,7 @@ class LinuxBanner {
     section: section,
     anchor: anchor,
     item: item,
+    consent: consent,
     buttons: buttons,
   );
 
@@ -122,6 +141,7 @@ class LinuxBanner {
     'section': ?section,
     'anchor': ?anchor,
     'item': ?item,
+    'consent': ?consent,
     if (buttons.isNotEmpty)
       'buttons': [
         for (final (:id, :title) in buttons) {'id': id, 'title': title},
@@ -151,6 +171,7 @@ class LinuxBanner {
         section: text('section'),
         anchor: text('anchor'),
         item: text('item'),
+        consent: text('consent'),
         buttons: [
           if (json['buttons'] case final List<Object?> buttons)
             for (final button in buttons)
@@ -223,12 +244,19 @@ class LinuxBanners {
     }
     for (final MapEntry(key: id, value: banner) in kept.banners.entries) {
       try {
+        if (banner.consent != null) {
+          // The window that asked is gone, and the request may be too: what
+          // still waits this window shows itself.
+          await server.close(banner.number);
+          continue;
+        }
         final number = await server.notify(
           replaces: banner.number,
           title: banner.title,
           body: banner.body,
           actions: banner.actions,
           quiet: true,
+          stays: false,
         );
         _banners[id] = banner.numbered(number);
       } on Object catch (_) {
@@ -249,6 +277,7 @@ class LinuxBanners {
     String? section,
     String? anchor,
     String? item,
+    String? consent,
     bool quiet = false,
     List<({String id, String title})> buttons = const [],
   }) async {
@@ -264,6 +293,7 @@ class LinuxBanners {
       section: section,
       anchor: anchor,
       item: item,
+      consent: consent,
       buttons: buttons,
     );
     final number = await server.notify(
@@ -272,10 +302,15 @@ class LinuxBanners {
       body: body,
       actions: banner.actions,
       quiet: quiet,
+      stays: consent != null,
     );
     _banners[id] = banner.numbered(number);
     unawaited(_save());
   }
+
+  /// Whether the centre still holds the banner shown under [id], as far as
+  /// the window knows.
+  bool holds(String id) => _banners.containsKey(id);
 
   /// Takes the banner shown under [id] away; nothing for one never shown.
   Future<void> withdraw(String id) async {
@@ -330,6 +365,8 @@ class LinuxBanners {
         if (banner.session case final session?)
           ('openSession', {'session': session}),
         if (banner.item case final item?) ('openItem', {'item': item}),
+        if (banner.consent case final request?)
+          ('openConsentSession', {'sessionId': request}),
         if (banner.section case final section?)
           ('openSection', {'section': section, 'anchor': ?banner.anchor}),
         ('openSection', {'section': 'overview'}),

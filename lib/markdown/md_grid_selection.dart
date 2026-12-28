@@ -271,13 +271,14 @@ int? mdSourceBefore(MdLayout layout, int line) =>
 /// line, before its place in the source ([MdScreenLine.blankAt]) from its
 /// bars or its message's mark, after it from past them. In the room a frame
 /// keeps before its words, its mark's line among it, before those words: the
-/// character before is of another message.
+/// character before is of another message. Beside a picture, before its
+/// caption, or what comes after one without.
 int mdCaretAt(MdLayout layout, int line, double column) {
   final at = layout.line(line);
   if (at.blankAt case final blank?) {
     return mdStartOn(at, column) == MdStart.words ? blank + 1 : blank;
   }
-  if (at.frameRoom) {
+  if (at.frameRoom || at.picture && at.sources.every((from) => from < 0)) {
     for (var i = line + 1; i < layout.lineCount; i++) {
       final under = layout.line(i);
       if (under.blankAt case final blank?) return blank;
@@ -494,6 +495,9 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
   // The last character copied: a space a line was wrapped after is drawn
   // there already, as code's are.
   var copied = -1;
+  // An item's marker copied beside its picture, and the column past it: its
+  // caption goes on after it.
+  ({int node, int column})? marked;
   for (var i = from; i <= to; i++) {
     final line = layout.line(i);
     // Kept under a line for what stands over the text ([MdLayout.rooms]),
@@ -507,6 +511,7 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
     final over = before;
     final taken = mdTaken(layout, i, selection, indents, before);
     before = taken.before;
+    final captions = marked?.node == line.node;
     for (var u = 0; u < line.text.length; u++) {
       if (!taken.units[u]) continue;
       final source = line.sources[u];
@@ -516,7 +521,7 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
       // first line copied has none, and keeps its mark and its bars.
       if (lead &&
           source < 0 &&
-          line.continues &&
+          (line.continues || captions) &&
           line.table == null &&
           started) {
         continue;
@@ -524,6 +529,16 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
       lead = false;
       kept.write(line.text[u]);
       if (source >= 0) last = source;
+    }
+    if (line.picture) {
+      if (firstSource >= 0) {
+        out.add('$kept');
+        copied = last;
+        started = true;
+        final end = line.sources.lastIndexWhere((source) => source >= 0);
+        marked = (node: line.node, column: line.columns[end] + 1);
+      }
+      continue;
     }
     if (!any &&
         line.table == null &&
@@ -533,6 +548,13 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
       continue;
     }
     if (!any) continue;
+    if (marked case (:final column, node: _)? when captions) {
+      marked = null;
+      final start = line.columns[line.sources.indexOf(firstSource)];
+      out.last = '${out.last}${' ' * math.max(1, start - column)}$kept';
+      copied = last;
+      continue;
+    }
     if (started && line.continues && line.table == null && out.isNotEmpty) {
       final gap =
           firstSource > 0 &&

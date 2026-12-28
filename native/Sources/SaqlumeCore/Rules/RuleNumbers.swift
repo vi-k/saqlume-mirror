@@ -213,10 +213,10 @@ enum RuleNumbers {
         "Under what free percent of the disk the alert comes" + twoMeasures("warns_gib"))
     static let diskCriticalGiB = RuleNumber(
         "low_disk_space", .criticalGiB, .gibibytes, 0...10_000, (2, 3, 5),
-        "Under how many free GiB of the disk the alert is critical; 0 turns this measure off.")
+        "Under how many free GiB of the disk the alert is critical" + twoMeasures("critical_percent"))
     static let diskCriticalPercent = RuleNumber(
         "low_disk_space", .criticalPercent, .ofDisk, 0...80, (2, 3, 5),
-        "Under what free percent of the disk the alert is critical; 0 turns this measure off.")
+        "Under what free percent of the disk the alert is critical" + twoMeasures("critical_gib"))
 
     static let terminalsWarn = RuleNumber(
         "pty_pool_low", .warnsAt, .ofTerminals, 10...99, (90, 80, 70),
@@ -256,9 +256,11 @@ extension SettingCatalog {
     static let rulePairs: [SettingPair] = {
         func pair(
             _ lower: RuleNumber, _ upper: RuleNumber, _ apart: SettingPair.Apart, leader: RuleNumber? = nil,
-            strict: Bool = true
+            strict: Bool = true, noughtIsOff: Bool = false
         ) -> SettingPair {
-            SettingPair(lower: lower.key, upper: upper.key, strict: strict, leader: leader?.key, apart: apart)
+            SettingPair(
+                lower: lower.key, upper: upper.key, strict: strict, leader: leader?.key, apart: apart,
+                noughtIsOff: noughtIsOff)
         }
         typealias N = RuleNumbers
         return [
@@ -266,8 +268,8 @@ extension SettingCatalog {
             pair(N.swapCloses, N.swapOpens, .share, leader: N.swapOpens),
             pair(N.burstCloses, N.burstOpens, .share, leader: N.burstOpens),
             pair(N.copiesClose, N.copiesOpen, .share, leader: N.copiesOpen),
-            pair(N.diskCriticalGiB, N.diskWarnsGiB, .nearest, strict: false),
-            pair(N.diskCriticalPercent, N.diskWarnsPercent, .nearest, strict: false),
+            pair(N.diskCriticalGiB, N.diskWarnsGiB, .nearest, strict: false, noughtIsOff: true),
+            pair(N.diskCriticalPercent, N.diskWarnsPercent, .nearest, strict: false, noughtIsOff: true),
             pair(N.terminalsWarn, N.terminalsCritical, .nearest),
             pair(N.batteryCritical, N.batteryWarns, .nearest),
             pair(N.limitWarns, N.limitCritical, .nearest),
@@ -311,8 +313,8 @@ extension SettingCatalog {
         case DefaultRules.lidHoldAtRisk.id: around.noLid ?? (around.linux ? "it never happens on Linux" : nil)
         case DefaultRules.lowPowerMode.id: around.linux ? "it never happens on Linux" : nil
         case DefaultRules.lowDiskSpace.id:
-            [RuleNumbers.diskWarnsGiB, RuleNumbers.diskWarnsPercent].allSatisfy { values.value(of: $0.key) == .integer(0) }
-                ? "both \(RuleNumbers.diskWarnsGiB.key) and \(RuleNumbers.diskWarnsPercent.key) are 0" : nil
+            DefaultRules.lowDiskSpace.numbers.allSatisfy { values.value(of: $0.key) == .integer(0) }
+                ? "every number of \(incidentKey(rule)) is 0" : nil
         default: nil
         }
     }
@@ -337,9 +339,18 @@ extension SettingValues {
             }
             return marks.isEmpty ? nil : marks.joined(separator: " or ")
         }
-        guard let warns = said(RuleNumbers.diskWarnsGiB, RuleNumbers.diskWarnsPercent) else { return "no alert" }
+        let critical = said(RuleNumbers.diskCriticalGiB, RuleNumbers.diskCriticalPercent)
+        guard let warns = said(RuleNumbers.diskWarnsGiB, RuleNumbers.diskWarnsPercent) else {
+            return critical.map { "only a critical alert, with less than \($0) free" } ?? "no alert"
+        }
+        // A critical mark by a measure the warning does not have may be the
+        // higher one on a large disk, and waits for the warning then.
+        let alone = zip(
+            [RuleNumbers.diskCriticalGiB, RuleNumbers.diskCriticalPercent],
+            [RuleNumbers.diskWarnsGiB, RuleNumbers.diskWarnsPercent]
+        ).contains { value(of: $0.key) != .integer(0) && value(of: $1.key) == .integer(0) }
         return "an alert with less than \(warns) free"
-            + (said(RuleNumbers.diskCriticalGiB, RuleNumbers.diskCriticalPercent).map { ", a critical one under \($0)" }
+            + (critical.map { ", a critical one under \($0)" + (alone ? ", never before the first" : "") }
                 ?? ", never a critical one")
     }
 }

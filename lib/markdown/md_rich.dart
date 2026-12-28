@@ -643,6 +643,8 @@ final class _MdRichState extends State<MdRich> {
                   piece.sources,
                   ink: ink,
                   target: run.target,
+                  picture: run.picture,
+                  standIn: run.standIn,
                   wraps: run.wraps,
                 ),
         );
@@ -965,6 +967,8 @@ final class _MdRichState extends State<MdRich> {
     end <= run.sources.length ? run.sources.sublist(start, end) : const [],
     ink: run.ink,
     target: run.target,
+    picture: run.picture,
+    standIn: run.standIn,
     wraps: run.wraps,
   );
 

@@ -218,6 +218,8 @@ final class MdRun {
     this.sources, {
     this.ink = 0,
     this.target,
+    this.picture,
+    this.standIn = false,
     this.wraps = const [],
   });
 
@@ -225,8 +227,16 @@ final class MdRun {
   final List<int> sources;
   final int ink;
 
-  /// A link's or an image's address.
+  /// Where a press leads: a link's address, or an image's with no link
+  /// around it.
   final String? target;
+
+  /// The address of the image whose caption this is (task 517).
+  final String? picture;
+
+  /// Whether it is not the image's caption but its file's name, for one
+  /// with no caption ([mdInlineRuns]): the search does not look in it.
+  final bool standIn;
   final List<MdRange> wraps;
 
   @override
@@ -265,53 +275,77 @@ List<MdRun> _runsOf(MdDoc doc, int index) {
       );
       return List.unmodifiable(runs);
     case MdNodeKind.paragraph || MdNodeKind.heading:
-      final out = StringBuffer();
-      final sources = <int>[];
-      final content = node.content;
-      for (final (i, range) in content.indexed) {
-        var end = range.end;
-        while (end > range.start &&
-            (text[end - 1] == ' ' || text[end - 1] == '\t')) {
-          end--;
-        }
-        final last = i == content.length - 1;
-        var hard = !last && range.end - end >= 2;
-        if (!last && !hard) {
-          var slashes = 0;
-          while (end - slashes > range.start &&
-              text[end - slashes - 1] == r'\') {
-            slashes++;
-          }
-          if (slashes.isOdd) {
-            hard = true;
-            end--;
-          }
-        }
-        out.write(text.substring(range.start, end));
-        for (var at = range.start; at < end; at++) {
-          sources.add(at);
-        }
-        if (!last) {
-          out.write(hard ? '\n' : ' ');
-          sources.add(range.end);
-        }
-      }
-      return List.unmodifiable(
-        mdInlineRuns(
-          '$out',
-          sources,
-          references: doc.references,
-          numbers: doc.numbers,
-          ink: node.kind == MdNodeKind.heading ? MdInk.heading : 0,
-        ),
+      return mdProseRuns(
+        text,
+        node,
+        references: doc.references,
+        numbers: doc.numbers,
+        pictures: doc.pictures,
       );
   }
 }
 
-/// The visible text of a cell's markdown, for copies.
-String mdPlain(String markdown) => mdInlineRuns(
+/// The runs of [node], a paragraph or a heading of [text]: what [mdRuns]
+/// keeps, for the reader that has no doc yet.
+List<MdRun> mdProseRuns(
+  String text,
+  MdNode node, {
+  required Map<String, String> references,
+  MdNumberLinks? numbers,
+  bool pictures = false,
+}) {
+  final out = StringBuffer();
+  final sources = <int>[];
+  final content = node.content;
+  for (final (i, range) in content.indexed) {
+    var end = range.end;
+    while (end > range.start &&
+        (text[end - 1] == ' ' || text[end - 1] == '\t')) {
+      end--;
+    }
+    final last = i == content.length - 1;
+    var hard = !last && range.end - end >= 2;
+    if (!last && !hard && mdEndsInBreak(text, range.start, end)) {
+      hard = true;
+      end--;
+    }
+    out.write(text.substring(range.start, end));
+    for (var at = range.start; at < end; at++) {
+      sources.add(at);
+    }
+    if (!last) {
+      out.write(hard ? '\n' : ' ');
+      sources.add(range.end);
+    }
+  }
+  return List.unmodifiable(
+    mdInlineRuns(
+      '$out',
+      sources,
+      references: references,
+      numbers: numbers,
+      ink: node.kind == MdNodeKind.heading ? MdInk.heading : 0,
+      pictures: pictures,
+    ),
+  );
+}
+
+/// Whether the line [start]..[end] of [text], its last blanks left out, ends
+/// in the `\` of a hard break: an odd run of them.
+bool mdEndsInBreak(String text, int start, int end) {
+  var slashes = 0;
+  while (end - slashes > start && text[end - slashes - 1] == r'\') {
+    slashes++;
+  }
+  return slashes.isOdd;
+}
+
+/// The visible text of a cell's markdown, for copies; [pictures] as
+/// [mdInlineRuns] has it.
+String mdPlain(String markdown, {bool pictures = false}) => mdInlineRuns(
   markdown,
   List.generate(markdown.length, (i) => i),
+  pictures: pictures,
 ).map((run) => run.text).join();
 
 /// The runs of [text], one line of inline markdown whose soft breaks are
@@ -327,13 +361,18 @@ String mdPlain(String markdown) => mdInlineRuns(
 /// `*` run between two digits is no mark, so `2*3*4` stays.
 /// Entities and raw HTML stay as written, a tag or a comment whole: no
 /// mark and no task's number inside it (task 159).
+///
+/// With [pictures] an image with no caption is drawn by its file's name, the
+/// last part of its address as written ([MdRun.standIn]); without, by
+/// nothing (task 517).
 List<MdRun> mdInlineRuns(
   String text,
   List<int> sources, {
   Map<String, String> references = const {},
   MdNumberLinks? numbers,
   int ink = 0,
-}) => _Inline(text, sources, references, ink, numbers).read();
+  bool pictures = false,
+}) => _Inline(text, sources, references, ink, numbers, pictures).read();
 
 final _punctuation = RegExp(r'[\p{P}\p{S}]', unicode: true);
 final _space = RegExp(r'\s', unicode: true);
@@ -431,6 +470,12 @@ final class _Piece {
   List<int> sources;
   int ink = 0;
   String? target;
+  String? picture;
+
+  /// Whether [target] is an image's own address, which a link around the
+  /// image takes the place of.
+  bool leadsToPicture = false;
+  bool standIn = false;
   final wraps = <MdRange>[];
 }
 
@@ -467,14 +512,26 @@ final class _Bracket {
   bool active = true;
 }
 
+/// A link's address, the index after it, and where in the text the name of
+/// its picture stands.
+typedef _Link = ({String target, int end, ({int start, int end}) name});
+
 final class _Inline {
-  _Inline(this.text, this.sources, this.references, this.ink, this.numbers);
+  _Inline(
+    this.text,
+    this.sources,
+    this.references,
+    this.ink,
+    this.numbers,
+    this.pictures,
+  );
 
   final String text;
   final List<int> sources;
   final Map<String, String> references;
   final int ink;
   final MdNumberLinks? numbers;
+  final bool pictures;
   final pieces = <_Piece>[];
 
   /// The source ranges of raw HTML read ([_angle]), in order.
@@ -1025,17 +1082,23 @@ final class _Inline {
       _literal(']', [sources[at]]);
       return at + 1;
     }
-    final (target, end) = link;
+    final (:target, :end, :name) = link;
     _emphasis(opener.delimiters);
     final wrap = (start: sources[opener.at], end: sources[end - 1] + 1);
     pieces[opener.piece]
       ..text = ''
       ..sources = const [];
+    if (opener.image && pictures) _nameUncaptioned(opener.piece + 1, name);
     for (var p = opener.piece + 1; p < pieces.length; p++) {
       final piece = pieces[p];
+      if (piece.target == null || piece.leadsToPicture) {
+        piece
+          ..target = target
+          ..leadsToPicture = opener.image;
+      }
+      if (opener.image) piece.picture = target;
       piece
         ..ink |= MdInk.link
-        ..target ??= target
         ..wraps.add(wrap);
     }
     if (!opener.image) {
@@ -1046,12 +1109,46 @@ final class _Inline {
     return end;
   }
 
-  /// `(destination "title")` at [at]: the destination and the index after
-  /// the `)`.
-  (String, int)? _inlineLink(int at) {
+  /// Puts the [name] of an image's address in the place of its caption,
+  /// the pieces from [from] on, when they hold no word.
+  void _nameUncaptioned(int from, ({int start, int end}) name) {
+    for (var p = from; p < pieces.length; p++) {
+      if (pieces[p].text.trim().isNotEmpty) return;
+    }
+    if (name.start == name.end) return;
+    pieces
+      ..removeRange(from, pieces.length)
+      ..add(
+        _Piece(
+          text.substring(name.start, name.end),
+          sources.sublist(name.start, name.end),
+        )..standIn = true,
+      );
+  }
+
+  /// Where the last part of the address [from]..[to] stands, or the kind of
+  /// a `data:` one, `data:image/png`.
+  ({int start, int end}) _nameIn(int from, int to) {
+    final address = text.substring(from, to);
+    if (address.toLowerCase().startsWith('data:')) {
+      final kind = address.indexOf(RegExp('[;,]'));
+      return (start: from, end: kind < 0 ? to : from + kind);
+    }
+    var end = address.length;
+    while (end > 1 && address[end - 1] == '/') {
+      end--;
+    }
+    final slash = end < 2 ? -1 : address.lastIndexOf('/', end - 1);
+    return (start: from + slash + 1, end: from + end);
+  }
+
+  /// `(destination "title")` at [at]: the destination, the index after
+  /// the `)`, and where the destination's name stands ([_nameIn]).
+  _Link? _inlineLink(int at) {
     if (at >= text.length || text[at] != '(') return null;
     var i = _skipSpace(at + 1);
     String destination;
+    final ({int start, int end}) name;
     if (i < text.length && text[i] == '<') {
       final close = text.indexOf('>', i + 1);
       if (close < 0) return null;
@@ -1059,6 +1156,7 @@ final class _Inline {
       if (destination.contains('\n') || destination.contains('<')) {
         return null;
       }
+      name = _nameIn(i + 1, close);
       i = close + 1;
     } else {
       final from = i;
@@ -1079,6 +1177,7 @@ final class _Inline {
       }
       if (depth != 0) return null;
       destination = _unescape(text.substring(from, i));
+      name = _nameIn(from, i);
     }
     final beforeTitle = i;
     i = _skipSpace(i);
@@ -1093,12 +1192,13 @@ final class _Inline {
       i = _skipSpace(j + 1);
     }
     if (i >= text.length || text[i] != ')') return null;
-    return (destination, i + 1);
+    return (target: destination, end: i + 1, name: name);
   }
 
   /// `[label]`, `[]` or nothing after the `]` at [at], read by
-  /// [references]: the target and the index after.
-  (String, int)? _referenceLink(_Bracket opener, int at) {
+  /// [references]: the target, the index after, and the label's place, or
+  /// that of the words themselves.
+  _Link? _referenceLink(_Bracket opener, int at) {
     final words = text.substring(opener.at + (opener.image ? 2 : 1), at);
     if (at + 1 < text.length && text[at + 1] == '[') {
       final close = text.indexOf(']', at + 2);
@@ -1106,12 +1206,20 @@ final class _Inline {
         final label = text.substring(at + 2, close);
         final target =
             references[mdReferenceLabel(label.isEmpty ? words : label)];
-        if (target != null) return (target, close + 1);
+        if (target != null) {
+          return (
+            target: target,
+            end: close + 1,
+            name: (start: at + 2, end: close),
+          );
+        }
         if (label.isNotEmpty) return null;
       }
     }
     final target = references[mdReferenceLabel(words)];
-    return target == null ? null : (target, at + 1);
+    return target == null
+        ? null
+        : (target: target, end: at + 1, name: (start: at, end: at));
   }
 
   static String _unescape(String text) => text.replaceAllMapped(
@@ -1240,6 +1348,8 @@ final class _Inline {
           List.unmodifiable(at),
           ink: piece.ink | ink,
           target: piece.target,
+          picture: piece.picture,
+          standIn: piece.standIn,
           wraps: List.unmodifiable(piece.wraps),
         ),
       );
@@ -1254,6 +1364,8 @@ final class _Inline {
           previous != null &&
           previous.ink == piece.ink &&
           previous.target == piece.target &&
+          previous.picture == piece.picture &&
+          previous.standIn == piece.standIn &&
           _sameWraps(previous.wraps, piece.wraps);
       if (!same) {
         flush();

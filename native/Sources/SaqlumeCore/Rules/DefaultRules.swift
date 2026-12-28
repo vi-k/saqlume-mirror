@@ -759,13 +759,24 @@ enum DefaultRules {
 
             /// A measure the owner turned off is 0, and nothing is under it.
             func isOver(_ free: UInt64, _ share: Double) -> Bool { free < bytes || share < percent }
+
+            var isOff: Bool { bytes == 0 && percent == 0 }
         }
 
         let critical: Mark
         let warning: Mark
-        /// A fifth above the warning, so that a few files do not open and
-        /// close it by turns.
-        var retain: Mark { Mark(bytes: warning.bytes / 5 * 6, percent: warning.percent * 6 / 5) }
+        /// A fifth above the mark that opens it, so that a few files do not
+        /// open and close it by turns.
+        var retain: Mark {
+            let opens = warning.isOff ? critical : warning
+            return Mark(bytes: opens.bytes / 5 * 6, percent: opens.percent * 6 / 5)
+        }
+
+        /// Never before the warning: with one of its measures off, the critical
+        /// mark of that measure may be the higher one on a large disk.
+        func isCritical(_ free: UInt64, _ share: Double) -> Bool {
+            critical.isOver(free, share) && (warning.isOff || warning.isOver(free, share))
+        }
     }
 
     /// Not measured, and honestly cannot be from this record: the machine has run
@@ -821,7 +832,7 @@ enum DefaultRules {
             number: percent
         )
         let disposition: RuleDisposition
-        if band.critical.isOver(bytes, percent) {
+        if band.isCritical(bytes, percent) {
             disposition = .triggered(.critical)
         } else if band.warning.isOver(bytes, percent) {
             disposition = .triggered(.warning)

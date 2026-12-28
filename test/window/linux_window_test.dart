@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/agents/desk/consent.dart';
+import 'package:saqlume/agents/desk/run_book.dart';
+import 'package:saqlume/agents/desk/run_journal.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/linux_banners.dart';
@@ -28,6 +33,9 @@ import '../support/window_app.dart';
 class _Server implements BannerServer {
   int _next = 40;
 
+  /// The banners on the screen now, by number: their titles.
+  final up = <int, String>{};
+
   @override
   Future<int> notify({
     required int replaces,
@@ -35,10 +43,15 @@ class _Server implements BannerServer {
     required String body,
     required List<String> actions,
     required bool quiet,
-  }) async => replaces > 0 ? replaces : ++_next;
+    required bool stays,
+  }) async {
+    final number = replaces > 0 ? replaces : ++_next;
+    up[number] = title;
+    return number;
+  }
 
   @override
-  Future<void> close(int number) async {}
+  Future<void> close(int number) async => up.remove(number);
 
   @override
   Future<String?> owner() async => ':1.20';
@@ -441,6 +454,7 @@ void main() {
   group('the window', () {
     late FakeHelper helper;
     late Directory home;
+    late _Server server;
 
     setUp(() {
       helper = FakeHelper();
@@ -461,7 +475,7 @@ void main() {
         memory: WindowMemoryFile('${home.path}/window.json'),
         windowProgram: '${home.path}/bundle/saqlume',
         run: (_, _) async => ProcessResult(1, 1, '', ''),
-        bannerServer: _Server(),
+        bannerServer: server = _Server(),
       );
       debugKeysSystem = PlacesSystem.linux;
     });
@@ -671,6 +685,64 @@ void main() {
       );
       expect(find.byKey(DashboardSection.settings.key), findsNothing);
       await terminals.releaseAll();
+    });
+
+    // Task 573: «Уведомление, ответ в окне» (the owner, 2026-12-28).
+    testWidgets('a request of a session has a banner while the window is out '
+        'of sight, and the quit takes it away', (tester) async {
+      final runs = (await tester.runAsync(
+        () async => RunBook(
+          journal: await RunJournal.open(Directory('${home.path}/runs')),
+          consent: Consent(() => AgentRunPolicy.ask),
+          spawn: (
+            executable,
+            _, {
+            required workingDirectory,
+            required environment,
+          }) => throw ProcessException(executable, const []),
+          environment: SynchronousFuture(const {}),
+        ),
+      ))!;
+      addTearDown(runs.dispose);
+      await openWindow(
+        tester,
+        helper,
+        runs: runs,
+        snapshot: snapshotJson(settingAsks: [settingAskJson()]),
+      );
+      // The file of the banners is written by the real file system.
+      Future<void> settle() async {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump();
+      }
+
+      await settle();
+      expect(server.up, isEmpty);
+
+      await hostSays(tester, 'windowInSight', {'shown': false});
+      await settle();
+      expect(server.up, hasLength(1));
+
+      await hostSays(tester, 'windowInSight', {'shown': true});
+      await settle();
+      expect(server.up, isEmpty);
+
+      await hostSays(tester, 'windowInSight', {'shown': false});
+      await settle();
+      expect(server.up, hasLength(1));
+      expect(
+        await hostAsks(tester, 'bannerPressed', {
+          'id': server.up.keys.single,
+          'action': 'default',
+        }),
+        isTrue,
+        reason: 'the runner raises the window',
+      );
+      unawaited(hostAsks(tester, 'beforeQuit', {}));
+      await settle();
+      expect(server.up, isEmpty);
     });
 
     testWidgets('names the terminal in the centre while the window has the '

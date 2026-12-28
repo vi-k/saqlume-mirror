@@ -10,6 +10,13 @@ and this project uses
 
 ### Added
 
+- **Pictures in a Markdown file's text.** A Markdown file's tab shows a local
+  picture where it stands on a line by itself, its caption under it: PNG, JPEG,
+  GIF, WebP, BMP and SVG, and HEIC and TIFF on a Mac. A tall or a wide one is
+  made smaller to be seen whole, a click opens it, and it changes as its file
+  does. ⌘-click on a picture in a link opens the link and not the picture, a
+  badge of a README say. Pictures from the net are not loaded: their captions
+  stand for them, as before.
 - **Links in fields, and fields of an epic.** A text field of a task type can
   say how a number in it opens, `- TT-{n}: https://…/TT-{n}`, several patterns
   a field; then each number in the task's row, card and tab opens its page, and

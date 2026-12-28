@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'md_inline.dart';
 import 'md_text.dart';
 
 /// How a markdown text is drawn: its [source] as written, every mark kept,
@@ -29,6 +30,18 @@ final class MdItemMark {
   final bool? task;
 }
 
+/// A picture of a line of pictures ([MdNode.pictures]): its [address] as
+/// written, its caption [alt], empty when it has none, and where a
+/// Command-click on it leads, [target]: the address of a link around it, or
+/// its own. It stands at [start]..[end] of the source.
+typedef MdPicture = ({
+  String address,
+  String alt,
+  String target,
+  int start,
+  int end,
+});
+
 /// A block of a markdown text with where it stands in the source: what
 /// the text view lays out as one, and what a selection and a copy find
 /// their way back to the source by.
@@ -46,6 +59,7 @@ final class MdNode {
     this.level = 0,
     this.table,
     this.content = const [],
+    this.pictures = const [],
   });
 
   final MdNodeKind kind;
@@ -78,6 +92,10 @@ final class MdNode {
   /// list's marks and the spaces before it, a heading's words without their
   /// `#`s, a fence's code without the fence's own lines.
   final List<({int start, int end})> content;
+
+  /// The pictures of a source line that holds nothing else, a node of its
+  /// own, in a doc read with them ([MdDoc.pictures]); none for any other.
+  final List<MdPicture> pictures;
 }
 
 /// Which `#N` written in prose is a link, and its address: [target] gives
@@ -164,6 +182,7 @@ final class MdDoc {
     this.references,
     this.frames, {
     this.hidesComments = false,
+    this.pictures = false,
     this.numbers,
     this.plain = false,
     this.language,
@@ -175,15 +194,18 @@ final class MdDoc {
 
   /// [text] read, its parts from each of [frames] on drawn in that frame;
   /// its HTML comments left out of [nodes] when [hideComments]
-  /// ([hidesComments]); a `#N` in its prose a link as [numbers] gives one.
+  /// ([hidesComments]); a `#N` in its prose a link as [numbers] gives one;
+  /// its lines of pictures nodes of their own with [pictures].
   factory MdDoc.parse(
     String text, {
     List<MdFrame> frames = const [],
     bool hideComments = false,
+    bool pictures = false,
     MdNumberLinks? numbers,
   }) => _Reader(
     text,
     hideComments: hideComments,
+    pictures: pictures,
     numbers: numbers,
   ).read(List.unmodifiable(frames));
 
@@ -333,6 +355,12 @@ final class MdDoc {
   /// comments alone keeps them, for the source look draws a node's lines
   /// and would have none to draw.
   final bool hidesComments;
+
+  /// Whether its pictures are to be shown (task 517), a file's in its tab: a
+  /// source line of nothing but pictures is a node of its own
+  /// ([MdNode.pictures]), and a picture with no caption is drawn by its
+  /// file's name ([MdRun.standIn]).
+  final bool pictures;
 
   /// Whether it was read as plain lines ([MdDoc.plain]).
   final bool plain;
@@ -566,8 +594,12 @@ final class _Open {
 }
 
 final class _Reader {
-  _Reader(this.text, {this.hideComments = false, this.numbers})
-    : lines = text.isEmpty ? <String>[] : text.split('\n') {
+  _Reader(
+    this.text, {
+    this.hideComments = false,
+    this.pictures = false,
+    this.numbers,
+  }) : lines = text.isEmpty ? <String>[] : text.split('\n') {
     if (text.endsWith('\n') && lines.isNotEmpty) lines.removeLast();
     var at = 0;
     for (final line in lines) {
@@ -579,6 +611,7 @@ final class _Reader {
   final MdNumberLinks? numbers;
   final String text;
   final bool hideComments;
+  final bool pictures;
   final List<String> lines;
   final starts = <int>[];
   final nodes = <MdNode>[];
@@ -714,18 +747,155 @@ final class _Reader {
     // Comments alone: kept, or the source look would draw nothing; the doc
     // still answers for the view that asked to hide them, as kept.
     if (_hid && nodes.isEmpty) {
-      return _Reader(text, numbers: numbers).read(frames, hidesComments: true);
+      return _Reader(
+        text,
+        pictures: pictures,
+        numbers: numbers,
+      ).read(frames, hidesComments: true);
     }
     return MdDoc._(
       text,
       List.unmodifiable(lines),
       List.unmodifiable(starts),
       blocks,
-      List.unmodifiable(nodes),
+      // Once every `[label]: address` is known, wherever it stands.
+      List.unmodifiable(pictures ? _pictured() : nodes),
       Map.unmodifiable(references),
       frames,
       hidesComments: hidesComments ?? hideComments,
+      pictures: pictures,
       numbers: _numbersOutsideComments(),
+    );
+  }
+
+  /// [nodes] with each source line of nothing but pictures a node of its own.
+  List<MdNode> _pictured() {
+    // The first `![` not before what is looked at: found once for all the
+    // nodes before it, as looking to the text's end from each line of a long
+    // file took seconds.
+    var mark = text.indexOf('![');
+    bool marked(({int start, int end}) range) {
+      if (mark >= 0 && mark < range.start) {
+        mark = text.indexOf('![', range.start);
+      }
+      return mark >= 0 && mark < range.end;
+    }
+
+    return [
+      for (final node in nodes)
+        if ((node.kind == MdNodeKind.paragraph ||
+                node.kind == MdNodeKind.heading) &&
+            node.content.any(marked))
+          ..._cutAtPictures(node)
+        else
+          node,
+    ];
+  }
+
+  /// [node], its words and its lines of pictures apart: the words before
+  /// them, each such line, the words after. A line whose pictures stand in
+  /// an emphasis or a link that reaches past it stays with the words: the
+  /// cut would break it.
+  List<MdNode> _cutAtPictures(MdNode node) {
+    final content = node.content;
+    final found = List.generate(content.length, (_) => <MdPicture>[]);
+    final words = List.filled(content.length, false);
+    var line = 0;
+    for (final run in mdProseRuns(
+      text,
+      node,
+      references: references,
+      pictures: true,
+    )) {
+      var at = line;
+      for (var i = 0; i < run.text.length; i++) {
+        while (run.sources[i] > content[line].end) {
+          line++;
+        }
+        if (i == 0) at = line;
+        if (run.picture == null) {
+          words[line] = words[line] || run.text[i].trim().isNotEmpty;
+        }
+      }
+      final address = run.picture;
+      if (address == null) continue;
+      final wrap = run.wraps.lastWhere((wrap) => text[wrap.start] == '!');
+      if (run.wraps.any(
+        (wrap) => wrap.start < content[at].start || wrap.end > content[at].end,
+      )) {
+        words[at] = true;
+        words[line] = true;
+        continue;
+      }
+      final alt = run.standIn ? '' : run.text;
+      final last = found[at].lastOrNull;
+      if (last != null && last.start == wrap.start) {
+        // A caption in several inks is one picture's.
+        found[at].last = (
+          address: address,
+          alt: last.alt + alt,
+          target: last.target,
+          start: wrap.start,
+          end: wrap.end,
+        );
+      } else {
+        found[at].add((
+          address: address,
+          alt: alt,
+          target: run.target ?? address,
+          start: wrap.start,
+          end: wrap.end,
+        ));
+      }
+    }
+    bool pictured(int i) => found[i].isNotEmpty && !words[i];
+    final nodes = <MdNode>[];
+    var from = 0;
+    while (from < content.length) {
+      var to = from + 1;
+      if (!pictured(from)) {
+        while (to < content.length && !pictured(to)) {
+          to++;
+        }
+      }
+      nodes.add(_part(node, from, to, pictured(from) ? found[from] : const []));
+      from = to;
+    }
+    return nodes;
+  }
+
+  /// The lines [from]..[to] of [node]'s content as a node, [to] exclusive.
+  MdNode _part(MdNode node, int from, int to, List<MdPicture> pictures) {
+    var content = node.content;
+    if (from > 0 || to < content.length) {
+      content = content.sublist(from, to);
+      if (to < node.content.length) {
+        // The break its last line ends in is the cut now: its `\` is no word.
+        final last = content.last;
+        var end = last.end;
+        while (end > last.start &&
+            (text[end - 1] == ' ' || text[end - 1] == '\t')) {
+          end--;
+        }
+        if (mdEndsInBreak(text, last.start, end)) {
+          content.last = (start: last.start, end: end - 1);
+        }
+      }
+    }
+    final first = node.firstLine + from;
+    return MdNode(
+      kind: node.kind,
+      firstLine: first,
+      lineCount: to - from,
+      start: starts[first],
+      end: _end(node.firstLine + to - 1),
+      quotes: node.quotes,
+      item: from == 0 ? node.item : null,
+      indent: node.indent,
+      gapBefore: from == 0 && node.gapBefore,
+      level: node.level,
+      content: List.unmodifiable(content),
+      pictures: List.unmodifiable(pictures),
     );
   }
 

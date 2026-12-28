@@ -2147,9 +2147,17 @@ class LeasedDeviceHoverCard extends StatelessWidget {
 /// holds it, and who waits for it until when. Nothing of how the phone is
 /// reached: the helper is asked that only while the devices block is on screen.
 class DeviceQueueHoverCard extends StatelessWidget {
-  const DeviceQueueHoverCard(this.lease, {super.key, this.link});
+  const DeviceQueueHoverCard(
+    this.lease, {
+    super.key,
+    this.link,
+    this.projectOf,
+  });
 
   final DeviceLease lease;
+
+  /// See [LeaseFacts.projectOf].
+  final String? Function(SessionHolder session)? projectOf;
 
   /// The way to the rows of the sessions: see [LeaseFacts].
   final SessionRowLink? link;
@@ -2167,7 +2175,7 @@ class DeviceQueueHoverCard extends StatelessWidget {
         ),
         if (lease.title != null)
           Text(lease.device, style: cardPathStyle(theme)),
-        LeaseFacts(lease, link: link, terms: true),
+        LeaseFacts(lease, link: link, terms: true, projectOf: projectOf),
       ],
     );
   }
@@ -2181,9 +2189,19 @@ class DeviceQueueHoverCard extends StatelessWidget {
 /// and says the same of either. See
 /// `docs/records/2026-11-04-device-lease-design.md`, «Панель».
 class LeaseFacts extends StatelessWidget {
-  const LeaseFacts(this.lease, {super.key, this.link, this.terms = false});
+  const LeaseFacts(
+    this.lease, {
+    super.key,
+    this.link,
+    this.terms = false,
+    this.projectOf,
+  });
 
   final DeviceLease lease;
+
+  /// The project a session is in, said beside its name: the row cuts it off
+  /// first in a narrow side. None is said when left out.
+  final String? Function(SessionHolder session)? projectOf;
 
   /// Whether each who waits stands on a line of its own, by its place, with
   /// the time it waits until: the card of the device queues, which is about the
@@ -2215,6 +2233,7 @@ class LeaseFacts extends StatelessWidget {
             id: session.rowId,
             live: session.live,
             until: waiter.until,
+            project: _projectOf(words, session),
           ),
     ];
     return Padding(
@@ -2284,14 +2303,17 @@ class LeaseFacts extends StatelessWidget {
                       valueStyle: TextStyle(
                         color: sessionNameColour(context, each.id),
                       ),
-                      valueSpan: sessionNameSpan(
-                        context,
-                        name: each.name,
-                        id: each.id,
-                        link: link,
-                        live: each.live,
-                        style: style,
-                        key: 'lease-waiting',
+                      valueSpan: _inProject(
+                        sessionNameSpan(
+                          context,
+                          name: each.name,
+                          id: each.id,
+                          link: link,
+                          live: each.live,
+                          style: style,
+                          key: 'lease-waiting',
+                        ),
+                        each.project,
                       ),
                     ),
                     style: style,
@@ -2321,8 +2343,28 @@ class LeaseFacts extends StatelessWidget {
     );
   }
 
-  /// The holder's name as [sessionNameSpan] says it; null, the plain name,
-  /// when there is no way to its row.
+  /// The project of [session] when its name does not end with it already: one
+  /// with no name of its own is called by its program and folder.
+  String? _projectOf(AppLocalizations words, SessionHolder session) {
+    final project = projectOf?.call(session);
+    return project == null ||
+            leaseHolderName(words, session).endsWith(' · $project')
+        ? null
+        : project;
+  }
+
+  static InlineSpan _inProject(InlineSpan name, String? project) =>
+      project == null
+      ? name
+      : TextSpan(
+          children: [
+            name,
+            TextSpan(text: ' · $project'),
+          ],
+        );
+
+  /// The holder's name as [sessionNameSpan] says it, with its project; null,
+  /// the plain name, when there is neither a way to its row nor a project.
   InlineSpan? _holderSpan(
     BuildContext context,
     SessionHolder holder,
@@ -2330,15 +2372,20 @@ class LeaseFacts extends StatelessWidget {
   ) {
     final link = this.link;
     final id = holder.rowId;
-    if (link == null || id == null) return null;
-    return sessionNameSpan(
-      context,
-      name: leaseHolderName(AppLocalizations.of(context)!, holder),
-      id: id,
-      link: link,
-      live: holder.live,
-      style: style,
-      key: 'lease-holder',
+    final words = AppLocalizations.of(context)!;
+    final project = _projectOf(words, holder);
+    if (project == null && (link == null || id == null)) return null;
+    return _inProject(
+      sessionNameSpan(
+        context,
+        name: leaseHolderName(words, holder),
+        id: id,
+        link: link,
+        live: holder.live,
+        style: style,
+        key: 'lease-holder',
+      ),
+      project,
     );
   }
 }

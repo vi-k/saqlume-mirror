@@ -119,6 +119,9 @@ struct SettingPair: Equatable, Sendable {
     /// stays where it is while it goes with the other.
     let leader: String?
     let apart: Apart
+    /// Either half may be turned off with 0, which is no number to stand
+    /// beside: it moves the other nowhere.
+    var noughtIsOff = false
 
     func other(than key: String) -> String? { key == lower ? upper : key == upper ? lower : nil }
 
@@ -130,6 +133,7 @@ struct SettingPair: Equatable, Sendable {
     /// goes with it and is not told by it, else the nearest that does. With
     /// neither named, the two stand at `own` and `others`.
     func fitted(_ key: String, _ current: Int, beside value: Int, standing own: Int, against others: Int) -> Int {
+        if noughtIsOff, current == 0 || value == 0 { return current }
         let least = strict ? 1 : 0
         func goes(_ found: Int) -> Bool { key == lower ? found <= value - least : found >= value + least }
         if leader == nil || leads(key), goes(current) { return current }
@@ -141,12 +145,15 @@ struct SettingPair: Equatable, Sendable {
         case .share: share
         case .nearest: abs(share - value) < abs(difference - value) ? share : difference
         }
-        return goes(found) ? found : key == lower ? value - least : value + least
+        let fitting = goes(found) ? found : key == lower ? value - least : value + least
+        // Counted, it is a number: only the owner turns a half off.
+        return noughtIsOff ? max(fitting, 1) : fitting
     }
 
     func stands(in values: SettingValues) -> Bool {
         guard case let .integer(low)? = values.value(of: lower), case let .integer(high)? = values.value(of: upper)
         else { return true }
+        if noughtIsOff, low == 0 || high == 0 { return true }
         return strict ? low < high : low <= high
     }
 }

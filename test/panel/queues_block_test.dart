@@ -617,6 +617,23 @@ void main() {
       }
     });
 
+    /// The button takes a press as the pointer goes up: one begun too soon is
+    /// refused however long it is held, and the next one is taken.
+    testWidgets('takes no press begun too soon and let go later', (
+      tester,
+    ) async {
+      await pump(tester, proposals: [asks(queueProposalJson())]);
+      final press = await tester.startGesture(
+        tester.getCenter(find.byKey(allow)),
+      );
+      await tester.pump(armed);
+      await press.up();
+      await tester.pump();
+      expect(pressed, isEmpty);
+      await tester.tap(find.byKey(allow));
+      expect(pressed, ['answer ask-1 true']);
+    });
+
     testWidgets('rests while the answer is on its way', (tester) async {
       await pump(
         tester,

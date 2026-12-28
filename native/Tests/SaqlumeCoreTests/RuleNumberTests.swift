@@ -206,10 +206,12 @@ final class RuleNumberTests: XCTestCase {
         let rule = DefaultRules.lowDiskSpace
         let gibibytes = settings(rule, .medium, [N.diskWarnsGiB: 50, N.diskWarnsPercent: 0])
         let grade = try XCTUnwrap(gibibytes.grade(of: rule))
-        XCTAssertFalse(rule.thresholds(grade, gibibytes).contains { $0.unit == .percentOfDisk })
+        XCTAssertFalse(rule.thresholds(grade, gibibytes).contains { $0.unit == .percentOfDisk && $0.role != .opensCritical })
         XCTAssertEqual(try said(rule, gibibytes, [Step(disk: (60, 2))]), [])
         XCTAssertEqual(try said(rule, gibibytes, [Step(disk: (49, 5))]), ["opened warning"])
-        let none = settings(rule, .medium, [N.diskWarnsGiB: 0, N.diskWarnsPercent: 0])
+        let none = settings(
+            rule, .medium,
+            [N.diskWarnsGiB: 0, N.diskWarnsPercent: 0, N.diskCriticalGiB: 0, N.diskCriticalPercent: 0])
         XCTAssertEqual(try said(rule, none, [Step(disk: (0.1, 0.1))]), [])
         let around = SettingSurroundings()
         XCTAssertNotNil(catalog[N.diskWarnsGiB.key]?.idle?(none.values, around))
@@ -218,7 +220,40 @@ final class RuleNumberTests: XCTestCase {
         XCTAssertEqual(catalog[N.diskWarnsGiB.key]?.effect?(.integer(0), none.values), "no alert")
         XCTAssertEqual(
             catalog[N.diskWarnsGiB.key]?.effect?(.integer(50), gibibytes.values),
-            "an alert with less than 50 GiB free, a critical one under 3 GiB")
+            "an alert with less than 50 GiB free, a critical one under 3 GiB or 3% of the disk, never before the first")
+    }
+
+    /// The owner asked for an earlier warning by GiB alone, and the critical
+    /// alert fell from 28 GiB to 3 (2026-12-28).
+    func testAWarningMovedLeavesTheCriticalMarkOfTheDisk() throws {
+        let rule = DefaultRules.lowDiskSpace
+        let own = settings(rule, .medium, [N.diskWarnsGiB: 50, N.diskWarnsPercent: 0])
+        XCTAssertEqual(own.values.value(of: N.diskCriticalPercent.key), .integer(3))
+        XCTAssertEqual(own.values.value(of: N.diskCriticalGiB.key), .integer(3))
+        // 926 GiB: 3% of it are 27.8.
+        XCTAssertEqual(try said(rule, own, [Step(disk: (28, 3.02))]), ["opened warning"])
+        XCTAssertEqual(try said(rule, own, [Step(disk: (27, 2.9))]), ["opened critical"])
+        // 4 TiB: 3% are 122.9, and the warning is not to be outrun.
+        XCTAssertEqual(try said(rule, own, [Step(disk: (100, 2.4))]), [])
+        XCTAssertEqual(try said(rule, own, [Step(disk: (49, 1.2))]), ["opened critical"])
+        // The same by the other measure.
+        let percents = settings(rule, .medium, [N.diskWarnsGiB: 0])
+        XCTAssertEqual(percents.values.value(of: N.diskCriticalGiB.key), .integer(3))
+        XCTAssertEqual(try said(rule, percents, [Step(disk: (2.5, 12))]), [])
+        XCTAssertEqual(try said(rule, percents, [Step(disk: (2.5, 9))]), ["opened critical"])
+    }
+
+    func testOnlyTheCriticalAlertOfTheDiskIsLeft() throws {
+        let rule = DefaultRules.lowDiskSpace
+        let own = settings(rule, .medium, [N.diskWarnsGiB: 0, N.diskWarnsPercent: 0])
+        XCTAssertNil(catalog[SettingCatalog.incidentKey(rule.id)]?.idle?(own.values, SettingSurroundings()))
+        XCTAssertEqual(
+            catalog[N.diskWarnsGiB.key]?.effect?(.integer(0), own.values),
+            "only a critical alert, with less than 3 GiB or 3% of the disk free")
+        XCTAssertEqual(try said(rule, own, [Step(disk: (4, 4))]), [])
+        XCTAssertEqual(try said(rule, own, [Step(disk: (2.5, 4))]), ["opened critical"])
+        let stays = rule.thresholds(try XCTUnwrap(own.grade(of: rule)), own).filter { $0.role == .staysOpen }
+        XCTAssertEqual(stays.map(\.unit), [.bytes, .percentOfDisk], "or a few files open and close it by turns")
     }
 
     /// The wait the owner named is the one the engine keeps and the window
@@ -287,7 +322,10 @@ final class RuleNumberTests: XCTestCase {
         XCTAssertEqual(other(N.batteryWarns, 8, N.batteryCritical), .integer(4), "by the share: ten below is nothing")
         XCTAssertEqual(other(N.batteryCritical, 25, N.batteryWarns), .integer(35), "by the difference: it is nearer")
         XCTAssertEqual(other(N.batteryWarns, 25, N.batteryCritical), .integer(10), "nothing is in its way")
-        XCTAssertEqual(other(N.diskWarnsPercent, 0, N.diskCriticalPercent), .integer(0))
+        XCTAssertEqual(other(N.diskWarnsPercent, 0, N.diskCriticalPercent), .integer(3), "0 is off, not a number")
+        XCTAssertEqual(other(N.diskCriticalPercent, 0, N.diskWarnsPercent), .integer(10))
+        XCTAssertEqual(other(N.diskWarnsPercent, 1, N.diskCriticalPercent), .integer(1), "never off by itself")
+        XCTAssertEqual(other(N.diskWarnsGiB, 1, N.diskCriticalGiB), .integer(1))
     }
 }
 

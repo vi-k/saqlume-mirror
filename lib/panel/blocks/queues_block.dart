@@ -561,6 +561,10 @@ class _AskButtonsState extends State<_AskButtons> {
   var _armed = false;
   Timer? _arming;
 
+  /// Whether the press going on began before the buttons were armed: it is
+  /// refused however long it is held.
+  var _tooSoon = false;
+
   /// Where the buttons stood on screen after the last frame.
   Offset? _stood;
 
@@ -603,8 +607,14 @@ class _AskButtonsState extends State<_AskButtons> {
     _arming = Timer(widget.armDelay, () => _armed = true);
   }
 
+  void _pressBegan(PointerDownEvent _) => _tooSoon = !_armed;
+
+  /// After the button was told of the press, which this event does too. A key
+  /// presses a button without a pointer, and has only [_armed] to ask.
+  void _pressEnded(PointerEvent _) => scheduleMicrotask(() => _tooSoon = false);
+
   void _press(bool allow) {
-    if (!_armed) {
+    if (!_armed || _tooSoon) {
       unawaited(SystemSound.play(SystemSoundType.alert));
       return;
     }
@@ -628,41 +638,46 @@ class _AskButtonsState extends State<_AskButtons> {
     final atRest = widget.onAnswer == null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OutlinedButton(
-            key: Key('queue-decline-${widget.id}'),
-            style: style,
-            onPressed: atRest
-                ? null
-                : acted(
-                    const Act(
-                      OwnerAction.loadPress,
-                      what: ActOf.queueAnswer,
-                      on: false,
+      child: Listener(
+        onPointerDown: _pressBegan,
+        onPointerUp: _pressEnded,
+        onPointerCancel: _pressEnded,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OutlinedButton(
+              key: Key('queue-decline-${widget.id}'),
+              style: style,
+              onPressed: atRest
+                  ? null
+                  : acted(
+                      const Act(
+                        OwnerAction.loadPress,
+                        what: ActOf.queueAnswer,
+                        on: false,
+                      ),
+                      () => _press(false),
                     ),
-                    () => _press(false),
-                  ),
-            child: Text(words.queueDecline),
-          ),
-          const SizedBox(width: 6),
-          FilledButton(
-            key: Key('queue-allow-${widget.id}'),
-            style: style,
-            onPressed: atRest
-                ? null
-                : acted(
-                    const Act(
-                      OwnerAction.loadPress,
-                      what: ActOf.queueAnswer,
-                      on: true,
+              child: Text(words.queueDecline),
+            ),
+            const SizedBox(width: 6),
+            FilledButton(
+              key: Key('queue-allow-${widget.id}'),
+              style: style,
+              onPressed: atRest
+                  ? null
+                  : acted(
+                      const Act(
+                        OwnerAction.loadPress,
+                        what: ActOf.queueAnswer,
+                        on: true,
+                      ),
+                      () => _press(true),
                     ),
-                    () => _press(true),
-                  ),
-            child: Text(words.queueAllow),
-          ),
-        ],
+              child: Text(words.queueAllow),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -17,6 +17,12 @@ enum MdOverSpot {
   /// On two cells after the line's last character, at the view's right edge
   /// at the furthest.
   end,
+
+  /// In the text look, on the blank lines kept for a node's pictures
+  /// (`MdLayout.pictureRows`), from the left of its text (task 517): the
+  /// item's line is the node's number, and the widget is as large as it
+  /// makes itself. The presses on it are the grid's ([RenderMdOver.covers]).
+  picture,
 }
 
 /// A widget over the text, at source line [line], 0 for the first.
@@ -248,13 +254,17 @@ class RenderMdOver extends RenderBox
       child = childAfter(child)
     ) {
       final data = child.parentData! as _SpotData;
-      child.layout(
-        BoxConstraints.tight(
-          data.spot == MdOverSpot.room
-              ? Size(_space.width, (_rooms[data.line] ?? 0) * _space.line)
-              : _ground!.overRect(0, data.spot)?.size ?? Size.zero,
+      // A picture's size is its own: its node may not be laid out yet, and
+      // the grid lays more of them out without this layer.
+      child.layout(switch (data.spot) {
+        MdOverSpot.picture => const BoxConstraints(),
+        MdOverSpot.room => BoxConstraints.tight(
+          Size(_space.width, (_rooms[data.line] ?? 0) * _space.line),
         ),
-      );
+        final spot => BoxConstraints.tight(
+          _ground!.overRect(0, spot)?.size ?? Size.zero,
+        ),
+      }, parentUsesSize: true);
     }
   }
 
@@ -275,13 +285,15 @@ class RenderMdOver extends RenderBox
     return rect.topLeft;
   }
 
-  /// Whether a widget over the text is at [local].
+  /// Whether a widget over the text that takes its own presses is at
+  /// [local]: any but a picture.
   bool covers(Offset local) {
     for (
       var child = childAfter(firstChild!);
       child != null;
       child = childAfter(child)
     ) {
+      if ((child.parentData! as _SpotData).spot == MdOverSpot.picture) continue;
       final at = _placeOf(child);
       if (at != null && (at & child.size).contains(local)) return true;
     }

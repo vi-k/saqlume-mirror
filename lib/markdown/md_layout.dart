@@ -28,6 +28,14 @@ final class MdTableLine {
   final List<MdTableColumn> columns;
 }
 
+/// The blank lines [MdLayout.pictureRows] keeps for a node's pictures, and
+/// whether its [words], their captions, are drawn under them.
+typedef MdPictureRows = ({int rows, bool words});
+
+/// The columns the bars of [node]'s quotes and its item's indent take before
+/// its words in the text look.
+int mdPrefixOf(MdNode node) => 2 * node.quotes + node.indent;
+
 /// A line of the screen: its text with, per UTF-16 unit, the column it is
 /// drawn at, the source offset it came from (-1 for what the view adds:
 /// frames, bars, indents) and its [MdInk] bits.
@@ -44,6 +52,7 @@ final class MdScreenLine {
     this.ground = MdGround.none,
     this.room = false,
     this.frameRoom = false,
+    this.picture = false,
     this.bars,
     this.blankAt,
     this.frame,
@@ -76,6 +85,11 @@ final class MdScreenLine {
   /// ([MdFrame.room]), the first of them, with its mark and its time, too:
   /// nothing of the text.
   final bool frameRoom;
+
+  /// Whether it is one of the blank lines its node's pictures stand on
+  /// ([MdLayout.pictureRows]): the quote's bars and, on the first of them,
+  /// the item's marker, and nothing else of the text.
+  final bool picture;
 
   /// The units of a quote's bars before its words, the space after each
   /// among them; null on a line of no quote.
@@ -136,9 +150,14 @@ final class MdLayout {
     this.startLines = 0,
     this.fromStart = false,
     this.rooms = const {},
+    this.pictureRows = const {},
   }) : assert(
          rooms.isEmpty || look != MdLook.text,
          'The lines of the source look alone are source lines',
+       ),
+       assert(
+         pictureRows.isEmpty || look == MdLook.text,
+         'The text look alone shows pictures',
        ),
        look = look == MdLook.changes ? MdLook.source : look {
     final frames = look == MdLook.text ? doc.frames : const <MdFrame>[];
@@ -197,6 +216,12 @@ final class MdLayout {
   /// comment on the line (task 382). They are counted as the line's own, so
   /// that every place in the text is where it is drawn.
   final Map<int, int> rooms;
+
+  /// The blank lines kept in the text look for the pictures of a node, by
+  /// its number: after the blank line before it and before its words, its
+  /// own as they are (task 517). A node of pictures not here is drawn by
+  /// its captions.
+  final Map<int, MdPictureRows> pictureRows;
 
   /// Told when a node asked for counted the frames above: the lines shown
   /// moved down by what they took.
@@ -534,13 +559,16 @@ final class MdLayout {
   }
 
   /// The source offset [line] shows first: its first drawn character's, or
-  /// the next line's when it draws none (a blank line, a frame); the last
-  /// one drawn when no line after it draws any.
+  /// the next line's when it draws none (a blank line, a frame); the start
+  /// of its pictures' own source on a line of them; the last one drawn when
+  /// no line after it draws any.
   int sourceAtLine(int line) {
     for (var index = line; index < lineCount; index++) {
-      for (final source in this.line(index).sources) {
+      final drawn = this.line(index);
+      for (final source in drawn.sources) {
         if (source >= 0) return source;
       }
+      if (drawn.picture) return doc.nodes[drawn.node].start;
     }
     return lineCount == 0 ? 0 : sourceNear(lineCount - 1, columns);
   }
@@ -560,8 +588,23 @@ final class MdLayout {
     for (var at = math.max(0, source); at < doc.text.length; at++) {
       final place = placeOf(at);
       if (place != null) return place.line;
+      if (_picturedLine(at) case final line?) return line;
     }
     return math.max(0, lineCount - 1);
+  }
+
+  /// The first line of the pictures of the node at [source], a mark before
+  /// their captions or anything of pictures drawn without them; null off
+  /// pictures shown.
+  int? _picturedLine(int source) {
+    if (pictureRows.isEmpty) return null;
+    final node = _nodeOf(source);
+    final kept = node == null ? null : pictureRows[node];
+    if (node == null || kept == null) return null;
+    final words = mdRuns(doc, node).firstOrNull?.sources.firstOrNull;
+    return !kept.words || words == null || source < words
+        ? firstLineOf(node)
+        : null;
   }
 
   /// The source line drawn line [index] is drawn for, in the source look:
@@ -621,9 +664,12 @@ final class MdLayout {
     columns: columns,
     startLines: startLines,
     rooms: rooms,
+    pictureRows: pictureRows,
   );
 
-  /// The counted node [line] is drawn for.
+  /// The counted node [line] is drawn for, the last one past the end.
+  int nodeAt(int line) => _nodeAt(line);
+
   int _nodeAt(int line) {
     var low = _down ? 0 : _first;
     var high = _down ? _last - 1 : doc.nodes.length - 1;
@@ -660,7 +706,11 @@ final class MdLayout {
   int _gap(int node) => _gaps[node];
 
   /// What the view draws before [node]'s own text, in columns.
-  int _prefix(MdNode node) => 2 * node.quotes + node.indent;
+  /// The columns before the words of [node] in the text look: its frame's
+  /// lead, its quotes' bars and its item's indent.
+  int leftOf(int node) => _leadOf(node) + mdPrefixOf(doc.nodes[node]);
+
+  int _prefix(MdNode node) => mdPrefixOf(node);
 
   int _room(int index) =>
       math.max(1, columns - _leadOf(index) - _prefix(doc.nodes[index]));
@@ -691,7 +741,12 @@ final class MdLayout {
     columns - _leadOf(index) - (_narrow[index] > 0 ? _asideRoom(index) : 0),
   );
 
-  int _count(int index) {
+  int _count(int index) => switch (pictureRows[index]) {
+    null => _countWords(index),
+    (:final rows, :final words) => rows + (words ? _countWords(index) : 0),
+  };
+
+  int _countWords(int index) {
     final node = doc.nodes[index];
     return switch (node.kind) {
       MdNodeKind.rule => 1,
@@ -788,6 +843,16 @@ final class MdLayout {
         final flow = _flowOf(index);
         final hang = _hangOf(index);
         var first = true;
+        final pictures = pictureRows[index];
+        for (var at = 0; at < (pictures?.rows ?? 0); at++) {
+          final line = _Line(index, ground: ground, picture: true);
+          _enter(line, index, first: first);
+          _lead(line, index, node, first);
+          _leave(line, index, first: first);
+          first = false;
+          lines.add(line.done());
+        }
+        if (!(pictures?.words ?? true)) break;
         _wrap(
           flow,
           _room(index),
@@ -932,6 +997,7 @@ final class MdLayout {
                       ],
                       references: doc.references,
                       numbers: doc.numbers,
+                      pictures: doc.pictures,
                       ink:
                           (row == 0 ? MdInk.bold : 0) |
                           (_frameAt(index)?.ink ?? 0),
@@ -1592,6 +1658,7 @@ final class _Line {
     this.table,
     this.ground = MdGround.none,
     this.frameRoom = false,
+    this.picture = false,
   });
 
   final int node;
@@ -1599,6 +1666,7 @@ final class _Line {
   final MdTableLine? table;
   final int ground;
   final bool frameRoom;
+  final bool picture;
   final text = StringBuffer();
   final columns = <int>[];
   final sources = <int>[];
@@ -1649,6 +1717,7 @@ final class _Line {
     table: table,
     ground: ground,
     frameRoom: frameRoom,
+    picture: picture,
     bars: bars,
     blankAt: blankAt,
     frame: switch (frame) {

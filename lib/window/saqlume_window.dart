@@ -701,7 +701,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     widget.controller
       ..routineCalls = _routineSessions
       ..routineRunSeen = _routineRunSeen;
-    _windowInSight.addListener(_tellLimits);
+    _windowInSight.addListener(_tellInSight);
     _fromHost.setMethodCallHandler(_answerTheHost);
     // After the handler, so a change told meanwhile is heard: the answer is
     // as new as any word the host sent before it.
@@ -744,7 +744,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// Tells the tracker's saving the project of the console the centre
   /// shows, whose item the status bar shows.
-  void _tellLimits() => widget.limits?.visible = _windowInSight.value;
+  void _tellInSight() {
+    widget.limits?.visible = _windowInSight.value;
+    NativeControl.linux?.consentBanner.inSight = _windowInSight.value;
+  }
 
   void _showSaving() => widget.trackerSaving?.show(widget.shownProject.project);
 
@@ -3751,12 +3754,17 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (call.method == 'quitQuestion' || call.method == 'beforeQuit') {
       heldSends.returnAll();
     }
+    // Linux: a request's banner stays on the screen until it is taken away,
+    // and nobody would be left to answer a press on it (task 573).
+    final banner = NativeControl.linux?.consentBanner;
+    if (call.method == 'beforeQuit') banner?.tell(null);
     // Cmd-Q, with nothing to say: the host waits for the answer, at most
     // three seconds, before the app goes. What cannot be written now is
     // lost, and the quit goes on all the same.
     if (call.method == 'beforeQuit' && _dataGoes) {
       // The data went to the Trash: no screen or draft is kept, or
       // the folder would come back with them.
+      if (banner != null) await _within(banner.settled);
       return null;
     }
     if (call.method == 'beforeQuit') {
@@ -3790,6 +3798,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // The html tabs' pages close their profile, its cookies and storage
         // written (task 410); nothing runs on the Mac.
         LinuxPages.shared.quit(),
+        banner == null ? Future<void>.value() : _within(banner.settled),
       ).wait;
       // And a prompt a shell gave back later, if the host waits for it.
       conversationPromptDrafts.saveTo(prompts);

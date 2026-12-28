@@ -49,6 +49,8 @@ struct NativeControl {
   guint quit_step;
   guint resize_source;
   gboolean iconified;
+  // KWin said that nobody sees the window ([visibility_changed]).
+  gboolean obscured;
   gboolean fullscreen;
   // The room a maximized window had, which Wayland tells no program
   // otherwise: a window out of maximized is kept inside it. 0 while
@@ -339,7 +341,7 @@ void picture_received(GtkClipboard* clipboard, GdkPixbuf* pixbuf,
 
 gboolean window_in_sight() {
   return gtk_widget_get_visible(GTK_WIDGET(control_state->window)) &&
-         !control_state->iconified;
+         !control_state->iconified && !control_state->obscured;
 }
 
 // Narrows width × height to what the window may take: the bound a
@@ -436,6 +438,20 @@ gboolean state_changed(GtkWidget* widget, GdkEventWindowState* event,
         (event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
     tell_state(control_state->fullscreen ? "fullScreen" : "fullScreenLeft");
   }
+  tell_in_sight();
+  return FALSE;
+}
+
+// Under Wayland GTK 3 never says ICONIFIED: a program is not told that its
+// window was minimized. It is told that nobody sees the window, `suspended`
+// of xdg-shell, and GTK passes that on as the visibility: measured on Plasma
+// 6.8.4 for a window minimized, wholly covered, on another desktop and
+// behind the lock screen (task 573). GTK 3.24.41 has it and 3.24.38 has not:
+// there the window counts as seen, as before.
+gboolean visibility_changed(GtkWidget* widget, GdkEventVisibility* event,
+                            gpointer data) {
+  if (!GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(widget))) return FALSE;
+  control_state->obscured = event->state == GDK_VISIBILITY_FULLY_OBSCURED;
   tell_in_sight();
   return FALSE;
 }
@@ -647,7 +663,11 @@ void notify(FlMethodCall* call, FlValue* arguments) {
   g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
   g_variant_builder_add(&hints, "{sv}", "desktop-entry",
                         g_variant_new_string(APPLICATION_ID));
-  g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(1));
+  // A critical one stays on the screen until it is pressed, closed or taken
+  // away.
+  g_variant_builder_add(
+      &hints, "{sv}", "urgency",
+      g_variant_new_byte(bool_argument(arguments, "stays") ? 2 : 1));
   if (bool_argument(arguments, "quiet")) {
     g_variant_builder_add(&hints, "{sv}", "suppress-sound",
                           g_variant_new_boolean(TRUE));
@@ -1035,6 +1055,9 @@ void saqlume_native_control_attach(GtkApplication* application,
   g_signal_connect(window, "hide", G_CALLBACK(shown_or_hidden), nullptr);
   g_signal_connect(window, "window-state-event", G_CALLBACK(state_changed),
                    nullptr);
+  gtk_widget_add_events(GTK_WIDGET(window), GDK_VISIBILITY_NOTIFY_MASK);
+  g_signal_connect(window, "visibility-notify-event",
+                   G_CALLBACK(visibility_changed), nullptr);
   g_signal_connect(window, "configure-event", G_CALLBACK(configured), nullptr);
   g_signal_connect(window, "notify::is-active", G_CALLBACK(activity_changed),
                    nullptr);

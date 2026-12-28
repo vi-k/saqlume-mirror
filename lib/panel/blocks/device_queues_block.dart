@@ -250,6 +250,8 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
             small: true,
             dimmed: true,
             wraps: true,
+            lit: widget.cardFor == '$key/state-$index',
+            onHover: _hover('$key/state-$index', device),
           ),
         if (press != null)
           CompactRow(
@@ -257,6 +259,8 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
             label: adbPressWords(words, press),
             dimmed: true,
             wraps: true,
+            lit: widget.cardFor == '$key/under-way',
+            onHover: _hover('$key/under-way', device),
           ),
         if (problem != null) _problem(context, device, problem.said),
         for (final (index, waiter) in line.indexed)
@@ -369,6 +373,9 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
         .project;
   }
 
+  /// What a press on [device] could not do: under its holder, with the card of
+  /// the lease, or at the top with the [name] of a phone nobody holds, which
+  /// has none.
   CompactRow _problem(
     BuildContext context,
     String device,
@@ -380,6 +387,10 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
     label: said,
     failure: true,
     wraps: true,
+    lit: widget.cardFor == '${deviceQueueKey(device)}/problem',
+    onHover: name == null
+        ? _hover('${deviceQueueKey(device)}/problem', device)
+        : null,
     trailing: switch (widget.onDismissProblem) {
       final dismiss? => RowAction.sign(
         key: Key('device-queue-dismiss-$device'),
@@ -409,7 +420,11 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
   }
 
   Widget _card(String device) => switch (widget.leases[device]) {
-    final lease? => DeviceQueueHoverCard(lease, link: widget.link),
+    final lease? => DeviceQueueHoverCard(
+      lease,
+      link: widget.link,
+      projectOf: (session) => _projectOf(session, _sessionOf(session)),
+    ),
     null => const SizedBox.shrink(),
   };
 

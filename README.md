@@ -123,6 +123,16 @@ and Enter opens the one lit; the × beside the field clears and closes it, as
 Esc does. ⌘-click chooses rows one by one and ⇧-click a run of them; dragged or
 deleted, the rows chosen go together.
 
+**Pictures in Markdown.** A Markdown file open in a tab shows its pictures in
+the text: a local picture that stands on a line by itself, or several of them
+side by side, with its caption under it. **Source** shows the file as written.
+A picture wider or taller than the view is made smaller to be seen whole; a
+click opens it in a tab, and ⌘-click on a picture in a link opens the link.
+PNG, JPEG, GIF, WebP, BMP and SVG are shown, and HEIC and TIFF on a Mac; a
+picture written over, added or deleted changes on the page by itself. Pictures
+from the net are not loaded: such a one, or one that cannot be read, is its
+caption, a link you can ⌘-click.
+
 **A file's changes.** A click on a file in the **Changes** block opens it in a
 tab as its changes since the last commit: the whole file, the lines added on
 green and the lines removed on red among them, with **+** and **-** by the line
@@ -1917,8 +1927,7 @@ and when you come back to the window after more than five minutes. The program
 asks its server under its own login, as its `/usage` does; saqlume neither
 reads nor keeps the login, starts no conversation and spends none of the
 limits. A window that is minimized or wholly covered asks nothing; on Linux
-only a minimized or hidden one, since saqlume is not told there that others
-cover it. Hidden from the bar, the limits are not asked for either, and **Ask
+that takes GTK 3.24.41 or newer, an older one does not tell saqlume. Hidden from the bar, the limits are not asked for either, and **Ask
 Claude and Codex for the limits** in **Settings → Launch** turns it off. A
 question that brings no numbers, as without a network, changes nothing and is
 asked again later, after longer and longer waits.
@@ -2545,7 +2554,8 @@ stands at **Own numbers** in the settings, with everything it goes by under its
 description, and the explanation of an alert says the same. The number you did
 not name is worked out or stays as it was. The disk is judged by gigabytes and
 by percent, whichever comes first; name one, and the session turns the other
-off and tells you so. Choosing **Low**, **Medium** or **High** again takes your
+off and tells you so. A critical alert still comes when it did, though never
+before the usual one. Choosing **Low**, **Medium** or **High** again takes your
 numbers back. **Off** keeps them, and **Own numbers** in the same list turns
 the rule on with them.
 

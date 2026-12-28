@@ -811,8 +811,11 @@ final class NativeControl {
   ///
   /// The words are the plaque's, already in the owner's language: the host
   /// holds no copy of them, for the reason the menus' words travel with it.
+  ///
+  /// On Linux it is a banner that a press opens the window from
+  /// ([LinuxConsentBanner]).
   Future<void> setConsentPlaque(ConsentPanelText? plaque) async {
-    if (linux != null) return;
+    if (linux case final host?) return host.consentBanner.tell(plaque);
     await _channel.invokeMethod<void>('setConsentPlaque', plaque?.toWire());
   }
 

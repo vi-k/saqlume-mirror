@@ -99,6 +99,8 @@ List<_Hay> _haysOf(MdDoc doc, MdLook look) =>
         final text = StringBuffer();
         final sources = <int>[];
         for (final run in runs) {
+          // A file's name in the place of a caption is no word of the text.
+          if (run.standIn) continue;
           text.write(run.text);
           sources.addAll(run.sources);
         }
@@ -124,6 +126,7 @@ List<_Hay> _haysOf(MdDoc doc, MdLook look) =>
                     [for (var i = cell.start; i < cell.end; i++) start + i],
                     references: doc.references,
                     numbers: doc.numbers,
+                    pictures: doc.pictures,
                   ),
                 );
               }

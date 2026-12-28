@@ -90,6 +90,10 @@ afterwards.
 - **Agent screenshots go through KDE's dialog.** When an agent asks for a
   picture of the screen or of another app's window, Plasma asks you each time
   what to share. A picture of saqlume's own window needs no dialog.
+- **A session's request while the window is out of sight** comes as a Plasma
+  notification that stays until you answer. It has no buttons: press it, and
+  saqlume's window opens with the request. This takes GTK 3.24.41 or newer;
+  with an older one the request waits in the window.
 - **Keeping awake.** saqlume keeps the computer from sleeping while agents
   work, through Plasma's power management; the screen still turns off. It holds
   a closed lid too, if you turn on **Settings → Stay awake → Hold a closed lid

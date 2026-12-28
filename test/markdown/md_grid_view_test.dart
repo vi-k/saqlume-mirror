@@ -2616,6 +2616,28 @@ void main() {
       expect(tabbed, ['$dir/docs/b.md']);
     }, variant: macOS);
 
+    // Task 517: a badge opened its picture and never where it leads.
+    testWidgets('Cmd-click on a picture in a link opens the link', (
+      tester,
+    ) async {
+      File('$dir/a.png').createSync();
+      const text = '[![build](a.png)](https://ci.dev)\n';
+      await showFile(tester, text);
+      await cmdTap(tester, at(tester, 0, 2.5));
+      expect(opened, [Uri.parse('https://ci.dev')]);
+      expect(tabbed, isEmpty);
+
+      // The source has both addresses: each of them opens its own.
+      opened.clear();
+      await showFile(tester, text, look: MdLook.source, fileFolder: dir);
+      await cmdTap(tester, at(tester, 0, text.indexOf('a.png') + 1.5));
+      expect(tabbed, ['$dir/a.png']);
+      expect(opened, isEmpty);
+      await cmdTap(tester, at(tester, 0, text.indexOf('ci.dev') + 1.5));
+      expect(opened, [Uri.parse('https://ci.dev')]);
+      expect(tabbed, hasLength(1));
+    }, variant: macOS);
+
     // The owner on 2026-12-23: a list of files in a code block did not open
     // by a whole path with spaces and `—` in it, and `~/…` in backticks did.
     testWidgets('Cmd-click on a line of a code block opens its path', (

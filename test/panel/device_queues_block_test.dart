@@ -271,6 +271,50 @@ void main() {
       }
     });
 
+    testWidgets('opens from what goes on with the device, and not from a '
+        'refusal of one nobody holds', (tester) async {
+      await pump(
+        tester,
+        [lease('A-1', holder: session('hb#96', live: false))],
+        problems: {
+          'A-1': (name: 'A-1', said: 'Не вышло'),
+          'B-2': (name: 'B-2', said: 'Не вышло'),
+        },
+        presses: {'A-1': AdbPress.handOverLease},
+      );
+      final mouse = await mouseOn(tester, row('B-2/problem'));
+      expect(card, findsNothing);
+      for (final key in ['A-1/state-0', 'A-1/under-way', 'A-1/problem']) {
+        await withClock(Clock.fixed(now), () async {
+          await mouse.moveTo(tester.getCenter(row(key)));
+          await tester.pump();
+        });
+        expect(
+          tester
+              .widget<DeviceQueuesBlock>(find.byType(DeviceQueuesBlock))
+              .cardFor,
+          'device-queue:$key',
+        );
+        expect(card, findsOneWidget);
+      }
+    });
+
+    /// The row cuts the project off first in a narrow side.
+    testWidgets('names the project of each session, once', (tester) async {
+      await pump(tester, [
+        lease('A-1', waiting: [waiter('hb#103', 45)]),
+        lease('B-2', holder: session(null, live: false)),
+      ]);
+      final mouse = await mouseOn(tester, row('A-1/holder'));
+      expect(inCard('Занят: hb#96 · hisbible до 00:30'), findsOneWidget);
+      expect(inCard('1. hb#103 · hisbible, до 00:45'), findsOneWidget);
+      await withClock(Clock.fixed(now), () async {
+        await mouse.moveTo(tester.getCenter(row('B-2/holder')));
+        await tester.pump();
+      });
+      expect(inCard('Занят: Claude · hisbible до 00:30'), findsOneWidget);
+    });
+
     testWidgets('has the three ways to take a device back', (tester) async {
       await pump(tester, [lease('A-1')]);
       await mouseOn(tester, row('A-1/holder'));

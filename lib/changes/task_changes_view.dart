@@ -486,7 +486,7 @@ class _TaskChangesViewState extends State<TaskChangesView> {
       tonesOf: widget.tonesOf,
       place: _book.spot.place,
       change: _book.change,
-      onPlace: (place) {
+      onPlace: (place, _) {
         _book.placed(place);
         widget.onSpot?.call(_book.spot);
       },

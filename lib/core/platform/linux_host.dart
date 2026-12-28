@@ -14,6 +14,7 @@ import 'editor_links.dart';
 import 'freedesktop_trash.dart';
 import 'host_commands.dart';
 import 'linux_banners.dart';
+import 'linux_consent_banner.dart';
 import 'linux_processes.dart';
 import 'places.dart';
 import 'window_memory_file.dart';
@@ -142,6 +143,9 @@ class LinuxHost {
 
   /// The window's banners in Plasma's notification centre (task 112).
   final LinuxBanners banners;
+
+  /// The consent plaque while the window is out of sight (task 573).
+  late final consentBanner = LinuxConsentBanner(banners);
 
   /// What the window draws in its own menu bar: the Mac's NSMenu's state,
   /// told by the same calls (task 111, design §4).

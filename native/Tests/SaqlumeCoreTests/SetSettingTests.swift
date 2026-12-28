@@ -406,13 +406,21 @@ final class SetSettingTests: XCTestCase {
         }
         let one = try await zero("warns_percent")
         XCTAssertEqual(one["in_effect"], .bool(true))
+        XCTAssertNil(one["also"], "the critical mark was not asked to move")
         XCTAssertEqual(
             one["effect_was"],
             .string("an alert with less than 10 GiB or 10% of the disk free, a critical one under 3 GiB or 3% of the disk"))
-        XCTAssertEqual(one["effect_now"], .string("an alert with less than 10 GiB free, a critical one under 3 GiB"))
-        let both = try await zero("warns_gib")
+        XCTAssertEqual(
+            one["effect_now"],
+            .string("an alert with less than 10 GiB free, a critical one under 3 GiB or 3% of the disk, never before the first"))
+        let warns = try await zero("warns_gib")
+        XCTAssertEqual(warns["in_effect"], .bool(true))
+        XCTAssertEqual(
+            warns["effect_now"], .string("only a critical alert, with less than 3 GiB or 3% of the disk free"))
+        _ = try await zero("critical_percent")
+        let both = try await zero("critical_gib")
         XCTAssertEqual(both["in_effect"], .bool(false))
-        XCTAssertEqual(both["no_effect"], .string("both \(disk).warns_gib and \(disk).warns_percent are 0"))
+        XCTAssertEqual(both["no_effect"], .string("every number of \(disk) is 0"))
     }
 
     func testTheChangesAreToldTheLatestFirst() async throws {
