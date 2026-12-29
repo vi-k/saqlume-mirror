@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
@@ -13,6 +16,7 @@ import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/outside_queue.dart';
 import 'package:saqlume/core/model/project_queue.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/blocks/load_desk_rows.dart' show LoadPlaceMark;
 import 'package:saqlume/panel/blocks/outside_queues_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
@@ -83,6 +87,10 @@ void main() {
     WidgetTester tester, {
     List<OutsideQueue>? queues,
     OutsideQueueState? state,
+    Map<String, OutsideQueueState>? states,
+    AgentSession? session,
+    String home = '/nowhere',
+    bool folded = false,
     List<QueueProposal> proposals = const [],
     Map<String, QueueProblem> problems = const {},
     bool answered = false,
@@ -100,27 +108,32 @@ void main() {
             child: _StandIn(
               width: width,
               block: (cardFor, onHover, onCardChanged, onCloseCard) =>
-                  OutsideQueuesBlock(
-                    queues: queues ?? [queue()],
-                    stateOf: (_) => state,
-                    proposals: proposals,
-                    problems: problems,
-                    agents: [known],
-                    sessionOf: (id) => id == known.id ? known : null,
-                    link: (
-                      markOf: (context, id) => null,
-                      open: (id) => pressed.add('open $id'),
+                  BlockFold(
+                    folded: folded,
+                    onFold: ({required folded}) {},
+                    child: OutsideQueuesBlock(
+                      queues: queues ?? [queue()],
+                      stateOf: (name) => states == null ? state : states[name],
+                      proposals: proposals,
+                      problems: problems,
+                      agents: [session ?? known],
+                      sessionOf: (id) =>
+                          id == known.id ? session ?? known : null,
+                      link: (
+                        markOf: (context, id) => null,
+                        open: (id) => pressed.add('open $id'),
+                      ),
+                      home: home,
+                      answered: (_) => answered,
+                      onAnswer: (proposal, {required allow}) =>
+                          pressed.add('$allow ${proposal.id}'),
+                      onRemove: (name) => pressed.add('remove $name'),
+                      onDismissProblem: (id) => pressed.add('dismiss $id'),
+                      onHover: onHover,
+                      cardFor: cardFor,
+                      onCardChanged: onCardChanged,
+                      onCloseCard: onCloseCard,
                     ),
-                    home: '/nowhere',
-                    answered: (_) => answered,
-                    onAnswer: (proposal, {required allow}) =>
-                        pressed.add('$allow ${proposal.id}'),
-                    onRemove: (name) => pressed.add('remove $name'),
-                    onDismissProblem: (id) => pressed.add('dismiss $id'),
-                    onHover: onHover,
-                    cardFor: cardFor,
-                    onCardChanged: onCardChanged,
-                    onCloseCard: onCloseCard,
                   ),
             ),
           ),
@@ -175,6 +188,135 @@ void main() {
 
     await tester.tap(row('job/91'));
     expect(pressed, ['open claude-1']);
+  });
+
+  testWidgets('the project of a session in the main checkout is told by its '
+      'folder', (tester) async {
+    final home = Directory.systemTemp.createTempSync('outside-block');
+    addTearDown(() => home.deleteSync(recursive: true));
+    Directory('${home.path}/d/tez/.git').createSync(recursive: true);
+    Directory('${home.path}/d/tez/lib').createSync();
+    await pump(
+      tester,
+      home: home.path,
+      session: AgentSession.fromJson(
+        agentSessionJson(
+          id: 'claude-1',
+          vendor: 'claude',
+          name: 'sq#604',
+          cwd: '~/d/tez/lib',
+          cwdBasename: 'lib',
+        )..['conversation_id'] = 'conv-1',
+      ),
+      state: said(
+        OutsideAnswer(
+          running: [
+            job(
+              '91',
+              session: const OutsideSession(agent: 'claude', id: 'conv-1'),
+            ),
+          ],
+        ),
+      ),
+    );
+    await mouseOn(tester, row('job/91'));
+    expect(find.text('tez'), findsOneWidget);
+  });
+
+  testWidgets('folded, its heading says the numbers', (tester) async {
+    final busy = said(
+      OutsideAnswer(running: [job('1')], waiting: [job('2'), job('3')]),
+    );
+    await pump(tester, state: busy, folded: true);
+    expect(row('job/1'), findsNothing);
+    expect(says('· идёт 1 · ждут 2'), findsOneWidget);
+    // Open, the queue's own heading says them, and the block's does not.
+    await pump(tester, state: busy);
+    expect(says('идёт 1 · ждут 2'), findsOneWidget);
+    expect(says('· идёт 1 · ждут 2'), findsNothing);
+
+    await pump(tester, state: said(const OutsideAnswer()), folded: true);
+    expect(says('· пусто'), findsOneWidget);
+    await pump(tester, folded: true);
+    expect(says('·'), findsNothing);
+  });
+
+  testWidgets('folded, several queues are told together, and what is wrong '
+      'with any', (tester) async {
+    final queues = [queue(), queue('ci'), queue('far')];
+    final states = {
+      'cluster': said(OutsideAnswer(running: [job('1')])),
+      'ci': said(
+        OutsideAnswer(
+          running: [job('1')],
+          waiting: [job('2')],
+          moreWaiting: true,
+        ),
+      ),
+      'far': said(OutsideAnswer(running: [job('7')]), const OutsideAway()),
+    };
+    await pump(tester, queues: queues, states: states, folded: true);
+    expect(says('· идут 2 · ждут 1+ · нет связи'), findsOneWidget);
+    await pump(
+      tester,
+      queues: queues,
+      states: {
+        ...states,
+        'far': said(
+          const OutsideAnswer(places: [OutsidePlace(name: 'mac', busy: true)]),
+        ),
+      },
+      folded: true,
+    );
+    expect(says('· идут 2 · ждут 1+ · занято: mac'), findsOneWidget);
+    await pump(
+      tester,
+      queues: queues,
+      states: {
+        for (final name in ['cluster', 'ci', 'far'])
+          name: said(const OutsideAnswer()),
+      },
+      folded: true,
+    );
+    expect(says('· пусто'), findsOneWidget);
+  });
+
+  testWidgets('folded, a queue that names none of those waiting still says '
+      'there may be more', (tester) async {
+    await pump(
+      tester,
+      queues: [queue(), queue('ci')],
+      states: {
+        'cluster': said(OutsideAnswer(waiting: [job('1')])),
+        'ci': said(const OutsideAnswer(moreWaiting: true)),
+      },
+      folded: true,
+    );
+    expect(says('· ждут 1+'), findsOneWidget);
+  });
+
+  testWidgets('the numbers count the jobs that are not shown', (tester) async {
+    List<Object?> jobs(int count) => [
+      for (var at = 0; at < count; at++) {'id': '$at', 'title': 'make'},
+    ];
+    final long = said(
+      OutsideAnswer.read(
+        jsonEncode({
+          'saqlume_queue': 1,
+          'running': jobs(201),
+          'waiting': jobs(1),
+        }),
+      ),
+    );
+    await pump(tester, state: long, folded: true);
+    expect(says('· идёт 201 · ждёт 1'), findsOneWidget);
+    await pump(
+      tester,
+      queues: [queue(), queue('ci')],
+      states: {'cluster': long, 'ci': long},
+      folded: true,
+    );
+    expect(says('· идут 402 · ждут 2'), findsOneWidget);
   });
 
   testWidgets('a session that is gone keeps the name the queue tells, and '

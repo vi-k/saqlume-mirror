@@ -177,3 +177,34 @@ class _Step extends StatelessWidget {
     ),
   );
 }
+
+/// Asks the owner before the command of a routine's run is stopped from the
+/// load block (task 606), called [title].
+Future<bool> askRoutineRunStop(
+  BuildContext context, {
+  required String title,
+}) async {
+  final agreed = await showAppDialog<bool>(
+    dialog: ActOf.loadStop,
+    context: context,
+    builder: (context) {
+      final words = AppLocalizations.of(context)!;
+      return AppDialog(
+        title: words.routineRunStopTitle,
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(words.stopCancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(words.routineRunStopConfirm),
+          ),
+        ],
+        children: [Text(words.routineRunStopBody(title))],
+      );
+    },
+  );
+  return agreed ?? false;
+}

@@ -72,6 +72,7 @@ void main() {
     });
     expect((answer.running.length, answer.waiting.length), (150, 50));
     expect(answer.cut, isTrue);
+    expect((answer.runningInAll, answer.waitingInAll), (150, 150));
     expect(answer.running.first.title, '${'r' * 500}…');
   });
 

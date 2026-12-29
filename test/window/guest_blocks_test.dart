@@ -188,15 +188,17 @@ void main() {
       const queues = CompactBlockKind.queues;
       const deviceQueues = CompactBlockKind.deviceQueues;
       const outside = CompactBlockKind.outsideQueues;
+      const load = CompactBlockKind.machineLoad;
       final away = bare(withGuests([_loadDesk]));
       expect(away.blocksOf(PanelTab.queues), [
+        load,
         _loadDesk,
         deviceQueues,
         outside,
         queues,
       ]);
       final put = away.carriedToTab(_loadDesk, PanelTab.queues);
-      const last = [deviceQueues, outside, _loadDesk, queues];
+      const last = [load, deviceQueues, outside, _loadDesk, queues];
       expect(put.blocksOf(PanelTab.queues), last);
       expect(bare(written(put)).blocksOf(PanelTab.queues), last);
       expect(put.guestUnder, {_loadDesk: outside});

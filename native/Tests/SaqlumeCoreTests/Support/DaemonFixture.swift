@@ -44,6 +44,8 @@ final class DaemonFixture: @unchecked Sendable {
     /// A Mac without Xcode unless a case says otherwise: nothing in a test may
     /// ask the CoreDevice of the machine running it.
     var coreDevice = CoreDeviceActions.absent
+    /// Turns off nothing of the machine running the tests.
+    var deviceShutter = DeviceShutter { _ in throw DeviceShutter.Failure.stillRunning }
 
     /// Who stops the turns of codex threads: none unless a case says, so no
     /// case speaks to the codex of the machine running it.
@@ -473,6 +475,7 @@ final class DaemonFixture: @unchecked Sendable {
             virtualDevices: virtualDevices,
             iosActions: IosActions(socketPath: iosSocketPath),
             coreDevice: coreDevice,
+            deviceShutter: deviceShutter,
             samplingSleep: { [parked] _ in
                 await parked.open()
                 try await Task.sleep(for: .seconds(3_600))

@@ -290,6 +290,12 @@ final class RunBook extends ChangeNotifier {
   /// Newest first, as the journal keeps them.
   List<RunRecord> get records => _journal.records;
 
+  /// The session of each run going now, by the run's own process.
+  Map<int, String> get sessionsByPid => {
+    for (final MapEntry(key: runId, value: process) in _processes.entries)
+      process.pid: ?_journal.find(runId)?.sessionId,
+  };
+
   /// The runs waiting for the owner, in the order they were asked.
   List<RunRecord> get pending => [
     for (final record in _journal.records.reversed)

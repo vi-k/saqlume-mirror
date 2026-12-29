@@ -113,7 +113,7 @@ void main() {
     return found;
   }
 
-  for (final view in HeldView.values) {
+  for (final view in HeldView.ofProject) {
     testWidgets('the words chosen across a link stay as the pointer passes '
         'over it, ${view.name}', (tester) async {
       await show(tester, [(field: _tickets, text: 'TT-3279')], view: view);

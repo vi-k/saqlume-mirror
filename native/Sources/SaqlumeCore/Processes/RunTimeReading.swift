@@ -26,13 +26,18 @@ struct RunTimes: Equatable, Sendable {
     /// what a busy machine kept from it (task 462). Its own alone: neither
     /// kernel hands a parent the waiting of a child it reaped.
     var waiting: TimeInterval = 0
+    /// The memory that is this process's alone, in bytes: its footprint on
+    /// macOS, compressed pages with it, and `resident - shared` on Linux.
+    /// Summed over processes it counts no page twice, as resident memory
+    /// does with every shared library (task 606).
+    var privateBytes: UInt64 = 0
 
     var total: TimeInterval { own + reaped }
 }
 
-/// Reads `RunTimes` of running processes, for the members of a session's
-/// runs and the trees of the desk's holders: tens of processes a cycle, not
-/// the machine.
+/// Reads `RunTimes` of running processes: the members of a session's runs and
+/// the trees of the desk's holders, and once a cycle every process of the
+/// owner for the load block (`LoadMeter`, task 606).
 protocol RunTimeReading: Sendable {
     /// The times of the process with this identity, and nothing when it is
     /// gone or the pid is another process now.
@@ -81,7 +86,8 @@ struct DarwinRunTimeReader: RunTimeReading {
         let own = seconds(info.ri_user_time &+ info.ri_system_time)
         return RunTimes(
             own: own, reaped: seconds(info.ri_child_user_time &+ info.ri_child_system_time),
-            waiting: max(0, seconds(info.ri_runnable_time) - own))
+            waiting: max(0, seconds(info.ri_runnable_time) - own),
+            privateBytes: info.ri_phys_footprint)
     }
 }
 #endif

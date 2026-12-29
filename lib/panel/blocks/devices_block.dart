@@ -1480,6 +1480,7 @@ String adbPressWords(AppLocalizations words, AdbPress press) => switch (press) {
   AdbPress.takeLease => words.adbPressTakeLease,
   AdbPress.releaseLease => words.adbPressReleaseLease,
   AdbPress.handOverLease => words.adbPressHandOverLease,
+  AdbPress.shutDown => words.adbPressShutDown,
   AdbPress.showEmulator => words.adbPressShowEmulator,
   AdbPress.startEmulator => words.adbPressStartEmulator,
   AdbPress.showSimulator => words.adbPressShowEmulator,

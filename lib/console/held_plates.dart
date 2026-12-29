@@ -632,9 +632,11 @@ class HeldTaskPlate extends StatelessWidget {
     this.epic,
     this.step,
     this.beside,
-  });
+  }) : assert(view != HeldView.line, 'a line has HeldLinePlate');
 
   final HeldKeyed keyed;
+
+  /// [HeldView.full] or [HeldView.compact].
   final HeldView view;
 
   /// The paint of the epic's section the plate stands in, none of no epic.
@@ -947,7 +949,9 @@ class _CompactLine extends StatelessWidget {
   }
 }
 
-/// A task in a line: its number bold on its plate, and right after it its
+/// A task in a line: its number bold on its plate, its important fields after
+/// it, cut with an ellipsis where they do not fit, «коротким плашкам нужны
+/// important поля» (the owner, 2026-12-29, task 608), and right after them its
 /// stage now, solid, flush with the plate at the top, the bottom and the
 /// right, the corners the plate's: «в виде 3 у плашек задач между плашкой
 /// этапа и плашкой самой задачи убери паддинг» (the owner, 2026-12-09
@@ -1015,19 +1019,49 @@ class HeldLinePlate extends StatelessWidget {
     // alone, not the two at once (the review of task 539, finding 4).
     Widget tipped(Widget child) =>
         Tooltip(message: heldWhole(task), child: child);
+    final ref = Text(
+      task.ref,
+      key: ValueKey('held-$n-number'),
+      maxLines: 1,
+      softWrap: false,
+      overflow: task.routine ? TextOverflow.ellipsis : null,
+      style: heldTitleStyle(
+        theme,
+      ).copyWith(color: paint.words(brightness), fontWeight: FontWeight.w700),
+    );
+    final fields = task.fields;
     final number = Container(
       padding: const EdgeInsets.fromLTRB(6, 2, 5, 2),
-      alignment: Alignment.center,
-      child: Text(
-        task.ref,
-        key: ValueKey('held-$n-number'),
-        maxLines: 1,
-        softWrap: false,
-        style: heldTitleStyle(
-          theme,
-        ).copyWith(color: paint.words(brightness), fontWeight: FontWeight.w700),
+      child: Align(
+        widthFactor: 1,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // A routine's key, up to 40 letters, gives way in a narrow
+            // window: nothing stands after it.
+            if (task.routine) Flexible(child: ref) else ref,
+            if (fields != null) ...[
+              const SizedBox(width: _numberGap),
+              Flexible(
+                child: TrackerFieldLinks(
+                  onAddress: task.onAddress,
+                  builder: (linked) => Text.rich(
+                    TextSpan(children: heldFields(fields, linked)),
+                    key: ValueKey('held-$n-line-fields'),
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: heldTitleStyle(theme)
+                        .copyWith(color: paint.words(brightness)),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
+    final named = now == null ? number : tipped(number);
     final whole = SelectionContainer.disabled(
       child: heldOpening(
         task.open,
@@ -1041,7 +1075,11 @@ class HeldLinePlate extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (now == null) number else tipped(number),
+                    // What may be cut shares the line with the stage.
+                    if (task.routine || fields != null)
+                      Flexible(child: named)
+                    else
+                      named,
                     // A stage named longer than the line is cut with an
                     // ellipsis, its number whole: «название этапа из
                     // workflow любой длины» (risk 3 of the design of task
@@ -1082,7 +1120,7 @@ class HeldLinePlate extends StatelessWidget {
                           ),
                         ),
                       )
-                    else
+                    else if (!task.routine)
                       Flexible(
                         child: KeyedSubtree(
                           key: ValueKey('held-$n-line-state'),

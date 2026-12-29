@@ -374,6 +374,34 @@ actor DeviceLeaseDesk {
         return try await commit(answering: lease, from: before, own: [device])
     }
 
+    /// The same, when the phone's lease is still the one the owner's question
+    /// named: taken at [shown], or none for nil. Nil when it is another by
+    /// now, and nothing changed (task 606). One step with the seizing, so no
+    /// take comes between.
+    func seize(
+        device: String, platform: DevicePlatform, asTakenAt shown: Date?
+    ) async throws -> (lease: DeviceLease, before: DeviceLease?)? {
+        let standing = book.lease(of: device, now: clock())
+        switch (standing, shown) {
+        case (nil, nil): break
+        // The window has the moment to the millisecond.
+        case let (standing?, shown?) where abs(standing.takenAt.timeIntervalSince(shown)) < 0.005: break
+        default: return nil
+        }
+        do {
+            return (try await seize(device: device, platform: platform), standing)
+        } catch let unsaved as DeviceLeaseUnsaved<DeviceLease> {
+            throw unsaved.map { Optional(($0, standing)) }
+        }
+    }
+
+    /// Ends the owner's lease taken at [takenAt] and no other: they may have
+    /// taken the device again since.
+    func endOwners(device: String, takenAt: Date) async throws {
+        guard let lease = book.leases[device], lease.holder == .owner, lease.takenAt == takenAt else { return }
+        _ = try await drop(device: device, by: nil)
+    }
+
     /// The owner's «Забрать после» and «Отпустить» on a session's phone: the
     /// holder has `handoverGrace` to finish, then the phone goes to `target`.
     func handOver(device: String, to target: HandoverTarget) async throws -> HandOverOutcome {

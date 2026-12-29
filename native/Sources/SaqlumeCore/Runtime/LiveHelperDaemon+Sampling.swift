@@ -784,32 +784,13 @@ extension LiveHelperDaemon {
                 Self.consumerName(of: $0, invocations: invocations)
             } ?? candidate.fallbackName
         }
-        // A process a session claimed, that is no session itself, and that
-        // an adopter has taken in (`ProcessAdopters`: launchd, or on Linux the
-        // user's `systemd`): its parent died under it. Only our own can be —
-        // see the claim below — and the root of a session is never one, whoever
-        // its parent is.
+        // Only our own can be let go: see the claim below.
         let adopters = adopters ?? ProcessAdopters(processes: processes)
-        func isLetGo(_ process: ProcessSnapshot) -> Bool {
-            adopters.adopted(process) && sessionRoots[process.identity] == nil
-                && membership.sessionID(of: process.identity) != nil
-        }
-        // A build daemon is let go with the one that started it, too: Gradle
-        // starts the Kotlin daemon as its child, and a later build may, which
-        // no session claims (task 524).
+        let letGo = LetGoProcesses(
+            adopters: adopters, sessionRoots: Set(sessionRoots.keys), membership: membership,
+            buildDaemons: buildDaemons, byPID: ownByPID)
         func isOrphan(_ candidate: ConsumerCandidate) -> Bool {
-            guard let process = candidate.process else { return false }
-            if isLetGo(process) { return true }
-            guard buildDaemons[process.identity] != nil, sessionRoots[process.identity] == nil else {
-                return false
-            }
-            var seen: Set<Int32> = [process.identity.pid]
-            var above = process.parentPID
-            while seen.insert(above).inserted, let ancestor = ownByPID[above] {
-                if buildDaemons[ancestor.identity] != nil, isLetGo(ancestor) { return true }
-                above = ancestor.parentPID
-            }
-            return false
+            candidate.process.map(letGo.isOrphan) ?? false
         }
         func buildDaemon(_ candidate: ConsumerCandidate) -> BuildDaemonKind? {
             candidate.process.flatMap { buildDaemons[$0.identity] }
@@ -1164,8 +1145,10 @@ extension LiveHelperDaemon {
         defer { saveSessionContext() }
         // Nothing is watched with monitoring off, and nothing measured of
         // heavy runs stays on the screen (task 150).
-        if !shared.settings().monitoringEnabled, loadRunsShown != nil || !loadRunWatch.book.isEmpty {
+        if !shared.settings().monitoringEnabled,
+           loadRunsShown != nil || !loadRunWatch.book.isEmpty || machineLoadShown != nil {
             clearLoadRuns()
+            forgetMachineLoad()
             if let current = shared.snapshot() { await publish(current) }
         }
         guard shared.settings().monitoringEnabled,
@@ -1213,6 +1196,7 @@ extension LiveHelperDaemon {
             steps.mark("processes_ms")
         } catch {
             logFailure(component: "sampling", operation: "process_scan", error: error)
+            forgetMachineLoad()
             await acceptHostWithoutProcessReconciliation(
                 host,
                 ptyPool: ptyPoolInput(pool, processes: nil),
@@ -1715,6 +1699,10 @@ extension LiveHelperDaemon {
         await watchLoadRuns(
             sessions: delta.sessions, rows: agentRows, processes: processes, shape: delta.treeShape,
             buildDaemons: buildDaemons, host: host)
+        await countMachineLoad(
+            rows: agentRows, sessions: delta.sessions, processes: processes, shape: delta.treeShape,
+            buildDaemons: buildDaemons, host: host)
+        steps.mark("machine_load_ms")
         let (leaseBook, leaseJournal) = await takeLeaseTurn()
         defer { releaseLeaseTurn() }
         // The contexts as the book holds them now: a status line heard while
@@ -2604,6 +2592,7 @@ extension LiveHelperDaemon {
         .showing(helperValues: helperValuesShown)
         .showing(windowValues: windowValuesShown)
         .showing(settingAsks: settingAsksShown, more: settingAsksUnshown)
+        .showing(machineLoad: machineLoadShown, shutdowns: deviceShutdowns.shown)
         let generation = shared.set(snapshot: snapshot)
         // The helper keeps the whole snapshot; the window gets what may leave
         // it (on Linux, the owner's own sessions alone).

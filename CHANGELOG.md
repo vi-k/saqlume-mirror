@@ -10,6 +10,14 @@ and this project uses
 
 ### Added
 
+- **What loads the machine, in one block.** The new **Load** block on the
+  **Queues** tab says how many cores and how much memory are taken, and by what
+  of saqlume's: a row for each session with all it runs and the simulator or
+  emulator it holds, rows for devices nobody holds, for what closed sessions
+  left, for build daemons, routines and terminals, and one sum for everything
+  outside saqlume. From its cards you stop a session, a run or a program, ask
+  for a device, take it or turn a simulator or an emulator off, and the heading
+  holds the queue of heavy runs.
 - **Search in the In Progress block.** Its heading has the magnifier of the
   Backlog, the Deferred and the Archive: it finds the tasks, the epics and the
   releases there by number, by words of the title and by fields, a task of an
@@ -940,20 +948,20 @@ and this project uses
   under them, which does what **Accept** does. A session's suggestion that
   would not count, with no number or a bare word, is refused before it reaches
   the buttons under its console.
-- **A task's tab draws its heading as the Conversation does.** The heading
-  of a task's tab is no longer lines of text on the console's grid: the task
-  is a plate of its block's colour, its number and title in the window's
-  font, its stages as pills, and a task of an epic stands under its epic's
-  band, a click on which opens the epic. An epic and a release are a section
-  of their own. The properties go into one bar of signs: the folder, the
-  tags, the kind, the epic, the release, **Found in** and the mode, as a
-  person and a robot, with the card's buttons at the right; the value and
-  **click to choose** are in a sign's tip, and the menus are those of
-  before. What a task waits on stands as small plates, a click on one opening
-  its task. An epic has two tabs under its heading: **Tasks**, its tasks as
-  **In Progress** of the project's page shows them, with the same view and
-  folds, and **Conversation**, its feed, where an epic that waits for you
-  opens. An archived task only shows its bar, with no menus.
+- **A task's tab draws its heading as the Conversation does.** The heading of a
+  task's tab is no longer lines of text on the console's grid: the task is a
+  plate of its block's colour, its number and title in the window's font, its
+  stages as pills, and a task of an epic stands under its epic's band, a click
+  on which opens the epic. An epic and a release are a section of their own.
+  The properties go into one bar of signs: the folder, the tags, the kind, the
+  epic, the release, **Found in** and the mode, as a person and a robot, with
+  the card's buttons at the right; the value and **click to choose** are in a
+  sign's tip, and the menus are those of before. What a task waits on stands as
+  small plates with their important fields, a click on one opening its task. An
+  epic has two tabs under its heading: **Tasks**, its tasks as **In Progress**
+  of the project's page shows them, with the same view and folds, and
+  **Conversation**, its feed, where an epic that waits for you opens. An
+  archived task only shows its bar, with no menus.
 - **Every offer is judged before it reaches you.** A session that finds
   something beyond its task first gives it to a fresh agent, which decides by
   the project's bar whether it is a defect, and offers it only if that judge
@@ -1048,32 +1056,32 @@ and this project uses
 - **The tasks at the top of the Conversation, as the panel draws them.** The
   tasks, epics and releases a session holds stand in the colours of their
   blocks: an epic or a release is a section with its band, an epic's progress
-  on it, and its tasks under it, each as a section inside another on the
-  Agents panel: in the epic's colour a step on, its ground a step stronger,
-  with a line of that colour round it; a task of a block of another colour
-  keeps its own. Tasks of no epic stand under the sections, a plate
-  each, as a section at the top. Their words lean toward the colour they stand
-  on, as a row's in a section of the Agents panel, and so do the words of the
-  tracker's rows on the panel: toward their block's colour, their epic's, or
-  that of the block of releases. On the panel an epic or a release stands in
-  its block as a section inside another on the Agents panel, on a ground of
-  the block's colour a step stronger, no longer grey and with no line round
-  it, and an epic's tasks are rows on that ground. So a line round a row of
-  the tracker's blocks says one thing: it is open in front of you, or the
-  session you are looking at holds it. An epic in that frame wears it round
-  its whole section, and the task its session works at in it gets one of
-  its own only on that task's tab. A row under the pointer, or whose
-  card is open, is lit as a row of the Agents panel is: a faint ground over
-  its own, no grey ground and line, so a task keeps its epic's colour.
-  Each stage is a pill of its own: passed with a green tick, skipped with a red
-  cross, the stage now solid, those ahead in a contour. The pill of a task's
-  state on its plate is solid in the state's colour, so **IN PROGRESS** and
-  **WAITS FOR YOU** read on any colour. A button at the right of the first band
-  turns between two views: **Compact**, with the stages as small cells, and
-  **In full**. A session starts in full while its tasks are of no epic, and
-  compact with an epic; the view you turn to is kept for it. The tasks
-  the session closed stand in a contour of the Archive's colour, those of an
-  epic in its section.
+  on it, and its tasks under it, each as a section inside another on the Agents
+  panel: in the epic's colour a step on, its ground a step stronger, with a
+  line of that colour round it; a task of a block of another colour keeps its
+  own. Tasks of no epic stand under the sections, a plate each, as a section at
+  the top. Their words lean toward the colour they stand on, as a row's in a
+  section of the Agents panel, and so do the words of the tracker's rows on the
+  panel: toward their block's colour, their epic's, or that of the block of
+  releases. On the panel an epic or a release stands in its block as a section
+  inside another on the Agents panel, on a ground of the block's colour a step
+  stronger, no longer grey and with no line round it, and an epic's tasks are
+  rows on that ground. So a line round a row of the tracker's blocks says one
+  thing: it is open in front of you, or the session you are looking at holds
+  it. An epic in that frame wears it round its whole section, and the task its
+  session works at in it gets one of its own only on that task's tab. A row
+  under the pointer, or whose card is open, is lit as a row of the Agents panel
+  is: a faint ground over its own, no grey ground and line, so a task keeps its
+  epic's colour. Each stage is a pill of its own: passed with a green tick,
+  skipped with a red cross, the stage now solid, those ahead in a contour. The
+  pill of a task's state on its plate is solid in the state's colour, so **IN
+  PROGRESS** and **WAITS FOR YOU** read on any colour. A button at the right of
+  the first band goes round three views: **Compact**, with the stages as small
+  cells, **In a line**, each task a short plate with its number, its important
+  fields and its stage now, and **In full**. A session starts in full while its
+  tasks are of no epic, and compact with an epic; the view you turn to is kept
+  for it. The tasks the session closed stand in a contour of the Archive's
+  colour, those of an epic in its section.
 - **No grey on a coloured plate of the tracker.** At the top of the
   Conversation, in a task's tab and in the Tracker tab, everything quiet on a
   plate in a block's colour leans to that colour: the pills **OPEN**,

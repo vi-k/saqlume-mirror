@@ -70,6 +70,32 @@ final class ProcessMembershipPersistenceTests: XCTestCase {
         await connection.close()
     }
 
+    /// What a closed session left is saqlume's load only when the session was
+    /// the owner's own, and the mark outlives the session and a restart; a row
+    /// from before the mark is the owner's own (task 606).
+    func testTheMarkOfAnOwnSessionReadsBack() async throws {
+        let (store, connection, root) = try await Self.store()
+        defer { try? FileManager.default.removeItem(at: root) }
+        var memory = DescendantMembership()
+        memory.remember(sessionID: "session-a", label: "solo", descendants: [Self.child])
+        memory.mark("session-a", own: false)
+        try await store.apply(memory.changes(since: DescendantMembership()))
+        var read = DescendantMembership(claims: try await store.all())
+        XCTAssertFalse(read.isOwn("session-a"))
+
+        memory.mark("session-a", own: true)
+        try await store.apply(memory.changes(since: read))
+        read = DescendantMembership(claims: try await store.all())
+        XCTAssertTrue(read.isOwn("session-a"))
+
+        try await connection.executeTransaction([
+            SQLiteStatement("UPDATE process_membership SET own = NULL", parameters: [])
+        ])
+        read = DescendantMembership(claims: try await store.all())
+        XCTAssertTrue(read.isOwn("session-a"))
+        await connection.close()
+    }
+
     // MARK: - Through the helper
 
     /// The seam this ships through: a session claims a child; the session ends,

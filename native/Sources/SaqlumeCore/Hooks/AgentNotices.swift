@@ -362,6 +362,18 @@ enum AgentNotices {
         }
     }
 
+    /// The owner turned off the simulator or the emulator the session held.
+    static func shutDown(device: String, at clock: String, in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            "Saqlume: the owner is turning off \(device) (\(clock)). Your lease on it has ended. "
+                + "Do not start it again without the owner's word."
+        case .ru:
+            "Saqlume: владелец выключает \(device) (\(clock)). Твоя аренда на него снята. "
+                + "Не включай его снова без слова владельца."
+        }
+    }
+
     /// How a note that [device] is the session's begins: what the note is
     /// found by in its box, in whichever language it was left (task 468).
     static func grantOpening(device: String, in language: AppLanguage.Resolved) -> String {

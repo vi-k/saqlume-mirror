@@ -178,6 +178,7 @@ bool blockOfProject(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.alerts ||
   CompactBlockKind.processes ||
   CompactBlockKind.devices ||
+  CompactBlockKind.machineLoad ||
   CompactBlockKind.loadDesk ||
   CompactBlockKind.deviceQueues ||
   CompactBlockKind.outsideQueues => false,
@@ -222,6 +223,7 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.trackerArchive => AgentSign.tickRing,
   CompactBlockKind.mainFiles => AgentSign.folder,
   CompactBlockKind.loadDesk => AgentSign.gauge,
+  CompactBlockKind.machineLoad => AgentSign.bars,
   CompactBlockKind.queues => AgentSign.queue,
   // The padlock a leased phone wears everywhere.
   CompactBlockKind.deviceQueues => AgentSign.padlockSolid,
@@ -341,7 +343,11 @@ enum CompactBlockKind {
 
   /// The queues other programs keep and saqlume shows by a command of the
   /// owner's (task 604), under the device queues.
-  outsideQueues();
+  outsideQueues(),
+
+  /// Everything in saqlume that loads this machine, first in the Queues tab
+  /// (task 606). See `docs/records/2026-12-29-load-block-design.md`.
+  machineLoad();
 
   const CompactBlockKind([this.section]);
   final DashboardSection? section;
@@ -389,6 +395,7 @@ enum CompactBlockKind {
     CompactBlockKind.trackerDeferred => words.trackerShelfBlock('deferred'),
     CompactBlockKind.trackerArchive => words.trackerShelfBlock('archiveAway'),
     CompactBlockKind.mainFiles => words.blockMainFiles,
+    CompactBlockKind.machineLoad => words.blockMachineLoad,
     CompactBlockKind.loadDesk => words.blockLoadDesk,
     CompactBlockKind.queues => words.blockQueues,
     CompactBlockKind.deviceQueues => words.blockDeviceQueues,

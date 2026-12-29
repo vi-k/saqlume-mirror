@@ -16,6 +16,7 @@ import '../../core/model/project_queue.dart';
 import '../../core/model/settings.dart' show defaultConsentArmDelay;
 import '../../l10n/app_localizations.dart';
 import '../../shared/window_measure.dart';
+import '../block_fold.dart';
 import '../compact_block.dart';
 import '../hover_card.dart';
 import 'agent_marks.dart';
@@ -139,6 +140,7 @@ class _OutsideQueuesBlockState extends State<OutsideQueuesBlock> {
       for (final MapEntry(:key, :value) in lost.entries) '$key $value',
       for (final each in asked) '${each.id} ${widget.problems[each.id]?.said}',
     ].join('\n');
+    final folded = BlockFold.take(context)?.folded ?? false;
     return LayoutBuilder(
       builder: (context, box) {
         _drawn.clear();
@@ -158,6 +160,7 @@ class _OutsideQueuesBlockState extends State<OutsideQueuesBlock> {
         if (widget.cardOpen && !_drawn.contains(widget.cardFor)) _lookAtCard();
         return CompactBlock(
           title: words.blockOutsideQueues,
+          titleEnd: folded ? _inShort(words) : null,
           empty: '',
           sectionReach: agentsSectionReach,
           rows: rows,
@@ -427,6 +430,57 @@ class _OutsideQueuesBlockState extends State<OutsideQueuesBlock> {
     return null;
   }
 
+  /// What the queues' headings say, for the block's own while they are folded
+  /// away: the jobs of all together, then what is wrong with any or taken by
+  /// something not named.
+  String? _inShort(AppLocalizations words) {
+    final states = [
+      for (final queue in widget.queues) ?widget.stateOf(queue.name),
+    ];
+    if (states case [final only]) {
+      return switch (_waysToSay(words, only)) {
+        [final said, ...] => '· $said',
+        [] => null,
+      };
+    }
+    var running = 0;
+    var waiting = 0;
+    var more = false;
+    final besides = <String>{};
+    final still = <String>{};
+    for (final state in states) {
+      final answer = state.answer;
+      final idle = answer == null || answer.empty;
+      if (state.trouble != null ||
+          (idle && (answer?.takenUnnamed.isNotEmpty ?? false))) {
+        besides.addAll(_waysToSay(words, state));
+      } else if (idle) {
+        still.addAll(_waysToSay(words, state));
+      } else {
+        running += answer.runningInAll;
+        waiting += answer.waitingInAll;
+        more |= answer.moreWaiting;
+      }
+    }
+    final jobs = _counts(words, running, waiting, more: more);
+    final parts = [...jobs, ...besides];
+    final said = parts.isEmpty ? still : parts;
+    return said.isEmpty ? null : '· ${said.join(' · ')}';
+  }
+
+  List<String> _counts(
+    AppLocalizations words,
+    int running,
+    int waiting, {
+    required bool more,
+  }) => [
+    if (running > 0) words.outsideRunning(running),
+    if (more)
+      words.outsideWaitingMore(waiting)
+    else if (waiting > 0)
+      words.deviceQueueWaiting(waiting),
+  ];
+
   List<String> _waysToSay(AppLocalizations words, OutsideQueueState state) {
     switch (state.trouble) {
       case OutsideAway():
@@ -437,14 +491,12 @@ class _OutsideQueuesBlockState extends State<OutsideQueuesBlock> {
     }
     final answer = state.answer;
     if (answer == null) return [if (state.slow) words.outsideSlow];
-    final parts = [
-      if (answer.running.isNotEmpty)
-        words.outsideRunning(answer.running.length),
-      if (answer.moreWaiting)
-        words.outsideWaitingMore(answer.waiting.length)
-      else if (answer.waiting.isNotEmpty)
-        words.deviceQueueWaiting(answer.waiting.length),
-    ];
+    final parts = _counts(
+      words,
+      answer.runningInAll,
+      answer.waitingInAll,
+      more: answer.moreWaiting,
+    );
     if (parts.isNotEmpty) return [parts.join(' · '), parts.first];
     final taken = answer.takenUnnamed;
     return [
@@ -570,10 +622,12 @@ class _OutsideQueuesBlockState extends State<OutsideQueuesBlock> {
         (null, null) => null,
       };
 
-  /// The project of whoever sent [job], by its row or by the folder told.
+  /// The project of whoever sent [job], by its row, or by the folder told
+  /// where there is none: a row says no project of a session in the main
+  /// checkout, only its folder.
   String? _projectOf(OutsideJob job, AgentSession? row) {
     if (row?.project case final project?) return folderName(project);
-    final folder = job.folder;
+    final folder = row?.cwd ?? job.folder;
     if (folder == null) return null;
     final path = folder == '~' || folder.startsWith('~/')
         ? '${widget.home}${folder.substring(1)}'

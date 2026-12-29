@@ -378,7 +378,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final view in HeldView.values) {
+    for (final view in HeldView.ofProject) {
       page = page.copyWith(view: view);
       await show(
         tester,
@@ -429,7 +429,7 @@ void main() {
   testAtNow('a release and an epic wear their signs before the number', (
     tester,
   ) async {
-    for (final view in HeldView.values) {
+    for (final view in HeldView.ofProject) {
       page = page.copyWith(view: view);
       await show(
         tester,
@@ -486,13 +486,12 @@ void main() {
     String shown() =>
         tester.widget<TrackerStageCard>(find.byType(TrackerStageCard)).stage;
 
-    for (final view in HeldView.values) {
+    for (final view in HeldView.ofProject) {
       page = page.copyWith(view: view);
       await show(tester, items: items);
-      final task = switch (view) {
-        HeldView.full => 'held-11-stage-build',
-        HeldView.compact => 'held-11-cell-build',
-      };
+      final task = view == HeldView.full
+          ? 'held-11-stage-build'
+          : 'held-11-cell-build';
       final epic = view == HeldView.full ? 'held-10-stage-work' : 'held-10-now';
 
       await over(tester.getCenter(find.byKey(ValueKey(task))));
@@ -519,7 +518,7 @@ void main() {
     final items = [
       item(7, status: 'open', stage: null, more: {'woke': '2026-12-26 11:00'}),
     ];
-    for (final view in HeldView.values) {
+    for (final view in HeldView.ofProject) {
       page = page.copyWith(view: view);
       await show(tester, items: items);
       expect(drawn(tester), [7], reason: view.name);
@@ -545,7 +544,7 @@ void main() {
       ),
       item(8),
     ];
-    for (final view in HeldView.values) {
+    for (final view in HeldView.ofProject) {
       page = page.copyWith(view: view);
       await show(tester, items: items);
       expect(
@@ -650,7 +649,7 @@ void main() {
   });
 
   testAtNow('in the narrowest centre nothing overflows', (tester) async {
-    for (final view in HeldView.values) {
+    for (final view in HeldView.ofProject) {
       page = page.copyWith(view: view);
       await show(
         tester,

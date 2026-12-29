@@ -199,8 +199,21 @@ class TrackerPlates {
           ],
         );
 
+  /// [all] as the view lays them: one under another, or in the line one after
+  /// another, as many to a row as it holds.
+  List<Widget> laid(List<Widget> all) => view != HeldView.line || all.isEmpty
+      ? all
+      : [
+          Wrap(
+            spacing: HeldMeasures.gap,
+            runSpacing: HeldMeasures.gap,
+            children: all,
+          ),
+        ];
+
   /// A task on its plate, in its [epic]'s section or in none; one not begun
-  /// ([brief]) in one line in the full view too.
+  /// ([brief]) in one line in the full view too. In the line its number and
+  /// its stage now alone, and nothing of what stands beside its state.
   Widget plate(
     TrackerItem item, {
     required CompactBlockKind block,
@@ -208,6 +221,7 @@ class TrackerPlates {
     bool brief = false,
   }) {
     final keyed = held(item, block: block);
+    if (view == HeldView.line) return HeldLinePlate(keyed, on: epic);
     final beside = _rowOf(this.beside(item));
     return HeldTaskPlate(
       keyed,
@@ -220,13 +234,16 @@ class TrackerPlates {
 
   /// A task done, on a plate of the Archive's colour: «Выполненные
   /// показывать тоже плашкой с этапами. цвет брать блока "Архив"» (the
-  /// owner, 2026-12-26). [at], when it closed, before its state.
+  /// owner, 2026-12-26). [at], when it closed, before its state. In the line
+  /// as any other there, an epic closed too: «плашки выполненных сделай такими
+  /// же как остальные» (the owner, 2026-12-29, task 608).
   Widget donePlate(TrackerDone done, {SectionPaint? epic, String? at}) {
     final keyed = held(
       done.item,
       block: CompactBlockKind.trackerArchive,
       row: done.row,
     );
+    if (view == HeldView.line) return HeldLinePlate(keyed, on: epic);
     final colour = blockPaint(
       context,
       CompactBlockKind.trackerArchive,
@@ -366,12 +383,12 @@ class TrackerPlates {
           act: Act(OwnerAction.blockFold, what: group, item: n, on: !folded),
           onPressed: () => folds.onFold(group, n, folded: !folded),
         ),
-        if (!folded) ...all,
+        if (!folded) ...laid(all),
       ];
     }
 
     return [
-      ...begun,
+      ...laid(begun),
       ...group(
         TrackerEpicGroup.pending,
         words.trackerPendingFold(pending.length),
@@ -447,6 +464,7 @@ class TrackerEpicTabs extends StatelessWidget {
             HeldViewButton(
               key: const ValueKey('tracker-epic-view'),
               view: view,
+              views: HeldView.ofProject,
               colour: colours.words,
               onView: onView,
             ),

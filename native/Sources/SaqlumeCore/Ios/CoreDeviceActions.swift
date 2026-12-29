@@ -341,6 +341,27 @@ struct CoreDeviceActions: Sendable {
         return try Self.simulators(from: said)
     }
 
+    /// Turns a booted simulator off and waits until it is, as Simulator's own
+    /// menu does. One that is off already is what was asked for.
+    func shutDownSimulator(_ udid: String) throws {
+        guard xcodeIsHere, FileManager.default.isExecutableFile(atPath: paths.simulatorBinary) else {
+            throw CoreDeviceFailure.noXcode
+        }
+        let outcome: CommandOutcome
+        do {
+            outcome = try run(
+                URL(fileURLWithPath: paths.simulatorBinary), ["shutdown", udid], DeviceShutter.patience)
+        } catch BoundedCommandError.timedOut {
+            throw CoreDeviceFailure.timedOut
+        } catch {
+            throw CoreDeviceFailure.refused("could not start: \(error)")
+        }
+        guard outcome.exitStatus == 0 || outcome.standardError.contains("current state: Shutdown") else {
+            throw CoreDeviceFailure.refused(
+                outcome.standardError.isEmpty ? "exit \(outcome.exitStatus)" : outcome.standardError)
+        }
+    }
+
     /// The simulators of `simctl list devices --json` that are iPhones and
     /// iPads and can be started: a runtime `…SimRuntime.iOS-26-5`, and
     /// `isAvailable` — false when the runtime is gone. Sorted by name, then

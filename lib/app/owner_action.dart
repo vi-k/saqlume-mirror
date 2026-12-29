@@ -570,6 +570,7 @@ enum ActOf {
   signStyle,
   since,
   shortName,
+  shutDown,
   smaller,
   stageRule,
   stageRuleDrop,

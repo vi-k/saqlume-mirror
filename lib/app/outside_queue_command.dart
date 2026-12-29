@@ -179,7 +179,8 @@ final class OutsideCommand implements OutsideAsking {
     ]);
     _tell(
       OutsideEnded(
-        code: code,
+        // Ended by a signal: Linux has no shell in between to say it so.
+        code: code < 0 ? 128 - code : code,
         output: utf8.decode(_output.takeBytes(), allowMalformed: true),
         trouble: _heard.last,
       ),

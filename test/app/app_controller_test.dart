@@ -1400,6 +1400,83 @@ void main() {
     expect(said['no_such_device'], contains('R5CX61HDS1H'));
   });
 
+  /// The owner turns a device off from the load block (task 606): the lease he
+  /// was asked about goes with the press, and a refusal says which device it is
+  /// by the name of the row, whose key no list of devices knows.
+  test(
+    'a device turned off names the lease the owner was asked about',
+    () async {
+      helper.reply('shut_down_device', {
+        'device': 'S',
+        'notice': 'Saqlume: the owner turned S off',
+        'notice_vendor': 'claude',
+        'notice_session_id': 'thread-1',
+      });
+      final controller = await connected();
+      const row = 'load:device\u0000ios_simulator\u0000S';
+      controller.nameLoadRow(row, 'simulator iPhone 17');
+
+      final told = await controller.shutDownDevice(
+        'S',
+        row: row,
+        lease: DeviceLease(
+          device: 'S',
+          platform: 'ios',
+          holder: const OwnerHolder(),
+          until: DateTime.utc(2026, 8, 20, 1),
+          takenAt: '2026-08-20T00:00:00.123Z',
+        ),
+      );
+      expect(told?.to?.sessionId, 'thread-1');
+      expect(helper.requests.last.payload, {
+        'device': 'S',
+        'lease': '2026-08-20T00:00:00.123Z',
+      });
+      expect(controller.leasePressUnderWay('S'), isTrue);
+
+      await controller.shutDownDevice('S', row: row, lease: null);
+      expect(helper.requests.last.payload, {'device': 'S', 'lease': null});
+
+      helper.refuse(
+        'shut_down_device',
+        code: 'lease_changed',
+        message: 'LITERAL',
+      );
+      expect(
+        await controller.shutDownDevice('S', row: row, lease: null),
+        isNull,
+      );
+      expect(controller.leasePressUnderWay('S'), isFalse);
+      expect(controller.adbProblems, isEmpty);
+      final problem = controller.loadRowProblems[row]!;
+      expect(problem.name, 'simulator iPhone 17');
+      expect(problem.said, contains('simulator iPhone 17'));
+      controller.dismissAdbProblem(row);
+      expect(controller.loadRowProblems, isEmpty);
+    },
+  );
+
+  test('a routine\'s command stopped after it ended says so', () async {
+    helper.reply('stop_routine_run', const {});
+    final controller = await connected();
+    const row = 'load:routine\u0000/p\u0000r1';
+    controller.nameLoadRow(row, 'Nightly');
+    await controller.stopRoutineRun(project: '/p', run: 'r1', row: row);
+    expect(helper.requests.last.payload, {'project': '/p', 'run': 'r1'});
+    expect(controller.loadRowProblems, isEmpty);
+
+    helper.refuse(
+      'stop_routine_run',
+      code: 'unknown_load_run',
+      message: 'LITERAL',
+    );
+    await controller.stopRoutineRun(project: '/p', run: 'r1', row: row);
+    expect(controller.loadRowProblems[row], (
+      name: 'Nightly',
+      said: 'This command has already ended.',
+    ));
+  });
+
   /// A press the helper did and could not write down: the answer is the
   /// outcome with `saved: false`, the press is done, and the row says that
   /// only a restart of the helper would forget it. The seize still hands

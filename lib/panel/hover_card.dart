@@ -3029,6 +3029,50 @@ final class _SaidFrame extends StatelessWidget {
   }
 }
 
+/// Where [run] stands: its place and since when, its pause, or its turn in the
+/// line, of [places] places. For the card of the run in the Runs block and in
+/// the Load block alike.
+String loadRunStanding(
+  AppLocalizations words,
+  LoadRun run, {
+  required int places,
+  required DateTime now,
+}) {
+  String length(DateTime since) => formatDuration(words, now.difference(since));
+  return switch (run) {
+    // A place past the last one, taken when there were more, is not «3 of 2»
+    // (task 558).
+    LoadHolder(:final place, heldSince: null) =>
+      place > places
+          ? words.loadCardTakingPast(place)
+          : words.loadCardTaking(place, places),
+    LoadHolder(:final place, heldSince: final since?) =>
+      place > places
+          ? words.loadCardRunningPast(
+              place,
+              length(since),
+              formatClockTime(words, since),
+            )
+          : words.loadCardRunning(
+              place,
+              places,
+              length(since),
+              formatClockTime(words, since),
+            ),
+    LoadStanding(:final by, :final stoodAt) =>
+      (keysAreLinux ? words.loadCardStandsLinux : words.loadCardStands)(
+        by.firstOrNull?.name ?? 'place',
+        length(stoodAt),
+        formatClockTime(words, stoodAt),
+      ),
+    LoadWaiter(:final position, :final since) => words.loadCardQueued(
+      position,
+      length(since),
+      formatClockTime(words, since),
+    ),
+  };
+}
+
 /// Everything the runs block knows of one of its rows (task 151): a holder's
 /// label and whole command, whose it is, where and how long, the share of
 /// the machine its place gives; a waiter's place in the queue; what a place
@@ -3175,30 +3219,13 @@ class LoadRunHoverCard extends StatelessWidget {
           gap,
           ...switch (run) {
             LoadHolder(
-              :final place,
               :final heldSince,
               :final stopping,
               :final cores,
               :final share,
             ) =>
               [
-                // A place past the last one, taken when there were more, is
-                // not «3 of 2» (task 558).
-                line(switch (heldSince) {
-                  null when place > places => words.loadCardTakingPast(place),
-                  null => words.loadCardTaking(place, places),
-                  final since when place > places => words.loadCardRunningPast(
-                    place,
-                    formatDuration(words, now.difference(since)),
-                    formatClockTime(words, since),
-                  ),
-                  final since => words.loadCardRunning(
-                    place,
-                    places,
-                    formatDuration(words, now.difference(since)),
-                    formatClockTime(words, since),
-                  ),
-                }),
+                line(loadRunStanding(words, run, places: places, now: now)),
                 if (run.extra) line(words.loadCardExtra),
                 if (heldSince != null && run.idle)
                   line(
@@ -3233,59 +3260,37 @@ class LoadRunHoverCard extends StatelessWidget {
                   line(words.loadCardShareNote, style: quiet),
                 ],
               ],
-            LoadStanding(
-              :final by,
-              :final stoodAt,
-              :final stopping,
-              :final memoryMb,
-            ) =>
-              [
+            LoadStanding(:final by, :final stopping, :final memoryMb) => [
+              line(loadRunStanding(words, run, places: places, now: now)),
+              if (stopping)
                 line(
-                  (keysAreLinux
-                      ? words.loadCardStandsLinux
-                      : words.loadCardStands)(
-                    (by.firstOrNull?.name) ?? 'place',
-                    formatDuration(words, now.difference(stoodAt)),
-                    formatClockTime(words, stoodAt),
-                  ),
+                  words.loadRunStopping,
+                  style: plain?.copyWith(color: theme.colorScheme.error),
+                )
+              else ...[
+                line(
+                  memoryMb == null
+                      ? words.loadCardStandsFree
+                      : words.loadCardStandsMemory(loadMemory(words, memoryMb)),
                 ),
-                if (stopping)
+                gap,
+                // It waits for a place, and one is free: not that keeps it.
+                if (busy case final busy? when by.isEmpty) ...[
+                  line(busy),
+                  line(words.loadCardBusyNote, style: quiet),
+                ] else
                   line(
-                    words.loadRunStopping,
-                    style: plain?.copyWith(color: theme.colorScheme.error),
-                  )
-                else ...[
-                  line(
-                    memoryMb == null
-                        ? words.loadCardStandsFree
-                        : words.loadCardStandsMemory(
-                            loadMemory(words, memoryMb),
-                          ),
+                    (keysAreLinux
+                        ? words.loadCardStandsTillLinux
+                        : words.loadCardStandsTill)(_standsTill(by)),
+                    style: quiet,
                   ),
-                  gap,
-                  // It waits for a place, and one is free: not that keeps it.
-                  if (busy case final busy? when by.isEmpty) ...[
-                    line(busy),
-                    line(words.loadCardBusyNote, style: quiet),
-                  ] else
-                    line(
-                      (keysAreLinux
-                          ? words.loadCardStandsTillLinux
-                          : words.loadCardStandsTill)(_standsTill(by)),
-                      style: quiet,
-                    ),
-                  if (run.routine != null)
-                    line(words.loadCardStandsLimit, style: quiet),
-                ],
+                if (run.routine != null)
+                  line(words.loadCardStandsLimit, style: quiet),
               ],
-            LoadWaiter(:final position, :final since) => [
-              line(
-                words.loadCardQueued(
-                  position,
-                  formatDuration(words, now.difference(since)),
-                  formatClockTime(words, since),
-                ),
-              ),
+            ],
+            LoadWaiter() => [
+              line(loadRunStanding(words, run, places: places, now: now)),
               if (waitsForHold) line(words.loadRunWaitsForHold),
               if (busy case final busy?) ...[
                 gap,

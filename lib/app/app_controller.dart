@@ -37,6 +37,7 @@ import '../core/model/lid_display_state.dart';
 import '../core/model/limit_call.dart';
 import '../core/model/load_desk.dart';
 import '../core/model/load_pause.dart';
+import '../core/model/machine_load.dart';
 import '../core/model/outside_queue.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/pending_picker.dart';
@@ -67,6 +68,7 @@ import 'fallback_agents.dart';
 import 'formatting.dart';
 import 'helper_absence_said.dart';
 import 'load_desk_presses.dart';
+import 'load_memory.dart';
 import 'outside_queues.dart';
 import 'phrases.dart';
 
@@ -836,6 +838,9 @@ final class AppController extends ChangeNotifier {
   /// `docs/records/2026-10-22-agent-window-leaves-design.md`.
   String? get centreTerminalTty => _terminalTtys[_centreTerminal];
   Map<String, String> _terminalTtys = const {};
+
+  /// The terminal device each terminal of the window runs on, by its id.
+  Map<String, String> get terminalTtys => _terminalTtys;
 
   /// Said by the window whenever its terminals change: the terminal each
   /// runs on, by its id, and the codex conversation each opened for one
@@ -3576,7 +3581,8 @@ final class AppController extends ChangeNotifier {
         switch (_adbUnderWay[pressed.key]) {
           AdbPress.takeLease ||
           AdbPress.releaseLease ||
-          AdbPress.handOverLease => true,
+          AdbPress.handOverLease ||
+          AdbPress.shutDown => true,
           _ => false,
         },
   );
@@ -3748,6 +3754,55 @@ final class AppController extends ChangeNotifier {
       extra: {'to': to.name},
     ),
   );
+
+  /// Turns the simulator or the emulator [device] off, past its holder, whose
+  /// lease ends and who is told: what it was told comes back, as from
+  /// [seizeDeviceLease]. [lease] is the one the owner was asked about; the
+  /// helper refuses once another stands there. The answer comes as the device
+  /// begins to turn off, and how it goes is the snapshot's
+  /// ([AppSnapshot.deviceShutdowns]).
+  Future<LeaseTold?> shutDownDevice(
+    String device, {
+    required String row,
+    required DeviceLease? lease,
+  }) async => _told(
+    await _leaseCommand(
+      device,
+      row,
+      AdbPress.shutDown,
+      'shut_down_device',
+      extra: {'lease': lease?.takenAt},
+    ),
+  );
+
+  /// Stops the command of a routine's run with all it started, by the key of
+  /// its row in the load block.
+  Future<void> stopRoutineRun({
+    required String project,
+    required String run,
+    required String row,
+  }) async {
+    if (_adbProblems.remove(row) != null) _notify();
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'stop_routine_run',
+        payload: {'project': project, 'run': run},
+      );
+    } catch (error) {
+      final words = lookupAppLocalizations(resolvedLocale);
+      _adbProblems[row] = (
+        said: switch (error) {
+          HelperProtocolException(code: 'unknown_load_run') =>
+            words.failureRoutineRunGone,
+          HelperProtocolException(code: 'owner_only') =>
+            words.failureLeaseOwnerOnly,
+          _ => _describe(error),
+        },
+        row: null,
+      );
+      _notify();
+    }
+  }
 
   /// Borrows the note that the phone [device], given from the queue, is the
   /// session's [sessionId] of [vendor] (`claude`, `codex`) now, for the
@@ -3944,7 +3999,7 @@ final class AppController extends ChangeNotifier {
       // cycle to publish anything else either.
       final changed = switch (type) {
         'set_device_lease' => !held && answer['result'] != 'kept',
-        'seize_device_lease' => true,
+        'seize_device_lease' || 'shut_down_device' => true,
         _ => answer['device'] != null,
       };
       if (changed) {
@@ -3956,7 +4011,16 @@ final class AppController extends ChangeNotifier {
       return answer;
     } catch (error) {
       if (_stillShown(row, kind)) {
-        _adbProblems[row] = (said: _describeLease(error, device), row: kind);
+        _adbProblems[row] = (
+          said: switch (error) {
+            // Gone by itself while he was asked about it.
+            HelperProtocolException(code: 'no_such_device')
+                when press == AdbPress.shutDown =>
+              lookupAppLocalizations(resolvedLocale).shutDownGone,
+            _ => _describeLease(error, _loadRowNames[row] ?? device),
+          },
+          row: kind,
+        );
       }
       _adbUnderWay.remove(row);
       _notify();
@@ -4573,6 +4637,7 @@ final class AppController extends ChangeNotifier {
       HelperProtocolException(:final code) => switch (code) {
         'no_such_device' => words.failureLeaseNoSuchDevice(device),
         'owner_only' => words.failureLeaseOwnerOnly,
+        'lease_changed' => words.failureLeaseChanged(device),
         // The helper is up and its lease desk is not, yet: the same as a
         // helper not ready to answer at all.
         'runtime_stage_unavailable' => words.failureRuntimeUnavailable,
@@ -4599,8 +4664,36 @@ final class AppController extends ChangeNotifier {
   /// sentence goes by itself once its row has — see [_takeAdb].
   Map<String, String> get adbProblems => Map.unmodifiable({
     for (final MapEntry(:key, :value) in _adbProblems.entries)
-      if (!key.startsWith(deviceQueuePrefix)) key: value.said,
+      if (!key.startsWith(deviceQueuePrefix) && !key.startsWith(loadRowPrefix))
+        key: value.said,
   });
+
+  /// What the presses in the load block could not do, by the key of the row,
+  /// with the name it went by then: a refusal may outlive its row.
+  Map<String, ({String name, String said})> get loadRowProblems =>
+      Map.unmodifiable({
+        for (final MapEntry(:key, :value) in _adbProblems.entries)
+          if (key.startsWith(loadRowPrefix))
+            key: (name: _loadRowNames[key] ?? '', said: value.said),
+      });
+
+  final Map<String, String> _loadRowNames = {};
+
+  /// What the row [row] of the load block is called as the owner presses on
+  /// it, for what the press may fail to do: see [loadRowProblems].
+  void nameLoadRow(String row, String name) => _loadRowNames[row] = name;
+
+  /// Which rows of the load block stand open and which sessions are quiet: for
+  /// as long as the window lives, wherever the block is carried.
+  final LoadMemory loadMemory = LoadMemory();
+
+  /// Whether a stop was confirmed on every process of [group], and it is not
+  /// gone yet.
+  bool isLoadStopping(MachineLoadGroup group) =>
+      group.processes.isNotEmpty &&
+      group.processes.every(
+        (process) => _stoppedProcesses.containsKey(processIdentity(process)),
+      );
 
   /// Takes the sentence under one row away once the owner has read it.
   ///
@@ -5684,6 +5777,8 @@ final class AppController extends ChangeNotifier {
       // Answered: the process is gone from the snapshot.
       final listed = {
         for (final consumer in snapshot.topConsumers) consumer.identity,
+        for (final group in [...?snapshot.machineLoad?.groups])
+          for (final process in group.processes) processIdentity(process),
       };
       _stoppedProcesses.removeWhere(
         (identity, _) => !listed.contains(identity),

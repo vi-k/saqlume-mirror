@@ -53,6 +53,7 @@ void main() {
         'queues',
         'deviceQueues',
         'outsideQueues',
+        'machineLoad',
       ]);
       expect(ids(arrangedChartRows(rows)), [
         'charts1',
@@ -101,6 +102,7 @@ void main() {
         'queues',
         'deviceQueues',
         'outsideQueues',
+        'machineLoad',
       ]);
       expect(arrangedRows(rows), rows);
     },
@@ -171,6 +173,7 @@ void main() {
   test('the blocks of a project are those of its five tabs', () {
     // The runs and the devices are the whole machine's (task 547).
     const machineQueues = {
+      CompactBlockKind.machineLoad,
       CompactBlockKind.loadDesk,
       CompactBlockKind.deviceQueues,
       CompactBlockKind.outsideQueues,

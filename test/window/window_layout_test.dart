@@ -39,10 +39,11 @@ const alerts = CompactBlockKind.alerts;
 const processes = CompactBlockKind.processes;
 const devices = CompactBlockKind.devices;
 const loadDesk = CompactBlockKind.loadDesk;
+const machineLoad = CompactBlockKind.machineLoad;
 const queues = CompactBlockKind.queues;
 const deviceQueues = CompactBlockKind.deviceQueues;
 const outside = CompactBlockKind.outsideQueues;
-const queueBlocks = [loadDesk, deviceQueues, outside, queues];
+const queueBlocks = [machineLoad, loadDesk, deviceQueues, outside, queues];
 const agents = CompactBlockKind.agents;
 const backlog = CompactBlockKind.trackerBacklog;
 const trackerWorking = CompactBlockKind.trackerWorking;
@@ -153,6 +154,7 @@ void main() {
         trackerReleases,
         trackerDeferred,
         trackerArchive,
+        machineLoad,
         loadDesk,
         deviceQueues,
         outside,
@@ -983,13 +985,15 @@ void main() {
 
     // «режим "В строку" больше не нужен … по умолчанию режим "Компактно"»
     // (task 539): a file of a build before.
-    test('a view gone and one not known are the compact one', () {
+    // The line is back in a Conversation alone (task 608).
+    test('a view a project page has not and one not known are the compact '
+        'one', () {
       for (final view in ['line', 'odd', 'compact', null]) {
         final read = ProjectPageLayout.fromJson({'view': ?view});
         expect(read.view, HeldView.compact, reason: '$view');
         expect(read.toJson(), isNot(contains('view')), reason: '$view');
-        // In a Conversation «compact» is the owner's own turn.
-        if (view == 'compact') continue;
+        // In a Conversation «compact» and «line» are the owner's own turns.
+        if (view == 'compact' || view == 'line') continue;
         final panes = SessionPanes.fromJson({'held_view': ?view});
         expect(panes.toJson(), isNot(contains('held_view')), reason: '$view');
         expect(panes.isDefault, isTrue, reason: '$view');
@@ -2085,7 +2089,7 @@ void main() {
         expect(before.heldViewOf(b), isNull);
       });
 
-      test('either view chosen survives a write and a read', () {
+      test('each view chosen survives a write and a read', () {
         for (final view in HeldView.values) {
           final chosen = WindowLayout.initial.withHeldViewOf(a, view);
           final written = chosen.encode();
@@ -3408,14 +3412,15 @@ void main() {
         }
       });
 
-      test('put on the left or in another tab, they stay', () {
+      test('put on the left or in another tab, they stay, the load over '
+          'them', () {
         final left = read(
           left: [loadDesk, git],
           tabs: {
             PanelTab.health: [charts],
           },
         );
-        expect(left.left, [loadDesk, git]);
+        expect(left.left, [machineLoad, loadDesk, git]);
         final source = read(
           tabs: {
             PanelTab.source: [loadDesk, git],
@@ -3483,7 +3488,7 @@ void main() {
                 PanelTab.queues: [deviceQueues, queues, loadDesk],
               },
             ),
-            [deviceQueues, loadDesk, outside, queues],
+            [deviceQueues, machineLoad, loadDesk, outside, queues],
           ),
           'with a block of another tab under them': (
             read(
@@ -3491,7 +3496,7 @@ void main() {
                 PanelTab.queues: [queues, loadDesk, deviceQueues, git],
               },
             ),
-            [loadDesk, deviceQueues, outside, git, queues],
+            [machineLoad, loadDesk, deviceQueues, outside, git, queues],
           ),
           'on the left': (
             read(
@@ -3533,6 +3538,7 @@ void main() {
       test('a block put down last or under them stands over them', () {
         final last = WindowLayout.initial.carriedToTab(git, PanelTab.queues);
         expect(last.blocksOf(PanelTab.queues), [
+          machineLoad,
           loadDesk,
           deviceQueues,
           outside,

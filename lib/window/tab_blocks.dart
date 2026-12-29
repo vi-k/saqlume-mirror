@@ -63,6 +63,7 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
     CompactBlockKind.trackerRoutineArchive,
   ],
   PanelTab.queues: [
+    CompactBlockKind.machineLoad,
     CompactBlockKind.loadDesk,
     CompactBlockKind.deviceQueues,
     CompactBlockKind.outsideQueues,
@@ -96,7 +97,9 @@ typedef TabBlocks = ({
 /// block wherever it is: a short block under the long one would not be seen
 /// till the tracker is scrolled through. The routines by hand and those of one
 /// run, new to every layout written before task 522, stand over the periodic
-/// ones wherever those are, their archive under them. The Deferred and the Archive, new
+/// ones wherever those are, their archive under them. The Load, new to every
+/// layout written before task 606, stands over the runs wherever those are. The
+/// Deferred and the Archive, new
 /// to every layout written before task 125, stand under the Backlog (the
 /// tracker block, [CompactBlockKind.trackerBacklog]) wherever it is; such a layout
 /// also has its Releases and In progress put in the order of task 125 over
@@ -150,7 +153,8 @@ TabBlocks arrangedBlocks(
         continue;
       }
       // Over the session's files, wherever they stand; over the tracker
-      // block, wherever it stands; the other routines over the periodic ones.
+      // block, wherever it stands; the other routines over the periodic ones;
+      // the load over the runs.
       final over = switch (kind) {
         CompactBlockKind.mainFiles => [CompactBlockKind.files],
         CompactBlockKind.trackerWorking ||
@@ -159,6 +163,7 @@ TabBlocks arrangedBlocks(
         CompactBlockKind.trackerRoutineOnce => [
           CompactBlockKind.trackerRoutine,
         ],
+        CompactBlockKind.machineLoad => [CompactBlockKind.loadDesk],
         _ => const <CompactBlockKind>[],
       };
       final below = [

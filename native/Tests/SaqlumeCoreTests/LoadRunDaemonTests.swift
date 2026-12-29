@@ -82,6 +82,36 @@ final class LoadRunDaemonTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// The same cycle counts each process once for the load block (task 606):
+    /// the held run and the one past the queue are parts of the session's
+    /// row, and the session's own is the agent. Monitoring off takes it away.
+    func testTheCycleSumsWhatLoadsTheMachineBySession() async throws {
+        let (fixture, running) = try await start()
+        defer { fixture.remove() }
+        let row = try await Self.makeTheSessionOwn(running.daemon)
+        try await takePlace(running)
+
+        try await cycles(26, fixture, running)
+
+        let snapshot = await running.daemon.shared.snapshot()
+        let load = try XCTUnwrap(snapshot?.machineLoad)
+        let mine = load.groups.filter { $0.session == row.id }
+        XCTAssertEqual(mine.map(\.kind), [.sessionRun, .run, .session])
+        XCTAssertEqual(mine[0].key, "6000-\(Self.shell.identity.startTime)")
+        // No more than the fixture's machine has, whatever this Mac burns.
+        XCTAssertEqual(mine[0].cores, min(Self.ncpu, Double(load.cpus)), accuracy: 0.01)
+        XCTAssertEqual(mine[0].processes?.map(\.pid), [6_000, 6_001])
+        XCTAssertEqual(mine[1].cores, Self.wrapperTree, accuracy: MachineLoadComposer.coreStep)
+        XCTAssertNotNil(mine[1].token)
+        XCTAssertEqual(try XCTUnwrap(load.ownCores), Self.ncpu + Self.wrapperTree, accuracy: 0.1)
+
+        _ = try await running.daemon.handle(.setSessionOwn(.session(row.id), own: false), context: .inProcess)
+        try await cycles(1, fixture, running)
+        let foreign = await running.daemon.shared.snapshot()?.machineLoad
+        XCTAssertEqual(foreign?.groups.filter { $0.session == row.id }, [], "a foreign session is outside saqlume")
+        await running.runtime.shutdown()
+    }
+
     /// Every core taken by others (task 462): the run gets half a core and
     /// stands in line for the rest of the Mac. It is noticed as one that got
     /// them all, and its row says what it gets.

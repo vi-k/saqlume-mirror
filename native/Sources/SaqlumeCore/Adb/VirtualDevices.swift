@@ -75,6 +75,38 @@ struct VirtualDevices: Sendable {
     static let emulatorPrefix = "qemu-system-"
     static let simulatorRoot = "launchd_sim"
 
+    /// The AVD an emulator's command line names; nil for another machine
+    /// `qemu` runs.
+    static func avd(in line: [String]) -> String? {
+        guard let flag = line.firstIndex(of: "-avd"), flag + 1 < line.count else { return nil }
+        return line[flag + 1]
+    }
+
+    /// The UDID in `…/CoreSimulator/Devices/<UDID>/…` of a simulator root's
+    /// command line.
+    static func simulatorID(in line: [String]) -> String? {
+        for word in line {
+            guard let folder = word.range(of: "/CoreSimulator/Devices/") else { continue }
+            let id = word[folder.upperBound...].prefix { $0 != "/" }
+            if UUID(uuidString: String(id)) != nil { return String(id) }
+        }
+        return nil
+    }
+
+    /// The name of a simulator as CoreSimulator keeps it beside its data.
+    static func simulatorName(
+        _ id: String,
+        devices: URL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Developer/CoreSimulator/Devices")
+    ) -> String? {
+        guard UUID(uuidString: id) != nil,
+              let data = try? Data(contentsOf: devices.appendingPathComponent("\(id)/device.plist")),
+              let device = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let name = device["name"] as? String, !name.isEmpty
+        else { return nil }
+        return name
+    }
+
     /// Whether the words are the command line of an emulator, and not of
     /// another machine `qemu` runs.
     static func isEmulator(_ line: [String]) -> Bool { !avdWindows(commandLines: [line]).isEmpty }

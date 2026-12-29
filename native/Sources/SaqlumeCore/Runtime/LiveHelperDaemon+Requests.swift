@@ -467,6 +467,10 @@ extension LiveHelperDaemon {
             return try await dropDeviceLease(device, context: context)
         case let .seizeDeviceLease(device):
             return try await seizeDeviceLease(device, context: context)
+        case let .shutDownDevice(device, lease):
+            return try await shutDownDevice(device, lease: lease, context: context)
+        case let .stopRoutineRun(project, run):
+            return try await stopRoutineRun(RunKey(project: project, run: run), context: context)
         case let .handOverDeviceLease(device, target):
             return try await handOverDeviceLease(device, to: target, context: context)
         case let .takeLeaseNotice(device, holder, process, back):

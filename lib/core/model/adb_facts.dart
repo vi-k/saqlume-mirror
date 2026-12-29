@@ -39,6 +39,10 @@ enum AdbPress {
   /// back: see `AppController.handOverDeviceLease`.
   handOverLease,
 
+  /// The owner turning a simulator or an emulator off: see
+  /// `AppController.shutDownDevice`.
+  shutDown,
+
   /// The owner bringing an emulator's window forward, and starting one that
   /// is not running: see `AppController.showEmulator`. [startEmulator] stays
   /// under way until adb lists the emulator it started.

@@ -358,6 +358,81 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: answer.type, payload: answer.payload.merging(notice) { $1 })
     }
 
+    /// Turns off a simulator or an emulator (task 606). It is the owner's at
+    /// once, so that the queue does not get a device going down, and the
+    /// session that held it is told in the words of `notice`, as from
+    /// «Забрать». The answer does not wait for the device: how it goes is in
+    /// the snapshot (`deviceShutdowns`), and the owner's lease ends with it
+    /// either way.
+    func shutDownDevice(
+        _ device: String, lease shown: Date?, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
+        let desk = try requireDeviceLeaseDesk()
+        guard let target = await virtualDevice(device, at: desk) else { throw DeviceLeaseRefusal.noSuchDevice }
+        let platform: DevicePlatform = if case .simulator = target { .ios } else { .android }
+        let (seized, stored) = try await saved {
+            try await desk.seize(device: device, platform: platform, asTakenAt: shown)
+        }
+        guard let (lease, before) = seized else { throw DeviceLeaseRefusal.leaseChanged }
+        var payload: [String: JSONValue] = ["device": .string(device)]
+        deviceShutdowns.begin(device)
+        if let before, case .session = before.holder {
+            let words = AgentNotices.shutDown(
+                device: device, at: Self.leaseClock(lease.takenAt), in: resolvedLanguage())
+            forgetGrant(of: device, to: before.holder, process: before.process)
+            Self.tell(before.holder, words, in: leaseNoticeBox, process: before.process)
+            deviceShutdowns.notices[device] = words
+            payload.merge(Self.noticeHolder(before.holder, process: before.process)) { $1 }
+            payload["notice"] = .string(words)
+        }
+        let shutter = dependencies.deviceShutter
+        Task { [weak self] in
+            let failure = await Task.detached { () -> (any Error)? in
+                do { try shutter.shutDown(target) } catch { return error }
+                return nil
+            }.value
+            await self?.deviceWentDown(device, lease: lease, failure: failure)
+        }
+        if let current = shared.snapshot() { await publish(current) }
+        return Self.marked(HelperRouteResponse(type: "device_shutting_down", payload: payload), saved: stored)
+    }
+
+    private func deviceWentDown(_ device: String, lease: DeviceLease, failure: (any Error)?) async {
+        deviceShutdowns.end(device, failed: failure != nil)
+        if let failure { logFailure(component: "device_lease", operation: "shut_down", error: failure) }
+        do {
+            try await deviceLeaseDesk?.endOwners(device: device, takenAt: lease.takenAt)
+        } catch {
+            logFailure(component: "device_lease", operation: "save", error: error)
+        }
+        if let current = shared.snapshot() { await publish(current) }
+    }
+
+    /// The simulator or the emulator running under the name its lease goes
+    /// by, found among the processes: one adb does not see is turned off too.
+    private func virtualDevice(_ device: String, at desk: DeviceLeaseDesk) async -> DeviceShutTarget? {
+        let found = await Task.detached {
+            [provider = processProvider, lines = dependencies.commandLines] () -> (simulator: Bool, [ProcessIdentity]) in
+            var simulator = false
+            var emulators: [ProcessIdentity] = []
+            for process in (try? provider.snapshot()) ?? [] {
+                if process.basename == VirtualDevices.simulatorRoot {
+                    let line = lines.commandLine(of: process.identity)
+                    simulator = simulator || VirtualDevices.simulatorID(in: line) == device
+                } else if process.basename.hasPrefix(VirtualDevices.emulatorPrefix),
+                          VirtualDevices.avd(in: lines.commandLine(of: process.identity)) == device {
+                    emulators.append(process.identity)
+                }
+            }
+            return (simulator, emulators)
+        }.value
+        if found.simulator { return .simulator(udid: device) }
+        guard !found.1.isEmpty else { return nil }
+        let names = (try? await phone(named: device, at: desk, for: .owner))?.0.names ?? []
+        return .emulator(ports: names.compactMap(EmulatorConsole.port).sorted(), processes: found.1)
+    }
+
     /// The window types into a session's console a note about a phone that
     /// the helper left in its box (tasks 45 and 48 of the tracker): the same
     /// note comes out of the box, so that it does not come twice, and its
@@ -525,9 +600,10 @@ extension LiveHelperDaemon {
         about key: String, for holder: LeaseHolder, process: ProcessIdentity? = nil, at desk: DeviceLeaseDesk
     ) async -> [String] {
         let (leases, _, handovers, _) = await desk.snapshot()
-        guard let lease = leases.first(where: { $0.device == key }) else { return [] }
+        // The owner's lease ends with the device, and the note outlives it.
+        var notices = deviceShutdowns.notices[key].map { [$0] } ?? []
+        guard let lease = leases.first(where: { $0.device == key }) else { return notices }
         let language = resolvedLanguage()
-        var notices: [String] = []
         let registry = sessionRegistry
         let theirs = lease.process.flatMap { held in
             process.map { held != $0 && registry.running(held) }
@@ -1806,6 +1882,7 @@ extension LiveHelperDaemon {
                 platform: lease.platform,
                 holder: namer.holding(lease, process: lease.process),
                 until: lease.until,
+                takenAt: lease.takenAt,
                 apps: lease.apps,
                 waiting: Self.waiterEntries(book.queues[lease.device], namer: namer, names: names),
                 handover: book.handovers[lease.device].map {
@@ -2899,6 +2976,8 @@ enum DeviceLeaseRefusal: Error, Equatable, Sendable {
     case monitoringOff
     /// A lease route of the owner's window, asked by someone else.
     case ownerOnly
+    /// The device's lease is not the one the owner was asked about.
+    case leaseChanged
 }
 
 extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
@@ -2912,6 +2991,7 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .outOfReach: "devices_out_of_reach"
         case .monitoringOff: "monitoring_off"
         case .ownerOnly: "owner_only"
+        case .leaseChanged: "lease_changed"
         }
     }
 
@@ -2951,6 +3031,8 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "Saqlume's monitoring is off; the owner can turn it on"
         case .ownerOnly:
             "only the owner's window may change a lease by hand"
+        case .leaseChanged:
+            "the device has another lease than the one asked about"
         }
     }
 

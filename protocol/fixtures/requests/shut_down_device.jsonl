@@ -1,0 +1,2 @@
+{"protocol_version":1,"request_id":"req-606d","type":"shut_down_device","payload":{"device":"emulator-5554","lease":"2026-12-29T07:51:20.000Z"}}
+{"protocol_version":1,"request_id":"req-606n","type":"shut_down_device","payload":{"device":"emulator-5554","lease":null}}

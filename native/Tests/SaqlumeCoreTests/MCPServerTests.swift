@@ -1689,11 +1689,41 @@ final class MCPServerTests: XCTestCase {
                 XCTAssertEqual(
                     queues.map { ($0["inputSchema"] as? [String: Any])?["required"] as? [String] ?? [] },
                     known ? [[], ["name"], [], ["name"]] : [])
+                if let told = queues.last?["description"] as? String {
+                    XCTAssertTrue(told.contains("the Queues tab of saqlume's window, unless they moved it"), told)
+                }
                 let result = try await resultOf(server.handle(call(3, "set_queue", ["name": .string("landing")])))
                 XCTAssertEqual(text(of: result).contains("queues_unsupported"), !known, text(of: result))
                 XCTAssertEqual(helper.asked.last?.route == "set_queue", known)
             }
         }
+    }
+
+    /// A session in another project has no README of saqlume to read the shape
+    /// in: the tool tells it, and by the README's own example, which the
+    /// window's tests read as an answer.
+    func testShowQueueTellsTheShapeOfTheReadmesExample() throws {
+        let readme = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("../../../README.md").standardizedFileURL, encoding: .utf8)
+        let start = try XCTUnwrap(readme.range(of: "```json\n{\"saqlume_queue\"")?.lowerBound)
+        let rest = readme[start...].dropFirst("```json\n".count)
+        let block = rest[..<(try XCTUnwrap(rest.range(of: "```")?.lowerBound))]
+        func object(_ text: String) throws -> NSDictionary {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary)
+        }
+        XCTAssertEqual(try object(SaqlumeTools.queueStateExample), try object(String(block)))
+
+        let tool = try XCTUnwrap(SaqlumeTools.leaseList.compactMap { listed -> [String: JSONValue]? in
+            guard case let .object(tool) = listed, tool["name"] == .string("show_queue") else { return nil }
+            return tool
+        }.first)
+        guard case let .object(schema)? = tool["inputSchema"], case let .object(properties)? = schema["properties"],
+            case let .object(command)? = properties["command"], case let .string(told)? = command["description"],
+            case let .string(whole)? = tool["description"]
+        else { return XCTFail("no description of command") }
+        XCTAssertTrue(told.contains(SaqlumeTools.queueStateExample), told)
+        XCTAssertFalse(whole.contains("README"), whole)
     }
 
     /// The fifteenth group (task 558): Saqlume's settings are listed and told

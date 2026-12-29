@@ -46,7 +46,7 @@ extension HelperRouteKind {
              // and the guard's answer lets a command through: a field this
              // build cannot name is an intent it would honour misread.
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
-             .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
+             .seizeDeviceLease, .shutDownDevice, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
              // Sends a turn back: a field this build cannot name is another question.
              .checkTurnEnd,
              // A field this build cannot name is a note lost or typed twice.
@@ -107,7 +107,8 @@ extension HelperRouteKind {
              .pollLimits,
              // The owner's hand on the load desk: a stop sends signals, and
              // the window is built with the helper it answers.
-             .setLoadHold, .setLoadOrder, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
+             .setLoadHold, .setLoadOrder, .stopLoadRun, .stopRoutineRun, .pauseLoadRun, .routinePauseRun,
+             .routineReturnAnswer,
              // An agent's read of the queue: a field it cannot name is a
              // question misread.
              .describeLoad, .setQueue, .setLanding, .showQueue, .describeQueues, .describeSettings, .setSetting:
@@ -633,6 +634,10 @@ extension HelperRouteRequest {
             try requireKeys(payload, kind: kind, required: ["token"], optional: ["queue"])
             return .stopLoadRun(
                 token: try loadToken(payload["token"]), queue: try nullable(payload["queue"], queueKey))
+        case .stopRoutineRun:
+            try requireKeys(payload, kind: kind, required: ["project", "run"])
+            return .stopRoutineRun(
+                project: try projectPath(payload["project"]), run: try identifierValue(payload["run"]))
         case .pauseLoadRun:
             try requireKeys(payload, kind: kind, required: ["token", "paused"])
             return .pauseLoadRun(token: try loadToken(payload["token"]), paused: try flag(payload["paused"]))
@@ -872,6 +877,12 @@ extension HelperRouteRequest {
         case .seizeDeviceLease:
             try requireKeys(payload, kind: kind, required: ["device"])
             return .seizeDeviceLease(device: try phoneName(payload["device"]))
+        case .shutDownDevice:
+            // `null` says the question named nobody; without the key the
+            // window did not say what it asked about.
+            try requireKeys(payload, kind: kind, required: ["device", "lease"])
+            return .shutDownDevice(
+                device: try phoneName(payload["device"]), lease: try nullable(payload["lease"], moment))
         case .handOverDeviceLease:
             try requireKeys(payload, kind: kind, required: ["device", "to"])
             guard let target = HandoverTarget(rawValue: try string(payload["to"], maximum: 16)) else {

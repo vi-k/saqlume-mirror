@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
@@ -40,6 +41,8 @@ void main() {
   late List<String> opened;
   late List<Uri> pages;
   late HeldView view;
+  late List<HeldView> views;
+  late bool groupsFolded;
   late bool doneFolded;
   late String a;
   late String b;
@@ -51,6 +54,8 @@ void main() {
     opened = [];
     pages = [];
     view = HeldView.compact;
+    views = HeldView.ofProject;
+    groupsFolded = true;
     doneFolded = false;
     final root = Directory.systemTemp.createTempSync('saqlume-board');
     addTearDown(() => root.deleteSync(recursive: true));
@@ -85,10 +90,13 @@ void main() {
     int number, {
     required Duration ago,
     Map<String, String> fields = const {},
+    String kind = 'task',
+    int? epic,
   }) => {
+    'epic': ?epic,
     if (fields.isNotEmpty) 'fields': fields,
     'number': number,
-    'kind': 'task',
+    'kind': kind,
     'status': 'done',
     'title': 'Old $number',
     'path': '$number-old',
@@ -109,6 +117,7 @@ void main() {
     Duration? doneKept,
     bool archiveFails = false,
     String? routine,
+    double width = 900,
   }) async {
     if (archiveFails) {
       helper.refuse(
@@ -184,7 +193,7 @@ void main() {
       await pumpEventQueue();
     });
     tester.view
-      ..physicalSize = const Size(900, 2000)
+      ..physicalSize = Size(width, 2000)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -199,7 +208,7 @@ void main() {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   TextButton(
-                    onPressed: () => setState(() => view = view.next),
+                    onPressed: () => setState(() => view = view.after(views)),
                     child: const Text('turn'),
                   ),
                   TrackerBoard(
@@ -217,20 +226,24 @@ void main() {
                           (
                             project: project,
                             list: list,
-                            places: trackerSessionPlaces(list, [
-                              ...list.items,
-                              ...list.routines,
-                            ]),
+                            places: trackerSessionPlaces(
+                              list,
+                              [...list.items, ...list.routines],
+                              archive: book.archive(project)?.rows ?? const [],
+                            ),
                             done: (now) => trackerDoneLately(
                               list,
                               book.archive(project)?.rows ?? const [],
                               now,
                               kept: doneKept,
                               mine: (_) => true,
-                              shown: const {},
+                              shown: {
+                                for (final item in list.items)
+                                  if (item.isEpic) item.folder,
+                              },
                             ),
                             folds: (
-                              isFolded: (_, _) => true,
+                              isFolded: (_, _) => groupsFolded,
                               onFold: (_, _, {required folded}) {},
                             ),
                             steps: const {},
@@ -294,7 +307,7 @@ void main() {
         .widget<Text>(find.byKey(ValueKey('held-$number')))
         .textSpan!
         .toPlainText();
-    for (final _ in HeldView.values) {
+    for (final _ in HeldView.ofProject) {
       expect(said(1), 'TT-1 Item 1', reason: '$view');
       expect(said(2), 'TT-2 Item 2', reason: '$view');
       expect(said(3), 'TT-3 Item 3', reason: '$view');
@@ -330,7 +343,7 @@ void main() {
       await tester.pump();
     }
 
-    for (final _ in HeldView.values) {
+    for (final _ in HeldView.ofProject) {
       for (final ticket in ['TT-1', 'TT-2,', 'TT-22', 'TT-3', 'TT-5']) {
         await press(ticket);
       }
@@ -524,7 +537,8 @@ void main() {
     };
     final before = states();
     expect(before, hasLength(greaterThanOrEqualTo(2)));
-    for (final next in [HeldView.full, HeldView.compact]) {
+    views = HeldView.ofSession;
+    for (final next in [HeldView.line, HeldView.full, HeldView.compact]) {
       await tester.tap(find.text('turn'));
       await tester.pumpAndSettle();
       expect(view, next);
@@ -567,5 +581,198 @@ void main() {
     await tester.tap(find.text('@mail'));
     await tester.tap(key('held-3-plate'));
     expect(opened, ['a@mail', 'a#3']);
+  });
+
+  // «в Беседе нужно вернуть режим "В строку"» (the owner, 2026-12-29).
+  group('in a line (task 608)', () {
+    setUp(() {
+      view = HeldView.line;
+      views = HeldView.ofSession;
+    });
+
+    Rect plate(WidgetTester tester, int number) =>
+        tester.getRect(key('held-$number-line'));
+
+    testWidgets('tasks beside each other share a line, an epic breaks it, '
+        "each group of an epic's has its own", (tester) async {
+      groupsFolded = false;
+      await show(
+        tester,
+        items: {
+          a: [
+            item(1),
+            item(2),
+            item(3, isEpic: true),
+            item(4, epic: 3),
+            item(5, epic: 3),
+            item(6),
+            item(7),
+          ],
+        },
+        archive: {
+          a: [
+            row(20, ago: const Duration(hours: 3), epic: 3),
+            row(21, ago: const Duration(hours: 2), epic: 3),
+            row(22, ago: const Duration(hours: 2)),
+            row(23, ago: const Duration(hours: 1), kind: 'epic'),
+          ],
+        },
+      );
+      final section = tester.getRect(key('held-3-section'));
+      for (final (left, right) in [
+        (1, 2),
+        (4, 5),
+        (20, 21),
+        (6, 7),
+        (22, 23),
+      ]) {
+        final first = plate(tester, left);
+        final second = plate(tester, right);
+        expect(second.top, first.top, reason: '#$left and #$right');
+        expect(
+          second.left - first.right,
+          HeldMeasures.gap,
+          reason: '#$left and #$right',
+        );
+      }
+      expect(plate(tester, 1).bottom, lessThan(section.top));
+      for (final number in [4, 5, 20, 21]) {
+        expect(
+          section.contains(plate(tester, number).center),
+          isTrue,
+          reason: '#$number',
+        );
+      }
+      expect(plate(tester, 20).top, greaterThan(plate(tester, 4).bottom));
+      expect(plate(tester, 6).top, greaterThan(section.bottom));
+      expect(plate(tester, 22).top, greaterThan(plate(tester, 6).bottom));
+      expect(find.byType(HeldTaskPlate), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    // «плашки выполненных сделай такими же как остальные» (2026-12-29).
+    testWidgets('what is done is a plate as the others, its state in the '
+        "stage's place, an epic closed too", (tester) async {
+      await show(
+        tester,
+        items: {
+          a: [item(3)],
+        },
+        archive: {
+          a: [
+            row(22, ago: const Duration(hours: 2)),
+            row(23, ago: const Duration(hours: 1), kind: 'epic'),
+          ],
+        },
+      );
+      expect(find.byType(HeldClosedChip), findsNothing);
+      expect(find.byType(HeldItemSection), findsNothing);
+      for (final (number, state) in [(22, 'DONE'), (23, 'CLOSED')]) {
+        expect(
+          find.descendant(
+            of: key('held-$number-line'),
+            matching: find.text(state),
+          ),
+          findsOne,
+          reason: '#$number',
+        );
+        expect(plate(tester, number).height, plate(tester, 3).height);
+        await tester.tap(key('held-$number-number'));
+      }
+      expect(opened, ['a#22', 'a#23']);
+    });
+
+    // «коротким плашкам нужны important поля» (2026-12-29).
+    testWidgets('important fields stand after the number, a number in them '
+        'opens its page, the rest of the plate its item', (tester) async {
+      await show(
+        tester,
+        items: {
+          a: [
+            item(2, fields: {'tickets': 'TT-2, TT-22 later', 'note': 'quiet'}),
+            item(4, fields: {'note': 'quiet'}),
+          ],
+        },
+        archive: {
+          a: [
+            row(5, ago: const Duration(hours: 1), fields: {'tickets': 'TT-5'}),
+          ],
+        },
+      );
+      String said(int number) => tester
+          .widget<Text>(key('held-$number-line-fields'))
+          .textSpan!
+          .toPlainText();
+      expect(said(2), 'TT-2, TT-22 later');
+      expect(said(5), 'TT-5');
+      expect(key('held-4-line-fields'), findsNothing);
+      expect(
+        tester.getRect(key('held-2-line-fields')).left,
+        greaterThan(tester.getRect(key('held-2-number')).right),
+      );
+      for (final ticket in ['TT-2,', 'TT-22', 'TT-5']) {
+        await tester.tapOnText(find.textRange.ofSubstring(ticket));
+        await tester.pump();
+      }
+      expect(
+        [for (final page in pages) page.pathSegments.last],
+        ['TT-2', 'TT-22', 'TT-5'],
+      );
+      expect(opened, isEmpty);
+      await tester.tapOnText(find.textRange.ofSubstring('later'));
+      await tester.tap(key('held-4-number'));
+      expect(opened, ['a#2', 'a#4']);
+      expect(pages, hasLength(3));
+    });
+
+    testWidgets('in a narrow window the fields are cut, the number and the '
+        'stage whole', (tester) async {
+      await show(
+        tester,
+        items: {
+          a: [
+            item(2, fields: {'tickets': 'TT-2 ${'long ' * 20}'}),
+          ],
+        },
+        width: 260,
+      );
+      bool cut(Finder text) => tester
+          .renderObject<RenderParagraph>(
+            find
+                .descendant(
+                  of: text,
+                  matching: find.byType(RichText),
+                  matchRoot: true,
+                )
+                .first,
+          )
+          .didExceedMaxLines;
+      expect(cut(key('held-2-line-fields')), isTrue);
+      expect(cut(key('held-2-number')), isFalse);
+      final stage = tester.getRect(key('held-2-line-stage'));
+      expect(stage.right, plate(tester, 2).right);
+      expect(
+        tester.getRect(key('held-2-line-fields')).right,
+        lessThanOrEqualTo(stage.left),
+      );
+      expect(plate(tester, 2).right, lessThanOrEqualTo(260));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets("a routine's long key is cut with an ellipsis in a narrow "
+        'window', (tester) async {
+      final long = 'r${'outine' * 6}';
+      await show(tester, items: {a: []}, routine: long, width: 260);
+      final text = find.text('@$long');
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: text, matching: find.byType(RichText)),
+      );
+      expect(paragraph.didExceedMaxLines, isTrue);
+      expect(paragraph.overflow, TextOverflow.ellipsis);
+      expect(tester.getRect(text).right, lessThan(260));
+      expect(tester.takeException(), isNull);
+      await tester.tap(text);
+      expect(opened, ['a@$long']);
+    });
   });
 }

@@ -162,11 +162,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
     );
     final rows = [
       if (parts.every((part) => part.places.isEmpty)) ?widget.none,
-      for (final (:part, :plates) in drawn)
-        for (final place in [...part.places]..sort(_byNumber))
-          place.item.isEpic || place.item.isRelease
-              ? _section(plates, place)
-              : plates.plate(place.item, block: plates.blockOf(place.item)),
+      ..._places(drawn),
       ..._done(context, done, now, [
         for (final (part: _, :plates) in drawn)
           ?plates.archiveProblem(named: drawn.length > 1),
@@ -177,6 +173,35 @@ class _TrackerBoardState extends State<TrackerBoard> {
     }
     if (rows.isEmpty) return const SizedBox.shrink();
     return Padding(padding: widget.padding, child: _spaced(rows));
+  }
+
+  /// What is in progress, by number: an epic and a release in its section,
+  /// and the tasks between two of them as the view lays them, in the line one
+  /// after another.
+  List<Widget> _places(
+    List<({TrackerBoardPart part, TrackerPlates plates})> drawn,
+  ) {
+    final rows = <Widget>[];
+    var tasks = <Widget>[];
+    void lay() {
+      rows.addAll(drawn.first.plates.laid(tasks));
+      tasks = [];
+    }
+
+    for (final (:part, :plates) in drawn) {
+      for (final place in [...part.places]..sort(_byNumber)) {
+        if (place.item.isEpic || place.item.isRelease) {
+          lay();
+          rows.add(_section(plates, place));
+        } else {
+          tasks.add(
+            plates.plate(place.item, block: plates.blockOf(place.item)),
+          );
+        }
+      }
+    }
+    if (tasks.isNotEmpty) lay();
+    return rows;
   }
 
   static int _byNumber(TrackerWorkingPlace a, TrackerWorkingPlace b) {
@@ -251,11 +276,13 @@ class _TrackerBoardState extends State<TrackerBoard> {
           ),
         ),
       ...problems,
-      if (!folded)
-        for (final (:plates, done: each) in done)
-          each.item.isEpic
-              ? _doneEpic(plates, each, now)
-              : plates.donePlate(each, at: _when(words, each, now)),
+      if (!folded && done.isNotEmpty)
+        ...done.first.plates.laid([
+          for (final (:plates, done: each) in done)
+            each.item.isEpic && widget.view != HeldView.line
+                ? _doneEpic(plates, each, now)
+                : plates.donePlate(each, at: _when(words, each, now)),
+        ]),
     ];
   }
 

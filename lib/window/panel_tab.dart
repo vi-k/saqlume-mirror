@@ -96,6 +96,7 @@ enum PanelTab {
     CompactBlockKind.trackerRoutine ||
     CompactBlockKind.trackerRoutineArchive => routines,
     CompactBlockKind.queues ||
+    CompactBlockKind.machineLoad ||
     CompactBlockKind.loadDesk ||
     CompactBlockKind.deviceQueues ||
     CompactBlockKind.outsideQueues => queues,

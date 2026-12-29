@@ -349,6 +349,13 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// and from a helper that predates it.
     private(set) var presence: SnapshotPresence?
 
+    /// What loads this machine, by session, device and service (task 606). Nil
+    /// before a cycle counted it, and from a helper that does not.
+    private(set) var machineLoad: MachineLoad?
+    /// The simulators and emulators the owner is turning off, and those that
+    /// did not go (task 606).
+    private(set) var deviceShutdowns: [DeviceShutdown]?
+
     init(
         capturedAt: Date,
         host: HostSample,
@@ -484,6 +491,14 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with what loads the machine; nil shows none.
+    func showing(machineLoad: MachineLoad?, shutdowns: [DeviceShutdown]?) -> Snapshot {
+        var shown = self
+        shown.machineLoad = machineLoad
+        shown.deviceShutdowns = shutdowns
+        return shown
+    }
+
     /// The same snapshot showing the owner's presence; nil shows none.
     func showing(presence: SnapshotPresence?) -> Snapshot {
         var shown = self
@@ -556,6 +571,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         case queueProposals
         case outsideQueues
         case presence
+        case machineLoad
+        case deviceShutdowns
     }
 
     init(from decoder: any Decoder) throws {
@@ -629,6 +646,8 @@ struct Snapshot: Codable, Equatable, Sendable {
         queueProposals = try? container.decodeIfPresent([QueueProposalShown].self, forKey: .queueProposals)
         outsideQueues = try? container.decodeIfPresent([OutsideQueueShown].self, forKey: .outsideQueues)
         presence = try? container.decodeIfPresent(SnapshotPresence.self, forKey: .presence)
+        machineLoad = try? container.decodeIfPresent(MachineLoad.self, forKey: .machineLoad)
+        deviceShutdowns = try? container.decodeIfPresent([DeviceShutdown].self, forKey: .deviceShutdowns)
     }
 }
 
@@ -732,6 +751,10 @@ struct DeviceLeaseEntry: Codable, Equatable, Sendable {
     let platform: DevicePlatform
     var holder: LeaseHolderView
     let until: Date
+    /// When this lease began: the window names the lease it asked the owner
+    /// about by it (task 606). Its renewals keep it, and so does the holder's
+    /// new id. Absent from a helper before that task.
+    var takenAt: Date? = nil
     let apps: [String]
     var waiting: [LeaseWaiterEntry]
     /// The owner's hand-over of this lease, while one is under way.

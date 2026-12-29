@@ -26,6 +26,7 @@ import '../core/model/host_series.dart';
 import '../core/model/incident.dart';
 import '../core/model/ios_facts.dart';
 import '../core/model/load_desk.dart';
+import '../core/model/machine_load.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/project_queue.dart';
 import '../core/model/routine_task.dart' show RoutineKind;
@@ -40,6 +41,7 @@ import '../project/worktree_list.dart' show RepoHost, RepoPages;
 import '../shared/charts/chart_cursor.dart';
 import '../shared/charts/machine_lanes.dart';
 import '../shared/dialogs/busy_dialog.dart';
+import '../shared/dialogs/device_shutdown_dialog.dart';
 import '../shared/dialogs/load_stop_dialog.dart';
 import '../shared/dialogs/queue_remove_dialog.dart';
 import '../shared/dialogs/show_session_dialog.dart';
@@ -67,6 +69,8 @@ import 'blocks/git_block.dart';
 import 'blocks/incidents_block.dart';
 import 'blocks/load_desk_block.dart';
 import 'blocks/machine_block.dart';
+import 'blocks/machine_load_block.dart';
+import 'blocks/machine_load_rows.dart';
 import 'blocks/open_files_block.dart';
 import 'blocks/outside_queues_block.dart';
 import 'blocks/queues_block.dart';
@@ -1733,6 +1737,194 @@ class _CompactPanelState extends State<CompactPanel>
     await widget.controller.queuePresses(queue).stop(run.token, kill: kill);
   }
 
+  /// The runs the load block may have a row for, by their tokens: of the
+  /// heavy runs' desk and of the projects' queues.
+  Map<String, LoadBlockRun> get _loadRuns {
+    void add(
+      Map<String, LoadBlockRun> runs,
+      LoadDesk? desk,
+      ProjectQueue? queue,
+    ) {
+      for (final run in <LoadRun>[...?desk?.holders, ...?desk?.standing]) {
+        runs[run.token] = (run: run, queue: queue);
+      }
+    }
+
+    final runs = <String, LoadBlockRun>{};
+    add(runs, widget.controller.loadDesk, null);
+    for (final queue in [...?widget.controller.projectQueues]) {
+      add(runs, queue.desk, queue);
+    }
+    return runs;
+  }
+
+  bool _loadRunUnderWay(LoadBlockRun run) => switch (run.queue) {
+    final queue? => widget.controller
+        .queuePresses(queue)
+        .underWay(run.run.token),
+    null => widget.controller.loadPressUnderWay(run.run.token),
+  };
+
+  LoadContext get _loadSources => LoadContext(
+    sessions: _sessionRows(),
+    leases: _leases,
+    terminals: widget.controller.terminalRows,
+    terminalTtys: widget.controller.terminalTtys,
+    commands: widget.controller.runs?.sessionsByPid ?? const {},
+  );
+
+  /// Stops the processes of a row of the load block, called [name] in the
+  /// question, as the block of processes stops its own.
+  void _stopLoadGroup(LoadRow row, String name) {
+    final group = row.group;
+    if (group == null) return;
+    _closeCard();
+    List<TopConsumer> processesOf(MachineLoadGroup group) => [
+      for (final process in group.processes)
+        TopConsumer(
+          programName: name,
+          cpuCores: group.cores,
+          origin: ProcessOrigin.owner,
+          pid: process.pid,
+          startedAt: process.startedAt,
+        ),
+    ];
+    unawaited(
+      runProcessesStopFlow(
+        context,
+        widget.controller,
+        processesOf(group),
+        row: () => [
+          for (final now
+              in widget.controller.snapshot?.machineLoad?.groups ??
+                  const <MachineLoadGroup>[])
+            if (now.key == group.key) ...processesOf(now),
+        ],
+        claim: row.key,
+      ),
+    );
+  }
+
+  /// Stops the command of a routine's run once the owner says so.
+  Future<void> _stopRoutineLoad(LoadRow row, String title) async {
+    final group = row.group;
+    final project = group?.project;
+    final run = group?.run;
+    if (project == null || run == null) return;
+    _closeCard();
+    final agreed = await askRoutineRunStop(context, title: title);
+    if (!agreed || !mounted) return;
+    widget.controller.nameLoadRow(row.key, title);
+    await widget.controller.stopRoutineRun(
+      project: project,
+      run: run,
+      row: row.key,
+    );
+  }
+
+  /// Turns the simulator or the emulator of a row of the load block off once
+  /// the owner says so, and tells the session it was taken from.
+  Future<void> _shutDownDevice(LoadRow row, String name) async {
+    final device = row.group?.device;
+    if (device == null) return;
+    _closeCard();
+    final controller = widget.controller;
+    final agreed = await askDeviceShutDown(
+      context,
+      controller,
+      device: device,
+      name: name,
+      runOf: (session) => _loadRuns.values
+          .where((run) => run.run.session == session)
+          .firstOrNull
+          ?.run
+          .label,
+      isOn: () =>
+          controller.snapshot?.machineLoad?.groups.any(
+            (group) => group.device == device,
+          ) ??
+          false,
+    );
+    if (agreed == null || !mounted) return;
+    controller.nameLoadRow(row.key, name);
+    await _tellHolder(
+      device,
+      controller.shutDownDevice(device, row: row.key, lease: agreed.lease),
+    );
+  }
+
+  Widget _machineLoadBlock() {
+    final controller = widget.controller;
+    void onDevice(
+      LoadRow row,
+      String name,
+      Future<LeaseTold?> Function(String device) press,
+    ) {
+      final device = row.group?.device;
+      if (device == null) return;
+      controller.nameLoadRow(row.key, name);
+      unawaited(_tellHolder(device, press(device)));
+    }
+
+    return MachineLoadBlock(
+      load: controller.snapshot?.machineLoad,
+      sources: _loadSources,
+      memory: controller.loadMemory,
+      monitored: controller.settings.monitoringEnabled,
+      desk: controller.loadDesk,
+      runs: _loadRuns,
+      bypassing: {
+        for (final run in [
+          ...?controller.loadDesk?.outside.whereType<LoadSessionRun>(),
+        ])
+          run.runKey: run,
+      },
+      shutdowns: controller.snapshot?.deviceShutdowns ?? const {},
+      problems: controller.loadRowProblems,
+      holdUnderWay: controller.loadPressUnderWay(loadDeskHoldKey),
+      runUnderWay: _loadRunUnderWay,
+      deviceUnderWay: controller.leasePressUnderWay,
+      isStopping: controller.isLoadStopping,
+      link: _sessionLink,
+      presses: MachineLoadPresses(
+        onHold: (held) => unawaited(controller.setLoadHold(held)),
+        onStopSession: stopSession,
+        onPauseRun: (run, {required paused}) =>
+            _pauseLoadRun(run.run.token, paused: paused),
+        onStopRun: (run, {required kill}) => unawaited(switch (run.queue) {
+          final queue? => _stopQueued(queue, run.run, kill: kill),
+          null => _stopLoadRun(run.run, kill: kill),
+        }),
+        onStopPrograms: _stopLoadGroup,
+        onStopRoutine: _stopRoutineLoad,
+        onShutDown: _shutDownDevice,
+        onDrop: (row, name) {
+          final device = row.group?.device;
+          if (device == null) return;
+          controller.nameLoadRow(row.key, name);
+          unawaited(controller.dropDeviceLease(device, row: row.key));
+        },
+        onSeize: (row, name) => onDevice(
+          row,
+          name,
+          (device) => controller.seizeDeviceLease(device, row: row.key),
+        ),
+        onHandOver: (row, name, to) => onDevice(
+          row,
+          name,
+          (device) =>
+              controller.handOverDeviceLease(device, row: row.key, to: to),
+        ),
+        onShowTerminal: widget.host.showTerminal,
+        onDismissProblem: controller.dismissAdbProblem,
+      ),
+      onHover: _hoverSection,
+      cardFor: _hoveredSection,
+      onCardChanged: _refreshCard,
+      onCloseCard: _closeCard,
+    );
+  }
+
   /// Takes a project's queue away once the owner says so.
   Future<void> _removeQueue(ProjectQueue queue) async {
     _closeCard();
@@ -2633,6 +2825,7 @@ class _CompactPanelState extends State<CompactPanel>
         onSetDevicePin: (device, {required pinned}) =>
             unawaited(widget.controller.setDevicePin(device, pinned: pinned)),
       ),
+      CompactBlockKind.machineLoad => _machineLoadBlock(),
       CompactBlockKind.loadDesk => LoadDeskBlock(
         desk: widget.controller.loadDesk,
         problems: widget.controller.loadDeskProblems,
@@ -2701,7 +2894,7 @@ class _CompactPanelState extends State<CompactPanel>
         stateOf: (name) => widget.controller.outside?.of(name),
         proposals: widget.controller.queueProposals,
         problems: widget.controller.queueProblems,
-        agents: widget.controller.snapshot?.agents ?? const [],
+        agents: _sessionRows(),
         sessionOf: _sessionRow,
         link: _sessionLink,
         home: Platform.environment['HOME'] ?? '',
@@ -3077,6 +3270,23 @@ class _CompactPanelState extends State<CompactPanel>
           clock.now().minute,
           ...sessions(),
         ],
+        CompactBlockKind.machineLoad => [
+          snapshot?.machineLoad,
+          snapshot?.deviceShutdowns,
+          snapshot?.deviceLeases,
+          controller.loadDesk,
+          controller.projectQueues,
+          controller.loadRowProblems,
+          controller.adbPressesUnderWay,
+          controller.loadPressUnderWay(loadDeskHoldKey),
+          for (final run in _loadRuns.values) _loadRunUnderWay(run),
+          for (final group in [...?snapshot?.machineLoad?.groups])
+            controller.isLoadStopping(group),
+          controller.terminalRows,
+          controller.terminalTtys,
+          settings.monitoringEnabled,
+          for (final row in _sessionRows()) (row.id, panelLabel(row), row.tty),
+        ],
         CompactBlockKind.loadDesk => [
           controller.loadDesk,
           controller.loadDeskProblems,
@@ -3129,8 +3339,14 @@ class _CompactPanelState extends State<CompactPanel>
             controller.queueProposalAnswered(proposal.id),
           // The name, the sign and the project of whichever row sent a job.
           ...sessions(),
-          for (final row in snapshot?.agents ?? const <AgentSession>[])
-            (row.id, row.knownConversationId, row.threadId, row.project),
+          for (final row in _sessionRows())
+            (
+              row.id,
+              row.knownConversationId,
+              row.threadId,
+              row.project,
+              row.cwd,
+            ),
         ],
         CompactBlockKind.queues => [
           controller.projectQueues,

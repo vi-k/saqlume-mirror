@@ -341,7 +341,7 @@ extension LiveHelperDaemon {
         if ask.proposal.isOutside {
             return ask.proposal.shape == nil
                 ? "the owner allowed it: queue \(name) is shown no more."
-                : "the owner allowed it: queue \(name) is shown in the Queues tab of saqlume's window."
+                : "the owner allowed it: queue \(name) is shown in saqlume's window, in the block of queues kept elsewhere."
         }
         guard let shape = ask.proposal.shape else {
             return ask.isOfLandings
@@ -589,7 +589,8 @@ extension QueueRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "saqlume shows \(OutsideQueue.most) such queues already, and no more: remove one first."
         case let .ownerPress(name, command, own):
             "Nothing changed: only the owner's press allows this, and no words do. The proposal stands in the block of "
-                + "queues kept elsewhere in the Queues tab of saqlume's window. Tell the owner where it is and "
+                + "queues kept elsewhere, in the Queues tab of saqlume's window unless the owner moved the block. Tell "
+                + "the owner where it is and "
                 + (command.map { "quote them the command whole, for saqlume will run it by itself while they look: \($0)" }
                     ?? "that queue \(name) would be shown no more")
                 + ". "

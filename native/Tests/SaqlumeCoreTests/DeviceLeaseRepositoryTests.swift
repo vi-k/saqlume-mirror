@@ -138,6 +138,7 @@ final class DeviceLeaseRepositoryTests: XCTestCase {
         defer { fixture.remove() }
         try await connection.executeScript(
             """
+            ALTER TABLE process_membership DROP COLUMN own;
             ALTER TABLE device_leases DROP COLUMN furthest;
             PRAGMA user_version = 28;
             INSERT INTO device_leases (device, platform, holder_kind, until, taken_at)
@@ -207,6 +208,7 @@ final class DeviceLeaseRepositoryTests: XCTestCase {
         defer { fixture.remove() }
         try await connection.executeScript(
             """
+            ALTER TABLE process_membership DROP COLUMN own;
             ALTER TABLE device_leases DROP COLUMN furthest;
             ALTER TABLE device_lease_queue DROP COLUMN among;
             PRAGMA user_version = 27;

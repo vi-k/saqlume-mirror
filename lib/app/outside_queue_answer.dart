@@ -13,6 +13,8 @@ final class OutsideAnswer {
     this.waiting = const [],
     this.moreWaiting = false,
     this.cut = false,
+    this.unshownRunning = 0,
+    this.unshownWaiting = 0,
   });
 
   /// Throws [OutsideShapeFault].
@@ -51,6 +53,8 @@ final class OutsideAnswer {
       cut:
           running.length + waiting.length > maximumJobs ||
           places.length > maximumPlaces,
+      unshownRunning: running.length - goes.length,
+      unshownWaiting: waiting.length - stands.length,
     );
   }
 
@@ -72,6 +76,14 @@ final class OutsideAnswer {
 
   /// The command told of more than is shown.
   final bool cut;
+
+  /// How many jobs told of are not among [running] and [waiting].
+  final int unshownRunning;
+  final int unshownWaiting;
+
+  /// How many the command told of, shown or not.
+  int get runningInAll => running.length + unshownRunning;
+  int get waitingInAll => waiting.length + unshownWaiting;
 
   bool get empty => running.isEmpty && waiting.isEmpty && !moreWaiting;
 

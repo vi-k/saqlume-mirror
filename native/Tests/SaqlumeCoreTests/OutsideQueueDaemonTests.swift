@@ -145,7 +145,15 @@ final class OutsideQueueDaemonTests: QueueDaemonCase {
         await running.daemon.runSamplingCycle()
         try await allow("ci", "a")
         let told = await note()
-        XCTAssertTrue(told?.contains("the owner allowed it: queue ci is shown") == true, told ?? "nil")
+        XCTAssertTrue(told?.contains("the owner allowed it: queue ci is shown in saqlume's window") == true, told ?? "nil")
+    }
+
+    /// The owner may keep the block in another tab, where these words are
+    /// read just the same.
+    func testTheRefusalAllowsForAMovedBlock() {
+        let told = QueueRefusal.ownerPress("ci", command: line, own: true).routeFailureMessage
+        XCTAssertTrue(told.contains("in the Queues tab of saqlume's window unless the owner moved the block"), told)
+        XCTAssertTrue(told.contains(line), told)
     }
 
     // MARK: - Parts

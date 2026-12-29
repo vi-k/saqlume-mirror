@@ -9,8 +9,9 @@ import 'held_view.dart';
 
 /// The button of the views of the tasks held and in progress (task 237), in
 /// the bar of tabs over them and on an epic's tab: its sign draws the view it
-/// goes to — from the full one a list, from the compact one the lines — and
-/// the pointer over it names it; a press goes there ([HeldView.next]). In
+/// goes to — a list for the compact one, a grid for the line, the lines for
+/// the full one — and the pointer over it names it; a press goes there, round
+/// [views] ([HeldView.after]). In
 /// [colour]: its epic's words on its band, the quiet text elsewhere. The hand
 /// over it, and the ground the window's small buttons wear under the pointer
 /// ([HoverGround]) while it takes a press: «под указателем подсвечена» (the
@@ -19,30 +20,37 @@ class HeldViewButton extends StatelessWidget {
   const HeldViewButton({
     super.key,
     required this.view,
+    required this.views,
     required this.colour,
     this.onView,
   });
 
   final HeldView view;
+
+  /// The views of the place it stands in: [HeldView.ofProject] or
+  /// [HeldView.ofSession].
+  final List<HeldView> views;
   final Color colour;
   final ValueChanged<HeldView>? onView;
 
-  /// The sign of the view [view] goes to.
-  static IconData signOf(HeldView view) => switch (view) {
-    HeldView.full => Icons.format_list_bulleted,
-    HeldView.compact => Icons.menu,
+  /// The sign of the button that goes to [next].
+  static IconData signOf(HeldView next) => switch (next) {
+    HeldView.full => Icons.menu,
+    HeldView.compact => Icons.format_list_bulleted,
+    HeldView.line => Icons.apps,
   };
 
-  /// What the pointer over the button says in [view]: the view it goes to.
-  static String tipOf(AppLocalizations words, HeldView view) =>
-      switch (view.next) {
-        HeldView.full => words.heldViewFull,
-        HeldView.compact => words.heldViewCompact,
-      };
+  /// What the pointer over the button that goes to [next] says.
+  static String tipOf(AppLocalizations words, HeldView next) => switch (next) {
+    HeldView.full => words.heldViewFull,
+    HeldView.compact => words.heldViewCompact,
+    HeldView.line => words.heldViewLine,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final tip = tipOf(AppLocalizations.of(context)!, view);
+    final next = view.after(views);
+    final tip = tipOf(AppLocalizations.of(context)!, next);
     final pressed = onView;
     final VoidCallback? press = pressed == null
         ? null
@@ -50,13 +58,13 @@ class HeldViewButton extends StatelessWidget {
             Act(
               OwnerAction.conversationView,
               what: ActOf.heldItem,
-              to: view.next,
+              to: next,
             ),
-            () => pressed(view.next),
+            () => pressed(next),
           );
     final sign = SizedBox.square(
       dimension: WindowMeasure.of(context)(rowMarkWidth),
-      child: Icon(signOf(view), size: 15, color: colour),
+      child: Icon(signOf(next), size: 15, color: colour),
     );
     // Speech says the tip and presses it as a pointer does: the press of
     // what it holds goes with what that says (finding 3 of the review of

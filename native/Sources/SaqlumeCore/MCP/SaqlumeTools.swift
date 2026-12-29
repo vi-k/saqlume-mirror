@@ -494,16 +494,26 @@ enum SaqlumeTools {
         showQueueTool,
     ]
 
+    /// What the command of `show_queue` prints: the example of saqlume's
+    /// README, which a session in another project has nowhere to read.
+    static let queueStateExample =
+        #"{"saqlume_queue": 1, "running": [{"id": "82", "title": "make test", "place": "mac2", "#
+        + #""sent": "2026-12-29T09:02:11Z", "folder": "~/app", "session": {"agent": "claude", "#
+        + #""id": "7f65f2e6-b31f-4487-9984-b45400ddb252", "name": "app-12"}}], "#
+        + #""waiting": [{"id": "83", "title": "make bench", "place": null}], "#
+        + #""places": [{"name": "mac", "busy": false}, {"name": "mac2", "busy": true}], "more_waiting": false}"#
+
     private static let showQueueTool = tool(
         "show_queue",
         "Has saqlume show the owner a queue it does not keep, such as a build server's: command is a line for sh "
-            + "that prints the queue's state as JSON, in the shape saqlume's README tells under «Queues kept "
-            + "elsewhere». The window runs it every few seconds, only while the owner sees the block. One for the "
-            + "whole computer, whatever the project. Only the owner's press in the Queues tab of saqlume's window "
-            + "allows it, no words do: the call is refused with queue_owner_press till then; tell them the command "
-            + "whole and where the proposal is. The same call after the press says it is allowed. Another command "
-            + "under the name changes it, remove: true shows it no more, by a press too. Run the command yourself "
-            + "first and see that it prints what is asked.",
+            + "that prints the queue's state as JSON, in the shape command's description tells. The "
+            + "window runs it every few seconds, only while the owner sees the block. One for the whole computer, "
+            + "whatever the project. Only the owner's press in the block of queues kept elsewhere "
+            + "(in the Queues tab of saqlume's window, unless they moved it) allows it, no words do: the call is "
+            + "refused with queue_owner_press till then; tell them the command whole and where "
+            + "the proposal is. The same call after the press says it is allowed. Another command under the name "
+            + "changes it, remove: true shows it no more, by a press too. Run the command yourself first and see "
+            + "that it prints what is asked.",
         properties: [
             "name": .object([
                 "type": .string("string"), "pattern": .string("^[a-z][a-z0-9-]{0,39}$"),
@@ -515,7 +525,14 @@ enum SaqlumeTools {
                     "One line for sh, started in the home folder with the PATH of the owner's terminal. Exit code 0 "
                         + "with the JSON; 75 when the queue cannot be reached now and that passes by itself; any other "
                         + "is an error, shown with the last line of stderr. No secrets in it: the owner's screen "
-                        + "shows it. Not with remove."),
+                        + "shows it. Not with remove. It prints one JSON object: \(queueStateExample). Needed are "
+                        + "saqlume_queue, running, waiting, and a job's id and title; leave out what it does not "
+                        + "know. waiting stands in the order the jobs will go, and more_waiting: true says that others "
+                        + "it cannot list may stand before them. A job's place is where it runs or asks to run, null "
+                        + "when any will do; places says which are busy. sent carries its time zone; session is the "
+                        + "one that sent the job: claude or codex, and the id that agent gave it. It has 20 seconds and "
+                        + "256 KiB. If the program prints its queue in another shape, give a script that turns it "
+                        + "into this one."),
             ]),
             "remove": .object([
                 "type": .string("boolean"), "description": .string("true to show the queue no more."),

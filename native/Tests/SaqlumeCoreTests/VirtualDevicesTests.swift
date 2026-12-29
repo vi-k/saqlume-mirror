@@ -87,4 +87,19 @@ final class VirtualDevicesTests: XCTestCase {
             ["qemu-system-aarch64", "-avd", "Pixel_4"]
         )
     }
+
+    func testASimulatorIsNamedByItsOwnFile() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("devices-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let id = UUID().uuidString
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent(id), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["name": "iPad Air"], format: .binary, options: 0)
+            .write(to: folder.appendingPathComponent("\(id)/device.plist"))
+
+        XCTAssertEqual(VirtualDevices.simulatorName(id, devices: folder), "iPad Air")
+        XCTAssertNil(VirtualDevices.simulatorName(UUID().uuidString, devices: folder))
+        XCTAssertNil(VirtualDevices.simulatorName("../\(id)", devices: folder))
+    }
 }

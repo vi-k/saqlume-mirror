@@ -77,6 +77,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case setDeviceLease = "set_device_lease"
     case dropDeviceLease = "drop_device_lease"
     case seizeDeviceLease = "seize_device_lease"
+    case shutDownDevice = "shut_down_device"
     case handOverDeviceLease = "hand_over_device_lease"
     case takeLeaseNotice = "take_lease_notice"
     case grantNoticeTake = "grant_notice_take"
@@ -158,6 +159,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case setLoadHold = "set_load_hold"
     case setLoadOrder = "set_load_order"
     case stopLoadRun = "stop_load_run"
+    case stopRoutineRun = "stop_routine_run"
     case pauseLoadRun = "pause_load_run"
     case routinePauseRun = "routine_pause_run"
     case routineReturnAnswer = "routine_return_answer"
@@ -215,7 +217,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .prepareIosDevice, .pairIosDevice,
              .captureScreen, .describeApp, .describeCaller, .runInApp, .describeRun, .stopRun,
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
-             .seizeDeviceLease, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
+             .seizeDeviceLease, .shutDownDevice, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
              .checkTurnEnd,
              .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
              // Waits for a program's answer, up to `LimitsProbe.patience`.
@@ -247,7 +249,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // The owner's stop reads the process table for the run's tree
              // and waits for the wrapper's line to be written before the
              // signals (`LiveHelperDaemon+LoadDesk.swift`).
-             .stopLoadRun,
+             .stopLoadRun, .stopRoutineRun,
              // So does his pause, which answers once the tree stands.
              .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
              // An agent's read of the queue: it finds its caller in the
@@ -723,6 +725,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The owner takes a phone a session holds, now and past the queue. See
     /// `docs/records/2026-11-06-lease-handover-design.md`.
     case seizeDeviceLease(device: String)
+    /// The owner turns off a simulator or an emulator from the load block
+    /// (task 606). [lease] is when the lease their question named was taken,
+    /// nil for a device nobody held: another lease by now refuses the press.
+    case shutDownDevice(device: String, lease: Date?)
     /// The owner asks the session holding a phone to finish, after which the
     /// phone goes to him or to the next in line.
     case handOverDeviceLease(device: String, to: HandoverTarget)
@@ -1080,6 +1086,8 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setLoadOrder(tokens: [String], queue: QueueKey? = nil)
     /// The owner stops the run holding the place of `token`.
     case stopLoadRun(token: String, queue: QueueKey? = nil)
+    /// The owner stops the command of a routine's run, whole (task 606).
+    case stopRoutineRun(project: String, run: String)
     /// The owner pauses the run of `token` or lets it go on (task 152).
     case pauseLoadRun(token: String, paused: Bool)
     /// The same of the command of `run`, periodic task `number`'s: it stands
@@ -1188,6 +1196,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .setDeviceLease: .setDeviceLease
         case .dropDeviceLease: .dropDeviceLease
         case .seizeDeviceLease: .seizeDeviceLease
+        case .shutDownDevice: .shutDownDevice
         case .handOverDeviceLease: .handOverDeviceLease
         case .takeLeaseNotice: .takeLeaseNotice
         case .grantNoticeTake: .grantNoticeTake
@@ -1267,6 +1276,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .setLoadHold: .setLoadHold
         case .setLoadOrder: .setLoadOrder
         case .stopLoadRun: .stopLoadRun
+        case .stopRoutineRun: .stopRoutineRun
         case .pauseLoadRun: .pauseLoadRun
         case .routinePauseRun: .routinePauseRun
         case .routineReturnAnswer: .routineReturnAnswer

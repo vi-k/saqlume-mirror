@@ -135,6 +135,7 @@ void main() {
     await mouse.up();
     await tester.pumpAndSettle();
     expect(opened.window.layout.blocksOf(PanelTab.queues), [
+      CompactBlockKind.machineLoad,
       CompactBlockKind.deviceQueues,
       CompactBlockKind.outsideQueues,
       CompactBlockKind.processes,
@@ -168,7 +169,14 @@ void main() {
   });
 
   testWidgets('with no queue the runs have no height to take', (tester) async {
-    final opened = await open(tester, queues: const []);
+    final opened = await open(
+      tester,
+      queues: const [],
+      layout: WindowLayout.initial.carriedToTab(
+        CompactBlockKind.machineLoad,
+        PanelTab.health,
+      ),
+    );
     expect(find.text('Queues · app'), findsOneWidget);
     await onRuns(tester);
     expect(find.byKey(const ValueKey('block-tall')), findsNothing);

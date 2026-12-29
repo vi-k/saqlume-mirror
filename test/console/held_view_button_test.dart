@@ -13,7 +13,11 @@ import 'package:saqlume/panel/compact_block.dart' show HoverGround;
 void main() {
   final button = find.byType(HeldViewButton);
   late HeldView view;
-  setUp(() => view = HeldView.full);
+  late List<HeldView> views;
+  setUp(() {
+    view = HeldView.full;
+    views = HeldView.ofSession;
+  });
 
   Future<void> show(
     WidgetTester tester, {
@@ -35,6 +39,7 @@ void main() {
           child: StatefulBuilder(
             builder: (context, setState) => HeldViewButton(
               view: view,
+              views: views,
               colour: Colors.white,
               onView: dead ? null : (next) => setState(() => view = next),
             ),
@@ -44,16 +49,27 @@ void main() {
     ),
   );
 
-  testWidgets('two presses go round the views, the button standing still', (
-    tester,
-  ) async {
-    await show(tester);
-    final at = tester.getRect(button);
-    for (final next in [HeldView.compact, HeldView.full]) {
-      await tester.tapAt(at.center, kind: PointerDeviceKind.mouse);
-      await tester.pumpAndSettle();
-      expect(view, next);
-      expect(tester.getRect(button), at);
+  // «в Беседе нужно вернуть режим "В строку". только в Беседе» (the owner,
+  // 2026-12-29, task 608).
+  testWidgets("presses go round a Conversation's three views and a project's "
+      'two, the button standing still', (tester) async {
+    const full = HeldView.full;
+    const compact = HeldView.compact;
+    for (final (of, round) in [
+      (HeldView.ofSession, [compact, HeldView.line, full, compact]),
+      (HeldView.ofProject, [compact, full, compact]),
+    ]) {
+      view = full;
+      views = of;
+      await tester.pumpWidget(const SizedBox.shrink());
+      await show(tester);
+      final at = tester.getRect(button);
+      for (final next in round) {
+        await tester.tapAt(at.center, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(view, next, reason: '$of');
+        expect(tester.getRect(button), at);
+      }
     }
   });
 
@@ -66,6 +82,7 @@ void main() {
     await show(tester);
     for (final (tip, next) in [
       ('Compact', HeldView.compact),
+      ('In a line', HeldView.line),
       ('In full', HeldView.full),
     ]) {
       final said = find.semantics.byLabel(tip);
@@ -83,10 +100,10 @@ void main() {
   testWidgets("the button's sign and tip name the view it goes to, in "
       'English and in Russian', (tester) async {
     for (final (locale, tips) in [
-      (const Locale('en'), ['Compact', 'In full']),
-      (const Locale('ru'), ['Компактно', 'Полностью']),
+      (const Locale('en'), ['Compact', 'In a line', 'In full']),
+      (const Locale('ru'), ['Компактно', 'В строку', 'Полностью']),
     ]) {
-      for (final (index, of) in HeldView.values.indexed) {
+      for (final (index, of) in HeldView.ofSession.indexed) {
         view = of;
         await tester.pumpWidget(const SizedBox.shrink());
         await show(tester, locale: locale);
@@ -98,7 +115,10 @@ void main() {
         final sign = tester.widget<Icon>(
           find.descendant(of: button, matching: find.byType(Icon)),
         );
-        expect(sign.icon, [Icons.format_list_bulleted, Icons.menu][index]);
+        expect(
+          sign.icon,
+          [Icons.format_list_bulleted, Icons.apps, Icons.menu][index],
+        );
       }
     }
   });

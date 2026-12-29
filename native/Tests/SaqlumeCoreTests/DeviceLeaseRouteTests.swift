@@ -53,6 +53,11 @@ final class DeviceLeaseRouteTests: XCTestCase {
             (.setDeviceLease, ["device": .string(Self.phone)], .setDeviceLease(device: Self.phone)),
             (.dropDeviceLease, ["device": .string(Self.phone)], .dropDeviceLease(device: Self.phone)),
             (.seizeDeviceLease, ["device": .string(Self.phone)], .seizeDeviceLease(device: Self.phone)),
+            (.shutDownDevice, ["device": .string("Pixel_9"), "lease": .null],
+             .shutDownDevice(device: "Pixel_9", lease: nil)),
+            (.shutDownDevice, [
+                "device": .string("Pixel_9"), "lease": .string(ProtocolCodec.wireMoment(Self.now)),
+            ], .shutDownDevice(device: "Pixel_9", lease: Self.now)),
             (.handOverDeviceLease, ["device": .string(Self.phone), "to": .string("owner")],
              .handOverDeviceLease(device: Self.phone, to: .owner)),
             (.handOverDeviceLease, ["device": .string(Self.phone), "to": .string("queue")],
@@ -163,6 +168,8 @@ final class DeviceLeaseRouteTests: XCTestCase {
             (.dropDeviceLease, [:]),
             (.dropDeviceLease, ["device": .string(Self.phone), "extra": .bool(true)]),
             (.seizeDeviceLease, [:]),
+            (.shutDownDevice, ["device": .string(Self.phone)]),
+            (.shutDownDevice, ["device": .string(Self.phone), "lease": .string("noon")]),
             (.seizeDeviceLease, ["device": .string(Self.phone), "extra": .bool(true)]),
             (.takeLeaseNotice, ["device": .string(Self.phone), "vendor": .string("claude")]),
             (.takeLeaseNotice, [
@@ -3629,6 +3636,166 @@ final class DeviceLeaseRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    // MARK: - Turning a device off (task 606)
+
+    private static let avd = "Pixel_9"
+    private static let qemu = ProcessSnapshot(
+        identity: ProcessIdentity(pid: 7_700, startTime: 1_000_000, uid: getuid()), parentPID: 1,
+        resolvedExecutablePath: "/sdk/emulator/qemu/darwin-aarch64/qemu-system-aarch64", cwd: nil,
+        cpuPercent: MachineCPUShare(percent: 0), residentBytes: 0, basename: "qemu-system-aarch64")
+
+    /// What the shutter was asked, and its answer held back until the case
+    /// lets it go.
+    private final class HeldShutter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [DeviceShutTarget] = []
+        private let gate = DispatchSemaphore(value: 0)
+        let failure: DeviceShutter.Failure?
+
+        init(failure: DeviceShutter.Failure? = nil) { self.failure = failure }
+
+        var targets: [DeviceShutTarget] { lock.withLock { asked } }
+        func letGo() { gate.signal() }
+        var shutter: DeviceShutter {
+            DeviceShutter { [self] target in
+                lock.withLock { asked.append(target) }
+                gate.wait()
+                if let failure { throw failure }
+            }
+        }
+    }
+
+    private static func take(_ running: RunningDaemon, by session: String, _ agent: ProcessIdentity) async throws {
+        let desk = try XCTUnwrap(running.daemon.deviceLeaseDesk)
+        _ = try await desk.take(
+            LeasablePhone(key: avd, platform: .android, names: [avd], title: avd, connected: true),
+            by: .session(vendor: .codex, sessionID: session), process: agent, for: nil, apps: nil, queue: false)
+    }
+
+    private static func settled(_ daemon: LiveHelperDaemon, _ wanted: [DeviceShutdown]?) async throws {
+        for _ in 0..<200 {
+            if await daemon.deviceShutdowns.shown == wanted { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let shown = await daemon.deviceShutdowns.shown
+        XCTAssertEqual(shown, wanted)
+    }
+
+    /// The device is the owner's while it goes down, so the queue does not
+    /// get it; the session is told in its box and by the answer; the owner's
+    /// lease ends with the device, and the note is still found after that.
+    func testTheOwnerTurnsOffADeviceASessionHolds() async throws {
+        let fixture = try Self.fixture(emulator: true)
+        defer { fixture.remove() }
+        let held = HeldShutter()
+        fixture.deviceShutter = held.shutter
+        let running = try await Self.start(fixture)
+        let window = RequestContext(callerIdentity: Self.window.identity)
+        try await Self.take(running, by: Self.sessionB, Self.agentB.identity)
+        let desk = try XCTUnwrap(running.daemon.deviceLeaseDesk)
+        let taken = await desk.snapshot().leases.first?.takenAt
+
+        let answer = try await running.daemon.handle(.shutDownDevice(device: Self.avd, lease: taken), context: window)
+
+        XCTAssertEqual(answer.type, "device_shutting_down")
+        guard case let .string(notice) = answer.payload["notice"] else { return XCTFail("no notice") }
+        XCTAssertTrue(notice.contains(Self.avd))
+        XCTAssertEqual(answer.payload["notice_session_id"], .string(Self.sessionB))
+        let box = try await Self.box(running)
+        XCTAssertEqual(box.read(vendor: .codex, sessionID: Self.sessionB), notice)
+        let going = await running.daemon.shared.snapshot()?.deviceShutdowns
+        XCTAssertEqual(going, [DeviceShutdown(device: Self.avd)])
+        let holders = await desk.snapshot().leases.map(\.holder)
+        XCTAssertEqual(holders, [.owner])
+
+        held.letGo()
+        try await Self.settled(running.daemon, nil)
+        for _ in 0..<200 where await !desk.snapshot().leases.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let left = await desk.snapshot().leases
+        XCTAssertEqual(left, [])
+        XCTAssertEqual(held.targets, [.emulator(ports: [], processes: [Self.qemu.identity])])
+        let found = try await running.daemon.handle(
+            .takeLeaseNotice(
+                device: Self.avd, holder: .session(vendor: .codex, sessionID: Self.sessionB),
+                process: Self.agentB.identity, back: nil), context: window)
+        XCTAssertEqual(found.payload["notice"], .string(notice))
+        await running.runtime.shutdown()
+    }
+
+    /// The holder changed while the owner read the question, and nothing is
+    /// touched: the window asks anew with the new name.
+    func testAnotherLeaseThanTheOneAskedAboutRefusesTheShutdown() async throws {
+        let fixture = try Self.fixture(emulator: true)
+        defer { fixture.remove() }
+        let held = HeldShutter()
+        fixture.deviceShutter = held.shutter
+        let running = try await Self.start(fixture)
+        let window = RequestContext(callerIdentity: Self.window.identity)
+        try await Self.take(running, by: Self.sessionB, Self.agentB.identity)
+
+        for lease in [nil, Self.now.addingTimeInterval(-900)] as [Date?] {
+            let code = await Self.failureCode {
+                try await running.daemon.handle(.shutDownDevice(device: Self.avd, lease: lease), context: window)
+            }
+            XCTAssertEqual(code, "lease_changed")
+        }
+
+        XCTAssertEqual(held.targets, [])
+        let holders = await running.daemon.deviceLeaseDesk?.snapshot().leases.map(\.holder)
+        XCTAssertEqual(holders, [.session(vendor: .codex, sessionID: Self.sessionB)])
+        await running.runtime.shutdown()
+    }
+
+    /// A device that does not go says so in the snapshot, and is nobody's
+    /// again all the same.
+    func testADeviceThatDoesNotGoIsNobodysAndSaysSo() async throws {
+        let fixture = try Self.fixture(emulator: true)
+        defer { fixture.remove() }
+        let held = HeldShutter(failure: .stillRunning)
+        fixture.deviceShutter = held.shutter
+        let running = try await Self.start(fixture)
+        let window = RequestContext(callerIdentity: Self.window.identity)
+
+        let answer = try await running.daemon.handle(.shutDownDevice(device: Self.avd, lease: nil), context: window)
+        XCTAssertNil(answer.payload["notice"], "nobody held it")
+        held.letGo()
+
+        try await Self.settled(running.daemon, [DeviceShutdown(device: Self.avd, failed: true)])
+        for _ in 0..<200 where await running.daemon.deviceLeaseDesk?.snapshot().leases.isEmpty == false {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let left = await running.daemon.deviceLeaseDesk?.snapshot().leases
+        XCTAssertEqual(left, [])
+        await running.runtime.shutdown()
+    }
+
+    /// A phone and a device that does not run are not turned off, and an
+    /// agent turns off nothing.
+    func testOnlyTheOwnerTurnsOffAndOnlyAVirtualDevice() async throws {
+        let fixture = try Self.fixture(emulator: true)
+        defer { fixture.remove() }
+        let running = try await Self.start(fixture)
+        let window = RequestContext(callerIdentity: Self.window.identity)
+        func code(_ device: String, _ context: RequestContext) async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(.shutDownDevice(device: device, lease: nil), context: context)
+            }
+        }
+        let phone = await code(Self.phone, window)
+        let agent = await code(Self.avd, Self.callerA)
+        let routine = await Self.failureCode {
+            try await running.daemon.handle(.stopRoutineRun(project: "/p", run: "r"), context: Self.callerA)
+        }
+        let unknown = await Self.failureCode {
+            try await running.daemon.handle(.stopRoutineRun(project: "/p", run: "r"), context: window)
+        }
+        XCTAssertEqual(phone, "no_such_device")
+        XCTAssertEqual(agent, "owner_only")
+        XCTAssertEqual(routine, "owner_only")
+        XCTAssertEqual(unknown, "unknown_load_run")
+        await running.runtime.shutdown()
+    }
+
     // MARK: - The snapshot field
 
     func testASnapshotWithoutLeasesReadsAsNone() throws {
@@ -4210,14 +4377,15 @@ final class DeviceLeaseRouteTests: XCTestCase {
     /// (`FixtureSessionFiles.set(loaded:)`).
     private static func fixture(
         monitoring: Bool = true, claudeTools: Bool = true, language: AppLanguage = .system,
-        sharedServer: Bool = false, secondClaude: Bool = false
+        sharedServer: Bool = false, secondClaude: Bool = false, emulator: Bool = false
     ) throws -> DaemonFixture {
         let fixture = try DaemonFixture(
             settings: Settings(sleepMode: .off, monitoringEnabled: monitoring, language: language),
             processes: [[agentA, scriptA, agentB, scriptB, agentC, scriptC, stranger, window]
                 + (claudeTools ? [mcpC] : []) + (sharedServer ? [codexServer] : [])
-                + (secondClaude ? [agentD, scriptD] : [])]
+                + (secondClaude ? [agentD, scriptD] : []) + (emulator ? [qemu] : [])]
         )
+        if emulator { fixture.commandLines[qemu.identity.pid] = ["qemu-system-aarch64", "-avd", avd] }
         fixture.sessionMetadataByPID = [
             agentA.identity.pid: AgentSessionMetadata(name: "lease-a", reportedState: nil, sessionID: sessionA),
             agentB.identity.pid: AgentSessionMetadata(name: "lease-b", reportedState: nil, sessionID: sessionB),

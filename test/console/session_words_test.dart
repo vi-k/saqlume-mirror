@@ -3499,7 +3499,7 @@ void main() {
 
       testWidgets("an epic's band 26 points high in every view, its title in "
           'the middle of it', (tester) async {
-        for (final view in HeldView.values) {
+        for (final view in HeldView.ofProject) {
           await show(tester, epicOfSix(), view: view);
           final band = tester.getRect(key('held-207-band'));
           expect(band.height, 26, reason: '$view');
@@ -3681,7 +3681,7 @@ void main() {
         'stand in each', (tester) async {
       Rect? lineAt;
       double? under;
-      for (final view in HeldView.values) {
+      for (final view in HeldView.ofProject) {
         await show(tester, epicOfSix(), view: view);
         for (final line in [
           'session-words-overall',
@@ -3742,7 +3742,7 @@ void main() {
     // Task 567: as on «In progress», which draws them too.
     testWidgets("an epic's band and a release's have their pill at work and "
         'waiting, and their sign', (tester) async {
-      for (final view in HeldView.values) {
+      for (final view in HeldView.ofProject) {
         await show(
           tester,
           _Held([
@@ -4056,7 +4056,7 @@ void main() {
       // its title, its number and its stages are worked out from it. One of
       // a block of its own colour keeps it, as above.
       for (final brightness in Brightness.values) {
-        for (final view in HeldView.values) {
+        for (final view in HeldView.ofProject) {
           testWidgets('in an epic of its own colour a step on, in the '
               '${view.name} view, ${brightness.name}', (tester) async {
             await show(
@@ -4122,7 +4122,7 @@ void main() {
       // The frame stands inside the plate: a plate in its epic is as large
       // as one of no epic with the same words, and holds them where it did.
       testWidgets('as large as a solid plate, in every view', (tester) async {
-        for (final view in HeldView.values) {
+        for (final view in HeldView.ofProject) {
           await show(tester, epicAndOne(), view: view, colours: colours);
           Rect plate(int n) => tester.getRect(key('held-$n-plate'));
           final inside = plate(80);
@@ -4309,11 +4309,11 @@ void main() {
       expect(find.textContaining('!'), findsNothing);
     });
 
-    // Its stage now in the calling colour, in every view.
+    // Its stage now in the calling colour, in both views of its plate.
     testWidgets('a task waiting for the owner calls by its stage now', (
       tester,
     ) async {
-      for (final view in HeldView.values) {
+      for (final view in HeldView.ofProject) {
         await show(
           tester,
           _Held([
@@ -4323,12 +4323,22 @@ void main() {
         );
         final brightness = Theme.of(tester.element(key('held-header')))
             .brightness;
-        final of = switch (view) {
-          HeldView.full => 'held-80-stage-build',
-          HeldView.compact => 'held-80-cell-build',
-        };
+        final of = view == HeldView.full
+            ? 'held-80-stage-build'
+            : 'held-80-cell-build';
         expect(fill(tester, of), markCalling(brightness), reason: '$view');
       }
+    });
+
+    testWidgets('a task waiting for the owner calls by its stage in a line '
+        'too', (tester) async {
+      await showLine(
+        tester,
+        _Held([held(80, 'the header', state: 'WAITS FOR YOU', calling: true)]),
+      );
+      final brightness = Theme.of(tester.element(key('held-header')))
+          .brightness;
+      expect(fill(tester, 'held-80-line-stage'), markCalling(brightness));
     });
 
     // The rule of the share moved from the line of the console to the
@@ -4411,7 +4421,7 @@ void main() {
       addTearDown(tester.view.reset);
       Future<void> press(Offset at) =>
           tester.tapAt(at, kind: PointerDeviceKind.mouse);
-      for (final view in HeldView.values) {
+      for (final view in HeldView.ofProject) {
         await show(tester, epicOfSix(long: true), view: view);
         for (final n in [246, 237]) {
           opened.clear();
@@ -4727,7 +4737,7 @@ void main() {
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           for (final long in [false, true]) {
-            for (final view in HeldView.values) {
+            for (final view in HeldView.ofProject) {
               await show(
                 tester,
                 epicOfSix(long: long),

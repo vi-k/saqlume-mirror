@@ -1295,6 +1295,13 @@ actor RoutineDesk {
     var runsCommands: Bool { !running.isEmpty }
     var goingRuns: Set<RunKey> { Set(running.keys) }
 
+    /// The root of each command going and its task's title, those taken up
+    /// from the helper before among them: they are not under this helper, so
+    /// nothing else names them (task 606).
+    func roots() -> [RunKey: (root: ProcessIdentity, title: String)] {
+        running.compactMapValues { command in command.identity.map { ($0, command.title) } }
+    }
+
     /// Whether the gate is to be read: an open task runs only while the
     /// owner is away, or a run goes — its schedule taken off midway, it would
     /// stand or run lowered for ever.

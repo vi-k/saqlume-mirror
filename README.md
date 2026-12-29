@@ -64,25 +64,26 @@ right is one panel with a column of tab buttons at the window's edge:
 **Health** with the alerts, the charts, the processes and the phones,
 **Explorer** with the files of the console's folder, **Source Control** with
 the worktrees, the changed files and git, **Tracker** with the tasks of the
-console's project, **Routines** with its routines and **Queues** with its
-queues, the heavy runs and the queues for the devices. The Source Control and
-Tracker buttons count the changed files and the open tasks, the Routines button
-the routines waiting for you or for your **Allow**, the Queues button the
-commands waiting for a place. A button opens its tab, and the open tab's button
-folds the panel away and brings it back. So do ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S and ⌃⌘U,
-also under **View → Panels**. Each project remembers its own tab. Drag a block
-by its heading to move it up, down, to the Agents panel or onto a tab's button,
-where the tab opens if you hold it a moment; the card that opens beside the
-heading moves it too. A click on the heading folds the block. The project's
-queues stay at the bottom of their tab: of them you move the queues among
-themselves (see **Project queues**). The two arrows that show in the heading
-under the pointer give the block the whole height of the panel and leave the
-others their headings; a click on another heading moves the height there, and
-the same arrows bring every block back as it stood. Each project remembers how
-you left the blocks of Explorer, Source Control, Tracker and Routines. The
-Agents panel always stays. Closing the window leaves saqlume running: click its
-Dock icon to bring the window back. To have saqlume start with your Mac, use
-**Open at login** in the same section of the settings.
+console's project, **Routines** with its routines and **Queues** with the load
+of the machine, the project's queues, the heavy runs and the queues for the
+devices. The Source Control and Tracker buttons count the changed files and the
+open tasks, the Routines button the routines waiting for you or for your
+**Allow**, the Queues button the commands waiting for a place. A button opens
+its tab, and the open tab's button folds the panel away and brings it back. So
+do ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S and ⌃⌘U, also under **View → Panels**. Each project
+remembers its own tab. Drag a block by its heading to move it up, down, to the
+Agents panel or onto a tab's button, where the tab opens if you hold it a
+moment; the card that opens beside the heading moves it too. A click on the
+heading folds the block. The project's queues stay at the bottom of their tab:
+of them you move the queues among themselves (see **Project queues**). The two
+arrows that show in the heading under the pointer give the block the whole
+height of the panel and leave the others their headings; a click on another
+heading moves the height there, and the same arrows bring every block back as
+it stood. Each project remembers how you left the blocks of Explorer, Source
+Control, Tracker and Routines. The Agents panel always stays. Closing the
+window leaves saqlume running: click its Dock icon to bring the window back. To
+have saqlume start with your Mac, use **Open at login** in the same section of
+the settings.
 
 **A project outside git.** Where neither the project's folder nor the one its
 session works in is in a git repository, the Source Control tab holds no blocks
@@ -425,8 +426,8 @@ works on to wait on its own, one on review only on your word, and an epic's
 lead an open task of its epic. A waiting task keeps its stage and stands in the
 Backlog, no session takes or moves it, and its epic does not close while it
 waits. Its card and tab name what it waits on, each number a link to its task,
-the tab as small plates with their stage or state, and a press on its pill
-opens the first. Once the last of them closes or is
+the tab as small plates with their important fields and their stage or state,
+and a press on its pill opens the first. Once the last of them closes or is
 removed, it is open again on its stage: the epic's lead hears of it, and with
 no lead to hear it the task stands in In Progress as **MAY GO ON** until a
 session takes it or you open its tab. **Lift the wait** in its card opens it
@@ -1483,42 +1484,45 @@ first, and folded it stays so for the session. With nothing else over the
 Conversation they stand there at once, with no **Done** over them and never
 folded. The done tasks of an epic shown are in its own **Done** instead, and
 one dropped is in the Archive alone. A button in the bar of tabs, there while
-the Conversation is shown, turns between two views, as in **In progress**: **In
-full**, as above; and **Compact**, each task in one line: the stages as small
-cells after the title with the stage now named, and a pill only when it says
-more than that the task is at work, a title too long for the line cut and the
-pointer on it showing the whole of it. A session starts in full while its tasks
-are of no epic, and compact with an epic; the view you turn to is kept for the
-session. A task the session let go of and another closed is not under **Done**.
-A file the Conversation names by its name alone is looked for in the folders of
-the tasks the session holds, then of those it let go of and those it closed;
-when several have it, a Command-click on it offers a menu of them. From the
-second answer on, `answers: 3` stands under them, and a click takes the
-Conversation to the first answer since your last message. The summary is there
-whenever the Conversation is shown, even before the session has said anything.
-At the end of a turn the agent may leave suggestions, messages you might send
-it next. Under the console they stand on the **Terminal** strip: a click sends
-one as it is, and a Command-click puts it into the console's prompt for you to
-finish. In the Conversation they stand under the agent's answer: a click sends
-one at once, after what you have written in the Conversation's prompt, and a
-Command-click puts it into that prompt. A draft the session left for you to
-finish (marked ✎ in the Conversation) a click only puts in. A command (`/…` or
-`!…`) goes to the agent alone: while one is in the Conversation's prompt or on
-its way, the other suggestions there take no click, and while the prompt holds
-anything else, the commands take none. A session may suggest a command for you
-to run, written `! command`: a click runs it in the agent's console as if you
-had typed it there, and one that cannot be undone the session leaves as a
-draft. The earlier ones go grey there and take only a Command-click, and one
-you chose goes grey in both places; wipe it from the Conversation's prompt
-unsent and its colour comes back. The ones that take no click now are fainter
-still. When a turn ended on an error and the agent left no suggestions after
-it, the window offers its own, **★ continue** and **try again**, under the
-error in the Conversation and on the **Terminal** strip, and they work the same
-way. A turn Claude Code cut itself, on a refused permission or for a reason of
-its own, leaves the same red entry where it broke off, which says why in the
-window's language. An address or a path in a suggestion opens nothing: the
-click is the suggestion's. A session that keeps working is reminded to update
-its step.
+the Conversation is shown, goes round three views: **In full**, as above;
+**Compact**, each task in one line: the stages as small cells after the title
+with the stage now named, and a pill only when it says more than that the task
+is at work, a title too long for the line cut and the pointer on it showing the
+whole of it; and **In a line**, the tasks one after another on short plates,
+each its number, its important fields and its stage now, a done one its state
+in the stage's place, the pointer on the number showing the title. **In
+progress** and an epic's tab have the first two alone. A session starts in full
+while its tasks are of no epic, and compact with an epic; the view you turn to
+is kept for the session. A task the session let go of and another closed is not
+under **Done**. A file the Conversation names by its name alone is looked for
+in the folders of the tasks the session holds, then of those it let go of and
+those it closed; when several have it, a Command-click on it offers a menu of
+them. From the second answer on, `answers: 3` stands under them, and a click
+takes the Conversation to the first answer since your last message. The summary
+is there whenever the Conversation is shown, even before the session has said
+anything. At the end of a turn the agent may leave suggestions, messages you
+might send it next. Under the console they stand on the **Terminal** strip: a
+click sends one as it is, and a Command-click puts it into the console's prompt
+for you to finish. In the Conversation they stand under the agent's answer: a
+click sends one at once, after what you have written in the Conversation's
+prompt, and a Command-click puts it into that prompt. A draft the session left
+for you to finish (marked ✎ in the Conversation) a click only puts in. A
+command (`/…` or `!…`) goes to the agent alone: while one is in the
+Conversation's prompt or on its way, the other suggestions there take no click,
+and while the prompt holds anything else, the commands take none. A session may
+suggest a command for you to run, written `! command`: a click runs it in the
+agent's console as if you had typed it there, and one that cannot be undone the
+session leaves as a draft. The earlier ones go grey there and take only a
+Command-click, and one you chose goes grey in both places; wipe it from the
+Conversation's prompt unsent and its colour comes back. The ones that take no
+click now are fainter still. When a turn ended on an error and the agent left
+no suggestions after it, the window offers its own, **★ continue** and **try
+again**, under the error in the Conversation and on the **Terminal** strip, and
+they work the same way. A turn Claude Code cut itself, on a refused permission
+or for a reason of its own, leaves the same red entry where it broke off, which
+says why in the window's language. An address or a path in a suggestion opens
+nothing: the click is the suggestion's. A session that keeps working is
+reminded to update its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a
@@ -2203,6 +2207,35 @@ app and the session. It means the guard let the command through, not that the
 app was installed: the command may have failed. Installs from Android Studio,
 Xcode or a terminal with no agent in it are not seen. saqlume keeps the last 30
 for each phone, for seven days.
+
+## What loads the machine
+
+The **Load** block, at the top of the **Queues** tab, shows everything saqlume
+runs that takes the processor and the memory, for every project at once. Its
+heading says how many cores and how much memory are taken on the whole machine,
+and the bar under it how the cores are shared: saqlume's part, everything
+else's, free.
+
+Each session has a row with its cores and memory, the busiest on top. It counts
+all that the session started and the simulator or emulator it holds, whoever
+turned that on. The mark before the row unfolds it: the heavy run by its name,
+the device, the programs. Quiet sessions share one row, **9 more sessions**,
+which unfolds too. Simulators and emulators nobody holds, what closed sessions
+left running, build daemons several sessions use, the commands of routines,
+your terminals and saqlume itself have rows of their own. The last row,
+**outside saqlume**, is the rest of the machine in one sum; a session you did
+not start from saqlume is in it. A number that cannot be told is a dash, not a
+zero.
+
+The card of a row has what can be done with it. A session, a run, a program or
+a routine's command can be stopped, after a question. A device can be asked
+for, taken, or turned off. Before it turns a simulator or an emulator off,
+saqlume says who holds it, until when, whether a run is on it and who gets it
+next; the session is told that you turned it off and not to turn it on again
+without your word. A phone is never turned off. Where there is no button, the
+card says why. The button in the heading holds the queue of heavy runs. A click
+on a session's name opens it. While the pointer is on the block, the rows stay
+where they are and only the numbers change.
 
 ## Heavy runs
 

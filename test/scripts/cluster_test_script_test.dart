@@ -67,7 +67,7 @@ case "$1" in
     cp -R . "$CASE/job-$2"
     (cd "$CASE/job-$2" && CASE_MAC="$2" HOME="$CASE/home" bash -c "$3")
     code=$?
-    mkdir -p cluster-out && cp -R "$CASE/job-$2/cluster-out/" cluster-out
+    mkdir -p cluster-out && cp -R "$CASE/job-$2/cluster-out/." cluster-out
     (cd "$CASE/job-$2" && find . -path '*/failures/*' -type f) |
       while read -r file; do
         mkdir -p "$(dirname "$file")" && cp "$CASE/job-$2/$file" "$file"

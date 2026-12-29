@@ -735,6 +735,15 @@ class LoadDeskRows {
           _stopButton(context, words, run, inCard: false),
   };
 
+  /// The presses on [run] as its card has them, for a card of another block.
+  List<Widget> cardPresses(BuildContext context, LoadRun run) {
+    final words = AppLocalizations.of(context)!;
+    return [
+      ?_pauseButton(context, words, run, inCard: true),
+      ?_stopButton(context, words, run, inCard: true),
+    ];
+  }
+
   /// The pause of a run that can stand, or the going on of one that something
   /// keeps; one that waits for a place alone has nothing to let go, and may be
   /// kept from going on. None for a run told to stop. At rest for one that
@@ -849,12 +858,15 @@ class LoadDeskRows {
   }
 
   /// The heading's button that holds the queue or lets it go, or the turning
-  /// of its press under way.
-  Widget? holdButton(BuildContext context) => switch (_hold(context)) {
+  /// of its press under way. [of] tells it from the same one of another block.
+  Widget? holdButton(
+    BuildContext context, {
+    String of = '',
+  }) => switch (_hold(context)) {
     null => null,
     (underWay: true, act: _, sign: _, tooltip: _, onPressed: _) =>
       SizedBox.fromSize(
-        key: Key('${_prefix}load-busy-hold'),
+        key: Key('$of${_prefix}load-busy-hold'),
         size: Size(
           WindowMeasure.of(context)(BlockAction.size.width),
           WindowMeasure.of(context)(BlockAction.size.height),
@@ -862,7 +874,7 @@ class LoadDeskRows {
         child: Center(child: _spinner(context)),
       ),
     final hold => BlockAction.sign(
-      key: Key('${_prefix}load-hold'),
+      key: Key('$of${_prefix}load-hold'),
       sign: AgentMark(hold.sign, size: 12),
       tooltip: hold.tooltip,
       act: hold.act,

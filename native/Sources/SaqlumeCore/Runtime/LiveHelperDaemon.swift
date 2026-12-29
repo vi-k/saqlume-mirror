@@ -369,6 +369,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// here so that no case asks the CoreDevice of the machine running it —
     /// the fixture hands in `CoreDeviceActions.absent`, a Mac without Xcode.
     let coreDevice: CoreDeviceActions
+    /// Turns off a simulator or an emulator (task 606).
+    let deviceShutter: DeviceShutter
 
     init(
         databaseRecovery: DatabaseRecovery = DatabaseRecovery(),
@@ -500,6 +502,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         virtualDevices: VirtualDevices = .live,
         iosActions: IosActions = IosActions(),
         coreDevice: CoreDeviceActions = CoreDeviceActions(),
+        deviceShutter: DeviceShutter? = nil,
         samplingSleep: @escaping Sleep = LiveHelperDaemonDependencies.defaultSleep,
         retentionSleep: @escaping Sleep = LiveHelperDaemonDependencies.defaultSleep,
         slowCycleThreshold: Duration = UnixSocketServer.defaultSlowRouteThreshold,
@@ -572,6 +575,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.virtualDevices = virtualDevices
         self.iosActions = iosActions
         self.coreDevice = coreDevice
+        self.deviceShutter = deviceShutter ?? .live(coreDevice)
         self.samplingSleep = samplingSleep
         self.retentionSleep = retentionSleep
         self.slowCycleThreshold = slowCycleThreshold
@@ -800,6 +804,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// every snapshot published (task 150): its own field, as every grant
     /// replaces `loadDeskShown` with the desk's bare state.
     var loadRunsShown: LoadRunsShown?
+    /// The load block's counting, and what its last cycle found (task 606).
+    var machineLoad = MachineLoadState()
+    var machineLoadShown: MachineLoad?
+    /// The virtual devices the owner turned off (task 606).
+    var deviceShutdowns = DeviceShutdowns()
     /// The watch of heavy runs past the queue between cycles.
     var loadRunWatch = LoadRunWatchState()
     /// The watch of places held for nothing between cycles (task 552).

@@ -94,7 +94,16 @@ struct LinuxRunTimes: RunTimeReading {
         return RunTimes(
             own: Double(stat.userTicks &+ stat.systemTicks) / ticks,
             reaped: Double(stat.reapedUserTicks &+ stat.reapedSystemTicks) / ticks,
-            waiting: Double(proc.waitedNanoseconds(of: identity.pid)) / 1_000_000_000)
+            waiting: Double(proc.waitedNanoseconds(of: identity.pid)) / 1_000_000_000,
+            privateBytes: proc.text("\(identity.pid)/statm").map { Self.privatePages($0) * system.pageSize } ?? 0)
+    }
+
+    /// `resident - shared` of a `statm` line, in pages: what is mapped from
+    /// files and shared memory is every process's that maps it.
+    static func privatePages(_ statm: String) -> UInt64 {
+        let fields = statm.split(separator: " ")
+        guard fields.count >= 3, let resident = UInt64(fields[1]), let shared = UInt64(fields[2]) else { return 0 }
+        return resident > shared ? resident - shared : 0
     }
 }
 

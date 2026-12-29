@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/agents/desk/run_book.dart' show spawnRun;
 import 'package:saqlume/app/outside_queue_command.dart';
 
 /// Real processes: what stands here is what the shell and the system do.
@@ -53,6 +54,30 @@ void main() {
       expect(said.trouble, trouble);
     });
   }
+
+  // Linux starts it by `setsid`, which this Mac has not: without it the
+  // command is the process itself all the same, and its signal comes bare.
+  test('a signal is told by the same code on Linux', () async {
+    final command = OutsideCommand.start(
+      r'kill -SEGV $$',
+      environment: {'PATH': '/usr/bin:/bin'},
+      folder: folder.path,
+      linux: true,
+      spawn:
+          (
+            program,
+            arguments, {
+            required workingDirectory,
+            required environment,
+          }) => spawnRun(
+            arguments.first,
+            arguments.sublist(1),
+            workingDirectory: workingDirectory,
+            environment: environment,
+          ),
+    );
+    expect((await command.said as OutsideEnded).code, 139);
+  });
 
   test('a command that is not there and one that does not read', () async {
     final missing = await start('no-such-command-604').said as OutsideEnded;

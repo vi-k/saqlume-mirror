@@ -4667,6 +4667,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(said(), isNot(opened));
       expect(said(), contains('Renamed'));
+
+      // No title stands on a plate of the line, and none of its words can be
+      // chosen: what another session calls a task lets go of nothing. The
+      // epic's band has its own, and a group opened moves what is under it.
+      window.setHeldViewOf('job:975e0f1b', HeldView.line);
+      await tester.pumpAndSettle();
+      final line = said();
+      expect(line, isNot(contains('Renamed')));
+      expect(line, isNot(contains('Item 33')));
+      expect(line, contains('Item 30'));
+      await tester.tap(groupOf(TrackerEpicGroup.pending));
+      await tester.pumpAndSettle();
+      expect(said(), isNot(line));
     });
 
     // The bar of an epic counts the tasks done by the list, the group by the
@@ -5466,6 +5479,7 @@ void main() {
         );
         for (final view in [
           HeldView.compact,
+          HeldView.line,
           HeldView.full,
           HeldView.compact,
         ]) {

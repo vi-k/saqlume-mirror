@@ -6,6 +6,7 @@ import 'host_sample.dart';
 import 'incident.dart';
 import 'limit_call.dart';
 import 'load_desk.dart';
+import 'machine_load.dart';
 import 'outside_queue.dart';
 import 'project_queue.dart';
 import 'protocol_values.dart';
@@ -144,7 +145,7 @@ class TopConsumer {
 
   String? get identity => pid == null || startedAt == null
       ? null
-      : 'process-$pid-${startedAt!.microsecondsSinceEpoch}';
+      : processIdentity((pid: pid!, startedAt: startedAt!));
 
   /// The row of the processes block this process is drawn in: two processes
   /// of one program are two rows and one name, unless they are of one
@@ -369,6 +370,8 @@ class Snapshot {
     this.settingAsks = const [],
     this.settingAsksMore = 0,
     this.loadDesk,
+    this.machineLoad,
+    this.deviceShutdowns = const {},
     this.queues,
     this.queueProposals = const [],
     this.outsideQueues = const [],
@@ -554,6 +557,13 @@ class Snapshot {
   /// the desk is up, and when this build cannot read it. See [LoadDesk].
   final LoadDesk? loadDesk;
 
+  /// What loads this machine (task 606). None from a helper that does not
+  /// count it, and while nothing is watched. See [MachineLoad].
+  final MachineLoad? machineLoad;
+
+  /// See [deviceShutdownsFromJson].
+  final Map<String, bool> deviceShutdowns;
+
   /// The projects' queues, by project and name (task 544). Null from a helper
   /// that shows none: it would take a press on a queue for one on the runs'
   /// desk, so nothing is offered then.
@@ -644,6 +654,8 @@ class Snapshot {
       settingAsks: settingAsks,
       settingAsksMore: settingAsksMore,
       loadDesk: loadDesk,
+      machineLoad: machineLoad,
+      deviceShutdowns: deviceShutdowns,
       queues: queues,
       queueProposals: queueProposals,
       outsideQueues: outsideQueues,
@@ -840,6 +852,8 @@ class Snapshot {
       _ => 0,
     },
     loadDesk: LoadDesk.tryFromJson(json['load_desk']),
+    machineLoad: MachineLoad.tryFromJson(json['machine_load']),
+    deviceShutdowns: deviceShutdownsFromJson(json['device_shutdowns']),
     queues: switch (json['queues']) {
       final List<Object?> queues => List.unmodifiable([
         for (final queue in queues) ?ProjectQueue.tryFromJson(queue),

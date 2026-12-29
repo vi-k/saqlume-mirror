@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/outside_queue_command.dart';
 import 'package:saqlume/app/outside_queues.dart';
@@ -22,18 +23,23 @@ void main() {
   late List<String> done;
   late OutsideQueues outside;
   late FakeNativeHost host;
+  late _Asking asking;
 
   setUp(() {
     done = [];
     outside = OutsideQueues(
       start: (command) {
         done.add('ask $command');
-        return _Asking(() => done.add('stop $command'));
+        return asking = _Asking(() => done.add('stop $command'));
       },
     );
   });
 
-  Future<WindowCase> open(WidgetTester tester, WindowLayout layout) {
+  Future<WindowCase> open(
+    WidgetTester tester,
+    WindowLayout layout, {
+    List<Map<String, Object?>> unloaded = const [],
+  }) {
     host = FakeNativeHost()
       ..reply('helperStatus', 'enabled')
       ..reply('mainAppLoginStatus', 'not_registered')
@@ -43,7 +49,10 @@ void main() {
       FakeHelper(),
       outside: outside,
       layout: layout,
-      snapshot: snapshotJson(outsideQueues: [outsideQueueJson()]),
+      snapshot: snapshotJson(
+        outsideQueues: [outsideQueueJson()],
+        unloadedSessions: unloaded,
+      ),
     );
   }
 
@@ -95,6 +104,29 @@ void main() {
     await hostAsks(tester, 'beforeQuit');
   });
 
+  testWidgets('a job of a conversation with no process is under its name', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      queuesOpen,
+      unloaded: [unloadedSessionJson(name: 'mike', conversationId: 'conv-7')],
+    );
+    asking.answer('''
+{"saqlume_queue": 1, "waiting": [], "running": [{"id": "9", "title": "make",
+  "session": {"agent": "claude", "id": "conv-7", "name": "was"}}]}''');
+    await tester.pump();
+    await tester.pump();
+    final job = find.byKey(const ValueKey('outside:cluster/job/9'));
+    Finder says(String words) => find.descendant(
+      of: job,
+      matching: find.textContaining(words, findRichText: true),
+    );
+    expect(says('mike'), findsOneWidget);
+    expect(says('was'), findsNothing);
+    await hostAsks(tester, 'beforeQuit');
+  });
+
   testWidgets('stopped by the quit', (tester) async {
     await open(tester, queuesOpen);
     expect(done, [asked]);
@@ -129,6 +161,11 @@ final class _Asking implements OutsideAsking {
 
   @override
   Future<void> get gone => _gone.future;
+
+  void answer(String output) {
+    _said.complete(OutsideEnded(code: 0, output: output));
+    _gone.complete();
+  }
 
   @override
   Future<void> stop({Duration? within}) async {

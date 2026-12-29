@@ -498,6 +498,11 @@ $(SRCROOT)/../native/Sources/SaqlumeMCP/main.swift
 $(SRCROOT)/../native/Sources/SaqlumeRun/main.swift
 $(SRCROOT)/../native/Sources/SQLite3/module.modulemap
 $(SRCROOT)/../native/Sources/SQLite3/shim.h
+$(SRCROOT)/../native/Sources/SaqlumeCore/Adb/EmulatorConsole.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/DeviceShutdown.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadGroups.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadMeter.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/MachineLoad.swift
 $(SRCROOT)/../scripts/build_native.sh
 $(SRCROOT)/../scripts/install-lid-grant.sh
 $(SRCROOT)/../scripts/agent-versions.sh
@@ -513,6 +518,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SnapshotOutward.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerMentions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSessionNaming.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/WatchPace.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/030_process_membership_own.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/DBus/DBusConnection.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/DBus/DBusMessage.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/LinuxHostMetrics.swift
@@ -523,3 +529,5 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/HelperUninstall.
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/HelperUnregister.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/ServiceUnit.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/SystemdUser.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/LetGoProcesses.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+MachineLoad.swift

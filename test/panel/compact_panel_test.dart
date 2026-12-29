@@ -343,7 +343,7 @@ void main() {
       final signs = {
         for (final kind in CompactBlockKind.values) ?blockSign(kind),
       };
-      expect(signs, hasLength(21));
+      expect(signs, hasLength(22));
       expect(blockSign(CompactBlockKind.agents), isNull);
 
       await open(tester, snapshot: snapshotJson(), side: WindowSide.right);
@@ -3092,7 +3092,10 @@ void main() {
       List<String> blocks = const ['processes', 'agents'],
     }) => snapshotJson(
       settings: settingsJson(
-        compactBlocks: [for (final id in blocks) compactBlockJson(id)],
+        compactBlocks: [
+          for (final id in blocks) compactBlockJson(id),
+          compactBlockJson('machineLoad', shown: false),
+        ],
       ),
       agents: [agentSessionJson(id: 'a', name: 'a-one')],
       incidents: incidents,
@@ -3363,6 +3366,7 @@ void main() {
           compactBlocks: [
             compactBlockJson('agents'),
             compactBlockJson('alerts'),
+            compactBlockJson('machineLoad', shown: false),
           ],
         ),
         agents: [
@@ -5632,6 +5636,7 @@ void main() {
         'trackerRoutineOnce',
         'trackerRoutineArchive',
         'queues',
+        'machineLoad',
       ]);
     });
 
@@ -5708,6 +5713,7 @@ void main() {
         'trackerRoutineOnce',
         'trackerRoutineArchive',
         'queues',
+        'machineLoad',
       ]);
     });
 
@@ -5751,6 +5757,7 @@ void main() {
         'trackerRoutineOnce',
         'trackerRoutineArchive',
         'queues',
+        'machineLoad',
       ]);
     });
 
@@ -6106,6 +6113,7 @@ void main() {
         'trackerRoutineOnce',
         'trackerRoutineArchive',
         'queues',
+        'machineLoad',
       ]);
     });
   });
@@ -23496,6 +23504,126 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('Handing it to you by'), findsWidgets);
+    });
+  });
+
+  /// The load of the machine (task 606), through the panel to the helper: the
+  /// numbers follow the snapshot, and what turns a device off or stops a
+  /// program asks first.
+  group('the load', () {
+    Map<String, Object?> group(
+      String kind, {
+      double cores = 1,
+      Map<String, Object?> more = const {},
+    }) => {'kind': kind, 'cores': cores, 'bytes': 1 << 30, ...more};
+    Map<String, Object?> world({
+      double cores = 1.9,
+      List<Object?> shutdowns = const [],
+    }) => {
+      ...snapshotJson(
+        settings: settingsJson(
+          compactBlocks: [
+            for (final kind in compactBlockOrder)
+              compactBlockJson(
+                kind.name,
+                shown: kind == CompactBlockKind.machineLoad,
+              ),
+          ],
+        ),
+        agents: [agentSessionJson(id: 'a', name: 'hb#103')],
+      ),
+      'machine_load': {
+        'cpus': 14,
+        'cores': 12.4,
+        'own_cores': 3 + cores,
+        'memory_bytes': 31 << 30,
+        'memory_total_bytes': 36 << 30,
+        'own_memory_bytes': 4 << 30,
+        'groups': [
+          group('session', more: {'session': 'a'}),
+          group(
+            'device',
+            cores: cores,
+            more: {
+              'device': 'S',
+              'platform': 'ios_simulator',
+              'title': 'iPhone 17',
+            },
+          ),
+          group(
+            'build_daemon',
+            more: {
+              'name': 'gradle',
+              'processes': [
+                {'pid': 41, 'started_at': fixedCapturedAt},
+                {'pid': 42, 'started_at': fixedCapturedAt},
+              ],
+            },
+          ),
+        ],
+      },
+      'device_leases': <Object?>[],
+      'device_shutdowns': shutdowns,
+    };
+
+    Future<TestGesture> openRow(WidgetTester tester, String label) async {
+      await open(
+        tester,
+        snapshot: world(),
+        side: WindowSide.right,
+        withCentre: true,
+      );
+      return _cardOfSection(tester, find.text(label));
+    }
+
+    testWidgets('a simulator is turned off once the owner agrees', (
+      tester,
+    ) async {
+      helper.reply('shut_down_device', {'device': 'S'});
+      await openRow(tester, 'simulator iPhone 17, nobody\'s');
+      Iterable<Object?> asked() => [
+        for (final request in helper.requests)
+          if (request.type == 'shut_down_device') request.payload,
+      ];
+      const off = Key('load-shut-down-load:device\u0000ios_simulator\u0000S');
+      await tester.tap(find.byKey(off));
+      await tester.pumpAndSettle();
+      expect(find.text('Turn off the simulator iPhone 17?'), findsOneWidget);
+      expect(asked(), isEmpty);
+      await tester.tap(find.byKey(const Key('shut-down-confirm')));
+      await tester.pumpAndSettle();
+      expect(asked(), [
+        {'device': 'S', 'lease': null},
+      ]);
+
+      helper.publish(
+        world(
+          cores: 2.5,
+          shutdowns: [
+            {'device': 'S', 'failed': false},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('turning off'), findsOneWidget);
+      helper.publish(world(cores: 2.6));
+      await tester.pumpAndSettle();
+      expect(find.text('2.6'), findsOneWidget);
+    });
+
+    testWidgets('a build daemon is stopped by the question of processes', (
+      tester,
+    ) async {
+      await openRow(tester, 'Gradle daemon');
+      await tester.tap(
+        find.byKey(const Key('load-stop-load:build_daemon\u0000gradle')),
+      );
+      await tester.pump();
+      await tester.pump();
+      final asked = helper.requests.lastWhere(
+        (request) => request.type.startsWith('prepare_'),
+      );
+      expect('${asked.payload}', allOf(contains('41'), contains('42')));
     });
   });
 

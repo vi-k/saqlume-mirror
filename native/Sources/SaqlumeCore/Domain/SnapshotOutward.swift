@@ -62,6 +62,8 @@ extension Snapshot {
         "queueProposals": "a foreign session's stays, without the session's id or name",
         "outsideQueues": "kept: the owner's own commands; the session one was allowed for is named only if it was the owner's",
         "presence": "kept: the owner's own presence",
+        "machineLoad": "kept: own sessions only already; a foreign one is outside saqlume",
+        "deviceShutdowns": "kept: the owner's own presses",
     ]
 
     /// The sessions a rule's sentence may name: on Linux the rows the last
@@ -136,6 +138,7 @@ extension Snapshot {
             .showing(queues: queues?.map(own.shown), proposals: queueProposals?.map(own.shown))
             .showing(outsideQueues: outsideQueues?.map(own.shown))
             .showing(presence: presence)
+            .showing(machineLoad: machineLoad, shutdowns: deviceShutdowns)
     }
 }
 

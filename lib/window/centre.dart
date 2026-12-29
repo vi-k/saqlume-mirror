@@ -1944,6 +1944,7 @@ class _CentrePagesState extends State<CentrePages> {
     return HeldViewButton(
       key: const ValueKey('project-working-view'),
       view: _tasksPage(tracker, whole).view,
+      views: HeldView.ofProject,
       colour: Theme.of(context).colorScheme.onSurfaceVariant,
       onView: (view) =>
           _changeTasksPage(tracker, whole, (page) => page.copyWith(view: view)),
@@ -1993,6 +1994,7 @@ class _CentrePagesState extends State<CentrePages> {
     return HeldViewButton(
       key: const ValueKey('held-view-button'),
       view: held.view,
+      views: HeldView.ofSession,
       colour: Theme.of(context).colorScheme.onSurfaceVariant,
       onView: (view) => widget.window.setHeldViewOf(key, view),
     );
@@ -3663,19 +3665,22 @@ final class _SessionHeld implements HeldTasks {
     ].join(' ');
     // The words drawn alone: a task another session renames in a folded group
     // must not let go of what the owner chose.
+    // Nor one on a plate of the line, whose words cannot be chosen.
+    final titled = view != HeldView.line;
     bool drawn(
       TrackerBoardPart part,
       TrackerItem epic,
       TrackerEpicGroup? under,
     ) =>
-        under == null ||
-        under == TrackerEpicGroup.working ||
-        !part.folds.isFolded(under, epic.number);
+        titled &&
+        (under == null ||
+            under == TrackerEpicGroup.working ||
+            !part.folds.isFolded(under, epic.number));
     return [
       view.name,
       for (final part in parts) ...[
         for (final (:item, :entries) in part.places) ...[
-          line(part, item),
+          if (titled || item.isEpic || item.isRelease) line(part, item),
           for (final entry in entries)
             ...switch (entry) {
               TrackerEpicTaskEntry(item: final task, :final under)
@@ -3690,7 +3695,8 @@ final class _SessionHeld implements HeldTasks {
             if (item.isEpic && !part.folds.isFolded(group, item.number))
               group.name,
         ],
-        if (!doneFolded || !trackerDoneHasRow(parts, kept: null))
+        if (titled &&
+            (!doneFolded || !trackerDoneHasRow(parts, kept: null)))
           for (final done in _doneOf(part)) line(part, done.item),
         if (book.archiveProblem(part.project) case final problem?)
           trackerRefusalReason(words, problem),

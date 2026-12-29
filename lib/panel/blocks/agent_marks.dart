@@ -621,6 +621,10 @@ enum AgentSign {
   /// Before the machine's memory in the status bar under the window.
   memory,
 
+  /// Three solid bars of different heights on one line: how much of the
+  /// machine is taken. Before the name of the Load block (task 606).
+  bars,
+
   /// GitHub's mark, the cat in a round, solid: the row of a project whose
   /// repository is on GitHub (task 41). The owner's word of 2026-12-11,
   /// «для значка можем взять значок GitHub/GitLab для GitHub/GitLab
@@ -1904,6 +1908,12 @@ class _SignPainter extends CustomPainter {
   static const _memoryPins = [80.0, 100.0, 120.0, 160.0, 180.0, 200.0];
   static const _memoryPin = 22.0;
 
+  /// The bars of [AgentSign.bars]: where each stands and how high it is.
+  static final _bars = [
+    for (final (left, top) in [(66.0, 110.0), (120.0, 48.0), (174.0, 82.0)])
+      RRect.fromLTRBR(left, top, left + 40, 196, const Radius.circular(8)),
+  ];
+
   /// The body of [AgentSign.phone], its screen and the dot under it.
   static final _phoneBody = RRect.fromLTRBR(
     94,
@@ -2819,6 +2829,10 @@ class _SignPainter extends CustomPainter {
           canvas.drawRRect(chip, _fill..blendMode = BlendMode.clear);
         }
         canvas.restore();
+      case AgentSign.bars:
+        for (final bar in _bars) {
+          canvas.drawRRect(bar, _fill);
+        }
       case AgentSign.phone:
         canvas
           ..saveLayer(_frame.inflate(16), Paint())

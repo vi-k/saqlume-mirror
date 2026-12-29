@@ -118,11 +118,19 @@ Future<void> runProcessStopFlow(
 ///
 /// The helper checks each process as it checks one, and leaves out one that
 /// ended meanwhile. A row of one is that process's own stop.
+///
+/// [row] says what the row has now, for a question that is open while it
+/// grows, and [claim] keeps two questions about it apart: without them it is
+/// the row of the processes block. The load block has rows of its own, where a
+/// program of a session's run is not the session's `dart` beside it (task
+/// 606).
 Future<void> runProcessesStopFlow(
   BuildContext context,
   AppController controller,
-  List<TopConsumer> processes,
-) async {
+  List<TopConsumer> processes, {
+  List<TopConsumer> Function()? row,
+  String? claim,
+}) async {
   final named = [
     for (final process in processes)
       if (process.pid != null &&
@@ -150,7 +158,7 @@ Future<void> runProcessesStopFlow(
   await _runFlow(
     context,
     controller,
-    claim: 'row:$key',
+    claim: claim ?? 'row:$key',
     of: StopSubject.row,
     row: (
       show: () {
@@ -170,9 +178,10 @@ Future<void> runProcessesStopFlow(
       named: named,
       changes: controller,
       row: () => [
-        for (final process in controller.topConsumers)
-          if (process.rowKey == key &&
-              process.pid != null &&
+        for (final process
+            in row?.call() ??
+                controller.topConsumers.where((one) => one.rowKey == key))
+          if (process.pid != null &&
               process.startedAt != null &&
               process.identity != null)
             process,

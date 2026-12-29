@@ -19,6 +19,11 @@ struct DescendantMembership: Equatable, Sendable {
     /// exactly the one that is gone when an orphan is worth looking at.
     private var labelsBySession: [String: String] = [:]
 
+    /// The claiming sessions that were not started from saqlume: what one of
+    /// them leaves running is outside saqlume in the load block (task 606).
+    /// One never heard of is the owner's own.
+    private var foreignSessions: Set<String> = []
+
     /// The session each process group was claimed for, while anything is still
     /// running in it.
     ///
@@ -123,6 +128,7 @@ struct DescendantMembership: Equatable, Sendable {
         // labels are the map that grows for as long as the helper runs.
         let claimed = Set(sessionsByProcess.values)
         labelsBySession = labelsBySession.filter { claimed.contains($0.key) }
+        foreignSessions.formIntersection(claimed)
     }
 
     func sessionID(of identity: ProcessIdentity) -> String? {
@@ -133,13 +139,29 @@ struct DescendantMembership: Equatable, Sendable {
         labelsBySession[sessionID]
     }
 
+    /// Whether the session was started from saqlume, as last seen.
+    func isOwn(_ sessionID: String) -> Bool {
+        !foreignSessions.contains(sessionID)
+    }
+
+    /// Takes down which of the live sessions are the owner's own: the mark is
+    /// the row's, and the row is gone when an orphan of it is looked at.
+    mutating func mark(_ sessionID: String, own: Bool) {
+        if own { foreignSessions.remove(sessionID) } else { foreignSessions.insert(sessionID) }
+    }
+
     var count: Int { sessionsByProcess.count }
 
     /// Every claim, in a stable order, as the database keeps them.
     var claims: [MembershipClaim] {
         sessionsByProcess
-            .map { MembershipClaim(identity: $0.key, sessionID: $0.value, label: labelsBySession[$0.value]) }
+            .map { claim($0.key, of: $0.value) }
             .sorted { Self.order($0.identity, $1.identity) }
+    }
+
+    private func claim(_ identity: ProcessIdentity, of sessionID: String) -> MembershipClaim {
+        MembershipClaim(
+            identity: identity, sessionID: sessionID, label: labelsBySession[sessionID], own: isOwn(sessionID))
     }
 
     /// Claims read back from the database, merged under whatever this run has
@@ -155,6 +177,7 @@ struct DescendantMembership: Equatable, Sendable {
             if labelsBySession[claim.sessionID] == nil, let label = claim.label {
                 labelsBySession[claim.sessionID] = label
             }
+            if !claim.own { foreignSessions.insert(claim.sessionID) }
         }
     }
 
@@ -167,7 +190,7 @@ struct DescendantMembership: Equatable, Sendable {
         var changes = MembershipChanges()
         changes.claimed = sessionsByProcess
             .filter { disk.sessionsByProcess[$0.key] != $0.value }
-            .map { MembershipClaim(identity: $0.key, sessionID: $0.value, label: labelsBySession[$0.value]) }
+            .map { claim($0.key, of: $0.value) }
             .sorted { Self.order($0.identity, $1.identity) }
         changes.released = disk.sessionsByProcess.keys
             .filter { sessionsByProcess[$0] == nil }
@@ -176,6 +199,10 @@ struct DescendantMembership: Equatable, Sendable {
         for (sessionID, label) in labelsBySession
         where onDisk.contains(sessionID) && disk.labelsBySession[sessionID] != label {
             changes.relabeled[sessionID] = label
+        }
+        let claiming = onDisk.intersection(sessionsByProcess.values)
+        for sessionID in claiming where disk.isOwn(sessionID) != isOwn(sessionID) {
+            changes.owned[sessionID] = isOwn(sessionID)
         }
         return changes
     }
@@ -193,6 +220,8 @@ struct MembershipClaim: Equatable, Sendable {
     /// What the session went by when the claim was last written; absent when it
     /// was never heard.
     let label: String?
+    /// Whether the session was started from saqlume.
+    var own = true
 }
 
 /// The writes that bring the copy on disk up to the one in memory.
@@ -203,6 +232,8 @@ struct MembershipChanges: Equatable, Sendable {
     var released: [ProcessIdentity] = []
     /// A session renamed under claims already on disk, by its identifier.
     var relabeled: [String: String] = [:]
+    /// A session whose mark of the owner's own changed, by its identifier.
+    var owned: [String: Bool] = [:]
 
-    var isEmpty: Bool { claimed.isEmpty && released.isEmpty && relabeled.isEmpty }
+    var isEmpty: Bool { claimed.isEmpty && released.isEmpty && relabeled.isEmpty && owned.isEmpty }
 }
