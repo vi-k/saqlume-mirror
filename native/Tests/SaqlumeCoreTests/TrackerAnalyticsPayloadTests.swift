@@ -181,10 +181,11 @@ final class TrackerAnalyticsPayloadTests: XCTestCase {
     }
 
     // Codex review of task 165, round 4, finding 9; round 5, finding 8: a
-    // stage's name is cut as a word is: eight characters, the last with
-    // twenty thousand combining marks, take no more than a word may.
+    // stage's name is cut as a word is: eight characters, the last with ten
+    // thousand combining marks, take no more than a word may. More of them,
+    // and the standard with the name is past `TrackerWorkflow.maximumBytes`.
     func testAStagesNameIsCutAsAWordIs() throws {
-        let name = "Buildin" + "g" + String(repeating: "\u{301}", count: 20_000)
+        let name = "Buildin" + "g" + String(repeating: "\u{301}", count: 10_000)
         var text = TrackerWorkflowStandard.copyText(.en)
         let heading = try XCTUnwrap(text.range(of: "## Build {id: build}"))
         text.replaceSubrange(heading, with: "## \(name) {id: build}")

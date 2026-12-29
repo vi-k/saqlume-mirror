@@ -715,7 +715,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     /// The last intent, kept only so the decision can be asymmetric about its
     /// thresholds. See `SleepDecision.decide`.
     var lastSleepIntent = SleepIntent.none
-    /// The last answer of each session's turn as the summary keeps it, and
+    /// The last answer of each session's turn, when it came, and
     /// whether the guard sent that turn back (`TurnAnswer`).
     var turnAnswers: [String: TurnAnswer] = [:]
     /// The heat and the battery the last sleep decision read: the gate of

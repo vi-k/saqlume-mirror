@@ -369,8 +369,7 @@ and this project uses
   a tool no longer disappears: it stands in the Conversation in quiet ink, with
   its time. The turn's last text is white, and so is the one right before it
   when that one is longer: an answer written before a last call no longer hides
-  behind a short closing line. The answers counted in the Conversation's header
-  count turns, and a turn the stop guard sent back is one answer.
+  behind a short closing line.
 - **A log of what you do in the window.** Buttons, menu items, keys, switches
   of tab and session, drags and sent prompts go into a file on this Mac,
   `~/Library/Application Support/Saqlume/actions/actions.jsonl`: when, what,
@@ -513,14 +512,14 @@ and this project uses
   Conversation, they stand there with no **Done** above them, always open. The
   done tasks of an epic shown are under the epic's own **Done**. A task the
   session let go of and another closed is not among them, nor is one dropped.
-  When there are many, the summary takes half of the Conversation's height at
-  most and scrolls there. A file the Conversation names by its name alone is
-  now found in the folders of the tasks the session let go of, closed by
-  another or not, and of those it closed too, after the tasks it holds now; the
-  menu to choose among several offers them all. The tracker remembers who held
-  a task when it closed, who held it before and in what order a session's tasks
-  closed, the archive too, and after `/clear` the session's new id takes them
-  over in every tracker the app has open.
+  When there are many, they take half of the Conversation's height at most and
+  scroll there. A file the Conversation names by its name alone is now found in
+  the folders of the tasks the session let go of, closed by another or not, and
+  of those it closed too, after the tasks it holds now; the menu to choose
+  among several offers them all. The tracker remembers who held a task when it
+  closed, who held it before and in what order a session's tasks closed, the
+  archive too, and after `/clear` the session's new id takes them over in every
+  tracker the app has open.
 
 - **Limits of a stage.** A stage of the tracker's workflow may limit its
   rounds and its time (`rounds: 3`, `limit: 2h`; the standard Review has
@@ -632,12 +631,11 @@ and this project uses
 - **Deferred and Archive blocks.** The tracker's tab shows its deferred and
   its closed tasks in blocks of their own, after **Releases**, **In
   Progress** and **Backlog**; the + of the Deferred makes a deferred task.
-- **The tasks a session holds head its summary.** Over the task in the
-  summary at the top of the Conversation, each tracker task, epic or release
-  the session holds has a line of its own in violet: the sign of its state
-  (`!` while it waits for you, none while it is worked on), its number and
-  title, and on the right its state and stage, as `in progress · Build`.
-  A click opens its tab.
+- **The tasks a session holds head its Conversation.** At the top of the
+  Conversation each tracker task, epic or release the session holds has a line
+  of its own in violet: the sign of its state (`!` while it waits for you, none
+  while it is worked on), its number and title, and on the right its state and
+  stage, as `in progress · Build`. A click opens its tab.
 - **Your Claude limits in the status bar.** The first items on the right of the
   status bar show how much of your Claude subscription's five-hour and weekly
   limits each of your Claude logins has used, as `c1 5h 32% · 7d 57%`, the
@@ -726,15 +724,13 @@ and this project uses
   Claude Code's answers have in the console: keywords blue, strings red,
   numbers and comments green, types, keys and attributes cyan, functions
   yellow, annotations grey, the rest the colour of the text. It works in a
-  markdown file's tab in both looks, in a session's History, its
-  Conversation and its summary, your own messages among them, and in a
-  task's feed. The
-  grammars are Prism's, for some forty languages, and Saqlume's own for
-  two Prism lacks: Dafny (```` ```dafny ````, `.dfy`) and TLA+
-  (```` ```tla ````, `.tla`), a PlusCal algorithm in its comment drawn as
-  PlusCal (```` ```pluscal ```` on its own), and a `.cfg` beside a `.tla`
-  as TLC's model configuration; a block of a language it does not know, or
-  longer than 64 KiB, keeps code's one colour.
+  markdown file's tab in both looks, in a session's Conversation, your own
+  messages among them, and in a task's feed. The grammars are Prism's, for some
+  forty languages, and Saqlume's own for two Prism lacks: Dafny
+  (```` ```dafny ````, `.dfy`) and TLA+ (```` ```tla ````, `.tla`), a PlusCal
+  algorithm in its comment drawn as PlusCal (```` ```pluscal ```` on its own),
+  and a `.cfg` beside a `.tla` as TLC's model configuration; a block of a
+  language it does not know, or longer than 64 KiB, keeps code's one colour.
 - **TLA+ in its symbols.** A `.tla` file's tab and a ```` ```tla ```` block
   read as text draw the operators as the symbols they stand for: `/\` as ∧,
   `\/` as ∨, `\in` as ∈, `==` as ≜, `\A` as ∀, `<<` as ⟨ and some seventy
@@ -832,6 +828,16 @@ and this project uses
 
 ### Changed
 
+- **What went up stays in sight in the Conversation.** The goal, the step, your
+  prompts and the agent's answers that go up past the top of the page stay in a
+  header over it, in the order they came, so you see what the part on the
+  screen belongs to: up to one goal, one step, three prompts and three answers.
+  A prompt after an answer starts it anew under the goal. A click on a line
+  brings its entry into sight. It takes the place of the summary, which stood
+  there always and spoke of the Conversation's end alone; the tasks the session
+  holds stay above. saqlume no longer keeps your messages and the agent's
+  answers a second time for the summary, in `summaries.json`.
+
 - **With no tracker the Tracker and Routines tabs hold no blocks.** Each says
   that the project has no tracker and has the button that starts one, and no
   block can be moved there. A block you moved there from another tab shows on
@@ -900,8 +906,9 @@ and this project uses
   was lost on a block of the same colour.
 - **Compact keeps a task to one line.** In the **Compact** view of a session's
   tasks over its Conversation, and of an epic's in its tab, a long title is cut
-  with an ellipsis, and the stages and the word of a review going stand beside
-  it, not under it. Hover what is cut to read the whole of it.
+  with an ellipsis, and the stages and the word of a review going stand at the
+  right of the same line, not under it. Hover what is cut to read the whole of
+  it.
 - **A busy device's answer names the others.** A session that finds its
   simulator, emulator or phone taken is told which others of the same kind run,
   which are free, and who has the rest. One that takes a second device is

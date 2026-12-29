@@ -383,8 +383,8 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
 
     /// No or Esc in the terminal says nothing but the bridge's end, not
     /// even `Stop` (the probe of 2026-12-09): the owner's next message
-    /// starts a turn of its own. It is not glued to the message of the cut
-    /// one, and the cut one's summary is owed no more (the review of task
+    /// starts a turn of its own, and the cut one's summary is owed no more
+    /// (the review of task
     /// 195, round 2, P2-1).
     func testNoInTheTerminalEndsTheTurnForTheNextPrompt() async throws {
         let fixture = try Self.fixture()
@@ -392,9 +392,6 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
         let running = try await Self.cutInTheTerminal(fixture)
 
         try await Self.hook("UserPromptSubmit", at: 3, prompt: "second", running: running)
-        let summary = running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.session])
-        XCTAssertEqual(summary?.ask, "second")
-        XCTAssertNil(summary?.askBefore, "a new turn")
         let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
         XCTAssertNil(due, "the cut turn's summary is owed no more")
         await running.runtime.shutdown()
@@ -410,18 +407,13 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
         try await Self.hook("UserPromptSubmit", at: 3, running: running)
         let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
         XCTAssertNil(due)
-        let next = running.daemon.sessionSummaries.setAsk(
-            vendor: .claude, sessionID: Self.session, ask: "second", at: Self.now.addingTimeInterval(4)
-        )
-        XCTAssertNil(next.askBefore)
         await running.runtime.shutdown()
     }
 
     /// The bridge may end for another reason than No — another hook decided
     /// first, its patience ran out, and the terminal asked —: a call of the
-    /// session that ran after it says the turn went on, and the owner's next
-    /// message is glued to the one before as within any turn (the review of
-    /// task 195, Minor-4 of round 1, P2-1 of round 2). A `PreToolUse` alone
+    /// session that ran after it says the turn went on, and its summary is
+    /// owed still (the review of task 195, Minor-4 of round 1, P2-1 of round 2). A `PreToolUse` alone
     /// says it no more (round 3, Minor-1): a call that runs ends with one of
     /// these.
     func testACallAfterTheBridgeGoneKeepsTheTurn() async throws {
@@ -432,9 +424,6 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
 
             try await Self.hook(call, at: 3, running: running)
             try await Self.hook("UserPromptSubmit", at: 4, prompt: "second", running: running)
-            let summary = running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.session])
-            XCTAssertEqual(summary?.ask, "second", call)
-            XCTAssertEqual(summary?.askBefore, "first", call)
             let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
             XCTAssertEqual(due, "due", call)
             await running.runtime.shutdown()
@@ -458,9 +447,6 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
             }
             try await Self.hook("UserPromptSubmit", at: 4, prompt: "second", running: running)
             let named = words.map(\.0).joined(separator: ", ")
-            let summary = running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.session])
-            XCTAssertEqual(summary?.ask, "second", named)
-            XCTAssertNil(summary?.askBefore, named)
             let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
             XCTAssertNil(due, named)
             await running.runtime.shutdown()
@@ -491,7 +477,7 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
         defer { fixture.remove() }
         let running = try await fixture.start()
         await running.daemon.runSamplingCycle()
-        running.daemon.sessionSummaries.setAsk(vendor: .claude, sessionID: Self.session, ask: "first", at: Self.now)
+        running.daemon.sessionSummaries.ownerWrote(vendor: .claude, sessionID: Self.session, at: Self.now)
         try await running.daemon.summaryDueBox?.put("due", vendor: .claude, sessionID: Self.session)
 
         let asked = Self.ask(running.daemon)
@@ -508,10 +494,6 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
 
         let due = await running.daemon.summaryDueBox?.read(vendor: .claude, sessionID: Self.session)
         XCTAssertNil(due)
-        let next = running.daemon.sessionSummaries.setAsk(
-            vendor: .claude, sessionID: Self.session, ask: "second", at: Self.now.addingTimeInterval(3)
-        )
-        XCTAssertNil(next.askBefore)
         await running.runtime.shutdown()
     }
 
@@ -583,7 +565,7 @@ final class LiveHelperDaemonPermissionTests: XCTestCase {
     private static func cutInTheTerminal(_ fixture: DaemonFixture) async throws -> RunningDaemon {
         let running = try await fixture.start()
         try await waitForPermission(running)
-        running.daemon.sessionSummaries.setAsk(vendor: .claude, sessionID: session, ask: "first", at: now)
+        running.daemon.sessionSummaries.ownerWrote(vendor: .claude, sessionID: session, at: now)
         try await running.daemon.summaryDueBox?.put("due", vendor: .claude, sessionID: session)
         let bridge = try bridge()
 

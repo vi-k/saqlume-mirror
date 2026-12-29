@@ -485,7 +485,7 @@ class AgentsBlock extends StatefulWidget {
 /// ([_SessionCardMaking], [SessionPresses]) and asked of nothing the block
 /// holds but which rows get a «+» like them ([SessionSections.likeable]) —
 /// «сделай кнопки всегда, и у карточки сессии тоже», «сделай так же, как с
-/// трекером» (the owner's task 74, 2026-12-04). Handed down to the summary
+/// трекером» (the owner's task 74, 2026-12-04). Handed down to the plates
 /// through [SessionCardsScope].
 class SessionHeldCards extends StatefulWidget {
   const SessionHeldCards({

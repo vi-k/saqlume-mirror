@@ -47,12 +47,29 @@ final class NoTaskGuardTests: XCTestCase {
     }
 
     /// The longest message is asked about too: its words are cut as the
-    /// timer's are kept.
+    /// timer's are kept, and the helper counts them as the cut does. Counted
+    /// in scalars, a long message with two emoji of two scalars each was
+    /// refused, and its session heard nothing (task 612's review).
     func testALongMessageIsAskedAbout() throws {
-        let line = StubDeviceGuardLine(answer: Self.words)
-        XCTAssertNotNil(answer(try input(String(repeating: "слово ", count: 9_000)), line))
-        XCTAssertNoThrow(
-            try HelperRouteRequest.decode(kind: .checkNoTask, payload: try XCTUnwrap(line.requests.first)))
+        let long = String(repeating: "слово ", count: 9_000)
+        for prompt in [long, "👍🏻👍🏻 " + long, String(repeating: "👨‍👩‍👧‍👦", count: 21_000)] {
+            let line = StubDeviceGuardLine(answer: Self.words)
+            XCTAssertNotNil(answer(try input(prompt), line), "\(prompt.prefix(8))")
+            let request = try XCTUnwrap(line.requests.first)
+            XCTAssertNoThrow(try HelperRouteRequest.decode(kind: .checkNoTask, payload: request), "\(prompt.prefix(8))")
+        }
+    }
+
+    /// A text no bridge cuts so is no request of one.
+    func testAMessageLongerThanTheCutIsRefused() throws {
+        func decode(_ count: Int) throws {
+            _ = try HelperRouteRequest.decode(kind: .checkNoTask, payload: [
+                "vendor": .string("claude"), "session_id": .string("session-1"), "cwd": .string("/work/app"),
+                "armed": .string(String(repeating: "я", count: count)),
+            ])
+        }
+        XCTAssertNoThrow(try decode(SessionSummary.longestAnswer))
+        XCTAssertThrowsError(try decode(SessionSummary.longestAnswer + 1))
     }
 
     /// None of these is the owner's message to a session of theirs.

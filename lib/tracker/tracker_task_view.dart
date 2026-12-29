@@ -2469,7 +2469,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     if (mounted && _refused != null) setState(() => _refused = null);
   }
 
-  /// The pill of [task]'s state, as the summary's line over the
+  /// The pill of [task]'s state, as the plate over the
   /// Conversation draws it ([trackerTabHeld]): «верхняя строка задачи в шапке
   /// Беседе и в шапке Задачи должны быть одинаковыми. возьми с Беседы» (the
   /// owner's task 115, 2026-12-05). A press on a task's opens the statuses
@@ -2507,7 +2507,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     bool namesWaits = true,
     Color? tint,
   }) {
-    // Of the item the page shows, as [trackerTabHeld] makes the summary's
+    // Of the item the page shows, as [trackerTabHeld] makes the plate's
     // of the list's: the page reads its task on its own.
     final item = task.item;
     final workflow = _workflow;
@@ -7226,8 +7226,8 @@ enum _Where {
 /// words in History's line's ([owner]), as the Conversation draws the
 /// owner's prompts; a session's in the console's text ([session]); the
 /// tracker's own entries and the verdicts in «Сейчас»'s ([note]); the task
-/// in the summary's task's ([task]); and the line under the heading in
-/// History's line's ([rule]), as the summary's over History's page. «ответы
+/// in the Conversation's task's ([task]); and the line under the heading in
+/// History's line's ([rule]), as the plates' over History's page. «ответы
 /// агента как в истории через большую точку теми же цветами. мои промпты -
 /// как в Беседе. комментарии трекера - как "Сейчас"» (the owner,
 /// 2026-11-28).

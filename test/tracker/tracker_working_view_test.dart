@@ -564,6 +564,7 @@ void main() {
       '$tab handed over again with nothing changed on it builds no plate; '
       'with a step, a session, the view or the day changed, it does',
       (tester) async {
+        epicTab = epic;
         page = page.copyWith(view: HeldView.full);
         await show(
           tester,

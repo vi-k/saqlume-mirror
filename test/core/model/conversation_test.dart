@@ -167,7 +167,6 @@ void main() {
       ],
     );
     expect(shown[2].text, long);
-    expect(ConversationShow.answers.indexIn(shown.sublist(0, 6)), 2);
     final plain = [read[0], read[1], read[4]];
     expect(identical(turnTextsInPlace(plain), plain), isTrue);
   });
@@ -200,7 +199,6 @@ void main() {
       entry(ConversationEntryKind.answer, 'Готово.', 3),
     ];
     expect(turnTextsInPlace(read), read);
-    expect(ConversationShow.answers.indexIn(read), 3);
     expect(HistoryFilter.all.shows(ConversationEntryKind.message), isTrue);
     expect(HistoryFilter.prompts.shows(ConversationEntryKind.message), isFalse);
     expect(HistoryFilter.tasks.shows(ConversationEntryKind.message), isFalse);

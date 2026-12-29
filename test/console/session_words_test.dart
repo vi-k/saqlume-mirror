@@ -7,14 +7,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:saqlume/app/formatting.dart' show formatClockTime;
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart';
-import 'package:saqlume/console/claude_theme.dart' show claudeTheme;
-import 'package:saqlume/console/console_link.dart';
-import 'package:saqlume/console/console_palette.dart'
-    show consoleAccent, consoleTextStyle, consoleTheme, panelGround;
-import 'package:saqlume/console/conversation_view.dart' show ConversationShow;
+import 'package:saqlume/console/console_palette.dart' show panelGround;
 import 'package:saqlume/console/drawer_colour.dart' show DrawerColour;
 import 'package:saqlume/console/held_plates.dart'
     show
@@ -28,12 +23,12 @@ import 'package:saqlume/console/held_plates.dart'
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/console/session_words.dart';
+import 'package:saqlume/console/words_selection.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/context_window.dart';
 import 'package:saqlume/core/model/routine_task.dart' show RoutineKind;
 import 'package:saqlume/core/model/settings.dart' show SectionColourEntry;
 import 'package:saqlume/l10n/app_localizations.dart';
-import 'package:saqlume/markdown/md_glyphs.dart' show MdFrameInks, MdPaint;
 import 'package:saqlume/markdown/md_grid_view.dart' show MdTaskFolder;
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart'
@@ -60,7 +55,7 @@ import 'package:saqlume/tracker/tracker_stage_pills.dart'
 
 import '../support/selected_words.dart';
 
-/// The field under a session's console, with what the agent said, and the
+/// The plates of the tracker's tasks over a session's Conversation, and the
 /// session's line of state at the bottom of the centre: its name, then what
 /// the owner wants at hand — its state and how long, its folder, its branch
 /// with what is not pushed. The owner's word of 2026-11-06, «давай первые
@@ -70,8 +65,6 @@ void main() {
   late String project;
   late String near;
   late Map<String, Map<String, String>> said;
-  late List<Uri> opened;
-  late ConsoleLinks links;
 
   /// A repository made or taken away, as the window's `GitPresence` tells.
   late ValueNotifier<int> repository;
@@ -79,7 +72,6 @@ void main() {
   setUp(() {
     repository = ValueNotifier(0);
     addTearDown(repository.dispose);
-    opened = [];
     root = Directory.systemTemp.createTempSync('session_words_test');
     final home = root.resolveSymbolicLinksSync();
     project = '$home/saqlume';
@@ -98,16 +90,6 @@ void main() {
       'saqlume': {'rev-list upstream': '1\t10\n'},
     };
   });
-
-  setUp(
-    () => links = ConsoleLinks(
-      opener: _Opener(opened),
-      home: root.path,
-      hostNames: const {},
-      note: (_) {},
-      beep: () {},
-    ),
-  );
 
   tearDown(() => root.deleteSync(recursive: true));
 
@@ -169,20 +151,11 @@ void main() {
   Widget both(
     AgentSession session, {
     WordsSelection? selection,
-    ValueChanged<ConversationShow>? onShow,
     HeldTasks? held,
-    MdFrameInks? inks,
   }) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      SessionWordsField(
-        session: session,
-        links: links,
-        selection: selection,
-        onShow: onShow,
-        held: held,
-        inks: inks,
-      ),
+      SessionWordsField(selection: selection, held: held),
       SessionStatusLine(session: session, watch: watch, repository: repository),
     ],
   );
@@ -195,10 +168,8 @@ void main() {
     SessionCardsOf? cards,
     bool low = false,
     WordsSelection? selection,
-    ValueChanged<ConversationShow>? onShow,
     HeldTasks? held,
     Locale locale = const Locale('en'),
-    MdFrameInks? inks,
     Brightness brightness = Brightness.dark,
     double width = 800,
     Map<CompactBlockKind, DrawerColour>? colours,
@@ -208,13 +179,7 @@ void main() {
       heading: heading ?? SessionHeading.initial,
       child: _maybeCards(
         cards,
-        both(
-          session,
-          selection: selection,
-          onShow: onShow,
-          held: held,
-          inks: inks,
-        ),
+        both(session, selection: selection, held: held),
       ),
     );
     if (colours != null) {
@@ -570,7 +535,6 @@ void main() {
       sections: sections,
     );
 
-    final tint = green.colour(Brightness.dark);
     final plate = find.byKey(const ValueKey('session-status-name'));
     final name = tester.renderObject<RenderParagraph>(
       find.descendant(
@@ -594,34 +558,12 @@ void main() {
 
     // The field wears no section: «цвета у сводки делаем серыми всегда.
     // не используем палитру раздела» (the owner, 2026-11-11).
-    final field =
-        tester
-                .widget<DecoratedBox>(
-                  find.byKey(const ValueKey('session-words')),
-                )
-                .decoration
-            as BoxDecoration;
-    expect(field.color, panelGround(Brightness.dark));
-    expect(field.border, isNull);
-    // History's green, not the section's: «цвет, как в истории» (the
-    // owner, 2026-11-12).
     expect(
       tester
-          .widget<Text>(find.byKey(const ValueKey('session-words-overall')))
-          .style
-          ?.color,
-      consoleAccent(Brightness.dark),
+          .widget<ColoredBox>(find.byKey(const ValueKey('session-words')))
+          .color,
+      panelGround(Brightness.dark),
     );
-    expect(
-      tester
-          .widget<Text>(
-            find.byKey(const ValueKey('session-words-overall-mark')),
-          )
-          .style
-          ?.color,
-      consoleAccent(Brightness.dark),
-    );
-    expect(tint, isNot(consoleAccent(Brightness.dark)));
     final spans = <String, TextSpan>{};
     for (final shown in tester.widgetList<RichText>(
       find.descendant(
@@ -1074,46 +1016,37 @@ void main() {
     expect(sign('waiting-s1'), findsOneWidget);
   });
 
-  /// The name went to the line of state (the owner, 2026-11-09), and the
-  /// line that parted it from the lines under it went with it: the field
-  /// is what was said, and nothing when nothing was.
-  testWidgets('the field stands whether anything is said or not', (
+  /// The plates of the tasks held and nothing else: what the session says of
+  /// its work and what the owner wrote to it is the page's own header's
+  /// since task 614. It stood here till then, with a hint when empty.
+  testWidgets('the field has the plates alone, no height with none', (
     tester,
   ) async {
     final field = find.byKey(const ValueKey('session-words'));
+    final tasks = _Held(const []);
+    addTearDown(tasks.dispose);
     await pump(
       tester,
       session(
         project,
         summary: SessionSummary(overall: 'Чиню панель', at: now),
       ),
+      held: tasks,
     );
-    expect(field, findsOneWidget);
-    expect(find.byKey(const ValueKey('session-status')), findsOneWidget);
+    expect(tester.getSize(field).height, 0);
     expect(
-      tester.getBottomLeft(field).dy,
-      tester.getTopLeft(find.byType(SessionStatusLine)).dy,
+      find.descendant(of: field, matching: find.byType(RichText)),
+      findsNothing,
     );
     // On the side panels' ground: «цвет фона сводки - как у панелей»
     // (2026-11-13).
-    final console = consoleTheme(Brightness.dark);
-    final outer =
-        tester.widget<DecoratedBox>(field).decoration as BoxDecoration;
-    expect(outer.color, panelGround(Brightness.dark));
-    expect(outer.color, isNot(console.background));
-    expect(outer.border, isNull, reason: 'no line drawn');
     expect(
-      find.byKey(const ValueKey('session-words-rule')),
-      findsNothing,
-      reason: "History's line stands over it, not a rule of its own",
+      tester.widget<ColoredBox>(field).color,
+      panelGround(Brightness.dark),
     );
-
-    // Nothing said, it stands all the same, saying so: «чтобы она
-    // показывалась даже, если пустая» (the owner, 2026-11-28).
-    await pump(tester, session(project));
-    expect(field, findsOneWidget, reason: 'nothing said');
-    expect(find.byKey(const ValueKey('session-words-blank')), findsOneWidget);
     expect(find.byKey(const ValueKey('session-status')), findsOneWidget);
+    await pump(tester, session(project));
+    expect(tester.getSize(field).height, 0, reason: 'no tracker');
   });
 
   // Task 363: the card's words ran on, «panelaaaaaaaa~/saqlumeClaude».
@@ -1207,28 +1140,48 @@ void main() {
       await mouse.removePointer();
     }
 
+    HeldTask task(String title, {HeldKind kind = HeldKind.task}) => (
+      kind: kind,
+      type: kind == HeldKind.task ? TrackerTypeKey.feature : null,
+      workflow: null,
+      number: 80,
+      title: title,
+      ref: '#80',
+      fields: null,
+      state: 'in progress',
+      pill: (_) => const SizedBox.shrink(),
+      lineState: (_) => const SizedBox.shrink(),
+      calling: false,
+      plainWork: true,
+      block: null,
+      open: () {},
+      onAddress: (_) {},
+      routine: false,
+      routineKind: RoutineKind.periodic,
+      stages: null,
+      progress: null,
+    );
+
+    /// Drags over the title of the plate.
+    Future<void> choose(WidgetTester tester) async {
+      final title = tester.getRect(find.byKey(const ValueKey('held-80')));
+      await drag(
+        tester,
+        title.centerLeft + const Offset(1, 0),
+        title.centerRight - const Offset(1, 0),
+      );
+    }
+
     testWidgets('is told to the console, not copied, the keys staying', (
       tester,
     ) async {
-      await pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(overall: 'чиню панель', at: now),
-        ),
-        selection: selection,
-      );
+      final tasks = _Held([task('the header')]);
+      addTearDown(tasks.dispose);
+      await pump(tester, session(project), held: tasks, selection: selection);
       final before = FocusManager.instance.primaryFocus;
-      final line = tester.getRect(
-        find.byKey(const ValueKey('session-words-overall')),
-      );
-      await drag(
-        tester,
-        line.centerLeft + const Offset(1, 0),
-        line.centerRight - const Offset(1, 0),
-      );
+      await choose(tester);
       expect(copied, isEmpty, reason: 'Command-C copies, not the release');
-      expect(selection.text, 'чиню панель');
+      expect(selection.text, 'the header');
       expect(chosen, 1, reason: 'the console lets its own go');
       expect(
         FocusManager.instance.primaryFocus,
@@ -1243,170 +1196,73 @@ void main() {
       expect(chosen, 1);
     });
 
-    // A command is drawn with a word joiner after its slash, so that a
-    // line never breaks inside it (the owner's task 257); what is copied
-    // is what was written.
-    // A message cut short before a command ends on its last word and the
-    // ellipsis: the zero width space before the command is no word, and
-    // went with the space into what was drawn and copied (review of task
-    // 257, round 2).
-    testWidgets('a message cut short before a command ends on a word', (
-      tester,
-    ) async {
-      final ask = find.byKey(const ValueKey('session-words-ask'));
-      const said =
-          'сначала проверь все места, где команда рвётся, потом запусти '
-          '/handoff-review после этого закрой сессию и отчитайся владельцу '
-          'коротко и по делу, без лишних слов';
-      var seen = 0;
-      for (var width = 400.0; width < 480; width += 2) {
-        await pump(
-          tester,
-          session(
-            project,
-            summary: SessionSummary(ask: said, at: now),
+    // Task 614: the page's header has words to choose too, and both are
+    // copied by one Command-C.
+    testWidgets('in one field lets the other\'s go', (tester) async {
+      Widget field(String words) => ChosenWords(
+        key: ValueKey(words),
+        selection: selection,
+        said: words,
+        child: Text(words),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [field('первое'), field('второе')],
+            ),
           ),
-          selection: selection,
-          width: width,
-        );
-        final shown = tester
-            .widget<RichText>(
-              find.descendant(of: ask, matching: find.byType(RichText)),
-            )
-            .text
-            .toPlainText();
-        expect(shown, isNot(contains('$breakBefore…')), reason: '$width');
-        expect(shown, isNot(contains(' …')), reason: '$width: $shown');
-        if (!RegExp('запусти[ $breakBefore]*…\$').hasMatch(shown)) continue;
-        expect(shown, endsWith('запусти…'), reason: '$width');
-        seen++;
-        final words = tester.getRect(ask);
-        await drag(
+        ),
+      );
+      Future<void> over(String words) {
+        final at = tester.getRect(find.text(words));
+        return drag(
           tester,
-          words.topLeft + const Offset(1, 2),
-          words.bottomRight - const Offset(1, 2),
+          at.centerLeft + const Offset(1, 0),
+          at.centerRight - const Offset(1, 0),
         );
-        expect(selection.text, isNot(contains(breakBefore)), reason: '$width');
-        expect(selection.text, isNotEmpty);
-        selection.letGo();
-        await tester.pump();
       }
-      expect(seen, greaterThan(0), reason: 'cut after «запусти»');
-    });
 
-    testWidgets('copies each line on a line of its own', (tester) async {
-      await pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(
-            overall: 'чиню панель',
-            overallAt: now.subtract(const Duration(hours: 1)),
-            ask: 'напиши тест',
-            at: now,
-          ),
-        ),
-        selection: selection,
-      );
-      Rect line(String name) =>
-          tester.getRect(find.byKey(ValueKey('session-words-$name')));
-      final from = line('overall').topLeft + const Offset(1, 2);
-      final to = line('ask').bottomRight - const Offset(1, 2);
-      await drag(tester, from, to);
-      expect(selection.text, 'чиню панель\nнапиши тест');
-      await drag(tester, to, from);
-      expect(selection.text, 'чиню панель\nнапиши тест');
-    });
+      for (final words in ['первое', 'второе', 'первое']) {
+        await over(words);
+        expect(selection.text, words);
+      }
+      expect(chosen, 3, reason: 'told each time another field has it');
+      expect(selection.copy(), isTrue);
+      expect(copied, ['первое']);
 
-    testWidgets('copies a command without its joiner', (tester) async {
-      await pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(overall: 'зову /handoff', at: now),
-        ),
-        selection: selection,
+      // The one not chosen gone leaves the words chosen.
+      await tester.pumpWidget(
+        MaterialApp(home: Material(child: field('второе'))),
       );
-      final overall = find.byKey(const ValueKey('session-words-overall'));
-      final drawn = tester
-          .renderObject<RenderParagraph>(
-            find.descendant(of: overall, matching: find.byType(RichText)),
-          )
-          .text
-          .toPlainText();
-      expect(drawn, 'зову \u200B/\u2060handoff');
-      final line = tester.getRect(overall);
-      await drag(
-        tester,
-        line.centerLeft + const Offset(1, 0),
-        line.centerRight - const Offset(1, 0),
-      );
-      expect(selection.text, 'зову /handoff');
-    });
-
-    // «при изменении сводки убирай выделение - сейчас выделение смещается
-    // на другой текст» (the owner's TODO.md, 2026-11-15).
-    testWidgets('goes when the field says something else', (tester) async {
-      Future<void> said(String step) => pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(overall: step, at: now),
-        ),
-        selection: selection,
-      );
-      await said('чиню панель');
-      final line = tester.getRect(
-        find.byKey(const ValueKey('session-words-overall')),
-      );
-      await drag(
-        tester,
-        line.centerLeft + const Offset(1, 0),
-        line.centerRight - const Offset(1, 0),
-      );
-      expect(selection.text, 'чиню панель');
-
-      await said('чиню панель');
-      expect(selection.text, 'чиню панель', reason: 'the same words');
-
-      await said('пишу тест выделения');
-      await tester.pump();
-      expect(selection.text, isEmpty);
+      expect(selection.text, isEmpty, reason: 'the chosen one went');
+      expect(selection.copy(), isFalse);
     });
 
     /// Task 488: the new field is made before the old one goes.
     testWidgets('goes with the field another took the place of', (
       tester,
     ) async {
-      final said = session(
-        project,
-        summary: SessionSummary(overall: 'чиню панель', at: now),
-      );
+      final tasks = _Held([task('the header')]);
+      addTearDown(tasks.dispose);
       Widget field(String key) => MaterialApp(
         localizationsDelegates: localizationDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Material(
           child: KeyedSubtree(
             key: ValueKey(key),
-            child: SessionWordsField(
-              session: said,
-              links: links,
-              selection: selection,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SessionWordsField(selection: selection, held: tasks),
             ),
           ),
         ),
       );
       await tester.pumpWidget(field('one'));
       await tester.pump();
-      final line = tester.getRect(
-        find.byKey(const ValueKey('session-words-overall')),
-      );
-      await drag(
-        tester,
-        line.centerLeft + const Offset(1, 0),
-        line.centerRight - const Offset(1, 0),
-      );
-      expect(selection.text, 'чиню панель');
+      await choose(tester);
+      expect(selection.text, 'the header');
 
       await tester.pumpWidget(field('two'));
       await tester.pump();
@@ -1416,62 +1272,27 @@ void main() {
     /// A task taken, renamed or let go changes the field's words: the words
     /// chosen go with the selection, and Command-C in the console copies
     /// none it cannot see (the owner's task 80, 2026-12-04).
-    testWidgets('goes as a task is taken, renamed and let go', (tester) async {
-      final said = session(
-        project,
-        summary: SessionSummary(overall: 'чиню панель', at: now),
-      );
-      HeldTask task(String title) => (
-        kind: HeldKind.task,
-        type: TrackerTypeKey.feature,
-        workflow: null,
-        number: 80,
-        title: title,
-        ref: '#80',
-        fields: null,
-        state: 'in progress',
-        pill: (_) => const SizedBox.shrink(),
-        lineState: (_) => const SizedBox.shrink(),
-        calling: false,
-        plainWork: true,
-        block: null,
-        open: () {},
-        onAddress: (_) {},
-        routine: false,
-        routineKind: RoutineKind.periodic,
-        stages: null,
-        progress: null,
-      );
+    testWidgets('goes as a task is renamed and let go, stays with the same', (
+      tester,
+    ) async {
       final tasks = _Held([task('the header')]);
       addTearDown(tasks.dispose);
-      Future<void> choose() async {
-        final line = tester.getRect(
-          find.byKey(const ValueKey('session-words-overall')),
-        );
-        await drag(
-          tester,
-          line.centerLeft + const Offset(1, 0),
-          line.centerRight - const Offset(1, 0),
-        );
-        expect(selection.text, 'чиню панель');
-      }
-
-      await pump(tester, said, selection: selection);
-      await choose();
-      await pump(tester, said, selection: selection, held: tasks);
+      await pump(tester, session(project), held: tasks, selection: selection);
+      await choose(tester);
+      tasks.tasks = [task('the header')];
       await tester.pump();
-      expect(selection.text, isEmpty, reason: 'taken');
-      selection.letGo();
-      expect(selection.text, isEmpty);
+      await tester.pump();
+      expect(selection.text, 'the header', reason: 'the same words');
 
-      await choose();
       tasks.tasks = [task('the header, renamed')];
       await tester.pump();
       await tester.pump();
       expect(selection.text, isEmpty, reason: 'renamed');
 
-      await choose();
-      await pump(tester, said, selection: selection);
+      await choose(tester);
+      expect(selection.text, 'the header, renamed');
+      tasks.tasks = [];
+      await tester.pump();
       await tester.pump();
       expect(selection.text, isEmpty, reason: 'let go');
     });
@@ -1481,1377 +1302,16 @@ void main() {
     /// task 567, finding 2).
     testWidgets("goes as a task of the epic's another session holds is "
         'renamed', (tester) async {
-      final said = session(
-        project,
-        summary: SessionSummary(overall: 'чиню панель', at: now),
-      );
-      final tasks = _Held([
-        (
-          kind: HeldKind.epic,
-          type: null,
-          workflow: null,
-          number: 207,
-          ref: '#207',
-          fields: null,
-          title: 'the epic',
-          state: 'in progress',
-          pill: (_) => const SizedBox.shrink(),
-          lineState: (_) => const SizedBox.shrink(),
-          calling: false,
-          plainWork: true,
-          block: null,
-          open: () {},
-          onAddress: (_) {},
-          routine: false,
-          routineKind: RoutineKind.periodic,
-          stages: null,
-          progress: null,
-        ),
-      ])..more = '208 the header';
+      final tasks = _Held([task('the header')])..more = '208 another';
       addTearDown(tasks.dispose);
-      await pump(tester, said, selection: selection, held: tasks);
-      final line = tester.getRect(
-        find.byKey(const ValueKey('session-words-overall')),
-      );
-      await drag(
-        tester,
-        line.centerLeft + const Offset(1, 0),
-        line.centerRight - const Offset(1, 0),
-      );
-      expect(selection.text, 'чиню панель');
-      tasks.more = '208 the header, renamed';
+      await pump(tester, session(project), selection: selection, held: tasks);
+      await choose(tester);
+      expect(selection.text, 'the header');
+      tasks.more = '208 another, renamed';
       await tester.pump();
       await tester.pump();
       expect(selection.text, isEmpty);
     });
-
-    testWidgets('takes the words of several lines, not their signs', (
-      tester,
-    ) async {
-      await pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(
-            ask: 'чиню панель',
-            overall: 'вид консоли',
-            at: now,
-          ),
-        ),
-        selection: selection,
-      );
-      final first = tester.getRect(
-        find.byKey(const ValueKey('session-words-overall-mark')),
-      );
-      final last = tester.getRect(
-        find.byKey(const ValueKey('session-words-ask-time')),
-      );
-      await drag(
-        tester,
-        first.centerLeft + const Offset(1, 0),
-        last.centerRight - const Offset(1, 0),
-      );
-      expect(
-        selection.text,
-        'вид консоли\nчиню панель',
-        reason:
-            'no sign, '
-            'no time, the lines apart',
-      );
-    });
-
-    /// «выделение в сводке скачет, когда промпт сжимается/раскрывается при
-    /// наведении» (the owner, 2026-11-12): the selection holds to places in
-    /// the text. Nothing opens the message under the pointer since «тултипы
-    /// нигде не нужы» (the owner, 2026-11-28): its words stay where they are
-    /// under it and are chosen there.
-    testWidgets('keeps the owner\'s message as it is under the pointer, '
-        'its words chosen there', (tester) {
-      // The clock of [pump] for the frames after it too: a time drawn on
-      // another day is wider, and the words would break elsewhere.
-      return withClock(Clock.fixed(now), () async {
-        await pump(
-          tester,
-          session(
-            project,
-            summary: SessionSummary(
-              ask: List.filled(200, 'word').join(' '),
-              overall: 'вид консоли',
-              at: now,
-            ),
-          ),
-          selection: selection,
-        );
-        final ask = find.byKey(const ValueKey('session-words-ask'));
-        String shown() => tester.widget<Text>(ask).textSpan!.toPlainText();
-        final folded = shown();
-        expect(folded, endsWith('…'));
-        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-        await mouse.addPointer(location: tester.getCenter(ask));
-        await tester.pump();
-        expect(shown(), folded, reason: 'not opened under the pointer');
-        expect(
-          find.byKey(const ValueKey('session-words-answer')),
-          findsNothing,
-          reason: 'nor shown whole over the field',
-        );
-
-        await mouse.down(tester.getTopLeft(ask) + const Offset(1, 4));
-        await tester.pump();
-        await mouse.moveTo(tester.getTopLeft(ask) + const Offset(60, 4));
-        await tester.pump();
-        await mouse.up();
-        await tester.pump();
-        expect(selection.text, startsWith('word'));
-        expect(shown(), folded, reason: 'the words are chosen');
-        await mouse.removePointer();
-      });
-    });
-  });
-
-  /// The task first, whenever it was said, the owner's message under it,
-  /// no step: «первой всегда стоит задача (если есть). дальше три строки
-  /// промптов», «"Сейчас" в сводку не надо» (the owner, 2026-11-28). The
-  /// three stood by their times before, «порядок между всеми тремя - по
-  /// времени» (2026-11-12).
-  testWidgets('the task first, the message under it, whenever each was '
-      'said, and no step', (tester) async {
-    List<String> order() {
-      final labels = [
-        for (final line in ['overall', 'ask', 'now'])
-          if (find
-              .byKey(ValueKey('session-words-$line-mark'))
-              .evaluate()
-              .isNotEmpty)
-            line,
-      ];
-      return labels..sort(
-        (a, b) => tester
-            .getTopLeft(find.byKey(ValueKey('session-words-$a-mark')))
-            .dy
-            .compareTo(
-              tester
-                  .getTopLeft(find.byKey(ValueKey('session-words-$b-mark')))
-                  .dy,
-            ),
-      );
-    }
-
-    Future<void> said({required DateTime task, required DateTime asked}) =>
-        pump(
-          tester,
-          session(
-            project,
-            summary: SessionSummary(
-              overall: 'the console field',
-              overallAt: task,
-              now: 'writing the `field` test',
-              nowAt: now,
-              ask: 'merge it',
-              askAt: asked,
-              at: now,
-            ),
-          ),
-        );
-
-    final asked = now.subtract(const Duration(minutes: 5));
-    await said(task: asked.subtract(const Duration(hours: 1)), asked: asked);
-    expect(order(), ['overall', 'ask']);
-    expect(find.byKey(const ValueKey('session-words-now')), findsNothing);
-    expect(find.textContaining('writing the'), findsNothing);
-    // The message right under the task: «убери отступы между строками»
-    // (the owner, 2026-11-26).
-    expect(
-      tester.getTopLeft(find.byKey(const ValueKey('session-words-ask'))).dy -
-          tester
-              .getBottomLeft(
-                find.byKey(const ValueKey('session-words-overall')),
-              )
-              .dy,
-      0,
-    );
-
-    await said(task: now, asked: asked);
-    expect(order(), ['overall', 'ask'], reason: 'said after the message');
-
-    // A step alone: nothing to show but the field saying so.
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(now: 'writing the field test', at: now),
-      ),
-    );
-    expect(find.byKey(const ValueKey('session-words-blank')), findsOneWidget);
-  });
-
-  /// A picker answer of two in the field, with [inks] for its colours: its
-  /// words, and the colour and the weight of each of its pieces.
-  Future<
-    ({
-      String text,
-      Map<String, Color?> colours,
-      Map<String, FontWeight?> weights,
-    })
-  >
-  pickerAnswer(WidgetTester tester, {MdFrameInks? inks}) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          ask: '\u001CЦвет →\u001D Серый; \u001CВес →\u001D Обычный',
-          at: now,
-        ),
-      ),
-      inks: inks,
-    );
-    final paragraph = tester.renderObject<RenderParagraph>(
-      find.descendant(
-        of: find.byKey(const ValueKey('session-words-ask')),
-        matching: find.byType(RichText),
-      ),
-    );
-    final colours = <String, Color?>{};
-    final weights = <String, FontWeight?>{};
-    void walk(InlineSpan span, TextStyle? inherited) {
-      final style = inherited?.merge(span.style) ?? span.style;
-      if (span is TextSpan) {
-        if (span.text case final text? when text.trim().isNotEmpty) {
-          colours[text.trim()] = style?.color;
-          weights[text.trim()] = style?.fontWeight;
-        }
-        for (final child in span.children ?? const <InlineSpan>[]) {
-          walk(child, style);
-        }
-      }
-    }
-
-    walk(paragraph.text, null);
-    return (
-      text: paragraph.text.toPlainText(),
-      colours: colours,
-      weights: weights,
-    );
-  }
-
-  /// With the Conversation's colours, as the window gives them, the
-  /// questions in its questions' colour and not bold: «в шапке тоже крась
-  /// бирюзовым» (the owner's task 100, 2026-12-05).
-  testWidgets("a picker answer's questions in the Conversation's colour, "
-      'not bold, with its colours', (tester) async {
-    const question = Color(0xFF00AAAA), said = Color(0xFFEE8800);
-    final (text: _, :colours, :weights) = await pickerAnswer(
-      tester,
-      inks: (
-        said: said,
-        saidGround: const Color(0xFF101010),
-        task: const Color(0xFF0088EE),
-        taskGround: const Color(0xFF101010),
-        step: const Color(0xFF0066AA),
-        stepGround: const Color(0xFF101010),
-        question: question,
-        asking: const Color(0xFFEECC00),
-      ),
-    );
-    final bold = MdPaint.of(
-      tester.element(find.byKey(const ValueKey('session-words-ask'))),
-    ).bold.fontWeight;
-    for (final piece in ['Цвет:', 'Вес:']) {
-      expect(colours[piece], question, reason: piece);
-      expect(weights[piece], isNot(bold), reason: piece);
-    }
-    for (final piece in ['Серый', 'Обычный']) {
-      expect(colours[piece], said, reason: piece);
-    }
-  });
-
-  /// «в истории и сводке в строке после пикера сделай вопрос со стрелкой
-  /// другим цветом», at last «верни обычный цвет промпта, но сделай жирным»
-  /// (the owner, 2026-11-13): so the field draws it with no colours of the
-  /// Conversation's.
-  testWidgets("a picker answer's questions bold, all in the message's "
-      'colour', (tester) async {
-    final (:text, :colours, :weights) = await pickerAnswer(tester);
-    // «question: answer», a quiet «; » between two, as the helper glues
-    // them: «стрелки «→» и тихого « / » между вопросами больше нет» (the
-    // owner's task 209, 2026-12-08); the answers kept with the arrow
-    // shown so too.
-    expect(text, 'Цвет: Серый; Вес: Обычный');
-    final words = consoleTheme(Brightness.dark).foreground;
-    for (final piece in ['Цвет:', 'Вес:', 'Серый', 'Обычный']) {
-      expect(colours[piece], words, reason: piece);
-    }
-    final paint = MdPaint.of(
-      tester.element(find.byKey(const ValueKey('session-words-ask'))),
-    );
-    expect(colours[';'], paint.marker.color, reason: 'quiet');
-    final bold = paint.bold.fontWeight;
-    expect(weights['Цвет:'], bold);
-    expect(weights['Вес:'], bold);
-    expect(weights['Серый'], isNot(bold));
-    expect(weights['Обычный'], isNot(bold));
-    expect(weights[';'], isNot(bold));
-  });
-
-  /// «дай отдельный цвет "Сейчас"», and then «пусть Сейчас будет цветом
-  /// как сейчас Задача, Промпт как Сейчас, а Задача как Промпт. при этом
-  /// сами заголовки пусть будут как сейчас заголовок Сейчас», «подписи
-  /// сделай цветом Задачи», and «снова меняем: тексты Сейчас и Задача как
-  /// сейчас Промпт, а Промпт как Сейчас» (the owner, 2026-11-09); of the
-  /// answers' boxes, «дай им цвет Промпта» (2026-11-10).
-  /// «цвета у сводки делаем серыми всегда. не используем палитру раздела»
-  /// (the owner, 2026-11-11): before, the step and the task wore the words
-  /// of the section's heading, the message the row's name's. Then «сделай
-  /// сводку тем же шрифтом, что и консоль. только размер сохрани как
-  /// сейчас», «цвет текста как сейчас в консоли. но Промпт жирным»,
-  /// «подписи консольным серым».
-  testWidgets("the field in the console's type, History's signs and "
-      'colours', (tester) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          overall: 'the console field',
-          ask: 'merge it',
-          answers: [
-            SessionAnswer(text: 'Done.', at: now),
-            SessionAnswer(text: 'Checked.', at: now),
-          ],
-          at: now,
-        ),
-      ),
-    );
-    TextStyle style(String key) =>
-        tester.widget<Text>(find.byKey(ValueKey(key))).style!;
-    final console = consoleTheme(Brightness.dark);
-    // «убери подписи, поставить значки. цвет, как в истории» (the owner,
-    // 2026-11-12): the task in its green.
-    final colours = {
-      'overall': consoleAccent(Brightness.dark),
-      'ask': console.foreground,
-    };
-    for (final line in ['overall', 'ask']) {
-      expect(style('session-words-$line').color, colours[line], reason: line);
-      expect(
-        style('session-words-$line').fontFamily,
-        consoleTextStyle.fontFamily,
-        reason: line,
-      );
-      // At the console's size, as History: «размер шрифта тоже» (the
-      // owner, 2026-11-26).
-      expect(
-        style('session-words-$line').fontSize,
-        consoleTextStyle.fontSize,
-        reason: line,
-      );
-    }
-    // On a ground of its own rather than bold: «убери жирный у промпта.
-    // выдели его фоном как делает claude» (the owner, 2026-11-11).
-    expect(style('session-words-ask').fontWeight, consoleTextStyle.fontWeight);
-    // Not bold: «у задачи убери жирный» (the owner, 2026-11-26), where
-    // «у задачи вся строка жирным» stood.
-    expect(
-      style('session-words-overall').fontWeight,
-      consoleTextStyle.fontWeight,
-    );
-    expect(
-      style('session-words-answers').color,
-      console.foreground,
-      reason: 'the answers in the message\'s colour',
-    );
-    final signs = {'overall': '◆', 'ask': '❯', 'answer': '⏺'};
-    for (final MapEntry(key: line, value: sign) in signs.entries) {
-      final mark = find.byKey(ValueKey('session-words-$line-mark'));
-      expect(tester.widget<Text>(mark).data, sign, reason: line);
-      expect(
-        style('session-words-$line-mark').color,
-        colours[line] ?? console.foreground,
-        reason: line,
-      );
-      expect(
-        style('session-words-$line-time').color,
-        claudeTheme(Brightness.dark).inactive,
-        reason: '$line, in History\'s grey',
-      );
-    }
-    // The answers' ⏺ in its text form, as History's grid draws it, not the
-    // colour emoji square.
-    final fallback = style('session-words-answer-mark').fontFamilyFallback!;
-    expect(fallback, contains('Apple Symbols'));
-    expect(
-      fallback.indexOf('Apple Symbols'),
-      lessThan(fallback.indexOf('Apple Color Emoji')),
-    );
-    expect(find.text('Task:'), findsNothing);
-    expect(find.text('Now:'), findsNothing);
-    expect(find.text('Prompt:'), findsNothing);
-    expect(find.text('Answers:'), findsNothing);
-  });
-
-  /// «прогоняй тексты сводки через markdown как в файлах» (the owner,
-  /// 2026-11-11): the marks gone, what they mark in the file view's ink.
-  testWidgets('the field reads its lines as markdown, as a file is read', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          overall: 'fixing **the** `field`',
-          askBefore: '**earlier**',
-          ask: 'merge *it*',
-          at: now,
-        ),
-      ),
-    );
-    Text text(String line) =>
-        tester.widget<Text>(find.byKey(ValueKey('session-words-$line')));
-    String plain(String line) => text(line).textSpan!.toPlainText();
-    TextSpan span(String line, String words) {
-      TextSpan? found;
-      text(line).textSpan!.visitChildren((child) {
-        if (child is TextSpan && child.text == words) found = child;
-        return found == null;
-      });
-      expect(found, isNotNull, reason: '«$words» in $line');
-      return found!;
-    }
-
-    expect(plain('overall'), 'fixing the field');
-    expect(
-      span('overall', 'the').style?.fontWeight,
-      consoleTextStyle.boldWeight,
-    );
-    expect(
-      span('overall', 'field').style?.color,
-      MdPaint(Brightness.dark).code.color,
-    );
-    expect(plain('ask'), 'earlier\nmerge it');
-    expect(span('ask', 'it').style?.fontStyle, FontStyle.italic);
-
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          overall: '# The field\n\n- reads **marks**',
-          at: now,
-        ),
-      ),
-    );
-    expect(plain('overall'), isNot(contains('#')));
-    expect(plain('overall'), contains('The field'));
-    expect(plain('overall'), contains('reads marks'));
-    expect(plain('overall'), isNot(contains('*')));
-  });
-
-  // It was all in code's one colour: the owner's task 28, 2026-12-15.
-  testWidgets('code in the owner\'s message has its tones\' colours', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          overall: 'fixing',
-          ask: "why?\n```dart\nfinal x = f('a');\n```",
-          at: now,
-        ),
-      ),
-    );
-    final ask = tester.widget<Text>(
-      find.byKey(const ValueKey('session-words-ask')),
-    );
-    Color? colour(String words) {
-      Color? found;
-      ask.textSpan!.visitChildren((child) {
-        if (child is! TextSpan || child.text?.contains(words) != true) {
-          return true;
-        }
-        found = child.style?.color;
-        return false;
-      });
-      return found;
-    }
-
-    final console = consoleTheme(Brightness.dark);
-    expect(colour('final'), console.brightBlue);
-    expect(colour("'a'"), console.red);
-    expect(colour('x ='), console.foreground);
-  });
-
-  // «в сводке ссылки не работают» (the owner, 2026-11-13): a link in the
-  // field's lines opens with a Command-click, as History's do. Under the
-  // mouse it is underlined, as in the console, and Command puts a hand over
-  // it: «как консоль».
-  testWidgets('a link in a line opens with a Command-click', (tester) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          overall: 'see [the docs](https://a.b/docs) and `code`',
-          ask: 'read https://c.d/ask now',
-          at: now,
-        ),
-      ),
-    );
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    addTearDown(mouse.removePointer);
-    MouseCursor? cursor() =>
-        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1);
-    Text text(String line) =>
-        tester.widget<Text>(find.byKey(ValueKey('session-words-$line')));
-    TextSpan? span(String line, String words) {
-      TextSpan? found;
-      text(line).textSpan!.visitChildren((child) {
-        if (child is TextSpan && child.text == words) found = child;
-        return found == null;
-      });
-      return found;
-    }
-
-    // The middle of [words] in [line]'s text, on the screen.
-    Offset middleOf(String line, String words) {
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(
-          of: find.byKey(ValueKey('session-words-$line')),
-          matching: find.byType(RichText),
-        ),
-      );
-      final start = paragraph.text.toPlainText().indexOf(words);
-      final boxes = paragraph.getBoxesForSelection(
-        TextSelection(baseOffset: start, extentOffset: start + words.length),
-      );
-      return paragraph.localToGlobal(boxes.first.toRect().center);
-    }
-
-    expect(text('overall').textSpan!.toPlainText(), 'see the docs and code');
-    await mouse.addPointer(location: middleOf('overall', 'code'));
-    await tester.pump();
-    expect(
-      span('overall', 'the docs')?.style?.decoration,
-      isNot(TextDecoration.underline),
-    );
-    await mouse.moveTo(middleOf('overall', 'the docs'));
-    await tester.pump();
-    expect(
-      span('overall', 'the docs')?.style?.decoration,
-      TextDecoration.underline,
-      reason: 'under the mouse, no Command',
-    );
-    expect(cursor(), isNot(SystemMouseCursors.click));
-
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-    await tester.pump();
-    expect(
-      span('overall', 'the docs')?.style?.decoration,
-      TextDecoration.underline,
-    );
-    expect(cursor(), SystemMouseCursors.click);
-
-    await mouse.down(middleOf('overall', 'the docs'));
-    await mouse.up();
-    await tester.pump();
-    expect(opened, [Uri.parse('https://a.b/docs')]);
-
-    await mouse.moveTo(middleOf('overall', 'code'));
-    await tester.pump();
-    expect(
-      span('overall', 'the docs')?.style?.decoration,
-      isNot(TextDecoration.underline),
-    );
-    expect(cursor(), isNot(SystemMouseCursors.click));
-
-    // The owner's message: an address written bare.
-    await mouse.moveTo(middleOf('ask', 'c.d/ask'));
-    await tester.pump();
-    expect(
-      span('ask', 'https://c.d/ask')?.style?.decoration,
-      TextDecoration.underline,
-    );
-    await mouse.down(middleOf('ask', 'c.d/ask'));
-    await mouse.up();
-    await tester.pump();
-    expect(opened.last, Uri.parse('https://c.d/ask'));
-
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-    await tester.pump();
-    expect(
-      span('ask', 'https://c.d/ask')?.style?.decoration,
-      TextDecoration.underline,
-    );
-    expect(cursor(), isNot(SystemMouseCursors.click));
-
-    // Without Command a press opens nothing.
-    await mouse.down(middleOf('overall', 'the docs'));
-    await mouse.up();
-    await tester.pump();
-    expect(opened, hasLength(2));
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-  // A path in backticks with a space before its first dot, which the
-  // pattern does not take (the owner, 2026-11-24): the field shows it
-  // without its backticks, and code's ink says where it begins and ends.
-  testWidgets('a path with spaces in backticks opens whole from the field', (
-    tester,
-  ) async {
-    File('$project/deck/Нужны ли ИИ.html').createSync(recursive: true);
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          overall: 'собрал `deck/Нужны ли ИИ.html` к докладу',
-          at: now,
-        ),
-      ),
-    );
-    final paragraph = tester.renderObject<RenderParagraph>(
-      find.descendant(
-        of: find.byKey(const ValueKey('session-words-overall')),
-        matching: find.byType(RichText),
-      ),
-    );
-    final start = paragraph.text.toPlainText().indexOf(' ли ') + 1;
-    final at = paragraph.localToGlobal(
-      paragraph
-          .getBoxesForSelection(
-            TextSelection(baseOffset: start, extentOffset: start + 2),
-          )
-          .first
-          .toRect()
-          .center,
-    );
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    addTearDown(mouse.removePointer);
-    await mouse.addPointer(location: at);
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-    await tester.pump();
-    await mouse.down(at);
-    await mouse.up();
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-    await tester.pump();
-
-    expect(opened, [Uri.file('$project/deck/Нужны ли ИИ.html')]);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-  // Task 226: a session names a file `put_file` laid in its task by its
-  // name alone, as History's page reads it (task 86): from the folders of
-  // the tasks it holds before its own, a path with folders from its own
-  // first. In the field it was read from the session's folder alone, and
-  // the task's `requirements.md` did not open.
-  group("a task's file named alone in the field", () {
-    late String task;
-    late String other;
-    late _Held held;
-
-    setUp(() {
-      task = '${root.resolveSymbolicLinksSync()}/tracker/226-task';
-      other = '${root.resolveSymbolicLinksSync()}/tracker/86-other';
-      for (final name in [
-        '$task/requirements.md',
-        '$task/REVIEWREADME',
-        '$task/plan.md',
-        '$task/review-1.md',
-        '$task/docs/plan.md',
-        '$other/review-1.md',
-        '$project/docs/plan.md',
-        '$project/notes.md',
-        '$task/notes.md',
-      ]) {
-        File(name).createSync(recursive: true);
-      }
-      held = _Held(const [])
-        ..folders = [(number: 226, folder: task), (number: 86, folder: other)];
-    });
-
-    /// The middle of [words] in the field's task, on the screen.
-    Offset middleOf(WidgetTester tester, String words) {
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(
-          of: find.byKey(const ValueKey('session-words-overall')),
-          matching: find.byType(RichText),
-        ),
-      );
-      final start = paragraph.text.toPlainText().indexOf(words);
-      expect(start, isNot(-1), reason: words);
-      final boxes = paragraph.getBoxesForSelection(
-        TextSelection(baseOffset: start, extentOffset: start + words.length),
-      );
-      return paragraph.localToGlobal(boxes.first.toRect().center);
-    }
-
-    Future<void> commandClick(WidgetTester tester, Offset at) async {
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: at);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-      await tester.pump();
-      await mouse.down(at);
-      await mouse.up();
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-      await tester.pumpAndSettle();
-      await mouse.removePointer();
-    }
-
-    Future<void> said(WidgetTester tester, String overall) => pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(overall: overall, at: now),
-      ),
-      held: held,
-    );
-
-    /// The archived tasks' snapshots still coming: [folders], the held
-    /// folders once they come.
-    Completer<void> coming() {
-      final gate = Completer<void>();
-      held
-        ..folders = []
-        ..pending = gate.future;
-      return gate;
-    }
-
-    void came(Completer<void> gate, List<MdTaskFolder> folders) {
-      held
-        ..folders = folders
-        ..pending = null;
-      gate.complete();
-    }
-
-    // The review of task 226, round 1, finding 2: a link's address, as
-    // History's page reads it (the second review of task 182), waits for
-    // the snapshots still coming before it is read from the session's
-    // folder.
-    testWidgets("a link waits for the snapshots before the session's file", (
-      tester,
-    ) async {
-      final folders = held.folders;
-      final gate = coming();
-      await said(tester, 'см. [план](notes.md)');
-      await commandClick(tester, middleOf(tester, 'план'));
-      final early = opened.toList();
-      came(gate, folders);
-      await tester.pumpAndSettle();
-
-      expect(early, isEmpty, reason: 'the archive is coming');
-      expect(opened, [Uri.file('$task/notes.md')]);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    testWidgets("a link opens the file of a snapshot that came", (
-      tester,
-    ) async {
-      final folders = held.folders;
-      final gate = coming();
-      await said(tester, 'см. [план](plan.md)');
-      await commandClick(tester, middleOf(tester, 'план'));
-      came(gate, folders);
-      await tester.pumpAndSettle();
-
-      expect(opened, [Uri.file('$task/plan.md')]);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    // The same review, finding 3: words in backticks with no extension are
-    // a link only once a task's folder has them, as History's page waits
-    // for them (`_codeComingAt`).
-    testWidgets('a name with no extension waits for the snapshots', (
-      tester,
-    ) async {
-      final folders = held.folders;
-      final gate = coming();
-      await said(tester, 'см. `REVIEWREADME`');
-      await commandClick(tester, middleOf(tester, 'REVIEWREADME'));
-      came(gate, folders);
-      await tester.pumpAndSettle();
-
-      expect(opened, [Uri.file('$task/REVIEWREADME')]);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    // The review of task 226, round 2, finding 1: a link to a file's name
-    // and its line is no scheme, and it was read from the session's folder.
-    testWidgets("a link to a name and line opens the task's file there", (
-      tester,
-    ) async {
-      File('$project/requirements.md').createSync();
-      final tabs = <(String, int?)>[];
-      links.tab = (path, {line, at}) {
-        tabs.add((path, line));
-        return true;
-      };
-      await said(tester, 'см. [план](requirements.md:12)');
-      await commandClick(tester, middleOf(tester, 'план'));
-
-      expect(tabs, [('$task/requirements.md', 12)]);
-      expect(opened, isEmpty);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    testWidgets("a name alone opens the held task's file", (tester) async {
-      await said(
-        tester,
-        'записал requirements.md, `REVIEWREADME` и [план](plan.md)',
-      );
-
-      await commandClick(tester, middleOf(tester, 'requirements'));
-      await commandClick(tester, middleOf(tester, 'REVIEWREADME'));
-      await commandClick(tester, middleOf(tester, 'план'));
-
-      expect(opened, [
-        Uri.file('$task/requirements.md'),
-        Uri.file('$task/REVIEWREADME'),
-        Uri.file('$task/plan.md'),
-      ]);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    testWidgets("the task's name before the session's, a path with folders "
-        "the session's", (tester) async {
-      await said(tester, 'см. notes.md и docs/plan.md');
-
-      await commandClick(tester, middleOf(tester, 'notes'));
-      await commandClick(tester, middleOf(tester, 'plan'));
-
-      expect(opened, [
-        Uri.file('$task/notes.md'),
-        Uri.file('$project/docs/plan.md'),
-      ]);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    testWidgets('a name in no task and not in the folder opens nothing', (
-      tester,
-    ) async {
-      await said(tester, 'нет `NOWHERE` и nowhere.md');
-
-      await commandClick(tester, middleOf(tester, 'NOWHERE'));
-      await commandClick(tester, middleOf(tester, 'nowhere'));
-
-      expect(opened, isEmpty);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    testWidgets('a name two tasks have offers a menu of the tasks', (
-      tester,
-    ) async {
-      await said(tester, 'ревью в review-1.md');
-
-      await commandClick(tester, middleOf(tester, 'review-1'));
-      expect(opened, isEmpty);
-      expect(find.text('#226 review-1.md'), findsOneWidget);
-      await tester.tap(find.text('#86 review-1.md'));
-      await tester.pumpAndSettle();
-
-      expect(opened, [Uri.file('$other/review-1.md')]);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    // Task 310: the right button reads a name as the Command-click does,
-    // and as History's page offers it (task 86, proposal 3): the task's
-    // file, a task each when two have the name. It offered no file there.
-    Future<void> rightClick(WidgetTester tester, Offset at) async {
-      await tester.tapAt(
-        at,
-        kind: PointerDeviceKind.mouse,
-        buttons: kSecondaryMouseButton,
-      );
-      await tester.pumpAndSettle();
-    }
-
-    Future<void> choose(WidgetTester tester, String item) async {
-      await tester.tap(find.text(item));
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pumpAndSettle();
-    }
-
-    testWidgets("the right button offers the held task's file", (tester) async {
-      File('$project/requirements.md').createSync();
-      await said(tester, 'записал requirements.md и `REVIEWREADME` тут');
-
-      await rightClick(tester, middleOf(tester, 'requirements'));
-      // The press is the file menu's: the selection's own stood over it.
-      expect(find.text('Select All'), findsNothing);
-      await choose(tester, 'Open in Code Editor');
-      await rightClick(tester, middleOf(tester, 'REVIEWREADME'));
-      await choose(tester, 'Open in Code Editor');
-
-      expect(opened, [
-        Uri.file('$task/requirements.md'),
-        Uri.file('$task/REVIEWREADME'),
-      ]);
-
-      // Off a name, the selection's menu, as before.
-      await rightClick(tester, middleOf(tester, 'тут'));
-      expect(find.text('Select All'), findsOneWidget);
-      expect(find.text('Open in Code Editor'), findsNothing);
-
-      // The review of task 310, round 1, finding 2: the file's menu over
-      // the selection's open, and both stood.
-      await rightClick(tester, middleOf(tester, 'requirements'));
-      expect(find.text('Open in Code Editor'), findsOneWidget);
-      expect(find.text('Select All'), findsNothing);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    // The same review, finding 1: a name the project's search finds nothing
-    // for, its press taken by the file's menu, left no menu at all.
-    testWidgets("a name nothing is found for, the selection's menu", (
-      tester,
-    ) async {
-      final asked = <String>[];
-      links = ConsoleLinks(
-        opener: _Opener(opened),
-        home: root.path,
-        hostNames: const {},
-        note: (_) {},
-        beep: () {},
-        find: (root, tail) async {
-          asked.add(tail);
-          return const [];
-        },
-      );
-      await said(tester, 'удалил stale.md тут');
-
-      await rightClick(tester, middleOf(tester, 'stale'));
-
-      expect(asked, ['stale.md']);
-      expect(find.text('Select All'), findsOneWidget);
-      expect(find.text('Open in Code Editor'), findsNothing);
-      await choose(tester, 'Select All');
-      expect(find.text('Select All'), findsNothing, reason: 'closed');
-
-      // A press elsewhere, or Escape, closes it.
-      await rightClick(tester, middleOf(tester, 'stale'));
-      expect(find.text('Copy'), findsOneWidget, reason: 'all chosen');
-      await tester.tapAt(Offset.zero, kind: PointerDeviceKind.mouse);
-      await tester.pumpAndSettle();
-      expect(find.text('Copy'), findsNothing);
-      await rightClick(tester, middleOf(tester, 'stale'));
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(find.text('Copy'), findsNothing);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    testWidgets('the right button on a name two tasks have offers a task '
-        'each', (tester) async {
-      await said(tester, 'ревью в review-1.md');
-
-      await rightClick(tester, middleOf(tester, 'review-1'));
-      final first = find.text('#226 review-1.md');
-      final second = find.text('#86 review-1.md');
-      expect(first, findsOneWidget);
-      expect(second, findsOneWidget);
-      expect(tester.getRect(first).top, lessThan(tester.getRect(second).top));
-      expect(find.text('Open in Code Editor'), findsNothing);
-      await tester.tap(second);
-      await tester.pumpAndSettle();
-      await choose(tester, 'Open in Code Editor');
-
-      expect(opened, [Uri.file('$other/review-1.md')]);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-    testWidgets('the right button waits for the snapshots', (tester) async {
-      final folders = held.folders;
-      final gate = coming();
-      await said(tester, 'см. `REVIEWREADME`');
-      await tester.tapAt(
-        middleOf(tester, 'REVIEWREADME'),
-        kind: PointerDeviceKind.mouse,
-        buttons: kSecondaryMouseButton,
-      );
-      await tester.pump(const Duration(milliseconds: 250));
-      expect(find.text('Open in Code Editor'), findsNothing);
-      came(gate, folders);
-      await tester.pumpAndSettle();
-      await choose(tester, 'Open in Code Editor');
-
-      expect(opened, [Uri.file('$task/REVIEWREADME')]);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-  });
-
-  /// «почему я вижу в промпте строку <pasted_content>? что это такое?»
-  /// (the owner, 2026-11-11): Claude Code hands a pasted text on between
-  /// two lines of its own tags, which the message leaves out. A table stays
-  /// as written, as Claude Code shows it: «тогда таблицы тоже не рисуй.
-  /// пусть будет как в claude».
-  testWidgets('a pasted table stays as written, without the paste\'s tags', (
-    tester,
-  ) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          ask:
-              'проверка:\n\n<pasted_content id="25f1">\n'
-              '| Вид | Кадр |\n|-----|------|\n| текст | 124 мс |\n'
-              '</pasted_content id="25f1">',
-          at: now,
-        ),
-      ),
-    );
-    final ask = find.byKey(const ValueKey('session-words-ask'));
-    final plain = tester.widget<Text>(ask).textSpan!.toPlainText();
-    // Four lines, cut short: on one line, its lines a ` / ` apart.
-    expect(
-      plain,
-      'проверка: / | Вид | Кадр | / |-----|------| / | текст | 124 мс |',
-    );
-    expect(plain, isNot(contains('┌')));
-  });
-
-  /// «выдели его фоном как делает claude. но промпты между собой фоном не
-  /// объединяй. пусть будет видно, что это разные промпты» (the owner,
-  /// 2026-11-11): each message on Claude Code's ground for the owner's
-  /// words, its paragraphs on one, the field's own between two messages.
-  testWidgets('each message on a ground of its own', (tester) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          askBefore: 'первый',
-          ask: 'третий\n\nабзац',
-          at: now,
-        ),
-      ),
-    );
-    final ask = find.byKey(const ValueKey('session-words-ask'));
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: tester.getCenter(ask));
-    await tester.pump();
-    expect(
-      tester.widget<Text>(ask).textSpan!.toPlainText(),
-      'первый\nтретий\n\nабзац',
-    );
-    final grounds = [
-      for (var i = 0; i < 2; i++)
-        find.byKey(ValueKey('session-words-ask-ground-$i')),
-    ];
-    for (final ground in grounds) {
-      expect(ground, findsOneWidget);
-      expect(
-        (tester.widget<DecoratedBox>(ground).decoration as BoxDecoration).color,
-        const Color.fromARGB(255, 55, 55, 55),
-        reason: "Claude Code's userMessageBackground in its dark theme",
-      );
-    }
-    expect(
-      find.byKey(const ValueKey('session-words-ask-ground-2')),
-      findsNothing,
-    );
-    // One block, no gap between two: «в промптах в сводке убери
-    // разделение между промптами - пусть идут цельным блоком» (the owner,
-    // 2026-11-16).
-    for (var i = 1; i < 2; i++) {
-      expect(
-        tester.getTopLeft(grounds[i]).dy,
-        lessThanOrEqualTo(tester.getBottomLeft(grounds[i - 1]).dy),
-        reason: 'message ${i - 1} right on $i',
-      );
-    }
-    // The last one holds both its paragraphs, and the text sits on them.
-    final line = tester.getSize(grounds[0]).height;
-    expect(tester.getSize(grounds[1]).height, greaterThan(line * 1.5));
-    expect(tester.getTopLeft(grounds[0]).dy, tester.getTopLeft(ask).dy);
-    expect(tester.getBottomLeft(grounds[1]).dy, tester.getBottomLeft(ask).dy);
-    await mouse.removePointer();
-  });
-
-  /// «у промптов - время у каждого. и фон у промптов как в истории -
-  /// выделяется все строка со значком и временем; соответственно цвет
-  /// времени такой же как в истории» (the owner in TODO.md, 2026-11-13):
-  /// each message its sign and its time by its first line, on a ground
-  /// across the field with them; the oldest one a book kept no time for has
-  /// none.
-  testWidgets('each message its sign and time on a ground across the line', (
-    tester,
-  ) async {
-    final first = DateTime.utc(2026, 11, 6, 14, 1);
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          askBefore: 'нулевой\u001Eпервый',
-          askBeforeAt: [first],
-          ask: 'третий',
-          askAt: now,
-          at: now,
-        ),
-      ),
-    );
-    final field = find.byKey(const ValueKey('session-words'));
-    final words = AppLocalizations.of(tester.element(field))!;
-    expect(
-      find.byKey(const ValueKey('session-words-ask-time-0')),
-      findsNothing,
-    );
-    final times = [
-      find.byKey(const ValueKey('session-words-ask-time-1')),
-      find.byKey(const ValueKey('session-words-ask-time')),
-    ];
-    expect(
-      [for (final time in times) tester.widget<Text>(time).data],
-      [
-        for (final at in [first, now]) formatClockTime(words, at),
-      ],
-    );
-    final marks = [
-      for (var i = 0; i < 2; i++)
-        find.byKey(ValueKey('session-words-ask-mark-$i')),
-      find.byKey(const ValueKey('session-words-ask-mark')),
-    ];
-    for (final mark in marks) {
-      expect(tester.widget<Text>(mark).data, '❯');
-    }
-    for (var i = 0; i < 3; i++) {
-      final ground = find.byKey(ValueKey('session-words-ask-ground-$i'));
-      final mark = marks[i];
-      // Its sign and its time on its first line, its ground across the
-      // field with them.
-      expect(tester.getTopLeft(mark).dy, tester.getTopLeft(ground).dy);
-      expect(tester.getTopLeft(ground).dx, tester.getTopLeft(field).dx);
-      expect(tester.getTopRight(ground).dx, tester.getTopRight(field).dx);
-      if (i > 0) {
-        expect(
-          tester.getTopLeft(times[i - 1]).dy,
-          tester.getTopLeft(ground).dy,
-        );
-        expect(
-          tester.widget<Text>(times[i - 1]).style?.color,
-          claudeTheme(Brightness.dark).inactive,
-        );
-      }
-    }
-  });
-
-  /// Its own words naming the tag stay: only a line of the tag alone goes.
-  testWidgets('a task that names the tag keeps it', (tester) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(overall: 'the <pasted_content> tags', at: now),
-      ),
-    );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('session-words-overall')))
-          .textSpan!
-          .toPlainText(),
-      'the <pasted_content> tags',
-    );
-  });
-
-  /// A message the field folds is cut where its words are, not where its
-  /// marks were: no `**` left at the cut.
-  testWidgets('a folded message keeps no marks at its cut', (tester) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          ask: '**${List.filled(200, 'word').join(' ')}** and *more*',
-          at: now,
-        ),
-      ),
-    );
-    final plain = tester
-        .widget<Text>(find.byKey(const ValueKey('session-words-ask')))
-        .textSpan!
-        .toPlainText();
-    expect(plain, endsWith('…'));
-    expect(plain, isNot(contains('*')));
-    expect(plain, startsWith('word word'));
-  });
-
-  /// The owner's word of 2026-11-06: «можешь вместо двойных переводов
-  /// строки сделать пробел между абзацами, как сейчас в коммитах?».
-  /// Half a line since: «исключение: в сводке везде отступы между абзацами
-  /// в 0.5 от высоты строки» (the owner, 2026-11-16).
-  testWidgets('the paragraphs of the owner\'s message stand apart by half '
-      'a line', (tester) async {
-    Future<double> height(String ask) async {
-      await pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(ask: ask, at: now),
-        ),
-      );
-      return tester
-          .getSize(find.byKey(const ValueKey('session-words-ask')))
-          .height;
-    }
-
-    final one = await height('один');
-    final two = await height('один\nдва');
-    final apart = await height('один\n\nдва');
-    final line = two - one;
-    expect(
-      apart - two,
-      moreOrLessEquals(line * SessionWordsField.paragraphGap, epsilon: 0.5),
-    );
-    expect(
-      tester
-          .widget<RichText>(
-            find.descendant(
-              of: find.byKey(const ValueKey('session-words-ask')),
-              matching: find.byType(RichText),
-            ),
-          )
-          .text
-          .toPlainText(),
-      'один\n\nдва',
-    );
-  });
-
-  /// «последний промпт всегда показывай с начала, если не вмещается,
-  /// обрезай с конца. если перед ним есть другие, то показывай от
-  /// предыдущих, сколько влезет» (the owner, 2026-11-10). A message cut
-  /// where a line of its own ends still says it goes on: «сейчас в сессии
-  /// saqlume-2 промпт из 4-х строк. показываются три, но троеточия нет»
-  /// (2026-11-06).
-  testWidgets('the latest message shows from its start, the ones before it '
-      'a line each', (tester) async {
-    final ask = find.byKey(const ValueKey('session-words-ask'));
-    String shown() => tester
-        .widget<RichText>(
-          find.descendant(of: ask, matching: find.byType(RichText)),
-        )
-        .text
-        .toPlainText();
-    Future<void> say(String text, {String? before, bool low = false}) => pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(ask: text, askBefore: before, at: now),
-      ),
-      low: low,
-    );
-
-    // Three lines: «у промптов в сводке ограничение сделай 3 строки» (the
-    // owner, 2026-11-27); five from 2026-11-13, three before.
-    // Cut short, on one line, its lines a ` / ` apart: «в многострочных
-    // промптах, если они сокращаются - склеивай строки предварительно
-    // в одну строку через /» (the owner, 2026-11-28). It showed its first
-    // three lines before.
-    await say('один\nдва\nтри\nчетыре');
-    expect(shown(), 'один / два / три / четыре');
-
-    // The paragraphs' gap is not a line of text: «в данном случае было бы
-    // лучше оставить третью строку и на ней многоточие».
-    await say('а\nб\n\nв');
-    expect(shown(), 'а\nб\n\nв');
-    await say('а\nб\n\nв\nг');
-    expect(shown(), 'а / б / в / г', reason: 'the paragraphs a / apart too');
-
-    await say('один\nдва\nтри');
-    expect(shown(), 'один\nдва\nтри', reason: 'nothing cut, nothing added');
-    final three = tester.getSize(ask).height;
-
-    // A line too long for the width is cut where the third line ends.
-    final long = List.filled(60, 'слово').join(' ');
-    await say(long);
-    expect(shown(), endsWith('…'));
-    // Laid out at the field's width as a file is, its wraps line breaks.
-    expect(
-      long,
-      startsWith(
-        shown().substring(0, shown().length - 1).replaceAll('\n', ' '),
-      ),
-    );
-    expect(tester.getSize(ask).height, three);
-
-    // Several messages, each from its start: «если промптов несколько, то
-    // одна строка на промпт. если больше 3-х, то у верхнего в начале
-    // многоточие. если два, то первому одна строка, второму две. если
-    // второй вмещается на одну, то первому две или одна, второму одна»
-    // (the owner, 2026-11-12). The lines left over go to the latest as it
-    // needs them, then up.
-    // Cut short, each on one line.
-    await say('последний', before: 'первый\nвторой\nтретий');
-    expect(shown(), 'первый / второй / третий\nпоследний');
-    await say('последний', before: 'прежний');
-    expect(shown(), 'прежний\nпоследний');
-    await say('один\nдва', before: 'первый\nвторой');
-    expect(shown(), 'первый / второй\nодин / два');
-    await say('один', before: 'первый\nвторой');
-    expect(shown(), 'первый\nвторой\nодин', reason: 'nothing cut');
-    await say('один\nдва\nтри\nчетыре', before: 'прежний');
-    expect(shown(), 'прежний\nодин / два / три / четыре');
-    // On one line and still too long, the latest takes the lines left.
-    final words = List.filled(30, 'слово').join(' ');
-    await say('$words\nконец', before: 'первый\nвторой');
-    expect(shown(), startsWith('первый / второй\nслово слово'));
-    expect(shown(), endsWith('…'));
-    expect(shown(), isNot(contains('конец')));
-
-    // A line each first, from the latest up, as many as there are lines.
-    await say('третий\nабзац', before: 'первый\u001Eвторой\nещё');
-    expect(shown(), 'первый\nвторой / ещё\nтретий / абзац');
-    await say('третий', before: 'первый\u001Eвторой');
-    expect(shown(), 'первый\nвторой\nтретий');
-    await say('в', before: 'а\u001Eб');
-    expect(shown(), 'а\nб\nв');
-    await say('е', before: 'а\u001Eб\u001Eв\u001Eг\u001Eд');
-    // The ellipsis hangs in the cell before the words, between the sign
-    // and them, the words where they stand shown whole: «первая строка
-    // (с ...) не совпадает по позиции с этой же строкой в открытом
-    // промпте» (the owner, 2026-11-16).
-    expect(shown(), 'г\nд\nе');
-    final hanging = find.byKey(
-      const ValueKey('session-words-ask-ground-before'),
-    );
-    expect(tester.widget<Text>(hanging).data, '…');
-    final drawn = find.descendant(of: ask, matching: find.byType(RichText));
-    final cell = tester
-        .renderObject<RenderParagraph>(drawn)
-        .getOffsetForCaret(const TextPosition(offset: 1), Rect.zero)
-        .dx;
-    expect(
-      tester.getTopLeft(hanging).dx,
-      moreOrLessEquals(tester.getTopLeft(drawn).dx - cell, epsilon: 0.01),
-    );
-    expect(tester.getTopLeft(hanging).dy, tester.getTopLeft(drawn).dy);
-    expect(
-      find.byKey(const ValueKey('session-words-ask-ground-2')),
-      findsOneWidget,
-      reason: 'each shown on its ground',
-    );
-    expect(
-      find.byKey(const ValueKey('session-words-ask-ground-3')),
-      findsNothing,
-    );
-    expect(
-      tester.getSize(ask).height,
-      three,
-      reason: 'three lines, one block with no gaps',
-    );
-
-    // Nothing shows them whole under the pointer: «тултипы нигде не нужы»
-    // (the owner, 2026-11-28). They showed over the console from
-    // 2026-11-13, as an answer did.
-    await say(
-      'один\nдва\nтри\nчетыре\nпять\nшесть',
-      before: 'прежний\nвторая строка',
-      low: true,
-    );
-    final folded = shown();
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
-    await mouse.moveTo(tester.getCenter(ask));
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(shown(), folded);
-    expect(find.byKey(const ValueKey('session-words-answer')), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('session-words')),
-        matching: find.byType(Tooltip),
-      ),
-      findsNothing,
-      reason: 'the line of state under it has its own',
-    );
   });
 
   /// A way to go on with a command breaks before it, never after its
@@ -2906,188 +1366,6 @@ void main() {
     await tester.tap(box);
     await tester.pump();
     expect(sent, ['закрой сессию /handoff']);
-  });
-
-  /// A command stays whole where the paragraph wraps a message cut short:
-  /// «в пикере в шапке беседы команда /handoff некорректно перенеслась»
-  /// (the owner's task 257), the `/` at a line's end and `handoff` on the
-  /// next. The words before it grow a letter at a time, so that the `/`
-  /// comes to every column of the line once.
-  testWidgets('a command is never wrapped after its slash', (tester) async {
-    final ask = find.byKey(const ValueKey('session-words-ask'));
-    var seen = 0;
-    for (var letters = 0; letters < 40; letters++) {
-      await pump(
-        tester,
-        session(
-          project,
-          summary: SessionSummary(
-            askBefore: 'первый\nвторой\nтретий',
-            ask:
-                '\u001CУборка →\u001D Удалить ${'к' * letters}; '
-                '\u001CPush →\u001D Да, отправить; \u001C/handoff →\u001D Нет',
-            at: now,
-          ),
-        ),
-      );
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(of: ask, matching: find.byType(RichText)),
-      );
-      final text = paragraph.text.toPlainText();
-      final command = RegExp('/\u2060?handoff').firstMatch(text);
-      if (command == null) continue;
-      seen++;
-      double top(int unit) => paragraph
-          .getBoxesForSelection(
-            TextSelection(baseOffset: unit, extentOffset: unit + 1),
-          )
-          .first
-          .top;
-      expect(
-        top(command.end - 1),
-        top(command.start),
-        reason: '$letters letters: $text',
-      );
-    }
-    expect(seen, greaterThan(20), reason: 'the command is shown');
-  });
-
-  /// «ответов: 3» from the second answer on, under the owner's messages,
-  /// and a press on it asks for the first of them on the page: «и потом:
-  /// "ответов: 3" (если их больше одного). при нажатии на ответы
-  /// переместить на первый ответ» (the owner, 2026-11-28). A box each,
-  /// opening its answer under the pointer, before: «возможно это будет ряд
-  /// блоков: [ответ 1], [ответ 2], [ответ 3]. при наведении каждый
-  /// раскрывается. если ответ один и он в конце, то я его вижу в консоли, и
-  /// строка не нужна» (2026-11-09).
-  testWidgets('how many answers there are, from the second on, a press '
-      'asking for the first', (tester) async {
-    final first = SessionAnswer(text: 'Сделал первое.', at: now);
-    final second = SessionAnswer(
-      text: 'Проверка прошла.\n\nВливать?',
-      at: now.add(const Duration(minutes: 1)),
-    );
-    final asked = <ConversationShow>[];
-    Future<void> answered(List<SessionAnswer> answers) => pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          overall: 'the console field',
-          ask: 'merge it',
-          answers: answers,
-          at: now,
-        ),
-      ),
-      onShow: asked.add,
-    );
-    final mark = find.byKey(const ValueKey('session-words-answer-mark'));
-    final count = find.byKey(const ValueKey('session-words-answers'));
-
-    await answered([first]);
-    expect(mark, findsNothing, reason: 'one answer is the console\'s last');
-    expect(count, findsNothing);
-
-    await answered([first, second]);
-    expect(mark, findsOneWidget);
-    expect(tester.widget<Text>(count).data, 'answers: 2');
-    double top(String name) =>
-        tester.getTopLeft(find.byKey(ValueKey('session-words-$name-mark'))).dy;
-    expect(top('answer'), greaterThan(top('ask')));
-    // The latest answer's time.
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('session-words-answer-time')))
-          .data,
-      formatClockTime(lookupAppLocalizations(const Locale('en')), second.at),
-    );
-
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
-    await mouse.moveTo(tester.getCenter(count));
-    await tester.pump(const Duration(milliseconds: 700));
-    expect(
-      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
-      SystemMouseCursors.click,
-    );
-    expect(find.byKey(const ValueKey('session-words-answer')), findsNothing);
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('session-words')),
-        matching: find.byType(Tooltip),
-      ),
-      findsNothing,
-      reason: 'the line of state under it has its own',
-    );
-    await tester.tap(count);
-    await tester.pump();
-    expect(asked, [ConversationShow.answers]);
-
-    // The words take the press, not the line: right of them, nothing.
-    await tester.tapAt(tester.getRect(count).centerRight + const Offset(40, 0));
-    await tester.pump();
-    expect(asked, [ConversationShow.answers]);
-  });
-
-  // «в сводке беседы Задачу и Промпты сделай ссылками» (the owner,
-  // 2026-11-29): a click on their words shows their entry on the page.
-  testWidgets('a click on the task or a message asks the page for it', (
-    tester,
-  ) async {
-    final asked = <ConversationShow>[];
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          overall: 'the console field',
-          askBefore: 'нулевой\u001Eпервый',
-          ask: 'второй',
-          at: now,
-        ),
-      ),
-      onShow: asked.add,
-    );
-    final task = find.byKey(const ValueKey('session-words-overall'));
-    final asks = find.byKey(const ValueKey('session-words-ask'));
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer(location: Offset.zero);
-    addTearDown(mouse.removePointer);
-    await mouse.moveTo(tester.getTopLeft(task) + const Offset(8, 6));
-    await tester.pump();
-    expect(
-      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
-      SystemMouseCursors.click,
-    );
-
-    await tester.tapAt(
-      tester.getTopLeft(task) + const Offset(8, 6),
-      kind: PointerDeviceKind.mouse,
-    );
-    expect(asked, [ConversationShow.task]);
-
-    // The messages a line each, the oldest first.
-    final top = tester.getTopLeft(asks);
-    final line = tester.getSize(asks).height / 3;
-    for (final index in [0, 2, 1]) {
-      await tester.tapAt(
-        top + Offset(8, (index + 0.5) * line),
-        kind: PointerDeviceKind.mouse,
-      );
-    }
-    expect(asked.skip(1), [
-      const ConversationShow.prompt(2),
-      const ConversationShow.prompt(),
-      const ConversationShow.prompt(1),
-    ]);
-
-    // Right of the words, nothing.
-    await tester.tapAt(
-      Offset(tester.getRect(task).right - 4, tester.getCenter(task).dy),
-      kind: PointerDeviceKind.mouse,
-    );
-    expect(asked, hasLength(4));
   });
 
   /// The tracker's items a session holds, at the top of its Conversation,
@@ -3325,16 +1603,7 @@ void main() {
         session(
           project,
           summary:
-              summary ??
-              SessionSummary(
-                overall: 'the console field',
-                ask: 'merge it',
-                answers: [
-                  for (var index = 0; index < 3; index++)
-                    SessionAnswer(text: 'answer $index', at: now),
-                ],
-                at: now,
-              ),
+              summary ?? SessionSummary(overall: 'the console field', at: now),
         ),
         held: tasks..view = view,
         width: width,
@@ -3425,15 +1694,14 @@ void main() {
       );
 
       testWidgets('four points round the header at the sides and over it, '
-          'two between it and the lines', (tester) async {
+          'none under it', (tester) async {
         await show(tester, epicOfSix());
         final field = tester.getRect(key('session-words'));
         final header = tester.getRect(key('held-header'));
-        final overall = tester.getRect(key('session-words-overall'));
         expect(header.left - field.left, 4);
         expect(field.right - header.right, 4);
         expect(header.top - field.top, 4);
-        expect(overall.top - header.bottom, 2);
+        expect(field.bottom, header.bottom);
       });
 
       testWidgets("a plate's number and title at 13 points, the number "
@@ -3578,8 +1846,9 @@ void main() {
       });
     });
 
-    testWidgets('stands first, over the task, a plate each, its state on '
-        'the right', (tester) async {
+    testWidgets('stands on a plate each, its state on the right', (
+      tester,
+    ) async {
       await show(
         tester,
         _Held([
@@ -3597,11 +1866,6 @@ void main() {
       );
       expect(pill.words, 'WAITS FOR YOU');
       expect(pill.onPlate, isTrue);
-      // Over the session's own lines, the mock's two points over them.
-      expect(
-        tester.getTopLeft(key('session-words-overall')).dy,
-        tester.getBottomLeft(key('held-header')).dy + 2,
-      );
       // The second plate under the first, the state at the plate's right.
       expect(
         tester.getTopLeft(key('held-81-plate')).dy,
@@ -3674,35 +1938,6 @@ void main() {
         }
       }
       expect(trackerStageGap, 4);
-    });
-
-    // Task 237, new case 7, requirement 9.
-    testWidgets("the view changes the items alone: the session's lines "
-        'stand in each', (tester) async {
-      Rect? lineAt;
-      double? under;
-      for (final view in HeldView.ofProject) {
-        await show(tester, epicOfSix(), view: view);
-        for (final line in [
-          'session-words-overall',
-          'session-words-ask',
-          'session-words-answer-mark',
-        ]) {
-          expect(key(line), findsOneWidget, reason: '$view $line');
-        }
-        final overall = tester.getRect(key('session-words-overall'));
-        // Right under the items, as far from them in each view.
-        final from = overall.top - tester.getBottomLeft(key('held-header')).dy;
-        under ??= from;
-        expect(from, under, reason: '$view');
-        // The mock's two points.
-        expect(from, 2, reason: '$view');
-        // As wide, where it was across.
-        lineAt ??= overall;
-        expect(overall.left, lineAt.left, reason: '$view');
-        expect(overall.width, lineAt.width, reason: '$view');
-        expect(words(tester, 'session-words-overall'), 'the console field');
-      }
     });
 
     // Task 237, new case 9: «в работе» says nothing the compact view
@@ -4513,13 +2748,12 @@ void main() {
       expect(words(tester, 'held-80'), r'the *header* of `a_b` [x](y) \ #1');
     });
 
-    testWidgets('it fills a field with nothing said, with no hint, and goes '
-        'as the session lets it go', (tester) async {
+    testWidgets('it is read anew as it is renamed, and goes as the session '
+        'lets it go', (tester) async {
       final tasks = _Held([held(80, 'the header')]);
       addTearDown(tasks.dispose);
       await pump(tester, session(project), held: tasks);
       expect(words(tester, 'held-80'), 'the header');
-      expect(key('session-words-blank'), findsNothing);
 
       tasks.tasks = [held(80, 'the header, renamed')];
       await tester.pump();
@@ -4527,7 +2761,8 @@ void main() {
 
       tasks.tasks = [];
       await tester.pump();
-      expect(key('session-words-blank'), findsOneWidget);
+      expect(key('held-80'), findsNothing);
+      expect(tester.getSize(key('session-words')).height, 0);
     });
 
     // Task 237, new case 18: the tracker read anew.
@@ -4702,6 +2937,57 @@ void main() {
           greaterThan(plate.width * 0.3),
         );
       });
+
+      // Task 618: «в режиме Компактно давай выравнивать этапы по правому
+      // краю» (the owner, 2026-12-29).
+      for (final width in [480.0, 800.0]) {
+        testWidgets('its stages end at the right, whatever its title, or '
+            'before its state, at $width', (tester) async {
+          await show(
+            tester,
+            _Held([
+              held(80, 'short'),
+              held(81, 'a title twice as long'),
+              held(82, long),
+              held(83, 'short', stage: 'review'),
+              held(84, 'short', state: 'WAITS FOR YOU', calling: true),
+              held(207, 'the epic', kind: HeldKind.epic, stage: 'work'),
+              held(85, 'short', within: 207),
+            ]),
+            view: HeldView.compact,
+            width: width,
+          );
+          for (final n in [80, 81, 82, 83, 85]) {
+            expect(
+              tester.getRect(key('held-$n-cells')).right,
+              moreOrLessEquals(
+                tester.getRect(key('held-$n-plate')).right -
+                    HeldMeasures.platePadding(HeldView.compact).right,
+                epsilon: 0.5,
+              ),
+              reason: '#$n',
+            );
+          }
+          // The room between the stages and the state is the state's own.
+          expect(
+            tester.getRect(key('held-84-cells')).right,
+            moreOrLessEquals(
+              tester.getRect(key('held-84-state')).left - 6,
+              epsilon: 0.5,
+            ),
+          );
+          // What a short title leaves stands before the stages.
+          expect(
+            tester.getRect(key('held-80-cells')).left -
+                tester.getRect(key('held-80')).right,
+            greaterThan(8),
+          );
+          expect(
+            tester.getRect(key('held-80')).left,
+            tester.getRect(key('held-82')).left,
+          );
+        });
+      }
 
       testWidgets('what is cut is whole in a tooltip, what is whole has none', (
         tester,
@@ -4901,34 +3187,6 @@ void main() {
     });
   });
 
-  /// In Russian, as the owner wrote it.
-  testWidgets('«ответов: 3» in Russian', (tester) async {
-    await pump(
-      tester,
-      session(
-        project,
-        summary: SessionSummary(
-          ask: 'merge it',
-          answers: [
-            for (var minute = 0; minute < 3; minute++)
-              SessionAnswer(
-                text: 'ответ $minute',
-                at: now.add(Duration(minutes: minute)),
-              ),
-          ],
-          at: now,
-        ),
-      ),
-      locale: const Locale('ru'),
-    );
-    expect(
-      tester
-          .widget<Text>(find.byKey(const ValueKey('session-words-answers')))
-          .data,
-      'ответов: 3',
-    );
-  });
-
   testWidgets('outside git, no branch', (tester) async {
     final plain = Directory('${root.path}/plain')..createSync();
     await pump(tester, session(plain.resolveSymbolicLinksSync()));
@@ -5038,21 +3296,6 @@ final class _Held extends ChangeNotifier implements HeldTasks {
   /// The snapshots of tasks held before still coming
   /// ([HeldTasks.foldersPending]).
   Future<void>? pending;
-}
-
-final class _Opener implements LinkOpener {
-  _Opener(this.opened);
-
-  final List<Uri> opened;
-
-  @override
-  Future<bool> open(Uri target) async {
-    opened.add(target);
-    return true;
-  }
-
-  @override
-  Future<bool> select(String path) async => true;
 }
 
 /// [child] under [cards], when there are any.

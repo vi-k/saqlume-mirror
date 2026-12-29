@@ -964,8 +964,7 @@ String statusBarItemLabel(AppLocalizations words, StatusBarItem item) =>
       StatusBarItem.heat => words.sessionHeadingHeat,
     };
 
-/// The bar's ground in [theme]; an answer open over the summary and the
-/// owner's messages whole wear it too ([SessionWordsField]).
+/// The bar's ground in [theme].
 Color statusBarGround(ThemeData theme) => theme.colorScheme.surfaceDim;
 
 /// The quiet grey of the bar's words in [theme], the panels' own.

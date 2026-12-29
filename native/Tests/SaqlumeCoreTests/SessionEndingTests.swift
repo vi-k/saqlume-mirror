@@ -38,7 +38,7 @@ final class SessionEndingTests: XCTestCase {
         let book = SessionSummaryBook(url: nil, now: Self.now)
         book.setEnding(Self.ending, vendor: .claude, sessionID: "aaa", at: Self.now)
         _ = try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)
-        let summary = book.setAsk(vendor: .claude, sessionID: "aaa", ask: "ещё одно", at: Self.now)
+        let summary = book.ownerWrote(vendor: .claude, sessionID: "aaa", at: Self.now)
         XCTAssertNil(summary.ending)
         XCTAssertNil(summary.readyToEndAt)
     }
@@ -69,14 +69,14 @@ final class SessionEndingTests: XCTestCase {
 
         let book = SessionSummaryBook(url: url, now: Self.now)
         try book.set(vendor: .claude, sessionID: "aaa", overall: "Чиню", now: nil, at: Self.now)
-        book.setAnswer(vendor: .claude, sessionID: "aaa", answer: "Готово.", at: Self.now)
+        book.answered(vendor: .claude, sessionID: "aaa", at: Self.now)
         XCTAssertNil(try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now))
         XCTAssertNil(book.summary(vendor: .claude, ids: ["aaa"])?.readyToEndAt)
 
         book.setEnding(Self.ending, vendor: .claude, sessionID: "aaa", at: Self.now)
         XCTAssertEqual(try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)?.ending, Self.ending)
         book.keep(vendor: .claude, sessionID: "aaa", at: Self.now)
-        book.setAsk(vendor: .claude, sessionID: "aaa", ask: "ещё одно", at: Self.now)
+        book.ownerWrote(vendor: .claude, sessionID: "aaa", at: Self.now)
         XCTAssertNotNil(try book.offerEnd(vendor: .claude, sessionID: "aaa", at: Self.now)?.ending)
     }
 
@@ -244,7 +244,6 @@ final class SessionEndingTests: XCTestCase {
         try await Self.event("PostToolUse", running, fixture, prompt: "Уборка → всё")
         var summary = try await Self.summary(running)
         XCTAssertNotNil(summary?.ending)
-        XCTAssertEqual(summary?.ask, "Уборка → всё")
         _ = try await running.daemon.handle(.readyToEnd, context: Stand.sessionCaller)
         try await Self.event("Stop", running, fixture, answer: "Убрал.")
         summary = try await Self.summary(running)

@@ -40,8 +40,8 @@ import 'pasted_paths.dart';
 import 'picker_card.dart' show PickerCard;
 import 'project_history.dart';
 import 'prompt_pictures.dart';
-import 'session_words.dart' show WordsLetGoOnDrag, WordsSelection;
 import 'task_files.dart';
+import 'words_selection.dart';
 
 /// One console in the centre: xterm2's view of its terminal, or the line in
 /// its place when its viewer left by itself or never started. A launch that
@@ -110,7 +110,8 @@ final class _ConsoleViewState extends State<ConsoleView> {
   late var _keys = _keysOf(widget.console);
   late var _cells = _cellsOf(widget.console);
 
-  /// The words chosen in the field under the console ([SessionWordsField]):
+  /// The words chosen over History's page, in the plates
+  /// ([SessionWordsField]) or in its header (`ConversationPins`):
   /// Command-C copies them, and a selection here lets them go, as one there
   /// lets this one go.
   late final _words = WordsSelection(onChosen: _wordsChosen);
@@ -655,8 +656,8 @@ final class _ConsoleViewState extends State<ConsoleView> {
   }
 
   /// Round [frame]: keys out of the console in it — History's own prompt
-  /// over the whole agent — copy with Command-C what the summary or the
-  /// page has chosen, as the console's do ([_keyed]); a choice in a field
+  /// over the whole agent — copy with Command-C what the plates, the
+  /// header or the page has chosen, as the console's do ([_keyed]); a choice in a field
   /// of History's lets theirs go ([FieldChose]).
   Widget _copies(Widget frame) => NotificationListener<FieldChose>(
     onNotification: (told) {

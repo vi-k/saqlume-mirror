@@ -179,8 +179,7 @@ final class LiveHelperDaemonFailureTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// The prompt after a codex error starts a turn of its own: the summary
-    /// does not take the one before the error for the same turn's, and the
+    /// The prompt after a codex error starts a turn of its own, and the
     /// row works (the review of task 228, round 1).
     func testThePromptAfterACodexErrorStandsAlone() async throws {
         let fixture = try Self.codexFixture()
@@ -200,9 +199,6 @@ final class LiveHelperDaemonFailureTests: XCTestCase {
         fixture.clock.advance(by: 1)
         try await prompt("продолжи")
 
-        let summary = running.daemon.sessionSummaries.summary(vendor: .codex, ids: [Self.thread])
-        XCTAssertEqual(summary?.ask, "продолжи")
-        XCTAssertNil(summary?.askBefore)
         // The error's end and the prompt after it reach the tracker in one
         // cycle: the prompt is the newer word.
         fixture.clock.advance(by: 1)
@@ -234,36 +230,6 @@ final class LiveHelperDaemonFailureTests: XCTestCase {
         await again.daemon.runSamplingCycle()
         XCTAssertEqual(again.daemon.sessionConversations.entries(key: key).map(\.kind), [.failure])
         await again.runtime.shutdown()
-    }
-
-    /// The prompt after Esc is a new turn's, not the cut one's: Claude
-    /// Code's `Interrupt` ends the turn as a `Stop` does (the codex review
-    /// of task 130, 2026-12-06). A subagent's end is the subagent's.
-    func testThePromptAfterAnInterruptStandsAlone() async throws {
-        let fixture = try DaemonFixture(
-            settings: Settings(sleepMode: .off, monitoringEnabled: true),
-            processes: [[]]
-        )
-        defer { fixture.remove() }
-        let running = try await fixture.start()
-        func hook(_ name: String, _ second: TimeInterval, prompt: String? = nil, subagent: String? = nil) async throws {
-            _ = try await running.daemon.handle(.hookEvent(HookEvent(
-                vendor: .claude, event: name, sessionID: Self.session, cwdBasename: "project",
-                timestamp: Self.now.addingTimeInterval(second), subagentID: subagent, prompt: prompt
-            )), context: .unknown)
-        }
-        func asked() -> String? {
-            running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.session])?.askBefore
-        }
-        try await hook("UserPromptSubmit", 0, prompt: "A")
-        try await hook("Interrupt", 1)
-        try await hook("UserPromptSubmit", 2, prompt: "B")
-        XCTAssertNil(asked(), "B stands alone")
-
-        try await hook("StopFailure", 3, subagent: "a1")
-        try await hook("UserPromptSubmit", 4, prompt: "C")
-        XCTAssertEqual(asked(), "B", "the turn of B went on past its subagent's error")
-        await running.runtime.shutdown()
     }
 
     /// A turn Claude Code cut itself stays in History where it was cut,

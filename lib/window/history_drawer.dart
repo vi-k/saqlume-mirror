@@ -33,6 +33,7 @@ import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_find_bar.dart' show MenuFindStepIntent;
 import '../markdown/md_grid_view.dart' show MdGridChosen;
+import '../markdown/md_inline.dart' show MdRange;
 import '../panel/block_menu.dart' show panelMenuDivider;
 import 'history_drawer_place.dart';
 
@@ -50,15 +51,15 @@ final class HistoryKeys {
 }
 
 /// The session's conversation on History's tab, over the whole agent, the
-/// summary its header and its own prompt at its foot: «беседу сделать
+/// plates of its tasks over it and its own prompt at its foot: «беседу сделать
 /// отдельной вкладкой наравне с Консолью» (the owner's task 74,
 /// 2026-12-03). The frame round the agent places its page, its filters and
 /// its prompt ([HistorySlot]); this widget keeps what they hold. Its first
 /// show said what it is and asked where the conversations are kept till
 /// «Беседу хранить всегда на диске» (the owner's task 296, 2026-12-13).
 ///
-/// It stood under the console as a drawer too, between the summary and the
-/// bottom terminal's strip, its handle there, a drag of its line sizing it:
+/// It stood under the console as a drawer too, over the bottom
+/// terminal's strip, its handle there, a drag of its line sizing it:
 /// «перемести историю вниз между сводкой и терминалом» (the owner,
 /// 2026-11-26), till «убери Беседу из Консоли» (2026-12-04).
 class HistoryDrawer extends StatefulWidget {
@@ -154,8 +155,8 @@ class HistoryDrawer extends StatefulWidget {
   /// ([ConversationView.trackerTasks]).
   final ConversationTasks? trackerTasks;
 
-  /// The tracker's tasks the session holds, which the summary over its page
-  /// names first ([HistorySlot.held]) and whose files its page names by
+  /// The tracker's tasks the session holds, whose plates stand over its
+  /// page ([HistorySlot.held]) and whose files its page names by
   /// their names alone ([ConversationView.heldTasks]).
   final HeldTasks? heldTasks;
 
@@ -215,8 +216,8 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// leaves History's own prompt its keys ([_onPage]).
   final _pageArea = GlobalKey(debugLabel: 'history-page');
 
-  /// The header's own render object, the summary over the page: a press on
-  /// it leaves History's own prompt its keys, as one on the page does
+  /// The own render object of the plates over the page: a press on
+  /// them leaves History's own prompt its keys, as one on the page does
   /// ([_onHeader]).
   final _headerArea = GlobalKey(debugLabel: 'history-header');
   final _childArea = FocusNode(debugLabel: 'history-area', skipTraversal: true);
@@ -277,10 +278,6 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// the page as it opens its find bar: [ConversationView.findAsked].
   final _findAsked = ValueNotifier(false);
 
-  /// Set by the summary's «ответов: 3», let go by the page as it shows the
-  /// first of them: [ConversationView.shownAsked].
-  final _shownAsked = ValueNotifier<ConversationShow?>(null);
-
   /// What the page has chosen: it takes no keys, the console under it
   /// copies ([HistorySlot.chosen]).
   final _chosen = MdGridChosen();
@@ -290,7 +287,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// нажать из Промптов, то не загорается» (the owner, 2026-11-18). Handed
   /// to the page it opens and let go after that frame: a page opened again
   /// later lights nothing.
-  int? _opened;
+  MdRange? _opened;
 
   /// The session's conversation as last read while History's tab is not
   /// shown, for the field under the console to offer the window's own ways
@@ -426,7 +423,6 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     // Not shown, it finds nothing: the ask does not wait for its next show.
     if (!widget.place.full) {
       _findAsked.value = false;
-      _shownAsked.value = null;
     }
     // Its tab shown, the keys go to its own prompt; the console's tab
     // shown, to the console, wherever they stood in the window: «на Консоль
@@ -495,7 +491,6 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     _drawerArea.dispose();
     _childArea.dispose();
     _findAsked.dispose();
-    _shownAsked.dispose();
     _chosen.dispose();
     super.dispose();
   }
@@ -536,7 +531,6 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
         child: HistorySlot(
           full: full,
           chosen: _chosen,
-          show: _show,
           held: session == null ? null : widget.heldTasks,
           // Hidden, not gone, while the picker's card stands on the page:
           // what is written waits in it, and the ways pressed meanwhile,
@@ -575,7 +569,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           // History's line's colour from «разделитель между сводкой
           // и беседой цвета беседы» (2026-11-27), the tasks' before. The
           // ground of the filter chosen, which hangs from it over the page
-          // ([_filters]): on the header's ground, the summary's.
+          // ([_filters]): on the plates' ground.
           rule: DrawerChoice.lineOf(_colours(context), panelGround(brightness)),
           // The console's, either page's: «фон у истории сделай таким же,
           // как у консоли» (the owner, 2026-11-26).
@@ -680,7 +674,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// the page.
   var _barHadKeys = false;
 
-  /// The page under the summary, all it is given ([HistorySlot.page]).
+  /// The page under the plates, all it is given ([HistorySlot.page]).
   Widget _page(BuildContext context, AgentSession session) {
     return KeyedSubtree(
       key: const Key('history-drawer'),
@@ -710,16 +704,15 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
             // place says: at its end, or at the entry pressed.
             key: ValueKey((session.id, widget.place.filter)),
             filter: widget.place.filter,
-            onWhole: (start) {
+            onWhole: (entry) {
               act(const Act(OwnerAction.conversationView, what: ActOf.entry));
-              _filter(HistoryFilter.all, at: start);
+              _filter(HistoryFilter.all, at: entry);
             },
             onConsole: widget.onConsole,
             onOpenFile: widget.onOpenFile,
             onAnswerPermission: widget.onAnswerPermission,
             lit: _opened,
             findAsked: _findAsked,
-            shownAsked: _shownAsked,
             chosen: _chosen,
             ground: consoleTheme(Theme.of(context).brightness).background,
             edge: _colours(context).line,
@@ -763,24 +756,24 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// took the keys from the prompt (the second review of task 124).
   bool _onPage(PointerDownEvent press) => _pressOn(_pageArea, press);
 
-  /// Whether [press] fell on the header, the summary over the page: it
-  /// takes no keys, the frame round the console copies its words with
-  /// Command-C in the prompt (`WordsSelection`). A press on it let the
+  /// Whether [press] fell on the plates over the page: they
+  /// take no keys, the frame round the console copies their words with
+  /// Command-C in the prompt (`WordsSelection`). A press on them let the
   /// prompt's keys go, and Command-C found them nowhere: «могу выделить
   /// текст в шапке Беседы, но он не копируется со Cmd-C» (the owner's task
   /// 381, 2026-12-16).
   bool _onHeader(PointerDownEvent press) => _pressOn(_headerArea, press);
 
-  /// The summary as History's header ([HistorySlot.header]): a press on it
+  /// The plates over History's page ([HistorySlot.header]): a press on them
   /// leaves History's own prompt its keys ([_onHeader]), and its release
   /// brings them back from wherever they went, as one on the page does
   /// ([_keysBack]). With Command down a link may open what takes them: back
   /// only from nowhere then.
-  Widget _header(Widget summary) => Listener(
+  Widget _header(Widget plates) => Listener(
     key: _headerArea,
     behavior: HitTestBehavior.translucent,
     onPointerUp: (_) => _keysBack(lost: primaryHeld()),
-    child: summary,
+    child: plates,
   );
 
   /// Whether [press] fell on the offers under the prompt: they take the
@@ -827,7 +820,7 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
   /// 2026-12-03); to the console under it from «при нажатии на беседу
   /// возвращай фокус в консоль» (the owner, 2026-11-29) till then. The page
   /// takes none of its own ([ConversationView.chosen]), and the keys could
-  /// stand anywhere else in the window, a file's tab, the summary over it.
+  /// stand anywhere else in the window, a file's tab, the plates over it.
   ///
   /// At the next frame, asked for here: a release changes nothing on the
   /// page, and the frame waited for the next key. Command-C pressed till
@@ -953,22 +946,12 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
       )
       .firstOrNull;
 
-  /// Shows on the page the entry the summary names ([HistorySlot.show]):
-  /// under «Всё» where the filter shown leaves it out.
-  void _show(ConversationShow show) {
-    if (widget.session == null || !widget.place.full) return;
-    act(Act(OwnerAction.conversationView, what: show.kind));
-    _shownAsked.value = show;
-    final filter = widget.place.filter;
-    _filter(filter.shows(show.kind) ? filter : HistoryFilter.all);
-  }
-
   /// Shows the entries of [filter]: from the end of its page, or with the
-  /// source offset [at] at its top.
-  void _filter(HistoryFilter filter, {int? at}) {
+  /// entry [at] at its top, lit up.
+  void _filter(HistoryFilter filter, {MdRange? at}) {
     final place = widget.place;
     if (filter == place.filter) return;
-    widget.onConversationPlace?.call(at);
+    widget.onConversationPlace?.call(at?.start);
     if (at != null) {
       setState(() => _opened = at);
       WidgetsBinding.instance.addPostFrameCallback((_) => _opened = null);

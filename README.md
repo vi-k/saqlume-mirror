@@ -355,7 +355,7 @@ wrench for tech debt. An epic wears a peak in its colour there instead, and in
 its card, on its tab and over the Conversation; the epic's sign in a task's bar
 of signs is the same peak, grey for a task in no epic. A new task is of the
 project's first type, a feature in the standard, unless you pick another; in a
-task's card, its tab and the summary over its session's Conversation a press on
+task's card, its tab and its plate over its session's Conversation a press on
 the sign turns the kind to the next type of the project. A task nobody is
 taking up now can be deferred: **DEFERRED** among the statuses its card offers,
 a press on the **OPEN** pill atop a new task, which turns it to **DEFERRED**,
@@ -1380,28 +1380,28 @@ the folder its shell stands in.
 
 Beside a session's **Console** stands its **Conversation**: your prompts and
 the agent's answers one after another, with the goal and the steps the session
-reports about itself (see the summary below). A text the agent writes before
-calling a tool stands there too, in quiet ink: the turn's last text is white,
-and so is the one right before it when that one is longer. It is a tab of its
-own over the centre, always there for an agent's session, with no close. The
-**Console** tab is indigo, the **Conversation** tab orange, and a task's tab
-wears the colour of the block its task stands in, In Progress, Backlog,
-Deferred, Releases or Archive, whether a session holds it or not, grey while
-the block has none. A task done or dropped wears the Archive's colour at once,
-even while its epic is open. A tab is filled while shown and its name alone in
-a muted colour otherwise; a line in the shown tab's colour runs under the tabs.
-The right button on the **Console** or the **Conversation** tab offers the
-palette, and the colour picked holds for every session of the window; a task's
-tab takes its colour from its block's. The Conversation's colour is worn by its
-filters and the line under them too, a task's by the line under its page's
-heading. A little room parts the Conversation from the tasks' tabs, and those
-from the files. A click on it, or ⌘Y (**View → Conversation**), shows the
-Conversation over the whole console; a click on **Console**, or ⌘Y again,
-brings the console back with the keyboard, and nothing else switches between
-the two. Over a file shown, ⌘Y shows the Conversation. The right button on the
-tab opens its menu. At the foot of the Conversation stands a prompt of its own:
-Return sends what you write there to the session, Shift-Return starts a new
-line. ⌘V there pastes a picture — a screenshot, or pictures copied in the
+reports about itself through saqlume's `set_summary` tool. A text the agent
+writes before calling a tool stands there too, in quiet ink: the turn's last
+text is white, and so is the one right before it when that one is longer. It is
+a tab of its own over the centre, always there for an agent's session, with no
+close. The **Console** tab is indigo, the **Conversation** tab orange, and a
+task's tab wears the colour of the block its task stands in, In Progress,
+Backlog, Deferred, Releases or Archive, whether a session holds it or not, grey
+while the block has none. A task done or dropped wears the Archive's colour at
+once, even while its epic is open. A tab is filled while shown and its name
+alone in a muted colour otherwise; a line in the shown tab's colour runs under
+the tabs. The right button on the **Console** or the **Conversation** tab
+offers the palette, and the colour picked holds for every session of the
+window; a task's tab takes its colour from its block's. The Conversation's
+colour is worn by its filters and the line under them too, a task's by the line
+under its page's heading. A little room parts the Conversation from the tasks'
+tabs, and those from the files. A click on it, or ⌘Y (**View → Conversation**),
+shows the Conversation over the whole console; a click on **Console**, or ⌘Y
+again, brings the console back with the keyboard, and nothing else switches
+between the two. Over a file shown, ⌘Y shows the Conversation. The right button
+on the tab opens its menu. At the foot of the Conversation stands a prompt of
+its own: Return sends what you write there to the session, Shift-Return starts
+a new line. ⌘V there pastes a picture — a screenshot, or pictures copied in the
 Finder — and a picture dropped from the Finder goes in too: each waits over the
 words as a thumbnail with its ×, and goes to the agent as a picture before
 them. A message's pictures stand on the page over its words, as in a task's
@@ -1456,70 +1456,74 @@ order. The line says **The session is still coming up**, the prompts waiting
 stand under it, and Esc takes them back into the field. A prompt to Codex comes
 back into the field, refused. An answer or a decision goes as a note if the
 console closes first, and a prompt comes back into the field. **All**,
-**Goals** and **Prompts**, in a row of their own under the summary, choose what
-the page shows, and a narrow map on its right marks the goals, the steps and
-your prompts: a click on a mark brings that place into sight. ⌘F finds words in
-it, in the console too, showing the Conversation with all its entries; it finds
-in a markdown file opened in a tab as well: every match is marked, Return and
-⌘G go to the next one, Shift-Return and ⇧⌘G to the one before, and Esc closes
-the search with the match selected. ⌘G and ⇧⌘G go on in the open Conversation
-from the console too, which keeps the keys. In the Conversation and in a task
-the search goes from the bottom up: the first match is the lowest one, and the
-next is above it. Conversations are kept on disk ([Privacy](#privacy)).
+**Goals** and **Prompts**, hanging over the top of the page on its right,
+choose what it shows, and a narrow map on its right marks the goals, the steps
+and your prompts: a click on a mark brings that place into sight. ⌘F finds
+words in it, in the console too, showing the Conversation with all its entries;
+it finds in a markdown file opened in a tab as well: every match is marked,
+Return and ⌘G go to the next one, Shift-Return and ⇧⌘G to the one before, and
+Esc closes the search with the match selected. ⌘G and ⇧⌘G go on in the open
+Conversation from the console too, which keeps the keys. In the Conversation
+and in a task the search goes from the bottom up: the first match is the lowest
+one, and the next is above it. Conversations are kept on disk
+([Privacy](#privacy)).
 
-At the top of the Conversation, over its page, the summary says what the
-session is doing: its goal, which the agent writes itself through saqlume's
-`set_summary` tool, and your messages of the turn in up to three lines. Over
-them stand the tracker's tasks, epics and releases the session holds, as in the
-project's **In progress** tab, in the colours of their blocks and in the order
-of their numbers. An epic or a release is a section: its number and title on
-its band, an epic's state and progress at the band's right. Under an epic's
-band stand all its tasks, whichever session holds them: **In progress**, open
-until you click it, then **Pending** and **Done**, folded until you click them;
-what you fold and unfold is kept for the session. A task in an epic's section
-stands as a section inside another on the Agents panel: in its epic's colour a
-step on, as a nested section takes its parent's, with a line of that colour
-round it, which the panel does not draw; one of no epic stands on a plate of
-that colour, as a section at the top. A click anywhere on a plate or a band
-opens its tab. Their words lean toward the colour they stand on, as a row's in
-a section of the Agents panel. On a plate stand its kind sign, its number and
-title, and on the right the pill of its state, solid in the state's colour.
-Under the title its stages stand a pill each: a stage passed with a green tick,
-one skipped with a red cross and the pointer on it saying why, the stage now
-solid, those ahead in a contour; a task that waits for you has its stage now in
-the calling colour. At the foot stand the tasks and epics the session held when
-they closed, under **Done**: all of them, however long ago, the first done at
-the top. That section is open at first, and folded it stays so for the session.
-With nothing else over the Conversation they stand there at once, with no
-**Done** over them and never folded. The done tasks of an epic shown are in its
-own **Done** instead, and one dropped is in the Archive alone. A button in the
-bar of tabs, there while the Conversation is shown, goes round three views:
-**In full**, as above; **Compact**, each task in one line: the stages as small
-cells after the title with the stage now named, and a pill only when it says
-more than that the task is at work, a title too long for the line cut and the
-pointer on it showing the whole of it; and **In a line**, the tasks one after
-another on short plates, each its number, its important fields and its stage
-now, a done one its state in the stage's place, the pointer on the number
-showing the title. A routine whose run the session does has no stages: its
-plate has the pill of its row, **RUNNING** or **WAITING FOR YOU** say, in all
-three. **In progress** and an epic's tab have the first two alone. A session
-starts in full while its tasks are of no epic, and compact with an epic; the
-view you turn to is kept for the session. A task the session let go of and
-another closed is not under **Done**. A file the Conversation names by its name
-alone is looked for in the folders of the tasks the session holds, then of
-those it let go of and those it closed; when several have it, a Command-click
-on it offers a menu of them. From the second answer on, `answers: 3` stands
-under them, and a click takes the Conversation to the first answer since your
-last message. The summary is there whenever the Conversation is shown, even
-before the session has said anything. At the end of a turn the agent may leave
-suggestions, messages you might send it next. Under the console they stand on
-the **Terminal** strip: a click sends one as it is, and a Command-click puts it
-into the console's prompt for you to finish. In the Conversation they stand
-under the agent's answer: a click sends one at once, after what you have
-written in the Conversation's prompt, and a Command-click puts it into that
-prompt. A draft the session left for you to finish (marked ✎ in the
-Conversation) a click only puts in. A command (`/…` or `!…`) goes to the agent
-alone: while one is in the Conversation's prompt or on its way, the other
+What goes up past the top of the page stays in a header over it, so you always
+see what the part on the screen belongs to: the goal, the step, the last three
+of your prompts and the last three answers, in the order they came. A prompt
+after an answer starts the header anew, with the goal alone left in it, and a
+new goal or prompt pushes out the one it takes the place of as you scroll. The
+goal, the step and an answer take a line each, your prompts three lines among
+them. A click on a line brings its entry into sight, and its words select and
+copy like the page's. With everything in sight there is no header.
+
+At the top of the Conversation, over its page, stand the tracker's tasks, epics
+and releases the session holds, as in the project's **In progress** tab, in the
+colours of their blocks and in the order of their numbers. An epic or a release
+is a section: its number and title on its band, an epic's state and progress at
+the band's right. Under an epic's band stand all its tasks, whichever session
+holds them: **In progress**, open until you click it, then **Pending** and
+**Done**, folded until you click them; what you fold and unfold is kept for the
+session. A task in an epic's section stands as a section inside another on the
+Agents panel: in its epic's colour a step on, as a nested section takes its
+parent's, with a line of that colour round it, which the panel does not draw;
+one of no epic stands on a plate of that colour, as a section at the top. A
+click anywhere on a plate or a band opens its tab. Their words lean toward the
+colour they stand on, as a row's in a section of the Agents panel. On a plate
+stand its kind sign, its number and title, and on the right the pill of its
+state, solid in the state's colour. Under the title its stages stand a pill
+each: a stage passed with a green tick, one skipped with a red cross and the
+pointer on it saying why, the stage now solid, those ahead in a contour; a task
+that waits for you has its stage now in the calling colour. At the foot stand
+the tasks and epics the session held when they closed, under **Done**: all of
+them, however long ago, the first done at the top. That section is open at
+first, and folded it stays so for the session. With nothing else over the
+Conversation they stand there at once, with no **Done** over them and never
+folded. The done tasks of an epic shown are in its own **Done** instead, and
+one dropped is in the Archive alone. A button in the bar of tabs, there while
+the Conversation is shown, goes round three views: **In full**, as above;
+**Compact**, each task in one line: the stages as small cells at the right with
+the stage now named, and a pill only when it says more than that the task is at
+work, a title too long for the line cut and the pointer on it showing the whole
+of it; and **In a line**, the tasks one after another on short plates, each its
+number, its important fields and its stage now, a done one its state in the
+stage's place, the pointer on the number showing the title. A routine whose run
+the session does has no stages: its plate has the pill of its row, **RUNNING**
+or **WAITING FOR YOU** say, in all three. **In progress** and an epic's tab
+have the first two alone. A session starts in full while its tasks are of no
+epic, and compact with an epic; the view you turn to is kept for the session. A
+task the session let go of and another closed is not under **Done**. A file the
+Conversation names by its name alone is looked for in the folders of the tasks
+the session holds, then of those it let go of and those it closed; when several
+have it, a Command-click on it offers a menu of them. At the end of a turn the
+agent may leave suggestions, messages you might send it next. Under the console
+they stand on the **Terminal** strip: a click sends one as it is, and a
+Command-click puts it into the console's prompt for you to finish. In the
+Conversation they stand under the agent's answer: a click sends one at once,
+after what you have written in the Conversation's prompt, and a Command-click
+puts it into that prompt. A draft the session left for you to finish (marked ✎
+in the Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
+agent alone: while one is in the Conversation's prompt or on its way, the other
 suggestions there take no click, and while the prompt holds anything else, the
 commands take none. A session may suggest a command for you to run, written
 `! command`: a click runs it in the agent's console as if you had typed it
@@ -1613,15 +1617,14 @@ brings back what the centre showed before.
 
 A Claude Code session started from saqlume wears saqlume's own theme, so its
 text, grey lines, prompt ground and selection are the colours the window draws
-the Conversation and the summary in. Before the launch saqlume writes `saqlume.json`
-into the `themes` folder of Claude Code's configuration — `~/.claude/themes`,
-or the one under `CLAUDE_CONFIG_DIR` — and adds
-`--settings '{"theme":"custom:saqlume"}'` to the command. When the window
-switches between dark and light, saqlume rewrites that file, and every session
-wearing it turns with the window a moment later, without a restart. Your own
-theme setting stays as it is, and sessions you start yourself keep it; `/theme`
-lists saqlume's as well. If the file cannot be written, the session starts in
-your own theme.
+the Conversation in. Before the launch saqlume writes `saqlume.json` into the
+`themes` folder of Claude Code's configuration — `~/.claude/themes`, or the one
+under `CLAUDE_CONFIG_DIR` — and adds `--settings '{"theme":"custom:saqlume"}'`
+to the command. When the window switches between dark and light, saqlume
+rewrites that file, and every session wearing it turns with the window a moment
+later, without a restart. Your own theme setting stays as it is, and sessions
+you start yourself keep it; `/theme` lists saqlume's as well. If the file
+cannot be written, the session starts in your own theme.
 
 If you have several Claude Code logins, the dialog shows them too. It picks
 the login the folder's sessions use; when they use different ones, it picks
@@ -2051,7 +2054,7 @@ session that is not saqlume's gets from it only the phone lease (see **Phone
 lease** below), the tracker's twenty-six tools (`describe_tracker`, which reads
 the project's task tracker, and the twenty-five that write to it, see **Task
 tracker** above), `describe_queues`, `set_queue` and `set_landing` (see
-**Project queues** below), `set_summary`, the summary under its console, and
+**Project queues** below), `set_summary`, its goal, step and suggestions, and
 `ready_to_end`, its word that it has wrapped up, and the agent's `/mcp` there
 shows thirty-four tools. To one of saqlume's own it gives a few lines of
 instructions and forty-two tools: `capture_screen`, `describe_app`,
@@ -2898,24 +2901,23 @@ macOS opens to administrators only: on another account there is no plaque.
 saqlume does not open transcripts, and keeps no environment variables and no
 full command lines. Of a process it keeps the identity, the executable path,
 the working directory's last component, and its resource use. What you and an
-agent said it keeps only for the summary and the Conversation, as listed
-below. There
-are six exceptions in all, and the first five stay on this Mac, out of the
-diagnostics export, the log you save from **Help** and Telegram:
+agent said it keeps only for the Conversation, as listed below. There are six
+exceptions in all, and the first five stay on this Mac, out of the diagnostics
+export, the log you save from **Help** and Telegram:
 
-- for the summary, each session's latest message from you and the agent's
-  answers after it, which the agent's hooks bring, in `summaries.json`; a
-  session that has said nothing for three days is forgotten;
+- each session's goal, step and suggestions, which the agent writes itself, and
+  when you last wrote to it, in `summaries.json`; a session that has said
+  nothing for three days is forgotten;
 - the Conversation: each session's prompts, the agent's answers and its goal
-  and steps, in `conversations/`, a file a session. `/clear` erases it, and
-  one nobody adds to goes after three days. Leaving the agent keeps it, since
-  a resumed session goes on with the same conversation;
+  and steps, in `conversations/`, a file a session. `/clear` erases it, and one
+  nobody adds to goes after three days. Leaving the agent keeps it, since a
+  resumed session goes on with the same conversation;
 - the run journal of [agent requests](#agent-requests) keeps each of the last
   50 commands an agent asked saqlume to run: the command and its folder, the
   agent's reason, the command's output, and the name and folder of the session
   that asked;
-- the newest 20 pictures show whatever the screen or the window showed,
-  other apps and a console's text included;
+- the newest 20 pictures show whatever the screen or the window showed, other
+  apps and a console's text included;
 - the action log keeps each suggestion you pressed, its text and the session's
   name with it, as described next.
 

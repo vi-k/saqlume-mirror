@@ -1,11 +1,5 @@
 import Foundation
 
-/// One answer of the agent: what it said at the end of a turn, and when.
-struct SessionAnswer: Codable, Equatable, Sendable {
-    let text: String
-    let at: Date
-}
-
 /// Why a session is reminded of its line «Сейчас»
 /// (`SessionSummaryBook.staleStep`).
 enum StaleStep: Equatable, Sendable {
@@ -50,46 +44,19 @@ enum TrackerEndAction: String, Sendable {
 
 /// What a session says about its own work, in its own words, for the owner:
 /// what it works on as a whole and what it does now, which the session writes
-/// with the `set_summary` tool of Saqlume's MCP server, and the owner's
-/// latest message to it, which its hook brings. The field under its console
-/// shows them. The owner's word of 2026-11-06, after Claude Code's own `detail`
-/// read as «неинформативный… какой-то технический»: «берись за mcp».
+/// with the `set_summary` tool of Saqlume's MCP server. The window shows them
+/// in the session's card and in its Conversation. The owner's word of
+/// 2026-11-06, after Claude Code's own `detail` read as «неинформативный…
+/// какой-то технический»: «берись за mcp».
 struct SessionSummary: Codable, Equatable, Sendable {
     /// What the session works on as a whole: the task, in a sentence.
     let overall: String?
     /// What it does right now: the step, in a sentence.
     let now: String?
-    /// The owner's latest message to the session, from its hook: the owner's
-    /// words of 2026-11-06, «добавь его в сводку», then «да, делай через
-    /// хуки». Kept in the book on disk beside the settings, and nowhere else.
-    let ask: String?
-    /// The owner's messages before [ask] in the same turn, apart by
-    /// `askSeparator`, the oldest first: kept apart from the latest so the field shows the
-    /// latest from its start, «последний промпт всегда показывай с начала,
-    /// если не вмещается, обрезай с конца. если перед ним есть другие, то
-    /// показывай от предыдущих, сколько влезет» (the owner, 2026-11-10). None
-    /// when the latest came alone; a book kept before it has them glued into
-    /// [ask].
-    let askBefore: String?
-    /// When each of [askBefore]'s messages was said, the oldest first, so
-    /// that the field writes a time by each: «у промптов - время у каждого»
-    /// (the owner in TODO.md, 2026-11-13). As many as the messages kept, the
-    /// oldest let go with their words; a book kept before it has none, and
-    /// fewer than the messages when the turn began before it.
-    let askBeforeAt: [Date]?
-    /// What the agent said at the end of each of its turns since the owner's
-    /// last message, from its `Stop` hook, the oldest first. A turn the
-    /// agent's program starts itself — a background task's notice — ends
-    /// with an answer of its own, and the earlier ones run up the console
-    /// out of sight: the owner's words of 2026-11-09, «был вопрос, как найти
-    /// ответ, который убежал», and «возможно это будет ряд блоков: [ответ 1],
-    /// [ответ 2], [ответ 3]». His next message clears them. Kept in the book
-    /// on disk, as his message is; none when nil.
-    let answers: [SessionAnswer]?
     /// What the session offers the owner to say next, a few ways, each one
     /// line in the owner's words: «сделать свои promptSuggestion через
     /// set_summary», «можно предложить несколько вариантов» (the owner,
-    /// 2026-11-12). The field shows them; a click sends one to the session,
+    /// 2026-11-12). The window shows them; a click sends one to the session,
     /// a Command-click puts it into the session's prompt for the owner to
     /// finish, followed by a new line, so a few gathered go as one message:
     /// «чтобы можно было за раз выбрать несколько вариантов» (the owner's
@@ -115,12 +82,13 @@ struct SessionSummary: Codable, Equatable, Sendable {
     let drafts: [String]?
     /// When the session last said any of them.
     let at: Date
-    /// When each line was said: the field writes it in a column on the
-    /// right, the owner's word of 2026-11-06, «время сообщений! добавь
-    /// отдельной колонкой справа». A summary kept before them has none, and
-    /// its lines go by `at`.
+    /// When each line was said. A summary kept before them has none, and its
+    /// lines go by `at`.
     let overallAt: Date?
     let nowAt: Date?
+    /// When the owner last wrote to the session, by its hook: the reminder
+    /// of a line that stands still counts from it (`staleStep`). The words
+    /// themselves are the Conversation's alone (task 614).
     let askAt: Date?
     let suggestionsAt: Date?
     /// When the session said, by `ready_to_end`, that it has wrapped up and
@@ -144,17 +112,12 @@ struct SessionSummary: Codable, Equatable, Sendable {
     let keptAt: Date?
 
     init(
-        overall: String?, now: String?, ask: String? = nil, askBefore: String? = nil,
-        askBeforeAt: [Date]? = nil, answers: [SessionAnswer]? = nil, suggestions: [String]? = nil, recommended: [String]? = nil,
+        overall: String?, now: String?, suggestions: [String]? = nil, recommended: [String]? = nil,
         drafts: [String]? = nil, at: Date, overallAt: Date? = nil, nowAt: Date? = nil, askAt: Date? = nil, suggestionsAt: Date? = nil,
         readyToEndAt: Date? = nil, ending: SessionEnding? = nil, keptAt: Date? = nil
     ) {
         self.overall = overall
         self.now = now
-        self.ask = ask
-        self.askBefore = askBefore
-        self.askBeforeAt = askBefore == nil || askBeforeAt?.isEmpty == true ? nil : askBeforeAt
-        self.answers = answers
         let ways = suggestions?.isEmpty == true ? nil : suggestions
         self.suggestions = ways
         func marks(_ given: [String]?) -> [String]? {
@@ -173,11 +136,10 @@ struct SessionSummary: Codable, Equatable, Sendable {
         self.keptAt = keptAt
     }
 
-    /// This summary with [answers], the latest said at [moment].
-    func with(answers: [SessionAnswer]?, at moment: Date) -> SessionSummary {
+    /// This summary with its session heard of at [moment].
+    func renewed(at moment: Date) -> SessionSummary {
         SessionSummary(
-            overall: overall, now: now, ask: ask, askBefore: askBefore, askBeforeAt: askBeforeAt, answers: answers,
-            suggestions: suggestions, recommended: recommended, drafts: drafts, at: moment,
+            overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts, at: moment,
             overallAt: overallAt, nowAt: nowAt, askAt: askAt, suggestionsAt: suggestionsAt,
             readyToEndAt: readyToEndAt, ending: ending, keptAt: keptAt
         )
@@ -186,8 +148,7 @@ struct SessionSummary: Codable, Equatable, Sendable {
     /// This summary with the session ready to end since [moment].
     func readyToEnd(at moment: Date) -> SessionSummary {
         SessionSummary(
-            overall: overall, now: now, ask: ask, askBefore: askBefore, askBeforeAt: askBeforeAt, answers: answers,
-            suggestions: suggestions, recommended: recommended, drafts: drafts, at: moment,
+            overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts, at: moment,
             overallAt: overallAt, nowAt: nowAt, askAt: askAt, suggestionsAt: suggestionsAt,
             readyToEndAt: moment, ending: ending, keptAt: keptAt
         )
@@ -196,8 +157,7 @@ struct SessionSummary: Codable, Equatable, Sendable {
     /// This summary with [ending], ready to end since [readyToEndAt].
     func with(ending: SessionEnding?, readyToEndAt: Date?, keptAt: Date? = nil) -> SessionSummary {
         SessionSummary(
-            overall: overall, now: now, ask: ask, askBefore: askBefore, askBeforeAt: askBeforeAt, answers: answers,
-            suggestions: suggestions, recommended: recommended, drafts: drafts, at: at,
+            overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts, at: at,
             overallAt: overallAt, nowAt: nowAt, askAt: askAt, suggestionsAt: suggestionsAt,
             readyToEndAt: readyToEndAt, ending: ending, keptAt: keptAt ?? self.keptAt
         )
@@ -218,25 +178,9 @@ struct SessionSummary: Codable, Equatable, Sendable {
     /// подними».
     static let longestAnswer = 20000
 
-    /// The most answers kept since the owner's last message; past them the
-    /// oldest go.
-    static let mostAnswers = 12
-
     /// The most ways to go on a session may offer at once: a few to choose
     /// from, not a menu.
     static let mostSuggestions = 5
-
-    /// The owner's message with its lines as he broke them, cut to
-    /// `longestAsk`: each line folded as `line(_:)` folds one, a run of empty
-    /// lines kept as one, none at the ends. The owner's word of 2026-11-06,
-    /// «а надо ли соединять промпт в одну строку? сессии действительно
-    /// игнорируют переводы строк?» — a session reads the breaks; only the
-    /// field once joined them.
-    /// What stands between two messages of one turn: the record separator,
-    /// which no message holds, so the field tells one from the next rather
-    /// than from a paragraph of it: «промпты между собой фоном не объединяй.
-    /// пусть будет видно, что это разные промпты» (the owner, 2026-11-11).
-    static let askSeparator = "\u{1E}"
 
     /// What opens and what closes the question a picker answer names, in
     /// the message the helper makes of the owner's answer in Claude Code's
@@ -256,14 +200,6 @@ struct SessionSummary: Codable, Equatable, Sendable {
             kept.append(scalar)
         }
         return String(kept)
-    }
-
-    /// [after] after [before] and the separator, the oldest words let go
-    /// past `longestAsk` with an ellipsis in their place.
-    static func glued(_ before: String, _ after: String) -> String {
-        let whole = before + askSeparator + after
-        guard whole.count > longestAsk else { return whole }
-        return "…" + whole.suffix(longestAsk - 1).drop(while: \.isWhitespace)
     }
 
     /// The agent's answer with its lines as written, cut to `longestAnswer`:
@@ -292,6 +228,13 @@ struct SessionSummary: Codable, Equatable, Sendable {
         return whole.prefix(longestAnswer - 1).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
+    /// The owner's message with its lines as he broke them, cut to
+    /// `longestAsk`: each line folded as `line(_:)` folds one, a run of empty
+    /// lines kept as one, none at the ends. The owner's word of 2026-11-06,
+    /// «а надо ли соединять промпт в одну строку? сессии действительно
+    /// игнорируют переводы строк?» — a session reads the breaks; only the
+    /// field once joined them.
+    ///
     /// With [keepingQuestions], the marks of a picker's questions stay
     /// (`questionStart`, `questionEnd`): the helper's own, in the message it
     /// makes of a picker answer, and no other control character.
@@ -386,10 +329,6 @@ final class SessionSummaryBook: @unchecked Sendable {
     private let url: URL?
     private let lock = NSLock()
     private var entries: [String: SessionSummary] = [:]
-    /// The sessions the owner has spoken to in the turn still going: their
-    /// next message is glued to the one kept ([setAsk]). In memory only: a
-    /// message kept from before a restart may be from any turn.
-    private var asked: Set<String> = []
     /// The words each session armed its scheduler with ([armed]), the latest
     /// `armedKept` of them, oldest first. On disk too: a helper restarted
     /// between the arming and the firing took every firing for the owner's
@@ -419,7 +358,7 @@ final class SessionSummaryBook: @unchecked Sendable {
         guard let url, let data = try? Data(contentsOf: url),
               let file = try? Self.decoder.decode(File.self, from: data),
               file.version == File.currentVersion else { return }
-        entries = file.summaries.mapValues(Self.withoutForeignWords)
+        entries = file.summaries
         armedWords = (file.armed ?? [:])
             .mapValues { $0.filter { now.timeIntervalSince($0.at) < Self.armedKeptFor } }
             .filter { !$0.value.isEmpty }
@@ -480,19 +419,6 @@ final class SessionSummaryBook: @unchecked Sendable {
         return state
     }
 
-    /// A summary whose kept message is not the owner's by today's rule —
-    /// a subagent's report an older helper let through — without it.
-    private static func withoutForeignWords(_ summary: SessionSummary) -> SessionSummary {
-        guard let ask = summary.ask, HookSanitizer.ownersWords(ask) == nil else { return summary }
-        return SessionSummary(
-            overall: summary.overall, now: summary.now, answers: summary.answers,
-            suggestions: summary.suggestions, recommended: summary.recommended, drafts: summary.drafts,
-            at: summary.at,
-            overallAt: summary.overallAt, nowAt: summary.nowAt, suggestionsAt: summary.suggestionsAt,
-            readyToEndAt: summary.readyToEndAt, ending: summary.ending, keptAt: summary.keptAt
-        )
-    }
-
     /// The summary of a session, by any of the ids it may go by: a Codex row
     /// is its process's session and the thread a window shows.
     func summary(vendor: AgentVendor, ids: [String?]) -> SessionSummary? {
@@ -519,10 +445,6 @@ final class SessionSummaryBook: @unchecked Sendable {
             let summary = SessionSummary(
                 overall: overall ?? before?.overall,
                 now: now ?? before?.now,
-                ask: before?.ask,
-                askBefore: before?.askBefore,
-                askBeforeAt: before?.askBeforeAt,
-                answers: before?.answers,
                 suggestions: suggestions ?? before?.suggestions,
                 recommended: suggestions == nil ? before?.recommended : recommended,
                 drafts: suggestions == nil ? before?.drafts : drafts,
@@ -648,52 +570,23 @@ final class SessionSummaryBook: @unchecked Sendable {
         return summary
     }
 
-    /// Keeps the owner's latest message to a session, in the book on disk
-    /// too, so a restarted helper still shows it: the owner's word of
-    /// 2026-11-06, «helper перезапустился и я не вижу мой промпт. может, нам
-    /// всё-таки сохранять его на время рестарта?». The session's own
-    /// transcript keeps the same words on disk already. A book that cannot be
-    /// written still shows the message until the helper restarts.
-    ///
-    /// Messages said before the session's turn ends ([turnEnded]) are kept
-    /// together, at the moment of the last: «что делать, когда несколько
-    /// промптов друг за другом? возможно их как-то склеивать до тех пор, пока
-    /// сессия не придёт в состояние ожидания ввода?» (the owner, 2026-11-06).
-    /// The latest is `ask`, the ones before it `askBefore`, apart by
-    /// `SessionSummary.askSeparator`;
-    /// past `SessionSummary.longestAsk` their oldest words go.
+    /// The owner wrote to a session at [moment]: the ways it offered to go
+    /// on answered the turn they ended, and its word that it may be ended is
+    /// taken back, for it goes on.
     ///
     /// [answering]: the owner's answer to a question of the session's own,
     /// not a message that takes it up again. One that is ending goes on
     /// ending, and says anew that it may be ended (task 530).
     @discardableResult
-    func setAsk(
-        vendor: AgentVendor, sessionID: String, ask: String, at moment: Date, answering: Bool = false
+    func ownerWrote(
+        vendor: AgentVendor, sessionID: String, at moment: Date, answering: Bool = false
     ) -> SessionSummary {
         let (summary, snapshot) = lock.withLock { () -> (SessionSummary, File) in
             let key = Self.key(vendor, sessionID)
             let before = entries[key]
-            // The messages before this one in the turn, glued; the latest
-            // stands apart.
-            let earlier = asked.contains(key)
-                ? before?.ask.map { last in before?.askBefore.map { SessionSummary.glued($0, last) } ?? last }
-                : nil
-            // Their times, as many as the messages the glue kept.
-            let earlierAt = earlier.map { kept in
-                Array(
-                    ((before?.askBeforeAt ?? []) + [before?.askAt ?? before?.at].compactMap { $0 })
-                        .suffix(kept.components(separatedBy: SessionSummary.askSeparator).count)
-                )
-            }
-            asked.insert(key)
             takenBack[key] = nil
-            // His message clears the answers to the ones before it: he has
-            // read them, and the next stand on their own. And the ways the
-            // session offered to go on: they answered the turn he ended. And
-            // its word that it may be ended: it goes on.
             let summary = SessionSummary(
-                overall: before?.overall, now: before?.now, ask: ask, askBefore: earlier, askBeforeAt: earlierAt,
-                at: moment,
+                overall: before?.overall, now: before?.now, at: moment,
                 overallAt: before?.overallAt, nowAt: before?.nowAt, askAt: moment,
                 ending: answering ? before?.ending : nil
             )
@@ -704,26 +597,12 @@ final class SessionSummaryBook: @unchecked Sendable {
         return summary
     }
 
-    /// Keeps what the agent said at the end of a turn after the ones since
-    /// the owner's last message, in the book on disk too, as his message is
-    /// kept: «там надо накапливать ответы до промпта пользователя» (the
-    /// owner, 2026-11-09). Past `SessionSummary.mostAnswers` the oldest go.
-    /// With [replacingLast], the answer takes the place of the last one: the
-    /// guard sent that turn back, and it is one turn with this (task 340).
+    /// The agent answered at [moment]: its summary is kept from then on.
     @discardableResult
-    func setAnswer(
-        vendor: AgentVendor, sessionID: String, answer: String, at moment: Date, replacingLast: Bool = false
-    ) -> SessionSummary {
+    func answered(vendor: AgentVendor, sessionID: String, at moment: Date) -> SessionSummary {
         let (summary, snapshot) = lock.withLock { () -> (SessionSummary, File) in
             let key = Self.key(vendor, sessionID)
-            let before = entries[key]
-            let kept = (before?.answers ?? []).dropLast(replacingLast ? 1 : 0)
-            let answers = Array(
-                (kept + [SessionAnswer(text: answer, at: moment)])
-                    .suffix(SessionSummary.mostAnswers)
-            )
-            let summary = (before ?? SessionSummary(overall: nil, now: nil, at: moment))
-                .with(answers: answers, at: moment)
+            let summary = (entries[key] ?? SessionSummary(overall: nil, now: nil, at: moment)).renewed(at: moment)
             entries[key] = summary
             return (summary, fileLocked())
         }
@@ -752,12 +631,6 @@ final class SessionSummaryBook: @unchecked Sendable {
     /// Whether a session armed its scheduler with exactly these words.
     func isArmed(_ words: String, vendor: AgentVendor, sessionID: String) -> Bool {
         lock.withLock { armedWords[Self.key(vendor, sessionID)]?.contains { $0.words == words } ?? false }
-    }
-
-    /// The session's turn is over and it waits for the owner again: their
-    /// next message stands alone ([setAsk]).
-    func turnEnded(vendor: AgentVendor, sessionID: String) {
-        _ = lock.withLock { asked.remove(Self.key(vendor, sessionID)) }
     }
 
     /// How long a working session's «Сейчас» may stand unchanged before it

@@ -37,7 +37,7 @@ final class TrackerGrid {
   final Size cell;
 
   /// The side of a task's kind sign in a heading on the grid: its page's
-  /// and its line in History's summary alike, «размер значков в шапке
+  /// and its plate over History's page alike, «размер значков в шапке
   /// Беседы сделать как в шапке задачи» (the owner's task 115, 2026-12-05).
   /// Its ink within a character's cell, as a letter's is, «надо разместить
   /// значок в границах символа» (the same day): the sign's box, wider by
@@ -60,12 +60,12 @@ final class TrackerGrid {
       .copyWith(letterSpacing: 0);
 
   /// A line exactly one cell high, whatever the fonts a line falls back to,
-  /// its words on the baseline the console and the summary over the
+  /// its words on the baseline the console and the page of the
   /// Conversation set them on: of the console's own line height, which the
   /// cell was measured at, not of the cell's. The cell is that line rounded
   /// up to a whole point, and a strut of the cell's height spread the
   /// rounding over the line, the words a third of a point lower than the
-  /// summary's on SF Mono: «когда я переключаюсь с вкладки Беседы
+  /// Conversation's on SF Mono: «когда я переключаюсь с вкладки Беседы
   /// на вкладку Задачи, я вижу как текст в Задаче уходит на 1pt вниз.
   /// исправь. тексты должны быть на своих местах ровно по ячейкам» (the
   /// owner's task 115, 2026-12-05).

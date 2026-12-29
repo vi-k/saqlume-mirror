@@ -162,9 +162,8 @@ extension LiveHelperDaemon {
 }
 
 extension LiveHelperDaemon {
-    /// The owner's latest message to a session, from its hook: kept in memory
-    /// beside what the session said of its work, never on disk. The owner's
-    /// word of 2026-11-06, «да, делай через хуки».
+    /// The owner wrote [prompt] to a session, by its hook: the ways to go on
+    /// it offered go. The words themselves are kept by its Conversation.
     ///
     /// A session that has said a line before owes its suggestions by the end
     /// of the turn this message starts: the notice of it waits for the stop
@@ -172,10 +171,10 @@ extension LiveHelperDaemon {
     /// that never said one may have no tool to say it with, and owes nothing.
     /// [answering]: it is the owner's answer to the session's picker.
     func noteOwnersMessage(
-        _ prompt: String, whole: String? = nil, answering: Bool = false, vendor: AgentVendor, sessionID: String
+        _ prompt: String, answering: Bool = false, vendor: AgentVendor, sessionID: String
     ) async {
-        let summary = sessionSummaries.setAsk(
-            vendor: vendor, sessionID: sessionID, ask: prompt, at: dependencies.clock(), answering: answering
+        let summary = sessionSummaries.ownerWrote(
+            vendor: vendor, sessionID: sessionID, at: dependencies.clock(), answering: answering
         )
         if vendor != .agy, summary.overallAt != nil || summary.nowAt != nil {
             try? summaryDueBox?.put("due", vendor: vendor, sessionID: sessionID)
@@ -184,17 +183,14 @@ extension LiveHelperDaemon {
         }
         // The writing system the owner wrote in, for the stop guard to hold
         // the session's answer to; none when the message does not say one.
-        // Read from the message whole: the field's cut may end inside a
-        // quote, and a quote is not the owner's words (task 57's review).
         // A message mostly in Latin with words in another system keeps the
         // system held before (`WritingScript.owners`, task 154). A text the
         // owner pasted is not the owner's words, and the words beside it are
         // read as a message of them alone would be (task 313); a paste with
         // no letter of prose beside it leaves the system held, as a line of
         // the window does.
-        let said = whole ?? prompt
-        let own = Self.withoutPasted(said)
-        if vendor != .agy, own == said || !WritingScript.letters(in: own).isEmpty {
+        let own = Self.withoutPasted(prompt)
+        if vendor != .agy, own == prompt || !WritingScript.letters(in: own).isEmpty {
             let held = ownerScriptBox?.read(vendor: vendor, sessionID: sessionID)?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if let script = WritingScript.owners(in: own, held: held) {
@@ -286,28 +282,16 @@ extension LiveHelperDaemon {
     /// `event`), `[event 3-1] Saqlume: …`.
     nonisolated static let windowsEventMark = #"^\[event [0-9]+-[0-9]+\] "# + windowsMark
 
-    /// The agent's answer of a turn, from its `Stop` hook: kept beside the
-    /// owner's, and on disk with it. The owner's word of 2026-11-09,
-    /// «возьми последнее сообщение. выведи в сводку». The answer is the
-    /// whole text of the turn, [texts] written before its calls and the
-    /// last, [answer], as History shows it, its short lines between calls
-    /// left out: «давай показывать весь текст хода» (task 340). A turn the
-    /// guard sent back goes on, and its next `Stop` gives the whole turn's
-    /// answer in the place of this one: «ответов: N» counts turns.
-    func noteAgentsAnswer(
-        _ answer: String, texts: [String] = [], stoppedAt: Date? = nil, vendor: AgentVendor, sessionID: String
-    ) async {
+    /// The agent answered a turn, by its `Stop` hook stamped [stoppedAt]: its
+    /// row shows its Conversation as long as it is now. A turn the guard sent
+    /// back goes on, and its next `Stop` is the same turn's.
+    func noteAgentsAnswer(stoppedAt: Date? = nil, vendor: AgentVendor, sessionID: String) async {
         let key = "\(vendor.rawValue):\(sessionID)"
         let before = turnAnswers[key]
-        let sentBack = before?.sentBack == true
-        let whole = ((sentBack ? [before?.text].compactMap { $0 } : []) + texts + [answer])
-            .joined(separator: "\n\n")
-        let summary = sessionSummaries.setAnswer(
-            vendor: vendor, sessionID: sessionID, answer: whole, at: dependencies.clock(), replacingLast: sentBack
-        )
+        let summary = sessionSummaries.answered(vendor: vendor, sessionID: sessionID, at: dependencies.clock())
         if turnAnswers.count >= Self.turnAnswersKept, before == nil { turnAnswers = [:] }
         turnAnswers[key] = TurnAnswer(
-            stopAt: stoppedAt, text: whole,
+            stopAt: stoppedAt,
             sentBack: stoppedAt.flatMap { stop in before?.sentBackAt.map { Self.pairs($0, stop) } } ?? false,
             startedAt: before?.startedAt
         )
@@ -350,12 +334,11 @@ extension LiveHelperDaemon {
         return (summary.suggestionsAt ?? .distantPast) >= started
     }
 
-    /// The last answer of a session's turn as the summary keeps it, and
-    /// whether the guard sent that turn back.
+    /// The last answer of a session's turn: when it came, and whether the
+    /// guard sent that turn back.
     struct TurnAnswer {
         /// The stamp of the `Stop` that gave it.
         var stopAt: Date?
-        var text: String?
         /// The guard sent the turn back: the next `Stop` is the same turn's.
         var sentBack = false
         /// The stamp of the `Stop` the guard said it sent back before that
@@ -373,29 +356,6 @@ extension LiveHelperDaemon {
         case "Interrupt", "StopFailure": .cut
         default: .going
         }
-    }
-
-    /// The text of [turn], the book's entries since its last prompt or
-    /// answer, that the summary's answer [answer] of the turn takes before
-    /// it: the one right before it, written before a call, when it is the
-    /// longer, as the page shows it white (`turnTextsInPlace` in
-    /// `lib/core/model/conversation.dart`). None when it says the same as
-    /// the answer, is the shorter or none was written, or a question, an
-    /// error or a message sent mid-turn stands after it.
-    nonisolated static func textsBefore(_ answer: String, in turn: [ConversationEntry]) -> [String] {
-        guard let said = SessionSummary.answerText(answer)?.trimmingCharacters(in: .whitespacesAndNewlines) else {
-            return []
-        }
-        for entry in turn.reversed() {
-            switch entry.kind {
-            case .question, .failure, .cut, .message: return []
-            case .aside, .interim:
-                let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                return text != said && text.count > said.count ? [entry.text] : []
-            default: continue
-            }
-        }
-        return []
     }
 
     /// How many sessions' last answers are kept before all are let go.

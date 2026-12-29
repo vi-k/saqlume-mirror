@@ -957,8 +957,7 @@ extension HelperRouteRequest {
             return .checkNoTask(NoTaskCheck(
                 vendor: vendor, sessionID: try identifierValue(payload["session_id"]),
                 cwd: try projectPath(payload["cwd"]), process: try trackerProcess(payload["process"]),
-                // One over: a text cut at its length ends with an ellipsis.
-                armed: try payload["armed"].map { try characters($0, maximum: SessionSummary.longestAnswer + 1) }))
+                armed: try payload["armed"].map(armedText)))
         case .checkTurnEnd:
             try requireKeys(
                 payload, kind: kind, required: ["vendor", "session_id", "at"], optional: ["tasks", "timers", "silent"])
@@ -3570,6 +3569,16 @@ extension HelperRouteRequest {
     /// letter is two (task 485).
     private static func characters(_ value: JSONValue?, maximum: Int) throws -> String {
         guard case let .string(string)? = value, string.unicodeScalars.count <= maximum else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return string
+    }
+
+    /// The owner's message as the bridge cuts it (`SessionSummary.armedText`),
+    /// counted in the characters it is cut by: an emoji of several scalars is
+    /// one.
+    private static func armedText(_ value: JSONValue?) throws -> String {
+        guard case let .string(string)? = value, string.count <= SessionSummary.longestAnswer else {
             throw HelperRouteValidationError.invalidPayload
         }
         return string

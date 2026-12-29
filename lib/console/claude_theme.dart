@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'console_palette.dart';
 
 /// Saqlume's theme of Claude Code for one brightness: the colours the
-/// sessions it starts are drawn in, and the ones History and the summary
-/// field take from them, so that the two never part.
+/// sessions it starts are drawn in, and the ones History takes
+/// from them, so that the two never part.
 ///
 /// A theme of Claude Code (2.1.323) is a file `<config>/themes/<slug>.json`
 /// with a `name`, a `base` and `overrides`, chosen as `custom:<slug>`. Saqlume
@@ -20,8 +20,8 @@ import 'console_palette.dart';
 ///
 /// - `text`, the prompt and the bullet of an answer: the console's
 ///   foreground, the colour of the answer's own words;
-/// - `inactive`, the grey lines ([inactive]): the quiet text of History and
-///   the summary too, `rgb(110,110,110)` on the dark (the owner's word of
+/// - `inactive`, the grey lines ([inactive]): the quiet text of History
+///   too, `rgb(110,110,110)` on the dark (the owner's word of
 ///   2026-11-13) and the base's own on the light;
 /// - `userMessageBackground`, the ground of a prompt: [promptGround];
 /// - `selectionBg`: the console's selection.

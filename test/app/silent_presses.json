@@ -76,10 +76,6 @@
     "PickerRow.onTap: () => _choose(index)"
   ],
   "lib/console/session_words.dart": [
-    "_AnswerCount.onPressed: switch (onShow) { final show? => () => show( ConversationShow.answers,…",
-    "_Linked.onPressed: switch (widget.onMessage) { final told? => (unit) => told( widget.star…",
-    "_Linked.onPressed: onPressed == null ? null : (_) => onPressed()",
-    "GestureDetector.onTap: pressed",
     "GestureDetector.onTap: pressed == null ? null : () { final meta = primaryHeld(); if (spent &&…"
   ],
   "lib/console/shell_view.dart": [

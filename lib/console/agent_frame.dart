@@ -13,8 +13,6 @@ import '../core/model/shortcut.dart';
 import '../core/model/window_values.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
-import '../markdown/md_glyphs.dart' show MdFrameInks;
-import '../panel/blocks/agents_block.dart' show callingWords;
 import '../panel/blocks/section_colours.dart' show SectionPaint;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
 import '../window/edit_menu.dart' show MenuCopyIntent;
@@ -32,13 +30,7 @@ import 'console_palette.dart';
 import 'console_view.dart'
     show consoleLinkTextAt, consoleTextAbove, openPlainLink;
 import 'conversation_view.dart'
-    show
-        WindowWays,
-        historyStepGround,
-        historyStepWords,
-        historyTaskWords,
-        latestWaysSpent,
-        windowWaysList;
+    show WindowWays, latestWaysSpent, windowWaysList;
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
 import 'drawer_menu.dart';
@@ -50,6 +42,7 @@ import 'project_history.dart';
 import 'sent_prompts.dart' show sentKeyOf, sentPrompts;
 import 'session_words.dart';
 import 'shell_place.dart' show ShellKind;
+import 'words_selection.dart';
 
 /// What stands round an agent in the centre — Claude Code's console, or
 /// codex in a terminal of the window — its [child]: the project's terminal
@@ -124,12 +117,14 @@ final class AgentFrame extends StatefulWidget {
   /// The agent's own view.
   final Widget child;
 
-  /// The agent's row, whose words about its work stand in a field under it
-  /// ([SessionWordsField]); none while the helper has not named it. Its name
-  /// and state stand in the window's status bar, under the whole window.
+  /// The agent's row, whose tasks of the tracker stand over its
+  /// Conversation ([SessionWordsField]); none while the helper has not named
+  /// it. Its name and state stand in the window's status bar, under the
+  /// whole window.
   final AgentSession? session;
 
-  /// Where the words chosen in [session]'s field go ([WordsSelection]).
+  /// Where the words chosen over its Conversation's page go: in [session]'s
+  /// field and in the page's header ([WordsSelectionScope]).
   final WordsSelection? words;
 
   /// Sends one of [session]'s suggestions to the agent, or puts it into its
@@ -149,11 +144,11 @@ final class _AgentFrameState extends State<AgentFrame> {
   /// and goes round it.
   final _main = GlobalKey(debugLabel: 'agent');
 
-  /// The summary's field keeps its state where it moves: under History's
-  /// page, or alone.
-  final _field = GlobalKey(debugLabel: 'summary field');
+  /// The plates over History's page keep their state as its tab comes and
+  /// goes.
+  final _field = GlobalKey(debugLabel: 'plates field');
 
-  /// The most of History's height its header, the summary, takes: higher,
+  /// The most of History's height the plates over it take: higher,
   /// it scrolls, and the page keeps the rest (the first review of task
   /// 182, finding 5).
   static const _headerShare = 0.5;
@@ -412,7 +407,7 @@ final class _AgentFrameState extends State<AgentFrame> {
   }
 
   /// Copies what is chosen in the shell, as xterm2 does on Command-C: the
-  /// page and the summary over it keep their choice beside it, and «Edit →
+  /// page and the plates over it keep their choice beside it, and «Edit →
   /// Copy» went up to theirs (the review of task 488). False with nothing
   /// chosen there.
   bool _copyBottomChosen(BottomTerminal bottom) {
@@ -558,7 +553,10 @@ final class _AgentFrameState extends State<AgentFrame> {
   void _focusMain() => widget.mainFocus.requestFocus();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      WordsSelectionScope(selection: widget.words, child: _framed(context));
+
+  Widget _framed(BuildContext context) {
     final main = KeyedSubtree(key: _main, child: widget.child);
     final job = widget.job;
     if (job == null) {
@@ -592,8 +590,8 @@ final class _AgentFrameState extends State<AgentFrame> {
     final open = place.open && bottom != null;
     final height = constraints.hasBoundedHeight ? constraints.maxHeight : 0.0;
     final session = widget.session;
-    // Each strip a row of the console's, so that the summary and History
-    // under it keep its rows: «все символы в истории и своде должны быть
+    // Each strip a row of the console's, so that History under it
+    // keeps its rows: «все символы в истории и своде должны быть
     // на своих местах синхронно с консолью» (the owner, 2026-11-26).
     final strip = _row;
     final below = math.max(0.0, height - strip);
@@ -605,27 +603,16 @@ final class _AgentFrameState extends State<AgentFrame> {
 
     final bottomColours = bottomTheme(brightness);
     final history = _history;
-    // What the agent says of its work. It stood under the agent, over the
-    // strip, from 2026-11-07 («перенеси сводку обратно вниз») till History
-    // took it as its header; the agent keeps its state while the field
-    // comes and goes by its key.
+    // The plates of the tasks the session holds stand at the top of
+    // History's tab and nowhere else. What the agent says of its work stood
+    // there under them till task 614. The window sets History round every
+    // agent's frame ([HistoryDrawer]): with none, as in a test of the frame
+    // alone, there are no plates.
     final slot = HistorySlot.maybeOf(context);
-    // With History round the frame, the summary is History's header, at the
-    // top of its tab, and stands nowhere else: «сводку перемести внутрь
-    // истории как шапку - останется только одна вкладка "История"» (the
-    // owner, 2026-11-27). It has no fold of its own, nor ⌘I: «сводка
-    // отдельно не прячется! при показе беседы она есть всегда» (the owner,
-    // 2026-11-28). With nothing said, it stands there all the same, a row
-    // high and empty: «чтобы она показывалась даже, если пустая» (the
-    // owner, 2026-11-28). The window sets History round every agent's
-    // frame ([HistoryDrawer]): with none, as in a test of the frame alone,
-    // there is no summary: «у нас уже давно нет сводки под консолью. если
-    // она ещё есть в коде, надо удалить» (the owner's task 340,
-    // 2026-12-14).
     // History over the whole agent, its tab shown: «беседу сделать
     // отдельной вкладкой наравне с Консолью» (the owner's task 74,
-    // 2026-12-03). It stood under the console as a drawer too, between the
-    // summary and the terminal, until «убери Беседу из Консоли» (the owner,
+    // 2026-12-03). It stood under the console as a drawer too, over
+    // the terminal, until «убери Беседу из Консоли» (the owner,
     // 2026-12-04): its line, its handle on the terminal's strip, its page
     // there and the guides of its drag went with it.
     final full = slot != null && slot.full;
@@ -633,10 +620,7 @@ final class _AgentFrameState extends State<AgentFrame> {
     // The suggestions in the handles' type on the terminal's strip while
     // History's tab is not shown, and its header with it: «если сводка
     // свернута, показывай подсказки на самой строке, где стоит ручка
-    // сводки. шрифт такой же как у ручки» (the owner, 2026-11-13). Whatever
-    // the field shows: a session that said only its step has nothing there
-    // since «"Сейчас" в сводку не надо» (the owner, 2026-11-28), and its
-    // ways still.
+    // сводки. шрифт такой же как у ручки» (the owner, 2026-11-13).
     final ways = slot == null ? null : _stripWays(session, slot.windowWays);
     final suggest = widget.onSuggestion;
     final suggestions = switch (ways) {
@@ -686,7 +670,7 @@ final class _AgentFrameState extends State<AgentFrame> {
     // wrapped as they are, and leaves the rest to what stands with it (the
     // first review of task 182, finding 5: 122 closed tasks in a centre of
     // 480 × 360 pushed the Conversation out).
-    Widget field(HistorySlot slot, AgentSession session) => KeyedSubtree(
+    Widget field(HistorySlot slot) => KeyedSubtree(
       key: _field,
       child: SingleChildScrollView(
         key: const ValueKey('session-words-scroll'),
@@ -695,18 +679,14 @@ final class _AgentFrameState extends State<AgentFrame> {
         child: RepaintBoundary(
           child: SessionWordsField(
             key: const ValueKey('session-words-field'),
-            session: session,
-            links: widget.links,
             selection: widget.words,
-            onShow: slot.show,
             held: slot.held,
-            inks: _summaryInks(brightness),
           ),
         ),
       ),
     );
     // In History, over its page, the line between them in the tasks'
-    // colour, under the summary's last row and not on it: «у Сводки линия
+    // colour, under the plates' last row and not on it: «у Сводки линия
     // раздедительная находится над символами или внутри? если внутри, то
     // перенеси над» (the owner, 2026-11-27). Its filters hang from the line
     // over the page ([HistorySlot.page]): «и убери освободившуюся строку
@@ -717,15 +697,14 @@ final class _AgentFrameState extends State<AgentFrame> {
     // At most a share of History's height ([_headerShare]): its page keeps
     // the rest.
     Widget ruledField(
-      HistorySlot slot,
-      AgentSession session, {
+      HistorySlot slot, {
       required bool ruled,
       required double most,
     }) {
-      final summary = field(slot, session);
+      final plates = field(slot);
       final capped = ConstrainedBox(
         constraints: BoxConstraints(maxHeight: most),
-        child: slot.header?.call(summary) ?? summary,
+        child: slot.header?.call(plates) ?? plates,
       );
       if (!ruled) return capped;
       final rule = slot.rule;
@@ -735,10 +714,19 @@ final class _AgentFrameState extends State<AgentFrame> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           capped,
-          SizedBox(
-            key: const ValueKey('history-summary-rule'),
-            height: DrawerLine.thickness,
-            child: ColoredBox(color: rule),
+          // Under the plates alone: with none the page starts at the top,
+          // and the header stuck over it has a line of its own
+          // ([ConversationPins]): «сводка пусть отделяется полосой от
+          // шапки, где эпик и задача» (the owner, 2026-12-29).
+          ListenableBuilder(
+            listenable: Listenable.merge([slot.held]),
+            builder: (context, _) => (slot.held?.said ?? '').isEmpty
+                ? const SizedBox.shrink()
+                : SizedBox(
+                    key: const ValueKey('history-summary-rule'),
+                    height: DrawerLine.thickness,
+                    child: ColoredBox(color: rule),
+                  ),
           ),
         ],
       );
@@ -757,10 +745,8 @@ final class _AgentFrameState extends State<AgentFrame> {
           children: [Expanded(key: const ValueKey('agent-main'), child: main)],
         ),
         // Over the whole agent, the console unseen under it as high as it
-        // was: its terminal is not sized for a look at History. The summary
-        // its header, at its top, as History's open under the console:
-        // «перенеси сводку на верх беседы» (the owner, 2026-11-28); the
-        // page, and its map, up to the top or to the summary, its top line
+        // was: its terminal is not sized for a look at History. The plates
+        // at its top; the page, and its map, up to them, its top line
         // cut: «беседа при полном окне не достигает верхней
         // границы, если остаётся меньше символа. доводи до конца, пусть
         // верхняя строка будет обрезанной. но карту справа выровняй по
@@ -776,7 +762,6 @@ final class _AgentFrameState extends State<AgentFrame> {
                     if (session != null)
                       ruledField(
                         slot,
-                        session,
                         ruled: fullPage != null,
                         most: constraints.maxHeight * _headerShare,
                       ),
@@ -1015,8 +1000,7 @@ final class _AgentFrameState extends State<AgentFrame> {
         // выдели для неё пространство», then «ручку терминала вправо» (the
         // owner, 2026-11-12). Taken hold of in all its height: nothing is
         // under it. Its ground is the console's, History's while its tab is
-        // shown ([terminalGround]); the summary's while the summary stood
-        // over it, under the console (the owner's TODO.md, 2026-11-13).
+        // shown ([terminalGround]).
         ColoredBox(
           key: const ValueKey('bottom-strip-ground'),
           color: ground,
@@ -1215,34 +1199,6 @@ final class _AgentFrameState extends State<AgentFrame> {
   void _restartShell(BottomTerminal bottom) {
     _restarting = true;
     unawaited(bottom.hangUp());
-  }
-
-  /// The summary's colours, those of History's tasks and steps
-  /// ([tasksPaint]): «цвет вкладки и линии сводки - цветом сводки из
-  /// истории» (the owner, 2026-11-26). Before, the green of the sections'
-  /// palette of its own, «сделай заливку ручки сводки как полосу зелёного
-  /// раздела» (2026-11-13), or the owner's choice for the summary; the
-  /// owner's choice from History's menu till «закрепи цвета Беседы и Задач»
-  /// (task 74, 2026-12-04).
-  DrawerLineColours _summaryColours(Brightness brightness) =>
-      drawerLineColours(brightness, tasksPaint);
-
-  /// The field's colours, History's page's ([SessionWordsField.inks]): its
-  /// tasks' and steps', and its line's for the owner's prompts.
-  MdFrameInks _summaryInks(Brightness brightness) {
-    final tasks = _summaryColours(brightness);
-    final history = drawerLineColours(brightness, historyPaint);
-    return (
-      // The prompt on no band, in History's line's colour ([SessionWords]).
-      said: history.line,
-      saidGround: history.fill,
-      task: historyTaskWords(brightness, tasks.words),
-      taskGround: tasks.fill,
-      step: historyStepWords(brightness, tasks.words),
-      stepGround: historyStepGround(brightness, tasks.fill),
-      question: drawerLineColours(brightness, questionPaint).line,
-      asking: callingWords(brightness),
-    );
   }
 
   static String _copyName(AppLocalizations words, String copy, bool main) {

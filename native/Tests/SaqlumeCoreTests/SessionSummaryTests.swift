@@ -70,41 +70,6 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(SessionSummary.answerText(String(repeating: "я", count: 20_000))?.count, 20_000)
     }
 
-    /// The summary's answer takes the text right before the turn's last
-    /// when it is the longer, as the page shows it white: «последний всегда
-    /// белый. если перед ним ответ больше его по длине, то тоже белый» (the
-    /// owner on the trial of task 340). Not when it says the same, is the
-    /// shorter, or a question or an error stands after it; only the last
-    /// text before the answer, whatever came before it.
-    func testTheTextBeforeTheAnswerIsTakenWhenItIsTheLonger() {
-        let at = Date(timeIntervalSince1970: 1_800_000_000)
-        func entry(_ kind: ConversationEntryKind, _ text: String) -> ConversationEntry {
-            ConversationEntry(kind: kind, text: text, at: at)
-        }
-        let long = "Сделал оба варианта и сравнил: второй вдвое быстрее."
-        XCTAssertEqual(
-            LiveHelperDaemon.textsBefore("Жду решения.", in: [entry(.aside, "Читаю."), entry(.aside, long)]),
-            [long]
-        )
-        XCTAssertEqual(
-            LiveHelperDaemon.textsBefore(
-                "Жду решения.", in: [entry(.aside, long), entry(.aside, "Читаю."), entry(.now, "жду")]
-            ),
-            [],
-            "the shorter last text before it"
-        )
-        XCTAssertEqual(LiveHelperDaemon.textsBefore("Жду.", in: [entry(.interim, long)]), [long])
-        XCTAssertEqual(LiveHelperDaemon.textsBefore(long, in: [entry(.aside, long)]), [], "the same")
-        XCTAssertEqual(LiveHelperDaemon.textsBefore(long, in: [entry(.aside, "Читаю.")]), [], "shorter")
-        XCTAssertEqual(
-            LiveHelperDaemon.textsBefore("Жду.", in: [entry(.aside, long), entry(.question, "Как?")]), []
-        )
-        XCTAssertEqual(
-            LiveHelperDaemon.textsBefore("Жду.", in: [entry(.aside, long), entry(.failure, "API Error")]), []
-        )
-        XCTAssertEqual(LiveHelperDaemon.textsBefore("Жду.", in: []), [])
-    }
-
     func testTheOwnersMessageIsStillFolded() {
         XCTAssertEqual(SessionSummary.askText("a   b\n  c"), "a b\nc")
     }
@@ -168,7 +133,7 @@ final class SessionSummaryTests: XCTestCase {
         let step = try book.set(vendor: .claude, sessionID: "a", overall: nil, now: "жду", at: later)
         XCTAssertEqual(step.suggestions, ways, "a line left out keeps them")
         XCTAssertEqual(step.suggestionsAt, Self.now, "and their moment")
-        let answered = book.setAnswer(vendor: .claude, sessionID: "a", answer: "Готово.", at: later)
+        let answered = book.answered(vendor: .claude, sessionID: "a", at: later)
         XCTAssertEqual(answered.suggestions, ways, "the agent's answer keeps them")
 
         let other = try book.set(
@@ -181,7 +146,7 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertNil(none.suggestionsAt)
 
         try book.set(vendor: .claude, sessionID: "a", overall: nil, now: nil, suggestions: ways, at: later)
-        let asked = book.setAsk(vendor: .claude, sessionID: "a", ask: "собери и покажи, но без тестов", at: later)
+        let asked = book.ownerWrote(vendor: .claude, sessionID: "a", at: later)
         XCTAssertNil(asked.suggestions, "the owner's next message clears them")
         XCTAssertEqual(asked.overall, "Чиню панель")
     }
@@ -203,7 +168,7 @@ final class SessionSummaryTests: XCTestCase {
 
         let step = try book.set(vendor: .claude, sessionID: "a", overall: nil, now: "жду", at: Self.now)
         XCTAssertEqual(step.recommended, ["прогони проверку"], "a line left out keeps them")
-        let answered = book.setAnswer(vendor: .claude, sessionID: "a", answer: "Готово.", at: Self.now)
+        let answered = book.answered(vendor: .claude, sessionID: "a", at: Self.now)
         XCTAssertEqual(answered.recommended, ["прогони проверку"])
 
         let other = try book.set(
@@ -215,7 +180,7 @@ final class SessionSummaryTests: XCTestCase {
             vendor: .claude, sessionID: "a", overall: nil, now: nil, suggestions: ways,
             recommended: ["влей"], at: Self.now
         )
-        let asked = book.setAsk(vendor: .claude, sessionID: "a", ask: "влей", at: Self.now)
+        let asked = book.ownerWrote(vendor: .claude, sessionID: "a", at: Self.now)
         XCTAssertNil(asked.recommended, "the owner's next message clears them")
 
         let stray = SessionSummary(
@@ -240,7 +205,7 @@ final class SessionSummaryTests: XCTestCase {
 
         let step = try book.set(vendor: .claude, sessionID: "a", overall: nil, now: "жду", at: Self.now)
         XCTAssertEqual(step.drafts, ["покажи ветку <имя>"], "a line left out keeps them")
-        let answered = book.setAnswer(vendor: .claude, sessionID: "a", answer: "Готово.", at: Self.now)
+        let answered = book.answered(vendor: .claude, sessionID: "a", at: Self.now)
         XCTAssertEqual(answered.drafts, ["покажи ветку <имя>"])
 
         let other = try book.set(
@@ -252,7 +217,7 @@ final class SessionSummaryTests: XCTestCase {
             vendor: .claude, sessionID: "a", overall: nil, now: nil, suggestions: ways,
             drafts: ["влей в main"], at: Self.now
         )
-        let asked = book.setAsk(vendor: .claude, sessionID: "a", ask: "влей", at: Self.now)
+        let asked = book.ownerWrote(vendor: .claude, sessionID: "a", at: Self.now)
         XCTAssertNil(asked.drafts, "the owner's next message clears them")
 
         let stray = SessionSummary(
@@ -280,14 +245,14 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(ready.overall, "Чиню панель", "its other words stay")
         let step = try book.set(vendor: .claude, sessionID: "a", overall: nil, now: "закругляюсь", at: later)
         XCTAssertEqual(step.readyToEndAt, later, "a line said keeps it")
-        let answered = book.setAnswer(vendor: .claude, sessionID: "a", answer: "Убрал за собой.", at: later)
+        let answered = book.answered(vendor: .claude, sessionID: "a", at: later)
         XCTAssertEqual(answered.readyToEndAt, later, "so does its answer")
         XCTAssertEqual(
             SessionSummaryBook(url: url, now: later).summary(vendor: .claude, ids: ["a"])?.readyToEndAt, later,
             "kept on disk"
         )
 
-        let asked = book.setAsk(vendor: .claude, sessionID: "a", ask: "погоди, ещё одно", at: later)
+        let asked = book.ownerWrote(vendor: .claude, sessionID: "a", at: later)
         XCTAssertNil(asked.readyToEndAt, "the owner's next message takes it back")
 
         let fresh = try XCTUnwrap(book.offerEnd(vendor: .codex, sessionID: "b", at: later))
@@ -310,106 +275,16 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(again?.suggestionsAt, Self.now)
     }
 
-    func testTheOwnersMessageIsKeptUntilTheNextOne() throws {
+    func testTheMomentTheOwnerWroteIsKeptUntilTheNextOne() throws {
         let book = SessionSummaryBook(url: nil)
         try book.set(vendor: .claude, sessionID: "a", overall: "Чиню панель", now: nil, at: Self.now)
-        book.setAsk(vendor: .claude, sessionID: "a", ask: "сделай у левой минимум 260", at: Self.now)
+        book.ownerWrote(vendor: .claude, sessionID: "a", at: Self.now)
 
         let later = Self.now.addingTimeInterval(60)
         let summary = try book.set(vendor: .claude, sessionID: "a", overall: nil, now: "пишу тест", at: later)
 
-        XCTAssertEqual(summary.ask, "сделай у левой минимум 260", "a step does not lose the message")
-        XCTAssertEqual(summary.askAt, Self.now, "nor its moment")
+        XCTAssertEqual(summary.askAt, Self.now, "a step does not lose it")
         XCTAssertEqual(summary.nowAt, later)
-    }
-
-    /// «что делать, когда несколько промптов друг за другом? возможно их
-    /// как-то склеивать до тех пор, пока сессия не придёт в состояние ожидания
-    /// ввода?» (the owner, 2026-11-06): the messages of one turn are kept
-    /// together, at the moment of the last; the latest apart from the ones
-    /// before it, «последний промпт всегда показывай с начала» (2026-11-10).
-    func testTheOwnersMessagesOfOneTurnAreGlued() {
-        let book = SessionSummaryBook(url: nil)
-        let later = Self.now.addingTimeInterval(30)
-        book.setAsk(vendor: .claude, sessionID: "a", ask: "сделай склейку", at: Self.now)
-        let glued = book.setAsk(vendor: .claude, sessionID: "a", ask: "и время\nсиним", at: later)
-        XCTAssertEqual(glued.ask, "и время\nсиним")
-        XCTAssertEqual(glued.askBefore, "сделай склейку")
-        XCTAssertEqual(glued.askAt, later)
-        let third = book.setAsk(vendor: .claude, sessionID: "a", ask: "и тесты", at: later)
-        XCTAssertEqual(third.ask, "и тесты")
-        // Each apart by the record separator, not a paragraph: «промпты между
-        // собой фоном не объединяй. пусть будет видно, что это разные промпты»
-        // (the owner, 2026-11-11).
-        XCTAssertEqual(third.askBefore, "сделай склейку\u{1E}и время\nсиним")
-        // Each with its own time: «у промптов - время у каждого» (the owner
-        // in TODO.md, 2026-11-13).
-        XCTAssertEqual(third.askBeforeAt, [Self.now, later])
-        let step = try? book.set(vendor: .claude, sessionID: "a", overall: nil, now: "жду", at: later)
-        XCTAssertEqual(step?.askBeforeAt, [Self.now, later], "the session's words keep them")
-
-        // Another session's turn is its own.
-        let other = book.setAsk(vendor: .claude, sessionID: "b", ask: "проверь поиск", at: later)
-        XCTAssertEqual(other.ask, "проверь поиск")
-
-        // The session waits for the owner again: the next message is new.
-        book.turnEnded(vendor: .claude, sessionID: "a")
-        let next = book.setAsk(vendor: .claude, sessionID: "a", ask: "дальше", at: later)
-        XCTAssertEqual(next.ask, "дальше")
-        XCTAssertNil(next.askBefore)
-        XCTAssertNil(next.askBeforeAt)
-        XCTAssertEqual(
-            book.setAsk(vendor: .claude, sessionID: "a", ask: "ещё", at: later).askBefore, "дальше"
-        )
-    }
-
-    /// A turn the helper did not see begin is not glued to: the message kept
-    /// from before a restart may be from any turn.
-    func testAMessageKeptFromBeforeARestartIsNotGluedTo() {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("summaries-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
-        SessionSummaryBook(url: url, now: Self.now)
-            .setAsk(vendor: .claude, sessionID: "a", ask: "давнее", at: Self.now)
-
-        let kept = SessionSummaryBook(url: url, now: Self.now)
-        XCTAssertEqual(kept.setAsk(vendor: .claude, sessionID: "a", ask: "новое", at: Self.now).ask, "новое")
-    }
-
-    /// «был вопрос, как найти ответ, который убежал», «возможно это будет
-    /// ряд блоков: [ответ 1], [ответ 2], [ответ 3]» (the owner, 2026-11-09):
-    /// each answer since his last message kept apart, the oldest first, and
-    /// his next message clears them. They stay on disk with the rest.
-    func testTheAgentsAnswersSinceTheOwnersLastMessageAreKeptApart() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("summaries-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let book = SessionSummaryBook(url: url, now: Self.now)
-        let later = Self.now.addingTimeInterval(30)
-        book.setAsk(vendor: .claude, sessionID: "a", ask: "сделай", at: Self.now)
-        book.setAnswer(vendor: .claude, sessionID: "a", answer: "Сделал.", at: Self.now)
-        book.turnEnded(vendor: .claude, sessionID: "a")
-        // A background task's notice starts a turn of the program's own.
-        let two = book.setAnswer(vendor: .claude, sessionID: "a", answer: "Проверка\nпрошла.", at: later)
-        XCTAssertEqual(two.answers, [
-            SessionAnswer(text: "Сделал.", at: Self.now),
-            SessionAnswer(text: "Проверка\nпрошла.", at: later),
-        ])
-        XCTAssertEqual(two.ask, "сделай", "the owner's message stays")
-
-        // A step said meanwhile keeps them.
-        let step = try book.set(vendor: .claude, sessionID: "a", overall: nil, now: "жду", at: later)
-        XCTAssertEqual(step.answers, two.answers)
-
-        let again = SessionSummaryBook(url: url, now: Self.now)
-        XCTAssertEqual(again.summary(vendor: .claude, ids: ["a"])?.answers, two.answers)
-
-        // His next message: he has read them.
-        XCTAssertNil(book.setAsk(vendor: .claude, sessionID: "a", ask: "дальше", at: later).answers)
-        XCTAssertEqual(
-            book.setAnswer(vendor: .claude, sessionID: "a", answer: "Готово.", at: later).answers,
-            [SessionAnswer(text: "Готово.", at: later)]
-        )
     }
 
     /// «почему случился недосмотр с set_summary и что сделать, чтобы такое
@@ -429,7 +304,7 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertNil(call(11 * 60), "once")
         XCTAssertEqual(call(20 * 60), .unchanged(since: Self.now))
         // The owner's message brought its own reminder.
-        book.setAsk(vendor: .claude, sessionID: "a", ask: "дальше", at: Self.now.addingTimeInterval(25 * 60))
+        book.ownerWrote(vendor: .claude, sessionID: "a", at: Self.now.addingTimeInterval(25 * 60))
         XCTAssertNil(call(34 * 60))
         XCTAssertEqual(call(35 * 60), .unchanged(since: Self.now))
     }
@@ -454,56 +329,6 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertNil(call(12 * 60))
         XCTAssertNil(call(13 * 60, step: true))
         XCTAssertEqual(call(14 * 60), .stepTaken)
-    }
-
-    /// Past `mostAnswers`, the oldest answers go.
-    func testAnswersPastTheMostLoseTheOldest() {
-        let book = SessionSummaryBook(url: nil)
-        for index in 0...SessionSummary.mostAnswers {
-            book.setAnswer(vendor: .codex, sessionID: "a", answer: "ответ \(index)", at: Self.now)
-        }
-        let answers = book.summary(vendor: .codex, ids: ["a"])?.answers ?? []
-
-        XCTAssertEqual(answers.count, SessionSummary.mostAnswers)
-        XCTAssertEqual(answers.first?.text, "ответ 1")
-        XCTAssertEqual(answers.last?.text, "ответ \(SessionSummary.mostAnswers)")
-    }
-
-    /// Glued past `longestAsk`, the oldest words go: the latest say most.
-    func testGluedMessagesPastTheLongestLoseTheirStart() {
-        let book = SessionSummaryBook(url: nil)
-        let long = String(repeating: "а", count: SessionSummary.longestAsk)
-        let second = Self.now.addingTimeInterval(10)
-        book.setAsk(vendor: .claude, sessionID: "a", ask: "первое", at: Self.now)
-        book.setAsk(vendor: .claude, sessionID: "a", ask: long, at: Self.now.addingTimeInterval(5))
-        book.setAsk(vendor: .claude, sessionID: "a", ask: "предпоследнее", at: second)
-        let glued = book.setAsk(vendor: .claude, sessionID: "a", ask: "последнее", at: Self.now)
-
-        XCTAssertEqual(glued.ask, "последнее")
-        XCTAssertEqual(glued.askBefore?.count, SessionSummary.longestAsk)
-        XCTAssertEqual(glued.askBefore?.first, "…")
-        XCTAssert(glued.askBefore?.hasSuffix("а\u{1E}предпоследнее") == true, glued.askBefore ?? "")
-        XCTAssertEqual(
-            glued.askBeforeAt, [Self.now.addingTimeInterval(5), second], "the times of the messages kept"
-        )
-    }
-
-    /// «посмотри на промпт соседней сессии. что это?»: a subagent's report an
-    /// older helper kept as the owner's message is let go on load.
-    func testAReportKeptAsTheOwnersMessageIsLetGo() throws {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("summaries-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: url) }
-        let book = SessionSummaryBook(url: url, now: Self.now)
-        try book.set(vendor: .claude, sessionID: "a", overall: "Чиню поиск", now: nil, at: Self.now)
-        book.setAsk(vendor: .claude, sessionID: "a", ask: "<agent-message from=\"a8\"> report", at: Self.now)
-        book.setAsk(vendor: .claude, sessionID: "b", ask: "проверь поиск", at: Self.now)
-
-        let kept = SessionSummaryBook(url: url, now: Self.now)
-        let a = kept.summary(vendor: .claude, ids: ["a"])
-        XCTAssertNil(a?.ask)
-        XCTAssertEqual(a?.overall, "Чиню поиск")
-        XCTAssertEqual(kept.summary(vendor: .claude, ids: ["b"])?.ask, "проверь поиск")
     }
 
     /// Words a session armed its scheduler with are its own, each session's
@@ -583,14 +408,14 @@ final class SessionSummaryTests: XCTestCase {
         let book = SessionSummaryBook(url: url, now: Self.now)
         try book.set(vendor: .claude, sessionID: "a", overall: "Чиню", now: nil, at: Self.now)
         book.armed("wake", vendor: .claude, sessionID: "a", at: Self.now)
-        book.setAsk(vendor: .claude, sessionID: "b", ask: "проверь", at: Self.now)
+        book.ownerWrote(vendor: .claude, sessionID: "b", at: Self.now)
         book.armed("tick", vendor: .claude, sessionID: "c", at: Self.now)
 
         let kept = SessionSummaryBook(url: url, now: Self.now)
         XCTAssertTrue(kept.isArmed("wake", vendor: .claude, sessionID: "a"))
         XCTAssertTrue(kept.isArmed("tick", vendor: .claude, sessionID: "c"))
         XCTAssertEqual(kept.summary(vendor: .claude, ids: ["a"])?.overall, "Чиню", "the words kept the summary")
-        XCTAssertEqual(kept.summary(vendor: .claude, ids: ["b"])?.ask, "проверь")
+        XCTAssertEqual(kept.summary(vendor: .claude, ids: ["b"])?.askAt, Self.now)
 
         // A book an older helper wrote: version 1, no armed words.
         let at = ISO8601DateFormatter().string(from: Self.now)
@@ -688,7 +513,7 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertNil(answer.payload["saved"])
         let shown = try await Self.summary(of: running)
         XCTAssertEqual(shown, SessionSummary(
-            overall: "Чиню панель агентов", now: "читаю тесты", ask: "добавь промпт", at: Self.now,
+            overall: "Чиню панель агентов", now: "читаю тесты", at: Self.now,
             overallAt: Self.now, nowAt: Self.now, askAt: Self.now
         ))
 
@@ -706,7 +531,8 @@ final class SessionSummaryTests: XCTestCase {
         }
         XCTAssertEqual(summary["overall"], .string("Чиню панель агентов"))
         XCTAssertEqual(summary["now"], .string("читаю тесты"))
-        XCTAssertEqual(summary["ask"], .string("добавь промпт"))
+        // The owner's words are the Conversation's alone (task 614).
+        XCTAssertNil(summary["ask"])
         for key in ["overall_at", "now_at", "ask_at"] {
             XCTAssertNotNil(summary[key], key)
         }
@@ -721,47 +547,20 @@ final class SessionSummaryTests: XCTestCase {
         // And a helper started again reads it from beside the settings.
         let kept = SessionSummaryBook(url: LiveHelperDaemon.summariesURL(in: fixture.root), now: Self.now)
         XCTAssertEqual(kept.summary(vendor: .codex, ids: [Self.sessionA])?.now, "пишу код")
-        // The owner's message as well, with its moment: «может, нам всё-таки
-        // сохранять его на время рестарта?».
-        XCTAssertEqual(kept.summary(vendor: .codex, ids: [Self.sessionA])?.ask, "добавь промпт")
+        // The moment of the owner's message as well.
         XCTAssertEqual(kept.summary(vendor: .codex, ids: [Self.sessionA])?.askAt, Self.now)
 
-        // A second message in the same turn is glued to the first; once the
-        // turn is over, the next one stands alone.
         func say(_ words: String) async throws {
             _ = try await running.daemon.handle(.hookEvent(HookEvent(
                 vendor: .codex, event: "UserPromptSubmit", sessionID: Self.sessionA,
                 cwdBasename: "project", timestamp: Self.now, prompt: words
             )), context: .unknown)
         }
-        try await say("и проверь")
-        let glued = try await Self.summary(of: running)
-        XCTAssertEqual(glued?.ask, "и проверь")
-        XCTAssertEqual(glued?.askBefore, "добавь промпт")
-        let gluedSnapshot = await running.daemon.shared.snapshot()
-        let gluedWire = try ProtocolCodec.encodeDomain(try XCTUnwrap(gluedSnapshot))
-        guard case let .array(gluedAgents)? = gluedWire["agents"],
-              case let .object(gluedRow)? = gluedAgents.first(where: {
-                  if case let .object(row) = $0 { return row["pid"] == .number(Double(Self.agentA.identity.pid)) }
-                  return false
-              }),
-              case let .object(gluedSummary)? = gluedRow["summary"] else {
-            return XCTFail("no summary on the wire")
+        func said() -> [String] {
+            running.daemon.sessionConversations.entries(key: "codex:\(Self.sessionA.lowercased())")
+                .filter { $0.kind == .prompt }.map(\.text)
         }
-        XCTAssertEqual(gluedSummary["ask_before"], .string("добавь промпт"), "the name the panel reads")
-        guard case let .array(gluedTimes)? = gluedSummary["ask_before_at"] else {
-            return XCTFail("no times of the messages before on the wire")
-        }
-        XCTAssertEqual(gluedTimes.count, 1)
-        XCTAssertEqual(gluedTimes.first, gluedSummary["ask_at"], "the first message's moment, said as the latest's")
-        _ = try await running.daemon.handle(.hookEvent(HookEvent(
-            vendor: .codex, event: "Stop", sessionID: Self.sessionA,
-            cwdBasename: "project", timestamp: Self.now
-        )), context: .unknown)
         try await say("дальше")
-        let alone = try await Self.summary(of: running)
-        XCTAssertEqual(alone?.ask, "дальше")
-        XCTAssertNil(alone?.askBefore)
 
         // The words the session armed its scheduler with come back through
         // the same hook when the turn fires, and are not the owner's: «я не
@@ -775,29 +574,24 @@ final class SessionSummaryTests: XCTestCase {
             cwdBasename: "project", timestamp: Self.now
         )), context: .unknown)
         try await say("Check the tests and report.")
-        let woken = try await Self.summary(of: running)
-        XCTAssertEqual(woken?.ask, "дальше")
+        XCTAssertEqual(said(), ["добавь промпт", "дальше"])
 
-        // Long words are told apart whole, not as the field cuts them: an
-        // owner's message that parts from them past the cut is his (task
-        // 132's review).
+        // Long words are told apart whole: an owner's message that parts from
+        // them only at its end is his (task 132's review).
         let long = String(repeating: "a", count: SessionSummary.longestAsk + 100)
         _ = try await running.daemon.handle(.hookEvent(HookEvent(
             vendor: .codex, event: "PostToolUse", sessionID: Self.sessionA,
             cwdBasename: "project", timestamp: Self.now, scheduledPrompt: long + " A"
         )), context: .unknown)
         try await say(long + " B")
-        let parted = try await Self.summary(of: running)
-        XCTAssertEqual(parted?.ask, SessionSummary.askText(long + " B"))
-        XCTAssertNotEqual(parted?.ask, "дальше")
+        XCTAssertEqual(said().last, long + " B")
         _ = try await running.daemon.handle(.hookEvent(HookEvent(
             vendor: .codex, event: "Stop", sessionID: Self.sessionA,
             cwdBasename: "project", timestamp: Self.now
         )), context: .unknown)
         try await say("ещё")
         try await say(long + " A")
-        let armedLong = try await Self.summary(of: running)
-        XCTAssertEqual(armedLong?.ask, "ещё", "the armed long words are not his")
+        XCTAssertEqual(said().last, "ещё", "the armed long words are not his")
 
         // A picker's answer is his, whatever words the scheduler was armed
         // with: the scheduler fires typed messages only (task 132's second
@@ -806,8 +600,7 @@ final class SessionSummaryTests: XCTestCase {
             vendor: .codex, event: "PostToolUse", sessionID: Self.sessionA,
             cwdBasename: "project", timestamp: Self.now, prompt: long + " A"
         )), context: .unknown)
-        let picked = try await Self.summary(of: running)
-        XCTAssertEqual(picked?.ask, SessionSummary.askText(long + " A"), "a picker's answer")
+        XCTAssertEqual(said().last, long + " A", "a picker's answer")
         await running.runtime.shutdown()
     }
 
@@ -862,11 +655,9 @@ final class SessionSummaryTests: XCTestCase {
 
     /// The texts the agent wrote before the calls of its turn stand in the
     /// conversation at the moments of its file, read at the turn's events,
-    /// each an `aside`: the window tells which to show as an answer. The
-    /// summary's answer takes the one right before the turn's last when it
-    /// is the longer. «давай показывать весь текст хода» (the owner's task
-    /// 340). An answer that is the text said right before a call still
-    /// stands as the turn's end; the summary takes it once.
+    /// each an `aside`: the window tells which to show as an answer. «давай
+    /// показывать весь текст хода» (the owner's task 340). An answer that is
+    /// the text said right before a call still stands as the turn's end.
     func testTheTextsOfATurnStandBeforeItsAnswer() async throws {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
@@ -898,7 +689,6 @@ final class SessionSummaryTests: XCTestCase {
             [.string("answer"), .string("Жду решения.")],
         ])
         XCTAssertEqual(fixture.ownerCommands.turns.suffix(4), [.answered, .going, .going, .answered])
-        XCTAssertEqual(answers(running), [long + "\n\nЖду решения."])
 
         // A turn that ended right after a call: its answer the text before it.
         try await hook("UserPromptSubmit", prompt: "а сколько открыто?", at: 4)
@@ -913,7 +703,6 @@ final class SessionSummaryTests: XCTestCase {
             [.string("aside"), .string(long)],
             [.string("answer"), .string(long)],
         ])
-        XCTAssertEqual(answers(running), [long])
         await running.runtime.shutdown()
     }
 
@@ -1058,9 +847,8 @@ final class SessionSummaryTests: XCTestCase {
 
     /// What codex sent the owner while its turn went on stands in the
     /// conversation as a `message`, read in a cycle, before any hook; read
-    /// again, as after a restart, it is not said twice; and it ends no turn:
-    /// the summary's answer is the `Stop`'s alone, and the text before the
-    /// message is not the one right before the answer (task 400).
+    /// again, as after a restart, it is not said twice; and it ends no turn
+    /// (task 400).
     func testACodexMessageMidTurnStandsInTheConversationAndEndsNoTurn() async throws {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
@@ -1083,8 +871,6 @@ final class SessionSummaryTests: XCTestCase {
         wrote(.between, long, at: 1)
         wrote(.message, asked, at: 2.5)
         await running.daemon.takeOwnerCommands(vendor: .codex, sessionID: Self.sessionA)
-        let before = running.daemon.sessionSummaries.summary(vendor: .codex, ids: [Self.sessionA])?.answers
-        XCTAssertEqual(before?.count ?? 0, 0, "no answer yet")
         wrote(.message, asked, at: 2.5)
         XCTAssertEqual(fixture.ownerCommands.atEvents.last, false)
         try await hook("Stop", answer: "Готово.", at: 4)
@@ -1105,83 +891,7 @@ final class SessionSummaryTests: XCTestCase {
             [.string("message"), .string(asked)],
             [.string("answer"), .string("Готово.")],
         ])
-        XCTAssertEqual(
-            running.daemon.sessionSummaries.summary(vendor: .codex, ids: [Self.sessionA])?.answers?.map(\.text),
-            ["Готово."]
-        )
         await running.runtime.shutdown()
-    }
-
-    /// A turn the guard sent back is one turn with the one that follows:
-    /// its next `Stop` gives the summary the whole turn's answer in the place
-    /// of the first, whichever of the `Stop` and the guard's word came
-    /// first, and «ответов: N» counts turns (the review of task 340's
-    /// design, finding 1). Both answers stay in the conversation.
-    func testATurnTheGuardSentBackIsOneAnswer() async throws {
-        for wordFirst in [false, true] {
-            let fixture = try Self.fixture()
-            defer { fixture.remove() }
-            let running = try await fixture.start()
-            await running.daemon.runSamplingCycle()
-            func hook(_ event: String, prompt: String? = nil, answer: String? = nil, at: TimeInterval) async throws {
-                _ = try await running.daemon.handle(.hookEvent(HookEvent(
-                    vendor: .claude, event: event, sessionID: Self.sessionA,
-                    cwdBasename: "project", timestamp: Self.now.addingTimeInterval(at), prompt: prompt, answer: answer
-                )), context: .unknown)
-            }
-            try await hook("UserPromptSubmit", prompt: "сделай", at: 0)
-            if wordFirst { try await hook(HookEvent.stopSentBack, at: 2) }
-            try await hook("Stop", answer: "Сделал.", at: 2)
-            if !wordFirst { try await hook(HookEvent.stopSentBack, at: 2) }
-            fixture.ownerCommands.wrote(
-                .between, "Пишу.", at: Self.now.addingTimeInterval(3), vendor: .claude,
-                sessionID: Self.sessionA
-            )
-            try await hook("PreToolUse", at: 3)
-            try await hook("Stop", answer: "Готово.", at: 4)
-            // The text between calls, shorter than the last, is not in it.
-            XCTAssertEqual(answers(running), ["Сделал.\n\nГотово."], "word first: \(wordFirst)")
-            // The next turn's answer is its own.
-            try await hook("UserPromptSubmit", prompt: "дальше", at: 5)
-            try await hook("Stop", answer: "Дальше.", at: 6)
-            XCTAssertEqual(answers(running), ["Дальше."], "word first: \(wordFirst)")
-            let entries = try await said(running)
-            XCTAssertEqual(entries.filter { $0.first == .string("answer") }, [
-                [.string("answer"), .string("Сделал.")],
-                [.string("answer"), .string("Готово.")],
-                [.string("answer"), .string("Дальше.")],
-            ])
-            await running.runtime.shutdown()
-        }
-    }
-
-    /// The same without an owner's message between: the turn sent back is
-    /// one answer, the whole turn's.
-    func testATurnSentBackGivesTheWholeTurnsAnswer() async throws {
-        let fixture = try Self.fixture()
-        defer { fixture.remove() }
-        let running = try await fixture.start()
-        await running.daemon.runSamplingCycle()
-        func hook(_ event: String, prompt: String? = nil, answer: String? = nil, at: TimeInterval) async throws {
-            _ = try await running.daemon.handle(.hookEvent(HookEvent(
-                vendor: .claude, event: event, sessionID: Self.sessionA,
-                cwdBasename: "project", timestamp: Self.now.addingTimeInterval(at), prompt: prompt, answer: answer
-            )), context: .unknown)
-        }
-        try await hook("UserPromptSubmit", prompt: "сделай", at: 0)
-        try await hook("Stop", answer: "Сделал.", at: 2)
-        try await hook(HookEvent.stopSentBack, at: 2)
-        try await hook("Stop", answer: "Готово.", at: 4)
-        // A turn not sent back is a turn of its own.
-        try await hook("Stop", answer: "Ещё.", at: 6)
-
-        XCTAssertEqual(answers(running), ["Сделал.\n\nГотово.", "Ещё."])
-        await running.runtime.shutdown()
-    }
-
-    /// The answers the summary of the session A in Claude Code keeps.
-    private func answers(_ running: RunningDaemon) -> [String]? {
-        running.daemon.sessionSummaries.summary(vendor: .claude, ids: [Self.sessionA])?.answers?.map(\.text)
     }
 
     /// The kinds and words of the session A's conversation in Claude Code.
@@ -1317,9 +1027,6 @@ final class SessionSummaryTests: XCTestCase {
         try await hook("UserPromptSubmit", prompt: long)
         try await hook("Stop", answer: "Починил.\n\n- ряд")
 
-        // The field keeps its own cut.
-        let summary = try await Self.summary(of: running)
-        XCTAssertEqual(summary?.ask, SessionSummary.askText(long))
         let key = "codex:\(Self.sessionA.lowercased())"
         let row = try await Self.row(of: running)
         XCTAssertEqual(row.conversation, ConversationMark(key: key, length: 2))
@@ -1594,7 +1301,6 @@ final class SessionSummaryTests: XCTestCase {
             "an event of the stages is no message")
         let kept = try await Self.summary(of: running)
         XCTAssertEqual(kept?.suggestions, ["покажи"])
-        XCTAssertEqual(kept?.ask, "почини")
 
         try await say(suggestions: [])
         try await event(notice: true, subagent: "agent-1")

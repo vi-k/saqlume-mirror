@@ -35,6 +35,9 @@ class MdPageMap extends StatefulWidget {
   final GlobalKey<MdGridViewState> grid;
   final double width;
 
+  /// The line down the map's left, a line of its own out of [width].
+  static const rule = 1.0;
+
   /// Told as the page scrolls or is laid out again.
   final Listenable moved;
 
@@ -303,7 +306,7 @@ class _MdPageMapState extends State<MdPageMap> {
         LayoutBuilder(
           builder: (context, box) => CustomPaint(
             key: ValueKey('${widget.name}-rule'),
-            size: const Size(1, double.infinity),
+            size: const Size(MdPageMap.rule, double.infinity),
             painter: _RulePainter(
               shown: () => _scaled(box.maxHeight) != null,
               // The panels' dividers' own, as a [VerticalDivider] draws it

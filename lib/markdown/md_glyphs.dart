@@ -189,7 +189,7 @@ final class MdPaint {
   );
 
   /// The ground of a frame that has one ([MdFrame.ground]): the owner's
-  /// words', as the summary field draws them.
+  /// words'.
   late final ground = promptGround(brightness);
 
   /// The colours of History's frames, when its holder chose them.
@@ -469,7 +469,7 @@ final class MdGlyphs {
       _ when ink & MdInk.otherSession != 0 => paint.otherSession,
       _ => null,
     };
-    // Code keeps its tones in the owner's words, as in the summary; not in
+    // Code keeps its tones in the owner's words; not in
     // quiet ones, which did not get there yet.
     final tone = MdInk.toneOf(ink);
     final toned =

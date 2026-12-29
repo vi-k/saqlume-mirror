@@ -1,8 +1,8 @@
 import 'package:flutter/widgets.dart';
 
 /// Told up the tree as the owner chooses words in a field of the
-/// Conversation: what the console under it, the summary or the page has
-/// chosen lets go, and Command-C is the field's, as a choice in each lets
+/// Conversation: what the console under it, the page or what is over it
+/// has chosen lets go, and Command-C is the field's, as a choice in each lets
 /// the others' go ([ConsoleView], [ShellView]). A field there that does not
 /// tell it copies the page's words in place of its own (task 362).
 final class FieldChose extends Notification {
@@ -55,7 +55,7 @@ final class FieldChosen {
   void come(FieldChose told, {required bool elsewhere}) =>
       elsewhere ? told.letGo() : _letGo.add(told.letGo);
 
-  /// The page or the summary chose: the fields' choice goes.
+  /// The page or what is over it chose: the fields' choice goes.
   /// Kept, it could be chosen again with nothing changed, and nothing told.
   void letGo() {
     final fields = [..._letGo];

@@ -87,7 +87,7 @@ final class LiveHelperDaemonPickerTests: XCTestCase {
         await running.daemon.runSamplingCycle()
         let waiting = try await Self.row(of: running)
         XCTAssertEqual(waiting.state, AgentSessionState.waitingPermission.rawValue)
-        running.daemon.sessionSummaries.setAsk(vendor: .claude, sessionID: Self.sessionA, ask: "first", at: Self.now)
+        running.daemon.sessionSummaries.ownerWrote(vendor: .claude, sessionID: Self.sessionA, at: Self.now)
         try await running.daemon.summaryDueBox?.put("due", vendor: .claude, sessionID: Self.sessionA)
 
         let asked = Self.ask(running.daemon)

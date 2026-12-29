@@ -2,11 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:saqlume/app/formatting.dart' show formatDayAndTime;
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart' show saqlumeDarkTheme;
 import 'package:saqlume/console/bottom_memory.dart';
@@ -27,13 +25,7 @@ import 'package:saqlume/console/conversation_prompt.dart'
         conversationPromptDrafts,
         promptDraftKey,
         takeBackSends;
-import 'package:saqlume/console/conversation_view.dart'
-    show
-        ConversationShow,
-        ConversationView,
-        historyStepGround,
-        historyTaskWords;
-import 'package:saqlume/console/drawer_colour.dart';
+import 'package:saqlume/console/conversation_view.dart' show ConversationView;
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/drawer_menu.dart';
 import 'package:saqlume/console/field_choice.dart';
@@ -61,7 +53,6 @@ import 'package:saqlume/core/platform/places.dart';
 import 'package:saqlume/core/platform/platform_keys.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart' show MdLook;
-import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
@@ -189,10 +180,6 @@ final class _Rig {
   /// centre gives them ([ConsoleView.beside]).
   var beside = const <String>[];
 
-  /// How many times the summary asked History for the first answer since
-  /// the owner's last message ([HistorySlot.answers]).
-  final shown = <ConversationShow>[];
-
   /// History's page of words, which takes no keys and hands what it
   /// chooses to the console ([HistorySlot.chosen]); none, a stand-in.
   String? historyText;
@@ -267,7 +254,6 @@ final class _Rig {
         builder: (context, _) => HistorySlot(
           full: historyFull,
           held: held,
-          show: shown.add,
           chosen: historyChosen,
           rule: historyRule,
           prompt: historyPrompt
@@ -443,6 +429,28 @@ final class _TaskFolders extends ChangeNotifier implements HeldTasks {
   String get said => '';
 }
 
+/// The plates of the tasks a session holds, stood in for by [said].
+final class _Board extends ChangeNotifier implements HeldTasks {
+  _Board(this.said);
+
+  static const words = Key('held-board-words');
+
+  @override
+  final String said;
+
+  @override
+  List<MdTaskFolder> get folders => const [];
+
+  @override
+  Future<void>? get foldersPending => null;
+
+  @override
+  Widget board(BuildContext context, {required EdgeInsets padding}) => Padding(
+    padding: padding,
+    child: Text(said, key: words),
+  );
+}
+
 /// A picker that asks one question, with the owner's own answer under it.
 final _ownPicker = PendingPicker(
   id: 'p1',
@@ -456,7 +464,7 @@ final _ownPicker = PendingPicker(
   ],
 );
 
-/// The Conversation over a console, its page's words, its summary and the
+/// The Conversation over a console, its page's words, the plates and the
 /// fields at its foot: what is chosen in one, and what Command-C takes.
 final class _CopyStand {
   _CopyStand(this.tester, {required this.codex}) {
@@ -490,14 +498,11 @@ final class _CopyStand {
           name: 'panel',
           jobId: codex ? null : 'aaaaaaaa',
         ),
-        'summary': {
-          'overall': 'writing the field test',
-          'at': '2026-11-06T13:40:00.000Z',
-        },
       })
       ..history = true
       ..historyFull = true
       ..historyText = 'слова беседы'
+      ..held = _Board('writing the field test')
       ..historyChosen = chosen
       ..historyFields = fields;
     if (codex) rig.codex = rig.conductor.openTerminal('/tmp');
@@ -636,10 +641,8 @@ final class _CopyStand {
     await tester.pump();
   }
 
-  Future<void> chooseSummary() async {
-    final line = tester.getRect(
-      find.byKey(const ValueKey('session-words-overall')),
-    );
+  Future<void> choosePlates() async {
+    final line = tester.getRect(find.byKey(_Board.words));
     await _drag(
       line.centerLeft + const Offset(1, 0),
       line.centerRight - const Offset(1, 0),
@@ -2193,13 +2196,13 @@ void main() {
   /// при этом оставить возможность выделять и копировать текст в беседе
   /// и сводке через Cmd+C? если нет выделения в беседе, то передавать Cmd+C
   /// в консоль?» (the owner, 2026-11-27).
-  /// The page's and the summary's choice copied with the keys in History's
+  /// The page's and the plates' choice copied with the keys in History's
   /// own prompt over the whole agent: «можем мы убрать фокус с беседы, но
   /// при этом оставить возможность выделять и копировать текст в беседе
   /// и сводке через Cmd+C?» (the owner, 2026-11-27), on History's tab of
   /// the owner's task 74 (2026-12-03) too.
   testWidgets("on History's tab Command-C in its prompt copies what its page "
-      'or the summary over it has chosen', (tester) async {
+      'or the plates over it have chosen', (tester) async {
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -2221,15 +2224,12 @@ void main() {
     final rig = _Rig()
       ..session = AgentSession.fromJson({
         ...agentSessionJson(vendor: 'claude', name: 'panel', jobId: 'aaaaaaaa'),
-        'summary': {
-          'overall': 'writing the field test',
-          'at': '2026-11-06T13:40:00.000Z',
-        },
       })
       ..history = true
       ..historyFull = true
       ..historyPrompt = true
       ..historyText = 'слова беседы'
+      ..held = _Board('writing the field test')
       ..historyChosen = chosen;
     await rig.pump(tester, size: const Size(800, 600));
     final pty = await rig.open(tester, 'aaaaaaaa');
@@ -2269,10 +2269,8 @@ void main() {
     expect(copied, ['слова']);
     expect(pty.written.join(), '', reason: 'the keys went to no program');
 
-    // The summary's words chosen: the page's go, and Command-C is theirs.
-    final line = tester.getRect(
-      find.byKey(const ValueKey('session-words-overall')),
-    );
+    // The plates' words chosen: the page's go, and Command-C is theirs.
+    final line = tester.getRect(find.byKey(_Board.words));
     await drag(
       line.centerLeft + const Offset(1, 0),
       line.centerRight - const Offset(1, 0),
@@ -2292,7 +2290,7 @@ void main() {
   /// owner, 2026-12-03), the page's choice copied as Claude Code's console
   /// copies it.
   testWidgets("over codex's terminal, on History's tab Command-C in its "
-      'prompt copies what its page or the summary over it has chosen, one '
+      'prompt copies what its page or the plates over it have chosen, one '
       'choice at a time', (tester) async {
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -2315,15 +2313,12 @@ void main() {
     final rig = _Rig()
       ..session = AgentSession.fromJson({
         ...agentSessionJson(vendor: 'codex', name: 'panel'),
-        'summary': {
-          'overall': 'writing the field test',
-          'at': '2026-11-06T13:40:00.000Z',
-        },
       })
       ..history = true
       ..historyFull = true
       ..historyPrompt = true
       ..historyText = 'слова беседы'
+      ..held = _Board('writing the field test')
       ..historyChosen = chosen;
     rig.codex = rig.conductor.openTerminal('/tmp');
     await rig.pump(tester, size: const Size(800, 600));
@@ -2372,10 +2367,8 @@ void main() {
     expect(copied, ['слова'], reason: 'Edit → Copy');
     expect(shell.written.join(), '', reason: 'the keys went to no program');
 
-    // The summary's words chosen: the page's go, and Command-C is theirs.
-    final line = tester.getRect(
-      find.byKey(const ValueKey('session-words-overall')),
-    );
+    // The plates' words chosen: the page's go, and Command-C is theirs.
+    final line = tester.getRect(find.byKey(_Board.words));
     await drag(
       line.centerLeft + const Offset(1, 0),
       line.centerRight - const Offset(1, 0),
@@ -2407,7 +2400,7 @@ void main() {
       ("the Conversation's prompt", ValueKey('conversation-prompt-field')),
     ]) {
       testWidgets('over $round Command-C copies the words chosen in $name, '
-          'not those chosen on the page or in the summary before', (
+          'not those chosen on the page or on the plates before', (
         tester,
       ) async {
         final typed = ValueNotifier('');
@@ -2447,7 +2440,7 @@ void main() {
         for (final (turn, choose) in [
           stand.choosePage,
           stand.choosePage,
-          stand.chooseSummary,
+          stand.choosePlates,
           stand.choosePage,
         ].indexed) {
           await choose();
@@ -2509,8 +2502,8 @@ void main() {
       ("the Conversation's prompt, chosen whole", true, true, false),
       ('the prompt of the session shown next', true, true, true),
     ]) {
-      for (final summary in [false, true]) {
-        final where = summary ? 'in the summary' : 'on the page';
+      for (final plates in [false, true]) {
+        final where = plates ? 'on the plates' : 'on the page';
         testWidgets('over $round Command-C copies what came back in $name, '
             'not the words chosen $where before', (tester) async {
           final stand = _CopyStand(tester, codex: codex);
@@ -2523,7 +2516,7 @@ void main() {
           if (moved) await stand.another();
           await tester.pump();
           stand.pty.written.clear();
-          await (summary ? stand.chooseSummary() : stand.choosePage());
+          await (plates ? stand.choosePlates() : stand.choosePage());
           expect(await stand.copied(input), ['мой ответ']);
           await stand.leave();
         }, variant: _macOS);
@@ -2537,12 +2530,12 @@ void main() {
             prompt: prompt,
           );
           await stand.show(fields);
-          await (summary ? stand.chooseSummary() : stand.choosePage());
+          await (plates ? stand.choosePlates() : stand.choosePage());
           show.value = true;
           await tester.pump();
           await tester.pump();
           stand.pty.written.clear();
-          final own = summary ? 'writing the field test' : 'слова';
+          final own = plates ? 'writing the field test' : 'слова';
           expect(await stand.copied(input, all: false), [own]);
           expect(await stand.copied(input), ['мой ответ']);
           // Gone as it came, it tells nothing after.
@@ -2552,9 +2545,9 @@ void main() {
           await tester.pump();
           show.value = false;
           await tester.pump();
-          await (summary ? stand.chooseSummary() : stand.choosePage());
+          await (plates ? stand.choosePlates() : stand.choosePage());
           await tester.pump(const Duration(seconds: 1));
-          expect(stand.chosen.isChosen, !summary);
+          expect(stand.chosen.isChosen, !plates);
           await stand.leave();
         }, variant: _macOS);
       }
@@ -2903,8 +2896,8 @@ void main() {
   /// «при Cmd+C будет копировать из сводки, если там есть выделенное. а при
   /// выделении в консоли будем снимать выделение в сводке, и наоборот» (the
   /// owner, 2026-11-12).
-  testWidgets('Command-C copies the words chosen in the field under the '
-      'console, and a selection in either lets the other go', (tester) async {
+  testWidgets('Command-C copies the words chosen on the plates over '
+      'the page, and a selection in either lets the other go', (tester) async {
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
@@ -2924,12 +2917,9 @@ void main() {
     final rig = _Rig()
       ..history = true
       ..historyFull = true
+      ..held = _Board('writing the field test')
       ..session = AgentSession.fromJson({
         ...agentSessionJson(vendor: 'claude', name: 'panel', jobId: 'aaaaaaaa'),
-        'summary': {
-          'overall': 'writing the field test',
-          'at': '2026-11-06T13:40:00.000Z',
-        },
       });
     await rig.pump(tester, size: const Size(800, 600));
     final pty = await rig.open(tester, 'aaaaaaaa');
@@ -2941,9 +2931,7 @@ void main() {
     await tester.pump();
     expect(controller.selection, isNotNull);
 
-    final line = tester.getRect(
-      find.byKey(const ValueKey('session-words-overall')),
-    );
+    final line = tester.getRect(find.byKey(_Board.words));
     final mouse = await tester.startGesture(
       line.centerLeft + const Offset(1, 0),
       kind: PointerDeviceKind.mouse,
@@ -3508,51 +3496,32 @@ void main() {
       expect(words(), teal.words(Brightness.dark));
     }, variant: _macOS);
 
-    /// The owner's words of 2026-11-06: «сделай отдельное поле ниже окна
-    /// сессии, выше нижнего терминала», then «поставь после каждого заголовка
-    /// двоеточие. первой строчкой название сессии со значком», then «убери из
-    /// сводки detail, верни его в карточку» and «попроси передавать чрез mcp
-    /// последний промпт пользователя. добавь его в сводку». The name went
-    /// under the terminal on 2026-11-09: «линию заголовка сделай
-    /// самостоятельной: перенеси в самый низ (ниже Терминала)».
-    testWidgets("what the session says of its work stands at History's "
-        'top, every line whole, and its name not among them', (tester) async {
-      const ask =
-          'Take the job detail out of the field and put it back in the card, '
-          'then ask every session to pass on the owner\'s latest message';
+    /// The session's name and state left for the window's bar on 2026-11-11:
+    /// «перенеси строку статуса вниз на всю ширину приложения». Of what the
+    /// session says of its work nothing stands over the page since task 614:
+    /// the page's own header has it.
+    testWidgets("the plates of the tasks held stand at History's top, as wide "
+        'as it, and nothing of the summary', (tester) async {
       final rig = _Rig()
         ..history = true
         ..historyFull = true
+        ..held = _Board('#80 the header')
         ..session = AgentSession.fromJson({
           ...agentSessionJson(
             vendor: 'claude',
             name: 'panel',
             jobId: 'aaaaaaaa',
-            jobDetail: 'Rebased the branch onto main',
           ),
-          // Its life by the wall clock would stand in the heading
-          // (`test/console/session_words_test.dart` measures it).
-          'started_at': null,
           'summary': {
             'overall': 'Fixing the agents panel',
-            // No step: «"Сейчас" в сводку не надо» (the owner, 2026-11-28).
             'now': 'writing the field test',
-            'ask': ask,
             'at': '2026-11-06T13:40:00.000Z',
-            'overall_at': '2025-03-04T09:05:00.000Z',
-            'ask_at': '2025-03-04T13:39:00.000Z',
-            'now_at': '2025-03-04T13:40:00.000Z',
           },
         });
       await rig.pump(tester, size: centre);
       await rig.open(tester, 'aaaaaaaa');
 
       final field = find.byKey(const ValueKey('session-words'));
-      // History's header: «перенеси сводку на верх беседы» (the owner,
-      // 2026-11-28); under the console, over the strip, from 2026-11-07 till
-      // then. The session's name and state left for the window's bar on
-      // 2026-11-11: «перенеси строку статуса вниз на всю ширину
-      // приложения».
       expect(find.byKey(const ValueKey('session-status-line')), findsNothing);
       expect(
         tester.getTopLeft(field).dy,
@@ -3560,199 +3529,20 @@ void main() {
       );
       expect(tester.getSize(field).width, 800);
       expect(tester.getBottomLeft(_strip).dy, 600);
-      final lines = [
-        for (final name in ['overall', 'ask'])
-          find.byKey(ValueKey('session-words-$name')),
-      ];
-      final said = [
-        for (final line in lines)
-          tester
-              .widgetList<RichText>(
-                find.descendant(of: line, matching: find.byType(RichText)),
-              )
-              .map((text) => text.text.toPlainText())
-              .join()
-              // Laid out at the field's width as a file is: its wraps are
-              // line breaks.
-              .replaceAll('\n', ' '),
-      ];
-      expect(said, ['Fixing the agents panel', ask]);
-      expect(find.byKey(const ValueKey('session-words-now')), findsNothing);
-      // History's signs in a column of their own, and every line beside
-      // it: «убери подписи, поставить значки» (the owner, 2026-11-12).
-      final labels = [
-        for (final name in ['overall', 'ask'])
-          find.byKey(ValueKey('session-words-$name-mark')),
-      ];
       expect(
-        [for (final label in labels) tester.widget<Text>(label).data],
-        ['◆', '❯'],
+        tester
+            .widgetList<RichText>(
+              find.descendant(of: field, matching: find.byType(RichText)),
+            )
+            .map((text) => text.text.toPlainText()),
+        ['#80 the header'],
       );
-      final column = tester.getTopLeft(labels.first).dx;
-      final text = tester.getTopLeft(lines[0]).dx;
-      for (final (index, line) in lines.indexed) {
-        expect(tester.getTopLeft(labels[index]).dx, column);
-        expect(tester.getTopLeft(line).dx, text);
-        expect(tester.getTopRight(labels[index]).dx, lessThanOrEqualTo(text));
-      }
-      // History's colours, no section's: «цвет, как в истории» (the owner,
-      // 2026-11-12), its page's since «цвета в сводке приведи
-      // в соответсвие цветам истории» (2026-11-26): the task in its tasks'
-      // words, duller than the palette's, the prompt in its line's, the
-      // step duller still: «у Задач цвет должен быть тусклее», «сделай
-      // "Сейчас" как сейчас время у Сейчас» (the owner, 2026-11-27).
-      final brightness = Theme.of(tester.element(field)).brightness;
-      final tasks = drawerLineColours(brightness, tasksPaint);
-      final taskWords = historyTaskWords(brightness, tasks.words);
-      expect(taskWords, isNot(tasks.words));
-      expect(
-        [for (final line in lines) tester.widget<Text>(line).style?.color],
-        [
-          taskWords,
-          // The prompt on no band, in History's line's colour: «промпт
-          // в сводке пусть будет без фона - а текст как сейчас фон», then
-          // «промпт в сводке сделай ярче» (the owner, 2026-11-27).
-          drawerLineColours(brightness, historyPaint).line,
-        ],
-      );
-      // On no band: «Задачи и Сейчас без фона» (the owner, 2026-11-27).
-      for (final line in [lines[0]]) {
-        expect(
-          tester
-              .widgetList<ColoredBox>(
-                find.ancestor(of: line, matching: find.byType(ColoredBox)),
-              )
-              .map((box) => box.color),
-          isNot(
-            anyOf(
-              contains(tasks.fill),
-              contains(historyStepGround(brightness, tasks.fill)),
-            ),
-          ),
-        );
-      }
-      // The prompt on none (above): «промпт в сводке пусть будет без
-      // фона» (the owner, 2026-11-27).
-      final bands = tester.widgetList<DecoratedBox>(
-        find.descendant(
-          of: field,
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget.key is ValueKey<String> &&
-                (widget.key! as ValueKey<String>).value.startsWith(
-                  'session-words-ask-ground',
-                ),
-          ),
-        ),
-      );
-      expect(bands, isNotEmpty);
-      for (final band in bands) {
-        expect((band.decoration as BoxDecoration).color?.a ?? 0, 0);
-      }
       // On the side panels' ground: «фон у сводки верни как был» (the
       // owner, 2026-11-26).
       expect(
-        (tester.widget<DecoratedBox>(field).decoration as BoxDecoration).color,
-        panelGround(brightness),
+        tester.widget<ColoredBox>(field).color,
+        panelGround(Theme.of(tester.element(field)).brightness),
       );
-
-      expect(
-        find.descendant(of: field, matching: find.textContaining('Rebased')),
-        findsNothing,
-        reason: 'the job detail is the card\'s',
-      );
-      // No air between the lines: «убери отступы между строками» (the
-      // owner, 2026-11-26); the task first: «первой всегда стоит задача
-      // (если есть)» (2026-11-28). Half a line stood between them from
-      // 2026-11-16, 4 points before.
-      final down = lines;
-      final painter = TextPainter(
-        text: TextSpan(text: '0', style: tester.widget<Text>(lines[0]).style),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      addTearDown(painter.dispose);
-      expect(
-        tester.widget<Text>(lines[0]).style?.height,
-        consoleTextStyle.height,
-        reason: "the console's line height",
-      );
-      for (final (index, line) in down.skip(1).indexed) {
-        expect(
-          tester.getTopLeft(line).dy - tester.getBottomLeft(down[index]).dy,
-          0,
-          reason: 'under line ${index + 1}',
-        );
-      }
-      expect(
-        tester
-            .renderObject<RenderParagraph>(
-              find.descendant(of: lines[1], matching: find.byType(RichText)),
-            )
-            .didExceedMaxLines,
-        isFalse,
-      );
-      expect(tester.getSize(lines[1]).height, greaterThan(30));
-      // Each line's time in a column on the right, the day with it for an
-      // older day: «время сообщений! добавь отдельной колонкой справа».
-      final words = AppLocalizations.of(tester.element(field))!;
-      final times = [
-        for (final name in ['overall', 'ask'])
-          find.byKey(ValueKey('session-words-$name-time')),
-      ];
-      expect(
-        [for (final time in times) tester.widget<Text>(time).data],
-        [
-          for (final moment in [
-            DateTime.utc(2025, 3, 4, 9, 5),
-            DateTime.utc(2025, 3, 4, 13, 39),
-          ])
-            formatDayAndTime(words, moment),
-        ],
-      );
-      // Each time as History draws it: «цвет, как в истории» (the owner,
-      // 2026-11-12), «соответственно цвет времени такой же как в истории»
-      // (the owner in TODO.md, 2026-11-13); each in its words, quieter,
-      // since «время, соответственно, сделай тусклее» (2026-11-27), the
-      // prompt's too since «поправь в сводке и время у промпта» (the same
-      // day), in the grey before.
-      expect(
-        [for (final time in times) tester.widget<Text>(time).style?.color],
-        [
-          timeColour(brightness, taskWords),
-          timeColour(
-            brightness,
-            drawerLineColours(brightness, historyPaint).line,
-          ),
-        ],
-      );
-      // At the field's right edge, as the console's and History's stand:
-      // «в сводке сейчас слева и справа по пробелу. этого нет ни в истории,
-      // ни в консоли» (the owner, 2026-11-14).
-      for (final time in times) {
-        expect(tester.getTopRight(time).dx, tester.getTopRight(field).dx);
-      }
-      expect(
-        tester
-            .getTopLeft(find.byKey(const ValueKey('session-words-ask-mark')))
-            .dx,
-        tester.getTopLeft(field).dx,
-        reason: "the sign at the field's left edge",
-      );
-      // Each by its line's first line, the message too, as History has
-      // it: «в сводке сейчас время прижимается к нижней строке, а надо как
-      // в истории - к первой» (the owner in TODO.md, 2026-11-13).
-      expect(
-        tester.getBottomLeft(times[1]).dy,
-        lessThan(tester.getBottomLeft(lines[1]).dy),
-        reason: 'the message takes more than a line here',
-      );
-      for (final (index, time) in times.indexed) {
-        expect(tester.getTopLeft(time).dy, tester.getTopLeft(lines[index]).dy);
-        expect(
-          tester.getTopLeft(time).dx,
-          greaterThanOrEqualTo(tester.getTopRight(lines[index]).dx + 8),
-        );
-      }
     }, variant: _macOS);
 
     /// «мы можем вычислить высоту консоли с полным кол-вом строк, чтобы
@@ -3789,107 +3579,6 @@ void main() {
           reason: 'at $height',
         );
       }
-    }, variant: _macOS);
-
-    /// The owner's word of 2026-11-06: «да, 3 строки максимум»; five from
-    /// «в сводке промпты расширь до 5 строк» (the owner's TODO.md,
-    /// 2026-11-13), three again since «у промптов в сводке ограничение
-    /// сделай 3 строки» (the owner, 2026-11-27). Nothing shows it whole
-    /// under the pointer: «тултипы нигде не нужы» (the owner, 2026-11-28).
-    /// It showed whole over the console from 2026-11-13, «не раскрывать
-    /// промпт, а показывать его точно также, как ответы»; before, «при
-    /// наведении полностью» grew the field.
-    testWidgets('a long prompt takes three lines, the same under the '
-        'pointer', (tester) async {
-      final ask = List.filled(30, 'every word of the owner').join(' ');
-      final rig = _Rig()
-        ..history = true
-        ..historyFull = true
-        ..session = AgentSession.fromJson({
-          ...agentSessionJson(
-            vendor: 'claude',
-            name: 'panel',
-            jobId: 'aaaaaaaa',
-          ),
-          'summary': {'ask': ask, 'at': '2026-11-06T13:40:00.000Z'},
-        });
-      await rig.pump(tester, size: centre);
-      await rig.open(tester, 'aaaaaaaa');
-
-      final line = find.byKey(const ValueKey('session-words-ask'));
-      final field = find.byKey(const ValueKey('session-words'));
-      RenderParagraph paragraph() => tester.renderObject<RenderParagraph>(
-        find.descendant(of: line, matching: find.byType(RichText)),
-      );
-      final short = tester.getSize(line).height;
-      // Its start: «последний промпт всегда показывай с начала, если
-      // не вмещается, обрезай с конца» (2026-11-10).
-      expect(paragraph().text.toPlainText(), startsWith('every word'));
-      expect(paragraph().text.toPlainText(), endsWith('…'));
-      // In the console's line height, 1.2 of the size: «выровняй все
-      // величины по консоли claude» (the owner, 2026-11-16).
-      expect(
-        short,
-        moreOrLessEquals(
-          3 * consoleTextStyle.fontSize * consoleTextStyle.height,
-          epsilon: 2,
-        ),
-      );
-      final top = tester.getTopLeft(field).dy;
-
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      await mouse.moveTo(tester.getCenter(line));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(tester.getSize(line).height, short, reason: 'not opened here');
-      expect(tester.getTopLeft(field).dy, top);
-      expect(find.byKey(const ValueKey('session-words-answer')), findsNothing);
-    }, variant: _macOS);
-
-    /// «при нажатии на ответы переместить на первый ответ» (the owner,
-    /// 2026-11-28): «ответов: 2» in History's summary asks History for the
-    /// first of them, and nothing opens over the console under the
-    /// pointer. A box for each opened its answer over the row before.
-    testWidgets('«answers: 2» in History asks it for the first answer', (
-      tester,
-    ) async {
-      final rig = _Rig()
-        ..history = true
-        ..historyFull = true
-        ..session = AgentSession.fromJson({
-          ...agentSessionJson(
-            vendor: 'claude',
-            name: 'panel',
-            jobId: 'aaaaaaaa',
-          ),
-          'summary': {
-            'overall': 'writing the field test',
-            'answers': [
-              {'text': 'Done.', 'at': '2026-11-06T13:39:00.000Z'},
-              {'text': 'Checked.', 'at': '2026-11-06T13:40:00.000Z'},
-            ],
-            'at': '2026-11-06T13:40:00.000Z',
-          },
-        });
-      await rig.pump(tester, size: centre);
-      await rig.open(tester, 'aaaaaaaa');
-      final count = find.byKey(const ValueKey('session-words-answers'));
-      expect(tester.widget<Text>(count).data, 'answers: 2');
-      final console = find.byKey(const ValueKey('agent-main'));
-      final height = tester.getSize(console).height;
-
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      await mouse.moveTo(tester.getCenter(count));
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(find.byKey(const ValueKey('session-words-answer')), findsNothing);
-      expect(tester.getSize(console).height, height);
-
-      await tester.tap(count);
-      await tester.pump();
-      expect(rig.shown, [ConversationShow.answers]);
     }, variant: _macOS);
 
     /// «сделать свои promptSuggestion через set_summary», «можно предложить
@@ -4744,61 +4433,31 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    // «под линий в данном случае я имел ввиду саму сводку; чтобы она
-    // показывалась даже, если пустая» (the owner, 2026-11-28, of the task
-    // «линия сводки нужна всегда»).
-    testWidgets('a session that said nothing has its summary in History all '
-        'the same, a row of the console high saying so', (tester) async {
+    // The session's summary stood here, an empty one with a hint, till the
+    // page took its own header back (task 614): with no task of the
+    // tracker's held, the page starts at the top.
+    testWidgets('a session with no task held has its page in History up to '
+        'the top, no line over it', (tester) async {
       final rig = _Rig()
         ..history = true
-        ..session = AgentSession.fromJson(
-          agentSessionJson(name: 'panel', jobId: 'aaaaaaaa'),
-        );
-      expect(rig.session!.summary, isNull);
+        ..historyFull = true
+        ..session = AgentSession.fromJson({
+          ...agentSessionJson(name: 'panel', jobId: 'aaaaaaaa'),
+          'summary': {
+            'overall': 'Чиню панель',
+            'at': '2026-11-12T17:40:00.000Z',
+          },
+        });
       await rig.pump(tester, size: const Size(800, 600));
       await rig.open(tester, 'aaaaaaaa');
-      final field = find.byKey(const ValueKey('session-words'));
-      final page = find.byKey(const Key('fake-history-page'));
-      final rule = find.byKey(const ValueKey('history-summary-rule'));
-      Rect rect(Finder box) => tester.getRect(box);
-      // The console's tab, none, as a summary with words.
-      expect(field, findsNothing);
-
-      // History's tab: at its top, the line between it and the page under
-      // it right under it, no row of filters between: «и убери
-      // освободившуюся строку в шапке Беседы» (the owner's task 225,
-      // 2026-12-08).
-      rig.historyFull = true;
-      await rig.pump(tester, size: const Size(800, 600));
-      final cell = consoleCell(style: ConsoleFont.of(tester.element(page)))
-          .height;
-      final over = find.byKey(const ValueKey('history-over'));
-      expect(field, findsOneWidget);
-      expect(rect(field).top, rect(over).top);
-      expect(rect(field).height, moreOrLessEquals(cell));
+      Rect rect(String key) => tester.getRect(find.byKey(ValueKey(key)));
+      expect(rect('session-words').height, 0);
+      expect(find.byKey(const ValueKey('history-summary-rule')), findsNothing);
       expect(
-        find.byKey(const ValueKey('history-header-filters')),
-        findsNothing,
+        tester.getRect(find.byKey(const Key('fake-history-page'))).top,
+        rect('history-over').top,
       );
-      expect(rect(rule).top, rect(field).bottom);
-      expect(rect(page).top, rect(rule).bottom);
-      expect(
-        rect(page).top - rect(over).top,
-        moreOrLessEquals(cell + DrawerLine.thickness),
-        reason: 'the header a row and its line high',
-      );
-      // A quiet hint in it, where a line's words start: «в пустой сводке
-      // пиши подсказку как предложил» (the owner, 2026-11-28).
-      final words = AppLocalizations.of(tester.element(field))!;
-      final hint = find.descendant(
-        of: field,
-        matching: find.text(words.sessionWordsNothing),
-      );
-      expect(hint, findsOneWidget);
-      expect(
-        tester.widget<Text>(hint).style?.color,
-        consoleTheme(Brightness.light).brightBlack,
-      );
+      expect(find.textContaining('Чиню панель'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
@@ -4838,11 +4497,12 @@ void main() {
     // закрывая консоль полностью. табы сводки и истории в этом случае
     // не нужны» (the owner, 2026-11-27).
     testWidgets('History over the whole agent hides the console, its '
-        'height kept, the summary over its page, no tab of either', (
+        'height kept, the plates over its page, no tab of either', (
       tester,
     ) async {
       final rig = _Rig()
         ..history = true
+        ..held = _Board('#80 the header')
         ..session = AgentSession.fromJson({
           ...agentSessionJson(name: 'panel', jobId: 'aaaaaaaa'),
           'summary': {
@@ -4912,11 +4572,12 @@ void main() {
     /// «вкладки Фильтров перенеси в шапку отдельной строкой» (task 74,
     /// 2026-12-04); on the terminal's strip till then, «фильтры пусть
     /// появляются внизу на линии терминала слева от края» (2026-11-26).
-    testWidgets("on History's tab its page comes up to the line under its "
-        "summary, nothing on the terminal's strip, and the terminal opened "
+    testWidgets("on History's tab its page comes up to the line under the "
+        "plates, nothing on the terminal's strip, and the terminal opened "
         'under it takes from its page', (tester) async {
       final rig = _Rig()
         ..history = true
+        ..held = _Board('#80 the header')
         ..historyFull = true
         ..session = AgentSession.fromJson({
           ...agentSessionJson(name: 'panel', jobId: 'aaaaaaaa'),

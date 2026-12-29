@@ -326,7 +326,7 @@ abstract interface class TrackerCardsOf {
   List<Widget> pageButtons(BuildContext context, String project, int number);
 }
 
-/// The cards of [project]'s tasks for the summary over a session's
+/// The cards of [project]'s tasks for the plates over a session's
 /// Conversation, which opens one over the line of a task the session holds:
 /// the same card as its row's on the tracker's block, buttons and all, made
 /// by the same code ([_TrackerCardMaking]) whether the block stands or not —
@@ -412,7 +412,7 @@ class _TrackerHeldCardsState extends State<TrackerHeldCards>
     null => null,
   };
 
-  /// No card of the panel's to close: the summary's goes as the pointer
+  /// No card of the panel's to close: a plate's goes as the pointer
   /// leaves it for the dialog.
   @override
   VoidCallback? get _closeCard => null;
@@ -440,7 +440,7 @@ class _TrackerHeldCardsState extends State<TrackerHeldCards>
   int? _standing;
 
   /// Why the helper refused the last press, and the mark of the card it was
-  /// pressed in, for that card to say: the summary is not built again for
+  /// pressed in, for that card to say: the plate is not built again for
   /// it.
   final _said = ValueNotifier<({int card, String refused})?>(null);
 
@@ -553,7 +553,7 @@ class _TrackerHeldCardsState extends State<TrackerHeldCards>
   }
 }
 
-/// The cards of [TrackerHeldCards] for all under it: the summary's line of
+/// The cards of [TrackerHeldCards] for all under it: the plate of
 /// a task held, a task's tab and its page's title open the same card, «при
 /// наведении на задачу во вкладке Задачи и на таб Задачи показывать
 /// карточку задачи» (the owner's task 115, 2026-12-05).
@@ -584,7 +584,7 @@ final class TrackerCardsScope extends InheritedWidget {
       !identical(old.cards, cards) || !identical(old.send, send);
 }
 
-/// A card of [TrackerHeldCards] over a line of the summary, with why the
+/// A card of [TrackerHeldCards] over a plate of the Conversation's, with why the
 /// helper refused a press in it under it.
 class _HeldCard extends StatefulWidget {
   const _HeldCard({super.key, required this.cards, required this.card});
@@ -626,8 +626,8 @@ class _HeldCardState extends State<_HeldCard> {
 }
 
 /// The cards of a project's tasks, epics and releases, and every press in
-/// them: what the rows hand the panel beside a row, and what the summary over
-/// a session's Conversation opens over the line of a task the session holds
+/// them: what the rows hand the panel beside a row, and what the plates over
+/// a session's Conversation open over the one of a task the session holds
 /// ([TrackerHeldCards]) — «я рассчитывал, что это будет одна и та же
 /// карточка» (the owner's task 74, 2026-12-04). A change the helper refuses
 /// says why through [_sayRefused].
@@ -680,7 +680,7 @@ mixin _TrackerCardMaking<T extends StatefulWidget> on State<T> {
 
   /// The tracker and the project the cards are of now; none when there are
   /// none. A press that asks first makes its change only if they are still
-  /// the same after the dialog ([_still]): the summary's cards follow the
+  /// the same after the dialog ([_still]): the plates' cards follow the
   /// session the centre shows, which may change while it stands.
   (TrackerBook, String)? get _of;
 

@@ -180,7 +180,7 @@ SectionHue trackerTypeHue(TrackerWorkflowRef? workflow, TrackerTypeKey type) =>
 
 /// The sign of a task's kind in its hue on a ground of the theme, the
 /// palette's colour as is: in the panel's rows, the cards, the filters, and
-/// on the window's pages, a task's heading, the summary over the
+/// on the window's pages, a task's heading, the plates over the
 /// Conversation and a new task's choice. «во вкладках Беседы и Задачи цвет
 /// значков задачи не соответствует тому, что в панели», «это должны быть
 /// цвета из палитры (и в панели тоже)» (the owner's task 126, 2026-12-05):

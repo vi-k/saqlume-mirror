@@ -22,7 +22,7 @@ const taskFoldersWaitLimit = Duration(seconds: 3);
 /// tasks the words are of — those a session holds, a feed's own — whose
 /// files a session names by their names alone, and the session's folder.
 /// One rule for every view of a session's words: History's page and a
-/// task's feed (task 86), the summary over the console and the console's
+/// task's feed (task 86), the header over the page and the console's
 /// own terminal (task 226), where the name of a task's file did not open.
 ///
 /// Made at a press, with what the view has then: [tasks] and [pending] are
@@ -113,7 +113,7 @@ final class TaskFiles {
   }
 
   /// Whether [address], a link's — an OSC 8 link's in the terminal, a
-  /// Markdown link's in the summary — is a relative path to read as a path
+  /// Markdown link's in the page's header — is a relative path to read as a path
   /// a line names: one of [tasks] has it ([tasksOf]), or the folders still
   /// coming may ([pendingFor]). Claude Code writes `[plan](requirements.md)`
   /// as an OSC 8 link, and the terminal opened its address from the

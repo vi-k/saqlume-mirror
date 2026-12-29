@@ -1277,25 +1277,19 @@ final class PermissionOption {
 }
 
 /// What a session says about its own work, in its own words, for the owner:
-/// what it works on as a whole, the owner's latest message to it, what it
-/// does now, what the agent answered since that message, and when it last
-/// said any of them. The helper keeps it by session (`SessionSummary` in the
+/// what it works on as a whole, what it does now, the ways to go on it
+/// offers, and when it last said any of them. The helper keeps it by session (`SessionSummary` in the
 /// native core).
 class SessionSummary {
   const SessionSummary({
     this.overall,
     this.now,
-    this.ask,
-    this.askBefore,
-    this.askBeforeAt = const [],
-    this.answers = const [],
     this.suggestions = const [],
     this.recommended = const [],
     this.drafts = const [],
     required this.at,
     this.overallAt,
     this.nowAt,
-    this.askAt,
     this.suggestionsAt,
     this.readyToEndAt,
     this.ending,
@@ -1304,22 +1298,6 @@ class SessionSummary {
   factory SessionSummary.fromJson(Map<String, Object?> json) => SessionSummary(
     overall: optionalString(json, 'overall'),
     now: optionalString(json, 'now'),
-    ask: optionalString(json, 'ask'),
-    askBefore: optionalString(json, 'ask_before'),
-    askBeforeAt: switch (json['ask_before_at']) {
-      final List<Object?> times => [
-        for (final (index, _) in times.indexed)
-          requiredDateTime({'at': times[index]}, 'at'),
-      ],
-      _ => const [],
-    },
-    answers: switch (json['answers']) {
-      final List<Object?> answers => [
-        for (final answer in answers)
-          SessionAnswer.fromJson(answer! as Map<String, Object?>),
-      ],
-      _ => const [],
-    },
     suggestions: switch (json['suggestions']) {
       final List<Object?> suggestions => [
         for (final suggestion in suggestions) suggestion! as String,
@@ -1341,7 +1319,6 @@ class SessionSummary {
         ? null
         : requiredDateTime(json, 'overall_at'),
     nowAt: json['now_at'] == null ? null : requiredDateTime(json, 'now_at'),
-    askAt: json['ask_at'] == null ? null : requiredDateTime(json, 'ask_at'),
     suggestionsAt: json['suggestions_at'] == null
         ? null
         : requiredDateTime(json, 'suggestions_at'),
@@ -1356,55 +1333,6 @@ class SessionSummary {
 
   /// What it does right now.
   final String? now;
-
-  /// The owner's latest message to the session, which its hook brings: the
-  /// owner's words of 2026-11-06, «добавь его в сводку», then «да, делай
-  /// через хуки». The helper keeps it only in its summary book.
-  final String? ask;
-
-  /// The owner's messages before [ask] in the same turn, apart by
-  /// [askSeparator], the oldest first: apart from the latest, so the field
-  /// shows the latest from its start, «последний промпт всегда показывай с
-  /// начала, если не вмещается, обрезай с конца. если перед ним есть
-  /// другие, то показывай от предыдущих, сколько влезет» (the owner,
-  /// 2026-11-10). Read them one by one through [asksBefore].
-  final String? askBefore;
-
-  /// What stands between two of [askBefore]'s messages: the record
-  /// separator, the helper's `SessionSummary.askSeparator`. «промпты между
-  /// собой фоном не объединяй. пусть будет видно, что это разные промпты»
-  /// (the owner, 2026-11-11).
-  static const askSeparator = '\u001E';
-
-  /// When each of [askBefore]'s messages was said, the oldest first: «у
-  /// промптов - время у каждого» (the owner in TODO.md, 2026-11-13). Fewer
-  /// than the messages, or none, in a book kept before them: they belong to
-  /// the latest of the messages, as the helper keeps them.
-  final List<DateTime> askBeforeAt;
-
-  /// [askBefore] message by message, the oldest first. A book glued before
-  /// 2026-11-11, by paragraphs, gives one.
-  List<String> get asksBefore => [
-    for (final (message, _) in asksBeforeAt) message,
-  ];
-
-  /// [asksBefore], each with its time from [askBeforeAt]; none for the
-  /// oldest ones a book kept no time for.
-  List<(String, DateTime?)> get asksBeforeAt {
-    final messages = (askBefore ?? '').split(askSeparator);
-    final missing = messages.length - askBeforeAt.length;
-    return [
-      for (final (index, message) in messages.indexed)
-        if (message.trim().isNotEmpty)
-          (message, index < missing ? null : askBeforeAt[index - missing]),
-    ];
-  }
-
-  /// What the agent said at the end of each of its turns since the owner's
-  /// last message, from its `Stop` hook, the oldest first: «был вопрос, как
-  /// найти ответ, который убежал» (the owner, 2026-11-09). His next message
-  /// clears them.
-  final List<SessionAnswer> answers;
 
   /// What the session offers the owner to say next, a few ways, each one
   /// line in his words: «сделать свои promptSuggestion через set_summary»,
@@ -1428,13 +1356,10 @@ class SessionSummary {
 
   final DateTime at;
 
-  /// When each line was said, for the column of times on the field's right:
-  /// the owner's word of 2026-11-06, «время сообщений! добавь отдельной
-  /// колонкой справа». A summary kept before them has none, and its lines go
-  /// by [at].
+  /// When each line was said. A summary kept before them has none, and its
+  /// lines go by [at].
   final DateTime? overallAt;
   final DateTime? nowAt;
-  final DateTime? askAt;
   final DateTime? suggestionsAt;
 
   /// When the session said, by Saqlume's `ready_to_end`, that it has
@@ -1451,40 +1376,26 @@ class SessionSummary {
       other is SessionSummary &&
       other.overall == overall &&
       other.now == now &&
-      other.ask == ask &&
-      other.askBefore == askBefore &&
-      _same(other.askBeforeAt, askBeforeAt) &&
       other.at == at &&
       other.overallAt == overallAt &&
       other.nowAt == nowAt &&
-      other.askAt == askAt &&
       other.suggestionsAt == suggestionsAt &&
       other.readyToEndAt == readyToEndAt &&
       other.ending == ending &&
       _same(other.suggestions, suggestions) &&
       _same(other.recommended, recommended) &&
-      _same(other.drafts, drafts) &&
-      other.answers.length == answers.length &&
-      [
-        for (final (index, answer) in answers.indexed)
-          other.answers[index] == answer,
-      ].every((same) => same);
+      _same(other.drafts, drafts);
 
   @override
   int get hashCode => Object.hash(
     overall,
     now,
-    ask,
-    askBefore,
-    Object.hashAll(askBeforeAt),
-    Object.hashAll(answers),
     Object.hashAll(suggestions),
     Object.hashAll(recommended),
     Object.hashAll(drafts),
     at,
     overallAt,
     nowAt,
-    askAt,
     suggestionsAt,
     readyToEndAt,
     ending,
@@ -1554,26 +1465,6 @@ class SessionEnding {
 
   @override
   int get hashCode => Object.hash(item, outcome, at);
-}
-
-/// One answer of the agent: what it said at the end of a turn, and when.
-class SessionAnswer {
-  const SessionAnswer({required this.text, required this.at});
-
-  factory SessionAnswer.fromJson(Map<String, Object?> json) => SessionAnswer(
-    text: requiredString(json, 'text'),
-    at: requiredDateTime(json, 'at'),
-  );
-
-  final String text;
-  final DateTime at;
-
-  @override
-  bool operator ==(Object other) =>
-      other is SessionAnswer && other.text == text && other.at == at;
-
-  @override
-  int get hashCode => Object.hash(text, at);
 }
 
 /// A conversation Claude Code keeps as a background job after its supervisor

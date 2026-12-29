@@ -107,7 +107,6 @@ extension LiveHelperDaemon {
     /// review of task 195, round 2, Minor-2); and at the next prompt after
     /// the bridge's end ([settleTheCutGuess(_:)]).
     func endTheTurn(_ key: PermissionDesk.Key) {
-        sessionSummaries.turnEnded(vendor: key.vendor, sessionID: key.sessionID)
         summaryDueBox?.remove(vendor: key.vendor, sessionID: key.sessionID)
         feedDueBox?.remove(vendor: key.vendor, sessionID: key.sessionID)
     }

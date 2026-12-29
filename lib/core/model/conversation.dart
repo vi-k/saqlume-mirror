@@ -289,7 +289,8 @@ final class ConversationEntry {
   /// Whether this is a prompt that is not the owner's message to the
   /// session, which the helper keeps out of the summary: its prompts are
   /// the owner's alone, and such a prompt clears neither its answers nor its
-  /// suggestions. «промпты окна и не надо писать в сводку» (the owner,
+  /// suggestions. Nor does it stand in the header over the Conversation's
+  /// page. «промпты окна и не надо писать в сводку» (the owner,
   /// 2026-12-16). Two kinds:
   ///
   /// - a line the window typed into the session's console, a note of what
@@ -299,11 +300,11 @@ final class ConversationEntry {
   ///   (`LiveHelperDaemon.isWindowsLine`);
   /// - a command the owner ran in the agent's console, `!pwd`, which the
   ///   helper reads from the agent's own file (`takeOwnerCommands`): no
-  ///   hook brings it to the summary.
+  ///   hook brings it.
   ///
   /// A picker's answer is the owner's message whatever its words: the page
-  /// tells it by its place ([ConversationShow.indexIn]).
-  bool get notInTheSummary =>
+  /// tells it by its place (`ConversationSections`).
+  bool get notInTheHeader =>
       kind == ConversationEntryKind.prompt &&
       (text.startsWith('!') || isWindowsLine(text));
 
@@ -557,14 +558,14 @@ String unmarkPasted(String prompt) {
   return prompt.replaceAll(_pastedStart, '').replaceAll(_pastedEnd, '').trim();
 }
 
-/// How a line the window typed starts ([ConversationEntry.notInTheSummary]):
-/// the helper's `windowsMark` and `windowsEventMark`.
 /// How `SessionCommentDesk.text` of the helper begins.
 final _commentsPacket = RegExp(
   r'^Saqlume: the owner sent ([0-9]{1,6}) comments? on your changes '
   r'([A-Za-z0-9]+), packet ([0-9]{1,9})\.',
 );
 
+/// How a line the window typed starts ([ConversationEntry.notInTheHeader]):
+/// the helper's `windowsMark` and `windowsEventMark`.
 final _windowsLine = RegExp(r'^(?:\[event [0-9]+-[0-9]+\] )?Saqlume: ');
 
 final _pastedStart = RegExp(r'<pasted_content(?: id="[^"\n]*")?>[ \t]*\n?');

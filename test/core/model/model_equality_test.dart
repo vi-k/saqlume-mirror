@@ -57,19 +57,12 @@ void main() {
     'summary': {
       'overall': 'Ship the panel',
       'now': 'Testing',
-      'ask': 'Go on',
-      'ask_before': 'First\u001ESecond',
-      'ask_before_at': ['2026-08-24T07:10:00.000Z', '2026-08-24T07:20:00.000Z'],
-      'answers': [
-        {'text': 'Done', 'at': '2026-08-24T07:30:00.000Z'},
-      ],
       'suggestions': ['Commit', 'Rebase'],
       'recommended': ['Commit'],
       'drafts': ['Rebase'],
       'at': '2026-08-24T07:40:00.000Z',
       'overall_at': '2026-08-24T07:41:00.000Z',
       'now_at': '2026-08-24T07:42:00.000Z',
-      'ask_at': '2026-08-24T07:43:00.000Z',
       'suggestions_at': '2026-08-24T07:44:00.000Z',
       'ready_to_end_at': '2026-08-24T07:45:00.000Z',
       'ending': {

@@ -1251,7 +1251,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// ([ShellTerminal.forCodex]), whose conversation keeps the key
   /// ([ShellTerminal.threadSeen]) — and the helper's lists have missed it
   /// for less than [fileTabsPatience], as the files beside it wait. History's
-  /// tab, the drawer and the summary go with no row, and their going would
+  /// tab, the drawer and the plates go with no row, and their going would
   /// switch the owner to the console: «на Консоль переключает только сам
   /// пользователь» (the owner's task 74, 2026-12-03).
   AgentSession? _centreRow(String key) {
@@ -3843,7 +3843,7 @@ final class _SessionHeld implements HeldTasks {
   void removeListener(VoidCallback listener) => book.removeListener(listener);
 
   // Made anew with each build: the same book and tabs are the same tasks,
-  // and the summary keeps listening.
+  // and the plates keep listening.
   @override
   bool operator ==(Object other) =>
       other is _SessionHeld &&

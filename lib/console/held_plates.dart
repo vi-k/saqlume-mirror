@@ -890,7 +890,9 @@ class HeldTaskPlate extends StatelessWidget {
 /// stage now after them, the review the app runs of it and its counts. The
 /// title gives way first, to an ellipsis, while the stages take no more
 /// than [stagesShare] of the line; then the words after the cells are cut.
-/// What is cut is whole in a tooltip.
+/// What is cut is whole in a tooltip. The stages end at the right, whatever
+/// the title: «в режиме Компактно давай выравнивать этапы по правому краю»
+/// (the owner, 2026-12-29, task 618).
 class _CompactLine extends StatelessWidget {
   const _CompactLine(
     this.keyed, {
@@ -942,6 +944,8 @@ class _CompactLine extends StatelessWidget {
     };
     return LayoutBuilder(
       builder: (context, constraints) => Row(
+        // What a short title leaves stands between it and the stages.
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Flexible(child: named),
           const SizedBox(width: gap),

@@ -17,13 +17,12 @@ TerminalStyle consoleTextStyleFor(
   int? weight,
   int? bold,
   int? size,
-}) =>
-    consoleTextStyle.copyWith(
-      fontSize: size?.toDouble(),
-      fontFamily: font,
-      fontWeight: weight == null ? null : FontWeight.values[weight ~/ 100 - 1],
-      boldFontWeight: bold == null ? null : FontWeight.values[bold ~/ 100 - 1],
-    );
+}) => consoleTextStyle.copyWith(
+  fontSize: size?.toDouble(),
+  fontFamily: font,
+  fontWeight: weight == null ? null : FontWeight.values[weight ~/ 100 - 1],
+  boldFontWeight: bold == null ? null : FontWeight.values[bold ~/ 100 - 1],
+);
 
 /// The window theme's main colour (`colorScheme.primary` of `saqlumeTheme`
 /// and `saqlumeDarkTheme`), written out: the colour of the markdown grid's
@@ -44,7 +43,7 @@ Color promptGround(Brightness brightness) => switch (brightness) {
 /// The side panels' ground (`colorScheme.surface` of the window theme),
 /// which the console's neighbours wear over and under it: the History
 /// drawer, «фон истории сделай как у панелей» (the owner, 2026-11-12), and
-/// the summary field, «цвет фона сводки - как у панелей» (2026-11-13).
+/// the plates and the header over its page, «цвет фона сводки - как у панелей» (2026-11-13).
 Color panelGround(Brightness brightness) =>
     (brightness == Brightness.dark ? saqlumeDarkTheme : saqlumeTheme)
         .colorScheme

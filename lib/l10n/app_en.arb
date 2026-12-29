@@ -5610,7 +5610,7 @@
   },
   "sessionWordsOverall": "Goal",
   "@sessionWordsOverall": {
-    "description": "Label of the line, in the field under an agent's console and over its terminal's strip, that says what the session works on as a whole, in the session's own words (its set_summary). A colon follows it."
+    "description": "In a session's card, the label before what the session works on as a whole, in its own words (its set_summary), with a colon after it; and what VoiceOver says of the sign ◆ of a task in the header over the page of the Conversation."
   },
   "sessionWordsWaits": "Waits for",
   "@sessionWordsWaits": {
@@ -5643,7 +5643,7 @@
   },
   "sessionWordsNow": "Step",
   "@sessionWordsNow": {
-    "description": "Label of the line, in the field under an agent's console, that says what the session does right now, in its own words (its set_summary)."
+    "description": "In a session's card, the label before what the session does right now, in its own words (its set_summary); and what VoiceOver says of the sign ◇ of a step in the header over the page of the Conversation."
   },
   "sessionFinished": "finished",
   "@sessionFinished": {
@@ -5697,10 +5697,6 @@
     "description": "In red under the answers of sessionEndQuestion after sessionEndKeep, when the helper refused it; reason is the helper's own words, in English.",
     "placeholders": {"reason": {"type": "String"}}
   },
-  "sessionWordsNothing": "The session has said nothing yet",
-  "@sessionWordsNothing": {
-    "description": "Quiet hint in the summary at the top of the Conversation while the session has said nothing of its work (no set_summary, no prompt): the summary stands there all the same."
-  },
   "heldViewCompact": "Compact",
   "@heldViewCompact": {
     "description": "Tooltip and spoken name of the button at the top of the Conversation that turns how the tracker's tasks the session holds are drawn, while it goes to the compact view: a task's stages as cells after its title."
@@ -5713,9 +5709,9 @@
   "@heldViewFull": {
     "description": "Tooltip and spoken name of the same button while it goes to the full view: each stage of a task a pill of its own under its title."
   },
-  "sessionWordsAnswers": "Answers",
-  "@sessionWordsAnswers": {
-    "description": "Label of the top line of the field under an agent's console: a box for each thing the agent said at the end of a turn since the owner's latest message, shown from the second one on. A colon follows it."
+  "sessionWordsAnswer": "Answer",
+  "@sessionWordsAnswer": {
+    "description": "What VoiceOver says of the sign ⏺ of an answer of the agent's in the header over the page of its Conversation."
   },
   "sessionWordsSuggestionTip": "Click to send; ⌘-click to put into the prompt on a line of its own: gather several and send them at once",
   "@sessionWordsSuggestionTip": {
@@ -5729,18 +5725,9 @@
   "@sessionWordsDraftSuggestionTip": {
     "description": "Tooltip of a way to go on on the Terminal strip that the agent marked as needing the owner's correction; a click never sends it."
   },
-  "sessionWordsAnswerCount": "answers: {count}",
-  "@sessionWordsAnswerCount": {
-    "description": "The Answers line of the summary at the top of an agent's Conversation: how many answers the agent gave since the owner's latest message, shown from two. A press shows the first of them on the Conversation's page.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "sessionWordsAsk": "Prompt",
   "@sessionWordsAsk": {
-    "description": "Label of the line, in the field under an agent's console, that gives the owner's latest message to the session, as the session passed it on through set_summary. A colon follows it."
+    "description": "What VoiceOver says of the sign ❯ of a prompt in the header over the page of the Conversation."
   },
   "sessionWordsConversation": "conversation {time}",
   "@sessionWordsConversation": {

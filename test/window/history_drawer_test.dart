@@ -17,7 +17,7 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/conversation_offers.dart';
 import 'package:saqlume/console/conversation_prompt.dart';
 import 'package:saqlume/console/conversation_view.dart'
-    show ConversationShow, WindowWays, conversationPage;
+    show WindowWays, conversationPage;
 import 'package:saqlume/console/drawer_colour.dart' show historyPaint;
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/field_choice.dart';
@@ -247,29 +247,6 @@ void main() {
           .color,
       slot.rule,
     );
-  });
-
-  // «при нажатии на ответы переместить на первый ответ» (the owner,
-  // 2026-11-28): the summary's «ответов: N» asks for them, and a filter
-  // without answers gives way to «Всё», where they are.
-  testWidgets('asked for the answers from the summary, a page without '
-      'them turns to «Всё»', (tester) async {
-    for (final filter in HistoryFilter.values) {
-      final told = await show(
-        tester,
-        place: HistoryDrawerPlace(full: true, filter: filter),
-      );
-      final slot = tester.widget<HistorySlot>(find.byType(HistorySlot));
-      slot.show!(ConversationShow.answers);
-      await tester.pump();
-      expect(
-        told.map((place) => place.filter),
-        filter.shows(ConversationEntryKind.answer)
-            ? isEmpty
-            : [HistoryFilter.all],
-        reason: '$filter',
-      );
-    }
   });
 
   // «на Консоль переключает только сам пользователь, автоматических
@@ -3646,6 +3623,12 @@ void _filters() {
   ];
   final filters = find.byKey(const Key('history-filters'));
 
+  /// The entries gone up over the page, which the filters hang from under
+  /// (task 614), and how tall they stand.
+  final header = find.byKey(const ValueKey('conversation-pins'));
+  double headerTall(WidgetTester tester) =>
+      header.evaluate().isEmpty ? 0 : tester.getSize(header).height;
+
   Future<(List<HistoryDrawerPlace>, List<int?>)> show(
     WidgetTester tester,
     HistoryDrawerPlace place, {
@@ -3702,8 +3685,10 @@ void _filters() {
   // вкладки верх ногами, что бы они были направлены в беседу. пустую
   // строку для этого не надо. пусть накладываются на текст беседы» (the
   // owner's task 225, 2026-12-08) hangs them over its page.
-  testWidgets('the filters hang from the top of the page over its text, at '
-      'its right end, round at the bottom', (tester) async {
+  testWidgets('the filters hang from under the header over the text, at its '
+      'right end, round at the bottom; from the top with no header', (
+    tester,
+  ) async {
     await show(
       tester,
       const HistoryDrawerPlace(full: true),
@@ -3716,7 +3701,8 @@ void _filters() {
     final drawer = find.byKey(const Key('history-drawer'));
     final page = tester.getRect(drawer);
     expect(find.descendant(of: drawer, matching: filters), findsOneWidget);
-    expect(whole.top, page.top, reason: "from the page's top edge");
+    expect(tester.getRect(header).top, page.top);
+    expect(whole.top, tester.getRect(header).bottom);
     expect(
       whole.right,
       page.right - DrawerLine.inset,
@@ -3754,6 +3740,13 @@ void _filters() {
         reason: 'round at the bottom, turned to the page',
       );
     }
+
+    // At the page's start nothing has gone up.
+    tester.state<MdGridViewState>(grid).scrollTo(0);
+    await tester.pump();
+    await tester.pump();
+    expect(header, findsNothing);
+    expect(tester.getRect(filters).top, page.top);
   });
 
   // The chosen one of a piece with the line they hang from, on the
@@ -3792,8 +3785,9 @@ void _filters() {
   }
 
   // The find bar's buttons stand at the same end.
-  testWidgets('the find bar open at the top of the page, the filters hang '
-      "from under it; over a short page's text, from the top", (tester) async {
+  testWidgets('the find bar open at the top of the page, the header hangs '
+      "from under it, the filters from the header; over a short page's text, "
+      'from the top', (tester) async {
     Future<void> finding(List<ConversationEntry>? entries) async {
       await show(
         tester,
@@ -3813,13 +3807,15 @@ void _filters() {
         entry(ConversationEntryKind.answer, 'ответ $at', at),
     ]);
     expect(tester.getRect(bar).top, tester.getRect(page).top);
-    expect(tester.getRect(filters).top, tester.getRect(bar).bottom);
+    expect(tester.getRect(header).top, tester.getRect(bar).bottom);
+    expect(tester.getRect(filters).top, tester.getRect(header).bottom);
     // Closed, back to the top.
     await tester.tap(find.byTooltip('Закрыть Esc'));
     await tester.pump();
     await tester.pump();
     expect(bar, findsNothing);
-    expect(tester.getRect(filters).top, tester.getRect(page).top);
+    expect(tester.getRect(header).top, tester.getRect(page).top);
+    expect(tester.getRect(filters).top, tester.getRect(header).bottom);
 
     // A short page rests on the bottom, its bar over its text.
     await tester.pumpWidget(const SizedBox());
@@ -3957,7 +3953,8 @@ void _filters() {
 
     /// A long page whose 31st entry ends in [word] after [before] words:
     /// 45 stand it under the filters, at the line's right end, 20 at its
-    /// left, clear of them. [apart], on a paragraph of its own under the
+    /// left, clear of them. The agent's short lines between its calls, which
+    /// the header takes none of: the filters hang from the top. [apart], on a paragraph of its own under the
     /// entry's first line, clear of the entry's time.
     Future<void> showWith(
       WidgetTester tester,
@@ -3969,15 +3966,15 @@ void _filters() {
         const HistoryDrawerPlace(full: true),
         entries: [
           for (var at = 0; at < 30; at++)
-            entry(ConversationEntryKind.answer, 'ответ $at', at),
+            entry(ConversationEntryKind.aside, 'ответ $at', at),
           entry(
-            ConversationEntryKind.answer,
+            ConversationEntryKind.aside,
             '${apart ? 'да\n\n' : ''}'
             '${List.filled(before, 'да').join(' ')} $word',
             30,
           ),
           for (var at = 31; at < 60; at++)
-            entry(ConversationEntryKind.answer, 'ответ $at', at),
+            entry(ConversationEntryKind.aside, 'ответ $at', at),
         ],
       );
     }
@@ -4001,27 +3998,41 @@ void _filters() {
       return Rect.fromLTRB(across.left, top, across.right, top + cell);
     }
 
-    /// The find bar open, [word]'s line at the top of the text under it,
+    /// The top of the text's view, under the find bar.
+    double clearTop(WidgetTester tester) => mdGridUnder(
+      tester,
+      find.byType(MdGridView),
+    ).localToGlobal(Offset.zero).dy;
+
+    /// [word]'s line at the top of the text's view.
+    Future<void> bring(WidgetTester tester) async {
+      final grid = find.byType(MdGridView);
+      final render = mdGridUnder(tester, grid);
+      final at = tester.widget<MdGridView>(grid).text.indexOf(word);
+      tester
+          .state<MdGridViewState>(grid)
+          .scrollTo(render.mdLayout!.lineNear(at) * render.cellSize.height);
+      await tester.pump();
+      await tester.pump();
+      expect(headerTall(tester), 0);
+      expect(
+        wordRect(tester).top,
+        moreOrLessEquals(clearTop(tester)),
+        reason: 'its line at the top',
+      );
+    }
+
+    /// The find bar open, [word]'s line the first under it,
     /// [word] written in the bar; [before] done before it is written.
     Future<void> seek(
       WidgetTester tester, {
       Future<void> Function()? before,
     }) async {
-      final grid = find.byType(MdGridView);
-      final state = tester.state<MdGridViewState>(grid)..openFind();
+      tester.state<MdGridViewState>(find.byType(MdGridView)).openFind();
       for (var frame = 0; frame < 3; frame++) {
         await tester.pump();
       }
-      final render = mdGridUnder(tester, grid);
-      final at = tester.widget<MdGridView>(grid).text.indexOf(word);
-      state.scrollTo(render.mdLayout!.lineNear(at) * render.cellSize.height);
-      await tester.pump();
-      await tester.pump();
-      expect(
-        wordRect(tester).top,
-        render.localToGlobal(Offset.zero).dy,
-        reason: "its line at the top of the text's view",
-      );
+      await bring(tester);
       await before?.call();
       await tester.enterText(
         find.byKey(const ValueKey('markdown-find-field')),
@@ -4061,10 +4072,7 @@ void _filters() {
       expect(shown.overlaps(tester.getRect(filters)), isFalse);
       expect(
         shown.top,
-        mdGridUnder(
-          tester,
-          find.byType(MdGridView),
-        ).localToGlobal(Offset.zero).dy,
+        moreOrLessEquals(clearTop(tester)),
         reason: 'still on the top line',
       );
     });
@@ -4123,9 +4131,8 @@ void _filters() {
         'narrows, the page brings it out', (tester) async {
       await showWith(tester, 11, apart: true);
       await seek(tester);
-      final render = mdGridUnder(tester, find.byType(MdGridView));
       final top = wordRect(tester).top;
-      expect(top, render.localToGlobal(Offset.zero).dy, reason: 'top line');
+      expect(top, moreOrLessEquals(clearTop(tester)), reason: 'top line');
       expect(wordRect(tester).overlaps(tester.getRect(filters)), isFalse);
       tester.view.physicalSize = const Size(600, 600 + DrawerLine.thickness);
       await tester.pump();
@@ -4159,14 +4166,12 @@ void _filters() {
         'it out', (tester) async {
       await showWith(tester, 11, apart: true);
       final grid = find.byType(MdGridView);
-      final state = tester.state<MdGridViewState>(grid)..openFind();
+      tester.state<MdGridViewState>(grid).openFind();
       for (var frame = 0; frame < 3; frame++) {
         await tester.pump();
       }
       final render = mdGridUnder(tester, grid);
-      final at = tester.widget<MdGridView>(grid).text.indexOf(word);
-      state.scrollTo(render.mdLayout!.lineNear(at) * render.cellSize.height);
-      await tester.pump();
+      await bring(tester);
       // A layout after the scroll, as the page's next frame gives it.
       render.markNeedsLayout();
       await tester.pump();
@@ -4174,7 +4179,7 @@ void _filters() {
       final field = find.byKey(const ValueKey('markdown-find-field'));
       await tester.showKeyboard(field);
       final top = wordRect(tester).top;
-      expect(top, render.localToGlobal(Offset.zero).dy, reason: 'top line');
+      expect(top, moreOrLessEquals(clearTop(tester)), reason: 'top line');
       expect(wordRect(tester).overlaps(tester.getRect(filters)), isFalse);
       // The width and the words in one frame.
       tester.view.physicalSize = const Size(600, 600 + DrawerLine.thickness);
@@ -4279,8 +4284,8 @@ void _filters() {
 
   // The filters hang over the page's first line: «пусть накладываются на
   // текст беседы» (the owner's task 225, 2026-12-08). An entry brought to
-  // the top stands on its second, under them, as the first entry at the
-  // page's start.
+  // the top stands on its second under the header, under them, as the first
+  // entry at the page's start.
   group('an entry brought to the top of a long page', () {
     final long = [
       for (var at = 0; at < 30; at++)
@@ -4316,7 +4321,9 @@ void _filters() {
       }
     }
 
-    testWidgets('from a filtered page: on its second line', (tester) async {
+    testWidgets('from a filtered page: on its second line under the header', (
+      tester,
+    ) async {
       final (told, _) = await show(
         tester,
         const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
@@ -4325,42 +4332,15 @@ void _filters() {
       final tasks = conversationPage([long[30], long[60]], time: (_) => '');
       await click(tester, tasks.frames.first.start);
       expect(told.last.filter, HistoryFilter.all);
-      expect(linesDown(tester, whole.frames[30].start), 1);
-    });
-
-    testWidgets("the summary's task: on its second line", (tester) async {
-      await show(tester, const HistoryDrawerPlace(full: true), entries: long);
-      tester.widget<HistorySlot>(find.byType(HistorySlot)).show!(
-        ConversationShow.task,
-      );
-      for (var frame = 0; frame < 6; frame++) {
-        await tester.pump();
-      }
-      expect(linesDown(tester, whole.frames[30].start), 1);
-    });
-
-    // The review of the owner's task 225: the bar's height taken off as
-    // well stood it that much lower, the text's view already under the bar.
-    testWidgets("the summary's task, the find bar open: on the second line "
-        'of the text under the bar, under the filters', (tester) async {
-      await show(tester, const HistoryDrawerPlace(full: true), entries: long);
-      tester.state<MdGridViewState>(grid).openFind();
-      for (var frame = 0; frame < 3; frame++) {
-        await tester.pump();
-      }
-      tester.widget<HistorySlot>(find.byType(HistorySlot)).show!(
-        ConversationShow.task,
-      );
-      for (var frame = 0; frame < 6; frame++) {
-        await tester.pump();
-      }
-      expect(find.byKey(const ValueKey('markdown-find')), findsOneWidget);
-      expect(linesDown(tester, whole.frames[30].start), 1);
-      final render = mdGridUnder(tester, grid);
+      final cell = mdGridUnder(tester, grid).cellSize.height;
+      // The three answers over it, the first of them on its way out.
+      expect(headerTall(tester), greaterThan(2 * cell));
+      final down = linesDown(tester, whole.frames[30].start) * cell;
+      expect(down, moreOrLessEquals(3 * cell + 1 + cell));
       expect(
-        tester.getRect(filters).top,
-        render.localToGlobal(Offset.zero).dy,
-        reason: 'the filters over the line above it, the first in sight',
+        tester.getRect(filters).bottom,
+        lessThanOrEqualTo(tester.getRect(grid).top + down),
+        reason: 'clear of them',
       );
     });
 

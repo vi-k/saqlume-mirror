@@ -54,6 +54,7 @@ import 'codex_question_foot.dart';
 import 'console_font.dart';
 import 'console_link.dart';
 import 'console_palette.dart';
+import 'conversation_pins.dart';
 import 'drawer_colour.dart' show questionPaint, tasksPaint;
 import 'drawer_line.dart' show DrawerLine, DrawerLineColours, drawerLineColours;
 import 'held_sends.dart';
@@ -63,6 +64,7 @@ import 'picker_drafts.dart';
 import 'sent_prompts.dart';
 import 'session_words.dart' show HeldTasks, recommendedSign;
 import 'ways_blocked.dart';
+import 'words_selection.dart';
 
 /// A session's own conversation, the page of the «История» tab beside its
 /// console: the owner's prompts and the agent's answers one after another,
@@ -95,7 +97,6 @@ class ConversationView extends StatefulWidget {
     this.onWhole,
     this.lit,
     this.findAsked,
-    this.shownAsked,
     this.chosen,
     this.trackerTasks,
     this.heldTasks,
@@ -206,36 +207,27 @@ class ConversationView extends StatefulWidget {
   /// owner's TODO.md, 2026-11-16).
   final HistoryFilter filter;
 
-  /// A click on an entry of a page that shows only some: told the source
-  /// offset the entry starts at in the whole conversation's page, for its
-  /// holder to show it there. «при нажатии открывать это место в Истории»
+  /// A click on an entry of a page that shows only some: told where it
+  /// stands in the source of the whole conversation's page, for its holder
+  /// to show it there; a picker's answer pressed in the header, with its
+  /// question and the other answers. «при нажатии открывать это место в Истории»
   /// (the owner, 2026-11-16). A double click chooses a word, as anywhere:
   /// the click waits out the Mac's own wait of one
   /// ([NativeControl.doubleClickInterval]), none when it is not told.
-  final ValueChanged<int>? onWhole;
+  final ValueChanged<MdRange>? onWhole;
 
-  /// Where the entry to light up as the page opens starts, a source offset
-  /// of the page: the one [onWhole] of a filtered page opened it at, lit
+  /// Where the entry to light up as the page opens stands, in the source of
+  /// the page: the one [onWhole] of a filtered page opened it at, lit
   /// as an entry the map takes the page to. «из minimap загорается, а если
   /// нажать из Промптов, то не загорается» (the owner, 2026-11-18). Taken
   /// as the page is made; a later one lights nothing.
-  final int? lit;
+  final MdRange? lit;
 
   /// Set when the page is to open its find bar: Command-F in the console
   /// under it, through the History drawer. The page lets it go as it opens
   /// the bar, as soon as it has entries to find in: a page just opened
   /// reads them first.
   final ValueNotifier<bool>? findAsked;
-
-  /// Set when the page is to show an entry the summary over it names
-  /// ([ConversationShow]): its «ответов: 3», its task or its prompt pressed,
-  /// through the History drawer. «при нажатии на ответы переместить на
-  /// первый ответ» (the owner, 2026-11-28), «в сводке беседы Задачу
-  /// и Промпты сделай ссылками» (2026-11-29). The page lets it go as it
-  /// brings the entry to its first line and lights it, as an entry the map
-  /// takes it to, once it has read its entries: a page just opened reads
-  /// them first.
-  final ValueNotifier<ConversationShow?>? shownAsked;
 
   /// Where what the page chooses goes ([MdGridView.chosen]): set, the page
   /// takes no keys, and the console under it copies what it has chosen.
@@ -249,7 +241,7 @@ class ConversationView extends StatefulWidget {
   final Color? edge;
 
   /// History's colours, from its menu: a prompt's band and words.
-  /// Otherwise the summary field's ground and the console's words.
+  /// Otherwise the panels' ground and the console's words.
   final DrawerLineColours? colours;
 
   /// The colours of the tasks and their steps, from History's menu:
@@ -648,7 +640,7 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// [_litOnOpen] until its entry is brought to the top ([_placeLit]), a
   /// few frames: the page lays out what is near sight first.
-  late int? _litToPlace = widget.lit;
+  late int? _litToPlace = widget.lit?.start;
   var _litPlaces = 3;
 
   /// Whether the conversation has been read since the view was made: till
@@ -991,14 +983,145 @@ class _ConversationViewState extends State<ConversationView> {
   /// bar standing over its text, lower ([_placeTabs]).
   final _tabsTop = ValueNotifier(0.0);
 
+  /// The header each entry of the whole conversation has over it, the
+  /// entries it was made of, and each one's place among them.
+  var _sections = ConversationSections.empty;
+  List<ConversationEntry>? _sectionsOf;
+  var _places = Map<ConversationEntry, int>.identity();
+
+  /// The header's words as wide as the page; null before it is laid out.
+  ConversationPinWords? _pinWords;
+
+  /// The header stuck over the page now ([conversationStuck]).
+  final _pins = ValueNotifier(_noPins);
+  static const _Pins _noPins = (
+    words: null,
+    stuck: ConversationStuck.none,
+    rows: [],
+  );
+
+  /// How tall the header stands now, its rule with it.
+  double get _pinsTall => _pins.value.rows.isEmpty
+      ? 0
+      : _pins.value.rows.fold(
+          ConversationPins.ruleHeight,
+          (sum, row) => sum + row.left,
+        );
+
+  void _takeSections() {
+    final all = _all;
+    if (identical(all, _sectionsOf)) return;
+    _sectionsOf = all;
+    _sections = ConversationSections.of(
+      all,
+      answered: (index) => _pickedAt(all, index),
+    );
+    _places = Map.identity();
+    for (final (index, entry) in all.indexed) {
+      _places[entry] = index;
+    }
+  }
+
+  /// Where the entries of [page] from the [first] to the [last] stand in its
+  /// source.
+  static MdRange _rangeIn(
+    ({String text, List<MdFrame> frames}) page,
+    int first,
+    int last,
+  ) => (
+    start: page.frames[first].start,
+    end: last + 1 < page.frames.length
+        ? page.frames[last + 1].start
+        : page.text.length,
+  );
+
+  /// The header with the page's top [by] points further down than it is.
+  _Pins _pinsAt([double by = 0]) {
+    final grid = _grid.currentState;
+    final frames = _made?.frames;
+    final shown = _pageOf;
+    final words = _pinWords;
+    final view = grid?.map(const [])?.view;
+    if (grid == null ||
+        frames == null ||
+        shown == null ||
+        words == null ||
+        view == null ||
+        !identical(words.sections, _sections)) {
+      return _noPins;
+    }
+    // The find bar stands over the text, in the view.
+    final shift = (_finding.value ? MdFindBar.height : 0) + by;
+    // One not counted yet is above all that are: the page counts up from
+    // its end.
+    double? top(int entry) => grid.counted(frames[entry].start)
+        ? switch (grid.linesBetween(frames[entry].start, frames[entry].start)) {
+            final lines? => lines.top - shift,
+            null => null,
+          }
+        : null;
+    int? lastAbove(double line) {
+      var low = 0, high = frames.length - 1;
+      int? last;
+      while (low <= high) {
+        final middle = (low + high) ~/ 2;
+        final y = top(middle);
+        if (y == null || y < line) {
+          last = middle;
+          low = middle + 1;
+        } else {
+          high = middle - 1;
+        }
+      }
+      return last;
+    }
+
+    final (:stuck, :rows) = conversationStuck(
+      count: math.min(frames.length, shown.length),
+      held: (entry) => words.fit(_sections.at(_places[shown[entry]] ?? -1)),
+      top: top,
+      lastAbove: lastAbove,
+      heights: words.heights,
+      reach: view,
+      end: switch (grid.textBottom) {
+        final text? => text.bottom - shift,
+        null => null,
+      },
+    );
+    return (words: words, stuck: stuck, rows: rows);
+  }
+
+  /// Takes the header the page has now; the same as it was builds nothing.
+  void _placePins() {
+    final was = _pins.value, now = _pinsAt();
+    if (identical(was.words, now.words) &&
+        was.stuck == now.stuck &&
+        listEquals(was.rows, now.rows)) {
+      return;
+    }
+    _pins.value = now;
+  }
+
   /// [ConversationView.tabs] as laid out, for their height.
   final _tabsKey = GlobalKey();
 
-  /// Where [ConversationView.tabs] hide the page's text, in points from the
-  /// top left of its view ([MdGridView.covered]): a match found under them
-  /// is brought into sight. Null with no tabs, or before the page is laid
-  /// out.
-  final _covered = ValueNotifier<Rect?>(null);
+  /// What hides the page's text, in points from the top left of its view: a
+  /// match found under it is brought into sight. The [corner] under
+  /// [ConversationView.tabs] ([MdGridView.covered]), null with none or
+  /// before the page is laid out; and as far [down] as the header stands
+  /// ([MdGridView.coveredDown]), and with its rows [whole]
+  /// ([MdGridView.coveredWhole]). It [rides] when the owner's scroll moved
+  /// it ([MdGridView.coverRides]).
+  final _covered = ValueNotifier<_Cover>((
+    corner: null,
+    down: 0,
+    whole: 0,
+    rides: false,
+  ));
+
+  /// Whether the page was scrolled since [_placeTabs] took what hides it,
+  /// and not moved by its own layout.
+  var _scrolled = false;
 
   /// The page under [ConversationView.tabs], which a wheel or a trackpad
   /// over them scrolls ([_scrollThrough]).
@@ -1015,8 +1138,8 @@ class _ConversationViewState extends State<ConversationView> {
   /// stands, and the text under the tabs, is known once the page is laid
   /// out. Shut, the tabs go back up at once.
   void _askTabs() {
-    if (widget.tabs == null) return;
-    if (!_finding.value) _tabsTop.value = 0;
+    _placePins();
+    if (!_finding.value) _tabsTop.value = _pinsTall;
     _placeTabsLater();
   }
 
@@ -1027,36 +1150,62 @@ class _ConversationViewState extends State<ConversationView> {
     _tabsAsked = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _tabsAsked = false;
-      if (mounted) _placeTabs();
+      if (!mounted) return;
+      _placePins();
+      _placeTabs();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Hangs [ConversationView.tabs] from under the find bar, if it stands
-  /// where they would, else from the page's top, and tells the grid what
-  /// of its text they hide there ([_covered]).
+  /// Hangs [ConversationView.tabs] from under the header and the find bar,
+  /// if it stands where they would, else from the page's top, and tells the
+  /// grid what of its text they and the header hide there ([_covered]).
   void _placeTabs() {
+    final rides = _scrolled;
+    _scrolled = false;
     final view = context.findRenderObject();
     final bar = _grid.currentContext?.findRenderObject();
-    final tabs = _tabsKey.currentContext?.findRenderObject();
+    final grid = _grid.currentState;
     if (view is! RenderBox ||
         bar is! RenderBox ||
-        tabs is! RenderBox ||
+        grid == null ||
         !bar.attached ||
-        !bar.hasSize ||
-        !tabs.hasSize) {
+        !bar.hasSize) {
       return;
     }
-    // The grid's top is its bar's while it is open.
-    final top = bar.localToGlobal(Offset.zero, ancestor: view).dy;
-    final hang = _tabsTop.value = _finding.value && top < tabs.size.height
-        ? top + MdFindBar.height
-        : 0.0;
-    // Where they hang from now, which the frame to come shows.
-    final left = tabs.localToGlobal(Offset.zero, ancestor: view).dx;
-    _covered.value = _grid.currentState?.textRectOf(
-      view.localToGlobal(Offset(left, hang)) & tabs.size,
-    );
+    final tall = _pinsTall;
+    final found = _finding.value ? MdFindBar.height : 0.0;
+    final down = tall == 0
+        ? 0.0
+        : math.max(
+            0.0,
+            grid
+                    .textRectOf(
+                      view.localToGlobal(Offset(0, found + tall)) & Size.zero,
+                    )
+                    ?.bottom ??
+                0,
+          );
+    Rect? corner;
+    if (_tabsKey.currentContext?.findRenderObject() case final RenderBox tabs
+        when tabs.hasSize) {
+      // The grid's top is its bar's while it is open.
+      final top = bar.localToGlobal(Offset.zero, ancestor: view).dy;
+      final hang = _tabsTop.value = _finding.value && top < tabs.size.height
+          ? top + found + tall
+          : tall;
+      // Where they hang from now, which the frame to come shows.
+      final left = tabs.localToGlobal(Offset.zero, ancestor: view).dx;
+      corner = grid.textRectOf(
+        view.localToGlobal(Offset(left, hang)) & tabs.size,
+      );
+    }
+    final whole =
+        down +
+        _pins.value.rows.fold(0.0, (sum, row) => sum + row.tall - row.left);
+    final was = _covered.value;
+    if (was.corner == corner && was.down == down && was.whole == whole) return;
+    _covered.value = (corner: corner, down: down, whole: whole, rides: rides);
   }
 
   /// Hands [event], a wheel's or a trackpad's over [ConversationView.tabs],
@@ -1115,10 +1264,11 @@ class _ConversationViewState extends State<ConversationView> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  /// Brings the entry a filtered page opened «Всё» at, or the summary
-  /// named ([ConversationView.shownAsked]), to the page's first line, a
-  /// few frames running: the first under the find bar when it is open, the
-  /// text's view standing under it. To its second under
+  /// Brings the entry a filtered page opened «Всё» at, or a press on the
+  /// header named ([_goPin]), to the page's first line under the header it
+  /// finds there ([_overLit]), a few frames running; far up a long
+  /// conversation, once its lines are counted up to it. The first under the
+  /// find bar when it is open, the text's view standing under it. To its second under
   /// [ConversationView.tabs], as the first entry stands at the page's
   /// start ([MdGridView.startLines]): the tabs over the first would hide
   /// its end (the owner's task 225, 2026-12-08). The bar's height taken
@@ -1130,17 +1280,46 @@ class _ConversationViewState extends State<ConversationView> {
     final page = _made;
     final lit = _litToPlace;
     if (grid == null || page == null || lit == null || !_readDone) return;
-    final entry = page.frames.indexWhere((frame) => frame.start == lit);
-    if (entry < 0 || --_litPlaces <= 0) _litToPlace = null;
-    if (entry < 0) return;
-    final at = grid.map([lit])?.at.single;
-    if (at != null) {
-      final tabs = widget.tabs == null ? 0.0 : _lineHeight(context);
-      grid.scrollTo(at - tabs);
+    if (!page.frames.any((frame) => frame.start == lit)) {
+      _litToPlace = null;
+      return;
     }
+    grid.count(lit);
+    final at = grid.map([lit])?.at.single;
+    // Not laid out yet: asked again as it is ([_moved]).
+    if (at == null) return;
+    if (--_litPlaces <= 0) _litToPlace = null;
+    grid.scrollTo(at - _overLit(at));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _askLit();
     });
+  }
+
+  /// How far under the page's top the entry [at] points down the text
+  /// stands clear of what hangs there: the header it finds over it, no row
+  /// of it on its way out, and a line for the tabs.
+  double _overLit(double at) {
+    final tabs = widget.tabs == null ? 0.0 : _lineHeight(context);
+    final top = _grid.currentState?.map(const [])?.top;
+    final cell = _pinWords?.cell.height;
+    if (top == null || cell == null) return tabs;
+    double under(int lines) =>
+        tabs + (lines == 0 ? 0 : lines * cell + ConversationPins.ruleHeight);
+    // The least that is room enough: with less, an entry stands in the
+    // header itself, or under rows the entries before it push out yet. As
+    // much of a row as the rule is thick is none of its words.
+    const gone = ConversationPins.ruleHeight + 0.5;
+    final most = ConversationPin.values.fold(0, (sum, pin) => sum + pin.most);
+    for (var lines = 0; lines < most; lines++) {
+      final over = under(lines);
+      final rows = _pinsAt(at - over - top).rows;
+      final tall = rows.fold(0.0, (sum, row) => sum + row.tall);
+      if (tall <= lines * cell + 0.5 &&
+          rows.every((row) => row.left < gone || row.left > row.tall - 0.5)) {
+        return over;
+      }
+    }
+    return under(most);
   }
 
   /// A line of the page, as its map counts them ([_HistoryMap.widthOf]).
@@ -1215,11 +1394,17 @@ class _ConversationViewState extends State<ConversationView> {
     }
     final source = _grid.currentState?.sourceAt(from);
     if (source == null) return;
+    _afterDoubleClick(() => _openWhole(source));
+  }
+
+  /// Does [press] once no second click may come after it ([_pressDown]); at
+  /// once when the host did not tell how long that is.
+  void _afterDoubleClick(VoidCallback press) {
     final wait = _doubleClick;
     if (wait == null || wait <= Duration.zero) {
-      _openWhole(source);
+      press();
     } else {
-      _pressWait = Timer(wait, () => _openWhole(source));
+      _pressWait = Timer(wait, press);
     }
   }
 
@@ -1808,7 +1993,6 @@ class _ConversationViewState extends State<ConversationView> {
   /// whole conversation's; the question of permission goes to the console
   /// ([ConversationView.onConsole]), where it is answered.
   void _openWhole(int source) {
-    final onWhole = widget.onWhole;
     final shown = _pageOf;
     final index = _entryAt(source);
     if (!mounted || shown == null || index == null) return;
@@ -1819,15 +2003,25 @@ class _ConversationViewState extends State<ConversationView> {
     }
     // Pressed beside an answer to it: nothing to open.
     if (entry.kind == ConversationEntryKind.permissionAnswers) return;
+    _openEntry(entry);
+  }
+
+  /// Tells the holder where [entry] stands in the whole conversation's
+  /// page, up to the end of [last], if given.
+  void _openEntry(ConversationEntry entry, {ConversationEntry? last}) {
+    final onWhole = widget.onWhole;
     if (onWhole == null) return;
     final all = _all;
-    final whole = all.indexWhere((each) => identical(each, entry));
+    int placeOf(ConversationEntry entry) =>
+        all.indexWhere((each) => identical(each, entry));
+    final whole = placeOf(entry);
     if (whole < 0) return;
+    final end = last == null ? whole : math.max(whole, placeOf(last));
     // Where an entry starts does not hang on its time, but does on the
     // signs of the ways to go on before it, as the whole page writes them,
     // and on the words in place of a picker's answer not sent.
     final summary = widget.session.summary;
-    final frames = conversationPage(
+    final page = conversationPage(
       all,
       time: (_) => '',
       unanswered: AppLocalizations.of(context)!.conversationPickerUnanswered,
@@ -1835,14 +2029,13 @@ class _ConversationViewState extends State<ConversationView> {
       drafts: summary?.drafts ?? const [],
       windowWays: _given.windowWays,
       packet: AppLocalizations.of(context)!.lineCommentsPacket,
-    ).frames;
-    onWhole(frames[whole].start);
+    );
+    onWhole(_rangeIn(page, whole, end));
   }
 
   @override
   void dispose() {
     widget.findAsked?.removeListener(_takeFind);
-    widget.shownAsked?.removeListener(_askShown);
     chosenWays.removeListener(_chose);
     permissionPresses.removeListener(_pressesChanged);
     _book.removeListener(_sentChanged);
@@ -1860,6 +2053,7 @@ class _ConversationViewState extends State<ConversationView> {
     _lostLaid.dispose();
     _finding.dispose();
     _tabsTop.dispose();
+    _pins.dispose();
     _covered.dispose();
     _leavePlace();
     super.dispose();
@@ -1912,7 +2106,6 @@ class _ConversationViewState extends State<ConversationView> {
   void initState() {
     super.initState();
     widget.findAsked?.addListener(_takeFind);
-    widget.shownAsked?.addListener(_askShown);
     chosenWays.addListener(_chose);
     permissionPresses.addListener(_pressesChanged);
     _book.addListener(_sentChanged);
@@ -1956,10 +2149,6 @@ class _ConversationViewState extends State<ConversationView> {
       old.findAsked?.removeListener(_takeFind);
       widget.findAsked?.addListener(_takeFind);
     }
-    if (old.shownAsked != widget.shownAsked) {
-      old.shownAsked?.removeListener(_askShown);
-      widget.shownAsked?.addListener(_askShown);
-    }
     if (old.trackerTasks != widget.trackerTasks) {
       old.trackerTasks?.removeListener(_tasksChanged);
       widget.trackerTasks?.addListener(_tasksChanged);
@@ -1996,45 +2185,6 @@ class _ConversationViewState extends State<ConversationView> {
         (_readFailed && !identical(old.session, widget.session))) {
       _read();
     }
-  }
-
-  /// Shows the entry [ConversationView.shownAsked] names once the page has
-  /// read its entries; a page without it lets the ask go all the same.
-  void _takeShown() {
-    final asked = widget.shownAsked;
-    final grid = _grid.currentState;
-    final page = _made;
-    final shown = _pageOf;
-    if (!mounted ||
-        asked == null ||
-        asked.value == null ||
-        grid == null ||
-        page == null ||
-        shown == null ||
-        !_readDone) {
-      return;
-    }
-    final show = asked.value!;
-    asked.value = null;
-    final index = show.indexIn(shown);
-    if (index == null || index >= page.frames.length) return;
-    final start = page.frames[index].start;
-    final end = show.endIn(shown, index);
-    _litToPlace = start;
-    _litPlaces = 3;
-    _askLit();
-    grid.light((
-      start: start,
-      end: end < page.frames.length ? page.frames[end].start : page.text.length,
-    ));
-  }
-
-  /// [_takeShown] at the end of the next frame, once the page is made of
-  /// what was read.
-  void _askShown() {
-    if (widget.shownAsked?.value == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _takeShown());
-    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// Opens the grid's find bar when [ConversationView.findAsked] says so
@@ -2125,7 +2275,6 @@ class _ConversationViewState extends State<ConversationView> {
     if (!_readDone) {
       _readDone = true;
       _askLit();
-      _askShown();
     }
     _readLast
       ..remove(mark.key)
@@ -2229,6 +2378,7 @@ class _ConversationViewState extends State<ConversationView> {
       notSent: words.conversationPermissionNotSent,
     );
     final shown = _filtered();
+    _takeSections();
     final chosen = _chosenNow();
     final blocked = _blockedNow();
     final working = agentAtWork(widget.session);
@@ -2394,38 +2544,196 @@ class _ConversationViewState extends State<ConversationView> {
   /// that a filter that shows nothing can be left.
   Widget _withTabs(Widget page) {
     final tabs = widget.tabs;
-    if (tabs == null) return page;
     // Laid out again, at another width too, they stand elsewhere over the
     // text with no scroll and no line wrapped to tell it: what they hide is
     // told the grid again (the review of task 225, round 2).
     return LayoutBuilder(
-      builder: (context, _) {
+      builder: (context, place) {
         _placeTabsLater();
+        _wordsFor(context, place);
         return Stack(
           fit: StackFit.expand,
           children: [
             KeyedSubtree(key: _underTabs, child: page),
-            ValueListenableBuilder(
-              valueListenable: _tabsTop,
-              builder: (context, top, _) => Positioned(
-                top: top,
-                right: DrawerLine.inset,
-                // A wheel and a trackpad over them scroll the page: «над
-                // вкладками не работает колесо» (the review of the owner's
-                // task 225).
-                child: Listener(
-                  onPointerSignal: _scrollThrough,
-                  onPointerPanZoomStart: _scrollThrough,
-                  onPointerPanZoomUpdate: _scrollThrough,
-                  onPointerPanZoomEnd: _scrollThrough,
-                  child: KeyedSubtree(key: _tabsKey, child: tabs),
+            _pinned(),
+            if (tabs != null)
+              ValueListenableBuilder(
+                valueListenable: _tabsTop,
+                builder: (context, top, _) => Positioned(
+                  top: top,
+                  right: DrawerLine.inset,
+                  // A wheel and a trackpad over them scroll the page: «над
+                  // вкладками не работает колесо» (the review of the owner's
+                  // task 225).
+                  child: Listener(
+                    onPointerSignal: _scrollThrough,
+                    onPointerPanZoomStart: _scrollThrough,
+                    onPointerPanZoomUpdate: _scrollThrough,
+                    onPointerPanZoomEnd: _scrollThrough,
+                    child: KeyedSubtree(key: _tabsKey, child: tabs),
+                  ),
                 ),
               ),
-            ),
           ],
         );
       },
     );
+  }
+
+  /// Takes the header's words as wide as [place] has the page.
+  void _wordsFor(BuildContext context, BoxConstraints place) {
+    final words = AppLocalizations.of(context)!;
+    final paint = MdPaint.of(context, claudeLinks: true);
+    final scaler = MediaQuery.textScalerOf(context);
+    final cell = MdGlyphs.cellFor(paint, scaler);
+    final width = place.maxWidth - _HistoryMap.roomOf(context);
+    // On a low page a line is left clear under the find bar, the header and
+    // the tabs, for a match found to be brought out from under them.
+    final most = math.min(
+      place.maxHeight / 2,
+      place.maxHeight -
+          MdFindBar.height -
+          (widget.tabs == null ? 0 : DrawerLine.handleHeight) -
+          cell.height,
+    );
+    final style = ConsoleFont.of(context)
+        .toTextStyle()
+        .copyWith(letterSpacing: 0);
+    // The page's day: at midnight both say «вчера» ([_pageDay]).
+    final now = DateTime.now();
+    final day = DateTime(now.year, now.month, now.day);
+    final was = _pinWords;
+    if (was != null &&
+        identical(was.sections, _sections) &&
+        was.width == width &&
+        was.most == most &&
+        was.day == day &&
+        was.locale == words.localeName &&
+        was.style == style &&
+        was.scaler == scaler) {
+      return;
+    }
+    final waiting = Set<ConversationEntry>.identity()
+      ..addAll(_book.of(_sentKey).map((each) => each.entry))
+      ..addAll(_held);
+    _pinWords = ConversationPinWords(
+      entries: _all,
+      sections: _sections,
+      picture: words.trackerPicture,
+      quiet: waiting.contains,
+      time: (at) => formatTimeNear(words, at, now: now),
+      day: day,
+      locale: words.localeName,
+      style: style,
+      scaler: scaler,
+      cell: cell,
+      width: width,
+      most: most,
+    );
+  }
+
+  /// The header stuck over the page's top, under the find bar.
+  Widget _pinned() => Positioned(
+    left: 0,
+    right: _HistoryMap.roomOf(context),
+    top: 0,
+    child: Listener(
+      onPointerSignal: _scrollThrough,
+      onPointerPanZoomStart: _scrollThrough,
+      onPointerPanZoomUpdate: _scrollThrough,
+      onPointerPanZoomEnd: _scrollThrough,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([_pins, _finding]),
+        builder: (context, _) {
+          final pins = _pins.value;
+          // Its rows are places in the conversation they were counted in:
+          // a page of another one is laid out before they are counted anew.
+          final counted = pins.words, now = _pinWords;
+          final words =
+              counted == null || identical(counted.sections, now?.sections)
+              ? now
+              : counted;
+          if (words == null || pins.rows.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          final brightness = Theme.of(context).brightness;
+          final inks = _inks(brightness);
+          final ground = panelGround(brightness);
+          return Padding(
+            padding: EdgeInsets.only(
+              top: _finding.value ? MdFindBar.height : 0,
+            ),
+            child: ConversationPins(
+              stuck: pins.stuck,
+              rows: pins.rows,
+              words: words,
+              paint: MdPaint(
+                brightness,
+                font: ConsoleFont.of(context),
+                claudeLinks: true,
+                frameInks: inks,
+              ),
+              inks: inks,
+              links: widget.links,
+              folder: widget.session.cwd,
+              held: widget.heldTasks,
+              ground: ground,
+              rule: widget.edge ?? inks.said,
+              selection: WordsSelectionScope.maybeOf(context),
+              onDown: _pressDown,
+              onMove: _pressMove,
+              onUp: _pinUp,
+              onCancel: () => _pressFrom = null,
+            ),
+          );
+        },
+      ),
+    ),
+  );
+
+  /// The press on the header's [row] let go: brings its entry, unless it
+  /// was dragged over the words or a second press soon after chooses one, as
+  /// on a filtered page ([_pressUp]).
+  void _pinUp(int row, PointerUpEvent event) {
+    final from = _pressFrom;
+    _pressFrom = null;
+    if (from == null || _farFrom(from, event.position)) return;
+    final entries = _pins.value.words?.entries;
+    if (entries == null || row >= entries.length) return;
+    final entry = entries[row];
+    _afterDoubleClick(() => _goPin(entry));
+  }
+
+  /// Brings [entry], one of the header's, under the header it finds there
+  /// and lights it up, a picker's answer with its question and the other
+  /// answers; a page that leaves it out opens the whole one at it.
+  void _goPin(ConversationEntry entry) {
+    final grid = _grid.currentState;
+    final page = _made;
+    final shown = _pageOf;
+    final all = _all;
+    // The conversation may have been read anew since the press.
+    final row = _places[entry] ?? all.indexOf(entry);
+    if (!mounted || grid == null || page == null || shown == null || row < 0) {
+      return;
+    }
+    final run = _sections.runs[row];
+    final from = run != null && _answersAt(all, row) ? row - 1 : row;
+    final to = run?.last ?? row;
+    int indexOf(int place) =>
+        shown.indexWhere((each) => identical(each, all[place]));
+    var first = indexOf(from);
+    if (first < 0) first = indexOf(row);
+    if (first < 0) {
+      _openEntry(all[from], last: all[to]);
+      return;
+    }
+    act(const Act(OwnerAction.conversationView, what: ActOf.entry));
+    final range = _rangeIn(page, first, math.max(first, indexOf(to)));
+    _litToPlace = range.start;
+    _litPlaces = 3;
+    _askLit();
+    grid.light(range);
   }
 
   /// [page] with the picker the session waits on under it, in sight
@@ -2520,7 +2828,14 @@ class _ConversationViewState extends State<ConversationView> {
                           _moved.value++;
                           return false;
                         },
-                        child: _page(page),
+                        // Not told of a match its layout brings into sight.
+                        child: NotificationListener<ScrollUpdateNotification>(
+                          onNotification: (_) {
+                            _scrolled = true;
+                            return false;
+                          },
+                          child: _page(page),
+                        ),
                       ),
                     ),
                     _HistoryMap(
@@ -2559,16 +2874,11 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// The entry of [page] starting at [_litOnOpen], whole; null with none.
   MdRange? _flashOf(({String text, List<MdFrame> frames}) page) {
-    final start = _litOnOpen;
-    if (start == null) return null;
-    final index = page.frames.indexWhere((frame) => frame.start == start);
-    if (index < 0) return null;
-    return (
-      start: start,
-      end: index + 1 < page.frames.length
-          ? page.frames[index + 1].start
-          : page.text.length,
-    );
+    final lit = _litOnOpen;
+    if (lit == null || !page.frames.any((frame) => frame.start == lit.start)) {
+      return null;
+    }
+    return (start: lit.start, end: math.min(lit.end, page.text.length));
   }
 
   Widget _page(({String text, List<MdFrame> frames}) page) => LayoutBuilder(
@@ -2874,7 +3184,7 @@ class _ConversationViewState extends State<ConversationView> {
   Widget _gridOf(
     ({String text, List<MdFrame> frames}) page,
     BoxConstraints place,
-    Rect? covered,
+    _Cover covered,
   ) => MdGridView(
     key: _grid,
     text: page.text,
@@ -2911,8 +3221,11 @@ class _ConversationViewState extends State<ConversationView> {
     startLines: 1,
     endLines: _AgentState.lines,
     endRoom: _AgentState.room,
-    // A match found under the tabs is brought out of them.
-    covered: covered,
+    // A match found under the tabs or the header is brought out of them.
+    covered: covered.corner,
+    coveredDown: covered.down,
+    coveredWhole: covered.whole,
+    coverRides: covered.rides,
     // The map's window shows where the page stands.
     scrollbar: false,
     findable: true,
@@ -3011,6 +3324,16 @@ typedef _Mark = ({
   bool beside,
 });
 
+/// What hides the page's text ([_ConversationViewState._covered]).
+typedef _Cover = ({Rect? corner, double down, double whole, bool rides});
+
+/// The rows of the page's header, and the words they are places in.
+typedef _Pins = ({
+  ConversationPinWords? words,
+  ConversationStuck stuck,
+  List<ConversationPinned> rows,
+});
+
 /// The map's strokes where the map draws them, whether each is drawn, the
 /// part of the page in sight, and where the page stands on the map.
 typedef _Scaled = ({
@@ -3057,6 +3380,10 @@ class _HistoryMap extends StatelessWidget {
   /// ground: «сделай линию Задачи на карте ярче» (the owner, 2026-11-26),
   /// where it was the band's ground.
   final Color taskLine;
+
+  /// What the map takes from the page's width, its line with it.
+  static double roomOf(BuildContext context) =>
+      widthOf(context) + MdPageMap.rule;
 
   /// How wide the map is: a character of the page, «ширину minimap
   /// выровняй по ширине символов истории» (the owner, 2026-11-15), «сделай
@@ -3298,13 +3625,13 @@ class _HistoryMap extends StatelessWidget {
 Color historyStepGround(Brightness brightness, Color task) =>
     Color.lerp(answerGround(brightness), task, 0.5)!;
 
-/// The words of History's tasks and steps, and of the summary's: the
-/// tasks' [words] a third of the way to the console's ground, «у Задач
+/// The words of History's tasks and steps, on the page and in its header:
+/// the tasks' [words] a third of the way to the console's ground, «у Задач
 /// цвет должен быть тусклее» (the owner, 2026-11-27).
 Color historyTaskWords(Brightness brightness, Color words) =>
     Color.lerp(words, consoleTheme(brightness).background, 0.2)!;
 
-/// The words of History's steps («Сейчас»), and of the summary's: as the
+/// The words of History's steps («Сейчас»), there and there: as the
 /// steps' times were, the tasks' words of before (0.35 of the way to the
 /// ground) at 0.7 over it. «сделай "Сейчас" как сейчас время у Сейчас»
 /// (the owner, 2026-11-27).
@@ -3506,7 +3833,7 @@ class ConversationToEnd extends StatelessWidget {
 /// what it does now behind `◇` on a quieter one ([MdGround]), as «История
 /// 2» draws them. Each one's [time]
 /// on the right of its first line, and lines broken where they were
-/// written, as the summary field breaks them. The owner's word of
+/// written. The owner's word of
 /// 2026-11-12: «ответы начинаются с большой круглой точки как в claude»,
 /// «промпты с какой-то специальной стрелки вправо как в claude. фон как
 /// сейчас у промпта в сводке», «ещё нужно добавить Сейчас и Задача», and
@@ -3535,7 +3862,7 @@ class ConversationToEnd extends StatelessWidget {
 /// написать» (the owner's task 209, 2026-12-10).
 ///
 /// The ways to go on the session gave stand behind `›`, a line each, with
-/// no time, as the field under the console has them: «добавь подсказки в
+/// no time: «добавь подсказки в
 /// историю. после выбора подсказки помечай тусклым. когда агент уйдёт
 /// работать, все помечай тусклым, но не удаляй из истории» (the owner,
 /// 2026-11-26). A way [chosen] is quiet; all of them once the agent is
@@ -3652,7 +3979,7 @@ class ConversationToEnd extends StatelessWidget {
         if (!command && numbered != null) {
           numbered.add((start, start + said.text.length));
         }
-        // On the summary's ground ([conversationPageInks]): «промптам
+        // On the panels' ground ([conversationPageInks]): «промптам
         // добавь фон как у сводки» (the owner, 2026-11-29), where the ways
         // to go on, in the same colour, were taken for prompts. On no
         // ground from 2026-11-27, «сделай в беседе вид промптов как
@@ -4337,100 +4664,6 @@ final _nameMark = RegExp(
   r'''[!"$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]|#(?![1-9])''',
 );
 
-/// Whether the entry of [shown] at [index] is a prompt of the summary's:
-/// the owner's message, as the helper takes it into the summary. A line the
-/// window typed or a command is none ([ConversationEntry.notInTheSummary]);
-/// a picker's answer is, whatever its words ([_pickedAt]).
-bool _summarysPrompt(List<ConversationEntry> shown, int index) =>
-    shown[index].kind == ConversationEntryKind.prompt &&
-    (!shown[index].notInTheSummary || _pickedAt(shown, index));
-
-/// An entry of the conversation the summary over History names, for its
-/// page to show ([ConversationView.shownAsked]): the first of the agent's
-/// answers since the owner's last prompt, the latest task, or a prompt of
-/// the owner's. The prompts the summary does not have are counted as none
-/// ([_summarysPrompt]).
-@immutable
-final class ConversationShow {
-  const ConversationShow.prompt([this.back = 0])
-    : kind = ConversationEntryKind.prompt;
-  const ConversationShow._(this.kind) : back = 0;
-
-  static const answers = ConversationShow._(ConversationEntryKind.answer);
-  static const task = ConversationShow._(ConversationEntryKind.task);
-
-  /// The kind of the entry: a page whose filter leaves it out gives way to
-  /// one that shows it.
-  final ConversationEntryKind kind;
-
-  /// Of a prompt, how many prompts after it: none, the last.
-  final int back;
-
-  /// Its index in [shown]; null when [shown] has none.
-  int? indexIn(List<ConversationEntry> shown) {
-    switch (kind) {
-      case ConversationEntryKind.answer:
-        // The owner's: a line of the window or a command clears no answer
-        // of the summary's ([ConversationEntry.notInTheSummary]).
-        var prompt = shown.length - 1;
-        while (prompt >= 0 && !_summarysPrompt(shown, prompt)) {
-          prompt--;
-        }
-        for (var index = prompt + 1; index < shown.length; index++) {
-          // The turn's first text: where its answer starts.
-          if (shown[index].kind
-              case ConversationEntryKind.answer ||
-                  ConversationEntryKind.interim) {
-            return index;
-          }
-        }
-        return null;
-      default:
-        var left = back;
-        for (var index = shown.length - 1; index >= 0; index--) {
-          if (shown[index].kind != kind ||
-              kind == ConversationEntryKind.prompt &&
-                  !_summarysPrompt(shown, index)) {
-            continue;
-          }
-          // A picker's answers, each under its question, are one message
-          // of the summary's, from the picker's first question on.
-          var first = index;
-          if (_answersAt(shown, index)) {
-            while (first > 0 &&
-                shown[first - 1].at == shown[index].at &&
-                _pickerOf(shown, first - 1)) {
-              first--;
-            }
-          }
-          if (left-- == 0) return first;
-          index = first;
-        }
-        return null;
-    }
-  }
-
-  /// Where the entry [indexIn] found at [index] of [shown] ends: after it,
-  /// or, a picker's first question, after the picker's last answer.
-  int endIn(List<ConversationEntry> shown, int index) {
-    var end = index + 1;
-    if (shown[index].kind != ConversationEntryKind.question) return end;
-    while (end < shown.length &&
-        shown[end].at == shown[index].at &&
-        _pickerOf(shown, end)) {
-      end++;
-    }
-    return end;
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is ConversationShow && other.kind == kind && other.back == back;
-
-  @override
-  int get hashCode => Object.hash(kind, back);
-}
-
 /// [entries] with each turn Claude Code cut ([ConversationEntryKind.cut])
 /// an error that ended it ([ConversationEntryKind.failure]), red, in the
 /// [words] the window says who cut it with, of the kind the helper kept:
@@ -4868,8 +5101,8 @@ MdFrameInks conversationInks(
   DrawerLineColours? history,
   required DrawerLineColours tasks,
 }) => (
-  // The prompt on no band, in History's line's colour, as the summary
-  // draws it: «сделай в беседе вид промптов как в сводке» (the owner,
+  // The prompt on no band, in History's line's colour, as the
+  // summary of before task 614 drew it: «сделай в беседе вид промптов как в сводке» (the owner,
   // 2026-11-27). The band stays the map's.
   said: history?.line ?? consoleTheme(brightness).foreground,
   saidGround: history?.fill ?? promptGround(brightness),
@@ -4892,8 +5125,8 @@ final _lostInk = mdAnsiInk((
   flags: 0,
 ));
 
-/// [inks] as the page draws its frames: the owner's words on the summary
-/// field's ground ([SessionWordsField]), the side panels', «промптам добавь
+/// [inks] as the page draws its frames: the owner's words on the ground
+/// of the plates and the header over it, the side panels', «промптам добавь
 /// фон как у сводки» (the owner, 2026-11-29). The map keeps [inks]' own,
 /// History's band.
 MdFrameInks conversationPageInks(MdFrameInks inks, Brightness brightness) => (

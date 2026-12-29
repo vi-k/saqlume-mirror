@@ -619,7 +619,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
 
   /// [value], a draft's, into the field. The owner chose nothing in it now,
   /// and the tree may be being built: what it has chosen is told after the
-  /// frame, and takes no choice from the page or the summary.
+  /// frame, and takes no choice from the page or what is over it.
   void _restore(TextEditingValue value) {
     _chose = FieldChose.isChoice(value.selection);
     _put(value);
@@ -632,7 +632,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     }
   }
 
-  /// The page or the summary chose: the field's choice lets go.
+  /// The page or what is over it chose: the field's choice lets go.
   void _letChoiceGo() {
     if (!mounted) return;
     final selection = _text.selection;

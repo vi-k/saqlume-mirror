@@ -279,13 +279,8 @@ void main() {
       ...agentSessionJson(),
       'summary': {
         'now': 'пишу тест',
-        'ask': 'добавь промпт',
-        'ask_before': 'Сначала это.',
-        'answers': [
-          {'text': 'Добавил.', 'at': '2026-11-06T13:40:00.000Z'},
-        ],
         'at': '2026-11-06T13:40:00.000Z',
-        'ask_at': '2026-11-06T13:39:00.000Z',
+        'now_at': '2026-11-06T13:39:00.000Z',
       },
     });
 
@@ -293,16 +288,8 @@ void main() {
       session.summary,
       SessionSummary(
         now: 'пишу тест',
-        ask: 'добавь промпт',
-        askBefore: 'Сначала это.',
-        answers: [
-          SessionAnswer(
-            text: 'Добавил.',
-            at: DateTime.utc(2026, 11, 6, 13, 40),
-          ),
-        ],
         at: DateTime.utc(2026, 11, 6, 13, 40),
-        askAt: DateTime.utc(2026, 11, 6, 13, 39),
+        nowAt: DateTime.utc(2026, 11, 6, 13, 39),
       ),
     );
     expect(AgentSession.fromJson(agentSessionJson()).summary, isNull);
@@ -421,22 +408,6 @@ void main() {
         ),
       ),
     );
-  });
-
-  /// The helper keeps the messages before the latest apart by the record
-  /// separator: «промпты между собой фоном не объединяй. пусть будет видно,
-  /// что это разные промпты» (the owner, 2026-11-11). A book glued before
-  /// that, by paragraphs, gives one.
-  test('the messages before the latest are read one by one', () {
-    SessionSummary before(String? text) =>
-        SessionSummary(ask: 'последнее', askBefore: text, at: DateTime(2026));
-    expect(before('первое\u001Eвторое\n\nабзац').asksBefore, [
-      'первое',
-      'второе\n\nабзац',
-    ]);
-    expect(before('…хвост\u001E\u001Eвторое').asksBefore, ['…хвост', 'второе']);
-    expect(before('первое\n\nвторое').asksBefore, ['первое\n\nвторое']);
-    expect(before(null).asksBefore, isEmpty);
   });
 
   /// Both halves ship in one bundle, so a word this build has never seen is a

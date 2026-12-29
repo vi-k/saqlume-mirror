@@ -59,8 +59,8 @@ void main() {
     ),
     'lib/console/picker_card.dart': (1, 'a row of the picker'),
     'lib/console/session_words.dart': (
-      2,
-      'the count of answers, a link; a suggestion, lit by its own ground',
+      1,
+      'a suggestion, lit by its own ground',
     ),
     'lib/panel/blocks/git_block.dart': (1, 'a link to a pull request'),
     'lib/panel/compact_block.dart': (

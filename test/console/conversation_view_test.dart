@@ -10,6 +10,7 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/chosen_ways.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/conversation_pins.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
     show ConversationPrompt;
 import 'package:saqlume/console/conversation_view.dart';
@@ -39,7 +40,8 @@ import 'package:saqlume/markdown/md_doc.dart'
 import 'package:saqlume/markdown/md_find_bar.dart' show MdFindBar;
 import 'package:saqlume/markdown/md_glyphs.dart' show MdGlyphs, MdPaint;
 import 'package:saqlume/markdown/md_grid_view.dart';
-import 'package:saqlume/markdown/md_inline.dart' show MdInk, mdPlain, mdRuns;
+import 'package:saqlume/markdown/md_inline.dart'
+    show MdInk, MdRange, mdPlain, mdRuns;
 import 'package:saqlume/markdown/md_layout.dart' show MdLayout;
 import 'package:saqlume/markdown/md_map.dart';
 import 'package:saqlume/tracker/tracker_book.dart' show trackerToldMark;
@@ -86,9 +88,8 @@ void main() {
     DrawerLineColours? colours,
     DrawerLineColours? tasks,
     HistoryFilter filter = HistoryFilter.all,
-    ValueChanged<int>? onWhole,
-    int? lit,
-    ValueNotifier<ConversationShow?>? shownAsked,
+    ValueChanged<MdRange>? onWhole,
+    MdRange? lit,
     ConversationTasks? trackerTasks,
     HeldTasks? heldTasks,
     ConsoleLinks? ownLinks,
@@ -118,7 +119,6 @@ void main() {
       filter: filter,
       onWhole: onWhole,
       lit: lit,
-      shownAsked: shownAsked,
       trackerTasks: trackerTasks,
       heldTasks: heldTasks,
       onConsole: onConsole,
@@ -2038,67 +2038,6 @@ void main() {
     });
   }
 
-  /// «при нажатии на ответы переместить на первый ответ» (the owner,
-  /// 2026-11-28): asked from the summary's «ответов: N», the page takes the
-  /// first answer since the owner's last message to its first line and
-  /// lights it up, as the map's press on an entry with another filter does.
-  testWidgets('asked for the answers, the page takes the first since the '
-      'last prompt to its top and lights it', (tester) async {
-    final said = [
-      ConversationEntry(
-        kind: ConversationEntryKind.prompt,
-        text: 'первый вопрос',
-        at: DateTime.utc(2026, 11, 12, 9),
-      ),
-      for (var i = 0; i < 10; i++)
-        ConversationEntry(
-          kind: ConversationEntryKind.answer,
-          text: 'прежний ответ $i',
-          at: DateTime.utc(2026, 11, 12, 9, i),
-        ),
-      ConversationEntry(
-        kind: ConversationEntryKind.prompt,
-        text: 'последний вопрос',
-        at: DateTime.utc(2026, 11, 12, 10),
-      ),
-      for (var i = 0; i < 40; i++)
-        ConversationEntry(
-          kind: ConversationEntryKind.answer,
-          text: 'ответ $i',
-          at: DateTime.utc(2026, 11, 12, 10, i),
-        ),
-    ];
-    final asked = ValueNotifier<ConversationShow?>(null);
-    addTearDown(asked.dispose);
-    await show(tester, said: said, shownAsked: asked);
-    final position = scrolled(tester);
-    expect(position.pixels, textEnd(tester), reason: 'at its end');
-    final grid = mdGridUnder(tester, find.byType(MdGridView));
-    expect(grid.flash, isNull);
-
-    asked.value = ConversationShow.answers;
-    await tester.pump();
-    await tester.pump();
-    expect(asked.value, isNull, reason: 'taken');
-    final view = tester.widget<MdGridView>(find.byType(MdGridView));
-    final first = view.frames[12].start;
-    expect(grid.flash, (start: first, end: view.frames[13].start));
-    expect(
-      view.text.substring(first, view.frames[13].start),
-      contains('ответ 0'),
-    );
-    final at = tester
-        .state<MdGridViewState>(find.byType(MdGridView))
-        .map([first])!
-        .at
-        .single!;
-    expect(position.pixels, moreOrLessEquals(at), reason: 'its first line');
-    expect(at, lessThan(textEnd(tester)), reason: 'up from the end');
-    await tester.pump();
-    expect(position.pixels, moreOrLessEquals(at), reason: 'stays there');
-    expect(jump, findsOneWidget);
-  });
-
   testWidgets('a long page fills its place', (tester) async {
     await show(tester);
     expect(
@@ -2119,41 +2058,12 @@ void main() {
 
   // TODO.md, the owner's, 2026-11-15: «у истории сделать mini-map справа.
   // задача: быстро переходить по промптам и сводкам из set_summary».
-  // «в сводке беседы Задачу и Промпты сделай ссылками» (the owner,
-  // 2026-11-29).
-  test('the summary names the latest task, a prompt from the end, the first '
-      'answer since the last prompt', () {
-    ConversationEntry entry(ConversationEntryKind kind, String text) =>
-        ConversationEntry(kind: kind, text: text, at: DateTime.utc(2026));
-    final said = [
-      entry(ConversationEntryKind.task, 'старая задача'),
-      entry(ConversationEntryKind.prompt, 'первый'),
-      entry(ConversationEntryKind.answer, 'ответ один'),
-      entry(ConversationEntryKind.task, 'задача'),
-      entry(ConversationEntryKind.prompt, 'второй'),
-      entry(ConversationEntryKind.prompt, 'третий'),
-      entry(ConversationEntryKind.answer, 'ответ два'),
-      entry(ConversationEntryKind.answer, 'ответ три'),
-    ];
-    expect(ConversationShow.task.indexIn(said), 3);
-    expect(const ConversationShow.prompt().indexIn(said), 5);
-    expect(const ConversationShow.prompt(1).indexIn(said), 4);
-    expect(const ConversationShow.prompt(2).indexIn(said), 1);
-    expect(const ConversationShow.prompt(3).indexIn(said), isNull);
-    expect(ConversationShow.answers.indexIn(said), 6);
-    expect(ConversationShow.task.indexIn(said.sublist(1, 3)), isNull);
-    expect(const ConversationShow.prompt().endIn(said, 5), 6);
-  });
-
-  // The summary keeps the owner's messages alone: a line the window typed
-  // into the console, `Saqlume: …`, bare or as a tracker's event, and a
-  // command the owner ran, `!pwd`, are neither among its prompts nor clear
-  // its answers (the helper's `isWindowsLine` and `takeOwnerCommands`). «в
-  // шапке Беседы есть последний промпт, который я отправил ... но при
-  // нажатии на него меня отправляет на промпт, отправленный saqlume» (the
-  // owner, 2026-12-16).
-  test("the summary's prompts and answers pass over the window's lines "
-      "and the commands", () {
+  // The owner's messages alone go into the header over the page and the
+  // summary the helper keeps: a line the window typed into the console,
+  // `Saqlume: …`, bare or as a tracker's event, and a command the owner
+  // ran, `!pwd`, are none (the helper's `isWindowsLine` and
+  // `takeOwnerCommands`).
+  test("the window's lines and the commands are not the owner's words", () {
     ConversationEntry entry(ConversationEntryKind kind, String text) =>
         ConversationEntry(kind: kind, text: text, at: DateTime.utc(2026));
     final said = [
@@ -2173,68 +2083,29 @@ void main() {
       entry(ConversationEntryKind.answer, 'ответ четыре'),
       entry(ConversationEntryKind.prompt, '!pwd'),
     ];
-    expect(const ConversationShow.prompt().indexIn(said), 2);
-    expect(const ConversationShow.prompt(1).indexIn(said), 0);
-    expect(const ConversationShow.prompt(2).indexIn(said), isNull);
-    expect(ConversationShow.answers.indexIn(said), 3);
     expect(
-      [for (final entry in said) entry.notInTheSummary],
+      [for (final entry in said) entry.notInTheHeader],
       [false, false, false, false, true, false, true, false, true],
     );
 
     // The helper trims the line whole: the mark with nothing after it is
     // the owner's.
     expect(
-      entry(ConversationEntryKind.prompt, 'Saqlume: ').notInTheSummary,
+      entry(ConversationEntryKind.prompt, 'Saqlume: ').notInTheHeader,
       isFalse,
     );
     expect(
       entry(
         ConversationEntryKind.prompt,
         '[event 3-1] Saqlume: ',
-      ).notInTheSummary,
+      ).notInTheHeader,
       isFalse,
     );
   });
 
-  // A picker's answer is the owner's message whatever the way chosen says:
-  // the summary has it, so the page counts it (codex's review, 2026-12-16).
-  test("a picker's answer in the window's words is the summary's prompt", () {
-    final picked = DateTime.utc(2026, 12, 16, 13);
-    ConversationEntry at(
-      ConversationEntryKind kind,
-      String text,
-      DateTime at,
-    ) => ConversationEntry(kind: kind, text: text, at: at);
-    final said = [
-      at(ConversationEntryKind.prompt, 'покажи пикер', DateTime.utc(2026)),
-      at(ConversationEntryKind.answer, 'Показываю.', DateTime.utc(2026)),
-      at(ConversationEntryKind.question, 'Какой?', picked),
-      at(ConversationEntryKind.prompt, 'Saqlume: test', picked),
-      at(ConversationEntryKind.answer, 'Принял.', picked),
-    ];
-    expect(const ConversationShow.prompt().indexIn(said), 2);
-    expect(const ConversationShow.prompt(1).indexIn(said), 0);
-    expect(ConversationShow.answers.indexIn(said), 4);
-  });
-
-  // «давай показывать весь текст хода» (the owner's task 340): «ответов: N»
-  // leads to the first text of the last turn shown as an answer, its short
-  // lines between calls passed over; the helper's new kinds are read in
-  // their places.
-  test('the answers start at the turn\'s first text shown as an answer', () {
-    ConversationEntry entry(ConversationEntryKind kind, String text) =>
-        ConversationEntry(kind: kind, text: text, at: DateTime.utc(2026));
-    final said = [
-      entry(ConversationEntryKind.prompt, 'сколько задач?'),
-      entry(ConversationEntryKind.aside, 'Читаю трекер.'),
-      entry(ConversationEntryKind.interim, 'Открытых задач — 14.'),
-      entry(ConversationEntryKind.aside, 'Обновляю строку.'),
-      entry(ConversationEntryKind.answer, 'Жду решения.'),
-    ];
-    expect(ConversationShow.answers.indexIn(said), 2);
-    expect(ConversationShow.answers.indexIn(said.sublist(0, 2)), isNull);
-    expect(const ConversationShow.prompt().endIn(said, 0), 1);
+  // «давай показывать весь текст хода» (the owner's task 340): the helper's
+  // new kinds are read in their places.
+  test("the kinds of a turn's texts are read in their places", () {
     expect(
       conversationEntriesInPlace({
         'entries': [
@@ -2246,34 +2117,6 @@ void main() {
     );
     expect(HistoryFilter.prompts.shows(ConversationEntryKind.aside), isFalse);
     expect(HistoryFilter.tasks.shows(ConversationEntryKind.interim), isFalse);
-  });
-
-  // The summary has a picker's answer one message of the owner's, and the
-  // page its answers each under its question (task 75, 2026-12-03): the
-  // whole picker is the one prompt, from its first question to its last
-  // answer.
-  test('a picker\'s answers under their questions are one prompt of the '
-      'summary\'s', () {
-    final picked = DateTime.utc(2026, 12, 3, 13, 33);
-    ConversationEntry at(
-      ConversationEntryKind kind,
-      String text,
-      DateTime at,
-    ) => ConversationEntry(kind: kind, text: text, at: at);
-    final said = [
-      at(ConversationEntryKind.prompt, 'покажи пикер', DateTime.utc(2026)),
-      at(ConversationEntryKind.question, 'Первый?', picked),
-      at(ConversationEntryKind.prompt, 'Да', picked),
-      at(ConversationEntryKind.question, 'Второй?', picked),
-      at(ConversationEntryKind.prompt, 'Нет', picked),
-      at(ConversationEntryKind.answer, 'Принял.', picked),
-    ];
-    expect(const ConversationShow.prompt().indexIn(said), 1);
-    expect(const ConversationShow.prompt().endIn(said, 1), 5);
-    expect(const ConversationShow.prompt(1).indexIn(said), 0);
-    expect(const ConversationShow.prompt().endIn(said, 0), 1);
-    expect(const ConversationShow.prompt(2).indexIn(said), isNull);
-    expect(ConversationShow.answers.indexIn(said), 5);
   });
 
   group('the map', () {
@@ -5295,7 +5138,7 @@ void main() {
         final start = frames(tester).last.start;
         expect(text(tester).substring(start), 'продолжи');
 
-        final told = <int>[];
+        final told = <MdRange>[];
         await tester.pumpWidget(const SizedBox());
         await show(
           tester,
@@ -5312,7 +5155,7 @@ void main() {
           kind: PointerDeviceKind.mouse,
         );
         await tester.pump();
-        expect(told, [start]);
+        expect(told.map((entry) => entry.start), [start]);
       });
 
       /// The inks of the ways at [frame] of the page, a way each, as they
@@ -5543,6 +5386,7 @@ void main() {
           ],
           of: listed,
           prompt: keys,
+          height: 600,
         );
         expect(inksOf(tester, 4), [fresh, fresh]);
 
@@ -5992,7 +5836,7 @@ void main() {
 
     testWidgets('a click on an entry tells where it starts in the whole '
         'conversation', (tester) async {
-      final told = <int>[];
+      final told = <MdRange>[];
       await show(
         tester,
         said: mixed,
@@ -6007,18 +5851,21 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await tester.pump();
-      expect(told, [whole.frames[3].start]);
+      expect(told.map((entry) => entry.start), [whole.frames[3].start]);
       await tester.tapAt(
         Offset(grid.center.dx, grid.top + 2),
         kind: PointerDeviceKind.mouse,
       );
       await tester.pump();
-      expect(told, [whole.frames[3].start, whole.frames[1].start]);
+      expect(told.map((entry) => entry.start), [
+        whole.frames[3].start,
+        whole.frames[1].start,
+      ]);
     });
 
     testWidgets('a drag chooses words and tells nothing; the whole '
         'conversation takes no clicks', (tester) async {
-      final told = <int>[];
+      final told = <MdRange>[];
       await show(
         tester,
         said: mixed,
@@ -6056,7 +5903,7 @@ void main() {
           null,
         ),
       );
-      final told = <int>[];
+      final told = <MdRange>[];
       await show(
         tester,
         said: mixed,
@@ -7175,7 +7022,7 @@ void main() {
         tester,
       ) async {
         var consoles = 0;
-        final whole = <int>[];
+        final whole = <MdRange>[];
         await show(
           tester,
           said: said,
@@ -7727,7 +7574,7 @@ void main() {
     ) async {
       final red = picture('red.png', 120, 60);
       final opened = <String>[];
-      final whole = <int>[];
+      final whole = <MdRange>[];
       await show(
         tester,
         of: sized(1),
@@ -7840,6 +7687,699 @@ void main() {
       final narrow = frames(tester).single.room;
       expect(narrow, lessThan(wide));
       expect(narrow, greaterThan(0));
+    });
+  });
+
+  // «нужна не текущая задача, а та задача, которой принадлежит переписка
+  // в окне истории. у сливеров есть возможность строку списка делать
+  // заголовком. вот это нужно» (the owner, 2026-11-22); «надо вернуть его
+  // вместо нынешней сводки» (task 614, 2026-12-29).
+  group('pins', () {
+    const task = ConversationEntryKind.task;
+    const step = ConversationEntryKind.now;
+    const prompt = ConversationEntryKind.prompt;
+    const answer = ConversationEntryKind.answer;
+    final pins = find.byWidgetPredicate(
+      (widget) => switch (widget.key) {
+        ValueKey<String>(:final value) => RegExp(
+          r'^conversation-pin-\w+-\d+$',
+        ).hasMatch(value),
+        _ => false,
+      },
+    );
+    final rule = find.byKey(const ValueKey('conversation-pins-rule'));
+    final page = find.byType(MdGridView);
+    Finder pin(ConversationPin pin, [int index = 0]) =>
+        find.byKey(conversationPinKey(pin, index));
+
+    /// What each row of the header says: its sign, words and time.
+    List<String> header(WidgetTester tester) => [
+      for (final row in pins.evaluate())
+        [
+          for (final text in tester.widgetList<Text>(
+            find.descendant(
+              of: find.byWidget(row.widget),
+              matching: find.byType(Text),
+            ),
+          ))
+            (text.data ?? text.textSpan!.toPlainText()).replaceAll(
+              '\u2060',
+              '',
+            ),
+        ].join(' '),
+    ];
+
+    ConversationEntry said(
+      ConversationEntryKind kind,
+      String text,
+      int minute,
+    ) => ConversationEntry(
+      kind: kind,
+      text: text,
+      at: DateTime.utc(2026, 11, 12, 8, minute),
+    );
+    List<ConversationEntry> answers(String of, int from) => [
+      for (var i = 0; i < 40; i++) said(answer, '$of $i', from + i),
+    ];
+    // 0 the prompt, 1 a task, 2 its step, 3–42 their answers; 43 the next
+    // prompt, 44 its task, 45 its step, 46–85 theirs.
+    final two = [
+      said(prompt, 'почини панель', 0),
+      said(task, 'Чиню панель', 1),
+      said(step, 'читаю тесты', 2),
+      ...answers('панель', 3),
+      said(prompt, 'почини окно', 60),
+      said(task, 'Чиню окно', 61),
+      said(step, 'читаю окно', 62),
+      ...answers('окно', 63),
+    ];
+
+    MdGridViewState gridOf(WidgetTester tester) =>
+        tester.state<MdGridViewState>(page);
+    double cellOf(WidgetTester tester) =>
+        mdGridUnder(tester, page).cellSize.height;
+    List<MdFrame> framesOf(WidgetTester tester) =>
+        tester.widget<MdGridView>(page).frames;
+
+    /// How far down the page the first line of its [entry]th stands.
+    double lineOf(WidgetTester tester, int entry) {
+      final start = framesOf(tester)[entry].start;
+      return gridOf(tester).linesBetween(start, start)!.top;
+    }
+
+    /// Where the header ends, from the page's top; 0 with none.
+    double headerOf(WidgetTester tester) => rule.evaluate().isEmpty
+        ? 0
+        : tester.getRect(rule).bottom - tester.getRect(page).top;
+
+    Future<void> frames(WidgetTester tester, [int count = 4]) async {
+      for (var i = 0; i < count; i++) {
+        await tester.pump();
+      }
+    }
+
+    /// The page scrolled for its [entry]th to stand [down] points down it.
+    Future<void> scrollTo(WidgetTester tester, int entry, double down) async {
+      final grid = gridOf(tester);
+      grid.count(framesOf(tester)[entry].start);
+      await tester.pump(Duration.zero);
+      final position = scrolled(tester);
+      position.jumpTo(position.pixels + lineOf(tester, entry) - down);
+      await frames(tester);
+    }
+
+    /// [flashTime] run to its end, no timer left behind.
+    Future<void> dark(WidgetTester tester) =>
+        tester.pump(MdGridViewState.flashTime);
+
+    testWidgets('there is none while all is in sight', (tester) async {
+      await show(tester, said: two.take(4).toList());
+      await frames(tester);
+      expect(header(tester), isEmpty);
+      expect(rule, findsNothing);
+    });
+
+    testWidgets('all said since a prompt after an answer sticks in the order '
+        'it came, each with its sign and time', (tester) async {
+      await show(tester, said: two);
+      await frames(tester);
+      expect(header(tester), [
+        contains('❯ почини окно'),
+        startsWith('◆ Чиню окно'),
+        startsWith('◇ читаю окно'),
+        startsWith('⏺ окно'),
+        startsWith('⏺ окно'),
+        startsWith('⏺ окно'),
+      ]);
+      final times = framesOf(tester);
+      expect(header(tester).first, endsWith(times[43].aside!));
+      expect(header(tester)[1], endsWith(times[44].aside!));
+      // One under another from the page's top, a line each.
+      final rows = [
+        for (final row in pins.evaluate())
+          tester.getRect(find.byWidget(row.widget)),
+      ];
+      final top = tester.getRect(page).top;
+      for (final (index, row) in rows.indexed) {
+        expect(row.top, closeTo(top + index * cellOf(tester), 0.01));
+      }
+      expect(tester.getRect(rule).top, closeTo(rows.last.bottom, 0.01));
+    });
+
+    testWidgets('its rows are in the page\'s inks on the panels\' ground, its '
+        "rule in the edge's", (tester) async {
+      const tasks = (
+        line: Color(0xFF3366CC),
+        fill: Color(0xFF112244),
+        words: Color(0xFFDDEEFF),
+      );
+      const colours = (
+        line: Color(0xFFCC6633),
+        fill: Color(0xFF442211),
+        words: Color(0xFFFFEEDD),
+      );
+      const edge = Color(0xFF336699);
+      await show(tester, said: two, tasks: tasks, colours: colours, edge: edge);
+      await frames(tester);
+      final inks = tester.widget<ConversationPins>(
+        find.byType(ConversationPins),
+      );
+      Color? ink(ConversationPin of) => tester
+          .widget<Text>(
+            find.descendant(of: pin(of), matching: find.byType(Text)).first,
+          )
+          .style
+          ?.color;
+      expect(ink(ConversationPin.prompt), inks.inks.said);
+      expect(ink(ConversationPin.task), inks.inks.task);
+      expect(ink(ConversationPin.step), inks.inks.step);
+      expect(
+        ink(ConversationPin.answer),
+        consoleTheme(Brightness.light).foreground,
+      );
+      expect(inks.paint.frameInks, inks.inks, reason: "the page's own");
+      for (final kind in ConversationPin.values) {
+        expect(
+          tester
+              .widget<ColoredBox>(
+                find
+                    .descendant(
+                      of: pin(kind),
+                      matching: find.byType(ColoredBox),
+                    )
+                    .first,
+              )
+              .color,
+          panelGround(Brightness.light),
+        );
+      }
+      expect(tester.widget<ColoredBox>(rule).color, edge);
+    });
+
+    testWidgets('an entry comes in as it goes up and leaves as it comes back, '
+        'the text under the header moved by the scroll alone', (tester) async {
+      await show(tester, said: two);
+      await scrollTo(tester, 0, 0);
+      expect(header(tester), isEmpty);
+      final cell = cellOf(tester);
+      final position = scrolled(tester);
+      final counts = <int>[];
+      for (var step = 0; step < 60; step++) {
+        final was = lineOf(tester, 30);
+        final from = position.pixels;
+        position.jumpTo(from + cell / 3);
+        await tester.pump();
+        final now = lineOf(tester, 30);
+        expect(was - now, closeTo(position.pixels - from, 0.01));
+        await tester.pump();
+        expect(lineOf(tester, 30), now, reason: 'step $step: the header came');
+        counts.add(header(tester).length);
+      }
+      expect(counts.last, greaterThan(3));
+      for (var i = 1; i < counts.length; i++) {
+        // The step stands right under its task, and comes in with it.
+        expect(counts[i] - counts[i - 1], inInclusiveRange(0, 2));
+      }
+      position.jumpTo(0);
+      await frames(tester);
+      expect(header(tester), isEmpty);
+    });
+
+    testWidgets('the prompt that starts it anew pushes it out point by point, '
+        'the task in force staying', (tester) async {
+      await show(tester, said: two);
+      final cell = cellOf(tester);
+      await scrollTo(tester, 43, 8 * cell);
+      final whole = headerOf(tester);
+      expect(header(tester), hasLength(6));
+      expect(header(tester)[1], startsWith('◆ Чиню панель'));
+      var last = whole;
+      for (var down = whole; down > cell + 1; down -= cell / 3) {
+        await scrollTo(tester, 43, down);
+        final now = headerOf(tester);
+        // The prompt's line right under the last row.
+        expect(now - ConversationPins.ruleHeight, closeTo(down, 1.01));
+        expect(now, lessThanOrEqualTo(last + 0.01));
+        last = now;
+      }
+      await scrollTo(tester, 43, cell - 2);
+      expect(header(tester), [
+        startsWith('◆ Чиню панель'),
+        startsWith('❯ почини окно'),
+      ]);
+    });
+
+    testWidgets('it is the same whatever the filter leaves of the page', (
+      tester,
+    ) async {
+      // Thirty prompts one after another under a task.
+      final many = [
+        said(task, 'задача', 0),
+        said(step, 'шаг', 1),
+        for (var i = 0; i < 40; i++) ...[
+          said(prompt, 'вопрос $i', 2 + i),
+          said(task, 'задача $i', 2 + i),
+        ],
+      ];
+      for (final (filter, entry) in [
+        (HistoryFilter.all, 2 + 2 * 10 + 1),
+        (HistoryFilter.prompts, 10),
+        (HistoryFilter.tasks, 2 + 10),
+      ]) {
+        await show(tester, said: many, filter: filter);
+        // Its line half gone.
+        await scrollTo(tester, entry, -2);
+        final rows = header(tester);
+        expect(rows, contains(startsWith('❯ вопрос 10')), reason: '$filter');
+        expect(rows, contains(startsWith('◆ задача ')), reason: '$filter');
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('a press on a row brings its entry under the header it finds '
+        'there, not in it, and lights it up', (tester) async {
+      for (final (pressed, entry) in [
+        (ConversationPin.prompt, 43),
+        (ConversationPin.task, 44),
+        (ConversationPin.step, 45),
+      ]) {
+        await show(tester, said: two);
+        await frames(tester);
+        final words = two[entry].text;
+        await tester.tap(pin(pressed), kind: PointerDeviceKind.mouse);
+        await frames(tester, 6);
+        expect(
+          header(tester),
+          isNot(contains(contains(words))),
+          reason: '$pressed: not in the header',
+        );
+        // First under it, or a line on, where the task just over it would
+        // else stand half in the header.
+        expect(
+          lineOf(tester, entry) - headerOf(tester),
+          inInclusiveRange(
+            -0.01,
+            pressed == ConversationPin.step ? cellOf(tester) + 0.01 : 0.01,
+          ),
+          reason: '$pressed: first under it',
+        );
+        for (final row in pins.evaluate()) {
+          final slot = find.ancestor(
+            of: find.byWidget(row.widget),
+            matching: find.byType(ClipRect),
+          );
+          expect(
+            tester.getSize(slot.first).height,
+            anyOf(closeTo(cellOf(tester), 0.01), lessThan(1.5)),
+            reason: '$pressed: no row of it half gone',
+          );
+        }
+        expect(
+          mdGridUnder(tester, page).flash?.start,
+          framesOf(tester)[entry].start,
+        );
+        await tester.pumpWidget(const SizedBox());
+        await dark(tester);
+      }
+    });
+
+    testWidgets('from a filter that leaves it out a press opens the entry in '
+        '«Всё»', (tester) async {
+      final told = <MdRange>[];
+      final many = [
+        said(task, 'задача', 0),
+        for (var i = 0; i < 40; i++) said(prompt, 'вопрос $i', 1 + i),
+      ];
+      await show(
+        tester,
+        said: many,
+        filter: HistoryFilter.prompts,
+        onWhole: told.add,
+      );
+      await frames(tester);
+      await tester.tap(
+        pin(ConversationPin.task),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      final whole = conversationPage(many, time: (_) => '').frames;
+      expect(told.map((range) => range.start), [whole[0].start]);
+      expect(told.single.end, whole[1].start);
+    });
+
+    // «Цели» leaves the questions and the answers out: the press opens the
+    // question with all of them.
+    testWidgets('a picker\'s answers stand in one row, and a press from a '
+        'filter opens the question and all of them', (tester) async {
+      final told = <MdRange>[];
+      final asked = DateTime.utc(2026, 11, 12, 8, 1);
+      final many = [
+        for (final (index, text) in ['Яблоко', 'Зелёный'].indexed) ...[
+          ConversationEntry(
+            kind: ConversationEntryKind.question,
+            text: '**${['Фрукт', 'Цвет'][index]}**\nКакой?\n- $text — А',
+            at: asked,
+          ),
+          ConversationEntry(kind: prompt, text: text, at: asked),
+        ],
+        for (var i = 0; i < 40; i++) said(step, 'шаг $i', 10 + i),
+      ];
+      await show(
+        tester,
+        said: many,
+        filter: HistoryFilter.tasks,
+        onWhole: told.add,
+      );
+      await frames(tester);
+      expect(header(tester).first, contains('Фрукт: Яблоко; Цвет: Зелёный'));
+      expect(pin(ConversationPin.prompt, 1), findsNothing);
+      await tester.tap(
+        pin(ConversationPin.prompt),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      final whole = conversationPage(many, time: (_) => '').frames;
+      expect(told, hasLength(1));
+      expect(told.single.start, whole[0].start);
+      expect(told.single.end, greaterThanOrEqualTo(whole[3].start));
+    });
+
+    testWidgets('a second press soon after chooses a word and brings nothing; '
+        'nor does a drag over the words', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel(NativeControl.channelName),
+        (call) async => call.method == 'doubleClickInterval' ? 0.3 : null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel(NativeControl.channelName),
+          null,
+        ),
+      );
+      await show(tester, said: two);
+      await frames(tester);
+      final from = scrolled(tester).pixels;
+      final at = tester.getRect(pin(ConversationPin.task)).centerLeft;
+      final words = at + const Offset(60, 0);
+      // The first press asks the system how long a double click is.
+      await tester.tapAt(words, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(words, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 500));
+      await frames(tester);
+      expect(scrolled(tester).pixels, from, reason: 'a double click');
+
+      final drag = await tester.startGesture(
+        words,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(40, 0));
+      await tester.pump();
+      await drag.up();
+      await tester.pump(const Duration(milliseconds: 500));
+      await frames(tester);
+      expect(scrolled(tester).pixels, from, reason: 'a drag');
+
+      // One alone does.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tapAt(words, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 500));
+      await frames(tester);
+      expect(scrolled(tester).pixels, lessThan(from));
+      await dark(tester);
+    });
+
+    testWidgets('a ⌘-click on a link in it opens the link and brings '
+        'nothing', (tester) async {
+      await show(
+        tester,
+        said: [
+          said(prompt, 'https://a.b/docs смотри', 0),
+          ...answers('ответ', 1),
+        ],
+      );
+      await frames(tester);
+      final from = scrolled(tester).pixels;
+      opener.opened.clear();
+      final row = tester.getRect(pin(ConversationPin.prompt));
+      final at = row.centerLeft + const Offset(60, 0);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: at);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await mouse.moveTo(at + const Offset(1, 0));
+      await tester.pump();
+      await mouse.down(at + const Offset(1, 0));
+      await mouse.up();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+      await frames(tester);
+      expect(opener.opened, [Uri.parse('https://a.b/docs')]);
+      expect(scrolled(tester).pixels, from);
+      await mouse.removePointer();
+    });
+
+    testWidgets('the wheel and the trackpad over it scroll the page', (
+      tester,
+    ) async {
+      await show(tester, said: two);
+      await frames(tester);
+      final position = scrolled(tester);
+      final over = tester.getCenter(pin(ConversationPin.task));
+      var from = position.pixels;
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(position: over, scrollDelta: const Offset(0, -40)),
+      );
+      await frames(tester);
+      expect(from - position.pixels, closeTo(40, 0.01), reason: 'the wheel');
+
+      final pad = await tester.createGesture(kind: PointerDeviceKind.trackpad);
+      await pad.panZoomStart(over);
+      await pad.panZoomUpdate(over, pan: const Offset(0, 30));
+      await tester.pump();
+      from = position.pixels;
+      await pad.panZoomUpdate(over, pan: const Offset(0, 50));
+      await tester.pump();
+      expect(from - position.pixels, closeTo(20, 0.01), reason: 'trackpad');
+      await pad.panZoomEnd();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('it stands under the find bar', (tester) async {
+      await show(tester, said: two);
+      await frames(tester);
+      final top = tester.getRect(page).top;
+      expect(tester.getRect(pins.first).top, closeTo(top, 0.01));
+      gridOf(tester).openFind();
+      await frames(tester);
+      expect(
+        tester.getRect(pins.first).top,
+        closeTo(tester.getRect(find.byType(MdFindBar)).bottom, 0.01),
+      );
+    });
+
+    testWidgets('its times are the page\'s, a day before today too', (
+      tester,
+    ) async {
+      final now = DateTime.now();
+      final yesterday = DateTime(now.year, now.month, now.day - 1, 12);
+      await show(
+        tester,
+        said: [
+          ConversationEntry(kind: prompt, text: 'вопрос', at: yesterday),
+          for (var i = 0; i < 40; i++)
+            ConversationEntry(kind: answer, text: 'ответ $i', at: yesterday),
+        ],
+      );
+      await frames(tester);
+      final aside = framesOf(tester).first.aside!;
+      expect(aside, contains('вчера'));
+      expect(header(tester), everyElement(endsWith(aside)));
+      // In the page's own column of times, to the point.
+      final time = tester.getRect(
+        find.descendant(of: pins.first, matching: find.text(aside)),
+      );
+      final grid = mdGridUnder(tester, page);
+      final right =
+          tester.getRect(page).left +
+          (grid.textWidth / grid.cellSize.width).floor() * grid.cellSize.width;
+      expect(time.right, closeTo(right, 1));
+    });
+
+    testWidgets('Claude Code and codex have it alike', (tester) async {
+      for (final vendor in ['claude', 'codex']) {
+        final of = AgentSession.fromJson({
+          ...agentSessionJson(vendor: vendor, state: 'idleInferred'),
+          'conversation': {'key': '$vendor:pins', 'length': two.length},
+        });
+        await show(tester, said: two, of: of);
+        await frames(tester);
+        expect(header(tester), hasLength(6), reason: vendor);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('on a low page it takes half at most, the task the last to '
+        "go, and at the bottom leaves the agent's state in sight", (
+      tester,
+    ) async {
+      final working = AgentSession.fromJson({
+        ...agentSessionJson(vendor: 'claude', state: 'activeInferred'),
+        'conversation': {'key': 'claude:low', 'length': two.length},
+      });
+      await show(tester, said: two);
+      final cell = cellOf(tester);
+      for (var lines = 3; lines <= 12; lines++) {
+        final reason = '$lines lines';
+        await tester.pumpWidget(const SizedBox());
+        await show(tester, said: two, of: working, height: lines * cell);
+        await frames(tester);
+        final view = tester.getRect(page);
+        final state = tester.getRect(
+          find.byKey(const ValueKey('conversation-agent-state')),
+        );
+        expect(
+          state.top - view.top,
+          greaterThanOrEqualTo(headerOf(tester) - 0.01),
+          reason: reason,
+        );
+        expect(
+          state.bottom,
+          lessThanOrEqualTo(view.bottom + 0.01),
+          reason: reason,
+        );
+        // Up among the answers.
+        await scrollTo(tester, 70, 0);
+        expect(
+          headerOf(tester),
+          lessThanOrEqualTo(view.height / 2 + 0.01),
+          reason: reason,
+        );
+        expect(
+          header(tester),
+          // Three lines have no room for it with the find bar open.
+          lines == 3 ? isEmpty : contains(startsWith('◆ Чиню окно')),
+          reason: reason,
+        );
+      }
+    });
+
+    testWidgets('a press right after a long conversation opens brings its '
+        'first entry', (tester) async {
+      final long = [
+        said(task, 'Чиню панель', 0),
+        for (var i = 0; i < 3000; i++) said(answer, 'ответ $i', 1 + i),
+      ];
+      await show(tester, said: long);
+      await frames(tester);
+      expect(header(tester).first, startsWith('◆ Чиню панель'));
+      await tester.tap(
+        pin(ConversationPin.task),
+        kind: PointerDeviceKind.mouse,
+      );
+      await frames(tester, 8);
+      expect(lineOf(tester, 0), closeTo(0, 0.01));
+      expect(header(tester), isEmpty);
+      await tester.pump(Duration.zero);
+      await dark(tester);
+    });
+
+    group('with the find bar open', () {
+      final field = find.byKey(const ValueKey('markdown-find-field'));
+      final count = find.byKey(const ValueKey('markdown-find-count'));
+
+      Future<void> search(
+        WidgetTester tester,
+        String words, {
+        Widget? tabs,
+        double width = 600,
+        List<ConversationEntry>? of,
+      }) async {
+        await show(tester, said: of ?? two, tabs: tabs, width: width);
+        await frames(tester);
+        gridOf(tester).openFind();
+        await frames(tester);
+        await tester.enterText(field, words);
+        await frames(tester, 6);
+      }
+
+      ScrollPosition under(WidgetTester tester) => tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byKey(const ValueKey('markdown-grid')),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position;
+
+      testWidgets('the owner scrolls the match shown past the header and '
+          'back, and the page is where the scroll took it', (tester) async {
+        await search(tester, 'панель 20');
+        expect(tester.widget<Text>(count).data, startsWith('1'));
+        final position = under(tester);
+        for (final by in [4.0, 12.0, 30.0]) {
+          for (final way in [1, -1]) {
+            var steps = 0;
+            for (var gone = 0.0; gone < 240; gone += by) {
+              final want = position.pixels + way * by;
+              position.jumpTo(want);
+              await frames(tester, 3);
+              expect(
+                position.pixels,
+                closeTo(want, 0.01),
+                reason: '$by points, way $way, step ${steps++}',
+              );
+            }
+          }
+        }
+      });
+
+      testWidgets('a match goes out from under the header at once, not point '
+          'by point', (tester) async {
+        await search(tester, 'нет такого');
+        await tester.enterText(field, 'панель 20');
+        final stood = <double>{};
+        for (var frame = 0; frame < 40; frame++) {
+          await tester.pump();
+          stood.add(mdGridUnder(tester, page).viewTop);
+        }
+        expect(stood.length, lessThanOrEqualTo(4), reason: '$stood');
+      });
+
+      testWidgets('going on to a match puts it under the header and the '
+          'filters', (tester) async {
+        for (final tabs in [
+          null,
+          const SizedBox(key: ValueKey('tabs-over'), width: 560, height: 24),
+        ]) {
+          await search(tester, 'панель', tabs: tabs);
+          for (var match = 0; match < 12; match++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await frames(tester, 5);
+            final grid = mdGridUnder(tester, page);
+            final found = grid.foundShown!;
+            final top =
+                grid.localToGlobal(Offset.zero).dy +
+                grid.mdLayout!.lineNear(found.start) * grid.cellSize.height -
+                grid.viewTop;
+            final over = tabs == null
+                ? rule
+                : find.byKey(const ValueKey('tabs-over'));
+            if (over.evaluate().isNotEmpty) {
+              expect(
+                top,
+                greaterThanOrEqualTo(tester.getRect(over).bottom - 1.01),
+                reason: 'match $match, tabs ${tabs != null}',
+              );
+            }
+            expect(
+              top + grid.cellSize.height,
+              lessThanOrEqualTo(tester.getRect(page).bottom + 0.01),
+              reason: 'match $match',
+            );
+          }
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
     });
   });
 }

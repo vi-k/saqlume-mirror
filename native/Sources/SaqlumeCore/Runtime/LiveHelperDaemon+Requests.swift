@@ -161,12 +161,6 @@ extension LiveHelperDaemon {
             let saidPlace = noteSessionTurn(event)
             defer { saidPlace?.say(nil) }
             await takeModel(of: event)
-            // Every end of the main agent's turn, a cut one too: the prompt
-            // after Esc is a new turn's (the codex review of task 130,
-            // 2026-12-06). A subagent's end is the subagent's.
-            if ["Stop", "StopFailure", "Interrupt", "SessionEnd"].contains(event.event), event.subagentID == nil {
-                sessionSummaries.turnEnded(vendor: event.vendor, sessionID: event.sessionID)
-            }
             // A turn the bridge's end may have cut: No in the terminal says
             // nothing else, and the next prompt starts a turn of its own.
             settleTheCutGuess(event)
@@ -233,15 +227,9 @@ extension LiveHelperDaemon {
                 await settleReadiness(after: event)
             }
             if let answer = event.answer {
-                // The text right before the turn's last, read just now, is
-                // the summary's answer with it when it is the longer, as the
-                // page shows it: «последний всегда белый. если перед ним
-                // ответ больше его по длине, то тоже белый» (the owner on
-                // the trial of task 340). The answer stands in the book
-                // even when it is that text, said before a call: the page
-                // shows it once, as the turn's end (`turnTextsInPlace`).
-                let turnSoFar = sessionConversations.turnSoFar(vendor: event.vendor, sessionID: event.sessionID)
-                let texts = Self.textsBefore(answer, in: turnSoFar)
+                // The answer stands in the book even when it is the text said
+                // right before a call: the page shows it once, as the turn's
+                // end (`turnTextsInPlace`).
                 sessionConversations.add(
                     .answer, text: answer, vendor: event.vendor, sessionID: event.sessionID, at: moment
                 )
@@ -269,7 +257,6 @@ extension LiveHelperDaemon {
                     )
                 }
                 await noteAgentsAnswer(
-                    answer, texts: texts,
                     stoppedAt: event.timestamp, vendor: event.vendor, sessionID: event.sessionID
                 )
             }
@@ -317,15 +304,14 @@ extension LiveHelperDaemon {
             if let armed = event.scheduledPrompt {
                 sessionSummaries.armed(armed, vendor: event.vendor, sessionID: event.sessionID, at: moment)
             }
-            // The message comes whole; the field keeps its own cut of it. A
-            // turn the scheduler fires comes as a typed message, never as a
+            // A turn the scheduler fires comes as a typed message, never as a
             // picker's answer, whose folded marks could read as armed words
             // (task 132's second review).
             let firing = event.event == "UserPromptSubmit"
                 && (event.prompt.flatMap(SessionSummary.armedText).map {
                     sessionSummaries.isArmed($0, vendor: event.vendor, sessionID: event.sessionID)
                 } ?? false)
-            if let prompt = event.prompt, let ask = SessionSummary.askText(prompt, keepingQuestions: true),
+            if let prompt = event.prompt, SessionSummary.askText(prompt, keepingQuestions: true) != nil,
                !firing {
                 // The picker's questions right before the owner's answer.
                 if let question = event.question {
@@ -349,7 +335,7 @@ extension LiveHelperDaemon {
                     noteNoticeTurn(vendor: event.vendor, sessionID: event.sessionID)
                 } else {
                     await noteOwnersMessage(
-                        ask, whole: prompt,
+                        prompt,
                         answering: event.event != "UserPromptSubmit" || event.answeredQuestions != nil,
                         vendor: event.vendor,
                         sessionID: event.sessionID)

@@ -37,9 +37,9 @@ import 'history_slot.dart';
 import 'picker_card.dart' show PickerCard;
 import 'project_history.dart';
 import 'sent_prompts.dart';
-import 'session_words.dart' show WordsLetGoOnDrag, WordsSelection;
 import 'shell_place.dart' show ShellKind, shellKindOf;
 import 'shell_terminal.dart';
+import 'words_selection.dart';
 
 /// A terminal of the window with no agent in the centre: its shell's screen
 /// from edge to edge, or the line in its place when the shell did not start.
@@ -99,7 +99,7 @@ final class ShellView extends StatefulWidget {
 final class _ShellViewState extends State<ShellView> {
   final _focus = FocusNode(debugLabel: 'terminal');
 
-  /// The words chosen in the field under the shell ([SessionWordsField]),
+  /// The words chosen over History's page ([SessionWordsField]),
   /// as a console's ([WordsSelection]).
   late final _words = WordsSelection(
     onChosen: () {
@@ -386,8 +386,8 @@ final class _ShellViewState extends State<ShellView> {
   }
 
   /// Round [frame]: keys out of the shell in it — History's own prompt
-  /// over the whole agent — copy with Command-C what the summary or the
-  /// page has chosen, as the shell's do ([_key]); a choice in a field of
+  /// over the whole agent — copy with Command-C what the plates, the
+  /// header or the page has chosen, as the shell's do ([_key]); a choice in a field of
   /// History's lets theirs go ([FieldChose]).
   Widget _copies(Widget frame) => NotificationListener<FieldChose>(
     onNotification: (told) {

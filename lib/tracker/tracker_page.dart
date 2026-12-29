@@ -856,7 +856,7 @@ TrackerPage trackerPage(
             ? 0
             : trackerInkOf(entry.author),
         markInk: foreign ? MdInk.bold : 0,
-        // The owner's words on the summary's ground, as the
+        // The owner's words on the panels' ground, as the
         // Conversation's prompts: «промптам добавь фон как у сводки» (the
         // owner, 2026-11-29).
         ground: entry.author == 'owner' && !entry.typed

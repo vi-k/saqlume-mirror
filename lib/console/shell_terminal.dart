@@ -540,7 +540,7 @@ final class ShellTerminal {
   TaskNote? taskNote;
 
   /// [text] pasted into codex's composer and left there, for the owner to
-  /// finish: one of the session's suggestions ([SessionWordsField]), its new
+  /// finish: one of the session's suggestions ([SessionSuggestions]), its new
   /// line at the end kept where bracketed paste is on. Whether
   /// it went in: false where no composer is shown ([showsCodexComposer]).
   bool putTask(String text) => _paste(text) != null;

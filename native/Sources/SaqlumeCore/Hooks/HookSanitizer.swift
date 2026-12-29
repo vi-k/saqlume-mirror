@@ -350,15 +350,14 @@ enum HookSanitizer {
     }
 
     /// What the owner typed, whole, its lines as written
-    /// (`SessionSummary.answerText`): the conversation keeps it so, and the
-    /// field under the console cuts its own (`SessionSummary.askText`). A turn
+    /// (`SessionSummary.answerText`), as the conversation keeps it. A turn
     /// the agent's own program starts — a background task's notice, a
     /// caveat about a local command — fires the same hook with a text that
     /// opens with a tag of its own, `<task-notification>`, and a subagent's
     /// report handed back opens with one that carries attributes,
     /// `<agent-message from="…">`; that is not the owner's, and the line
-    /// before it stays. The owner's word of 2026-11-06, on a report the field
-    /// showed as his: «посмотри на промпт соседней сессии. что это?». A text
+    /// before it stays. The owner's word of 2026-11-06, on a report shown
+    /// as his: «посмотри на промпт соседней сессии. что это?». A text
     /// the owner pasted first is his, though Claude Code wraps it in a tag
     /// too, `<pasted_content id="…">` ([pastedTag]): «#48 принимаю» pasted
     /// so went into no feed (task 58's review). So is an answer to codex's

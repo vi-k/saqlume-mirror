@@ -2,16 +2,15 @@ import 'package:flutter/widgets.dart';
 
 import '../markdown/md_grid_view.dart' show MdGridChosen;
 import 'conversation_offers.dart' show ConversationOffers;
-import 'conversation_view.dart' show ConversationShow, WindowWays;
+import 'conversation_view.dart' show WindowWays;
 import 'session_words.dart' show HeldTasks, SessionWordsField;
 
 /// History, handed down from the window's centre to the frame round the
 /// agent, which lays it over the whole agent while its tab is shown
-/// ([full]), the summary its header: «беседу сделать отдельной вкладкой
+/// ([full]): «беседу сделать отдельной вкладкой
 /// наравне с Консолью» (the owner's task 74, 2026-12-03). Round the frame
-/// with its tab not shown too: the summary is History's then, and stands
-/// nowhere. It stood under the console as a drawer as well, between the
-/// summary and the bottom terminal's strip, its height taken from the
+/// with its tab not shown too. It stood under the console as a drawer as
+/// well, over the bottom terminal's strip, its height taken from the
 /// agent, from «перемести историю вниз между сводкой и терминалом» (the
 /// owner, 2026-11-26) until «убери Беседу из Консоли» (2026-12-04).
 final class HistorySlot extends InheritedWidget {
@@ -20,7 +19,6 @@ final class HistorySlot extends InheritedWidget {
     this.full = false,
     this.chosen,
     this.rule,
-    this.show,
     this.prompt,
     this.offers,
     this.held,
@@ -41,16 +39,10 @@ final class HistorySlot extends InheritedWidget {
   /// ([MdGridView.chosen]).
   final MdGridChosen? chosen;
 
-  /// The line between the summary and History's page under it: «добавь
-  /// разделительную линию между историей и сводкой» (the owner,
-  /// 2026-11-27). None, none drawn.
+  /// The line between the plates and History's page under them: «сводка
+  /// пусть отделяется полосой от шапки, где эпик и задача» (the owner's
+  /// task 614, 2026-12-29). None, none drawn.
   final Color? rule;
-
-  /// Shows on its page the entry the summary names: the summary's «ответов:
-  /// 3», its task or a prompt pressed. «при нажатии на ответы переместить
-  /// на первый ответ» (the owner, 2026-11-28), «в сводке беседы Задачу
-  /// и Промпты сделай ссылками» (2026-11-29).
-  final ValueChanged<ConversationShow>? show;
 
   /// Its own prompt, at its foot under its page ([ConversationPrompt]):
   /// «беседе нужно собственное поле для ввода промпта прям из Беседы» (the
@@ -89,8 +81,8 @@ final class HistorySlot extends InheritedWidget {
     ),
   ];
 
-  /// The tracker's tasks the session holds, which its summary, History's
-  /// header, names first ([SessionWordsField.held]); none, none named.
+  /// The tracker's tasks the session holds, whose plates stand over
+  /// its page ([SessionWordsField.held]); none, none stand.
   final HeldTasks? held;
 
   /// Its page while its tab is shown, its filters over its top
@@ -101,15 +93,15 @@ final class HistorySlot extends InheritedWidget {
   /// (task 225, 2026-12-08); on the terminal's strip before that.
   final Widget? page;
 
-  /// Wraps the summary standing as its header while its tab is shown: a
+  /// Wraps the plates standing over its page while its tab is shown: a
   /// press there leaves its own [prompt] the keys, which copy the words
   /// chosen in it with Command-C, as a press on its [page] does (the
-  /// owner's task 381). None, the summary stands as it is.
-  final Widget Function(Widget summary)? header;
+  /// owner's task 381). None, the plates stand as they are.
+  final Widget Function(Widget plates)? header;
 
   /// The window's own ways to go on under the error the session's last
   /// turn ended on, when its conversation ends with them
-  /// (`windowWaysLast`): the field under the console, the terminal's strip,
+  /// (`windowWaysLast`): the terminal's strip,
   /// offers them in place of the session's, as History's page does under
   /// the error. None else, or while its tab is shown.
   final WindowWays? windowWays;

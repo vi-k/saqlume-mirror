@@ -369,10 +369,10 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
             fixture.codexTokenCounts.readings.joined().contains { $0.lowercased() == Self.newThread },
             "a thread nothing names yet has no file to read: \(fixture.codexTokenCounts.readings)")
 
-        await running.daemon.noteAgentsAnswer("A late answer", vendor: .codex, sessionID: Self.oldThread)
+        await running.daemon.noteAgentsAnswer(vendor: .codex, sessionID: Self.oldThread)
         let late = await Self.window(running)
-        XCTAssertFalse(
-            late?.summary?.answers?.contains { $0.text == "A late answer" } ?? false,
+        XCTAssertNil(
+            late?.summary,
             "the old thread's late Stop, before the next cycle: \(String(describing: late?.summary))")
         await running.daemon.runSamplingCycle()
         let next = await Self.window(running)
@@ -529,7 +529,7 @@ final class LiveHelperDaemonRateLimitTests: XCTestCase {
         let running = try await fixture.start()
         try await prompt(oldThread, fixture, running)
         await running.daemon.runSamplingCycle()
-        await running.daemon.noteAgentsAnswer("The old answer", vendor: .codex, sessionID: oldThread)
+        await running.daemon.noteAgentsAnswer(vendor: .codex, sessionID: oldThread)
         fixture.clock.advance(by: 1)
         try await prompt(oldThread, fixture, running, event: "Stop")
         await running.daemon.runSamplingCycle()

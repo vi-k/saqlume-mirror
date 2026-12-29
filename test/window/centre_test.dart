@@ -214,8 +214,6 @@ void main() {
       ],
     );
     final consoles = windowConsoles();
-    // The summary stands in History as its header: History's tab shown
-    // (the owner, 2026-11-27, and task 74, 2026-12-03).
     final window = WindowController(
       memory: ListMemory(),
     )..setHistoryDrawerOf('job:975e0f1b', const HistoryDrawerPlace(full: true));
@@ -234,12 +232,17 @@ void main() {
       tester.widget<ConsoleView>(find.byType(ConsoleView)).session?.id,
       'it',
     );
-    expect(find.textContaining('reading the code'), findsOneWidget);
+    String? told() => tester
+        .widget<ConsoleView>(find.byType(ConsoleView))
+        .session
+        ?.summary
+        ?.overall;
+    expect(told(), 'reading the code');
     expect(find.textContaining('not it'), findsNothing);
 
     helper.publish(said('writing the test'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('writing the test'), findsOneWidget);
+    expect(told(), 'writing the test');
   });
 
   /// A job held with no console shown — not opened yet, or let go — leaves
@@ -2288,8 +2291,8 @@ void main() {
     // «ещё баг: могу выделить текст в шапке Беседы, но он не копируется
     // со Cmd-C» (the owner's task 381, 2026-12-16): a press on the header
     // took the keys from History's prompt, and Command-C, which the frame
-    // round the console copies the summary's words with, found them
-    // nowhere.
+    // round the console copies the header's words with, found them nowhere.
+    // The entries gone up over the page are the header since task 614.
     testWidgets("on History's tab words chosen in its header go to the "
         'clipboard on Command-C, wherever the keys stood', (tester) async {
       final copied = <String>[];
@@ -2308,6 +2311,21 @@ void main() {
           null,
         ),
       );
+      final said = [
+        {
+          'kind': 'task',
+          'text': 'writing the field test',
+          'at': fixedCapturedAt,
+        },
+        for (var i = 0; i < 80; i++)
+          {'kind': 'answer', 'text': 'answer $i', 'at': fixedCapturedAt},
+      ];
+      helper.reply('describe_conversation', {
+        'key': 'claude:header',
+        'entries': said,
+        'next': said.length,
+        'reset': false,
+      });
       final consoles = tabConsoles();
       final controller = await open(
         tester,
@@ -2317,10 +2335,7 @@ void main() {
           agents: [
             {
               ...agentSessionJson(id: 'it', jobId: '975e0f1b'),
-              'summary': {
-                'overall': 'writing the field test',
-                'at': fixedCapturedAt,
-              },
+              'conversation': {'key': 'claude:header', 'length': said.length},
             },
             agentSessionJson(id: 'other', jobId: 'aaaaaaaa'),
           ],
@@ -2334,7 +2349,7 @@ void main() {
 
       Future<void> chooseTheLine() async {
         final line = tester.getRect(
-          find.byKey(const ValueKey('session-words-overall')),
+          find.byKey(const ValueKey('conversation-pin-task-0')),
         );
         final mouse = await tester.startGesture(
           line.centerLeft + const Offset(1, 0),

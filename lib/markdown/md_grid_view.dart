@@ -313,6 +313,9 @@ class MdGridView extends StatefulWidget {
     this.pastEndCover = 0,
     this.swaps = const {},
     this.covered,
+    this.coveredDown = 0,
+    this.coveredWhole = 0,
+    this.coverRides = false,
     this.endHolds = false,
     this.scrollbar = true,
     this.findable = false,
@@ -400,6 +403,23 @@ class MdGridView extends StatefulWidget {
   /// top: a match under them showed «1 из 1» with nothing in sight (the
   /// review of the owner's task 225).
   final Rect? covered;
+
+  /// How far down from the top of the text's view something over the whole
+  /// of its width hides it, as [covered] does a part of it: the
+  /// Conversation's header.
+  final double coveredDown;
+
+  /// How far down [coveredDown] goes once it stands whole, the header on
+  /// its way in or out being short of it: a match brought out from under it
+  /// goes there at once. Brought just under it as it stood, the header grew
+  /// after it, and the page crept under it point by point.
+  final double coveredWhole;
+
+  /// Whether [covered] and [coveredDown] are others for the reader's own
+  /// scroll: the match shown stays where that took it, under them too. The
+  /// Conversation's header grows as its page scrolls, and a match brought
+  /// out from under it each time threw the page back.
+  final bool coverRides;
 
   /// Whether the view's bottom, not its top, holds the text where it is
   /// when the view's height changes: the History drawer's page goes with
@@ -670,8 +690,8 @@ final class _Press {
 /// What a view that takes no keys of its own has chosen, for whoever has
 /// them to copy ([MdGridView.chosen]): History's page under the console,
 /// which keeps them. Its listeners are told when something is chosen where
-/// nothing was: what is chosen elsewhere then lets go, as the console's and
-/// the summary's do of one another.
+/// nothing was: what is chosen elsewhere then lets go, as the console's
+/// and those over the page do of one another.
 final class MdGridChosen extends ChangeNotifier {
   MdGridViewState? _view;
 
@@ -1367,6 +1387,20 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     return global.shift(-grid.localToGlobal(Offset.zero));
   }
 
+  /// Whether the line of [source] is counted, and so [linesBetween] says
+  /// where it stands: a text read from its end counts the ones far above
+  /// it a little at a time.
+  bool counted(int source) => _grid?.mdLayout?.countedAt(source) ?? false;
+
+  /// Counts the text up to [source], for [map] and [linesBetween] to say
+  /// where it stands: the lines in sight stay there.
+  void count(int source) {
+    final layout = _grid?.mdLayout;
+    if (layout == null || layout.countedAt(source)) return;
+    layout.reachSource(source);
+    layout.onGrown?.call();
+  }
+
   /// Scrolls the view's top to [offset] points from the text's top, or as
   /// near as the text's ends let it. [offset] is in the lines the layout has
   /// now ([RenderMdGrid.viewTop]), as [map] and [linesBetween] say them.
@@ -1538,7 +1572,8 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       _found = const [];
       _current = null;
     }
-    if (widget.covered != old.covered) {
+    if (widget.covered != old.covered ||
+        widget.coveredDown != old.coveredDown) {
       // The match shown brought out from under what covers it moves the
       // view in the layout, which tells no scroll: the menus over the page
       // go as at one (found beside the fourth review of task 86).
@@ -2521,7 +2556,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
 
   /// Where a path a line names is read from: the folders of
   /// [MdGridView.taskFolders], then the session's ([TaskFiles]), the rule
-  /// the summary and the console's terminal read by too (task 226).
+  /// the page's header and the console's terminal read by too (task 226).
   TaskFiles get _taskFiles => TaskFiles(
     widget.links,
     session: _session,
@@ -3454,6 +3489,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
                 pastEndCover: widget.pastEndCover,
                 swaps: widget.swaps,
                 covered: widget.covered,
+                coveredDown: widget.coveredDown,
+                coveredWhole: widget.coveredWhole,
+                coverRides: widget.coverRides,
                 endHolds: widget.endHolds,
                 startsAtEnd: widget.followEnd && widget.place == null,
                 fling: _fling,
@@ -3537,6 +3575,9 @@ class _Grid extends LeafRenderObjectWidget {
     required this.pastEndCover,
     required this.swaps,
     this.covered,
+    required this.coveredDown,
+    required this.coveredWhole,
+    required this.coverRides,
     required this.endHolds,
     required this.startsAtEnd,
     required this.fling,
@@ -3579,6 +3620,9 @@ class _Grid extends LeafRenderObjectWidget {
   final double pastEndCover;
   final Map<int, String> swaps;
   final Rect? covered;
+  final double coveredDown;
+  final double coveredWhole;
+  final bool coverRides;
   final bool endHolds;
   final Map<int, double> sideways;
   final MdSelection? selection;
@@ -3629,6 +3673,7 @@ class _Grid extends LeafRenderObjectWidget {
     pastEndCover: pastEndCover,
     swaps: swaps,
     covered: covered,
+    coveredDown: coveredDown,
     endHolds: endHolds,
     startsAtEnd: startsAtEnd,
     fling: fling,
@@ -3645,7 +3690,7 @@ class _Grid extends LeafRenderObjectWidget {
     moved: moved,
     found: found,
     foundShown: foundShown,
-  );
+  )..coveredWhole = coveredWhole;
 
   @override
   void updateRenderObject(BuildContext context, RenderMdGrid grid) => grid
@@ -3679,7 +3724,10 @@ class _Grid extends LeafRenderObjectWidget {
     ..found = found
     ..foundShown = foundShown
     // After the match shown: what covers it now brings it out.
-    ..covered = covered;
+    ..coverRides = coverRides
+    ..coveredWhole = coveredWhole
+    ..covered = covered
+    ..coveredDown = coveredDown;
 }
 
 /// The grid of [MdGridView]: lays its doc out at its width and draws the
@@ -3705,6 +3753,7 @@ class RenderMdGrid extends RenderBox
     this._pastEndCover = 0,
     this._swaps = const {},
     this._covered,
+    this._coveredDown = 0,
     this.endHolds = false,
     this.startsAtEnd = false,
     MdFling? fling,
@@ -4242,12 +4291,34 @@ class RenderMdGrid extends RenderBox
   set covered(Rect? value) {
     if (value == _covered) return;
     _covered = value;
-    if (_foundShown == null) return;
+    _coverChanged();
+  }
+
+  /// How far down the view something over its whole width hides its text
+  /// ([MdGridView.coveredDown]), read as [covered] is.
+  double get coveredDown => _coveredDown;
+  double _coveredDown;
+  set coveredDown(double value) {
+    if (value == _coveredDown) return;
+    _coveredDown = value;
+    _coverChanged();
+  }
+
+  /// How far down [coveredDown] goes whole ([MdGridView.coveredWhole]).
+  double coveredWhole = 0;
+
+  /// Whether the reader's scroll moved what covers the view
+  /// ([MdGridView.coverRides]): the match shown is not brought out.
+  bool coverRides = false;
+
+  void _coverChanged() {
+    if (_foundShown == null || coverRides) return;
     _coverMoved = true;
     markNeedsLayout();
   }
 
-  /// Whether [covered] moved with [foundShown] there since the last layout.
+  /// Whether [covered] or [coveredDown] moved with [foundShown] there since
+  /// the last layout.
   var _coverMoved = false;
 
   /// Brings the line of [source] into sight at the next layout, and the
@@ -4274,11 +4345,31 @@ class RenderMdGrid extends RenderBox
 
   var _broughtMoved = false;
 
+  /// Whether [coveredDown] or [covered] hides the characters of source
+  /// offsets [start] up to [end] on the line of [layout] [y] points down
+  /// the view.
+  bool _hides(MdLayout layout, int start, int? end, double y) =>
+      // A line just at its edge is clear of it.
+      y < coveredDown - 0.5 && y + cellSize.height > 0 ||
+      _cornerHides(layout, start, end, y);
+
+  /// Whether the first line of [range] in [layout] is in sight, hidden by
+  /// nothing over the view.
+  bool _seesClear(MdLayout layout, MdRange range) {
+    if (!hasSize || !_offset.hasPixels || !layout.countedAt(range.start)) {
+      return false;
+    }
+    final y = layout.lineNear(range.start) * cellSize.height - _offset.pixels;
+    return y + cellSize.height > 0 &&
+        y < size.height &&
+        !_hides(layout, range.start, range.end, y);
+  }
+
   /// Whether [covered] hides the characters of source offsets [start] up
   /// to [end] on the line of [layout] [y] points down the view: from
   /// [start] to the line's right edge when [end] is on another line or
   /// none, the whole line when it slides sideways, its slide still to come.
-  bool _hides(MdLayout layout, int start, int? end, double y) {
+  bool _cornerHides(MdLayout layout, int start, int? end, double y) {
     final cover = covered;
     if (cover == null) return false;
     if (y + cellSize.height <= cover.top || y >= cover.bottom) return false;
@@ -4326,12 +4417,15 @@ class RenderMdGrid extends RenderBox
   ) {
     final whole = _bottomOf(layout, start, end, top) - size.height;
     final third = math.max(top - size.height / 3, whole).clamp(0.0, most);
-    final cover = covered;
-    if (cover == null || !_hides(layout, start, end, top - third)) return third;
-    final under = math.max(
-      0.0,
-      math.min(cover.bottom, size.height - cellSize.height),
-    );
+    if (!_hides(layout, start, end, top - third)) return third;
+    final grows = math.max(0.0, coveredWhole - coveredDown);
+    var under = coveredDown + grows;
+    if (covered case final cover?
+        when _cornerHides(layout, start, end, top - third) ||
+            _cornerHides(layout, start, end, coveredDown)) {
+      under = math.max(under, cover.bottom + grows);
+    }
+    under = math.max(0, math.min(under, size.height - cellSize.height));
     return (top - under).clamp(0.0, most);
   }
 
@@ -4641,7 +4735,14 @@ class RenderMdGrid extends RenderBox
       ((width - 2 * side - gutter) / cellSize.width).floor(),
     );
     final kept = _layout;
-    if (kept != null && kept.columns != columns) _keepTop();
+    if (kept != null && kept.columns != columns) {
+      // The match shown in sight stays there as the lines wrap anew: one
+      // near the top went under what covers it with nothing else to tell.
+      if (_foundShown case final shown? when _seesClear(kept, shown)) {
+        _coverMoved = true;
+      }
+      _keepTop();
+    }
     final rows = constraints.maxHeight.isFinite
         ? (constraints.maxHeight / cellSize.height).ceil()
         : null;
