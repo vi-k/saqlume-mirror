@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter/widgets.dart' show Size, ValueKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
@@ -129,6 +130,19 @@ void main() {
       ..reply('mainAppLoginStatus', 'not_registered')
       ..reply('setMenuWords', null);
     builds = Rebuilds.watch();
+    // A text field asks what the clipboard holds as it opens, and is built
+    // once by the answer. The engine's came late on a busy Mac, in the count
+    // of a case, and the check of 2026-12-29 passed on the second try alone.
+    final messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async =>
+          call.method == 'Clipboard.hasStrings' ? {'value': false} : null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
   });
 
   Map<String, Object?> item(int number, {String? epic, bool isEpic = false}) =>

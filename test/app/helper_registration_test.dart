@@ -205,8 +205,11 @@ void main() {
       );
     });
 
-    tearDown(() {
+    tearDown(() async {
+      final linux = NativeControl.linux;
       NativeControl.linux = null;
+      // The start writes the banners into the folder and waits for no write.
+      await linux?.banners.written;
       home.deleteSync(recursive: true);
     });
 

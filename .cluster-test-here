@@ -1,0 +1,15 @@
+# Test files scripts/cluster_test.py runs on this Mac only, a path a line. The
+# others go to the owner's other Macs too, into a sandbox with no `ps`, no
+# /private/tmp and no /Volumes, and the cases of these need them.
+test/app/outside_queue_command_test.dart
+test/console/shell_place_test.dart
+test/scripts/agent_versions_test.dart
+test/scripts/check_main_test.dart
+test/scripts/check_run_test.dart
+test/scripts/model_check_apart_test.dart
+test/scripts/model_check_files_test.dart
+test/scripts/model_check_jobs_test.dart
+test/scripts/model_check_tiers_test.dart
+test/scripts/reap_test_helpers_test.dart
+test/scripts/restart_app_test.dart
+test/scripts/show_test.dart
