@@ -36,6 +36,7 @@ final class SessionPanes {
     this.historyFull,
     this.heldView,
     this.epicsShown = const {},
+    this.workingFolded = const {},
     this.doneFolded = false,
     this.leftProjects = const {},
     this.offersOpen = false,
@@ -61,7 +62,13 @@ final class SessionPanes {
   /// epics of two projects of one number. The open ones, not the folded ones
   /// a project's page keeps: here a group is folded until the owner opens
   /// it, «только разделы по умолчанию свернуты» (2026-12-26, task 567).
+  /// Those at work are open until folded: [workingFolded].
   final Map<TrackerEpicGroup, Set<String>> epicsShown;
+
+  /// The epics there whose tasks at work ([TrackerEpicGroup.working]) are
+  /// folded, by their tabs' paths: open till the owner folds them, for what
+  /// goes on is not to be hidden unasked.
+  final Set<String> workingFolded;
 
   /// Whether what the session closed is folded at the foot of the board: open
   /// till the owner folds it, «в Беседе выполненные сразу раскрыты»
@@ -93,6 +100,7 @@ final class SessionPanes {
       historyFull == null &&
       heldView == null &&
       epicsShown.isEmpty &&
+      workingFolded.isEmpty &&
       !doneFolded &&
       leftProjects.isEmpty &&
       !offersOpen &&
@@ -105,6 +113,7 @@ final class SessionPanes {
     bool? historyFull,
     HeldView? heldView,
     Map<TrackerEpicGroup, Set<String>>? epicsShown,
+    Set<String>? workingFolded,
     bool? doneFolded,
     Set<String>? leftProjects,
   }) => SessionPanes(
@@ -112,6 +121,7 @@ final class SessionPanes {
     historyFull: historyFull ?? this.historyFull,
     heldView: heldView ?? this.heldView,
     epicsShown: epicsShown ?? this.epicsShown,
+    workingFolded: workingFolded ?? this.workingFolded,
     doneFolded: doneFolded ?? this.doneFolded,
     leftProjects: leftProjects ?? this.leftProjects,
     offersOpen: offersOpen,
@@ -120,12 +130,27 @@ final class SessionPanes {
     offersChosenStage: offersChosenStage,
   );
 
+  /// Whether [group] of the epic of [path] is open.
+  bool isEpicShown(TrackerEpicGroup group, String path) =>
+      group == TrackerEpicGroup.working
+      ? !workingFolded.contains(path)
+      : epicsShown[group]?.contains(path) ?? false;
+
   /// [group] of the epic of [path] open, or folded again.
   SessionPanes withEpicShown(
     TrackerEpicGroup group,
     String path, {
     required bool shown,
   }) {
+    if (group == TrackerEpicGroup.working) {
+      return copyWith(
+        workingFolded: Set.unmodifiable({
+          for (final each in workingFolded)
+            if (each != path) each,
+          if (!shown) path,
+        }),
+      );
+    }
     final paths = {
       for (final each in epicsShown[group] ?? const <String>{})
         if (each != path) each,
@@ -150,6 +175,7 @@ final class SessionPanes {
           if (epicsShown[group] case final paths?)
             group.name: [...paths]..sort(),
       },
+    if (workingFolded.isNotEmpty) 'working_folded': [...workingFolded]..sort(),
     if (doneFolded) 'done_folded': true,
     if (leftProjects.isNotEmpty) 'left_projects': [...leftProjects]..sort(),
     if (offersOpen) 'offers_open': true,
@@ -216,6 +242,10 @@ final class SessionPanes {
                     when kept.isNotEmpty)
                   group: Set<String>.unmodifiable(kept),
       }),
+      workingFolded: Set.unmodifiable({
+        if (value['working_folded'] case final List stored)
+          ...stored.whereType<String>(),
+      }),
       doneFolded: value['done_folded'] == true,
       leftProjects: Set.unmodifiable({
         if (value['left_projects'] case final List stored)
@@ -241,6 +271,7 @@ final class SessionPanes {
       epicsShown.entries.every(
         (entry) => setEquals(other.epicsShown[entry.key], entry.value),
       ) &&
+      setEquals(other.workingFolded, workingFolded) &&
       other.doneFolded == doneFolded &&
       setEquals(other.leftProjects, leftProjects) &&
       other.offersOpen == offersOpen &&
@@ -257,6 +288,7 @@ final class SessionPanes {
       for (final MapEntry(:key, :value) in epicsShown.entries)
         Object.hash(key, Object.hashAllUnordered(value)),
     ]),
+    Object.hashAllUnordered(workingFolded),
     doneFolded,
     Object.hashAllUnordered(leftProjects),
     offersOpen,
@@ -269,6 +301,7 @@ final class SessionPanes {
   String toString() =>
       'SessionPanes(history: $historyFilter, full: $historyFull, '
       'held: $heldView, epics: $epicsShown, '
+      'working folded: $workingFolded, '
       'done folded: $doneFolded, left: $leftProjects, '
       'offers open: $offersOpen, shown: $offersShown, '
       'chosen: $offersChosen $offersChosenStage)';

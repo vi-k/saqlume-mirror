@@ -4535,6 +4535,13 @@ void main() {
       }
       expect(
         find.descendant(
+          of: groupOf(TrackerEpicGroup.working),
+          matching: find.text(words.trackerWorkingFold(2)),
+        ),
+        findsOne,
+      );
+      expect(
+        find.descendant(
           of: groupOf(TrackerEpicGroup.pending),
           matching: find.text(words.trackerPendingFold(1)),
         ),
@@ -4587,6 +4594,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(heldKey('held-33-plate'), findsNothing);
       expect(heldKey('held-89-plate'), findsOne);
+    });
+
+    testWidgets('its tasks at work are open till folded, kept for the '
+        'session', (tester) async {
+      await leadsEpic(tester);
+      final epic = trackerTabPath(epicProject, const TrackerNumber(30));
+      bool shown() =>
+          WindowLayout.decode(window.layout.encode())!
+              .isHeldEpicShown('job:975e0f1b', TrackerEpicGroup.working, epic);
+      expect(shown(), isTrue);
+
+      await tester.tap(groupOf(TrackerEpicGroup.working));
+      await tester.pumpAndSettle();
+      for (final number in [31, 32]) {
+        expect(heldKey('held-$number-plate'), findsNothing);
+      }
+      expect(groupOf(TrackerEpicGroup.pending), findsOne);
+      expect(shown(), isFalse);
+
+      await tester.tap(groupOf(TrackerEpicGroup.working));
+      await tester.pumpAndSettle();
+      expect(heldKey('held-31-plate'), findsOne);
+      expect(shown(), isTrue);
     });
 
     testWidgets("a press on a task's plate opens it, on its sign too, as on "

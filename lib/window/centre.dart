@@ -3671,11 +3671,7 @@ final class _SessionHeld implements HeldTasks {
       TrackerBoardPart part,
       TrackerItem epic,
       TrackerEpicGroup? under,
-    ) =>
-        titled &&
-        (under == null ||
-            under == TrackerEpicGroup.working ||
-            !part.folds.isFolded(under, epic.number));
+    ) => titled && (under == null || !part.folds.isFolded(under, epic.number));
     return [
       view.name,
       for (final part in parts) ...[

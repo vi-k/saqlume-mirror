@@ -1000,11 +1000,11 @@ before you delete it. The last type a new task can get cannot be deleted.
 three tabs: **Project**, **In Progress** and **Analytics**. **In Progress**
 shows the same tasks and epics as the block of that name, over the whole
 centre, with their stages and, under the title, what the session does now. They
-stand by number; the tab itself says how many wait for you. Under an epic,
-**Pending** and **Done** fold by a click. Tasks done and epics closed stay at
-the foot of the tab for a day. A click on a plate opens its own tab at once,
-not its session's Conversation. The button at the right of the bar of tabs
-turns the view of them all, compact or in full.
+stand by number; the tab itself says how many wait for you. Under an epic, **In
+progress**, **Pending** and **Done** fold by a click. Tasks done and epics
+closed stay at the foot of the tab for a day. A click on a plate opens its own
+tab at once, not its session's Conversation. The button at the right of the bar
+of tabs turns the view of them all, compact or in full.
 
 **How the work goes.** The **Analytics** tab of a project's page shows how its
 work went over the last 7 or 30 days or all time, each number with the period
@@ -1465,64 +1465,64 @@ them stand the tracker's tasks, epics and releases the session holds, as in the
 project's **In progress** tab, in the colours of their blocks and in the order
 of their numbers. An epic or a release is a section: its number and title on
 its band, an epic's state and progress at the band's right. Under an epic's
-band stand all its tasks, whichever session holds them: those begun, then
-**Pending** and **Done**, folded until you click them; what you unfold is kept
-for the session. A task in an epic's section stands as a section inside another
-on the Agents panel: in its epic's colour a step on, as a nested section takes
-its parent's, with a line of that colour round it, which the panel does not
-draw; one of no epic stands on a plate of that colour, as a section at the top.
-A click anywhere on a plate or a band opens its tab. Their words lean toward
-the colour they stand on, as a row's in a section of the Agents panel. On a
-plate stand its kind sign, its number and title, and on the right the pill of
-its state, solid in the state's colour. Under the title its stages stand a pill
-each: a stage passed with a green tick, one skipped with a red cross and the
-pointer on it saying why, the stage now solid, those ahead in a contour; a task
-that waits for you has its stage now in the calling colour. At the foot stand
-the tasks and epics the session held when they closed, under **Done**: all of
-them, however long ago, the first done at the top. That section is open at
-first, and folded it stays so for the session. With nothing else over the
-Conversation they stand there at once, with no **Done** over them and never
-folded. The done tasks of an epic shown are in its own **Done** instead, and
-one dropped is in the Archive alone. A button in the bar of tabs, there while
-the Conversation is shown, goes round three views: **In full**, as above;
-**Compact**, each task in one line: the stages as small cells after the title
-with the stage now named, and a pill only when it says more than that the task
-is at work, a title too long for the line cut and the pointer on it showing the
-whole of it; and **In a line**, the tasks one after another on short plates,
-each its number, its important fields and its stage now, a done one its state
-in the stage's place, the pointer on the number showing the title. **In
-progress** and an epic's tab have the first two alone. A session starts in full
-while its tasks are of no epic, and compact with an epic; the view you turn to
-is kept for the session. A task the session let go of and another closed is not
-under **Done**. A file the Conversation names by its name alone is looked for
-in the folders of the tasks the session holds, then of those it let go of and
-those it closed; when several have it, a Command-click on it offers a menu of
-them. From the second answer on, `answers: 3` stands under them, and a click
-takes the Conversation to the first answer since your last message. The summary
-is there whenever the Conversation is shown, even before the session has said
-anything. At the end of a turn the agent may leave suggestions, messages you
-might send it next. Under the console they stand on the **Terminal** strip: a
-click sends one as it is, and a Command-click puts it into the console's prompt
-for you to finish. In the Conversation they stand under the agent's answer: a
-click sends one at once, after what you have written in the Conversation's
-prompt, and a Command-click puts it into that prompt. A draft the session left
-for you to finish (marked ✎ in the Conversation) a click only puts in. A
-command (`/…` or `!…`) goes to the agent alone: while one is in the
-Conversation's prompt or on its way, the other suggestions there take no click,
-and while the prompt holds anything else, the commands take none. A session may
-suggest a command for you to run, written `! command`: a click runs it in the
-agent's console as if you had typed it there, and one that cannot be undone the
-session leaves as a draft. The earlier ones go grey there and take only a
-Command-click, and one you chose goes grey in both places; wipe it from the
-Conversation's prompt unsent and its colour comes back. The ones that take no
-click now are fainter still. When a turn ended on an error and the agent left
-no suggestions after it, the window offers its own, **★ continue** and **try
-again**, under the error in the Conversation and on the **Terminal** strip, and
-they work the same way. A turn Claude Code cut itself, on a refused permission
-or for a reason of its own, leaves the same red entry where it broke off, which
-says why in the window's language. An address or a path in a suggestion opens
-nothing: the click is the suggestion's. A session that keeps working is
-reminded to update its step.
+band stand all its tasks, whichever session holds them: **In progress**, open
+until you click it, then **Pending** and **Done**, folded until you click them;
+what you fold and unfold is kept for the session. A task in an epic's section
+stands as a section inside another on the Agents panel: in its epic's colour a
+step on, as a nested section takes its parent's, with a line of that colour
+round it, which the panel does not draw; one of no epic stands on a plate of
+that colour, as a section at the top. A click anywhere on a plate or a band
+opens its tab. Their words lean toward the colour they stand on, as a row's in
+a section of the Agents panel. On a plate stand its kind sign, its number and
+title, and on the right the pill of its state, solid in the state's colour.
+Under the title its stages stand a pill each: a stage passed with a green tick,
+one skipped with a red cross and the pointer on it saying why, the stage now
+solid, those ahead in a contour; a task that waits for you has its stage now in
+the calling colour. At the foot stand the tasks and epics the session held when
+they closed, under **Done**: all of them, however long ago, the first done at
+the top. That section is open at first, and folded it stays so for the session.
+With nothing else over the Conversation they stand there at once, with no
+**Done** over them and never folded. The done tasks of an epic shown are in its
+own **Done** instead, and one dropped is in the Archive alone. A button in the
+bar of tabs, there while the Conversation is shown, goes round three views:
+**In full**, as above; **Compact**, each task in one line: the stages as small
+cells after the title with the stage now named, and a pill only when it says
+more than that the task is at work, a title too long for the line cut and the
+pointer on it showing the whole of it; and **In a line**, the tasks one after
+another on short plates, each its number, its important fields and its stage
+now, a done one its state in the stage's place, the pointer on the number
+showing the title. **In progress** and an epic's tab have the first two alone.
+A session starts in full while its tasks are of no epic, and compact with an
+epic; the view you turn to is kept for the session. A task the session let go
+of and another closed is not under **Done**. A file the Conversation names by
+its name alone is looked for in the folders of the tasks the session holds,
+then of those it let go of and those it closed; when several have it, a
+Command-click on it offers a menu of them. From the second answer on,
+`answers: 3` stands under them, and a click takes the Conversation to the first
+answer since your last message. The summary is there whenever the Conversation
+is shown, even before the session has said anything. At the end of a turn the
+agent may leave suggestions, messages you might send it next. Under the console
+they stand on the **Terminal** strip: a click sends one as it is, and a
+Command-click puts it into the console's prompt for you to finish. In the
+Conversation they stand under the agent's answer: a click sends one at once,
+after what you have written in the Conversation's prompt, and a Command-click
+puts it into that prompt. A draft the session left for you to finish (marked ✎
+in the Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
+agent alone: while one is in the Conversation's prompt or on its way, the other
+suggestions there take no click, and while the prompt holds anything else, the
+commands take none. A session may suggest a command for you to run, written
+`! command`: a click runs it in the agent's console as if you had typed it
+there, and one that cannot be undone the session leaves as a draft. The earlier
+ones go grey there and take only a Command-click, and one you chose goes grey
+in both places; wipe it from the Conversation's prompt unsent and its colour
+comes back. The ones that take no click now are fainter still. When a turn
+ended on an error and the agent left no suggestions after it, the window offers
+its own, **★ continue** and **try again**, under the error in the Conversation
+and on the **Terminal** strip, and they work the same way. A turn Claude Code
+cut itself, on a refused permission or for a reason of its own, leaves the same
+red entry where it broke off, which says why in the window's language. An
+address or a path in a suggestion opens nothing: the click is the suggestion's.
+A session that keeps working is reminded to update its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a

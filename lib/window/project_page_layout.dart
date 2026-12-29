@@ -43,7 +43,6 @@ final class ProjectPageLayout {
   /// folded ones, not the shown ones the blocks keep
   /// (`WindowLayout.trackerGroupsShown`): here a group is open until the
   /// owner folds it, «по умолчанию разделы раскрыты» (2026-12-26).
-  /// [TrackerEpicGroup.working] does not fold.
   final Map<TrackerEpicGroup, Set<int>> folded;
 
   /// Whether «Done» at the foot of «In progress» is folded.
@@ -74,9 +73,7 @@ final class ProjectPageLayout {
     int epic, {
     required bool folded,
   }) {
-    if (group == TrackerEpicGroup.working || isFolded(group, epic) == folded) {
-      return this;
-    }
+    if (isFolded(group, epic) == folded) return this;
     final epics = {
       for (final number in this.folded[group] ?? const <int>{})
         if (number != epic) number,
@@ -113,11 +110,10 @@ final class ProjectPageLayout {
       folded: Map.unmodifiable({
         if (value['folded'] case final Map stored)
           for (final group in TrackerEpicGroup.values)
-            if (group != TrackerEpicGroup.working)
-              if (stored[group.name] case final List epics)
-                if ({...epics.whereType<int>()} case final kept
-                    when kept.isNotEmpty)
-                  group: Set<int>.unmodifiable(kept),
+            if (stored[group.name] case final List epics)
+              if ({...epics.whereType<int>()} case final kept
+                  when kept.isNotEmpty)
+                group: Set<int>.unmodifiable(kept),
       }),
       doneFolded: value['done_folded'] == true,
     );

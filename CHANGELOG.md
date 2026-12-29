@@ -18,6 +18,11 @@ and this project uses
   outside saqlume. From its cards you stop a session, a run or a program, ask
   for a device, take it or turn a simulator or an emulator off, and the heading
   holds the queue of heavy runs.
+- **An epic's tasks in progress fold too.** On an epic's **Tasks** tab, on a
+  project's **In Progress** tab and at the top of a Conversation an epic's tasks
+  at work stand under a row of their own, **In progress**, with their number, as
+  **Pending** and **Done** do. A click folds them, and the window remembers it.
+  They are open at first.
 - **Search in the In Progress block.** Its heading has the magnifier of the
   Backlog, the Deferred and the Archive: it finds the tasks, the epics and the
   releases there by number, by words of the title and by fields, a task of an

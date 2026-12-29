@@ -1123,6 +1123,7 @@ final class WindowLayout {
         historyFull: said ? drawer.full : null,
         heldView: sessionPanes[key]?.heldView,
         epicsShown: sessionPanes[key]?.epicsShown ?? const {},
+        workingFolded: sessionPanes[key]?.workingFolded ?? const {},
         doneFolded: sessionPanes[key]?.doneFolded ?? false,
         leftProjects: sessionPanes[key]?.leftProjects ?? const {},
         offersOpen: sessionPanes[key]?.offersOpen ?? false,
@@ -1148,6 +1149,7 @@ final class WindowLayout {
         historyFull: panes.historyFull,
         heldView: view,
         epicsShown: panes.epicsShown,
+        workingFolded: panes.workingFolded,
         doneFolded: panes.doneFolded,
         leftProjects: panes.leftProjects,
         offersOpen: panes.offersOpen,
@@ -1159,9 +1161,9 @@ final class WindowLayout {
   }
 
   /// Whether [group] of the epic of [path] is open at the top of the
-  /// Conversation of the row [key] ([SessionPanes.epicsShown], task 567).
+  /// Conversation of the row [key] ([SessionPanes.isEpicShown], task 567).
   bool isHeldEpicShown(String key, TrackerEpicGroup group, String path) =>
-      sessionPanes[key]?.epicsShown[group]?.contains(path) ?? false;
+      (sessionPanes[key] ?? const SessionPanes()).isEpicShown(group, path);
 
   /// Whether what the session of the row [key] closed is folded at the foot
   /// of the board of its Conversation ([SessionPanes.doneFolded]).
@@ -1227,6 +1229,7 @@ final class WindowLayout {
         historyFull: panes.historyFull,
         heldView: panes.heldView,
         epicsShown: panes.epicsShown,
+        workingFolded: panes.workingFolded,
         doneFolded: panes.doneFolded,
         leftProjects: panes.leftProjects,
         offersOpen: place.open,

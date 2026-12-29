@@ -291,6 +291,7 @@ void main() {
     );
 
     expect(drawn(tester), [5, 10, 11, 12, 15, 13, 20, 21, 40]);
+    expect(find.text(words.trackerWorkingFold(2)), findsOneWidget);
     expect(find.text(words.trackerPendingFold(2)), findsOneWidget);
     expect(find.text(words.trackerClosedFold(2)), findsOneWidget);
   });
@@ -531,6 +532,51 @@ void main() {
     await tester.tap(find.text(words.projectPageDone(24, 1)));
     await tester.pumpAndSettle();
     expect(drawn(tester), [10, 11, 30]);
+    expect(page, const ProjectPageLayout(tab: ProjectPageTab.working));
+  });
+
+  // «надо добавить во вкладках эпикам раздел сворачиваемый "В работе", как
+  // "Выполненные" и "В ожидании"» (the owner, 2026-12-29, task 611).
+  testAtNow('the tasks at work stand under a row of their own that folds '
+      'them, over those pending; none at work, no row', (tester) async {
+    await show(
+      tester,
+      items: [
+        item(10, isEpic: true),
+        item(11, epic: 10),
+        item(12, epic: 10, status: 'open', stage: null),
+        item(20, isEpic: true),
+        item(21, epic: 20, status: 'open', stage: null),
+      ],
+    );
+    final row = find.byKey(const ValueKey('tracker-working-fold-working-10'));
+    expect(
+      find.descendant(
+        of: row,
+        matching: find.text(words.trackerWorkingFold(1)),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('tracker-working-fold-working-20')),
+      findsNothing,
+    );
+    expect(drawn(tester), [10, 11, 12, 20, 21]);
+    expect(
+      tester.getBottomLeft(row).dy,
+      lessThan(tester.getTopLeft(find.byWidget(plate(tester, 11))).dy),
+    );
+
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(drawn(tester), [10, 12, 20, 21]);
+    expect(page.isFolded(TrackerEpicGroup.working, 10), isTrue);
+    expect(acts.last, containsPair('item', 10));
+    expect(acts.last, containsPair('what', 'working'));
+
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(drawn(tester), [10, 11, 12, 20, 21]);
     expect(page, const ProjectPageLayout(tab: ProjectPageTab.working));
   });
 

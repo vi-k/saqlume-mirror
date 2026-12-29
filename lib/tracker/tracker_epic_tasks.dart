@@ -319,15 +319,14 @@ class TrackerPlates {
       };
 
   /// The tasks of [epic] by group, as [entries] lay them, on the ground of
-  /// its section in [paint]: those begun, then those not begun and those
-  /// done, each under the row that folds it. One dropped is in the Archive
-  /// alone.
+  /// its section in [paint]: those at work, those not begun and those done,
+  /// each under the row that folds it. One dropped is in the Archive alone.
   List<Widget> epicTasks(
     TrackerItem epic,
     List<TrackerRowEntry> entries,
     SectionPaint paint,
   ) {
-    final begun = <Widget>[];
+    final working = <Widget>[];
     final pending = <Widget>[];
     final done = <TrackerDone>[];
     for (final entry in entries) {
@@ -353,7 +352,7 @@ class TrackerPlates {
                 ),
               );
             case TrackerEpicGroup.working || null:
-              begun.add(
+              working.add(
                 plate(
                   item,
                   block: CompactBlockKind.trackerWorking,
@@ -388,7 +387,11 @@ class TrackerPlates {
     }
 
     return [
-      ...laid(begun),
+      ...group(
+        TrackerEpicGroup.working,
+        words.trackerWorkingFold(working.length),
+        working,
+      ),
       ...group(
         TrackerEpicGroup.pending,
         words.trackerPendingFold(pending.length),

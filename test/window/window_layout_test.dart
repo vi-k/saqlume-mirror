@@ -1016,6 +1016,7 @@ void main() {
             working
                 .withFolded(TrackerEpicGroup.pending, 7, folded: true)
                 .withFolded(TrackerEpicGroup.pending, 3, folded: true)
+                .withFolded(TrackerEpicGroup.working, 3, folded: true)
                 .withFolded(TrackerEpicGroup.closed, 7, folded: true),
           )
           .withProjectPage(
@@ -1027,6 +1028,7 @@ void main() {
           'tab': 'working',
           'view': 'full',
           'folded': {
+            'working': [3],
             'pending': [3, 7],
             'closed': [7],
           },
@@ -1038,12 +1040,14 @@ void main() {
       expect(read.projectPages, left.projectPages);
       expect(read.projectPageOf('/dev/c'), const ProjectPageLayout());
       final page = read.projectPageOf('/dev/a');
+      expect(page.isFolded(TrackerEpicGroup.working, 3), isTrue);
+      expect(page.isFolded(TrackerEpicGroup.working, 7), isFalse);
       expect(page.isFolded(TrackerEpicGroup.pending, 3), isTrue);
       expect(page.isFolded(TrackerEpicGroup.closed, 3), isFalse);
       expect(identical(read.withProjectPage('/dev/a', page), read), isTrue);
     });
 
-    test('a page as it starts is not written, those at work do not fold', () {
+    test('a page as it starts is not written', () {
       final back = layout()
           .withProjectPage(
             '/dev/a',
@@ -1052,10 +1056,6 @@ void main() {
           .withProjectPage('/dev/a', const ProjectPageLayout());
       expect(back.toJson(), isNot(contains('project_pages')));
       const start = ProjectPageLayout();
-      expect(
-        start.withFolded(TrackerEpicGroup.working, 7, folded: true),
-        start,
-      );
       expect(
         start
             .withFolded(TrackerEpicGroup.closed, 7, folded: true)
@@ -1077,6 +1077,7 @@ void main() {
                 'working': [1],
                 'pending': ['x', 4],
                 'closed': 'no',
+                'later': [2],
               },
             },
             '/dev/b': 'no',
@@ -1087,6 +1088,7 @@ void main() {
       expect(odd.projectPages, {
         '/dev/a': const ProjectPageLayout(
           folded: {
+            TrackerEpicGroup.working: {1},
             TrackerEpicGroup.pending: {4},
           },
         ),
@@ -2200,6 +2202,38 @@ void main() {
         expect(again.heldViewOf(a), HeldView.full);
         expect(again.offersOf(a).open, isTrue);
         expect(again.historyDrawerOf(a).full, isTrue);
+      });
+
+      // Those at work are open until folded, unlike the other groups.
+      test('those at work are open until folded, and keep with the rest', () {
+        const working = TrackerEpicGroup.working;
+        expect(WindowLayout.initial.isHeldEpicShown(a, working, epic), isTrue);
+        final layout = WindowLayout.initial
+            .withHeldEpicShown(a, working, epic, shown: false)
+            .withHeldViewOf(a, HeldView.full)
+            .withHeldEpicShown(a, TrackerEpicGroup.closed, epic, shown: true)
+            .withOffersOf(a, const OffersPlace(open: true))
+            .withHistoryDrawerOf(a, const HistoryDrawerPlace(full: true));
+        final read = WindowLayout.decode(layout.encode())!;
+        expect(read.sessionPanes, layout.sessionPanes);
+        expect(read.isHeldEpicShown(a, working, epic), isFalse);
+        expect(read.isHeldEpicShown(a, working, other), isTrue);
+        expect(read.isHeldEpicShown(b, working, epic), isTrue);
+        final open = WindowLayout.initial
+            .withHeldEpicShown(a, working, epic, shown: false)
+            .withHeldEpicShown(a, working, epic, shown: true);
+        expect(open.sessionPanes, isEmpty);
+        expect(open.encode(), isNot(contains('working_folded')));
+        expect(
+          SessionPanes.fromJson({
+            'working_folded': [epic, 7],
+          }).workingFolded,
+          {epic},
+        );
+        expect(
+          SessionPanes.fromJson({'working_folded': 'all'}).workingFolded,
+          isEmpty,
+        );
       });
 
       // «в Беседе выполненные сразу раскрыты» (the owner, 2026-12-26).

@@ -2889,7 +2889,7 @@
   "trackerWorkingBlock": "In Progress · {count}",
   "@trackerWorkingBlock": {"description": "The heading of the In Progress block: how many tasks, epics and releases it holds, those waiting for the owner too.", "placeholders": {"count": {"type": "int"}}},
   "trackerWorkingFold": "In progress · {count}",
-  "@trackerWorkingFold": {"description": "The row in an epic's section of the tracker that folds its tasks under way (in progress, waiting for the owner, returned), over them: how many. A press shows or folds them; they are folded at first.", "placeholders": {"count": {"type": "int"}}},
+  "@trackerWorkingFold": {"description": "The row in an epic's section of the tracker that folds its tasks under way (in progress, waiting for the owner, returned), over them: how many; on the plates of an epic's page, of the tab In Progress and of a Conversation too. A press shows or folds them; in the blocks they are folded at first, on the plates open.", "placeholders": {"count": {"type": "int"}}},
   "trackerPendingFold": "Pending · {count}",
   "@trackerPendingFold": {"description": "The row in an epic's section of the tracker that folds its tasks not begun (open, waiting on another task, put off), between those under way and those done: how many. A press shows or folds them; they are folded at first.", "placeholders": {"count": {"type": "int"}}},
   "trackerClosedFold": "Done · {count}",

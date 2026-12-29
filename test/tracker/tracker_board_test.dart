@@ -13,6 +13,7 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_done.dart';
+import 'package:saqlume/tracker/tracker_filter.dart';
 import 'package:saqlume/tracker/tracker_row_entries.dart';
 import 'package:saqlume/tracker/tracker_task_view.dart' show TrackerHeldStages;
 
@@ -245,7 +246,9 @@ void main() {
                               },
                             ),
                             folds: (
-                              isFolded: (_, _) => groupsFolded,
+                              isFolded: (group, _) =>
+                                  groupsFolded &&
+                                  group != TrackerEpicGroup.working,
                               onFold: (_, _, {required folded}) {},
                             ),
                             steps: const {},

@@ -11636,6 +11636,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(tab.page.value.isFolded(TrackerEpicGroup.pending, 13), isTrue);
       expect(_key('held-21-plate'), findsNothing);
+      await tester.tap(find.text('In progress · 1'));
+      await tester.pumpAndSettle();
+      expect(tab.page.value.isFolded(TrackerEpicGroup.working, 13), isTrue);
+      expect(_key('held-20-plate'), findsNothing);
     });
 
     testWidgets('an epic that waits for the owner opens on its conversation, '
