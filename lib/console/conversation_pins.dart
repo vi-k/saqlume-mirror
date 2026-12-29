@@ -14,31 +14,6 @@ import 'marked_words.dart';
 import 'session_words.dart' show HeldTasks;
 import 'words_selection.dart';
 
-/// How many lines the prompts of a header take at most, all of them
-/// together: «в сумме в шапке не должно быть более трёх строк промпта» (the
-/// owner, 2026-11-26).
-const conversationPromptLines = 3;
-
-/// How many lines each of [prompts], a header's in the order they came,
-/// takes there: a line each, and the lines left over to the latest as far as
-/// it needs them ([lines]), then to the one before it, and so on up:
-/// «логика сворачивания - как в сводке» (the owner, 2026-11-26). No more
-/// than [most] in all, a line each at least.
-Map<int, int> conversationPromptShare(
-  List<int> prompts,
-  int Function(int prompt) lines, {
-  int most = conversationPromptLines,
-}) {
-  var spare = math.max(0, most - prompts.length);
-  final share = <int, int>{};
-  for (final prompt in prompts.reversed) {
-    final more = math.max(0, math.min(spare, lines(prompt) - 1));
-    share[prompt] = 1 + more;
-    spare -= more;
-  }
-  return share;
-}
-
 /// What the header over the Conversation's page holds: the places of its
 /// entries in the conversation, a row each, in the order they came.
 @immutable
@@ -67,14 +42,14 @@ final class ConversationStuck {
 enum ConversationPin {
   task(most: 1),
   step(most: 1),
-  prompt(most: 3),
-  answer(most: 3);
+  prompt(most: 2),
+  answer(most: 2);
 
   const ConversationPin({required this.most});
 
   /// How many of them a header keeps, the last ones: «в шапке оставляй не
-  /// более одной Задачи и одного Сейчас», «не более 3-х на каждый тип» (the
-  /// owner, 2026-11-26).
+  /// более одной Задачи и одного Сейчас» (the owner, 2026-11-26), «промптов
+  /// и ответов максимум по два» (the owner, 2026-12-29).
   final int most;
 
   /// The row an entry of [kind] has; null for one that never sticks.
@@ -203,10 +178,9 @@ final class ConversationSections {
 ValueKey<String> conversationPinKey(ConversationPin pin, int index) =>
     ValueKey('conversation-pin-${pin.name}-$index');
 
-/// The header as it stands: its rows, each as tall as it stands whole
-/// ([ConversationPinned.tall]) and as much of it as the entry coming up
-/// leaves of it now.
-typedef ConversationPinned = ({int row, double tall, double left, bool goes});
+/// A row of the header as it stands: a line, or as much of it as the entry
+/// coming up leaves of it now.
+typedef ConversationPinned = ({int row, double left});
 
 /// What the header over the page holds, and how much the next entry has
 /// pushed out of it, as a list's section headers stick: «у сливеров есть
@@ -215,8 +189,8 @@ typedef ConversationPinned = ({int row, double tall, double left, bool goes});
 /// below it taken in once its top is above the rows it keeps: there its own
 /// row stands in its place.
 ///
-/// The page's [count] entries are told by the header each has ([held]), as
-/// tall as [heights] say, and by their [top], in points from the page's
+/// The page's [count] entries are told by the header each has ([held]), its
+/// rows a [line] tall each, and by their [top], in points from the page's
 /// (null when not laid out); [lastAbove], the last entry whose top is above
 /// a line of the page. [reach], how far down the page to look. [end], where
 /// the page's words end, under which the agent's state stands: it pushes
@@ -226,7 +200,7 @@ typedef ConversationPinned = ({int row, double tall, double left, bool goes});
   required ConversationStuck Function(int entry) held,
   required double? Function(int entry) top,
   required int? Function(double line) lastAbove,
-  required Map<int, double> Function(ConversationStuck stuck) heights,
+  required double line,
   required double reach,
   double? end,
 }) {
@@ -239,27 +213,18 @@ typedef ConversationPinned = ({int row, double tall, double left, bool goes});
     if (y == null || y > reach) break;
     final next = entry < count ? held(entry) : ConversationStuck.none;
     if (next == stuck) continue;
-    final now = heights(stuck), then = heights(next);
-    var kept = 0.0;
-    for (final row in stuck.rows) {
-      kept += math.min(now[row]!, then[row] ?? 0);
-    }
-    if (y < kept - slack) {
+    final then = next.rows.toSet();
+    if (y < line * stuck.rows.where(then.contains).length - slack) {
       stuck = next;
       continue;
     }
-    // Pushed from the lowest up, each as far as it is to go.
-    var gone = now.values.fold(0.0, (sum, tall) => sum + tall) - y;
+    // Pushed from the lowest up, each row that is to go.
+    var gone = line * stuck.rows.length - y;
     final rows = <ConversationPinned>[];
     for (final row in stuck.rows.reversed) {
-      final tall = now[row]!;
-      final goes = !then.containsKey(row);
-      final give = math.max(
-        0.0,
-        math.min(gone, tall - math.min(tall, then[row] ?? 0)),
-      );
+      final give = then.contains(row) ? 0.0 : gone.clamp(0.0, line);
       gone -= give;
-      rows.add((row: row, tall: tall, left: tall - give, goes: goes));
+      rows.add((row: row, left: line - give));
     }
     // All of it gone: no rule of it is left either.
     if (rows.every((row) => row.left <= slack)) {
@@ -269,10 +234,7 @@ typedef ConversationPinned = ({int row, double tall, double left, bool goes});
   }
   return (
     stuck: stuck,
-    rows: [
-      for (final MapEntry(key: row, value: tall) in heights(stuck).entries)
-        (row: row, tall: tall, left: tall, goes: false),
-    ],
+    rows: [for (final row in stuck.rows) (row: row, left: line)],
   );
 }
 
@@ -294,9 +256,10 @@ String conversationPicked(
 /// A picker question's short name in bold, its first line.
 final _name = RegExp(r'^\*\*(.+)\*\*(?=\n|$)');
 
-/// The words of the header's rows as they stand [width] wide: how many
-/// lines each takes, and so how tall the header is, told with nothing laid
-/// out on the screen.
+/// The words of the header's rows on a page [width] wide, a line each,
+/// whatever its entry says: «многострочные промпты всегда одной строкой:
+/// соединяй их через / как в предыдущем варианте и обрезай» (the owner,
+/// 2026-12-29). So how tall the header is is told with nothing laid out.
 final class ConversationPinWords {
   ConversationPinWords({
     required this.entries,
@@ -307,7 +270,6 @@ final class ConversationPinWords {
     required this.day,
     required this.locale,
     required this.style,
-    required this.scaler,
     required this.cell,
     required this.width,
     required this.most,
@@ -330,7 +292,6 @@ final class ConversationPinWords {
   /// The language of its words.
   final String locale;
   final TextStyle style;
-  final TextScaler scaler;
   final Size cell;
   final double width;
 
@@ -347,15 +308,13 @@ final class ConversationPinWords {
   /// As much of an entry as the widest header could show.
   static const _enough = 2000;
 
-  final _written = <int, MarkedWords>{};
-  final _glued = <int, MarkedWords>{};
-  final _lines = <int, int>{};
-  final _heights = <ConversationStuck, Map<int, double>>{};
+  final _words = <int, MarkedWords>{};
   final _fits = <ConversationStuck, ConversationStuck>{};
 
   ConversationPin pinOf(int row) => ConversationPin.of(entries[row].kind)!;
 
-  MarkedWords _marked(int row) => _written[row] ??= () {
+  /// The words of [row], its lines and paragraphs on one ([onOneLine]).
+  MarkedWords wordsOf(int row) => _words[row] ??= () {
     final entry = entries[row];
     final said = entry.text.trim().isEmpty && entry.pictures.isNotEmpty
         ? picture
@@ -363,25 +322,13 @@ final class ConversationPinWords {
             final answers? => conversationPicked(entries, answers),
             null => entry.text,
           };
-    return markedWords(
-      unpasted(said.length > _enough ? said.substring(0, _enough) : said),
-      markedWide,
+    return onOneLine(
+      markedWords(
+        unpasted(said.length > _enough ? said.substring(0, _enough) : said),
+        markedWide,
+      ),
     );
   }();
-
-  MarkedWords _one(int row) => _glued[row] ??= onOneLine(_marked(row));
-
-  int _countOf(int row, MarkedWords words) {
-    final painter = TextPainter(
-      text: TextSpan(text: words.text, style: style),
-      textDirection: TextDirection.ltr,
-      textScaler: scaler,
-      maxLines: conversationPromptLines + 1,
-    )..layout(maxWidth: wordsWidth(row));
-    final lines = painter.computeLineMetrics().length;
-    painter.dispose();
-    return math.max(1, lines);
-  }
 
   /// What [row] says of its time on the right: nothing on a page so narrow
   /// that its words would stand narrower than it.
@@ -391,88 +338,22 @@ final class ConversationPinWords {
     return width < cell.width * taken ? '' : said;
   }
 
-  /// How wide the words of [row] stand between its mark and its time.
-  double wordsWidth(int row) => math.max(
-    cell.width,
-    width -
-        cell.width * (MdFrame.lead + MdFrame.beforeAside + timeOf(row).length),
-  );
-
-  /// [stuck] in no more than [most]: the earliest rows gone, and once the
-  /// task and the latest are left, the prompts in fewer lines
-  /// ([shareOf]). None where not a line fits.
+  /// [stuck] in no more than [most]: the earliest rows gone, the task the
+  /// last of them. None where not a line fits.
   ConversationStuck fit(ConversationStuck stuck) => _fits[stuck] ??= () {
     if (_room == 0) return ConversationStuck.none;
-    var rows = stuck.rows;
-    bool over() {
-      final prompts = _promptsOf(rows);
-      return _share(prompts, conversationPromptLines).values.fold(
-            rows.length - prompts.length,
-            (sum, lines) => sum + lines,
-          ) >
-          _room;
+    if (stuck.rows.length <= _room) return stuck;
+    final rows = stuck.rows.toList();
+    while (rows.length > _room) {
+      rows.removeAt(
+        math.max(
+          0,
+          rows.indexWhere((row) => pinOf(row) != ConversationPin.task),
+        ),
+      );
     }
-
-    while (rows.isNotEmpty && over()) {
-      final gone = rows.indexWhere((row) => pinOf(row) != ConversationPin.task);
-      if (gone < 0 || gone == rows.length - 1 && rows.length <= _room) break;
-      rows = rows.toList()..removeAt(gone);
-    }
-    return rows.length == stuck.rows.length ? stuck : ConversationStuck(rows);
+    return ConversationStuck(rows);
   }();
-
-  /// How tall each row of [stuck] stands.
-  Map<int, double> heights(ConversationStuck stuck) => _heights[stuck] ??= () {
-    final share = shareOf(stuck);
-    return {for (final row in stuck.rows) row: (share[row] ?? 1) * cell.height};
-  }();
-
-  /// How many lines each prompt of [stuck] takes, with the room the other
-  /// rows leave them.
-  Map<int, int> shareOf(ConversationStuck stuck) {
-    final prompts = _promptsOf(stuck.rows);
-    return _share(prompts, _roomOf(stuck, prompts));
-  }
-
-  Map<int, int> _share(List<int> prompts, int most) => conversationPromptShare(
-    prompts,
-    (row) => _asWritten(prompts, most)
-        ? _writtenLines[row]!
-        : _lines[row] ??= _countOf(row, _one(row)),
-    most: most,
-  );
-
-  /// The lines the [prompts] of [stuck] have among them.
-  int _roomOf(ConversationStuck stuck, List<int> prompts) => math.min(
-    conversationPromptLines,
-    _room - (stuck.rows.length - prompts.length),
-  );
-
-  List<int> _promptsOf(List<int> rows) => [
-    for (final row in rows)
-      if (pinOf(row) == ConversationPin.prompt) row,
-  ];
-
-  final _writtenLines = <int, int>{};
-
-  /// Whether [prompts] stand whole as they were written in [most] lines: else
-  /// each goes on one line, for its first line not to be all there is of it.
-  bool _asWritten(List<int> prompts, int most) {
-    var lines = 0;
-    for (final row in prompts) {
-      lines += _writtenLines[row] ??= _countOf(row, _marked(row));
-    }
-    return lines <= most;
-  }
-
-  /// The words [row] of [stuck] shows.
-  MarkedWords wordsOf(ConversationStuck stuck, int row) {
-    if (pinOf(row) != ConversationPin.prompt) return _one(row);
-    final prompts = _promptsOf(stuck.rows);
-    return _asWritten(prompts, _roomOf(stuck, prompts))
-        ? _marked(row)
-        : _one(row);
-  }
 }
 
 /// The header over the top of the Conversation's page: [rows], each drawn as
@@ -524,7 +405,6 @@ final class ConversationPins extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final share = words.shareOf(stuck);
     final ofKind = <ConversationPin, int>{};
     final labels = AppLocalizations.of(context)!;
     final column = Column(
@@ -540,14 +420,11 @@ final class ConversationPins extends StatelessWidget {
                 // conversation, the page is laid out once before them.
                 minWidth: words.width,
                 maxWidth: words.width,
-                minHeight: pinned.tall,
-                maxHeight: pinned.tall,
-                // One that goes slides up under the row over it; one that
-                // gives lines up to the next prompt keeps its first.
-                alignment: pinned.goes
-                    ? Alignment.bottomLeft
-                    : Alignment.topLeft,
-                child: _row(pinned.row, share[pinned.row] ?? 1, ofKind, labels),
+                minHeight: words.cell.height,
+                maxHeight: words.cell.height,
+                // One that goes slides up under the row over it.
+                alignment: Alignment.bottomLeft,
+                child: _row(pinned.row, ofKind, labels),
               ),
             ),
           ),
@@ -568,7 +445,6 @@ final class ConversationPins extends StatelessWidget {
 
   Widget _row(
     int row,
-    int lines,
     Map<ConversationPin, int> ofKind,
     AppLocalizations labels,
   ) {
@@ -593,7 +469,7 @@ final class ConversationPins extends StatelessWidget {
     };
     final style = words.style.copyWith(color: colour);
     final strut = StrutStyle.fromTextStyle(style, forceStrutHeight: true);
-    final said = words.wordsOf(stuck, row);
+    final said = words.wordsOf(row);
     final time = words.timeOf(row);
     return Listener(
       key: conversationPinKey(pin, index),
@@ -634,7 +510,7 @@ final class ConversationPins extends StatelessWidget {
                     held: held,
                     builder: (pointed) => Text.rich(
                       markedSpan(said, style, paint, pointed: pointed),
-                      maxLines: lines,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       strutStyle: strut,
                       style: style,

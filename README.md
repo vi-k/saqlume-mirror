@@ -1469,13 +1469,13 @@ one, and the next is above it. Conversations are kept on disk
 ([Privacy](#privacy)).
 
 What goes up past the top of the page stays in a header over it, so you always
-see what the part on the screen belongs to: the goal, the step, the last three
-of your prompts and the last three answers, in the order they came. A prompt
-after an answer starts the header anew, with the goal alone left in it, and a
-new goal or prompt pushes out the one it takes the place of as you scroll. The
-goal, the step and an answer take a line each, your prompts three lines among
-them. A click on a line brings its entry into sight, and its words select and
-copy like the page's. With everything in sight there is no header.
+see what the part on the screen belongs to: the goal, the step, the last two of
+your prompts and the last two answers, in the order they came. A prompt after
+an answer starts the header anew, with the goal alone left in it, and a new
+goal or prompt pushes out the one it takes the place of as you scroll. Each
+takes one line, cut short where it is longer; the lines of a prompt are joined
+with ` / `. A click on a line brings its entry into sight, and its words select
+and copy like the page's. With everything in sight there is no header.
 
 At the top of the Conversation, over its page, stand the tracker's tasks, epics
 and releases the session holds, as in the project's **In progress** tab, in the

@@ -831,12 +831,13 @@ and this project uses
 - **What went up stays in sight in the Conversation.** The goal, the step, your
   prompts and the agent's answers that go up past the top of the page stay in a
   header over it, in the order they came, so you see what the part on the
-  screen belongs to: up to one goal, one step, three prompts and three answers.
-  A prompt after an answer starts it anew under the goal. A click on a line
-  brings its entry into sight. It takes the place of the summary, which stood
-  there always and spoke of the Conversation's end alone; the tasks the session
-  holds stay above. saqlume no longer keeps your messages and the agent's
-  answers a second time for the summary, in `summaries.json`.
+  screen belongs to: up to one goal, one step, two prompts and two answers, a
+  line each, the lines of a prompt joined with ` / `. A prompt after an answer
+  starts it anew under the goal. A click on a line brings its entry into sight.
+  It takes the place of the summary, which stood there always and spoke of the
+  Conversation's end alone; the tasks the session holds stay above. saqlume no
+  longer keeps your messages and the agent's answers a second time for the
+  summary, in `summaries.json`.
 
 - **With no tracker the Tracker and Routines tabs hold no blocks.** Each says
   that the project has no tracker and has the button that starts one, and no

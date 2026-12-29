@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/rendering.dart' show RendererBinding;
+import 'package:flutter/rendering.dart' show RenderParagraph, RendererBinding;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7802,12 +7802,12 @@ void main() {
     testWidgets('all said since a prompt after an answer sticks in the order '
         'it came, each with its sign and time', (tester) async {
       await show(tester, said: two);
-      await frames(tester);
+      // No answer on its way in or out.
+      await scrollTo(tester, 70, 3.5 * cellOf(tester));
       expect(header(tester), [
         contains('❯ почини окно'),
         startsWith('◆ Чиню окно'),
         startsWith('◇ читаю окно'),
-        startsWith('⏺ окно'),
         startsWith('⏺ окно'),
         startsWith('⏺ окно'),
       ]);
@@ -7876,6 +7876,43 @@ void main() {
       expect(tester.widget<ColoredBox>(rule).color, edge);
     });
 
+    // «многострочные промпты всегда одной строкой: соединяй их через / как в
+    // предыдущем варианте и обрезай» (the owner, 2026-12-29).
+    testWidgets('a prompt of many lines stands on one, cut short, and two '
+        'prompts at most', (tester) async {
+      await show(
+        tester,
+        said: [
+          said(prompt, 'первый', 0),
+          said(prompt, 'раз\nдва\n\nтри', 1),
+          said(prompt, 'слово\n' * 60, 2),
+          ...answers('ответ', 3),
+        ],
+      );
+      await scrollTo(tester, 20, 0);
+      final rows = header(tester);
+      expect(rows, hasLength(4));
+      expect(rows.first, startsWith('❯ раз / два / три '));
+      expect(rows[1], startsWith('❯ слово / слово / '));
+      for (final row in [
+        pin(ConversationPin.prompt, 0),
+        pin(ConversationPin.prompt, 1),
+      ]) {
+        expect(tester.getSize(row).height, closeTo(cellOf(tester), 0.01));
+      }
+      final long = find.descendant(
+        of: pin(ConversationPin.prompt, 1),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is RichText && widget.text.toPlainText().contains('слово'),
+        ),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(long).didExceedMaxLines,
+        isTrue,
+      );
+    });
+
     testWidgets('an entry comes in as it goes up and leaves as it comes back, '
         'the text under the header moved by the scroll alone', (tester) async {
       await show(tester, said: two);
@@ -7909,9 +7946,10 @@ void main() {
         'the task in force staying', (tester) async {
       await show(tester, said: two);
       final cell = cellOf(tester);
-      await scrollTo(tester, 43, 8 * cell);
+      // The last answer in, its rows whole, the prompt right under them.
+      await scrollTo(tester, 43, 5.5 * cell);
       final whole = headerOf(tester);
-      expect(header(tester), hasLength(6));
+      expect(header(tester), hasLength(5));
       expect(header(tester)[1], startsWith('◆ Чиню панель'));
       var last = whole;
       for (var down = whole; down > cell + 1; down -= cell / 3) {
@@ -8213,7 +8251,7 @@ void main() {
         });
         await show(tester, said: two, of: of);
         await frames(tester);
-        expect(header(tester), hasLength(6), reason: vendor);
+        expect(header(tester), hasLength(5), reason: vendor);
         await tester.pumpWidget(const SizedBox());
       }
     });

@@ -1081,7 +1081,7 @@ class _ConversationViewState extends State<ConversationView> {
       held: (entry) => words.fit(_sections.at(_places[shown[entry]] ?? -1)),
       top: top,
       lastAbove: lastAbove,
-      heights: words.heights,
+      line: words.cell.height,
       reach: view,
       end: switch (grid.textBottom) {
         final text? => text.bottom - shift,
@@ -1200,9 +1200,10 @@ class _ConversationViewState extends State<ConversationView> {
         view.localToGlobal(Offset(left, hang)) & tabs.size,
       );
     }
+    final pins = _pins.value;
+    final line = pins.words?.cell.height ?? 0;
     final whole =
-        down +
-        _pins.value.rows.fold(0.0, (sum, row) => sum + row.tall - row.left);
+        down + pins.rows.fold(0.0, (sum, row) => sum + line - row.left);
     final was = _covered.value;
     if (was.corner == corner && was.down == down && was.whole == whole) return;
     _covered.value = (corner: corner, down: down, whole: whole, rides: rides);
@@ -1313,9 +1314,8 @@ class _ConversationViewState extends State<ConversationView> {
     for (var lines = 0; lines < most; lines++) {
       final over = under(lines);
       final rows = _pinsAt(at - over - top).rows;
-      final tall = rows.fold(0.0, (sum, row) => sum + row.tall);
-      if (tall <= lines * cell + 0.5 &&
-          rows.every((row) => row.left < gone || row.left > row.tall - 0.5)) {
+      if (rows.length <= lines &&
+          rows.every((row) => row.left < gone || row.left > cell - 0.5)) {
         return over;
       }
     }
@@ -2610,7 +2610,7 @@ class _ConversationViewState extends State<ConversationView> {
         was.day == day &&
         was.locale == words.localeName &&
         was.style == style &&
-        was.scaler == scaler) {
+        was.cell == cell) {
       return;
     }
     final waiting = Set<ConversationEntry>.identity()
@@ -2625,7 +2625,6 @@ class _ConversationViewState extends State<ConversationView> {
       day: day,
       locale: words.localeName,
       style: style,
-      scaler: scaler,
       cell: cell,
       width: width,
       most: most,

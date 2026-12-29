@@ -4333,10 +4333,10 @@ void _filters() {
       await click(tester, tasks.frames.first.start);
       expect(told.last.filter, HistoryFilter.all);
       final cell = mdGridUnder(tester, grid).cellSize.height;
-      // The three answers over it, the first of them on its way out.
-      expect(headerTall(tester), greaterThan(2 * cell));
+      // The two answers over it, the first of them on its way out.
+      expect(headerTall(tester), greaterThan(cell));
       final down = linesDown(tester, whole.frames[30].start) * cell;
-      expect(down, moreOrLessEquals(3 * cell + 1 + cell));
+      expect(down, moreOrLessEquals(2 * cell + 1 + cell));
       expect(
         tester.getRect(filters).bottom,
         lessThanOrEqualTo(tester.getRect(grid).top + down),

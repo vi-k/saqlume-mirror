@@ -34,8 +34,8 @@ void main() {
   ];
 
   group('the rows of a header', () {
-    test('stand in the order they came, one task, one step, three prompts and '
-        'three answers at most', () {
+    test('stand in the order they came, one task, one step, two prompts and '
+        'two answers at most', () {
       expect(
         last(
           talk([
@@ -49,16 +49,7 @@ void main() {
             for (var i = 1; i < 6; i++) (answer, 'ответ $i'),
           ]),
         ),
-        [
-          'задача',
-          'вопрос 2',
-          'вопрос 3',
-          'вопрос 4',
-          'шаг 2',
-          'ответ 3',
-          'ответ 4',
-          'ответ 5',
-        ],
+        ['задача', 'вопрос 3', 'вопрос 4', 'шаг 2', 'ответ 4', 'ответ 5'],
       );
     });
 
@@ -195,22 +186,6 @@ void main() {
     });
   });
 
-  test('three lines go to the prompts: one each, the rest to the latest as '
-      'far as it needs them', () {
-    Map<int, int> share(Map<int, int> lines, {int most = 3}) =>
-        conversationPromptShare(
-          lines.keys.toList(),
-          (prompt) => lines[prompt]!,
-          most: most,
-        );
-    expect(share({1: 9}), {1: 3});
-    expect(share({1: 1}), {1: 1});
-    expect(share({1: 9, 2: 9}), {1: 1, 2: 2});
-    expect(share({1: 9, 2: 1}), {1: 2, 2: 1});
-    expect(share({1: 9, 2: 9, 3: 9}), {1: 1, 2: 1, 3: 1});
-    expect(share({1: 9, 2: 9}, most: 1), {1: 1, 2: 1}, reason: 'one at least');
-  });
-
   group('the header on the page', () {
     const line = 10.0;
     final said = talk([
@@ -233,7 +208,7 @@ void main() {
         final entry = ((scroll + y) / 100).ceil() - 1;
         return entry < 0 ? null : entry.clamp(0, said.length - 1);
       },
-      heights: (stuck) => {for (final row in stuck.rows) row: line},
+      line: line,
       reach: 300,
       end: end,
     );
@@ -260,7 +235,6 @@ void main() {
       expect(rows(270), [(0, 10), (1, 10), (2, 10)]);
       expect(rows(274), [(0, 10), (1, 10), (2, 6)]);
       expect(rows(284), [(0, 10), (1, 6), (2, 0)]);
-      expect(at(284).rows.map((row) => row.goes), [false, true, true]);
       // The task stays, and the prompt is its own row next.
       expect(rows(290), [(0, 10), (1, 0), (2, 0)]);
       expect(rows(291), [(0, 10), (3, 10)]);
@@ -290,7 +264,6 @@ void main() {
       day: DateTime(2026, 12, 29),
       locale: 'ru',
       style: style,
-      scaler: TextScaler.noScaling,
       cell: cell,
       width: width,
       most: most,
@@ -301,30 +274,18 @@ void main() {
           answered: (_) => false,
         ).at(said.length - 1);
 
-    test('a prompt of up to three lines stands as written; one of more goes '
-        'on one line, its lines apart by « / »', () {
-      final short = talk([(prompt, 'раз\nдва\nтри')]);
-      final stuck = all(short);
-      expect(words(short).wordsOf(stuck, 0).text, 'раз\nдва\nтри');
-      expect(words(short).heights(stuck), {0: 60});
-      final long = talk([(prompt, 'раз\nдва\nтри\nчетыре')]);
-      expect(words(long).wordsOf(stuck, 0).text, 'раз / два / три / четыре');
-      expect(words(long).heights(stuck), {0: 20});
-    });
-
-    test('a task, a step and an answer stand on a line each', () {
+    test('each stands on one line, its lines apart by « / »', () {
       final said = talk([
         (task, 'за\nда\nча'),
         (step, 'ш\nаг'),
+        (prompt, 'раз\n\nдва\nтри'),
         (answer, 'от\n\nвет'),
       ]);
-      final stuck = all(said);
       final of = words(said);
       expect(
-        [for (final row in stuck.rows) of.wordsOf(stuck, row).text],
-        ['за / да / ча', 'ш / аг', 'от / вет'],
+        [for (final row in all(said).rows) of.wordsOf(row).text],
+        ['за / да / ча', 'ш / аг', 'раз / два / три', 'от / вет'],
       );
-      expect(of.heights(stuck), {0: 20, 1: 20, 2: 20});
     });
 
     test('of a page with room for few lines the earliest rows go, the task '
@@ -347,19 +308,6 @@ void main() {
       expect(fit(20), isEmpty);
     });
 
-    test('a long prompt gives its lines up before the last rows go', () {
-      final said = talk([(task, 'задача'), (prompt, 'слово ' * 60)]);
-      final stuck = all(said);
-      Map<int, double> tall(double most) {
-        final of = words(said, most: most);
-        return of.heights(of.fit(stuck));
-      }
-
-      expect(tall(81), {0: 20, 1: 60});
-      expect(tall(61), {0: 20, 1: 40});
-      expect(tall(41), {0: 20, 1: 20});
-    });
-
     test('says no time on a page too narrow for its words', () {
       final said = talk([(prompt, 'вопрос')]);
       expect(words(said).timeOf(0), '10:00');
@@ -375,10 +323,7 @@ void main() {
           pictures: const ['/tmp/a.png'],
         ),
       ];
-      expect(
-        words(said).wordsOf(const ConversationStuck([0]), 0).text,
-        'картинка',
-      );
+      expect(words(said).wordsOf(0).text, 'картинка');
     });
   });
 }
