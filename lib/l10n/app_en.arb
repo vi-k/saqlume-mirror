@@ -4958,6 +4958,14 @@
       }
     }
   },
+  "settingsAllowedLogins": "a list like [\"c1\", \"/shared\"] of the names of Claude logins, where /shared is the shared one",
+  "@settingsAllowedLogins": {
+    "description": "What a setting may be: Claude logins by their names. The brackets, quotes and /shared are typed in the file as they stand here."
+  },
+  "settingsAllowedColours": "a list like [\"blue processes\"], a colour, a space and what wears it, each named once",
+  "@settingsAllowedColours": {
+    "description": "What a setting may be: colours of the blocks of the panels, of queues or of sections. The brackets, quotes and words in them are typed in the file as they stand here."
+  },
   "settingsAllowedOther": "another value",
   "@settingsAllowedOther": {
     "description": "What a setting may be, of a kind this window does not know."
@@ -12422,6 +12430,20 @@
   "loadStopTitle": "Stop the run?",
   "@loadStopTitle": {
     "description": "Title of the question before a run is stopped."
+  },
+  "deviceQueueAnyOf": "any of {count}",
+  "@deviceQueueAnyOf": {
+    "description": "On the row of a session that waits for any one of several devices, how many they are.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "leaseWaitingAnyOf": "any of these will do: {devices}",
+  "@leaseWaitingAnyOf": {
+    "description": "In the card of a held device, under a session that waits for any one of several: their names.",
+    "placeholders": {
+      "devices": {"type": "String"}
+    }
   },
   "loadStopWho": "{who} · {label}",
   "@loadStopWho": {

@@ -2612,7 +2612,7 @@ void main() {
               'day',
               'date',
               name: 'Day out',
-              row: true,
+              important: true,
               hint: 'The day it goes out.',
             ),
             trackerFieldJson(
@@ -2627,7 +2627,7 @@ void main() {
               name: 'Channels',
               options: ['ru', 'en', 'linkedin'],
               names: {'linkedin': 'LinkedIn'},
-              row: true,
+              important: true,
             ),
             trackerFieldJson('links', 'text', name: 'Links'),
           ],
@@ -2643,6 +2643,154 @@ void main() {
         ),
       ],
     };
+
+    // Task 599: «мне нужно тоже самое и внутри вкладок, на плашках задач».
+    testWidgets('important ones stand in the heading, before the title', (
+      tester,
+    ) async {
+      final long = List.generate(30, (i) => 'TT-${3000 + i}').join(', ');
+      final tickets = trackerFieldJson('tickets', 'text', important: true);
+      final fielded = {
+        ...workflow,
+        'types': [
+          trackerTypeJson(
+            'post',
+            stages: ['build'],
+            fields: [tickets, trackerFieldJson('note', 'text')],
+          ),
+        ],
+        'epic_fields': [tickets],
+      };
+      final epic = {
+        ..._item(isEpic: true),
+        'number': 8,
+        'folder': '8-pay',
+        'title': 'Pay',
+        'status': null,
+        'fields': {'tickets': 'TT-8'},
+      };
+      Future<void> opened(Map<String, String> fields, {int number = 13}) async {
+        final item = {..._item(type: 'post'), 'epic': 8, 'fields': fields};
+        await tester.pumpWidget(const SizedBox.shrink());
+        await pumpTab(
+          tester,
+          ref: TrackerNumber(number),
+          list: _list(items: [epic, item], workflow: fielded),
+          answer: {...task(), 'item': number == 8 ? epic : item},
+        );
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+      }
+
+      String heading(String key) =>
+          tester.widget<Text>(_key(key)).textSpan!.toPlainText();
+
+      await opened({'tickets': 'TT-3279', 'note': 'quiet'});
+      expect(heading('tracker-heading-fields'), 'TT-3279');
+      final fields = tester.getRect(_key('tracker-heading-fields'));
+      expect(fields.left, greaterThan(tester.getRect(find.text('#13')).right));
+      expect(
+        fields.right,
+        lessThan(tester.getRect(_key('tracker-task-title')).left),
+      );
+      expect(heading('tracker-heading-epic-name'), contains('#8  TT-8  '));
+
+      await opened({'note': 'quiet'});
+      expect(_key('tracker-heading-fields'), findsNothing);
+
+      // More than fits leaves the title its room.
+      await opened({'tickets': long});
+      expect(tester.takeException(), isNull);
+      final plate = tester.getRect(_key('tracker-heading-plate'));
+      expect(
+        tester.getSize(_key('tracker-heading-fields')).width,
+        lessThanOrEqualTo(plate.width * 0.4),
+      );
+      expect(
+        tester.getSize(_key('tracker-task-title')).width,
+        greaterThan(plate.width * 0.2),
+      );
+
+      await opened({}, number: 8);
+      expect(heading('tracker-heading-fields'), 'TT-8');
+
+      // An epic's band has its state and its progress too: in the narrowest
+      // centre the title keeps most of what they leave (the review of task
+      // 599, finding 2).
+      epic['fields'] = {'tickets': long};
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(320, 600);
+      addTearDown(tester.view.reset);
+      await opened({}, number: 8);
+      expect(tester.takeException(), isNull);
+      expect(find.text('0/1'), findsOneWidget);
+      expect(
+        tester.getSize(_key('tracker-task-title')).width,
+        greaterThan(tester.getSize(_key('tracker-heading-fields')).width),
+      );
+    });
+
+    // The second review of task 599: the first important field filled built
+    // the title's field anew, and what was typed there could not be undone.
+    testWidgets('the first important one filled keeps the undo of the title '
+        'being edited', (tester) async {
+      final fielded = {
+        ...workflow,
+        'types': [
+          trackerTypeJson(
+            'post',
+            stages: ['build'],
+            fields: [trackerFieldJson('tickets', 'text', important: true)],
+          ),
+        ],
+      };
+      Map<String, Object?> post(Map<String, String> fields) => {
+        ..._item(type: 'post'),
+        'fields': fields,
+      };
+      Future<void> filled(int revision, Map<String, String> fields) async {
+        helper
+          ..reply(
+            'tracker_list',
+            _list(revision: revision, items: [post(fields)], workflow: fielded),
+          )
+          ..reply('tracker_task', {...task(), 'item': post(fields)});
+        await tester.runAsync(() async {
+          helper.publish(_snapshot(revision));
+          await pumpEventQueue();
+        });
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      await pumpTab(
+        tester,
+        list: _list(items: [post(const {})], workflow: fielded),
+        answer: {...task(), 'item': post(const {})},
+      );
+      final title = _key('tracker-task-title');
+      await tester.enterText(title, 'Half');
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.enterText(title, 'Half a title');
+      await tester.pump(const Duration(milliseconds: 600));
+
+      await filled(2, {'tickets': 'TT-1'});
+      expect(_key('tracker-heading-fields'), findsOneWidget);
+      expect(fieldText(tester, 'tracker-task-title'), 'Half a title');
+      const meta = LogicalKeyboardKey.metaLeft;
+      await tester.sendKeyDownEvent(meta, platform: 'macos');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ, platform: 'macos');
+      await tester.sendKeyUpEvent(meta, platform: 'macos');
+      await tester.pump();
+      expect(fieldText(tester, 'tracker-task-title'), 'Half');
+
+      await filled(3, const {});
+      expect(_key('tracker-heading-fields'), findsNothing);
+      await tester.enterText(title, 'Half again');
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(fieldText(tester, 'tracker-task-title'), 'Half again');
+      await leaveTab(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
     /// The fields of 13 as the helper keeps them: a change writes its
     /// values, and the list answering it carries them.
@@ -2897,6 +3045,80 @@ void main() {
       hostNames: const {},
       note: (_) {},
       beep: () {},
+    );
+
+    // Task 602: a number in the heading opens its page, and on the band of
+    // the epic over a task, whose rest opens the epic.
+    testWidgets(
+      'a number of an important one opens its page from the heading',
+      (tester) async {
+        final opened = <Uri>[];
+        final items = <int>[];
+        final tickets = trackerFieldJson(
+          'tickets',
+          'text',
+          important: true,
+          links: {'TT-{n}': 'https://jira.example/browse/TT-{n}'},
+        );
+        final fielded = {
+          ...workflow,
+          'types': [
+            trackerTypeJson('post', stages: ['build'], fields: [tickets]),
+          ],
+          'epic_fields': [tickets],
+        };
+        final epic = {
+          ..._item(isEpic: true),
+          'number': 8,
+          'folder': '8-pay',
+          'title': 'Pay',
+          'status': null,
+          'fields': {'tickets': 'TT-8'},
+        };
+        final item = {
+          ..._item(type: 'post'),
+          'epic': 8,
+          'fields': {'tickets': 'TT-3279'},
+        };
+        Future<void> shown(int number) async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await pumpTab(
+            tester,
+            ref: TrackerNumber(number),
+            list: _list(items: [epic, item], workflow: fielded),
+            answer: {...task(), 'item': number == 8 ? epic : item},
+            links: pages(opened),
+            onOpenTask: items.add,
+          );
+          await tester.runAsync(pumpEventQueue);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> press(String key, String words) async {
+          await tester.tapOnText(
+            find.textRange.ofSubstring(
+              words,
+              descendentOf: find.byKey(ValueKey(key)),
+            ),
+          );
+          await tester.pump();
+        }
+
+        await shown(13);
+        await press('tracker-heading-epic', 'TT-8');
+        await press('tracker-heading-name', 'TT-3279');
+        expect(opened, [
+          for (final ticket in ['TT-8', 'TT-3279'])
+            Uri.parse('https://jira.example/browse/$ticket'),
+        ]);
+        expect(items, isEmpty);
+        await press('tracker-heading-epic', 'Pay');
+        expect(items, [8]);
+        opened.clear();
+        await shown(8);
+        await press('tracker-heading-name', 'TT-8');
+        expect(opened, [Uri.parse('https://jira.example/browse/TT-8')]);
+      },
     );
 
     // The fields of an epic (task 492): each number opens its page, and the
@@ -8975,6 +9197,7 @@ void main() {
         workflow: held.workflow,
         number: held.number,
         ref: held.ref,
+        fields: held.fields,
         title: held.title,
         state: held.state,
         pill: held.pill,
@@ -8983,6 +9206,7 @@ void main() {
         plainWork: held.plainWork,
         block: held.block,
         open: () {},
+        onAddress: (_) {},
         routine: false,
         routineKind: RoutineKind.periodic,
         stages: held.stages,
@@ -9047,6 +9271,7 @@ void main() {
         workflow: held.workflow,
         number: held.number,
         ref: held.ref,
+        fields: held.fields,
         title: held.title,
         state: held.state,
         pill: held.pill,
@@ -9055,6 +9280,7 @@ void main() {
         plainWork: held.plainWork,
         block: held.block,
         open: () {},
+        onAddress: (_) {},
         routine: false,
         routineKind: RoutineKind.periodic,
         stages: held.stages,

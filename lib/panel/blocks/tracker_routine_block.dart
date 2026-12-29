@@ -10,6 +10,7 @@ import '../../core/model/routine_task.dart';
 import '../../core/model/window_values.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/row_parts.dart';
+import '../../shared/window_measure.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_item_block.dart' show routineBlockOf;
 import '../../tracker/tracker_model.dart'
@@ -339,8 +340,8 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
               ),
             ),
             SizedBox(
-              width: rowMarkWidth,
-              height: rowActionHeight,
+              width: WindowMeasure.of(context)(rowMarkWidth),
+              height: WindowMeasure.of(context)(rowActionHeight),
               child: Center(
                 child: BlockFoldMark(
                   folded: !open,
@@ -424,7 +425,10 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
         child: DecoratedBox(
           decoration: trackerLitRow(theme, lit: _lit == task.key),
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 2),
+            padding: EdgeInsets.only(
+              top: WindowMeasure.of(context).rowAirAbove,
+              bottom: WindowMeasure.of(context).rowAirBelow,
+            ),
             child: Padding(
               padding: trackerWordsPadding(context, title),
               // No number before the title: its key opens the rule's line
@@ -453,7 +457,9 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                                 (pill.isEmpty
                                     ? 0
                                     : trackerPillWidth(context, pill)) +
-                                (action == null ? 0 : _actionWidth),
+                                (action == null
+                                    ? 0
+                                    : WindowMeasure.of(context)(_actionWidth)),
                             beside: Row(
                               children: [
                                 if (pill.isNotEmpty)
@@ -668,7 +674,10 @@ class _TrackerRoutineArchiveBlockState
         child: DecoratedBox(
           decoration: trackerLitRow(theme, lit: _lit == row.key),
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 2),
+            padding: EdgeInsets.only(
+              top: WindowMeasure.of(context).rowAirAbove,
+              bottom: WindowMeasure.of(context).rowAirBelow,
+            ),
             child: Padding(
               padding: trackerWordsPadding(context, title),
               child: Row(

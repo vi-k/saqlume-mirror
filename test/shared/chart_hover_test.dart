@@ -90,7 +90,7 @@ void main() {
   Offset atFraction(WidgetTester tester, Finder chart, double fraction) {
     final rect = tester.getRect(chart);
     final widget = tester.widget(chart);
-    final inset = widget is MetricChart ? widget.leftInset : 0.0;
+    final inset = widget is MetricChart ? widget.leftInset() : 0.0;
     return Offset(
       rect.left + inset + (rect.width - inset) * fraction,
       rect.top + 10,
@@ -275,9 +275,7 @@ void main() {
         snapshotJson(
           capturedAt: now.toIso8601String(),
           settings: settingsJson(
-            compactBlocks: [
-              compactBlockJson('charts3', shown: false),
-            ],
+            compactBlocks: [compactBlockJson('charts3', shown: false)],
           ),
         ),
       );

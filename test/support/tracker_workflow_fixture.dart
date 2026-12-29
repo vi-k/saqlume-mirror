@@ -96,14 +96,14 @@ Map<String, Object?> trackerTypeJson(
 
 /// One field of a type as the summary declares it (task 425): its [key],
 /// [name], [kind], [options] by key, each named by its key unless named in
-/// [names], and whether it is [row] and [owner]'s.
+/// [names], and whether it is [important] and [owner]'s.
 Map<String, Object?> trackerFieldJson(
   String key,
   String kind, {
   String? name,
   List<String> options = const [],
   Map<String, String> names = const {},
-  bool row = false,
+  bool important = false,
   bool owner = false,
   String hint = '',
   Map<String, String> links = const {},
@@ -120,7 +120,7 @@ Map<String, Object?> trackerFieldJson(
     for (final option in options)
       {'key': option, 'name': names[option] ?? option},
   ],
-  'row': row,
+  'important': important,
   'owner': owner,
   'hint': hint,
 };

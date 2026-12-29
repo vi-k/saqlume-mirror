@@ -1,13 +1,13 @@
 {
   "comment": "The fields of a task type (task 425, docs/records/2026-12-22-type-fields-design.md). Both sides read this file. The helper's TrackerTypeFieldTests reads type_file, a type's file as written, and checks that it declares summary_fields, and checks readings, a value of the header as the helper reads it for show, and normalized, a value given by the window or a session as the helper stores it; TrackerArchiveTests writes archive_row byte for byte. The window's test/tracker/tracker_fields_test.dart reads summary_fields as the summary carries them, item_fields as a task of the list carries them, archive_row, and each of readings as the helper does. A problem is named by its code: not_a_date, not_an_option, not_a_list, not_a_string, repeated, too_long, not_one_line.",
-  "type_file": "# Пост {sign: pencil, colour: orange}\nЗадача здесь — один пост.\n\n### День выхода {field: day, date, row}\nДень, когда пост выходит в Telegram.\n\n### Час {field: time, text}\nЧас выхода, например «10:00».\n\n### День LinkedIn {field: linkedin-day, date}\nКогда пост выходит в LinkedIn, если не в день Telegram; пусто — в тот же.\n\n### Каналы {field: channels, choices, row}\n- ru: ru\n- en: en\n- linkedin: LinkedIn\nГде пост выходит: ru — @ne_pishu_kod, en — @not_writing_code. LinkedIn —\nпримерно раз в неделю.\n\n### Выходы {field: links, text}\nСсылки на вышедшие посты, через запятую.\n\n## Черновик {id: draft}\nНапиши пост.\n## Вышел {id: out, gate}\n",
+  "type_file": "# Пост {sign: pencil, colour: orange}\nЗадача здесь — один пост.\n\n### День выхода {field: day, date, important}\nДень, когда пост выходит в Telegram.\n\n### Час {field: time, text}\nЧас выхода, например «10:00».\n\n### День LinkedIn {field: linkedin-day, date}\nКогда пост выходит в LinkedIn, если не в день Telegram; пусто — в тот же.\n\n### Каналы {field: channels, choices, important}\n- ru: ru\n- en: en\n- linkedin: LinkedIn\nГде пост выходит: ru — @ne_pishu_kod, en — @not_writing_code. LinkedIn —\nпримерно раз в неделю.\n\n### Выходы {field: links, text}\nСсылки на вышедшие посты, через запятую.\n\n## Черновик {id: draft}\nНапиши пост.\n## Вышел {id: out, gate}\n",
   "summary_fields": [
     {
       "key": "day",
       "name": "День выхода",
       "kind": "date",
       "options": [],
-      "row": true,
+      "important": true,
       "owner": false,
       "hint": "День, когда пост выходит в Telegram."
     },
@@ -16,7 +16,7 @@
       "name": "Час",
       "kind": "text",
       "options": [],
-      "row": false,
+      "important": false,
       "owner": false,
       "hint": "Час выхода, например «10:00»."
     },
@@ -25,7 +25,7 @@
       "name": "День LinkedIn",
       "kind": "date",
       "options": [],
-      "row": false,
+      "important": false,
       "owner": false,
       "hint": "Когда пост выходит в LinkedIn, если не в день Telegram; пусто — в тот же."
     },
@@ -47,7 +47,7 @@
           "name": "LinkedIn"
         }
       ],
-      "row": true,
+      "important": true,
       "owner": false,
       "hint": "Где пост выходит: ru — @ne_pishu_kod, en — @not_writing_code. LinkedIn —\nпримерно раз в неделю."
     },
@@ -56,7 +56,7 @@
       "name": "Выходы",
       "kind": "text",
       "options": [],
-      "row": false,
+      "important": false,
       "owner": false,
       "hint": "Ссылки на вышедшие посты, через запятую."
     }

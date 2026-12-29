@@ -59,6 +59,7 @@ import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/shared/charts/state_chart.dart';
 import 'package:saqlume/shared/dialogs/show_session_dialog.dart';
 import 'package:saqlume/shared/sign_beside.dart';
+import 'package:saqlume/shared/window_measure.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerReleaseCard, TrackerTaskCard;
@@ -540,7 +541,7 @@ void main() {
       expect(tester.getBottomLeft(agents).dy, lessThanOrEqualTo(480));
       expect(
         tester.getSize(list).height,
-        greaterThanOrEqualTo(2 * oneRowHeight),
+        greaterThanOrEqualTo(2 * oneRowHeight(const WindowMeasure())),
       );
       final scroll = tester.state<ScrollableState>(
         find.descendant(of: list, matching: find.byType(Scrollable)),
@@ -7438,7 +7439,7 @@ void main() {
           await tester.pump();
 
           expect(sent(), [
-            {'name': my, 'colour': 'blue'},
+            {'name': my, 'colour': 'blue', 'path': '~/d/my'},
           ]);
           expect(
             band(tester, 'folder:~/d/my'),
@@ -7501,7 +7502,7 @@ void main() {
           await tester.pump();
 
           expect(sent(), [
-            {'name': my, 'colour': null},
+            {'name': my, 'colour': null, 'path': '~/d/my'},
           ]);
           expect(
             band(tester, 'folder:~/d/my'),

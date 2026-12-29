@@ -367,9 +367,9 @@ TLC, его `.cfg`, записанный контрпример или мута�
   а не `package:flutter/material.dart` и `cupertino.dart`: Flutter 3.50 их
   объявил устаревшими. Делегаты локализаций окна и случаев —
   `localizationDelegates` из `lib/app/localization_delegates.dart`,
-  а не `AppLocalizations.localizationsDelegates`: в тот список `gen-l10n` пишет
-  делегаты `flutter_localizations`, чьих типов виджеты `material_ui` не ищут,
-  и окно на русском осталось бы без русского Material.
+  а не `AppLocalizations.localizationsDelegates`: в тот список `gen-l10n`
+  до Flutter 3.50.1 пишет делегаты `flutter_localizations`, чьих типов виджеты
+  `material_ui` не ищут, и окно на русском осталось бы без русского Material.
 - Асинхронную область, которой владеет виджет или контроллер, надо уметь
   закрыть и **дождаться** закрытия: закрытие, которое некому дождаться, живёт
   дольше того, кто его начал. У `AppController` для этого есть

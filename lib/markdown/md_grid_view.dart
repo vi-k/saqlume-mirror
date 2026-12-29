@@ -17,6 +17,7 @@ import '../core/platform/platform_keys.dart';
 import '../highlight/tla_symbols.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
+import '../shared/window_measure.dart';
 import '../window/edit_menu.dart' show MenuCopyIntent, MenuSelectAllIntent;
 import 'md_copy.dart';
 import 'md_diff.dart';
@@ -3345,7 +3346,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
         _menuOpen = false;
         _tellBusy();
       },
-      menuChildren: [
+      menuChildren: WindowSized.all([
         for (final item in [
           if (inTasks != null) ...[
             ...consoleLabelledFileMenus(
@@ -3395,7 +3396,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
             ),
         ])
           TapRegion(groupId: widget.tapGroup, child: item),
-      ],
+      ]),
       child: MouseRegion(
         cursor: _onPicture || _pointed != null && _command
             ? SystemMouseCursors.click

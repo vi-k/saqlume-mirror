@@ -119,8 +119,10 @@ final class WindowController extends ChangeNotifier {
   void setQueueFolded(String project, String name, {required bool folded}) =>
       _change(_layout.withQueueFolded(project, name, folded: folded));
 
-  void setQueueColour(String project, String name, SectionHue? hue) =>
-      _change(_layout.withQueueColour(project, name, hue));
+  void setQueueColour(String project, String name, SectionHue? hue) => _press(
+    WindowSetting.queueColours,
+    _layout.withQueueColour(project, name, hue),
+  );
 
   void setQueueOrder(String project, List<String> order) =>
       _change(_layout.withQueueOrder(project, order));
@@ -142,8 +144,70 @@ final class WindowController extends ChangeNotifier {
 
   /// The History drawer over the console of the row [key] opened, closed or
   /// sized; null for the centre with no row's console.
-  void setHistoryDrawerOf(String? key, HistoryDrawerPlace drawer) =>
-      _change(_layout.withHistoryDrawerOf(key, drawer));
+  /// [turned] by a press that leads to the tab, shown already or not: the
+  /// setting says it no more (task 565).
+  void setHistoryDrawerOf(
+    String? key,
+    HistoryDrawerPlace drawer, {
+    bool turned = false,
+  }) {
+    final turns = turned || drawer.full != historyDrawerOf(key).full;
+    _change(
+      _layout.withHistoryDrawerOf(
+        key,
+        // The tab a session is held on ([held]) is no word of the owner's:
+        // a filter chosen there is told beside the tab the setting gives.
+        turns || hasTurned(key)
+            ? drawer
+            : drawer.copyWith(full: _layout.historyDrawerOf(key).full),
+        turned: turns,
+      ),
+    );
+  }
+
+  /// [WindowLayout.historyDrawerOf] as the window shows it: the session in
+  /// front of the owner stays on the tab it opened on while the setting
+  /// changes ([held]).
+  HistoryDrawerPlace historyDrawerOf(String? key) {
+    final place = _layout.historyDrawerOf(key);
+    return switch (_held.value) {
+      final held? when held.key == key && !hasTurned(key) => place.copyWith(
+        full: held.full,
+      ),
+      _ => place,
+    };
+  }
+
+  /// Whether the owner turned the tab of the row [key] themselves.
+  bool hasTurned(String? key) => _layout.sessionPanes[key]?.historyFull != null;
+
+  /// The session the centre shows, and the tab it stays on whatever the
+  /// setting says, until the owner turns it or goes to another. Not kept: it
+  /// is no word of theirs.
+  ValueListenable<({String key, bool full})?> get held => _held;
+  final _held = ValueNotifier<({String key, bool full})?>(null);
+  String? get shownSession => _shownSession;
+  String? _shownSession;
+
+  /// The centre shows the session [key] now, or none: the [same] one by
+  /// another key, or another.
+  void showSession(String? key, {bool same = false}) {
+    if (key == _shownSession) return;
+    _shownSession = key;
+    _held.value = switch (_held.value) {
+      final held? when same && key != null => (key: key, full: held.full),
+      _ => null,
+    };
+  }
+
+  /// The session shown stays on its console till [letOpen].
+  void holdConsole() => _held.value = switch (_shownSession) {
+    final key? => (key: key, full: false),
+    null => null,
+  };
+
+  /// The session shown opens on what the setting says.
+  void letOpen() => _held.value = null;
 
   /// The panes of the row [from] go on as [to]'s
   /// ([WindowLayout.withPanesCarried]).
@@ -286,7 +350,7 @@ final class WindowController extends ChangeNotifier {
 
   /// [colour] for the block of [kind], or none for its grey.
   void setBlockColour(CompactBlockKind kind, DrawerColour? colour) =>
-      _change(_layout.withBlockColour(kind, colour));
+      _press(WindowSetting.blockColours, _layout.withBlockColour(kind, colour));
 
   /// The epic [epic] folded or open in the block of the tracker kept by
   /// [block] ([TrackerShelf.keyOf]).
@@ -595,11 +659,17 @@ final class WindowController extends ChangeNotifier {
   void dispose() {
     _trackerHere.dispose();
     _trackerShown.dispose();
+    _held.dispose();
     super.dispose();
   }
 
   void _change(WindowLayout next) {
     if (next.encode() == _layout.encode()) return;
+    if (_shownSession case final key?
+        when _held.value == null &&
+            next.opensOnConversation != _layout.opensOnConversation) {
+      _held.value = (key: key, full: _layout.opensOnConversation);
+    }
     _layout = next;
     notifyListeners();
     _write();

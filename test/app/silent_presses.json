@@ -32,7 +32,6 @@
   ],
   "lib/console/console_view.dart": [
     "_Placeholder.onPressed: _reconnect",
-    "_Placeholder.onPressed: _reconnect",
     "TerminalView.onTapUp: (details, cell) => _tapped( console.terminal, cell, folder: console.fo…"
   ],
   "lib/console/conversation_offers.dart": [
@@ -42,6 +41,8 @@
     "TrackerActionWord.onPressed: deciding ? null : () => _edit(offer, press.press)"
   ],
   "lib/console/conversation_prompt.dart": [
+    "PlainPress.onPressed: open",
+    "PlainPress.onPressed: question.again",
     "PlainPress.onPressed: open"
   ],
   "lib/console/conversation_view.dart": [

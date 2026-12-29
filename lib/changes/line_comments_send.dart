@@ -10,6 +10,7 @@ import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
+import '../shared/window_measure.dart';
 import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import 'line_comment_card.dart' show lineCommentInput, lineCommentWhere;
 import 'line_comments_book.dart';
@@ -298,7 +299,7 @@ class _LineCommentsSendState extends State<LineCommentsSend> {
           MenuAnchor(
             controller: _stages,
             style: panelMenuStyle(theme),
-            menuChildren: [
+            menuChildren: WindowSized.all([
               for (final (key, name) in stages)
                 MenuItemButton(
                   key: ValueKey('comments-return-$key'),
@@ -312,7 +313,7 @@ class _LineCommentsSendState extends State<LineCommentsSend> {
                   ),
                   child: Text(name),
                 ),
-            ],
+            ]),
             child: OutlinedButton(
               key: const ValueKey('comments-return'),
               style: lineCommentsButton(theme),

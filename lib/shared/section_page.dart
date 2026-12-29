@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'window_measure.dart';
+
 /// The frame every section of the dashboard shares: one heading, one scrolling
 /// column, the same margins.
 class SectionPage extends StatefulWidget {
@@ -243,6 +245,7 @@ class SectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final measure = WindowMeasure.of(context);
     // A Material rather than a coloured box: the switches inside paint their
     // ink on the nearest Material, and a box between them and it would swallow
     // both the ink and the tile's own background.
@@ -251,12 +254,15 @@ class SectionCard extends StatelessWidget {
     // between them was most of its length. What went is air — twenty pixels a
     // card, a third of a window over the page — not a word of the explanations.
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: EdgeInsets.only(bottom: measure.gap(8)),
       child: Material(
         color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(8),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          padding: EdgeInsets.symmetric(
+            horizontal: measure.card(12),
+            vertical: measure.card(10),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -287,7 +293,7 @@ class SectionCard extends StatelessWidget {
                 ],
               ),
               if (children.isNotEmpty) ...[
-                const SizedBox(height: 8),
+                SizedBox(height: measure.card(8)),
                 ...children,
               ],
             ],

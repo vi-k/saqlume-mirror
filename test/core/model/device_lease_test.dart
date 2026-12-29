@@ -166,6 +166,79 @@ void main() {
   /// A newer helper may name a holder this build has no case for. The lease
   /// is then not drawn, rather than drawn as somebody it is not, and nothing
   /// else in the snapshot is lost over it.
+  test('a waiter for any of several names them, in its order', () {
+    Map<String, Object?> place(Object? among) => {
+      'holder': session(),
+      'until': '2026-08-20T01:00:00Z',
+      'among': ?among,
+    };
+    List<String> among(Object? sent) =>
+        DeviceLease.fromJson(lease(waiting: [place(sent)]))
+            .waiting
+            .single
+            .among;
+
+    expect(among(['bench', 'iPhone 17']), ['bench', 'iPhone 17']);
+    expect(among(null), isEmpty, reason: 'one device, or an older helper');
+    expect(among('bench'), isEmpty);
+    expect(among(['bench', 7]), ['bench']);
+  });
+
+  group('the line for a device that is not there', () {
+    Map<String, Object?> queue({
+      String device = 'SEVENTEEN',
+      Object? off = true,
+      Object? waiting = const <Object?>[],
+    }) => {
+      'device': device,
+      'title': 'iPhone 17',
+      'platform': 'ios',
+      'off': off,
+      'waiting': waiting,
+    };
+    Map<String, DeviceQueue> read(Object? queues) =>
+        Snapshot.fromJson(snapshotJson()..['device_queues'] = queues)
+            .deviceQueues;
+
+    test('is read by its device, with who waits', () {
+      final read_ = read([
+        queue(
+          waiting: [
+            {
+              'holder': session(),
+              'until': '2026-08-20T01:00:00Z',
+              'among': ['bench', 'iPhone 17'],
+            },
+            {
+              'holder': {'kind': 'nobody'},
+              'until': '2026-08-20T01:00:00Z',
+            },
+          ],
+        ),
+        queue(device: 'PHONE', off: false),
+      ]);
+      expect(read_.keys, ['SEVENTEEN', 'PHONE']);
+      final off = read_['SEVENTEEN']!;
+      expect((off.title, off.platform, off.off), ('iPhone 17', 'ios', true));
+      expect(off.waiting.single.among, ['bench', 'iPhone 17']);
+      expect(read_['PHONE']!.off, isFalse);
+    });
+
+    test('that cannot be read is passed over, the rest stand', () {
+      expect(
+        read([
+          queue(waiting: null),
+          7,
+          {'device': 'x'},
+          queue(device: 'y'),
+        ]).keys,
+        ['y'],
+      );
+      expect(read('none'), isEmpty);
+      expect(Snapshot.fromJson(snapshotJson()).deviceQueues, isEmpty);
+    });
+  });
+
   test('a holder of a kind this build cannot name is passed over', () {
     final snapshot = snapshotWith([
       lease(device: 'A', holder: const {'kind': 'robot'}),

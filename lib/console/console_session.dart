@@ -332,6 +332,10 @@ final class ConsoleSession extends ChangeNotifier {
   bool get holdsWaking =>
       _kept.any((word) => word.waking) || (_keptTyped?.waking ?? false);
 
+  /// Whether something the owner sent has not gone yet: given while the
+  /// session came up, or while a question stood where its input line was.
+  bool get holdsUnsent => _kept.isNotEmpty || _keptTyped != null;
+
   /// Whether what is given now waits its turn behind what was given
   /// before, none in the place of another: the session comes up, or what
   /// was given meanwhile has not all gone yet (task 572). Once it is up and
@@ -1135,7 +1139,16 @@ final class ConsoleSession extends ChangeNotifier {
     }
   }
 
+  /// Whether the owner typed or pasted anything into the viewer since the
+  /// job was known: a launch that did not hear a key of theirs goes on to
+  /// its Conversation (task 565). A click and the wheel are none.
+  bool get ownerTyped => _ownerTyped;
+  var _ownerTyped = false;
+
   void _keyed(String data) {
+    if (!_pasting && _job != null && !isTerminalReport(data)) {
+      _ownerTyped = true;
+    }
     if (_startsHold(data)) _holdForEnter();
     // The terminal's own answers and the window's text wait for no key; a
     // key into what stands where the prompt was goes there at once.

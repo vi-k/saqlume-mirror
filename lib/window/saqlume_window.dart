@@ -92,6 +92,7 @@ import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/open_menus.dart';
 import '../shared/path_names.dart';
 import '../shared/side_divider.dart';
+import '../shared/window_measure.dart' show measuredTheme;
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
     show
@@ -127,6 +128,7 @@ import 'quit_plaque.dart';
 import 'recent_stops.dart';
 import 'run_session_teller.dart';
 import 'session_ender.dart';
+import 'session_opening.dart';
 import 'shown_project.dart';
 import 'sleeper_waker.dart';
 import 'source_tab_offer.dart';
@@ -1105,7 +1107,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (place case ProjectStop(:final folder)) {
       return projectTabShown(layout, _tracker, _wholeOf(folder)).stop;
     }
-    return _talks(place) && layout.historyDrawerOf(key).full
+    return _talks(place) && widget.window.historyDrawerOf(key).full
         ? conversationTab
         : null;
   }
@@ -1396,6 +1398,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (first) {
       _switchFrom = _sceneNow();
       _switchBefore = _centreStop;
+      _restopUnturned();
     }
     if (_recent.step(
           open: _openStops,
@@ -1661,7 +1664,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // A file's tab leaves the Conversation under it as a press on the tab
     // does, to come back to when it closes (the review of task 293).
     if (_talks(stop.place) && (tab == null || tab == conversationTab)) {
-      final drawer = window.layout.historyDrawerOf(key);
+      final drawer = window.historyDrawerOf(key);
       final full = tab == conversationTab;
       if (drawer.full != full) {
         window.setHistoryDrawerOf(key, drawer.copyWith(full: full));
@@ -1813,11 +1816,26 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _closeItemPage(path);
   }
 
+  /// The stops of the sessions the owner never turned, on the tab each opens
+  /// on now: the setting may have changed since they were shown, and going
+  /// back to one is no press on the tab it stood on (task 565).
+  void _restopUnturned() {
+    for (final stop in _recent.order) {
+      if (stop.tab != null && stop.tab != conversationTab) continue;
+      if (!_talks(stop.place)) continue;
+      final key = _tabsKeyOf(stop.place);
+      if (widget.window.hasTurned(key)) continue;
+      final full = widget.window.historyDrawerOf(key).full;
+      _recent.moved(stop, stop.withTab(full ? conversationTab : null));
+    }
+  }
+
   /// The session in the centre ended, [leaving] its stop: the centre shows
   /// the latest stop of Control-Tab's of another place that is still open,
   /// «Overview» when there is none. «при закрытии сессии открывай окно из
   /// стека, а не Обзор, как сейчас» (the owner, task 166, 2026-12-07).
   void _showBefore({CentreStop? leaving}) {
+    _restopUnturned();
     final open = _openStops;
     final before = _recent.order
         .where(
@@ -2754,6 +2772,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _markLaunchesOwn();
     _markResumedOwn();
     _settleCodexLaunches();
+    _openings.follow(
+      shown: centreTabsKey(widget.controller, widget.consoles),
+      consoles: widget.consoles,
+      rows: widget.controller.agentRows,
+    );
     _carryCodexPanes();
     _closeForeignConsoles();
     widget.controller.reportLaunches([
@@ -2792,6 +2815,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           ),
     ], home: widget.launches.home);
   }
+
+  /// What each session opens on, its Conversation or its console.
+  late final _openings = SessionOpenings(
+    window: widget.window,
+    note: (line) => unawaited(widget.native.consoleNote(line)),
+  );
 
   /// A codex window's History, open as it ran in its terminal, stays open
   /// once the helper names its conversation: the centre's key for it goes
@@ -4070,13 +4099,17 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         // ⌘Y turned it between there and over the whole console, till «убери
         // Беседу из Консоли» (the owner, 2026-12-04).
         final key = centreTabsKey(widget.controller, widget.consoles);
-        final drawer = widget.window.layout.historyDrawerOf(key);
+        final drawer = widget.window.historyDrawerOf(key);
         final file = key == null
             ? null
             : widget.window.layout.fileTabs[key]?.shown;
         final full = file != null || !drawer.full;
         act(Act(OwnerAction.conversationToggle, by: ActBy.menu, on: full));
-        widget.window.setHistoryDrawerOf(key, drawer.copyWith(full: full));
+        widget.window.setHistoryDrawerOf(
+          key,
+          drawer.copyWith(full: full),
+          turned: true,
+        );
         if (key != null && file != null) {
           widget.window.showFileTab(key, null);
         }
@@ -4285,9 +4318,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   @override
   Widget build(BuildContext context) {
     // The sides keep the panel's small type; the centre has the dashboard's.
-    final sides = Theme.of(context).brightness == Brightness.dark
-        ? saqlumeDarkTheme
-        : saqlumeTheme;
+    final sides = measuredTheme(
+      context,
+      Theme.of(context).brightness == Brightness.dark
+          ? saqlumeDarkTheme
+          : saqlumeTheme,
+    );
     // Control-Tab wherever the keys are; a console asks for it itself.
     return Shortcuts(
       shortcuts: const {
@@ -4356,10 +4392,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// The row [key] on its Conversation, as a press on its tab puts it: a
   /// holder's ▶ shows its session there (task 157).
   void _showConversationOf(String key) {
-    final drawer = widget.window.layout.historyDrawerOf(key);
-    if (!drawer.full) {
-      widget.window.setHistoryDrawerOf(key, drawer.copyWith(full: true));
-    }
+    widget.window.setHistoryDrawerOf(
+      key,
+      widget.window.historyDrawerOf(key).copyWith(full: true),
+      turned: true,
+    );
     widget.window.showFileTab(key, null);
   }
 

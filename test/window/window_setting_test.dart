@@ -2,8 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/core/model/sign_style.dart';
+import 'package:saqlume/panel/block_arrangement.dart';
+import 'package:saqlume/panel/block_colour.dart';
+import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/window/window_layout.dart';
 import 'package:saqlume/window/window_settings.dart';
 
@@ -78,10 +82,15 @@ void main() {
       layout.sessionHeading.shown,
       isNot(contains(SessionHeadingPart.process)),
     );
-    expect(layout.sessionHeading.hiddenItems, {
-      StatusBarItem.limits,
-      StatusBarItem.heat,
-    });
+    expect(layout.sessionHeading.shownItems, [
+      StatusBarItem.memory,
+      for (final item in StatusBarItem.values)
+        if (item != StatusBarItem.memory &&
+            item != StatusBarItem.limits &&
+            item != StatusBarItem.heat)
+          item,
+    ]);
+    expect(layout.sessionHeading.hiddenAccounts, ['/shared', 'c3']);
     expect(layout.sessionHeading.exactTimes, isTrue);
     expect(
       [
@@ -97,6 +106,89 @@ void main() {
         ('charts6', false, null, null),
       ],
     );
+  });
+
+  /// Task 565: the colours of the blocks and the queues.
+  test('the colours stand where the window reads them', () {
+    var copy = first;
+    for (final setting in [
+      WindowSetting.blockColours,
+      WindowSetting.queueColours,
+    ]) {
+      copy = setting.laid(copy, sent[setting.key]);
+    }
+    final blocks = copy.layout.blockColours;
+    expect(blocks[CompactBlockKind.charts], const DrawerColour.machine());
+    expect(blocks[CompactBlockKind.alerts], const DrawerColour.session());
+    expect(
+      blocks[CompactBlockKind.trackerRoutineManual],
+      const DrawerColour.hue(SectionHue.mutedLime),
+    );
+    expect(blocks.keys.toSet(), {
+      for (final kind in compactBlockOrder)
+        if (blockTakesColour(kind) && defaultCharts(kind) == null) kind,
+    }, reason: 'the helper names every block that takes a colour');
+    final home = Platform.environment['HOME'];
+    final queues = copy.layout.keptQueues;
+    expect(queues.projects.keys.toSet(), {
+      '/work/#1 app',
+      '/work/app',
+      '$home/work/app',
+    });
+    expect(queues.at('/work/#1 app').colours, {
+      '@fix/#12': SectionHue.mutedMagenta,
+    });
+    expect(queues.at('$home/work/app').colours, {'deploy': SectionHue.blue});
+  });
+
+  test('a queue painted anew keeps its place and its fold', () {
+    final kept = (
+      layout: first.layout
+          .withQueueOrder('/work/app', ['b', 'a'])
+          .withQueueFolded('/work/app', 'a', folded: true)
+          .withQueueColour('/work/app', 'a', SectionHue.red)
+          .withQueueColour('/work/old', 'a', SectionHue.red),
+      pollLimits: true,
+    );
+    final laid = WindowSetting.queueColours.laid(kept, ['blue /work/app#b']);
+    final its = laid.layout.keptQueues.at('/work/app');
+    expect(its.order, ['b', 'a']);
+    expect(its.folded, {'a'});
+    expect(its.colours, {'b': SectionHue.blue});
+    expect(laid.layout.keptQueues.projects.keys, ['/work/app']);
+  });
+
+  /// Grey is how a block with no choice looks: chosen, it is no colour of the
+  /// file, and the file's silence is no change of it.
+  test('grey is said by silence, and what is not known is passed over', () {
+    final kept = (
+      layout: first.layout
+          .withBlockColour(
+            CompactBlockKind.charts,
+            const DrawerColour.hue(SectionHue.grey),
+          )
+          .withQueueColour('/work/app', 'a', SectionHue.grey),
+      pollLimits: true,
+    );
+    for (final setting in [
+      WindowSetting.blockColours,
+      WindowSetting.queueColours,
+    ]) {
+      expect(setting.read(kept), isEmpty);
+      expect(identical(setting.laid(kept, <String>[]), kept), isTrue);
+    }
+    final laid = WindowSetting.blockColours.laid(first, [
+      'machine git',
+      'plaid files',
+      'blue ceiling',
+      'blue agents',
+      'blue',
+      'red git ',
+      'pink devices',
+    ]);
+    expect(laid.layout.blockColours, {
+      CompactBlockKind.devices: const DrawerColour.hue(SectionHue.pink),
+    });
   });
 
   test('what is no value of a setting changes nothing', () {

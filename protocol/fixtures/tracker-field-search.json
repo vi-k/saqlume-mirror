@@ -1,6 +1,6 @@
 {
   "comment": "What a search of the tracker finds by its fields (task 492): the helper's TrackerSearchTests and the window's test/tracker/tracker_search_test.dart read each of cases, an item of number, title and values searched by query, against the fields type_file declares, which the summary carries as fields. A field not declared is not looked at.",
-  "type_file": "# Перенос\nПеренос из Jira.\n\n### Тикеты {field: tickets, text, row}\n- TT-{n}: https://jira.example/browse/TT-{n}\nКлючи Jira через запятую.\n\n### MR {field: mr, text, row}\n- !{n}: https://git.example/app/-/merge_requests/{n}\n- api!{n}: https://git.example/api/-/merge_requests/{n}\n- Правила: https://git.example/rules\n\n### День {field: day, date}\n\n### Где {field: where, choices}\n- p12: Продакшен 12\n- dev: Стенд\n\n## Реализация {id: build, gate}\nСделай.\n",
+  "type_file": "# Перенос\nПеренос из Jira.\n\n### Тикеты {field: tickets, text, important}\n- TT-{n}: https://jira.example/browse/TT-{n}\nКлючи Jira через запятую.\n\n### MR {field: mr, text, important}\n- !{n}: https://git.example/app/-/merge_requests/{n}\n- api!{n}: https://git.example/api/-/merge_requests/{n}\n- Правила: https://git.example/rules\n\n### День {field: day, date}\n\n### Где {field: where, choices}\n- p12: Продакшен 12\n- dev: Стенд\n\n## Реализация {id: build, gate}\nСделай.\n",
   "fields": [
     {
       "key": "tickets",
@@ -13,7 +13,7 @@
           "address": "https://jira.example/browse/TT-{n}"
         }
       ],
-      "row": true,
+      "important": true,
       "owner": false,
       "hint": "Ключи Jira через запятую."
     },
@@ -32,7 +32,7 @@
           "address": "https://git.example/api/-/merge_requests/{n}"
         }
       ],
-      "row": true,
+      "important": true,
       "owner": false,
       "hint": "- Правила: https://git.example/rules"
     },
@@ -41,7 +41,7 @@
       "name": "День",
       "kind": "date",
       "options": [],
-      "row": false,
+      "important": false,
       "owner": false,
       "hint": ""
     },
@@ -59,7 +59,7 @@
           "name": "Стенд"
         }
       ],
-      "row": false,
+      "important": false,
       "owner": false,
       "hint": ""
     }

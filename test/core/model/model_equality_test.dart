@@ -463,6 +463,49 @@ void main() {
     );
   });
 
+  test('LeaseWaiterView: and by what else will do', () {
+    final at = DateTime.utc(2026, 8, 20);
+    LeaseWaiterView waiter(List<String> among) =>
+        LeaseWaiterView(holder: const OwnerHolder(), until: at, among: among);
+    expect(waiter(['a', 'b']), waiter(['a', 'b']));
+    expect(waiter(['a', 'b']).hashCode, waiter(['a', 'b']).hashCode);
+    expect(waiter(['a', 'b']), isNot(waiter(['b', 'a'])));
+  });
+
+  test('DeviceQueue: equal by every field', () {
+    DeviceQueue queue({
+      String device = 'a',
+      String? title = 'A',
+      String platform = 'ios',
+      bool off = true,
+      List<LeaseWaiterView>? waiting,
+    }) => DeviceQueue(
+      device: device,
+      title: title,
+      platform: platform,
+      off: off,
+      waiting:
+          waiting ??
+          [
+            LeaseWaiterView(
+              holder: const OwnerHolder(),
+              until: DateTime.utc(2026, 8, 20),
+            ),
+          ],
+    );
+    expect(queue(), queue());
+    expect(queue().hashCode, queue().hashCode);
+    for (final other in [
+      queue(device: 'b'),
+      queue(title: null),
+      queue(platform: 'android'),
+      queue(off: false),
+      queue(waiting: const []),
+    ]) {
+      expect(other, isNot(queue()));
+    }
+  });
+
   group('DeviceLease', () {
     _expectValueEquality(
       {

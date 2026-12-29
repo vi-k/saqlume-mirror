@@ -300,6 +300,7 @@ Future<void> main() async {
   controller = AppController(
     client: client,
     values: window.values,
+    note: note,
     appVersion: version,
     // The centre opens on what it showed when the window was last closed.
     section: stored != null && centreJob == null
@@ -497,6 +498,9 @@ Future<void> main() async {
         signsMayMove: false,
         controller: controller,
         consoles: ConsoleConductor(
+          keptOpen: window.watch(
+            (layout) => layout.values[WindowNumber.consolesKept],
+          ),
           runtime: ConsoleRuntime(
             values: () => window.layout.values,
             spawn: spawnFlutterPty,

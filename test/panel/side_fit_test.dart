@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/side_fit.dart';
+import 'package:saqlume/shared/window_measure.dart';
 
 /// How a side that does not scroll shares its height among its blocks: the
 /// owner's word of 2026-11-09, `docs/records/2026-11-09-panel-fit-design.md`.
@@ -130,7 +131,7 @@ void main() {
               height: height,
               child: SideFit(
                 slots: [for (final (_, _, slot) in blocks) slot],
-                floorRows: 2 * oneRowHeight,
+                floorRows: 2 * oneRowHeight(const WindowMeasure()),
                 children: [
                   for (final (title, rows, slot) in blocks)
                     block(title, rows, slot),
@@ -347,7 +348,7 @@ void main() {
                 height: 400,
                 child: SideFit(
                   slots: slots,
-                  floorRows: 2 * oneRowHeight,
+                  floorRows: 2 * oneRowHeight(const WindowMeasure()),
                   children: [
                     BlockFit(
                       key: const ValueKey('First'),
@@ -449,7 +450,7 @@ void main() {
                 height: 400,
                 child: SideFit(
                   slots: slots,
-                  floorRows: 2 * oneRowHeight,
+                  floorRows: 2 * oneRowHeight(const WindowMeasure()),
                   children: blocks,
                 ),
               ),
@@ -513,7 +514,7 @@ void main() {
                     height: 400,
                     child: SideFit(
                       slots: slots,
-                      floorRows: 2 * oneRowHeight,
+                      floorRows: 2 * oneRowHeight(const WindowMeasure()),
                       children: [
                         uneven(),
                         BlockFit(

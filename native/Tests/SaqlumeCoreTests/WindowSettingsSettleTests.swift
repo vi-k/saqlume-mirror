@@ -22,6 +22,11 @@ final class WindowSettingsSettleTests: XCTestCase {
 
     private var file: URL { fixture.root.appendingPathComponent(SettingsFile.name) }
     private var mark: URL { fixture.root.appendingPathComponent("window-settings-moved") }
+    /// The colours of the sections are marked at the start.
+    private func movedOfWindow() -> [String] {
+        ((try? String(contentsOf: mark, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+            .filter { $0 != SectionColours.key }
+    }
     private var now: Date { fixture.clock.now() }
 
     private func restart(_ between: () throws -> Void = {}) async throws {
@@ -60,7 +65,7 @@ final class WindowSettingsSettleTests: XCTestCase {
 
     func testWhatTheWindowKeptIsMovedOnceAndDefaultsAreNot() async throws {
         let kept: [String: JSONValue] = [
-            "signs.style": .string("cups"), "conversation.send_delay": .number(3), "console.weight": .number(300),
+            "code.editor": .string(""), "signs.style": .string("cups"), "conversation.send_delay": .number(3), "console.weight": .number(300),
             "status_bar.right": .array([.string("-heat")]), "of_a_later_window": .bool(true), "signs.move": .number(7),
         ]
         let answer = try await settle(kept)
@@ -92,6 +97,30 @@ final class WindowSettingsSettleTests: XCTestCase {
         XCTAssertEqual(answer["console.weight"], .number(300))
     }
 
+    /// The colours came into the catalogue after the move of the others (task
+    /// 565): the empty mark of the build before says those alone were moved.
+    func testWhatALaterBuildBringsIsMovedAfterTheMoveOfTheOthers() async throws {
+        try Data().write(to: mark)
+        let painted: JSONValue = .array([.string("machine charts"), .string("blue git")])
+        let queue: JSONValue = .array([.string("red ~/work/app#main")])
+        var answer = try await settle(["signs.style": .string("cups"), "panel.block_colours": painted])
+        XCTAssertEqual(answer["signs.style"], .string("robots"))
+        XCTAssertEqual(answer["panel.block_colours"], painted)
+        let made = try await changes()
+        XCTAssertEqual(made.map(\.key), ["panel.block_colours"])
+
+        // Not said, not marked: a window of a build between the two.
+        answer = try await settle([
+            "panel.block_colours": .array([]), "queues.colours": queue, "signs.style": .string("cups"),
+        ])
+        XCTAssertEqual(answer["panel.block_colours"], painted)
+        XCTAssertEqual(answer["queues.colours"], queue)
+        XCTAssertEqual(answer["signs.style"], .string("robots"))
+        try await restart()
+        answer = try await settle(["queues.colours": .array([])])
+        XCTAssertEqual(answer["queues.colours"], queue)
+    }
+
     /// Cut short before its mark: made anew to the same end.
     func testAMoveCutShortIsMadeAnew() async throws {
         let kept: [String: JSONValue] = ["signs.style": .string("cups")]
@@ -103,7 +132,7 @@ final class WindowSettingsSettleTests: XCTestCase {
         XCTAssertEqual(onDisk(), before)
         let made = try await changes()
         XCTAssertEqual(made.count, 1)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: mark.path))
+        XCTAssertEqual(movedOfWindow(), ["signs.style"])
     }
 
     /// A window that could not read its memory has nothing to move, and the
@@ -111,7 +140,7 @@ final class WindowSettingsSettleTests: XCTestCase {
     func testAWindowThatReadNothingMovesNothing() async throws {
         let answer = try await settle(nil, owed: [press("signs.move", .bool(false))])
         XCTAssertEqual(answer["signs.move"], .bool(false))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: mark.path))
+        XCTAssertEqual(movedOfWindow(), [])
         let later = try await settle(["signs.style": .string("cups")])
         XCTAssertEqual(later["signs.style"], .string("cups"))
     }
@@ -126,7 +155,7 @@ final class WindowSettingsSettleTests: XCTestCase {
                 XCTAssertEqual(refusal.routeFailureCode, "setting_not_written")
             }
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: mark.path))
+        XCTAssertEqual(movedOfWindow(), [])
         try FileManager.default.removeItem(at: file)
         let answer = try await settle(["signs.style": .string("cups")], owed: [press("signs.move", .bool(false))])
         XCTAssertEqual(answer["signs.style"], .string("cups"))
@@ -205,6 +234,6 @@ final class WindowSettingsSettleTests: XCTestCase {
         do {
             try await settle(as: .unknown)
             XCTFail("answered")
-        } catch { XCTAssertFalse(FileManager.default.fileExists(atPath: mark.path)) }
+        } catch { XCTAssertEqual(movedOfWindow(), []) }
     }
 }

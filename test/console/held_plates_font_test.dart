@@ -90,6 +90,7 @@ HeldTask _held(
     workflow: null,
     number: number,
     ref: '#$number',
+    fields: null,
     title: title,
     state: calling ? 'waits for you' : 'in progress',
     pill: (_) => calling
@@ -108,6 +109,7 @@ HeldTask _held(
     plainWork: !calling,
     block: CompactBlockKind.trackerWorking,
     open: () {},
+    onAddress: (_) {},
     routine: false,
     routineKind: RoutineKind.periodic,
     stages: (cycle: of, item: item, read: (build) => build(const {})),

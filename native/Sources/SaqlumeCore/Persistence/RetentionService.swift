@@ -29,8 +29,13 @@ struct RetentionResult: Equatable, Sendable {
 
 /// How long what the helper measured and noted is kept.
 struct RetentionTerms: Equatable, Sendable {
+    /// Of the computer's measurements.
     var samplesHours: Int
     var days: Int
+
+    /// Of the sessions' measurements, many for each of the computer's: no
+    /// chart goes back further with them than a day.
+    var sessionSamplesHours: Int { min(samplesHours, 24) }
 
     static let standard = RetentionTerms()
 
@@ -64,15 +69,17 @@ struct RetentionService: Sendable {
                 incidentsDeleted: 0
             )
         }
-        let sampleCutoff = now.addingTimeInterval(-TimeInterval(terms.samplesHours) * 60 * 60).timeIntervalSince1970
-        let durableCutoff = now.addingTimeInterval(-TimeInterval(terms.days) * 24 * 60 * 60).timeIntervalSince1970
+        func cutoff(hours: Int) -> TimeInterval {
+            now.addingTimeInterval(-TimeInterval(hours) * 60 * 60).timeIntervalSince1970
+        }
+        let durableCutoff = cutoff(hours: terms.days * 24)
 
         // The five deletions are one act of retention, and each budget depends on
         // what the previous one removed. Running them apart leaves the window trimmed
         // for some kinds of record and not for others whenever anything interrupts.
         let plan: [(sql: String, cutoff: TimeInterval)] = [
-            (Self.deleteOldHostSamplesSQL, sampleCutoff),
-            (Self.deleteOldAgentSamplesSQL, sampleCutoff),
+            (Self.deleteOldHostSamplesSQL, cutoff(hours: terms.samplesHours)),
+            (Self.deleteOldAgentSamplesSQL, cutoff(hours: terms.sessionSamplesHours)),
             (Self.deleteOldEventsSQL, durableCutoff),
             (Self.deleteCompletedSessionsSQL, durableCutoff),
             (Self.deleteCompletedIncidentsSQL, durableCutoff),

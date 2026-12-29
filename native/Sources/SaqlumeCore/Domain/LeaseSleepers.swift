@@ -23,10 +23,15 @@ enum LeaseWindow: Equatable, Sendable {
     case closed
 }
 
-/// What the rules of the queue ask about sessions whose process is gone.
+/// What the rules of the queue ask about the world: the sessions whose process
+/// is gone, and the devices that may not be there.
 struct LeaseSleepers {
     var fate: (LeaseHolder) -> LeaseFate = { _ in .gone }
     var window: LeaseWindow = .open
+    /// Whether the device of that key can be used now, nil while that is not
+    /// known. Asked only for a session that waits for any of several: one that
+    /// named a single device gets it whatever its state.
+    var reaches: (String) -> Bool? = { _ in true }
 
     /// Nobody sleeps: a place goes with its process.
     static var none: LeaseSleepers { LeaseSleepers() }

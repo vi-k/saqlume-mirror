@@ -7,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Theme;
 
 import '../../core/model/sign_style.dart';
+import '../../shared/window_measure.dart';
 
 /// The signs the mark column of the agents block is drawn in, and the buttons
 /// of its rows.
@@ -709,8 +710,8 @@ class AgentMark extends StatelessWidget {
   /// do not read it.
   final Color? steam;
 
-  /// The side of the cell the sign takes, the way an icon's size is its box
-  /// and not its ink. The sign itself is drawn [margin] inside it.
+  /// The side of the cell the sign takes at the window's usual font size, the
+  /// way an icon's size is its box and not its ink. The sign itself is drawn [margin] inside it.
   final double size;
 
   /// How far inside its cell the sign is drawn, on every side. A glyph of
@@ -728,8 +729,9 @@ class AgentMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final style = SignStyleScope.of(context);
     final hollow = Theme.of(context).brightness == Brightness.light;
+    final side = WindowMeasure.of(context)(size);
     return SizedBox.square(
-      dimension: size,
+      dimension: side,
       // Centred, and so sized by itself rather than by the row: a row hands its
       // mark a column sixteen points wide and tells it to fill it, and a sign
       // painted to what it was handed came out a seventh wider than it is tall.
@@ -745,10 +747,10 @@ class AgentMark extends StatelessWidget {
                 lamp: lamp ?? _ink(context),
                 steam: steam ?? _ink(context),
                 hollow: hollow,
-                size: size - 2 * margin,
+                size: side - 2 * margin,
               )
             : CustomPaint(
-                size: Size.square(size - 2 * margin),
+                size: Size.square(side - 2 * margin),
                 painter: _SignPainter(
                   sign,
                   _ink(context),

@@ -1301,6 +1301,26 @@ void main() {
       expect(controller.deviceQueuesShown, isFalse);
     });
 
+    test('it stands while a device that is not there is waited for', () async {
+      final controller = await connected();
+      helper.publish(
+        snapshotJson()
+          ..['device_queues'] = [
+            {
+              'device': device,
+              'platform': 'android',
+              'off': false,
+              'waiting': <Object?>[],
+            },
+          ],
+      );
+      await pumpEventQueue();
+      expect(controller.deviceQueuesShown, isTrue);
+      helper.publish(snapshotJson());
+      await pumpEventQueue();
+      expect(controller.deviceQueuesShown, isFalse);
+    });
+
     test('rests the lease in both blocks until its snapshot', () async {
       helper
         ..reply('drop_device_lease', {'result': 'dropped', 'device': device})
@@ -2644,6 +2664,63 @@ void main() {
     })!;
     await pumpEventQueue();
     expect(asked(), hasLength(after), reason: 'another number');
+  });
+
+  /// Task 565: the window holds a day and more of what it heard, and a week
+  /// would get a hole where that begins.
+  test('charts longer than a day are asked for again once an hour', () async {
+    var now = DateTime.parse('2026-08-24T09:00:00.000Z');
+    final values = ValueNotifier(
+      WindowValues.fromJson({'panel.charts_span': 168})!,
+    );
+    addTearDown(values.dispose);
+    final notes = <String>[];
+    final controller = AppController(
+      client: HelperClient(
+        transport: helper,
+        delay: helper.waitBeforeReconnect,
+      ),
+      clock: () => now,
+      values: values,
+      note: notes.add,
+    );
+    addTearDown(controller.dispose);
+    helper.reply(
+      'query_host_series',
+      hostSeriesJson(buckets: [hostSeriesBucketJson()]),
+    );
+    await controller.start();
+    await pumpEventQueue();
+    Future<int> askedAfter(Duration passed) async {
+      now = now.add(passed);
+      helper.publish(snapshotJson(capturedAt: now.toIso8601String()));
+      await pumpEventQueue();
+      return helper.requests
+          .where((request) => request.type == 'query_host_series')
+          .length;
+    }
+
+    final first = await askedAfter(Duration.zero);
+    expect(
+      controller.glanceSeries.from,
+      DateTime.parse('2026-08-17T09:00:00.000Z'),
+    );
+    expect(await askedAfter(const Duration(minutes: 59)), first);
+    expect(await askedAfter(const Duration(minutes: 1)), first + 1);
+    expect(helper.requests.last.payload['from'], '2026-08-17T10:00:00.000Z');
+    expect(await askedAfter(const Duration(minutes: 5)), first + 1);
+    expect(notes, ['charts: asked again for 168 hours']);
+
+    values.value = WindowValues.fromJson({'panel.charts_span': 24})!;
+    await pumpEventQueue();
+    final day = await askedAfter(Duration.zero);
+    expect(await askedAfter(const Duration(hours: 5)), day);
+    expect(
+      controller.glanceSeries.from,
+      now.subtract(const Duration(hours: 24)),
+      reason: 'the buckets are the Overview\'s, the beginning is not',
+    );
+    expect(controller.chartSeries.from, isNull);
   });
 
   test('the hour and the day are kept apart', () async {
@@ -7384,6 +7461,11 @@ void main() {
       ]);
       await controller.setSectionColour('agents_section:s1', 'green');
       await controller.setSectionColour('agents_section:s1', null);
+      await controller.setSectionColour(
+        'agents_folder:85',
+        'red',
+        path: '~/d/tez',
+      );
 
       Iterable<Map<String, Object?>> sent(String type) => helper.requests
           .where((request) => request.type == type)
@@ -7404,6 +7486,7 @@ void main() {
       expect(sent('set_section_colour'), [
         {'name': 'agents_section:s1', 'colour': 'green'},
         {'name': 'agents_section:s1', 'colour': null},
+        {'name': 'agents_folder:85', 'colour': 'red', 'path': '~/d/tez'},
       ]);
     });
 

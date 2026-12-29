@@ -22,6 +22,7 @@ import '../../launch/new_session_rules.dart';
 import '../../project/worktree_list.dart' show RepoHost;
 import '../../shared/folder_labels.dart';
 import '../../shared/path_cut_text.dart';
+import '../../shared/window_measure.dart';
 import '../block_arrangement.dart';
 import '../block_menu.dart';
 import '../compact_block.dart';
@@ -374,8 +375,10 @@ class AgentsBlock extends StatefulWidget {
 
   /// The owner picked a section's colour on the circle of its heading, by
   /// its fold name, or took his pick away — `null`; and whether the helper
-  /// took it. Nothing means the headings offer no circle.
-  final Future<bool> Function(String fold, SectionHue? hue)? onColour;
+  /// took it. With the folder of a section that is one. Nothing means the
+  /// headings offer no circle.
+  final Future<bool> Function(String fold, SectionHue? hue, {String? path})?
+  onColour;
 
   /// The room a section at the top leaves at either edge of the block, on
   /// top of the point [agentsSectionReach] leaves: six points seen on both
@@ -1960,7 +1963,7 @@ class _AgentsBlockState extends State<AgentsBlock>
 
     /// The set of colours in the card of the section [id] while it is open
     /// ([sectionPalette]). A pick is drawn at once.
-    Widget? picker(String id, String fold) {
+    Widget? picker(String id, String fold, {String? path}) {
       final onColour = widget.onColour;
       if (_pickerFor != id || onColour == null) return null;
       final name = fold;
@@ -1973,7 +1976,7 @@ class _AgentsBlockState extends State<AgentsBlock>
         // A pick the helper refused is not his colour: the banner says why,
         // and the section goes back to what the settings keep.
         unawaited(
-          onColour(name, hue).then((took) {
+          onColour(name, hue, path: path).then((took) {
             if (took || !mounted) return;
             if (!_pendingColours.containsKey(name)) return;
             if (_pendingColours[name] != hue) return;
@@ -2009,7 +2012,13 @@ class _AgentsBlockState extends State<AgentsBlock>
           count: count,
           terminals: terminals,
           hidden: isHidden,
-          picker: picker(place.id, place.fold),
+          picker: picker(
+            place.id,
+            place.fold,
+            path: place.fold == agentsFolderFold(place.folder)
+                ? place.folder
+                : null,
+          ),
           tint: tint,
           ground: tint == null
               ? null
@@ -3506,13 +3515,13 @@ class _MenuItem extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: SizedBox(
-        height: 24,
+        height: WindowMeasure.of(context)(24),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Row(
             children: [
               SizedBox(
-                width: 14,
+                width: WindowMeasure.of(context)(14),
                 child: mark == null
                     ? null
                     : AgentMark(mark!, size: 12, color: style?.color),

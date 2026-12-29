@@ -27,6 +27,7 @@ import 'console_font.dart';
 import 'console_keys.dart';
 import 'console_link.dart';
 import 'console_metrics.dart';
+import 'console_over.dart';
 import 'console_palette.dart';
 import 'console_session.dart';
 import 'console_table_cells.dart';
@@ -656,21 +657,13 @@ final class _ConsoleViewState extends State<ConsoleView> {
     TerminalTheme theme,
     AppLocalizations words,
   ) => switch (widget.console.state) {
-    ConsoleClosed() => _Placeholder(
-      theme: theme,
-      says: words.consoleClosed,
-      action: words.consoleReconnect,
-      onPressed: _reconnect,
-    ),
-    ConsoleFailed(:final why) => _Placeholder(
-      theme: theme,
-      says: switch (why) {
-        ConsoleFailure.noClaude => words.consoleNoClaude,
-        ConsoleFailure.didNotStart => words.consoleDidNotStart,
-      },
-      action: words.consoleTryAgain,
-      onPressed: _reconnect,
-    ),
+    final ConsoleState state && (ConsoleClosed() || ConsoleFailed()) =>
+      _Placeholder(
+        theme: theme,
+        says: consoleOverLine(words, state)!.says,
+        action: consoleOverLine(words, state)!.again,
+        onPressed: _reconnect,
+      ),
     // The reason is `claude`'s own words, and they stay where it wrote
     // them: the line under them says only how it ended.
     final ConsoleLaunchFailed failed => Column(
@@ -689,13 +682,13 @@ final class _ConsoleViewState extends State<ConsoleView> {
     // As a failed launch: why it failed is `claude attach`'s own words,
     // over the line. «Ещё раз» attaches again, «Закрыть» goes to «Overview»
     // as an ended viewer does.
-    ConsoleAttachFailed(:final code) => Column(
+    final ConsoleAttachFailed failed => Column(
       children: [
         Expanded(child: _terminal(context, theme)),
         _LaunchBar(
           theme: theme,
-          says: words.attachFailedCode(code),
-          again: words.consoleTryAgain,
+          says: consoleOverLine(words, failed)!.says,
+          again: consoleOverLine(words, failed)!.again,
           close: words.launchClose,
           onAgain: _reconnect,
           onClose: () => widget.conductor.dismiss(widget.console),

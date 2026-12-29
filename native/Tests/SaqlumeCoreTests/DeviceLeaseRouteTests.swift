@@ -716,28 +716,51 @@ final class DeviceLeaseRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// A session waits for the phone: its holder asking again keeps the end it
-    /// has, answered `kept` with the queue («продление при очереди
-    /// не задумано», the owner's word of 2026-11-27).
-    func testAHolderWithASessionWaitingKeepsItsEnd() async throws {
+    /// A session waits for the phone: its holder can add an hour in all, the
+    /// answer says how far, and past it is answered `kept` with the queue
+    /// (task 601).
+    func testAHolderWithASessionWaitingAddsAnHour() async throws {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
         let running = try await Self.start(fixture)
-        _ = try await running.daemon.handle(try Self.take(["device": .string(Self.phone)]), context: Self.callerA)
-        _ = try await running.daemon.handle(
+        let mine = try Self.take(["device": .string(Self.phone)])
+        for _ in 1...2 {
+            let alone = try await running.daemon.handle(mine, context: Self.callerA)
+            XCTAssertNil(alone.payload["extend_until"], "nobody waits")
+        }
+        let queued = try await running.daemon.handle(
             try Self.take(["device": .string(Self.phone), "wait": .string("30m")]), context: Self.callerB)
+        XCTAssertNil(queued.payload["extend_until"], "the holder's, not the waiter's")
 
-        let again = try await running.daemon.handle(
-            try Self.take(["device": .string(Self.phone), "for": .string("8h")]), context: Self.callerA)
+        let end = Self.now.addingTimeInterval(DeviceLeaseBook.defaultTerm)
+        let limit = end.addingTimeInterval(DeviceLeaseBook.queuedExtension)
+        let look = try await running.daemon.handle(mine, context: Self.callerA)
+        XCTAssertEqual(look.payload["result"], .string("kept"))
+        XCTAssertEqual(look.payload["until"], .string(LiveHelperDaemon.leaseMoment(end)))
+        XCTAssertEqual(look.payload["extend_until"], .string(LiveHelperDaemon.leaseMoment(limit)))
+        XCTAssertEqual(look.payload["extend_until_local"], .string(LiveHelperDaemon.leaseClock(limit)))
+
+        let more = try Self.take(["device": .string(Self.phone), "for": .string("8h")])
+        let longer = try await running.daemon.handle(more, context: Self.callerA)
+        XCTAssertEqual(longer.payload["result"], .string("extended"))
+        XCTAssertEqual(longer.payload["until"], .string(LiveHelperDaemon.leaseMoment(limit)))
+        XCTAssertEqual(longer.payload["extend_until"], longer.payload["until"])
+
+        let again = try await running.daemon.handle(more, context: Self.callerA)
         XCTAssertEqual(again.payload["result"], .string("kept"))
-        XCTAssertEqual(
-            again.payload["until"],
-            .string(LiveHelperDaemon.leaseMoment(Self.now.addingTimeInterval(DeviceLeaseBook.defaultTerm))))
+        XCTAssertEqual(again.payload["until"], .string(LiveHelperDaemon.leaseMoment(limit)))
         XCTAssertNil(again.payload["holder"], "the caller holds it")
         guard case let .array(waiting)? = again.payload["waiting"] else {
             return XCTFail("no queue in the answer: \(again.payload)")
         }
         XCTAssertEqual(waiting.count, 1)
+
+        _ = try await running.daemon.handle(
+            .handOverDeviceLease(device: Self.address, to: .queue),
+            context: RequestContext(callerIdentity: Self.window.identity))
+        let asked = try await running.daemon.handle(more, context: Self.callerA)
+        XCTAssertNotNil(asked.payload["handover"])
+        XCTAssertNil(asked.payload["extend_until"], "the owner asked for it back")
         await running.runtime.shutdown()
     }
 
@@ -3234,6 +3257,7 @@ final class DeviceLeaseRouteTests: XCTestCase {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
         let running = try await Self.start(fixture)
+        await Self.listingSettled(running)
         // Whatever the cycles of the start listed, the minute has passed.
         fixture.clock.advance(by: LiveHelperDaemon.idlePhoneRelisting + 1)
         await running.daemon.runSamplingCycle()
@@ -3261,6 +3285,8 @@ final class DeviceLeaseRouteTests: XCTestCase {
         let fixture = try Self.fixture()
         defer { fixture.remove() }
         let running = try await Self.start(fixture)
+        // The listing of the start is as old as its beginning.
+        await Self.listingSettled(running)
         fixture.clock.advance(by: LiveHelperDaemon.idlePhoneRelisting + 1)
         await running.daemon.runSamplingCycle()
         await Self.listingSettled(running)
@@ -4158,7 +4184,7 @@ final class DeviceLeaseRouteTests: XCTestCase {
         _ = try await running.daemon.handle(
             try Self.take(["device": .string(Self.second), "wait": .string("30m")]), context: Self.callerC)
         let kept = try await running.daemon.handle(
-            try Self.take(["device": .string(Self.second), "for": .string("8h")]), context: Self.callerA)
+            try Self.take(["device": .string(Self.second)]), context: Self.callerA)
         XCTAssertEqual(kept.payload["result"], .string("kept"))
         XCTAssertEqual(Self.objects(kept.payload["you_hold"]), hold)
 
@@ -4481,5 +4507,438 @@ extension DeviceLeaseRouteTests {
         let leases = await running.daemon.deviceLeaseDesk?.snapshot().leases ?? []
         XCTAssertEqual(leases, [])
         await running.runtime.shutdown()
+    }
+}
+
+// MARK: - Any of several devices (task 549)
+
+extension DeviceLeaseRouteTests {
+    private static let bothNames = JSONValue.array([.string("HisBible bench"), .string("HisBible 62")])
+    private static let benchAndOff = JSONValue.array([.string("HisBible bench"), .string("iPhone 17")])
+
+    /// The simulators of `threeSimulators`, with iPhone 17 booted or not.
+    private static func simulators(seventeen booted: Bool) -> Data {
+        guard booted else { return threeSimulators }
+        let text = String(decoding: threeSimulators, as: UTF8.self)
+        return Data(text.replacingOccurrences(
+            of: "\"iPhone 17\", \"state\": \"Shutdown\"", with: "\"iPhone 17\", \"state\": \"Booted\"").utf8)
+    }
+
+    private static func cycle(_ running: RunningDaemon, times: Int = 2) async {
+        for _ in 0..<times {
+            await running.daemon.runSamplingCycle()
+            await listingSettled(running)
+        }
+    }
+
+    private static func queues(_ running: RunningDaemon) async -> [String: [LeaseHolder]] {
+        await running.daemon.deviceLeaseDesk?.snapshot().queues.mapValues { $0.map(\.holder) } ?? [:]
+    }
+
+    func testSeveralDevicesAreOneToSixteenNamesAndNeverBesideDevice() throws {
+        let names = (1...16).map { JSONValue.string("P\($0)") }
+        guard case let .takeDevice(take) = try Self.take(["devices": .array(names)]) else { return XCTFail() }
+        XCTAssertNil(take.device)
+        XCTAssertEqual(take.devices, (1...16).map { "P\($0)" })
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .dropDevice, payload: ["devices": .array([.string("P1")])]),
+            .dropDevice(device: nil, devices: ["P1"]))
+        let wrong: [[String: JSONValue]] = [
+            ["devices": .array([])], ["devices": .array(names + [.string("P17")])], ["devices": .string("P1")],
+            ["devices": .array([.number(1)])], ["devices": .array([.string("a  b")])],
+            ["device": .string("P1"), "devices": .array([.string("P2")])],
+        ]
+        for payload in wrong {
+            for kind in [HelperRouteKind.takeDevice, .dropDevice] {
+                XCTAssertThrowsError(try HelperRouteRequest.decode(kind: kind, payload: payload), "\(payload)")
+            }
+        }
+    }
+
+    /// The whole way: it stands in both queues, gets the first that comes
+    /// free, is told of it once, and leaves the other once it begins.
+    func testASessionWaitsForEitherOfTwo() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.startWithSimulators(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.bench.udid)]), context: Self.callerA)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.second)]), context: Self.callerC)
+
+        let queued = try await running.daemon.handle(
+            try Self.take(["devices": Self.bothNames, "wait": .string("30m")]), context: Self.callerB)
+        XCTAssertEqual(queued.payload["result"], .string("queued"))
+        XCTAssertNil(queued.payload["others"])
+        let each = try XCTUnwrap(Self.objects(queued.payload["any_of"]))
+        XCTAssertEqual(each.map { $0["device"] }, [.string(Self.bench.udid), .string(Self.second)])
+        XCTAssertEqual(each.map { $0["title"] }, [.string("HisBible bench"), .string("HisBible 62")])
+        for entry in each {
+            XCTAssertEqual(entry["place"], .number(1))
+            XCTAssertEqual(entry["waiting_count"], .number(1))
+            XCTAssertNotNil(entry["holder"])
+            XCTAssertNotNil(entry["until_local"])
+            XCTAssertNil(entry["connected"])
+        }
+        await running.daemon.republishDeviceLeases()
+        let shown = await running.daemon.shared.snapshot()?.deviceLeases ?? []
+        XCTAssertEqual(shown.map { $0.waiting.map(\.among) }, [
+            [["HisBible bench", "HisBible 62"]], [["HisBible bench", "HisBible 62"]],
+        ])
+        let described = try await running.daemon.handle(.describeDevices, context: Self.callerB)
+        let bench = Self.objects(described.payload["devices"])?.first { $0["device"] == .string(Self.bench.udid) }
+        XCTAssertEqual(
+            Self.objects(bench?["waiting"])?.first?["any_of"], .array([.string(Self.bench.udid), .string(Self.second)]))
+
+        _ = try await running.daemon.handle(.dropDevice(device: nil), context: Self.callerC)
+        let box = try await Self.grantBox(running)
+        let note = try XCTUnwrap(box.read(vendor: .codex, sessionID: Self.sessionB))
+        XCTAssertTrue(AgentNotices.isGrant(note, of: Self.second), note)
+        XCTAssertTrue(note.contains("you wait for the others no more"), note)
+        await running.daemon.republishDeviceLeases()
+        let after = await running.daemon.shared.snapshot()?.deviceLeases ?? []
+        XCTAssertEqual(after.first { $0.device == Self.bench.udid }?.waiting, [], "it is not shown to wait there")
+
+        let begun = try await running.daemon.handle(try Self.take(["devices": Self.bothNames]), context: Self.callerB)
+        XCTAssertEqual(begun.payload["result"], .string("extended"))
+        XCTAssertEqual(begun.payload["device"], .string(Self.second))
+        let left = await Self.queues(running)
+        XCTAssertEqual(left, [:])
+        XCTAssertNil(box.read(vendor: .codex, sessionID: Self.sessionB))
+        await running.runtime.shutdown()
+    }
+
+    func testAGrantOfTheOnlyDeviceNamedSaysNothingOfOthers() {
+        for language in AppLanguage.Resolved.allCases {
+            let one = AgentNotices.grant(device: "P1", until: "12:28", in: language)
+            let several = AgentNotices.grant(device: "P1", until: "12:28", ofSeveral: true, in: language)
+            XCTAssertNotEqual(one, several)
+            XCTAssertTrue(AgentNotices.isGrant(several, of: "P1"))
+        }
+    }
+
+    /// Without `wait` nothing is queued; the answer names each, what else
+    /// runs, and a call for one device tells how to wait for any.
+    func testHeldSeveralAreAnsweredEachAndNothingIsQueued() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.startWithSimulators(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.bench.udid)]), context: Self.callerA)
+        let held = try await running.daemon.handle(
+            try Self.take(["devices": Self.benchAndOff]), context: Self.callerB)
+        XCTAssertEqual(held.payload["result"], .string("held"))
+        let each = try XCTUnwrap(Self.objects(held.payload["any_of"]))
+        XCTAssertEqual(each.map { $0["connected"] }, [nil, .bool(false)])
+        XCTAssertEqual(each.map { $0["place"] }, [nil, nil])
+        XCTAssertEqual(Self.objects(held.payload["others"])?.map { $0["device"] }, [.string(Self.second)])
+        let queues = await Self.queues(running)
+        XCTAssertEqual(queues, [:])
+
+        let one = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.bench.udid)]), context: Self.callerB)
+        XCTAssertEqual(one.payload["hint"], .string(LiveHelperDaemon.anyOfHint))
+        await running.runtime.shutdown()
+    }
+
+    /// A simulator shut down is waited for with the rest: the window has its
+    /// queue though nobody holds it, and it is given once it is booted.
+    func testASimulatorShutDownIsWaitedForAndGivenOnceItRuns() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let simctl = ListingLog(answer: Self.simulators(seventeen: false))
+        fixture.coreDevice = try stagedCoreDevice(in: fixture.root, runs: RunLog(), listing: simctl, simctl: true)
+        let running = try await Self.start(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.bench.udid)]), context: Self.callerA)
+        let queued = try await running.daemon.handle(
+            try Self.take(["devices": Self.benchAndOff, "wait": .string("30m")]), context: Self.callerB)
+        XCTAssertEqual(queued.payload["result"], .string("queued"))
+        await Self.cycle(running)
+
+        let snapshot = await running.daemon.shared.snapshot()
+        let away = try XCTUnwrap(snapshot?.deviceQueues.first)
+        XCTAssertEqual(snapshot?.deviceQueues.count, 1)
+        XCTAssertEqual(away.device, "SEVENTEEN")
+        XCTAssertEqual(away.title, "iPhone 17")
+        XCTAssertEqual(away.platform, .ios)
+        XCTAssertTrue(away.off)
+        XCTAssertEqual(away.waiting.map(\.holder.name), ["lease-b"])
+        XCTAssertEqual(away.waiting.first?.among, ["HisBible bench", "iPhone 17"])
+        let described = try await running.daemon.handle(.describeDevices, context: Self.callerB)
+        let off = Self.objects(described.payload["devices"])?.first { $0["device"] == .string("SEVENTEEN") }
+        XCTAssertEqual(off?["state"], .string("out_of_reach"))
+        XCTAssertEqual(off?["connected"], .bool(false))
+        XCTAssertEqual(off?["kind"], .string("simulator"))
+        XCTAssertEqual(off?["place"], .number(1))
+
+        simctl.say(answer: Self.simulators(seventeen: true))
+        await Self.cycle(running, times: 3)
+        let leases = await running.daemon.deviceLeaseDesk?.snapshot().leases ?? []
+        XCTAssertEqual(leases.first { $0.device == "SEVENTEEN" }?.claim, true)
+        let after = await running.daemon.shared.snapshot()?.deviceQueues
+        XCTAssertEqual(after, [])
+        await running.runtime.shutdown()
+    }
+
+    /// One that waits for a single simulator is refused one shut down, as
+    /// before, though others wait for it.
+    func testOneDeviceShutDownIsStillRefusedThoughOthersWaitForIt() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.startWithSimulators(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.bench.udid)]), context: Self.callerA)
+        _ = try await running.daemon.handle(
+            try Self.take(["devices": Self.benchAndOff, "wait": .string("30m")]), context: Self.callerB)
+        let refused = await Self.failureCode {
+            try await running.daemon.handle(try Self.take(["device": .string("SEVENTEEN")]), context: Self.callerC)
+        }
+        XCTAssertEqual(refused, "no_such_device")
+        await running.runtime.shutdown()
+    }
+
+    func testNothingIsQueuedForDevicesNoneOfWhichIsThere() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.startWithSimulators(fixture)
+        func refusal(_ names: [String]) async -> DeviceLeaseRefusal? {
+            do {
+                _ = try await running.daemon.handle(
+                    try Self.take(["devices": .array(names.map(JSONValue.string)), "wait": .string("30m")]),
+                    context: Self.callerB)
+                return nil
+            } catch { return error as? DeviceLeaseRefusal }
+        }
+        let away = await refusal(["iPhone 17", "AIR-2"])
+        XCTAssertEqual(away, .outOfReach(["SEVENTEEN", "AIR-2"]))
+        XCTAssertEqual(away?.routeFailureCode, "devices_out_of_reach")
+        let unknown = await refusal(["HisBible bench", "Pixel_9"])
+        XCTAssertEqual(unknown, .noSuchDevices(["Pixel_9"]))
+        XCTAssertEqual(unknown?.routeFailureCode, "no_such_device")
+        XCTAssertEqual(unknown?.routeFailureMessage.contains("Pixel_9"), true)
+        let queues = await Self.queues(running)
+        XCTAssertEqual(queues, [:])
+        let leases = await running.daemon.deviceLeaseDesk?.snapshot().leases
+        XCTAssertEqual(leases, [])
+        await running.runtime.shutdown()
+    }
+
+    /// Two names of one device are one, and one device is a plain call.
+    func testTwoNamesOfOneDeviceAreOne() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.startWithSimulators(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.bench.udid)]), context: Self.callerA)
+        let queued = try await running.daemon.handle(
+            try Self.take([
+                "devices": .array([.string("HisBible bench"), .string(Self.bench.udid)]), "wait": .string("30m"),
+            ]), context: Self.callerB)
+        XCTAssertEqual(queued.payload["result"], .string("queued"))
+        XCTAssertEqual(queued.payload["place"], .number(1), "answered as a call for one device")
+        XCTAssertNil(queued.payload["any_of"])
+        await running.runtime.shutdown()
+    }
+
+    /// Giving up one leaves the rest and says so; one shut down goes by its
+    /// name though no list has it; several go at once.
+    func testGivingUpOneOfThemAndThenAll() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let running = try await Self.startWithSimulators(fixture)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.bench.udid)]), context: Self.callerA)
+        _ = try await running.daemon.handle(
+            try Self.take(["device": .string(Self.second)]), context: Self.callerC)
+        let all = JSONValue.array([.string("HisBible bench"), .string("HisBible 62"), .string("iPhone 17")])
+        _ = try await running.daemon.handle(
+            try Self.take(["devices": all, "wait": .string("30m")]), context: Self.callerB)
+
+        let one = try await running.daemon.handle(.dropDevice(device: "iPhone 17"), context: Self.callerB)
+        XCTAssertEqual(one.payload, [
+            "result": .string("unqueued"), "device": .string("SEVENTEEN"),
+            "still_waiting_for": .array([.string(Self.second), .string(Self.bench.udid)].sorted {
+                if case let .string(a) = $0, case let .string(b) = $1 { a < b } else { false }
+            }),
+        ])
+        let unknown = await Self.failureCode {
+            try await running.daemon.handle(
+                .dropDevice(device: nil, devices: ["HisBible 62", "Pixel_9"]), context: Self.callerB)
+        }
+        XCTAssertEqual(unknown, "no_such_device")
+        let kept = await Self.queues(running)
+        XCTAssertEqual(kept.count, 2, "nothing is let go of when a name is unknown")
+
+        let rest = try await running.daemon.handle(
+            .dropDevice(device: nil, devices: ["HisBible bench", "HisBible 62"]), context: Self.callerB)
+        XCTAssertEqual(
+            Self.objects(rest.payload["devices"])?.map { $0["result"] }, [.string("unqueued"), .string("unqueued")])
+        let left = await Self.queues(running)
+        XCTAssertEqual(left, [:])
+        await running.runtime.shutdown()
+    }
+
+    /// An iPhone on no cable is reached by Xcode's word alone, with the
+    /// devices block shut: asked for before the call is refused, and once a
+    /// minute while it is waited for.
+    func testAnIphoneOnlyXcodeReachesIsTakenAndGiven() async throws {
+        for waited in [false, true] {
+            let fixture = try Self.fixture()
+            defer { fixture.remove() }
+            var phone = CoreDeviceActionsTests.device(
+                Self.udid, mode: "enabled", tunnel: "disconnected", transport: "localNetwork")
+            phone["identifier"] = Self.coreDeviceIdentifier
+            let runs = RunLog(writing: try CoreDeviceActionsTests.listing([phone]))
+            fixture.coreDevice = try stagedCoreDevice(
+                in: fixture.root, runs: runs, listing: ListingLog(answer: Self.threeSimulators), simctl: true)
+            let running = try await Self.start(fixture)
+            func asked() -> Int { runs.calls.filter { $0.arguments.starts(with: ["list", "devices"]) }.count }
+            XCTAssertEqual(asked(), 0)
+            if waited {
+                _ = try await running.daemon.handle(
+                    try Self.take(["device": .string(Self.bench.udid)]), context: Self.callerA)
+                let queued = try await running.daemon.handle(
+                    try Self.take([
+                        "devices": .array([.string(Self.bench.udid), .string(Self.udid)]), "wait": .string("30m"),
+                    ]), context: Self.callerB)
+                XCTAssertEqual(queued.payload["result"], .string("queued"))
+                await Self.cycle(running, times: 3)
+                let leases = await running.daemon.deviceLeaseDesk?.snapshot().leases ?? []
+                XCTAssertEqual(leases.first { $0.device == Self.udid }?.claim, true)
+            } else {
+                let taken = try await running.daemon.handle(
+                    try Self.take(["devices": .array([.string("iPhone 17"), .string(Self.udid)])]),
+                    context: Self.callerB)
+                XCTAssertEqual(taken.payload["result"], .string("taken"))
+                XCTAssertEqual(taken.payload["device"], .string(Self.udid))
+            }
+            XCTAssertEqual(asked(), 1)
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// Xcode reached the iPhone while the devices block was open; the block is
+    /// shut and the phone unplugged since. The word is old, so Xcode is asked
+    /// again before the phone is chosen, and a fresh one is gone by.
+    func testAnIphoneXcodeReachedBeforeIsAskedOfAgain() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        func listing(_ transport: String?) throws -> Data {
+            var phone = CoreDeviceActionsTests.device(
+                Self.udid, mode: "enabled", tunnel: transport == nil ? "unavailable" : "disconnected",
+                transport: transport)
+            phone["identifier"] = Self.coreDeviceIdentifier
+            return try CoreDeviceActionsTests.listing([phone])
+        }
+        let runs = RunLog(writing: try listing("wired"))
+        fixture.coreDevice = try stagedCoreDevice(
+            in: fixture.root, runs: runs, listing: ListingLog(answer: Self.threeSimulators), simctl: true)
+        let running = try await Self.start(fixture)
+        func asked() -> Int { runs.calls.filter { $0.arguments.starts(with: ["list", "devices"]) }.count }
+        let set = JSONValue.array([.string(Self.udid), .string(Self.bench.udid)])
+        _ = try await running.daemon.handle(.describeIos, context: Self.callerC)
+        XCTAssertEqual(asked(), 1)
+        let first = try await running.daemon.handle(try Self.take(["devices": set]), context: Self.callerB)
+        XCTAssertEqual(first.payload["device"], .string(Self.udid))
+        XCTAssertEqual(asked(), 1, "said a moment ago")
+        _ = try await running.daemon.handle(.dropDevice(device: Self.udid), context: Self.callerB)
+
+        runs.say(try listing(nil))
+        fixture.clock.advance(by: 3600)
+        let later = try await running.daemon.handle(try Self.take(["devices": set]), context: Self.callerB)
+        XCTAssertEqual(later.payload["result"], .string("taken"))
+        XCTAssertEqual(later.payload["device"], .string(Self.bench.udid))
+        XCTAssertEqual(asked(), 2)
+        await running.runtime.shutdown()
+    }
+
+    /// The Mac slept while the devices were being listed: what adb said
+    /// before the sleep is as old as the sleep.
+    func testAListingIsAsOldAsItsBeginning() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let simctl = ListingLog(answer: Self.threeSimulators)
+        fixture.coreDevice = try stagedCoreDevice(in: fixture.root, runs: RunLog(), listing: simctl, simctl: true)
+        let running = try await Self.start(fixture)
+        let (clock, state) = (fixture.clock, running.daemon.deviceLeaseState)
+        // The start lists beside its cycle, and that listing would sleep too.
+        await Self.listingSettled(running)
+        let began = clock.now()
+        simctl.during { clock.advance(by: 3600) }
+        _ = try await running.daemon.leasablePhones()
+        XCTAssertEqual(clock.now(), began.addingTimeInterval(3600))
+        XCTAssertEqual(state.listedAt, began)
+        XCTAssertNil(state.reaches(Self.phone, at: clock.now()))
+        await running.runtime.shutdown()
+    }
+
+    /// Two simulators of one name are told apart in the set a session waits
+    /// for, as the rows of their queues are.
+    func testDevicesOfOneNameAreToldApartInTheSetWaitedFor() async throws {
+        let fixture = try Self.fixture()
+        defer { fixture.remove() }
+        let text = String(decoding: Self.threeSimulators, as: UTF8.self)
+        fixture.coreDevice = try stagedCoreDevice(
+            in: fixture.root, runs: RunLog(),
+            listing: ListingLog(answer: Data(text.replacingOccurrences(
+                of: "\"HisBible 62\"", with: "\"HisBible bench\"").utf8)),
+            simctl: true)
+        let running = try await Self.start(fixture)
+        for (name, caller) in [(Self.bench.udid, Self.callerA), (Self.second, Self.callerC)] {
+            _ = try await running.daemon.handle(try Self.take(["device": .string(name)]), context: caller)
+        }
+        _ = try await running.daemon.handle(
+            try Self.take([
+                "devices": .array([.string(Self.bench.udid), .string(Self.second), .string("iPhone 17")]),
+                "wait": .string("30m"),
+            ]), context: Self.callerB)
+        await Self.cycle(running)
+        let leases = await running.daemon.shared.snapshot()?.deviceLeases ?? []
+        XCTAssertEqual(leases.count, 2)
+        for lease in leases {
+            XCTAssertEqual(lease.title, "HisBible bench")
+            XCTAssertEqual(lease.waiting.first?.among, [
+                "HisBible bench · \(Self.bench.udid)", "HisBible bench · \(Self.second)", "iPhone 17",
+            ])
+        }
+        await running.runtime.shutdown()
+    }
+
+    /// What the queue goes by while the list of the devices is old: nothing
+    /// is said for a minute, and then the old list, or none, is.
+    func testAnOldListingSaysNothingForAMinute() {
+        let state = DeviceLeaseState()
+        func at(_ seconds: TimeInterval) -> Date { Self.now.addingTimeInterval(seconds) }
+        XCTAssertNil(state.reaches("P1", at: at(0)), "the helper has just started")
+        XCTAssertNil(state.reaches("P1", at: at(59)))
+        XCTAssertEqual(state.reaches("P1", at: at(60)), true, "no list at all: as for a request of one device")
+
+        let here = LeasablePhone(key: "P1", platform: .android, names: ["P1"], title: nil, connected: true)
+        state.set(phones: [here], at: at(100))
+        XCTAssertEqual(state.reaches("P1", at: at(130)), true)
+        XCTAssertEqual(state.reaches("P2", at: at(130)), false)
+        XCTAssertNil(state.reaches("P2", at: at(131)), "the Mac slept, or adb hangs")
+        XCTAssertNil(state.reaches("P2", at: at(190)))
+        XCTAssertEqual(state.reaches("P2", at: at(191)), false)
+        XCTAssertEqual(state.reaches("P1", at: at(191)), true)
+
+        state.set(phones: [here], at: at(200))
+        state.set(pace: WatchPace(every: 40))
+        XCTAssertEqual(state.reaches("P1", at: at(280)), true, "two cycles of a slow pace")
+        XCTAssertNil(state.reaches("P1", at: at(281)))
+    }
+
+    /// Each listing takes longer than one is fresh for: the queues wait a
+    /// minute and then go by them, rather than wait for good.
+    func testListingsSlowEachTimeDoNotHoldTheQueues() {
+        let state = DeviceLeaseState()
+        func at(_ seconds: TimeInterval) -> Date { Self.now.addingTimeInterval(seconds) }
+        let here = LeasablePhone(key: "P1", platform: .android, names: ["P1"], title: nil, connected: true)
+        XCTAssertNil(state.reaches("P1", at: at(0)))
+        state.set(phones: [here], at: at(0), till: at(40), listing: state.beginPhoneListing())
+        XCTAssertNil(state.reaches("P1", at: at(40)))
+        state.set(phones: [here], at: at(41), till: at(81), listing: state.beginPhoneListing())
+        XCTAssertEqual(state.reaches("P1", at: at(81)), true)
     }
 }

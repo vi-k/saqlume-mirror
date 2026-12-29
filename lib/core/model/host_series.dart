@@ -130,10 +130,25 @@ class HostSeriesBucket {
 /// running then, and a chart must show that as a gap instead of an idle
 /// machine.
 class HostSeries {
-  const HostSeries({required this.bucketSeconds, required this.buckets});
+  const HostSeries({
+    required this.bucketSeconds,
+    required this.buckets,
+    this.from,
+  });
 
   final int bucketSeconds;
   final List<HostSeriesBucket> buckets;
+
+  /// Where a chart of it begins, however late the first bucket: a week of
+  /// which a day was measured is drawn a week wide, its first six days empty
+  /// (task 565). With none it begins at the first bucket.
+  final DateTime? from;
+
+  HostSeries startingAt(DateTime moment) => HostSeries(
+    bucketSeconds: bucketSeconds,
+    buckets: buckets,
+    from: moment.toUtc(),
+  );
 
   factory HostSeries.fromJson(Map<String, Object?> json) => HostSeries(
     bucketSeconds: requiredInt(json, 'bucket_seconds'),

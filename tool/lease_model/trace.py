@@ -128,7 +128,7 @@ def absolute(trace):
 def compact(variables, end):
     step = {k: v for k, v in variables["step"].items() if k != "k"}
     state = {"step": step, "live": variables["live"]}
-    leases = {d: [l["holder"], end(("lease", d, l["holder"]), l["left"]), l["claim"]]
+    leases = {d: [l["holder"], end(("lease", d, l["holder"]), l["left"]), l["claim"], l["spare"]]
               for d, l in variables["lease"].items() if l != "None"}
     queues = {d: [[w["holder"], end(("queue", d, w["holder"]), w["left"])] for w in q]
               for d, q in variables["queue"].items() if q}
@@ -136,7 +136,7 @@ def compact(variables, end):
                  for d, h in variables["handover"].items() if h != "None"}
     gone = {h: end(("gone", h), n) for h, n in variables["gone"].items() if n != "None"}
     lag = {d: {"lease": None if s == "None" else
-               [s["holder"], end(("store", d, s["holder"]), s["left"]), s["claim"]],
+               [s["holder"], end(("store", d, s["holder"]), s["left"]), s["claim"], s["spare"]],
                "queue": [[w["holder"], end(("places", d, w["holder"]), w["left"])]
                          for w in variables["places"][d]]}
            for d, s in variables["store"].items()
@@ -167,7 +167,7 @@ def delta(trace):
 
 
 def constants(cfg):
-    found = dict(re.findall(r"^\s*(MaxTerm|Claim|Grace|GoneGrace)\s*=\s*(\d+)\s*$",
+    found = dict(re.findall(r"^\s*(MaxTerm|Claim|Extra|Grace|GoneGrace)\s*=\s*(\d+)\s*$",
                             open(cfg).read(), flags=re.M))
     return {name: int(value) for name, value in sorted(found.items())}
 

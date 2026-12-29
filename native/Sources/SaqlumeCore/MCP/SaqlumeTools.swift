@@ -199,11 +199,11 @@ enum SaqlumeTools {
     /// What a session of any standing is told about the lease; an own session
     /// has it after the instructions above, a foreign one has nothing else.
     static let leaseInstructions = """
-        Saqlume leases \(HostWords.current.thisMachine)'s phones, emulators and simulators. Before a command \
-        touching one (install, adb, flutter run, logs), call take_device on its own: \
+        Saqlume leases \(HostWords.current.thisMachine)'s phones, emulators and simulators. Before touching \
+        one (install, adb, flutter, logs), call take_device on its own: \
         "held" is someone else's, touch only as take_device says: queue with wait at once or take \
-        a free one of others; tell the owner. Create no simulator or emulator without their word. \
-        Call drop_device before you report or to stop waiting (name the phone to leave \
+        a free one of others (any will do: devices); tell the owner. Create no simulator or emulator without their word. \
+        drop_device before you report or to stop waiting (name the phone to leave \
         its queue).
         """
 
@@ -505,7 +505,7 @@ enum SaqlumeTools {
                 + "asked is your ask that waits, refused what they chose not to change for you. "
                 + "Look here when the owner asks for saqlume to behave "
                 + "otherwise: find the setting by what it does; they need not know its key. With console.font, its weights or "
-                + "code.editor in keys, installed is what this computer has. problems are lines of the "
+                + "code.editor in keys, installed is what this computer has; known are the names a value may have now. problems are lines of the "
                 + "settings file that are wrong; other, keys this version does not know.",
             properties: [
                 "keys": .object([
@@ -547,7 +547,8 @@ enum SaqlumeTools {
                 "from": .object([
                     "description": .string(
                         "For a list: the value describe_settings gave you, which you changed what was asked for in. "
-                            + "value then names every part, those hidden too."),
+                            + "value then names every part, those hidden too. Not for colours: value names those to "
+                            + "change alone, and the rest stay."),
                 ]),
                 "reset": .object([
                     "type": .string("boolean"), "description": .string("true to go back to the default."),
@@ -2528,15 +2529,20 @@ enum SaqlumeTools {
                 + "with one exception: when its lease names apps and yours is not among them, you may "
                 + "install or uninstall yours there, naming the phone, but not launch it, run tests or "
                 + "do anything else (an install whose app id cannot be read, such as a Gradle task, is "
-                + "refused); do not queue for that alone: while you wait, the holder cannot extend. "
-                + "For anything else "
+                + "refused); do not queue for that alone: while you wait, the holder can extend "
+                + "by an hour at most. For anything else "
                 + "call again with wait to queue for it, or take a free device from others if it "
-                + "suits your run, and tell the owner. others lists the running devices of the same "
+                + "suits your run, and tell the owner. When any of several will do, name them all in "
+                + "devices: you get the first in that order that is free and connected, or with wait "
+                + "stand in the queue of each and get the first that comes free; the answer's device "
+                + "says which, and any_of how each stands. Once you start on it, you wait for the "
+                + "others no more. others lists the running devices of the same "
                 + "kind; never create a simulator or an emulator without the owner's word. "
                 + "you_hold lists what else you hold: drop each one nothing of yours runs on. "
-                + "Calling again as the holder extends the lease while nobody waits for the phone; "
-                + "\"kept\" means others wait, so the lease keeps its end: finish by until and drop "
-                + "it. Pass apps (the app ids you work "
+                + "Take it for as long as the next step needs, with nothing to spare: calling again with for "
+                + "extends the lease, others waiting or not. While others wait it can grow by an hour in all, at "
+                + "once or in parts, and extend_until says how far; \"kept\" means it did not grow, for you are "
+                + "there already or named no for: finish by until and drop it. Pass apps (the app ids you work "
                 + "with) to let other sessions install and uninstall other apps beside you. With wait, a session "
                 + "that finds the phone held joins the queue, and its place lasts at least until the "
                 + "lease ahead of it ends, however long that is; when the phone frees, the first in the "
@@ -2557,12 +2563,24 @@ enum SaqlumeTools {
                             + "Left out, it is the one connected phone; several or none is refused."
                     ),
                 ]),
+                "devices": .object([
+                    "type": .string("array"),
+                    "items": .object(["type": .string("string"), "minLength": .number(1), "maxLength": .number(256)]),
+                    "minItems": .number(1),
+                    "maxItems": .number(16),
+                    "description": .string(
+                        "In place of device: the devices any one of which will do, the best first, each named as "
+                            + "device is. One shut down or away is waited for until it is back. A call that names "
+                            + "one of those you wait for takes the place of that request; to need two at once, "
+                            + "make a call for each."
+                    ),
+                ]),
                 "for": .object([
                     "type": .string("string"),
                     "pattern": .string(durationPattern),
                     "description": .string(
-                        "How long to keep it, like 30m or 4h. At most the setting devices.longest_term, 24h unless "
-                            + "changed; when left out, devices.default_term, 4h."
+                        "How long to keep it from now, like 30m or 4h: what the next step needs. At most the "
+                            + "setting devices.longest_term, 24h unless changed; when left out, devices.default_term, 4h."
                     ),
                 ]),
                 "apps": .object([
@@ -2594,22 +2612,33 @@ enum SaqlumeTools {
                 + "queue for the named phone, your place there goes and the answer is \"unqueued\"; "
                 + "left out, the device names only a phone you hold, and no queue is left. "
                 + "If the named phone is leased to someone else and you do not wait for it, the "
-                + "answer is \"held\" with the holder, and nothing is dropped. \"saved\": false "
+                + "answer is \"held\" with the holder, and nothing is dropped. still_waiting_for "
+                + "lists the devices of the same request you still wait for. \"saved\": false "
                 + "means saqlume could not write it down: it holds until saqlume restarts.",
             properties: [
                 "device": .object([
                     "type": .string("string"),
                     "description": .string("The phone to give back; the one you hold when left out."),
                 ]),
+                "devices": .object([
+                    "type": .string("array"),
+                    "items": .object(["type": .string("string"), "minLength": .number(1), "maxLength": .number(256)]),
+                    "minItems": .number(1),
+                    "maxItems": .number(16),
+                    "description": .string(
+                        "In place of device: several to give back or to stop waiting for at once."),
+                ]),
             ]
         ),
         tool(
             "describe_devices",
             "Which test phones, Android emulators and booted iOS simulators are connected, who holds each, "
-                + "until when, with which apps, who waits in the queue, and a handover when the owner "
+                + "until when, with which apps, who waits in the queue (any_of: the devices any one of which "
+                + "will do for it), and a handover when the owner "
                 + "wants the phone back; a simulator has kind \"simulator\". "
                 + "Remembered phones that are not connected, and leased phones "
-                + "the helper does not see (connected: false), are listed too.",
+                + "the helper does not see (connected: false), are listed too, and one waited for while it is "
+                + "off or away has state \"out_of_reach\".",
             properties: [:]
         ),
     ]

@@ -28,7 +28,7 @@ import XCTest
 final class DeviceLeaseTraceTests: XCTestCase {
     /// What the traces must reach, or the replay holds for want of a case.
     private static let reached = [
-        "take: taken", "take: extended", "take: kept", "take: held", "take: queued",
+        "take: taken", "take: extended", "take: extended while others wait", "take: cut at the limit", "take: kept", "take: held", "take: queued",
         "hand over: handing over", "hand over: seized", "hand over: dropped", "hand over: free",
         "settle: a claim", "settle: the owner's after a handover",
         "settle: a gone holder let go", "settle: a late phone's queue",
@@ -87,6 +87,7 @@ struct LeaseTraceFile {
     func checkConstants(file: StaticString = #filePath, line: UInt = #line) {
         let pairs: [(String, TimeInterval)] = [
             ("MaxTerm", DeviceLeaseBook.defaultTerm), ("Claim", DeviceLeaseBook.claim),
+            ("Extra", DeviceLeaseBook.queuedExtension),
             ("Grace", DeviceLeaseBook.handoverGrace), ("GoneGrace", DeviceLeaseBook.goneGrace),
         ]
         for (name, code) in pairs {
@@ -147,6 +148,7 @@ struct LeaseTraceModel {
                     holder: LeaseTraceText.holder(held[0] as? String ?? ""), until: end(held[1]),
                     apps: [], takenAt: start)
                 lease.claim = held[2] as? Bool == true
+                lease.furthest = lease.until.addingTimeInterval(Double(held[3] as? Int ?? 0) * step)
                 record.lease = lease
             }
             record.queue = row.queue.map {
@@ -177,7 +179,7 @@ struct LeaseTraceModel {
             var told = phone
             if let lease = row.lease {
                 let claim = lease[2] as? Bool == true ? " claim" : ""
-                told += " \(lease[0]) \(max(0, (lease[1] as? Int ?? 0) - ticks))\(claim)"
+                told += " \(lease[0]) \(max(0, (lease[1] as? Int ?? 0) - ticks))+\(lease[3])\(claim)"
             }
             if !row.queue.isEmpty { told += " queue " + row.queue.map { "\($0[0])" }.joined(separator: ", ") }
             return told
@@ -193,7 +195,7 @@ struct LeaseTraceModel {
         for phone in leases.keys.sorted() {
             let lease = leases[phone]!
             let claim = lease[2] as? Bool == true ? " claim" : ""
-            parts.append("lease \(phone) \(lease[0]) \(left(lease[1]))\(claim)")
+            parts.append("lease \(phone) \(lease[0]) \(left(lease[1]))+\(lease[3])\(claim)")
         }
         let queues = expected["queue"] as? [String: [[Any]]] ?? [:]
         for phone in queues.keys.sorted() {
@@ -272,7 +274,7 @@ enum LeaseTraceText {
         for phone in book.leases.keys.sorted() {
             let lease = book.leases[phone]!
             let claim = lease.claim ? " claim" : ""
-            parts.append("lease \(phone) \(name(lease.holder)) \(steps(lease.until, now))\(claim)")
+            parts.append("lease \(phone) \(name(lease.holder)) \(steps(lease.until, now))+\(spare(lease, step: step))\(claim)")
         }
         for phone in book.queues.keys.sorted() {
             let from = book.leases[phone].map { dueAt($0, in: book, isLive: isLive) }
@@ -294,6 +296,13 @@ enum LeaseTraceText {
             parts.append("gone \(name(holder)) \(steps(end, now))")
         }
         return parts.joined(separator: "; ")
+    }
+
+    /// How far past its end `lease` can go while others wait, in steps: the
+    /// model's `spare`.
+    static func spare(_ lease: DeviceLease, step: TimeInterval) -> String {
+        let left = lease.queuedLimit.timeIntervalSince(lease.until) / step
+        return left == left.rounded() ? "\(Int(left))" : "\(left)?"
     }
 
     /// When `book` has `lease`'s phone come due for its queue.
@@ -326,7 +335,7 @@ enum LeaseTraceText {
             if let lease = record.lease {
                 let left = lease.until.timeIntervalSince(now) / step
                 let steps = left == left.rounded() ? "\(max(0, Int(left)))" : "\(left)?"
-                told += " \(name(lease.holder)) \(steps)\(lease.claim ? " claim" : "")"
+                told += " \(name(lease.holder)) \(steps)+\(spare(lease, step: step))\(lease.claim ? " claim" : "")"
             }
             if !record.queue.isEmpty {
                 told += " queue " + record.queue.map { name($0.holder) }.joined(separator: ", ")
@@ -424,11 +433,18 @@ private struct TraceReplay {
             // A call that lands is taken for the id the model resolved: the
             // book knows no hand-overs, the desk does.
             let term = label["term"] as? Int ?? 0
+            let before = book.leases[phone]
             let outcome = book.take(
                 phone, platform: .android, by: who ?? .owner, for: Double(term) * step, apps: nil,
                 queue: label["queue"] as? Bool ?? false, now: now, isLive: isLive)
             note = LeaseTraceText.kind(outcome)
             if act == "take" { counts["take: \(note)", default: 0] += 1 }
+            if case .extended(let lease) = outcome, let before, !before.claim, lease.furthest != nil,
+                book.handovers[phone] == nil, lease.until > before.until
+            {
+                let cut = lease.until < now.addingTimeInterval(Double(term) * step)
+                counts["take: \(cut ? "cut at the limit" : "extended while others wait")", default: 0] += 1
+            }
             if act == "land", label["as"] as? String != label["resolved"] as? String {
                 counts["land: handed on", default: 0] += 1
             }

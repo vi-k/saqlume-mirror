@@ -54,7 +54,8 @@ protocol PersistentPersistenceBackend: AnyObject, Sendable {
     /// ever prunes this table.
     func forgetIosDevice(_ udid: String) async throws
     /// Every phone's lease and queue on file. See `017_device_leases.sql`
-    /// and `027_device_lease_queue.sql`.
+    /// `027_device_lease_queue.sql`, `028_device_lease_any_of.sql` and
+    /// `029_device_lease_furthest.sql`.
     func deviceLeaseRecords() async throws -> [DeviceLeaseRecord]
     /// The lease and the queue of that phone, replacing whatever was on file
     /// for it; an empty record leaves nothing.

@@ -60,8 +60,15 @@ void main() {
     claim: claim,
   );
 
-  LeaseWaiterView waiter(String name, int minutes) =>
-      LeaseWaiterView(holder: session(name), until: after(minutes));
+  LeaseWaiterView waiter(
+    String name,
+    int minutes, [
+    List<String> among = const [],
+  ]) => LeaseWaiterView(
+    holder: session(name),
+    until: after(minutes),
+    among: among,
+  );
 
   late List<String> pressed;
   setUp(() => pressed = []);
@@ -69,6 +76,7 @@ void main() {
   Future<void> pump(
     WidgetTester tester,
     List<DeviceLease> leases, {
+    List<DeviceQueue> queues = const [],
     Map<String, ({String name, String said})> problems = const {},
     Map<String, AdbPress> presses = const {},
     Set<String> busy = const {},
@@ -86,6 +94,7 @@ void main() {
               block: (cardFor, onHover, onCardChanged, onCloseCard) =>
                   DeviceQueuesBlock(
                     leases: {for (final each in leases) each.device: each},
+                    queues: {for (final each in queues) each.device: each},
                     problems: problems,
                     pressOf: (device) => presses[device],
                     leaseUnderWay: (device) =>
@@ -212,6 +221,63 @@ void main() {
 
       await tester.tap(row('a/holder'));
       expect(pressed, ['open claude-1']);
+    });
+
+    testWidgets('how many will do for one that waits for any', (tester) async {
+      await pump(tester, [
+        lease(
+          'A-1',
+          waiting: [
+            waiter('hb#103', 45, ['HisBible bench', 'iPhone 17']),
+            waiter('tez#41', 60),
+          ],
+        ),
+      ]);
+      expect(inRow('A-1/0', 'любое из 2'), findsOneWidget);
+      expect(inRow('A-1/1', 'любое из'), findsNothing);
+    });
+
+    /// Nobody holds it, and there is nothing to end: it is waited for until
+    /// it is back (task 549).
+    testWidgets('one that is not there, with who waits for it', (tester) async {
+      DeviceQueue away(String device, String title, {required bool off}) =>
+          DeviceQueue(
+            device: device,
+            title: title,
+            platform: 'ios',
+            off: off,
+            waiting: [
+              waiter('hb#103', 45, ['HisBible bench', title]),
+            ],
+          );
+      await pump(
+        tester,
+        [lease('A-1', title: 'HisBible bench')],
+        queues: [
+          away('B-2', 'iPhone 17', off: true),
+          away('C-3', 'Ann', off: false),
+        ],
+      );
+      expect(inRow('B-2/away', 'выключен'), findsWidgets);
+      expect(inRow('C-3/away', 'не подключён'), findsWidgets);
+      expect(row('B-2/holder'), findsNothing);
+      expect(inRow('B-2/0', 'hb#103'), findsWidgets);
+      expect(inRow('B-2/0', 'любое из 2'), findsOneWidget);
+      expect(find.text('ждёт 1'), findsNWidgets(2));
+      final names = ['Ann', 'HisBible bench', 'iPhone 17'];
+      final tops = [for (final name in names) top(tester, find.text(name))];
+      expect(tops, [...tops]..sort());
+
+      await mouseOn(tester, row('B-2/away'));
+      expect(card, findsOneWidget);
+      expect(inCard('B-2'), findsOneWidget);
+      expect(inCard('выключен'), findsOneWidget);
+      expect(inCard('1. hb#103 · hisbible, до 00:45'), findsOneWidget);
+      expect(
+        inCard('подойдёт любое: HisBible bench, iPhone 17'),
+        findsOneWidget,
+      );
+      expect(find.byType(RowAction), findsNothing);
     });
 
     testWidgets('by name, and two of one name told apart', (tester) async {

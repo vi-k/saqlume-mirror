@@ -138,6 +138,7 @@ final class AppController extends ChangeNotifier {
     ClaudeThemeShelf? claudeThemes,
     Future<String?> Function()? findCodex,
     ValueListenable<WindowValues>? values,
+    void Function(String line)? note,
   }) => AppController._(
     client,
     nativeControl,
@@ -171,6 +172,7 @@ final class AppController extends ChangeNotifier {
     claudeThemes,
     findCodex,
     values,
+    note,
   );
 
   AppController._(
@@ -196,6 +198,7 @@ final class AppController extends ChangeNotifier {
     this.claudeThemes,
     this._findCodex,
     this._values,
+    this._note,
   ) {
     _glanceAsked = glanceSpan;
     _values?.addListener(_valuesChanged);
@@ -264,6 +267,9 @@ final class AppController extends ChangeNotifier {
   /// The window's numbers in force; the defaults where nobody hands them in.
   final ValueListenable<WindowValues>? _values;
   WindowValues get _inForce => _values?.value ?? const WindowValues();
+
+  /// The window's log; nothing where nobody keeps one.
+  final void Function(String line)? _note;
 
   /// The [glanceSpan] the side panels' series was last asked for.
   late Duration _glanceAsked;
@@ -1323,6 +1329,10 @@ final class AppController extends ChangeNotifier {
   DateTime? get chartNow =>
       snapshot?.capturedAt ?? (_madeUpCharts ? _clock().toUtc() : null);
 
+  /// The machine's last reading, for the numbers beside the charts; none
+  /// where the charts are made up.
+  HostSample? get chartReading => _madeUpCharts ? null : snapshot?.host;
+
   /// All the memory the chart is drawn against: the machine's, and the made-up
   /// machine's while nothing real is known.
   int get chartMemoryTotalBytes =>
@@ -1369,8 +1379,14 @@ final class AppController extends ChangeNotifier {
   );
 
   /// What the side panels' charts draw: the last [glanceSpan], or one made up.
-  /// The same as [chartSeries] when this controller already shows as much.
-  HostSeries get glanceSeries {
+  /// Of the same buckets as [chartSeries] when this controller already shows
+  /// as much. It begins where the span does, measured there or not.
+  HostSeries get glanceSeries => switch (chartNow) {
+    final now? => _glanceBuckets.startingAt(now.subtract(glanceSpan)),
+    null => _glanceBuckets,
+  };
+
+  HostSeries get _glanceBuckets {
     if (chartSpan == glanceSpan) return chartSeries;
     final now = chartNow;
     if (!_madeUpCharts || now == null) {
@@ -2315,11 +2331,26 @@ final class AppController extends ChangeNotifier {
   Future<void> refreshGlanceSeries() async {
     if (chartSpan == glanceSpan) return;
     final span = glanceSpan;
+    _glanceAskedAt = _clock();
     final series = await _askHostSeries(span);
     // The span may have changed meanwhile: its own answer is on its way.
     if (series == null || span != glanceSpan) return;
     _glanceSeries = series;
     _notify();
+  }
+
+  /// When [glanceSpan] was last asked for.
+  DateTime? _glanceAskedAt;
+
+  /// Asks for a span longer than a day again once an hour: [_liveSamples]
+  /// hold a day and more, and a window open longer would have a hole between
+  /// them and what the helper answered days ago (task 565).
+  void _keepGlanceWhole() {
+    final asked = _glanceAskedAt;
+    if (asked == null || glanceSpan <= const Duration(hours: 24)) return;
+    if (_clock().difference(asked) < const Duration(hours: 1)) return;
+    _note?.call('charts: asked again for ${glanceSpan.inHours} hours');
+    unawaited(refreshGlanceSeries());
   }
 
   /// One answer of `query_host_series`, or nothing when there is none to
@@ -3194,12 +3225,14 @@ final class AppController extends ChangeNotifier {
   var _placeAsks = 0;
 
   /// The owner's colour for a section, a key of the panel's set; a [colour]
-  /// of `null` takes his pick away, and whether the helper took it.
-  Future<bool> setSectionColour(String name, String? colour) =>
+  /// of `null` takes his pick away, and whether the helper took it. [path] is
+  /// the folder of a section that is one: its name has only the hash of it, and
+  /// the settings file calls it by the folder (task 565).
+  Future<bool> setSectionColour(String name, String? colour, {String? path}) =>
       _command(() async {
         await _client.request<Map<String, Object?>>(
           type: 'set_section_colour',
-          payload: {'name': name, 'colour': colour},
+          payload: {'name': name, 'colour': colour, 'path': ?path},
         );
       });
 
@@ -3462,9 +3495,10 @@ final class AppController extends ChangeNotifier {
   DeviceRowKind? _rowOf(String key) =>
       _ios.rowOf(key) ??
       _adb.rowOf(key) ??
-      ((_snapshot?.deviceLeases.keys ?? const <String>[]).any(
-            (device) => leasedRowKey(device) == key,
-          )
+      ([
+            ...?_snapshot?.deviceLeases.keys,
+            ...?_snapshot?.deviceQueues.keys,
+          ].any((device) => leasedRowKey(device) == key)
           ? DeviceRowKind.leased
           : null);
 
@@ -3562,9 +3596,10 @@ final class AppController extends ChangeNotifier {
       });
 
   /// Whether the block of the device queues has anything to show: a phone
-  /// somebody holds, or a refusal of a press made there.
+  /// somebody holds or waits for, or a refusal of a press made there.
   bool get deviceQueuesShown =>
       (_snapshot?.deviceLeases.isNotEmpty ?? false) ||
+      (_snapshot?.deviceQueues.isNotEmpty ?? false) ||
       _adbProblems.keys.any((key) => key.startsWith(deviceQueuePrefix));
 
   Future<bool> connectDeviceOverWifi(String serial, {int port = 5555}) =>
@@ -5680,6 +5715,7 @@ final class AppController extends ChangeNotifier {
     if (_liveSamples.length > _liveSampleCapacity) {
       _liveSamples.removeRange(0, _liveSamples.length - _liveSampleCapacity);
     }
+    _keepGlanceWhole();
     _followFallback();
     _applyMenuWords();
     _notify();

@@ -36,6 +36,7 @@ class TrackerWorkingView extends StatelessWidget {
     required this.page,
     required this.onPage,
     required this.onOpen,
+    required this.onAddress,
     required this.steps,
   });
 
@@ -51,6 +52,9 @@ class TrackerWorkingView extends StatelessWidget {
 
   /// Shows the item of the number.
   final ValueChanged<int> onOpen;
+
+  /// See [TrackerBoard.onAddress].
+  final ValueChanged<Uri> onAddress;
 
   /// What the session of an item does now, by the item's number
   /// (`trackerSteps`).
@@ -92,6 +96,7 @@ class TrackerWorkingView extends StatelessWidget {
         doneFolded: page.doneFolded,
         onDoneFold: (folded) =>
             onPage((page) => page.copyWith(doneFolded: folded)),
+        onAddress: onAddress,
         none: Text(
           AppLocalizations.of(context)!.projectPageNothingWorking,
           key: const ValueKey('tracker-working-none'),

@@ -4,6 +4,7 @@ import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/compact_block.dart' show HoverGround;
 import '../shared/row_parts.dart';
+import '../shared/window_measure.dart';
 import 'held_view.dart';
 
 /// The button of the views of the tasks held and in progress (task 237), in
@@ -54,7 +55,7 @@ class HeldViewButton extends StatelessWidget {
             () => pressed(view.next),
           );
     final sign = SizedBox.square(
-      dimension: rowMarkWidth,
+      dimension: WindowMeasure.of(context)(rowMarkWidth),
       child: Icon(signOf(view), size: 15, color: colour),
     );
     // Speech says the tip and presses it as a pointer does: the press of

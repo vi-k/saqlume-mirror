@@ -9,7 +9,6 @@ import '../../core/platform/platform_keys.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/path_names.dart';
 import '../../shared/row_parts.dart';
-import '../../shared/search_field.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_filter.dart';
 import '../../tracker/tracker_filter_menu.dart';
@@ -21,6 +20,7 @@ import '../block_arrangement.dart' show CompactBlockKind;
 import '../block_fold.dart' show BlockFold, BlockNamesProject, BlockTab;
 import '../compact_block.dart';
 import 'agent_marks.dart';
+import 'tracker_block_search.dart';
 import 'tracker_new_hidden.dart';
 
 /// A block of the tracker's tab of the project whose console the centre
@@ -124,16 +124,8 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
   ValueListenable<Set<String>> _watchArchiveByNumber() =>
       widget.window.watch((layout) => layout.trackerArchiveByNumber);
 
-  /// The tracker, by its main copy, whose search line the magnifier opened:
-  /// the line takes the keys as it opens. The line stands too while the
-  /// block's search keeps words, which outlive the block
-  /// ([TrackerBook.search]).
-  String? _searching;
-
-  /// Whether the search line takes the keys as it is built: the magnifier
-  /// opened it. Not once the block was folded over it: brought back by a
-  /// press elsewhere, it would take them from whoever has them.
-  bool _searchTakesKeys = false;
+  /// The magnifier and the line it opens.
+  late final _search = TrackerBlockSearch(_shelf, setState);
 
   /// The task just added that the filter hides, said under the heading.
   final _newHidden = TrackerNewHidden();
@@ -222,33 +214,14 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
       tab?.call(path);
     }
 
-    final searching =
-        rowsShown &&
-        (_searching == main || tracker.search(main, shelf: _shelf).isNotEmpty);
-    // Folded, the block shows no line, and the magnifier opens it rather
-    // than closes, the words kept.
     final fold = BlockFold.take(context);
-    final shut = fold?.folded ?? false;
-    if (shut) _searchTakesKeys = false;
-    void closeSearch() {
-      tracker.setSearch(main, '', shelf: _shelf);
-      setState(() => _searching = null);
-    }
-
-    void openSearch() {
-      fold?.bringIn();
-      setState(() {
-        _searching = main;
-        _searchTakesKeys = true;
-      });
-    }
-
+    final searching = rowsShown && _search.shown(tracker, main, fold);
     // The cross and «Show» of a hidden new task: every kind, no tag, no
     // words.
     void showAll() {
       widget.window.setTrackerFilterUsual(_shelf.keyOf(main));
       tracker.setTags(main, const {}, shelf: _shelf);
-      closeSearch();
+      _search.close(tracker, main);
     }
 
     final actions = [
@@ -275,17 +248,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
           book: tracker,
           onOpen: widget.onCloseCard,
         ),
-        BlockAction.sign(
-          key: ValueKey(_key('tracker-search')),
-          sign: const AgentMark(AgentSign.magnifier, size: 12),
-          tooltip: words.trackerSearchTip,
-          act: Act(
-            OwnerAction.searchToggle,
-            what: _shelf,
-            on: !searching || shut,
-          ),
-          onPressed: searching && !shut ? closeSearch : openSearch,
-        ),
+        _search.sign(words, tracker, main, fold),
         if (!filter.usual)
           BlockAction.sign(
             key: ValueKey(_key('tracker-filter-reset')),
@@ -332,23 +295,7 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
               number: hiddenNew,
               onShow: showAll,
             ),
-          if (searching)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: SearchField(
-                key: ValueKey(_key('tracker-search-$main')),
-                name: _key('tracker-search'),
-                style: Theme.of(context).textTheme.bodySmall,
-                hint: words.trackerSearchHint,
-                initial: tracker.search(main, shelf: _shelf),
-                // Opened by the magnifier it takes the keys; built again
-                // over words searched before, it waits for a press.
-                takesKeys: _searching == main && _searchTakesKeys,
-                onChanged: (typed) =>
-                    tracker.setSearch(main, typed, shelf: _shelf),
-                onClose: closeSearch,
-              ),
-            ),
+          if (searching) _search.line(context, words, tracker, main),
           KeyedSubtree(
             key: ValueKey('tracker-block-${_shelf.name}'),
             child:

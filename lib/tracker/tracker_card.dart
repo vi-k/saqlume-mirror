@@ -8,6 +8,7 @@ import '../panel/compact_block.dart' show panelRule;
 import '../panel/hover_card.dart';
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/whole_commands.dart' show wholeCommands;
+import '../shared/window_measure.dart';
 import 'tracker_field_line.dart';
 import 'tracker_model.dart';
 import 'tracker_page.dart' show trackerWhen;
@@ -686,6 +687,7 @@ class TrackerEpicCard extends StatelessWidget {
             when count > 0)
           '${words.trackerStatus(status.name).toLowerCase()} $count',
     ].join(' · ');
+    final measure = WindowMeasure.of(context);
     return HoverCardSurface(
       ground: ground,
       children: [
@@ -695,10 +697,11 @@ class TrackerEpicCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SizedBox(
-              width: trackerTypeColumn,
-              height:
-                  (theme.textTheme.titleSmall?.fontSize ?? 14) *
-                  (theme.textTheme.titleSmall?.height ?? 1.43),
+              width: measure(trackerTypeColumn),
+              height: measure(
+                (theme.textTheme.titleSmall?.fontSize ?? 14) *
+                    (theme.textTheme.titleSmall?.height ?? 1.43),
+              ),
               child: Center(
                 child: AgentMark(
                   AgentSign.peak,

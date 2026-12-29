@@ -8,6 +8,7 @@ import '../l10n/app_localizations.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/hover_card.dart' show HoverCardSurface, cardQuietColour;
 import '../shared/sign_beside.dart';
+import '../shared/window_measure.dart';
 import '../tracker/tracker_push.dart';
 import '../tracker/tracker_saving.dart';
 import '../tracker/tracker_saving_note.dart';
@@ -87,26 +88,6 @@ final class StatusBarSaving extends StatelessWidget {
     };
   }
 
-  /// How wide the item stands in [context]: the bar keeps its room before
-  /// the limits take theirs, so that a narrow window does not drop it with
-  /// them.
-  static double widthOf(BuildContext context, TrackerSavingView view) {
-    final said = look(context, view);
-    final painter = TextPainter(
-      // The style a [Text] paints in: the context's own, with the item's
-      // size and colour over it.
-      text: TextSpan(
-        text: said.text,
-        style: DefaultTextStyle.of(context).style.merge(_style(said.colour)),
-      ),
-      textDirection: TextDirection.ltr,
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
-    final width = WindowStatusBar.signSize + _gap + painter.width;
-    painter.dispose();
-    return width;
-  }
-
   static TextStyle _style(Color colour) =>
       TextStyle(fontSize: WindowStatusBar.textSize, color: colour);
 
@@ -124,7 +105,7 @@ final class StatusBarSaving extends StatelessWidget {
           child: switch (said.sign) {
             _Sign.ring => SizedBox.square(
               key: const ValueKey('status-bar-tracker-saving-ring'),
-              dimension: size,
+              dimension: WindowMeasure.of(context)(size),
               child: Padding(
                 padding: const EdgeInsets.all(1.5),
                 child: CircularProgressIndicator(

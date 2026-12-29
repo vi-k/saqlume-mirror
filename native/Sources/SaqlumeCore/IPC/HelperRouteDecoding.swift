@@ -487,7 +487,7 @@ extension HelperRouteRequest {
             }
             return .setSectionOrder(names: names)
         case .setSectionColour:
-            try requireKeys(payload, kind: kind, required: ["name", "colour"])
+            try requireKeys(payload, kind: kind, required: ["name", "colour"], optional: ["path"])
             let colour: String?
             if case .null? = payload["colour"] {
                 colour = nil
@@ -496,7 +496,8 @@ extension HelperRouteRequest {
             }
             return .setSectionColour(
                 name: try identifierValue(payload["name"]),
-                colour: colour
+                colour: colour,
+                path: try payload["path"].map { try string($0, maximum: 1_024) }
             )
         case .setProcessRows:
             try requireKeys(payload, kind: kind, required: ["rows"])
@@ -592,16 +593,17 @@ extension HelperRouteRequest {
         case .stopRun:
             return .stopRun(runID: try identifier(payload, kind: kind, key: "run_id"))
         case .takeDevice:
-            try requireKeys(payload, kind: kind, required: [], optional: ["device", "for", "apps", "wait"])
+            try requireKeys(payload, kind: kind, required: [], optional: ["device", "devices", "for", "apps", "wait"])
             return .takeDevice(DeviceTakeRequest(
                 device: try payload["device"].map(phoneName),
+                devices: try phoneNames(payload),
                 term: try payload["for"].map(durationWord),
                 apps: try payload["apps"].map(applicationIDs),
                 wait: try payload["wait"].map(durationWord)
             ))
         case .dropDevice:
-            try requireKeys(payload, kind: kind, required: [], optional: ["device"])
-            return .dropDevice(device: try payload["device"].map(phoneName))
+            try requireKeys(payload, kind: kind, required: [], optional: ["device", "devices"])
+            return .dropDevice(device: try payload["device"].map(phoneName), devices: try phoneNames(payload))
         case .describeDevices:
             try requireEmpty(payload, kind: kind)
             return .describeDevices
@@ -2796,6 +2798,19 @@ extension HelperRouteRequest {
             throw HelperRouteValidationError.invalidPayload
         }
         return name
+    }
+
+    /// The most devices one call names.
+    static let mostDevices = 16
+
+    /// `devices` of a lease call: one to `mostDevices` names, and never beside
+    /// `device`.
+    private static func phoneNames(_ payload: [String: JSONValue]) throws -> [String]? {
+        guard let value = payload["devices"] else { return nil }
+        guard payload["device"] == nil, case let .array(names) = value, (1...mostDevices).contains(names.count) else {
+            throw HelperRouteValidationError.invalidPayload
+        }
+        return try names.map(phoneName)
     }
 
     /// A line of a session's summary: one line once its white space is

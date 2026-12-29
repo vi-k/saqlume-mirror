@@ -23,7 +23,7 @@ final class TrackerTypeFieldTests: XCTestCase {
         let name: String
         let kind: String
         let options: [Option]
-        let row: Bool
+        let important: Bool
         let owner: Bool
         let hint: String
     }
@@ -67,7 +67,7 @@ final class TrackerTypeFieldTests: XCTestCase {
     private func declared(_ kind: TrackerTypeField.Kind, _ options: [String] = []) -> TrackerTypeField {
         TrackerTypeField(
             key: "f", name: "F", kind: kind, options: options.map { .init(key: $0, name: $0.uppercased()) },
-            row: false, owner: false, hint: "", line: 1)
+            important: false, owner: false, hint: "", line: 1)
     }
 
     private func declared(_ kind: String, _ options: [Option]?, file: StaticString = #filePath, line: UInt = #line)
@@ -76,7 +76,7 @@ final class TrackerTypeFieldTests: XCTestCase {
         let kind = try XCTUnwrap(TrackerTypeField.Kind(rawValue: kind), "kind \(kind)", file: file, line: line)
         return TrackerTypeField(
             key: "f", name: "F", kind: kind, options: (options ?? []).map { .init(key: $0.key, name: $0.name) },
-            row: false, owner: false, hint: "", line: 1)
+            important: false, owner: false, hint: "", line: 1)
     }
 
     func testTheFixtureReadsAsTheHelperReads() throws {
@@ -117,7 +117,7 @@ final class TrackerTypeFieldTests: XCTestCase {
             read.fields.map {
                 Summary(
                     key: $0.key, name: $0.name, kind: $0.kind.rawValue,
-                    options: $0.options.map { Option(key: $0.key, name: $0.name) }, row: $0.row, owner: $0.owner,
+                    options: $0.options.map { Option(key: $0.key, name: $0.name) }, important: $0.important, owner: $0.owner,
                     hint: $0.hint)
             },
             fixture.summaryFields)

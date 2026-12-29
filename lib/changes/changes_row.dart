@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/app_buttons.dart';
+import '../shared/window_measure.dart';
 
 /// A row that takes a press, lit under the pointer and while [chosen].
 class ChangesRow extends StatefulWidget {
@@ -16,7 +17,11 @@ class ChangesRow extends StatefulWidget {
     this.chosen = false,
   });
 
-  static const height = 20.0;
+  /// How tall a row stands: a button of the window's rows and the air of the
+  /// owner's density.
+  static double heightOf(WindowMeasure measure) =>
+      measure(rowActionHeight) + measure.rowAirAbove + measure.rowAirBelow;
+
   static const padding = 6.0;
 
   final Act act;
@@ -45,7 +50,7 @@ class _ChangesRowState extends State<ChangesRow> {
           act: widget.act,
           onPressed: widget.onTap,
           child: Container(
-            height: ChangesRow.height,
+            height: ChangesRow.heightOf(WindowMeasure.of(context)),
             padding: const EdgeInsets.symmetric(horizontal: ChangesRow.padding),
             decoration: BoxDecoration(
               color: widget.chosen

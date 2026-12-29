@@ -80,15 +80,30 @@ extension SettingCatalog {
                 + "what order: its state, the age of its conversation and of its process, its folder and branch, "
                 + "commits not pushed, commits main lacks, and how full its context is.",
             unit: nil, applies: .atOnce,
-            kind: { _ in .parts(sessionParts, ordered: true) }, byDefault: { _ in .list(sessionParts) }),
+            kind: { _ in .parts(sessionParts) }, byDefault: { _ in .list(sessionParts) }),
         SettingSpec(
             key: "status_bar.right",
             brief: "what stands at the right of the status bar",
-            what: "What stands at the right end of the status bar of Saqlume's window: whether the tracker is saved, "
-                + "the limits, incidents, the agents' robot, the sleep mode, the lid, the helper, and the computer's "
-                + "memory, processor and heat. Their order is fixed.",
+            what: "What stands at the right end of the status bar of Saqlume's window, and in what order from the "
+                + "left: whether the tracker is saved, the limits, incidents, the agents' robot, the sleep mode, the "
+                + "lid, the helper, and the computer's memory, processor and heat. In a narrow window the limits of "
+                + "the last logins go first, wherever they stand. A single login is hidden in "
+                + "status_bar.hidden_accounts.",
             unit: nil, applies: .atOnce,
-            kind: { _ in .parts(statusItems, ordered: false) }, byDefault: { _ in .list(statusItems) }),
+            kind: { _ in .parts(statusItems) }, byDefault: { _ in .list(statusItems) }),
+        SettingSpec(
+            key: "status_bar.hidden_accounts",
+            brief: "logins of Claude whose limits it leaves out",
+            what: "The logins of Claude whose limits the status bar of Saqlume's window leaves out. A new login is "
+                + "shown. The limits of all of them are hidden in status_bar.right. Hidden ones still call the "
+                + "owner when they run out.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .logins }, byDefault: { _ in .list([]) },
+            idle: { values, _ in
+                guard case let .list(items)? = values.value(of: "status_bar.right"),
+                      items.contains("-claude_limits") else { return nil }
+                return "status_bar.right hides the limits of Claude altogether"
+            }),
         SettingSpec(
             key: "status_bar.exact_times",
             brief: "whether long times in the status bar say minutes",
@@ -102,6 +117,42 @@ extension SettingCatalog {
                 + "the left and right of each.",
             unit: nil, applies: .atOnce,
             kind: { _ in .chartRows(charts: charts, rows: chartRows) }, byDefault: { _ in .list(chartRows) }),
+        SettingSpec(
+            key: "panel.block_colours",
+            brief: "the colours of the panels' blocks",
+            what: "The colours the owner chose for the blocks of the panels in Saqlume's window; a block not here is "
+                + "grey. set_setting changes the blocks it names and leaves the rest; grey takes a colour off, reset "
+                + "takes off them all. The sections of agents have theirs in agents.section_colours, the project's "
+                + "queues in queues.colours.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in
+                .colours(SettingColours(
+                    names: paintedBlocks, machine: ["charts", "alerts", "processes"], session: true, none: "grey",
+                    called: "the blocks"))
+            },
+            byDefault: { _ in .list([]) }),
+        SettingSpec(
+            key: "queues.colours",
+            brief: "the colours of the projects' queues",
+            what: "The colours the owner chose for the queues of projects in Saqlume's window; a queue not here is "
+                + "grey. set_setting changes the queues it names and leaves the rest; grey takes a colour off, reset "
+                + "takes off them all.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in
+                .colours(SettingColours(
+                    names: nil, none: "grey",
+                    called: "queues, each the project's folder, # and the queue: ~/work/app#deploy; those there are now "
+                        + "are in known"))
+            },
+            byDefault: { _ in .list([]) }),
+    ]
+
+    /// Those moved out of the window's memory when the settings file took them
+    /// over first (task 561): what an empty mark of the move stands for.
+    static let ofWindowAtFirst: Set<String> = [
+        "conversation.send_delay", "signs.move", "signs.style", "console.font", "console.weight",
+        "console.bold_weight", "code.editor", "actions.journal", "limits.check", "status_bar.session",
+        "status_bar.right", "status_bar.exact_times", "charts.rows",
     ]
 
     private static let sessionParts = [
@@ -110,6 +161,14 @@ extension SettingCatalog {
     private static let statusItems = [
         "tracker_saving", "claude_limits", "codex_limits", "incidents", "agents", "sleep", "lid", "helper", "memory",
         "processor", "heat",
+    ]
+    /// Every block with a colour of its own (`blockTakesColour`), in the order
+    /// the window declares them.
+    private static let paintedBlocks = [
+        "charts", "alerts", "processes", "devices", "tracker_backlog", "worktrees", "changes", "git", "files",
+        "open_files", "main_files", "tracker_working", "tracker_routine", "tracker_releases", "tracker_deferred",
+        "tracker_archive", "load_desk", "tracker_routine_manual", "tracker_routine_once", "tracker_routine_archive",
+        "device_queues",
     ]
     private static let charts = ["processor", "memory", "network", "swap", "lid", "thermal"]
     private static let chartRows = [

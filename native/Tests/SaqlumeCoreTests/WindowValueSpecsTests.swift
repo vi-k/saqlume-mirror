@@ -37,7 +37,7 @@ final class WindowValueSpecsTests: XCTestCase {
     func testTheDefaultsAndLimitsAreThoseOfTheWindow() throws {
         let fixture: [String: Limits] = try fixture("window-values")
         XCTAssertEqual(Set(SettingCatalog.ofWindowValues.map(\.key)), Set(fixture.keys))
-        XCTAssertEqual(fixture.count, 42)
+        XCTAssertEqual(fixture.count, 46)
         for spec in SettingCatalog.ofWindowValues {
             let said = try XCTUnwrap(fixture[spec.key])
             XCTAssertEqual(spec.byDefault(Self.mac).json, said.byDefault, spec.key)
@@ -91,6 +91,9 @@ final class WindowValueSpecsTests: XCTestCase {
         XCTAssertEqual(other("limits.dim_after", 2_000, "limits.gone_after"), .integer(3_380))
         XCTAssertEqual(other("agents.asks_of_session", 10, "agents.asks_of_all"), .integer(12))
         XCTAssertEqual(other("agents.asks_of_all", 2, "agents.asks_of_session"), .integer(2))
+        XCTAssertEqual(other("panel.charts_span", 168, "history.samples_hours"), .integer(168))
+        XCTAssertEqual(other("panel.charts_span", 12, "history.samples_hours"), .integer(24))
+        XCTAssertEqual(other("history.samples_hours", 1, "panel.charts_span"), .integer(1))
     }
 
     func testWhatDoesNotGoTogetherIsSaidInTheEffect() {
@@ -99,10 +102,6 @@ final class WindowValueSpecsTests: XCTestCase {
         }
         XCTAssertTrue(effect("limits.every", 90).contains("limits.dim_after"))
         XCTAssertFalse(effect("limits.every", 14).contains("limits.dim_after"))
-        let short = catalog["panel.charts_span"]?.effect?(
-            .integer(12), values(["history.samples_hours": .integer(6)])) ?? ""
-        XCTAssertTrue(short.contains("history.samples_hours"), short)
-        XCTAssertFalse(effect("panel.charts_span", 24).contains("history.samples_hours"))
     }
 
     // MARK: - A shortcut

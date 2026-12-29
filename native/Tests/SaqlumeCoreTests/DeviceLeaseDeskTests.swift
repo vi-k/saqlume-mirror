@@ -205,7 +205,7 @@ final class DeviceLeaseDeskTests: XCTestCase {
         let desk = DeviceLeaseDesk(
             store: store, clock: { clock.now }, isLive: { live.isLive($0) }, isRunning: running,
             sleeper: { try await sleeper.sleep($0) },
-            granted: { grants.add($0) })
+            granted: { grants.add($0.map(\.lease)) })
         return (desk, clock, sleeper)
     }
 
@@ -1055,7 +1055,7 @@ final class DeviceLeaseDeskTests: XCTestCase {
         let moved = try await desk.rekey(from: alice, to: carol, process: leftIn)
 
         XCTAssertTrue(moved)
-        let (leases, queues, _) = await desk.snapshot()
+        let (leases, queues, _, _) = await desk.snapshot()
         let held = Dictionary(uniqueKeysWithValues: leases.map { ($0.device, $0.holder) })
         XCTAssertEqual(held[serial], carol)
         XCTAssertEqual(held["other"], alice)

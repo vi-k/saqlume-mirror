@@ -24,7 +24,9 @@ import '../window/file_drop.dart';
 import 'chosen_ways.dart';
 import 'console_caret.dart';
 import 'console_font.dart';
+import 'console_over.dart';
 import 'console_palette.dart';
+import 'console_session.dart' show ConsoleState;
 import 'dragged_files.dart';
 import 'drawer_colour.dart';
 import 'drawer_line.dart';
@@ -296,6 +298,8 @@ final class ConsoleQuestion {
     this.wakes = _none,
     this.takesBack = _none,
     this.held = _nothing,
+    this.over,
+    this.again,
     this.open,
   });
 
@@ -327,6 +331,14 @@ final class ConsoleQuestion {
   /// lost; and alone while it keeps them after the question went, a moment
   /// more or while the session compacts.
   final List<String> Function() held;
+
+  /// How the console ended, closed or never opened, while it shows no
+  /// viewer: said with the button its own page has ([again]), since nothing
+  /// written here reaches the session then (task 565).
+  final ConsoleState? Function()? over;
+
+  /// Connects it again.
+  final VoidCallback? again;
 
   /// Shows the console, as a press on its tab does; none, the line is not
   /// pressed.
@@ -1217,6 +1229,45 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
                   : null,
               unwritten: _unwritten ? words.pictureUnwritten : null,
             ),
+          ),
+        if (widget.question case final question?)
+          ListenableBuilder(
+            listenable: question.changed,
+            builder: (context, _) {
+              final over = switch (question.over?.call()) {
+                final state? => consoleOverLine(words, state),
+                null => null,
+              };
+              if (over == null) return const SizedBox.shrink();
+              final said = Text(
+                over.says,
+                key: const ValueKey('conversation-console-over'),
+                style: type.copyWith(color: console.red),
+                strutStyle: grid.strut,
+              );
+              return Padding(
+                padding: EdgeInsets.only(left: lead),
+                child: Wrap(
+                  spacing: 2 * grid.cell.width,
+                  children: [
+                    if (question.open case final open?)
+                      PlainPress(act: null, onPressed: open, child: said)
+                    else
+                      said,
+                    PlainPress(
+                      act: null,
+                      onPressed: question.again,
+                      child: Text(
+                        over.again,
+                        key: const ValueKey('conversation-console-again'),
+                        style: type.copyWith(color: consoleAccent(brightness)),
+                        strutStyle: grid.strut,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         if (widget.question case final question?)
           ListenableBuilder(

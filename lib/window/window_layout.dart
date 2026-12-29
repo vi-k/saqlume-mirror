@@ -1055,15 +1055,21 @@ final class WindowLayout {
   /// null: its tab shown or not and its filter as the row left them
   /// ([sessionPanes]). A row with none of its own has the filter History
   /// starts with: «новая сессия пусть берёт высоту и фильтр по умолчанию,
-  /// а не последние» (the owner, 2026-11-17).
+  /// а не последние» (the owner, 2026-11-17). One the owner never turned
+  /// opens on what the setting says (task 565); the window holds the one in
+  /// front of them as it opened: `WindowController.historyDrawerOf`.
   HistoryDrawerPlace historyDrawerOf(String? key) {
     if (key == null) return historyDrawer;
     final own = sessionPanes[key];
     return HistoryDrawerPlace(
       filter: own?.historyFilter ?? HistoryFilter.all,
-      full: own?.historyFull ?? false,
+      full: own?.historyFull ?? opensOnConversation,
     );
   }
+
+  /// Whether a session the owner never turned opens on its Conversation.
+  bool get opensOnConversation =>
+      values.sessionOpening == SessionOpening.conversation;
 
   /// The panes of the row [from] — its History open or shut, its filter,
   /// its offers — as those of [to], one row by a key of another shape now:
@@ -1087,15 +1093,26 @@ final class WindowLayout {
   /// [drawer] as History of the row [key], or of the centre with no row's
   /// console for null. Its tab shown and its filter are the row's; «Всё»
   /// written as none, as it is read, and a row at the defaults so not kept.
-  WindowLayout withHistoryDrawerOf(String? key, HistoryDrawerPlace drawer) {
+  /// Which tab is shown is the owner's word from the moment they turn it:
+  /// [turned], or another than the setting gives. A filter alone is no word
+  /// on it.
+  WindowLayout withHistoryDrawerOf(
+    String? key,
+    HistoryDrawerPlace drawer, {
+    bool turned = false,
+  }) {
     if (key == null) return withHistoryDrawer(drawer);
+    final said =
+        turned ||
+        sessionPanes[key]?.historyFull != null ||
+        drawer.full != historyDrawerOf(key).full;
     return _withPanes(
       key,
       SessionPanes(
         historyFilter: drawer.filter == HistoryFilter.all
             ? null
             : drawer.filter,
-        historyFull: drawer.full,
+        historyFull: said ? drawer.full : null,
         heldView: sessionPanes[key]?.heldView,
         epicsShown: sessionPanes[key]?.epicsShown ?? const {},
         doneFolded: sessionPanes[key]?.doneFolded ?? false,
@@ -1327,6 +1344,9 @@ final class WindowLayout {
   WindowLayout withQueueColour(String project, String name, SectionHue? hue) =>
       _withQueues(project, keptQueues.at(project).withColour(name, hue));
 
+  WindowLayout withKeptQueues(KeptQueues queues) =>
+      copyWith(keptQueues: queues);
+
   /// The queues of [project] in [order].
   WindowLayout withQueueOrder(String project, List<String> order) =>
       _withQueues(project, keptQueues.at(project).withOrder(order));
@@ -1422,6 +1442,9 @@ final class WindowLayout {
           kind: ?colour,
         }),
       );
+
+  WindowLayout withBlockColours(Map<CompactBlockKind, DrawerColour> colours) =>
+      copyWith(blockColours: colours);
 
   /// [path] open beside the console of the row [key] and shown; a file open
   /// already keeps its place. An item the row's session holds whose tab was

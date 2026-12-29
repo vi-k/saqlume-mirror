@@ -16,6 +16,7 @@ import '../../core/model/project_queue.dart';
 import '../../core/model/settings.dart' show defaultConsentArmDelay;
 import '../../l10n/app_localizations.dart';
 import '../../shared/row_parts.dart' show BlockNote;
+import '../../shared/window_measure.dart';
 import '../../window/kept_queues.dart';
 import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
@@ -230,7 +231,11 @@ class _QueuesBlockState extends State<QueuesBlock> {
                 queue,
                 among: shown,
                 kept: kept,
-                room: sectionHeadingRoom(box.maxWidth, widget.sectionSides),
+                room: sectionHeadingRoom(
+                  box.maxWidth,
+                  widget.sectionSides,
+                  WindowMeasure.of(context),
+                ),
               ),
           ],
         ),
@@ -564,6 +569,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
       return width;
     }
 
+    final measure = WindowMeasure.of(context);
     final hold = rows.holdButton(context);
     final taken = words.loadDeskTaken(desk.taken, desk.places);
     final counted = desk.waiting.isNotEmpty
@@ -575,7 +581,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
         room -
         math.min(_leastName, wide(queue.title, theme.textTheme.bodySmall)) -
         _signGap -
-        (hold == null ? 0 : BlockAction.size.width);
+        (hold == null ? 0 : measure(BlockAction.size.width));
     // From all that is to be said down to nothing: the first there is room for.
     final ways = <({bool short, String? count})>[
       (short: false, count: counted),
@@ -586,7 +592,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
     double widthOf(({bool short, String? count}) way) {
       final held = switch (way.short) {
         _ when !desk.held => 0,
-        true => LoadDeskRows.heldSignSide + _heldGap,
+        true => measure(LoadDeskRows.heldSignSide) + _heldGap,
         false => wide(words.loadDeskHeld, small) + _heldGap,
       };
       final count = way.count;

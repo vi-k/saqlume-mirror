@@ -10,7 +10,7 @@ import 'landing_repo.dart';
 /// owner's window, helper, queues or `main` is reached.
 void main() {
   const list = LandingRepo.list;
-  const shown = ['build', 'helper', 'window', 'helper --register'];
+  const shown = ['build', 'helper', 'window --in-show', 'helper --register'];
   late LandingRepo repo;
 
   setUp(() {
@@ -33,7 +33,6 @@ void main() {
 
   /// Nothing of a show is left behind.
   void isClean() {
-    expect(repo.locks, isEmpty);
     expect(
       Directory('${repo.copy.path}/.git/saqlume-shows/waiting').listSync(),
       isEmpty,
@@ -120,7 +119,7 @@ void main() {
       ),
       (
         3,
-        ['build', 'helper', 'window'],
+        ['build', 'helper', 'window --in-show'],
         () => repo.write('window', '3\n', into: repo.root),
       ),
       (7, shown, () => repo.write('helper', '1\n1\n', into: repo.root)),
@@ -222,7 +221,7 @@ void main() {
     repo.write('window', '3\n', into: repo.root);
     expect(show().exitCode, 3);
     expect(show().exitCode, 0);
-    expect(repo.calls, ['build', 'helper', 'window', ...shown]);
+    expect(repo.calls, ['build', 'helper', 'window --in-show', ...shown]);
   });
 
   test('five logs are kept', () {
@@ -315,7 +314,7 @@ void main() {
       final run = await begin();
       await repo.reached('window');
       run.process.kill();
-      Process.killPid(int.parse(repo.lockedBy('saqlume-window.lock')));
+      Process.killPid(repo.turnPid);
       repo.open('window');
       await ends(run, 0);
       expect(repo.calls, shown);
@@ -328,10 +327,7 @@ void main() {
       await repo.reached('build');
       final next = await begin();
       await repo.arrived('show: main', times: 2);
-      Process.killPid(
-        int.parse(repo.lockedBy('saqlume-window.lock')),
-        ProcessSignal.sigkill,
-      );
+      Process.killPid(repo.turnPid, ProcessSignal.sigkill);
       await ends(run, 137);
       // The build goes on, and the next one stands behind it.
       await repo.arrived('@main: show: main', times: 2);
@@ -347,10 +343,7 @@ void main() {
       await repo.hold('@main');
       final run = await begin();
       await repo.arrived('@main: show: main');
-      Process.killPid(
-        int.parse(repo.lockedBy('saqlume-window.lock')),
-        ProcessSignal.sigkill,
-      );
+      Process.killPid(repo.turnPid, ProcessSignal.sigkill);
       await ends(run, 137);
       final next = await begin();
       await repo.arrived('@main: show: main', times: 2);
@@ -379,17 +372,19 @@ void main() {
 set -euo pipefail
 ROOT="${repo.copy.path}"
 INSTEAD_OF=""
+IN_SHOW=""
 if [[ "\${1:-}" == --instead-of ]]; then
   INSTEAD_OF="\$2"
   shift 2
+elif [[ "\${1:-}" == --in-show ]]; then
+  IN_SHOW=1
 fi
 BUNDLE=bundle
 source "\$ROOT/scripts/queue.sh"
-source "\$ROOT/scripts/old_locks.sh"
 holder() { cat "${repo.root.path}/window-pid"; }
 copies() { holder; }
 $lines
-echo window >>"${repo.root.path}/calls"
+echo "window\${IN_SHOW:+ --in-show}" >>"${repo.root.path}/calls"
 echo \$((\$(holder) + 1)) >"${repo.root.path}/window-pid"
 ''',
         });
@@ -400,7 +395,6 @@ echo \$((\$(holder) + 1)) >"${repo.root.path}/window-pid"
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(repo.arrivals, ['show: restart']);
       expect(repo.calls, ['window']);
-      expect(repo.locks, isEmpty);
     });
 
     test('of its own is done by the show before it', () async {
@@ -414,7 +408,6 @@ echo \$((\$(holder) + 1)) >"${repo.root.path}/window-pid"
       await ends(restart, 0);
       expect(restart.output, contains('restarted already: pid 101'));
       expect(repo.calls, shown);
-      expect(repo.locks, isEmpty);
     });
 
     test('of its own without the queue goes at once', () {
@@ -423,35 +416,7 @@ echo \$((\$(holder) + 1)) >"${repo.root.path}/window-pid"
       expect(result.exitCode, 0, reason: '${result.stderr}');
       expect(result.stdout, contains('without the queue'));
       expect(repo.calls, ['window']);
-      expect(repo.locks, isEmpty);
     });
-
-    // The show of a branch not rebased yet holds its lock to the end of the
-    // restart: `main` alone before task 537, the window's after it.
-    for (final lock in ['saqlume-show.lock', 'saqlume-window.lock']) {
-      test(
-        'of an old show with $lock goes on while a new show waits',
-        () async {
-          repo.write('scripts/old-show.sh', '''
-#!/bin/bash
-lock="${repo.copy.path}/.git/$lock"
-mkdir "\$lock" && echo "\$\$ old" >"\$lock/holder"
-trap 'rm -rf "\$lock"' EXIT
-${repo.gate('old')}
-"\$(dirname "\$0")/restart-app.sh"
-''');
-          final old = await repo.start('old-show.sh', []);
-          await repo.reached('old');
-          final show = await begin();
-          await show.says('waiting for $lock');
-          repo.open('old');
-          await ends(old, 0);
-          await ends(show, 0);
-          expect(repo.calls, ['window', ...shown]);
-          isClean();
-        },
-      );
-    }
   });
 
   // Task 350.
@@ -524,7 +489,7 @@ ${repo.gate('old')}
     test('a window the owner kept is let be when the helper is right', () {
       repo.write('window', '3\n', into: repo.root);
       expect(show().exitCode, 3);
-      expect(repo.calls, ['build', 'helper', 'window']);
+      expect(repo.calls, ['build', 'helper', 'window --in-show']);
     });
   });
 }

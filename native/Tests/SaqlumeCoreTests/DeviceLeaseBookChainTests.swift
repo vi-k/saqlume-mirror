@@ -44,6 +44,8 @@ final class DeviceLeaseBookChainTests: XCTestCase {
         "PlaceOutlastsTheLease: a lease in force with a queue",
         "NoStrandedLease: a lease under an old id",
         "PlaceKeptStep: a watched place",
+        "QueueKeepsTheLimit: extended while others wait", "QueueKeepsTheLimit: at the limit",
+        "QueueKeepsTheLimit: a claim asked back before a restart",
         "RekeyKeepsNewPlace: a place of the new id",
         "RekeyMovesOldPlace: a place of the old id",
         "a claim", "notice",
@@ -201,7 +203,7 @@ private struct ChainWorld {
     }
 
     func randomStep(using rng: inout SplitMix64) -> ChainStep {
-        let terms: [TimeInterval?] = [nil, 60, 300, 900, 3600]
+        let terms: [TimeInterval?] = [nil, 60, 300, 900, 3600, 14400]
         let waits: [TimeInterval?] = [nil, nil, 120, 600, 1800, 7200]
         let ticks: [TimeInterval] = [1, 10, 30, 60, 120, 300, 600, 3600, 14400]
         while true {
@@ -407,7 +409,7 @@ private struct ChainWorld {
         for (phone, handover) in book.handovers {
             counts["HandoverOnLease: a handover", default: 0] += 1
             guard let lease = book.leases[phone], lease.holder != .owner,
-                lease.until <= handover.until
+                lease.until <= handover.until, lease.queuedLimit <= handover.until
             else { return "HandoverOnLease: the handover of \(phone)" }
         }
         for (phone, lease) in book.leases {
@@ -489,6 +491,23 @@ private struct ChainWorld {
                 || book.leases[place.phone]?.holder == place.holder
             if !kept {
                 return "PlaceKeptStep: \(Self.name(place.holder)) lost its place for \(place.phone)"
+            }
+        }
+        for (phone, was) in before.book.leases
+        where was.holder != .owner && (!was.claim || was.furthest != nil) && was.until > before.now {
+            guard before.book.queues[phone]?.contains(where: { before.liveHolders.contains($0.holder) }) == true,
+                let lease = book.leases[phone], lease.holder == was.holder
+            else { continue }
+            if was.claim && !lease.claim && before.book.handovers[phone] == nil {
+                counts["QueueKeepsTheLimit: a claim asked back before a restart", default: 0] += 1
+            }
+            if lease.until > was.until {
+                counts["QueueKeepsTheLimit: extended while others wait", default: 0] += 1
+                if lease.until == lease.queuedLimit { counts["QueueKeepsTheLimit: at the limit", default: 0] += 1 }
+            }
+            if lease.queuedLimit > was.queuedLimit || lease.until > was.queuedLimit {
+                return "QueueKeepsTheLimit: \(Self.name(lease.holder)) can keep \(phone) till "
+                    + "t+\(offset(lease.queuedLimit)), before the step till t+\(offset(was.queuedLimit))"
             }
         }
         if case .rekey(let process) = step {

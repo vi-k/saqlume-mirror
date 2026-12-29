@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'window_measure.dart';
+
 /// The mark column and the room after it, as [CompactRow] has them.
 const double rowMarkWidth = 16;
 
@@ -26,7 +28,10 @@ class BlockNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(left: rowMarkWidth + rowMarkGap, bottom: 2),
+    padding: EdgeInsets.only(
+      left: WindowMeasure.of(context)(rowMarkWidth) + rowMarkGap,
+      bottom: 2,
+    ),
     child: Text(says, style: Theme.of(context).textTheme.bodySmall),
   );
 }

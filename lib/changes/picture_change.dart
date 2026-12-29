@@ -13,6 +13,7 @@ import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart' show panelMenuStyle;
 import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
+import '../shared/window_measure.dart';
 import '../window/image_file_view.dart';
 import 'changes_row.dart';
 import 'picture_diff.dart';
@@ -334,13 +335,13 @@ class _PictureChangeViewState extends State<PictureChangeView> {
                 MenuAnchor(
                   controller: _menu,
                   style: panelMenuStyle(theme),
-                  menuChildren: [
+                  menuChildren: WindowSized.all([
                     for (final view in PictureView.values)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 4),
                         child: _word(words, theme, view),
                       ),
-                  ],
+                  ]),
                   child: ChangesRow(
                     key: const ValueKey('changes-picture-views'),
                     act: widget.actOf(ActOf.menu),

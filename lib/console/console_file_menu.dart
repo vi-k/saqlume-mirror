@@ -8,6 +8,7 @@ import '../app/action_log.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
+import '../shared/window_measure.dart';
 import 'console_link.dart';
 
 /// The menu of the right button on a link to a file or folder, in a
@@ -610,7 +611,9 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
           SubmenuButton(
             style: item,
             menuStyle: panelMenuStyle(theme),
-            menuChildren: consoleFileMenuItems(context, links, file),
+            menuChildren: WindowSized.all(
+              consoleFileMenuItems(context, links, file),
+            ),
             child: Text(found.named(file)),
           ),
     ];
@@ -663,7 +666,7 @@ class _ConsoleFileMenuState extends State<ConsoleFileMenu> {
       child: MenuAnchor(
         controller: _menu,
         style: panelMenuStyle(theme),
-        menuChildren: _items(context),
+        menuChildren: WindowSized.all(_items(context)),
         // The anchor's own keys send the arrows to the menu's items, open
         // or not, and so away from a field under it: the find bar over a
         // conversation, the tree's filter. A field takes them back here;
@@ -780,7 +783,7 @@ List<Widget> consoleLabelledFileMenus(
       SubmenuButton(
         style: item,
         menuStyle: panelMenuStyle(theme),
-        menuChildren: [
+        menuChildren: WindowSized.all([
           for (final entry in consoleFileMenuItems(
             context,
             links,
@@ -788,7 +791,7 @@ List<Widget> consoleLabelledFileMenus(
             still: still,
           ))
             wrap?.call(entry) ?? entry,
-        ],
+        ]),
         child: Text(label),
       ),
   ];

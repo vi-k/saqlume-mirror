@@ -135,19 +135,19 @@ void main() {
     final day = fields.first;
     expect(day.name, 'День выхода');
     expect(day.kind, TrackerFieldKind.date);
-    expect(day.row, isTrue);
+    expect(day.important, isTrue);
     expect(day.owner, isFalse);
     expect(day.hint, 'День, когда пост выходит в Telegram.');
     expect(day.options, isEmpty);
     final channels = fields[3];
     expect(channels.kind, TrackerFieldKind.choices);
-    expect(channels.row, isTrue);
+    expect(channels.important, isTrue);
     expect(channels.options, [
       (key: 'ru', name: 'ru'),
       (key: 'en', name: 'en'),
       (key: 'linkedin', name: 'LinkedIn'),
     ]);
-    expect(fields[1].row, isFalse);
+    expect(fields[1].important, isFalse);
 
     // As a type of the summary carries them; a type of a helper of before
     // has none, a field of a kind this build does not know is left out.

@@ -74,7 +74,7 @@ model_tier_configs ${words[@]+"${words[@]}"}
 # make TLC walk the same traces every time, so the file can be checked.
 TRACE_NUM=32
 TRACE_DEPTH=150
-TRACE_SEED=5
+TRACE_SEED=6
 
 # Walks the model into build/traces.jsonl and compares it with traces.jsonl.
 traces() {
@@ -108,7 +108,8 @@ traces() {
 # A run of an accepted loss: TLC must find the violation, and its shortest
 # counterexample, without the places in the model TLC names, must be the one
 # <config>.counterexample records. One worker makes the search, and so the
-# counterexample, the same every time.
+# counterexample, the same every time; the order TLC prints the variables in
+# is not, and order_states.py puts them in one.
 lost() {
   local config="$1" out="${BUILD}/$1.out" found="${BUILD}/$1.counterexample"
   rm -rf "${BUILD}/states/${config}"
@@ -117,7 +118,8 @@ lost() {
     -metadir "${BUILD}/states/${config}" Lost.tla >"${out}" 2>&1
   local code=$?
   sed -n '/^Error: /,/states generated/p' "${out}" | grep -v 'states generated' |
-    sed -E 's/ line [0-9]+, col [0-9]+ to line [0-9]+, col [0-9]+ of module [A-Za-z]+//' >"${found}"
+    sed -E 's/ line [0-9]+, col [0-9]+ to line [0-9]+, col [0-9]+ of module [A-Za-z]+//' |
+    python3 order_states.py >"${found}"
   if [[ ${code} -ne 12 && ${code} -ne 13 ]] || ! grep -q '^Error: The behavior up to this point is:' "${found}"; then
     grep -E -v '^(Parsing file|Semantic processing|Starting\.\.\.|Computing initial|Finished computing|Running |TLC2 Version|Progress\()' "${out}"
     echo "TLC exited ${code} and found no counterexample: the loss is gone, or the run broke; full output: ${out}"

@@ -9,6 +9,7 @@ import '../../core/model/load_pause.dart';
 import '../../core/model/routine_task.dart';
 import '../../l10n/app_localizations.dart';
 import '../../shared/sign_beside.dart';
+import '../../shared/window_measure.dart';
 import '../../tracker/tracker_model.dart' show TrackerRef, TrackerRoutineKey;
 import '../../tracker/tracker_row_parts.dart'
     show trackerRoutineColour, trackerRoutineSign;
@@ -116,8 +117,8 @@ class LoadPlaceMark extends StatelessWidget {
     };
     return Center(
       child: Container(
-        width: 13,
-        height: 13,
+        width: WindowMeasure.of(context)(13),
+        height: WindowMeasure.of(context)(13),
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: fill,
@@ -854,8 +855,11 @@ class LoadDeskRows {
     (underWay: true, act: _, sign: _, tooltip: _, onPressed: _) =>
       SizedBox.fromSize(
         key: Key('${_prefix}load-busy-hold'),
-        size: BlockAction.size,
-        child: Center(child: _spinner(Theme.of(context))),
+        size: Size(
+          WindowMeasure.of(context)(BlockAction.size.width),
+          WindowMeasure.of(context)(BlockAction.size.height),
+        ),
+        child: Center(child: _spinner(context)),
       ),
     final hold => BlockAction.sign(
       key: Key('${_prefix}load-hold'),
@@ -904,19 +908,21 @@ class LoadDeskRows {
 
   Widget _turning(BuildContext context, String key) => SizedBox(
     key: Key('load-busy-$key'),
-    width: 22,
-    height: rowActionHeight,
-    child: Center(child: _spinner(Theme.of(context))),
+    width: WindowMeasure.of(context)(22),
+    height: WindowMeasure.of(context)(rowActionHeight),
+    child: Center(child: _spinner(context)),
   );
 
-  Widget _spinner(ThemeData theme) => SizedBox(
-    width: 10,
-    height: 10,
-    child: CircularProgressIndicator(
-      strokeWidth: 1.5,
-      color: quietIn(theme, theme.textTheme.bodySmall, view.tint)?.color,
-    ),
-  );
+  Widget _spinner(BuildContext context) {
+    final theme = Theme.of(context);
+    return SizedBox.square(
+      dimension: WindowMeasure.of(context)(10),
+      child: CircularProgressIndicator(
+        strokeWidth: 1.5,
+        color: quietIn(theme, theme.textTheme.bodySmall, view.tint)?.color,
+      ),
+    );
+  }
 
   /// The task whose run [run] is, while it is the run going on.
   RoutineTaskSummary? _taskOf(LoadRun run) => switch (run.routine) {

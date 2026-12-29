@@ -887,9 +887,11 @@ List<TrackerWorkingPlace> trackerSessionPlaces(
 /// ([_epicInside]).
 /// [waitingOnly] keeps those waiting, a section only with its epic or a
 /// task of its waiting, and no closed task. [filter] hides a task waiting as
-/// any other, «Да, как любую другую задачу» (the owner, task 448), but no
-/// release; an epic left with no task while it narrows goes, unless it waits
-/// itself or is found itself ([TrackerFilter.findsEpic]). The closed ones of a section are its closed live tasks and the
+/// any other, «Да, как любую другую задачу» (the owner, task 448), and a
+/// release only by the words typed; an epic left with no task while it
+/// narrows goes, unless it is found itself ([TrackerFilter.findsEpic]) or
+/// waits itself and the words do not leave it out
+/// ([TrackerFilter.showsWaiting], task 596). The closed ones of a section are its closed live tasks and the
 /// archived ones of [archive].
 List<TrackerWorkingPlace> trackerWorkingPlaces(
   TrackerList list, {
@@ -929,7 +931,10 @@ List<TrackerWorkingPlace> trackerWorkingPlaces(
   final places =
       <({TrackerWorkingPlace place, bool waits, TrackerFieldDay? day})>[];
   for (final item in shown) {
-    if (item.isEpic || !item.isRelease && !filter.shows(item)) continue;
+    if (item.isEpic) continue;
+    if (item.isRelease ? !filter.showsWaiting(item) : !filter.shows(item)) {
+      continue;
+    }
     final epic = item.isRelease ? null : sectionOf(item);
     if (epic == null) {
       places.add((
@@ -963,7 +968,7 @@ List<TrackerWorkingPlace> trackerWorkingPlaces(
     final waiting = itself || tasks.any(waits);
     if (waitingOnly && !waiting) continue;
     if (filter.narrows &&
-        !itself &&
+        !(itself && filter.showsWaiting(epic)) &&
         tasks.isEmpty &&
         closed.isEmpty &&
         !filter.findsEpic(epic.number, epic.title, epic.fields)) {

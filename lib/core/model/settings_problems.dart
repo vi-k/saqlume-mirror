@@ -216,6 +216,8 @@ final class SettingsProblems {
           final List<Object?> options,
     } =>
       words.settingsAllowedParts(first, second, options.join(', ')),
+    {'kind': 'logins'} => words.settingsAllowedLogins,
+    {'kind': 'colours'} => words.settingsAllowedColours,
     {
       'kind': 'chart_rows',
       'options':

@@ -16,6 +16,7 @@ import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart';
 import '../panel/hover_card.dart' show HoverCardSurface;
 import '../shared/anchored_card.dart';
+import '../shared/window_measure.dart';
 import '../tracker/tracker_offers.dart' show trackerRefusalSaid;
 import 'changed_file_name.dart';
 import 'changes_row.dart';
@@ -54,7 +55,6 @@ class ChangesSide extends StatefulWidget {
   State<ChangesSide> createState() => _ChangesSideState();
 }
 
-const _rowHeight = ChangesRow.height;
 const _headHeight = 24.0;
 const _ruleHeight = 7.0;
 
@@ -63,14 +63,14 @@ sealed class _PartRow {
   const _PartRow();
 
   String? get id => null;
-  double get height => _rowHeight;
+  double height(WindowMeasure measure) => ChangesRow.heightOf(measure);
 }
 
 final class _PartsHead extends _PartRow {
   const _PartsHead();
 
   @override
-  double get height => _headHeight;
+  double height(WindowMeasure measure) => measure(_headHeight);
 }
 
 /// Between the wholes of the work and its stretches.
@@ -78,7 +78,7 @@ final class _PartsRule extends _PartRow {
   const _PartsRule();
 
   @override
-  double get height => _ruleHeight;
+  double height(WindowMeasure measure) => _ruleHeight;
 }
 
 final class _Part extends _PartRow {
@@ -342,7 +342,7 @@ class _ChangesSideState extends State<ChangesSide> {
     final rows = _fileRows(_book.files ?? const []);
     var top = 0.0;
     for (final row in rows) {
-      final height = _heightOf(row);
+      final height = _heightOf(row, WindowMeasure.of(context));
       if (row case ChangedFile(:final key) when key == _book.chosenFile) {
         _book.list.fileSeen = key;
         final at = _files.position;
@@ -452,7 +452,7 @@ class _ChangesSideState extends State<ChangesSide> {
     var height = 0.0;
     for (final row in rows) {
       if (row.id case final id?) tops[id] = height;
-      height += row.height;
+      height += row.height(WindowMeasure.of(context));
     }
     _partTops = tops;
     if (!_parts.hasClients) return;
@@ -460,7 +460,7 @@ class _ChangesSideState extends State<ChangesSide> {
     bool seen(String id) => switch (was[id]) {
       final top? =>
         tops.containsKey(id) &&
-            top + _rowHeight > at.pixels &&
+            top + ChangesRow.heightOf(WindowMeasure.of(context)) > at.pixels &&
             top < at.pixels + at.viewportDimension,
       null => false,
     };
@@ -490,8 +490,9 @@ class _ChangesSideState extends State<ChangesSide> {
     shrinkWrap: true,
     padding: EdgeInsets.zero,
     itemCount: rows.length,
-    itemExtentBuilder: (index, _) =>
-        index >= rows.length ? null : rows[index].height,
+    itemExtentBuilder: (index, _) => index >= rows.length
+        ? null
+        : rows[index].height(WindowMeasure.of(context)),
     itemBuilder: (context, index) => switch (rows[index]) {
       _PartsHead() => _head(theme, words.changesParts),
       _PartsRule() => Padding(
@@ -649,7 +650,7 @@ class _ChangesSideState extends State<ChangesSide> {
     final small = theme.textTheme.bodySmall;
     return SizedBox(
       key: const ValueKey('changes-together'),
-      height: _rowHeight,
+      height: ChangesRow.heightOf(WindowMeasure.of(context)),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
@@ -822,7 +823,7 @@ class _ChangesSideState extends State<ChangesSide> {
                   key: const ValueKey('comments-send-open'),
                   style: lineCommentsButton(
                     theme,
-                    height: _rowHeight,
+                    height: ChangesRow.heightOf(WindowMeasure.of(context)),
                     across: 8,
                   ),
                   onPressed: acted(_act(ActOf.lineComments), _openSend),
@@ -846,8 +847,8 @@ class _ChangesSideState extends State<ChangesSide> {
     );
   }
 
-  static double _heightOf(Object row) =>
-      row is _Head ? _headHeight : _rowHeight;
+  static double _heightOf(Object row, WindowMeasure measure) =>
+      row is _Head ? measure(_headHeight) : ChangesRow.heightOf(measure);
 
   static List<Object> _fileRows(List<ChangedFile> files) {
     final documents = files.where((file) => file.document).toList();
@@ -890,8 +891,9 @@ class _ChangesSideState extends State<ChangesSide> {
       primary: false,
       padding: EdgeInsets.zero,
       itemCount: rows.length,
-      itemExtentBuilder: (index, _) =>
-          index >= rows.length ? null : _heightOf(rows[index]),
+      itemExtentBuilder: (index, _) => index >= rows.length
+          ? null
+          : _heightOf(rows[index], WindowMeasure.of(context)),
       itemBuilder: (context, index) => switch (rows[index]) {
         final _Head head => _head(
           theme,
@@ -911,7 +913,7 @@ class _ChangesSideState extends State<ChangesSide> {
   }
 
   Widget _head(ThemeData theme, String said) => SizedBox(
-    height: _headHeight,
+    height: WindowMeasure.of(context)(_headHeight),
     child: Padding(
       padding: const EdgeInsets.fromLTRB(6, 0, 6, 2),
       child: Align(

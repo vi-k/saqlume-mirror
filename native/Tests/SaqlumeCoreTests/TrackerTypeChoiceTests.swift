@@ -712,10 +712,10 @@ final class TrackerTypeChoiceTests: XCTestCase {
         # Пост
         Вступление поста.
 
-        ### День выхода {field: day, date, row}
+        ### День выхода {field: day, date, important}
         Когда выходит.
 
-        ### Каналы {field: channels, choices, row}
+        ### Каналы {field: channels, choices, important}
         - ru
         - en
 
@@ -752,7 +752,7 @@ final class TrackerTypeChoiceTests: XCTestCase {
         XCTAssertEqual(fields.map(\.key), ["day", "channels"])
         XCTAssertEqual(fields[0].name, "Дата")
         XCTAssertEqual(fields[0].kind, .text)
-        XCTAssertFalse(fields[0].row)
+        XCTAssertFalse(fields[0].important)
         XCTAssertTrue(fields[0].owner)
         XCTAssertEqual(fields[0].hint, "")
         XCTAssertEqual(fields[1].options.map(\.key), ["ru", "en"])
@@ -798,74 +798,43 @@ final class TrackerTypeChoiceTests: XCTestCase {
         XCTAssertEqual(typeWarnings(projectType("digest.md"), in: choice), [])
     }
 
-    // A type holds at most twenty fields and two of them in a row: the
-    // twenty-first is skipped, a third row loses its tag, each warning at
-    // the field's line in its own file and at the mark of an addition for
-    // a field of the base.
-    func testATypeHoldsTwentyFieldsAndTwoRows() throws {
+    // A type holds at most twenty fields, and any of them may be important
+    // (task 599: «сколько человек выбрал, столько пусть и видит»): the
+    // twenty-first alone is skipped, with a warning at its line.
+    func testATypeHoldsTwentyFieldsAllOfThemImportant() throws {
         var text = "# Пост\n"
-        for index in 1...21 {
-            text += "\n### Поле \(index) {field: f\(index), text\(index <= 3 ? ", row" : "")}\n"
-        }
+        for index in 1...21 { text += "\n### Поле \(index) {field: f\(index), text, important}\n" }
         text += "\n## Готово {id: done, gate}\n"
         try put(text, at: projectType("post.md"))
         try put(Self.extends + "# Задача {types: feature post digest}\n", at: projectFile)
-        // The digest's own first field takes the row: the base's second is
-        // the third row now.
         try put(
-            "<!-- saqlume-workflow: extends post -->\n# Дайджест\n\n### Своё {field: f1, date, row}\n"
-                + "\n### Второе {field: f2, text, row}\n",
+            "<!-- saqlume-workflow: extends post -->\n# Дайджест\n\n### Своё {field: f1, date, important}\n",
             at: projectType("digest.md"))
         let choice = choose()
+        let all = (1...20).map { "f\($0)" }
         let fields = try XCTUnwrap(choice.type(key("post"))?.fields)
-        XCTAssertEqual(fields.count, 20)
-        XCTAssertEqual(fields.last?.key, "f20")
-        XCTAssertEqual(fields.filter(\.row).map(\.key), ["f1", "f2"])
+        XCTAssertEqual(fields.filter(\.important).map(\.key), all)
+        // Field n heads line 2n + 1: f21 at line 43.
         let warned = typeWarnings(projectType("post.md"), in: choice)
-        // Field n heads line 2n + 1: f3 at line 7, f21 at line 43.
-        XCTAssertEqual(warned.map(\.line), [7, 43], "\(warned)")
+        XCTAssertEqual(warned.map(\.line), [43], "\(warned)")
         let digest = try XCTUnwrap(choice.type(key("digest"))?.fields)
-        XCTAssertEqual(digest.count, 20)
-        XCTAssertEqual(digest.filter(\.row).map(\.key), ["f1", "f2"])
+        XCTAssertEqual(digest.filter(\.important).map(\.key), all)
         XCTAssertEqual(typeWarnings(projectType("digest.md"), in: choice), [])
-
-        try put(
-            "<!-- saqlume-workflow: extends post -->\n# Дайджест\n\n### Своё {field: f4, date, row}\n",
-            at: projectType("digest.md"))
-        let again = choose()
-        let rows = try XCTUnwrap(again.type(key("digest"))?.fields).filter(\.row).map(\.key)
-        XCTAssertEqual(rows, ["f1", "f2"])
-        XCTAssertEqual(typeWarnings(projectType("digest.md"), in: again).map(\.line), [4])
-
-        try put(
-            "<!-- saqlume-workflow: extends post -->\n# Дайджест\n\n### Своё {field: f5, date}\n"
-                + "\n### Ещё {field: f4, date, row}\n\n### {field: f3, drop}\n",
-            at: projectType("digest.md"))
-        // The base's f2 and the own f4 are rows, f1 its first: f4 is the
-        // third, the addition's own.
-        let third = choose()
-        XCTAssertEqual(try XCTUnwrap(third.type(key("digest"))?.fields).filter(\.row).map(\.key), ["f1", "f2"])
-        XCTAssertEqual(typeWarnings(projectType("digest.md"), in: third).map(\.line), [6])
     }
 
-    // A row of the base that comes third after the addition's own row
-    // warns at the addition's mark: the field is no line of its file.
-    func testABasesRowPastTheLimitWarnsAtTheMark() throws {
+    // `row`, the tag's name before task 599, is a tag like any unknown one:
+    // it warns, and the field stands with no mark.
+    func testTheOldRowTagIsUnknown() throws {
         try put(
-            "# Пост\n\n### А {field: a, text}\n\n### Б {field: b, text, row}\n\n### В {field: c, text, row}\n"
-                + "\n## Готово {id: done, gate}\n",
-            at: projectType("post.md"))
-        try put(Self.extends + "# Задача {types: feature post digest}\n", at: projectFile)
-        try put(
-            "\n<!-- saqlume-workflow: extends post -->\n# Дайджест\n\n### Своё {field: a, date, row}\n",
-            at: projectType("digest.md"))
+            "# Пост\n\n### MR {field: mr, text, row}\n\n## Готово {id: done, gate}\n", at: projectType("post.md"))
+        try put(Self.extends + "# Задача {types: feature post}\n", at: projectFile)
         let choice = choose()
-        let fields = try XCTUnwrap(choice.type(key("digest"))?.fields)
-        XCTAssertEqual(fields.map(\.key), ["a", "b", "c"])
-        XCTAssertEqual(fields.filter(\.row).map(\.key), ["a", "b"])
-        let warned = typeWarnings(projectType("digest.md"), in: choice)
-        XCTAssertEqual(warned.map(\.line), [2], "\(warned)")
-        XCTAssertTrue(warned.first?.message.contains("field c loses") == true, "\(warned)")
+        let field = try XCTUnwrap(choice.type(key("post"))?.fields.first)
+        XCTAssertEqual(field.key, "mr")
+        XCTAssertFalse(field.important)
+        let warned = typeWarnings(projectType("post.md"), in: choice)
+        XCTAssertEqual(warned.map(\.line), [3], "\(warned)")
+        XCTAssertTrue(warned.first?.message.contains("\"row\"") == true, "\(warned)")
     }
 
     // The files of today declare no field: no standard type has one.

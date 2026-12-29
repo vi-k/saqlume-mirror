@@ -10,8 +10,9 @@ protocol DeviceLeaseStore: Sendable {
 }
 
 /// One row per phone, as the migrations `017_device_leases.sql`,
-/// `021_device_lease_claim.sql` and `025_device_lease_holder_process.sql`
-/// lay it out, and one per place in a queue (`027_device_lease_queue.sql`).
+/// `021_device_lease_claim.sql`, `025_device_lease_holder_process.sql` and
+/// `029_device_lease_furthest.sql` lay it out, and one per place in a queue (`027_device_lease_queue.sql`,
+/// `028_device_lease_any_of.sql`).
 struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
     private let connection: SQLiteConnection
 
@@ -38,8 +39,8 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
                     """
                     INSERT INTO device_lease_queue
                         (device, place, platform, holder_kind, holder_vendor, holder_session,
-                         holder_process, until, since)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         holder_process, until, since, among)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     parameters: [
                         .text(record.device), .int(Int64(place)), .text(platform.rawValue),
@@ -47,6 +48,7 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
                         waiter.process.map { .text($0.written) } ?? .null,
                         .double(waiter.until.timeIntervalSince1970),
                         .double(waiter.since.timeIntervalSince1970),
+                        waiter.among.isEmpty ? .null : .text(Self.encode(waiter.among)),
                     ]
                 )
             }
@@ -58,8 +60,8 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
             """
             INSERT INTO device_leases
                 (device, platform, holder_kind, holder_vendor, holder_session,
-                 until, apps, taken_at, claim, holder_process)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 until, apps, taken_at, claim, holder_process, furthest)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(device) DO UPDATE SET
                 platform = excluded.platform,
                 holder_kind = excluded.holder_kind,
@@ -69,17 +71,19 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
                 apps = excluded.apps,
                 taken_at = excluded.taken_at,
                 claim = excluded.claim,
-                holder_process = excluded.holder_process
+                holder_process = excluded.holder_process,
+                furthest = excluded.furthest
             """,
             parameters: [
                 .text(lease.device),
                 .text(lease.platform.rawValue),
             ] + columns(of: lease.holder) + [
                 .double(lease.until.timeIntervalSince1970),
-                .text(encode(apps: lease.apps)),
+                .text(encode(lease.apps)),
                 .double(lease.takenAt.timeIntervalSince1970),
                 .int(lease.claim ? 1 : 0),
                 lease.process.map { .text($0.written) } ?? .null,
+                lease.furthest.map { .double($0.timeIntervalSince1970) } ?? .null,
             ]
         )
     }
@@ -102,7 +106,7 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
         let leases = try await connection.rows(
             """
             SELECT device, platform, holder_kind, holder_vendor, holder_session,
-                   until, apps, taken_at, claim, holder_process
+                   until, apps, taken_at, claim, holder_process, furthest
             FROM device_leases
             ORDER BY taken_at, device
             """
@@ -110,7 +114,7 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
         let places = try await connection.rows(
             """
             SELECT device, platform, holder_kind, holder_vendor, holder_session,
-                   holder_process, until, since
+                   holder_process, until, since, among
             FROM device_lease_queue
             ORDER BY device, place
             """
@@ -131,10 +135,15 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
         return records
     }
 
-    private static func encode(apps: [String]) -> String {
-        guard let data = try? JSONEncoder().encode(apps),
+    private static func encode(_ list: [String]) -> String {
+        guard let data = try? JSONEncoder().encode(list),
               let text = String(data: data, encoding: .utf8) else { return "[]" }
         return text
+    }
+
+    private static func list(from value: SQLiteValue?) -> [String] {
+        guard case let .text(json)? = value else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
     }
 
     private static func platform(from row: [String: SQLiteValue]) -> DevicePlatform? {
@@ -165,7 +174,8 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
             holder: holder,
             until: Date(timeIntervalSince1970: until),
             since: Date(timeIntervalSince1970: since),
-            process: process(from: row["holder_process"])
+            process: process(from: row["holder_process"]),
+            among: list(from: row["among"])
         )
     }
 
@@ -175,20 +185,18 @@ struct SQLiteDeviceLeaseStore: DeviceLeaseStore {
               let holder = holder(from: row),
               case let .double(until)? = row["until"],
               case let .double(takenAt)? = row["taken_at"] else { return nil }
-        var apps: [String] = []
-        if case let .text(json)? = row["apps"],
-           let decoded = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) {
-            apps = decoded
-        }
+        var furthest: Date?
+        if case let .double(limit)? = row["furthest"] { furthest = Date(timeIntervalSince1970: limit) }
         return DeviceLease(
             device: device,
             platform: platform,
             holder: holder,
             until: Date(timeIntervalSince1970: until),
-            apps: apps,
+            apps: list(from: row["apps"]),
             takenAt: Date(timeIntervalSince1970: takenAt),
             claim: row["claim"] == .int(1),
-            process: Self.process(from: row["holder_process"])
+            process: Self.process(from: row["holder_process"]),
+            furthest: furthest
         )
     }
 

@@ -9,6 +9,7 @@ import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/button_shape.dart';
 import '../shared/saqlume_rule.dart';
+import '../shared/window_measure.dart';
 import 'app_controller.dart';
 import 'localization_delegates.dart';
 
@@ -141,10 +142,13 @@ class _LocalizedAppState extends State<LocalizedApp> {
     valueListenable: _values,
     builder: (context, values, child) => WindowValuesScope(
       values: values,
-      child: TooltipTheme(
-        data: TooltipTheme.of(context)
-            .copyWith(waitDuration: values.time(WindowNumber.tipWait)),
-        child: child!,
+      child: WindowMeasured(
+        values: values,
+        child: TooltipTheme(
+          data: TooltipTheme.of(context)
+              .copyWith(waitDuration: values.time(WindowNumber.tipWait)),
+          child: child!,
+        ),
       ),
     ),
     child: child,

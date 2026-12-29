@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../shared/window_measure.dart';
+
 /// The frame of a search field as the Mac draws one: a light ground in a
 /// thin rounded frame, the magnifier inside it on the left, the field after
 /// it. The field itself is [child], a [TextField] with [decoration] and its
@@ -17,7 +19,8 @@ class SearchFrame extends StatelessWidget {
   /// The field inside the frame.
   final Widget child;
 
-  /// How tall the frame stands: a row of the panel and two points more.
+  /// How tall the frame stands at the window's usual font size: a row of the
+  /// panel and two points more.
   static const double height = 22;
 
   /// The air inside the frame on either side.
@@ -36,7 +39,7 @@ class SearchFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      height: height,
+      height: WindowMeasure.of(context)(height),
       decoration: BoxDecoration(
         color: scheme.onSurface.withValues(alpha: 0.04),
         border: Border.all(color: scheme.outline),

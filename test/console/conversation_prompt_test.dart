@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_metrics.dart';
 import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/console_session.dart';
 import 'package:saqlume/console/conversation_prompt.dart';
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
@@ -70,6 +71,54 @@ void main() {
     );
     await tester.pump();
   }
+
+  // Task 565: with sessions opening on their Conversation, a console that
+  // did not open would say so where nobody looks.
+  testWidgets('says over the field why the console shows no viewer', (
+    tester,
+  ) async {
+    final changed = ValueNotifier(0);
+    addTearDown(changed.dispose);
+    ConsoleState? state;
+    var again = 0;
+    var opened = 0;
+    await pump(
+      tester,
+      question: ConsoleQuestion(
+        changed: changed,
+        asks: () => false,
+        over: () => state,
+        again: () => again++,
+        open: () => opened++,
+      ),
+    );
+    final line = find.byKey(const ValueKey('conversation-console-over'));
+    final button = find.byKey(const ValueKey('conversation-console-again'));
+    expect(line, findsNothing);
+    for (final (now, says, word) in [
+      (const ConsoleClosed(), 'The conversation is closed', 'Connect again'),
+      (
+        const ConsoleFailed(ConsoleFailure.didNotStart),
+        'The console could not start Claude Code',
+        'Try again',
+      ),
+      (
+        const ConsoleAttachFailed(1),
+        "Couldn't open the conversation (code 1)",
+        'Try again',
+      ),
+    ]) {
+      state = now;
+      changed.value++;
+      await tester.pump();
+      expect(tester.widget<Text>(line).data, says);
+      expect(tester.widget<Text>(button).data, word);
+    }
+    await tester.tap(button);
+    expect((again, opened), (1, 0));
+    await tester.tap(line);
+    expect((again, opened), (1, 1));
+  });
 
   // Task 411: the console's question no hook names, Claude Code's as it
   // resumes a long conversation; the owner's answer in the Conversation was

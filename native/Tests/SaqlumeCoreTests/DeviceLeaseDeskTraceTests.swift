@@ -61,8 +61,8 @@ final class DeviceLeaseDeskTraceTests: XCTestCase {
             Self.waits + [
                 #"{"step": {"act": "restart"}}"#,
                 #"{"step": {"act": "take", "queue": true, "term": 10, "d": "d2", "as": "b1", "who": "b1", "mates": []}, "queue": {"d1": [["b1", 40]], "d2": [["b1", 40]]}}"#,
-                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false]}}"#,
-                #"{"step": {"act": "notice"}, "lease": {"d1": ["a1", 30, false], "d2": ["b1", 10, true]}, "queue": {"d1": [["b1", 40]]}}"#,
+                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 60]}}"#,
+                #"{"step": {"act": "notice"}, "lease": {"d1": ["a1", 30, false, 60], "d2": ["b1", 10, true, 60]}, "queue": {"d1": [["b1", 40]]}}"#,
             ])
     }
 
@@ -76,7 +76,7 @@ final class DeviceLeaseDeskTraceTests: XCTestCase {
                 #"{"step": {"act": "clear", "who": "b1"}, "live": ["Owner", "a1", "b1", "b2", "c1"]}"#,
                 #"{"step": {"act": "rekey", "old": "b1", "new": "b2"}, "live": ["Owner", "a1", "b2", "c1"], "queue": {"d1": [["b2", 40]]}}"#,
                 #"{"step": {"act": "land", "queue": true, "term": 10, "d": "d2", "as": "b1", "resolved": "b2", "who": "b2", "mates": []}, "queue": {"d1": [["b2", 40]], "d2": [["b2", 40]]}}"#,
-                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false]}}"#,
+                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 60]}}"#,
                 #"{"step": {"act": "die", "who": "b2"}, "live": ["Owner", "a1", "c1"]}"#,
                 #"{"step": {"act": "notice"}}"#,
             ] + Array(repeating: #"{"step": {"act": "tick"}}"#, count: 5) + [
@@ -104,9 +104,9 @@ final class DeviceLeaseDeskTraceTests: XCTestCase {
     func testAnUnwrittenLeaseRunsOut() async throws {
         try await replay([
             Self.first,
-            #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 2, false]}}"#,
+            #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 2, false, 60]}}"#,
             #"{"step": {"act": "tick"}}"#,
-            #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 3, false]}, "lag": {"d1": {"lease": ["a1", 2, false], "queue": []}}}"#,
+            #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 3, false, 60]}, "lag": {"d1": {"lease": ["a1", 2, false, 60], "queue": []}}}"#,
             #"{"step": {"act": "tick"}}"#,
             #"{"step": {"act": "tick"}, "lag": {}}"#,
             #"{"step": {"act": "notice"}, "lease": {}}"#,
@@ -119,8 +119,8 @@ final class DeviceLeaseDeskTraceTests: XCTestCase {
     /// `b1` waits for `d1`, and both phones are held.
     private static let waits = [
         first,
-        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 30, false]}}"#,
-        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false], "d2": ["c1", 30, false]}}"#,
+        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 30, false, 60]}}"#,
+        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 60], "d2": ["c1", 30, false, 60]}}"#,
         #"{"step": {"act": "take", "queue": true, "term": 10, "d": "d1", "as": "b1", "who": "b1", "mates": []}, "queue": {"d1": [["b1", 40]]}}"#,
     ]
 
@@ -494,9 +494,7 @@ private final class FailingLeaseStore: DeviceLeaseStore, @unchecked Sendable {
     static func told(_ record: DeviceLeaseRecord, known: Set<String>) -> DeviceLeaseRecord {
         var record = record
         if let lease = record.lease, !known.contains(LeaseTraceText.name(lease.holder)) {
-            record.lease = DeviceLease(
-                device: lease.device, platform: lease.platform, holder: lease.holder, until: lease.until,
-                apps: lease.apps, takenAt: lease.takenAt, claim: lease.claim)
+            record.lease?.process = nil
         }
         for index in record.queue.indices
         where !known.contains(LeaseTraceText.name(record.queue[index].holder)) {

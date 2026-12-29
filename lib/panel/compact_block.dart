@@ -12,6 +12,7 @@ import '../shared/oklch.dart';
 import '../shared/path_cut_text.dart';
 import '../shared/saqlume_rule.dart';
 import '../shared/sign_beside.dart';
+import '../shared/window_measure.dart';
 import 'block_arrangement.dart';
 import 'block_carry.dart';
 import 'block_colour.dart';
@@ -24,12 +25,9 @@ import 'side_fit.dart';
 
 export '../shared/app_buttons.dart';
 
-/// The air under each row, inside its ground.
-const double _rowGapBelow = 2;
-
-/// How tall a row of one line stands: its action marks and the air under
-/// it.
-const double oneRowHeight = rowActionHeight + _rowGapBelow;
+/// How tall a row of one line stands: its action marks and its air.
+double oneRowHeight(WindowMeasure measure) =>
+    measure.rowAirAbove + measure(rowActionHeight) + measure.rowAirBelow;
 
 /// Space from the panel edge to block content.
 ///
@@ -54,14 +52,6 @@ const double agentsSectionReach = 7;
 /// edge, five points off them by the window's edge and against them by the
 /// divider.
 const double _frameGap = 1;
-
-/// The line that separates two groups of rows, and with it the most that can
-/// stand between one row and the next.
-///
-/// Named rather than written twice because the card that opens beside a row
-/// steps over it as well: it clears a whole row so the neighbour stays visible,
-/// and at a group boundary the neighbour is one row *and* this line away.
-const double rowGroupGap = 9;
 
 /// What the list of a compact block is made of: rows, and the sections that
 /// hold runs of them.
@@ -1103,12 +1093,12 @@ class FoldMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-    dimension: size,
+    dimension: WindowMeasure.of(context)(size),
     child: Center(
       child: CustomPaint(
         // A point inside its cell on every side, as the signs of the agents
         // block are drawn, so that it stands the size of the marks beside it.
-        size: Size.square(size - 2),
+        size: Size.square(WindowMeasure.of(context)(size) - 2),
         painter: _ChevronPainter(
           folded: folded,
           colour:
@@ -1207,6 +1197,7 @@ class BlockFoldMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final colour =
         color ?? IconTheme.of(context).color ?? const Color(0xFF000000);
+    final size = WindowMeasure.of(context)(this.size);
     return SizedBox.square(
       dimension: size,
       child: TweenAnimationBuilder<double>(
@@ -1543,14 +1534,14 @@ class _IciclePainter extends CustomPainter {
 
 /// The air over and under the ground of a block that folds, inside its
 /// one-point border: three points each, six between two blocks — the gap
-/// between two sections of the agents.
-const double _groundAir = 2;
+/// between two sections of the agents. That of the window's density.
+double _groundAir(WindowMeasure measure) => measure.gap(3) - 1;
 
 /// The air a block that folds stands in over its ground, border and all:
 /// half the gap between two of them. The side lays as much again over the
 /// first, so that the top of the side stands as far from it as one block
 /// from the next.
-const double blockGroundAir = _groundAir + 1;
+double blockGroundAir(WindowMeasure measure) => measure.gap(3);
 
 /// How far the ground of a block that folds stands from the side's edges on
 /// either hand: the block's padding less what its heading's ground spreads
@@ -1579,7 +1570,11 @@ const double _markGap = 4;
 /// The room for the name of a section that folds, and for what stands after it
 /// on its heading ([CompactSection.actions]), in a [CompactBlock] [width] wide
 /// with its own padding, [agentsSectionReach] and [sides].
-double sectionHeadingRoom(double width, EdgeInsets sides) =>
+double sectionHeadingRoom(
+  double width,
+  EdgeInsets sides,
+  WindowMeasure measure,
+) =>
     width -
     // The block's transparent line, then the section's insets, its sign and
     // its arrow.
@@ -1587,9 +1582,9 @@ double sectionHeadingRoom(double width, EdgeInsets sides) =>
     2 * (panelSidePadding - _frameGap - agentsSectionReach) -
     sides.horizontal -
     2 * _sectionInset -
-    _markWidth -
+    measure(_markWidth) -
     _markGap -
-    12;
+    measure(12);
 
 /// The width of [CompactRow.secondMark]'s column: the largest sign it holds.
 const double _secondMarkWidth = 12;
@@ -1834,18 +1829,31 @@ class CompactBlock extends StatelessWidget {
     );
     final end = titleEnd;
     if (end == null) return words;
-    return Row(
-      children: [
-        Flexible(child: words),
-        const SizedBox(width: _titleEndGap),
-        _titleEndWords(end, style),
-      ],
+    return LayoutBuilder(
+      builder: (context, room) => Row(
+        children: [
+          Flexible(child: words),
+          const SizedBox(width: _titleEndGap),
+          // Whole while the heading has the room for it alone.
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: math.max(0, room.maxWidth - _titleEndGap),
+            ),
+            child: _titleEndWords(end, style),
+          ),
+        ],
+      ),
     );
   }
 
   /// [titleEnd], under its hint when it has one.
   Widget _titleEndWords(String end, TextStyle? style) {
-    final words = Text(end, maxLines: 1, style: style);
+    final words = Text(
+      end,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
     return switch (titleEndHint) {
       final hint? => Tooltip(message: hint, child: words),
       null => words,
@@ -1858,6 +1866,7 @@ class CompactBlock extends StatelessWidget {
     final carried = BlockMenuSlot.carriedOf(context);
     final fold = BlockFold.take(context);
     final theme = Theme.of(context);
+    final measure = WindowMeasure.of(context);
     final open = SectionOpener.maybeOf(context);
     // Settled here, where the context is, and drawn below: what an empty block
     // says depends on whether the panel has heard anything at all.
@@ -1905,15 +1914,18 @@ class CompactBlock extends StatelessWidget {
           // see [_headingSpread]. What it lends, the rest takes back.
           padding: padding.copyWith(
             top: fold != null && !inline
-                ? _groundAir
+                ? _groundAir(measure)
                 : padding.top - _headingLift,
             left: padding.left - sectionReach - _lent,
             right: padding.right - sectionReach - _lent,
-            bottom: fold != null && !inline ? _groundAir : padding.bottom,
+            bottom: fold != null && !inline
+                ? _groundAir(measure)
+                : padding.bottom,
           ),
           child: LayoutBuilder(
             builder: (_, constraints) => _rows(
               theme,
+              measure,
               (constraints.maxWidth - 2 * (sectionReach + _lent)) *
                   _trailingCeiling,
               open,
@@ -1990,6 +2002,7 @@ class CompactBlock extends StatelessWidget {
   /// not tell what he had pressed.
   Widget _rows(
     ThemeData theme,
+    WindowMeasure measure,
     double trailingCeiling,
     VoidCallback? open,
     String emptyLine,
@@ -2017,7 +2030,7 @@ class CompactBlock extends StatelessWidget {
         act: null,
         onPressed: fold.turn,
         child: SizedBox(
-          width: _markWidth + _markGap,
+          width: measure(_markWidth) + _markGap,
           child: Align(
             alignment: Alignment.centerLeft,
             child: BlockFoldMark(folded: folded, color: titleStyle?.color),
@@ -2096,6 +2109,7 @@ class CompactBlock extends StatelessWidget {
     List<Widget> entries(List<CompactEntry> rows) {
       final listed = _entries(
         theme,
+        measure,
         rows,
         trailingCeiling,
         open,
@@ -2124,6 +2138,7 @@ class CompactBlock extends StatelessWidget {
     if (fold case final fold? when !inline) {
       return _grounded(
         theme,
+        measure,
         fold,
         paint,
         trailingCeiling,
@@ -2217,7 +2232,9 @@ class CompactBlock extends StatelessWidget {
                 child: Padding(
                   // Indented like the labels beside it, so an empty block
                   // does not start further left than a full one.
-                  padding: const EdgeInsets.only(left: _markWidth + _markGap),
+                  padding: EdgeInsets.only(
+                    left: measure(_markWidth) + _markGap,
+                  ),
                   child: Text(emptyLine, style: theme.textTheme.bodySmall),
                 ),
               ),
@@ -2272,6 +2289,7 @@ class CompactBlock extends StatelessWidget {
   /// in that card: see [blockPaint].
   Widget _grounded(
     ThemeData theme,
+    WindowMeasure measure,
     BlockFold fold,
     SectionPaint paint,
     double trailingCeiling,
@@ -2315,14 +2333,14 @@ class CompactBlock extends StatelessWidget {
         // edge: a point under it before, the owner's word of 2026-11-09,
         // «почему ripple effect ниже на 1pt верхней кромки блоков?». The
         // words stand where they stood, a point in.
-        height: _sectionHeadingHeight + 2,
+        height: measure(_sectionHeadingHeight) + 2,
         padding: EdgeInsets.symmetric(horizontal: inset, vertical: 1),
         child: Row(
           children: [
             // The block's own sign, where a section's folder stands.
             if (sign != null) ...[
               SizedBox(
-                width: _markWidth,
+                width: measure(_markWidth),
                 child: tallButton && onSign
                     ? _TallButton(fold: fold, color: named?.color, width: 16)
                     : AgentMark(
@@ -2358,7 +2376,7 @@ class CompactBlock extends StatelessWidget {
       ),
     );
     List<Widget> entries(List<CompactEntry> rows) =>
-        _entries(theme, rows, trailingCeiling, open, inset: inset);
+        _entries(theme, measure, rows, trailingCeiling, open, inset: inset);
     final card = _BlockCardHeading(
       fold: fold,
       onOpen: switch (menu) {
@@ -2470,6 +2488,7 @@ class CompactBlock extends StatelessWidget {
   /// [sectionReach].
   List<Widget> _entries(
     ThemeData theme,
+    WindowMeasure measure,
     List<CompactEntry> entries,
     double trailingCeiling,
     VoidCallback? open, {
@@ -2485,7 +2504,9 @@ class CompactBlock extends StatelessWidget {
             _groupLine(
               theme,
               entry.groupLabel!,
-              indent: inset + (entry.markColumn ? _markWidth + _markGap : 0),
+              indent:
+                  inset +
+                  (entry.markColumn ? measure(_markWidth) + _markGap : 0),
               endIndent: inset,
             )
           else if (entry.startsGroup && index > 0)
@@ -2493,12 +2514,14 @@ class CompactBlock extends StatelessWidget {
             // contrast than text to be seen at all, and the variant stands
             // 1.6 from the background in the light theme.
             Divider(
-              height: rowGroupGap,
+              height: measure.groupGap,
               thickness: 1,
               // From where the names start, not from the edge: a line that
               // ran under the mark column read as a border of the block
               // rather than a break in the list.
-              indent: inset + (entry.markColumn ? _markWidth + _markGap : 0),
+              indent:
+                  inset +
+                  (entry.markColumn ? measure(_markWidth) + _markGap : 0),
               endIndent: inset,
               color: theme.colorScheme.outline,
             ),
@@ -2517,6 +2540,7 @@ class CompactBlock extends StatelessWidget {
               padding: EdgeInsets.only(left: sides.left, right: sides.right),
               child: _row(
                 theme,
+                measure,
                 entry,
                 trailingCeiling,
                 open,
@@ -2529,6 +2553,7 @@ class CompactBlock extends StatelessWidget {
           else
             _row(
               theme,
+              measure,
               entry,
               trailingCeiling,
               open,
@@ -2545,6 +2570,7 @@ class CompactBlock extends StatelessWidget {
             padding: sectionSides ?? EdgeInsets.symmetric(horizontal: inset),
             child: _section(
               theme,
+              measure,
               entry,
               trailingCeiling,
               open,
@@ -2559,6 +2585,7 @@ class CompactBlock extends StatelessWidget {
   /// what stands on it.
   Widget _section(
     ThemeData theme,
+    WindowMeasure measure,
     CompactSection section,
     double trailingCeiling,
     VoidCallback? open, {
@@ -2580,7 +2607,10 @@ class CompactBlock extends StatelessWidget {
     // as well.
     final name = [
       if (section.mark case final mark?) ...[
-        SizedBox(width: _markWidth, child: _fadedIf(section.faded, mark)),
+        SizedBox(
+          width: measure(_markWidth),
+          child: _fadedIf(section.faded, mark),
+        ),
         const SizedBox(width: _markGap),
       ],
       Expanded(
@@ -2636,8 +2666,10 @@ class CompactBlock extends StatelessWidget {
       child: Container(
         // The band's whole height, as the heading of a block: see
         // [_grounded].
-        height: section.wraps ? null : _sectionHeadingHeight + 2,
-        constraints: const BoxConstraints(minHeight: _sectionHeadingHeight + 2),
+        height: section.wraps ? null : measure(_sectionHeadingHeight) + 2,
+        constraints: BoxConstraints(
+          minHeight: measure(_sectionHeadingHeight) + 2,
+        ),
         padding: const EdgeInsets.symmetric(
           horizontal: _sectionInset,
           vertical: 1,
@@ -2724,6 +2756,7 @@ class CompactBlock extends StatelessWidget {
                       null => heading(),
                       final carry => _carriedHeading(
                         theme,
+                        measure,
                         section,
                         carry,
                         heading,
@@ -2734,6 +2767,7 @@ class CompactBlock extends StatelessWidget {
                 ),
                 ..._entries(
                   theme,
+                  measure,
                   section.entries,
                   trailingCeiling,
                   open,
@@ -2751,7 +2785,7 @@ class CompactBlock extends StatelessWidget {
       key: ValueKey('section-${section.id}'),
       carry: section.carry,
       id: section.id,
-      gap: first ? 0 : _sectionGap,
+      gap: first ? 0 : measure.gap(_sectionGap),
       child: grounded,
     );
   }
@@ -2761,6 +2795,7 @@ class CompactBlock extends StatelessWidget {
   /// behind fades. A press that does not move still folds the section.
   Widget _carriedHeading(
     ThemeData theme,
+    WindowMeasure measure,
     CompactSection section,
     SectionCarry carry,
     Widget Function([MouseCursor? cursor]) heading,
@@ -2777,7 +2812,7 @@ class CompactBlock extends StatelessWidget {
           null => Colors.transparent,
         },
         child: Container(
-          height: _sectionHeadingHeight + 2,
+          height: measure(_sectionHeadingHeight) + 2,
           padding: const EdgeInsets.symmetric(horizontal: _sectionInset),
           child: Row(children: name),
         ),
@@ -2796,6 +2831,7 @@ class CompactBlock extends StatelessWidget {
   /// wraps it.
   Widget _row(
     ThemeData theme,
+    WindowMeasure measure,
     CompactRow row,
     double trailingCeiling,
     VoidCallback? open, {
@@ -2811,7 +2847,7 @@ class CompactBlock extends StatelessWidget {
       // On the row he works in the ink keeps inside its frame: the owner's
       // word of 2026-11-09, «в агентах ripple-effect сейчас выходит за границы
       // выделенного контура».
-      customBorder: row.here ? const HereRowInk() : null,
+      customBorder: row.here ? HereRowInk(lift: measure.hereLift) : null,
       splashFactory: inked ? null : NoSplash.splashFactory,
       overlayColor: inked
           ? null
@@ -2842,9 +2878,9 @@ class CompactBlock extends StatelessWidget {
             Padding(
               padding: EdgeInsets.fromLTRB(
                 inset,
-                0,
+                measure.rowAirAbove,
                 insetRight ?? inset,
-                _rowGapBelow,
+                measure.rowAirBelow,
               ),
               child: Row(
                 crossAxisAlignment: row.wraps
@@ -2855,7 +2891,7 @@ class CompactBlock extends StatelessWidget {
                   // under the pointer. Without it a row grew by four points
                   // when they came, and the rows below it jumped away from
                   // the pointer heading for them.
-                  const SizedBox(width: 0, height: rowActionHeight),
+                  SizedBox(width: 0, height: measure(rowActionHeight)),
                   // Before the mark, not after it: the step is about the
                   // whole row, and a row that stands under another stands
                   // under it whole.
@@ -2863,7 +2899,7 @@ class CompactBlock extends StatelessWidget {
                     SizedBox(width: _nestingStep * row.nesting),
                   if (row.markColumn) ...[
                     SizedBox(
-                      width: _markWidth,
+                      width: measure(_markWidth),
                       child: row.markBesideWords && row.mark != null
                           ? SignBeside(
                               style: _bodyOf(theme, row),
@@ -2879,7 +2915,7 @@ class CompactBlock extends StatelessWidget {
                     // значка на 1 pt ниже».
                     SignBeside(
                       style: _bodyOf(theme, row),
-                      width: _secondMarkWidth,
+                      width: measure(_secondMarkWidth),
                       child: second,
                     ),
                     const SizedBox(width: _markGap),
@@ -2889,9 +2925,9 @@ class CompactBlock extends StatelessWidget {
                       _ when row.actionFills => row.trailingAction!,
                       final hint? => Tooltip(
                         message: hint,
-                        child: _label(theme, row),
+                        child: _label(theme, measure, row),
                       ),
-                      null => _label(theme, row),
+                      null => _label(theme, measure, row),
                     },
                   ),
                   if (row.trailing != null ||
@@ -2938,7 +2974,12 @@ class CompactBlock extends StatelessWidget {
   /// names at one place, level with the middle of the name's letters
   /// ([SignBeside]): a session's name in [CompactRow.lead] is a step smaller
   /// than the line it stands in, and its capitals lower.
-  static Widget _withNameMark(ThemeData theme, CompactRow row, Widget words) {
+  static Widget _withNameMark(
+    ThemeData theme,
+    WindowMeasure measure,
+    CompactRow row,
+    Widget words,
+  ) {
     final mark = row.nameMark;
     if (mark == null) return words;
     final body = _bodyOf(theme, row);
@@ -2954,9 +2995,10 @@ class CompactBlock extends StatelessWidget {
         SignBeside(
           style: body,
           letterSize: size,
-          width:
-              VendorMark.sideOf(AgentVendor.claude) *
-              VendorMark.scaleBeside(size),
+          width: measure(
+            VendorMark.sideOf(AgentVendor.claude) *
+                VendorMark.scaleBeside(size),
+          ),
           child: mark,
         ),
         const SizedBox(width: 3),
@@ -2969,7 +3011,7 @@ class CompactBlock extends StatelessWidget {
   /// The name takes what they leave, so it is the name that ends in an
   /// ellipsis.
   /// The line above a group that has a name: the name in its middle, quiet
-  /// and a step smaller, and the hairline of [rowGroupGap] running from it to
+  /// and a step smaller, and the hairline of [WindowMeasure.groupGap] running from it to
   /// both sides at the middle of the letters. The owner's word of 2026-11-09,
   /// «сделай заголовки по центру разделителя».
   Widget _groupLine(
@@ -2985,20 +3027,31 @@ class CompactBlock extends StatelessWidget {
     return Padding(
       key: ValueKey('group-line-$label'),
       padding: EdgeInsets.fromLTRB(indent, 3, endIndent, 1),
-      child: Row(
-        spacing: 6,
-        children: [
-          line,
-          Text(
-            label,
-            style: quietIn(
-              theme,
-              smaller(theme, theme.textTheme.bodySmall),
-              null,
+      child: LayoutBuilder(
+        builder: (context, room) => Row(
+          spacing: 6,
+          children: [
+            line,
+            // The name takes what it needs; on a narrow side at a large size
+            // of the window's text it is cut, and the hairline is gone.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: math.max(0, room.maxWidth - 12),
+              ),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: quietIn(
+                  theme,
+                  smaller(theme, theme.textTheme.bodySmall),
+                  null,
+                ),
+              ),
             ),
-          ),
-          line,
-        ],
+            line,
+          ],
+        ),
       ),
     );
   }
@@ -3027,7 +3080,7 @@ class CompactBlock extends StatelessWidget {
     return runs;
   }
 
-  Widget _label(ThemeData theme, CompactRow row) {
+  Widget _label(ThemeData theme, WindowMeasure measure, CompactRow row) {
     final body = _bodyOf(theme, row);
     final lettered = row.failure
         ? failed(theme, body)
@@ -3088,7 +3141,9 @@ class CompactBlock extends StatelessWidget {
     };
     final tag = row.tag;
     final count = row.count;
-    if (tag == null && count == null) return _withNameMark(theme, row, label);
+    if (tag == null && count == null) {
+      return _withNameMark(theme, measure, row, label);
+    }
     // A step under the name it stands beside, whichever step the name is
     // drawn at: a word in the name's own colour reads as part of the name.
     final tagStyle = quietIn(
@@ -3099,6 +3154,7 @@ class CompactBlock extends StatelessWidget {
     );
     return _withNameMark(
       theme,
+      measure,
       row,
       Row(
         // On the name's baseline, which a subscript is set from; a tag alone
@@ -3192,7 +3248,8 @@ const _hereRadius = Radius.circular(4);
 /// How far the frame of the row he is working in stops short of
 /// the row's bottom, which leaves a gap under its text: his word of
 /// 2026-10-21, «уменьши выделение снизу на 1pt».
-const _hereLift = 1.0;
+///
+/// None where the row has no air under it ([WindowMeasure.hereLift]).
 
 /// The hatching over the ground of a row of a session not Saqlume's: thin
 /// lines across the row at the slant of a slash, in the
@@ -3271,7 +3328,7 @@ class HereRowGround extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final side = around ? 0.0 : _hereInset;
-    final bottom = around ? 0.0 : _hereLift;
+    final bottom = around ? 0.0 : WindowMeasure.of(context).hereLift;
     return Stack(
       children: [
         // A faint blue under the row, inside the frame: [strength] of it.
@@ -3308,18 +3365,21 @@ class HereRowGround extends StatelessWidget {
 
 /// The shape the ink of a press takes on the row the owner is working in: the
 /// inside of [HereRowGround]'s frame, [_hereInset] short of the row's sides,
-/// [_hereLift] short of its bottom, with its corners. Square across the whole
+/// [lift] short of its bottom, with its corners. Square across the whole
 /// row, the ink ran past the frame on either side and under it.
 class HereRowInk extends ShapeBorder {
-  const HereRowInk();
+  const HereRowInk({required this.lift});
+
+  /// [WindowMeasure.hereLift].
+  final double lift;
 
   /// The frame's rectangle in a row's [rect].
-  static RRect frame(Rect rect) => RRect.fromRectAndRadius(
+  RRect frame(Rect rect) => RRect.fromRectAndRadius(
     Rect.fromLTRB(
       rect.left + _hereInset,
       rect.top,
       rect.right - _hereInset,
-      rect.bottom - _hereLift,
+      rect.bottom - lift,
     ),
     _hereRadius,
   );
@@ -3546,7 +3606,9 @@ class _SectionDropState extends State<_SectionDrop> {
     if (box == null || !box.hasSize) return;
     // The carried heading's middle: the heading is carried by a point on it,
     // and that point is the target's to know, not where its feedback starts.
-    final middle = box.globalToLocal(feedback).dy + _sectionHeadingHeight / 2;
+    final middle =
+        box.globalToLocal(feedback).dy +
+        WindowMeasure.of(context)(_sectionHeadingHeight) / 2;
     final before = middle < box.size.height / 2;
     if (before != _before) setState(() => _before = before);
   }
@@ -3591,13 +3653,17 @@ class _SectionDropState extends State<_SectionDrop> {
           Padding(
             key: const ValueKey('section-body'),
             padding: EdgeInsets.only(
-              top: before == true ? _sectionGap : widget.gap,
+              top: before == true
+                  ? WindowMeasure.of(context).gap(_sectionGap)
+                  : widget.gap,
             ),
             child: KeyedSubtree(key: _section, child: widget.child),
           ),
           if (before == false)
             Padding(
-              padding: const EdgeInsets.only(top: _sectionGap),
+              padding: EdgeInsets.only(
+                top: WindowMeasure.of(context).gap(_sectionGap),
+              ),
               child: copy(),
             ),
         ],

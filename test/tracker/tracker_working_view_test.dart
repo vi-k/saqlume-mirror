@@ -209,6 +209,7 @@ void main() {
                     page: page,
                     onPage: (change) => setState(() => page = change(page)),
                     onOpen: opened.add,
+                    onAddress: (_) {},
                     steps: steps,
                   ),
                 ),

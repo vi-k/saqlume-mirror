@@ -85,6 +85,7 @@ actor SettingsDesk {
         self.trouble = trouble
         var journal = SettingsJournal(data: data)
         stood = clock()
+        Self.raiseKept(in: store, noting: &journal, catalog: catalog, at: stood, trouble: trouble)
         known = store.stamp()
         let settled = SettingsReading.settle(store.read(), before: journal.inForce(catalog), catalog: catalog)
         let now = clock()
@@ -98,6 +99,31 @@ actor SettingsDesk {
         read = settled
         values = SettingValues(catalog: catalog, changed: settled.changed)
         announced = try? String(contentsOf: Self.announcedURL(store), encoding: .utf8)
+    }
+
+    /// Charts of 12 hours with 6 of them kept were two good lines before the
+    /// two became a pair (task 565), and would both be refused now. The
+    /// journal has them in force only from that time: what is kept goes up to
+    /// the charts, and nothing is deleted.
+    private static func raiseKept(
+        in store: SettingsStore, noting journal: inout SettingsJournal, catalog: SettingCatalog, at now: Date,
+        trouble: (any Error) -> Void
+    ) {
+        let pair = SettingCatalog.chartsAndKept
+        guard catalog.pair(with: pair.upper) == pair else { return }
+        let before = journal.inForce(catalog)
+        guard let span = before[pair.lower], let kept = before[pair.upper],
+              !pair.stands(in: SettingValues(catalog: catalog, changed: before)) else { return }
+        var raised = false
+        do {
+            try store.change { data in
+                let said = SettingsFile.parse(data, catalog: catalog).values
+                raised = said[pair.lower] == span && said[pair.upper] == kept
+                return raised ? SettingsFile.replacing(pair.upper, with: span, in: data) : data
+            }
+            guard raised else { return }
+            try journal.add(SettingChange(at: now, key: pair.upper, was: kept, now: span, by: .moved))
+        } catch { trouble(error) }
     }
 
     /// Calls `body` with each new value of `setting`, one after another;
@@ -332,13 +358,17 @@ actor SettingsDesk {
     /// numbers the owner named, but with `keepNumbers`. A shortcut another
     /// setting has is given only with `swap`, that setting: it gets the one
     /// `key` had, in the same writing.
+    ///
+    /// `merging` lays the colours of `value` over those that stand, read with
+    /// no wait before the writing: of two sessions that paint at once neither
+    /// takes the other's off.
     func change(
         _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
-        keepNumbers: Bool = false, swap: String? = nil,
+        keepNumbers: Bool = false, swap: String? = nil, merging: Bool = false,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> Outcome {
         await look(now: true)
-        let (spec, asked) = try taking(key, value)
+        let (spec, asked) = try taking(key, value, merging: merging)
         let catalog = values.catalog
 
         let before = values
@@ -465,34 +495,39 @@ actor SettingsDesk {
         await take()
     }
 
-    /// Whether the window's own settings were moved into the file. Said by a
-    /// file of its own: a helper of before writes its state anew and would
-    /// drop a field it does not know, and the move would be made again.
-    var windowMoved: Bool { FileManager.default.fileExists(atPath: Self.windowMovedURL(store).path) }
-
-    /// Moves what the window kept before the file, `former`, and marks it.
-    func moveWindow(_ former: [String: SettingValue]) async throws(SettingsStore.Failure) {
-        if !former.isEmpty { try await adopt(former) }
-        try markWindowMoved()
+    /// The settings moved into the file from where they lay before: the
+    /// window's own, and the colours of the sections. Said by a
+    /// file of its own, a key a line: a helper of before writes its state anew
+    /// and would drop a field it does not know, and the move would be made
+    /// again. The first builds left it empty.
+    var moved: Set<String> {
+        guard let mark = try? Data(contentsOf: Self.movedURL(store)) else { return [] }
+        let keys = String(decoding: mark, as: UTF8.self).split(separator: "\n").map(String.init)
+        return keys.isEmpty ? SettingCatalog.ofWindowAtFirst : Set(keys)
     }
 
-    private func markWindowMoved() throws(SettingsStore.Failure) {
+    /// Moves what was kept of `keys` before the file, `former`, and
+    /// marks them. The mark goes last: cut short, the move is made anew, and
+    /// finds the lines there.
+    func moveOnce(_ former: [String: SettingValue], of keys: Set<String>) async throws(SettingsStore.Failure) {
+        if !former.isEmpty { try await adopt(former) }
+        let mark = moved.union(keys).sorted().joined(separator: "\n") + "\n"
         do {
-            try Data().write(to: Self.windowMovedURL(store), options: .atomic)
+            try Data(mark.utf8).write(to: Self.movedURL(store), options: .atomic)
         } catch { throw .notWritten(error.localizedDescription) }
     }
 
-    private static func windowMovedURL(_ store: SettingsStore) -> URL {
+    private static func movedURL(_ store: SettingsStore) -> URL {
         store.url.deletingLastPathComponent().appendingPathComponent("window-settings-moved")
     }
 
     /// What a change would make of `key`, with nothing changed.
     func preview(
         _ key: String, to value: SettingValue?, from: SettingValue? = nil, keepNumbers: Bool = false,
-        swap: String? = nil
+        swap: String? = nil, merging: Bool = false
     ) async throws -> Outcome {
         await look(now: true)
-        let (spec, asked) = try taking(key, value)
+        let (spec, asked) = try taking(key, value, merging: merging)
         let byDefault = spec.byDefault(values.catalog.host)
         let was = values.value(of: key) ?? byDefault
         var (now, also, gone) = (asked ?? byDefault, SettingMove?.none, [SettingMove]())
@@ -645,14 +680,20 @@ actor SettingsDesk {
     }
 
     /// The setting and the value asked for: nil for the default.
-    private func taking(_ key: String, _ value: SettingValue?) throws -> (SettingSpec, SettingValue?) {
+    private func taking(
+        _ key: String, _ value: SettingValue?, merging: Bool = false
+    ) throws -> (SettingSpec, SettingValue?) {
         let catalog = values.catalog
         guard let spec = catalog[key] else { throw Refusal.unknown(key) }
         guard spec.lock == .none else { throw Refusal.ownerOnly(key) }
         guard let value else { return (spec, nil) }
         let kind = spec.kind(catalog.host)
-        guard let taken = kind.taking(value) else {
+        guard var taken = kind.taking(value) else {
             throw Refusal.notAllowed(key, allowed: kind.allowed(instead: value))
+        }
+        if merging, let colours = kind.colours, case let .list(changes) = value,
+           case let .list(standing)? = values.value(of: key), let all = colours.merged(changes, over: standing) {
+            taken = .list(all)
         }
         // The default is no change: a new one is to reach it.
         guard taken != spec.byDefault(catalog.host) else { return (spec, taken) }

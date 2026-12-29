@@ -119,7 +119,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(SaqlumeTools.leaseInstructions.contains("touch only as take_device says"))
         // A place in the queue nobody needs keeps the holder from extending.
         XCTAssertTrue(said.contains(
-            "do not queue for that alone: while you wait, the holder cannot extend. "
+            "do not queue for that alone: while you wait, the holder can extend by an hour at most. "
                 + "For anything else call again with wait to queue for it"))
     }
 
@@ -807,7 +807,7 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual(Set(properties?.keys.map { $0 } ?? []), ["app", "title", "scale"])
         let take = tools.first { $0["name"] as? String == "take_device" }
         let takeProperties = (take?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
-        XCTAssertEqual(Set(takeProperties?.keys.map { $0 } ?? []), ["device", "for", "apps", "wait"])
+        XCTAssertEqual(Set(takeProperties?.keys.map { $0 } ?? []), ["device", "devices", "for", "apps", "wait"])
     }
 
     /// A helper that is not there must not hold the agent's start: the client

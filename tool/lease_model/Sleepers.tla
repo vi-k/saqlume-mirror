@@ -61,7 +61,7 @@ SleepSettleDev(l0, q0, h0, g, u) ==
     LET back == Returned(l0)
         l1 == IF back \/ (l0 # None /\ (l0.left = 0 \/ GoneDue(l0, g))) THEN None ELSE l0
         l2 == IF h0 # None /\ l1 = None /\ h0.to = "owner"
-              THEN [holder |-> Owner, left |-> MaxTerm, claim |-> FALSE]
+              THEN Fresh(Owner, MaxTerm)
               ELSE l1
         h2 == IF l1 = None THEN None ELSE h0
         q == SelectSeq(IF back THEN <<[holder |-> l0.holder, left |-> Claim]>> \o q0 ELSE q0,
@@ -70,7 +70,7 @@ SleepSettleDev(l0, q0, h0, g, u) ==
         first == Head(Comers(u, q1))
     IN IF l2 # None \/ Comers(u, q1) = << >> \/ Turn(u, first) = "wait"
        THEN [l |-> l2, q |-> q1, h |-> h2]
-       ELSE [l |-> [holder |-> first.holder, left |-> Claim, claim |-> TRUE],
+       ELSE [l |-> [holder |-> first.holder, left |-> Claim, claim |-> TRUE, spare |-> Extra],
              q |-> SelectSeq(q1, LAMBDA w : w.holder # first.holder),
              h |-> h2]
 
@@ -80,16 +80,16 @@ SleepTake(b0, g, d, h, term, joins) ==
     LET b == Prune(CompleteHO(DropExpired(b0, g, d), d), d)
         cur == b.lease[d]
         q == Comers(unfound, b.queue[d])
-        asked == IF ~cur.claim /\ \E i \in DOMAIN q : q[i].holder # h
-                 THEN Min(term, cur.left) ELSE term
-        end == IF b.handover[d] # None THEN Min(asked, b.handover[d].left) ELSE asked
-        Given(left) ==
+        Given(end) ==
             RemoveWaiter([b EXCEPT !.lease[d] =
-                             [holder |-> h, left |-> left, claim |-> FALSE]], h, d)
+                             [holder |-> h, left |-> end.left, claim |-> FALSE,
+                              spare |-> end.spare]], h, d)
     IN IF cur # None
-       THEN IF cur.holder = h THEN Given(end) ELSE Refuse(b, d, h, joins)
+       THEN IF cur.holder = h
+            THEN Given(Extended(cur, b.handover[d], \E i \in DOMAIN q : q[i].holder # h, term))
+            ELSE Refuse(b, d, h, joins)
        ELSE IF q # << >> /\ q[1].holder # h THEN Refuse(b, d, h, joins)
-            ELSE Given(term)
+            ELSE Given(Fresh(h, term))
 
 \* look: ждущий, поднятый из SQLite, найден и спящим.
 SleepLooked(u) ==

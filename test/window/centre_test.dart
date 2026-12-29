@@ -88,6 +88,7 @@ import '../support/real_io.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/task_changes_fakes.dart';
 import '../support/tracker_sessions_fakes.dart';
+import '../support/tracker_workflow_fixture.dart';
 import '../support/window_consoles.dart';
 
 void main() {
@@ -2693,6 +2694,105 @@ void main() {
       });
     });
 
+    // The review of task 599, finding 3: a field the plate does not show let
+    // go of the words chosen.
+    testWidgets('of the fields of a task held, the important alone let go of '
+        'the words chosen, and their numbers open pages', (tester) async {
+      const project = '/Users/owner/dev/app';
+      const job = 'job:975e0f1b';
+      Map<String, Object?> list(int revision, Map<String, String> fields) => {
+        'project': project,
+        'exists': true,
+        'revision': revision,
+        'items': [
+          {
+            'number': 13,
+            'folder': '13-feed',
+            'is_epic': false,
+            'title': 'The feed',
+            'status': 'working',
+            'order': 1024,
+            'type': 'feature',
+            'fields': fields,
+          },
+        ],
+        'aliases': <String, Object?>{},
+        'notes': null,
+        'workflow': {
+          'origin': 'standard',
+          'problems': <Object?>[],
+          'cycles': {
+            'task': [
+              {'id': 'build', 'name': 'Build'},
+            ],
+            'epic': <Object?>[],
+          },
+          'types': [
+            trackerTypeJson(
+              'feature',
+              fields: [
+                trackerFieldJson(
+                  'tickets',
+                  'text',
+                  important: true,
+                  links: {'TT-{n}': 'https://jira.example/browse/TT-{n}'},
+                ),
+                trackerFieldJson('note', 'text'),
+              ],
+            ),
+          ],
+          'default_type': 'feature',
+        },
+      };
+      late TrackerBook book;
+      await console(
+        tester,
+        tracker: (controller) => book = TrackerBook(controller),
+      );
+      Future<String> said(int revision, Map<String, String> fields) async {
+        helper.reply('tracker_list', list(revision, fields));
+        await tester.runAsync(() async {
+          if (revision == 1) {
+            await book.watch(project);
+          } else {
+            helper.publish(
+              snapshotJson(
+                  agents: [agentSessionJson(id: 'it', jobId: '975e0f1b')],
+                )
+                ..['trackers'] = [
+                  {'project': project, 'revision': revision},
+                ],
+            );
+          }
+          await pumpEventQueue();
+        });
+        window.holdTrackerTabs({
+          job: [trackerTabPath(project, TrackerNumber(13))],
+        });
+        await tester.pumpAndSettle();
+        expect(book.list(project)!.items.single.fields, fields);
+        return tester
+            .widget<ConversationView>(find.byType(ConversationView))
+            .heldTasks!
+            .said;
+      }
+
+      await _pressHistoryTab(tester);
+      final first = await said(1, {'tickets': 'TT-1', 'note': 'one'});
+      expect(first, contains('TT-1'));
+      expect(await said(2, {'tickets': 'TT-1', 'note': 'two'}), first);
+      expect(
+        await said(3, {'tickets': 'TT-2', 'note': 'two'}),
+        contains('TT-2'),
+      );
+
+      // Task 602: under the words chosen, a press on it is the link's.
+      await tester.tapOnText(find.textRange.ofSubstring('TT-2'));
+      await tester.pump();
+      expect(opener.asked, [Uri.parse('https://jira.example/browse/TT-2')]);
+      expect(find.byType(TrackerTaskView), findsNothing);
+    });
+
     /// «первой строкой над "Задачей" поместить задачу трекера с её
     /// состоянием и этапом. ... по нажатию открывать задачу» (the owner's
     /// task 80, 2026-12-04).
@@ -2751,7 +2851,7 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(held, findsOneWidget);
-      expect(tester.widget<Text>(held).data, 'The *feed*');
+      expect(tester.widget<Text>(held).textSpan!.toPlainText(), 'The *feed*');
       expect(
         tester.widget<Text>(find.byKey(const ValueKey('held-13-number'))).data,
         '#13',
@@ -5314,8 +5414,10 @@ void main() {
 
         await _pressHistoryTab(tester);
         await tester.pumpAndSettle();
-        String heldTitle(int number) =>
-            tester.widget<Text>(find.byKey(ValueKey('held-$number'))).data!;
+        String heldTitle(int number) => tester
+            .widget<Text>(find.byKey(ValueKey('held-$number')))
+            .textSpan!
+            .toPlainText();
         expect([heldTitle(13), heldTitle(14)], ['Feed', 'Card']);
         expect(
           tester.getTopLeft(find.byKey(const ValueKey('held-13-plate'))).dy,

@@ -17,6 +17,7 @@ import 'package:saqlume/panel/side_fit.dart';
 import 'package:saqlume/project/file_tree.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/project/tree_files.dart';
+import 'package:saqlume/shared/window_measure.dart';
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
@@ -178,7 +179,7 @@ void main() {
               height: height,
               child: SideFit(
                 slots: slots,
-                floorRows: 2 * oneRowHeight,
+                floorRows: 2 * oneRowHeight(const WindowMeasure()),
                 children: [
                   for (final (i, main) in kinds.indexed)
                     BlockFit(
@@ -358,7 +359,7 @@ void main() {
               height: 300,
               child: SideFit(
                 slots: slots,
-                floorRows: 2 * oneRowHeight,
+                floorRows: 2 * oneRowHeight(const WindowMeasure()),
                 children: [
                   BlockFit(
                     key: const ValueKey('here-fit'),
@@ -648,7 +649,10 @@ void main() {
     final main = find.byKey(const ValueKey('main-fit'));
     final here = find.byKey(const ValueKey('here-fit'));
     for (final fit in [main, here]) {
-      expect(tester.getSize(fit).height, greaterThan(3 * oneRowHeight));
+      expect(
+        tester.getSize(fit).height,
+        greaterThan(3 * oneRowHeight(const WindowMeasure())),
+      );
       expect(scrollOf(tester, fit).position.maxScrollExtent, greaterThan(0));
     }
     // The main checkout's rows scroll; the worktree's stay.

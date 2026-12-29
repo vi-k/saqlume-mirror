@@ -5,6 +5,7 @@ import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/compact_block.dart';
+import '../shared/window_measure.dart';
 import '../window/window_controller.dart';
 import '../window/window_layout.dart';
 import 'tracker_book.dart';
@@ -192,7 +193,7 @@ class TrackerFilterMenu extends StatelessWidget {
 
     return MenuAnchor(
       style: panelMenuStyle(theme),
-      menuChildren: [
+      menuChildren: WindowSized.all([
         for (final type in kinds)
           item(
             'tracker-filter-type-${type?.key ?? 'none'}',
@@ -258,7 +259,7 @@ class TrackerFilterMenu extends StatelessWidget {
               child: Text(field.name),
             ),
         ],
-      ],
+      ]),
       builder: (context, menu, _) => BlockAction.sign(
         key: ValueKey(shelf.keyOf('tracker-filter')),
         sign: AgentMark(
@@ -410,7 +411,7 @@ class TrackerRowOrderButton extends StatelessWidget {
       );
       return MenuAnchor(
         style: panelMenuStyle(theme),
-        menuChildren: [
+        menuChildren: WindowSized.all([
           for (final (to, byNumber) in [
             if (archived) (TrackerRowOrder.byClosed, false),
             (TrackerRowOrder.byNumber, true),
@@ -433,7 +434,7 @@ class TrackerRowOrderButton extends StatelessWidget {
               to: TrackerRowOrderByDay(field.key),
               onPressed: () => window.setTrackerRowOrder(block, field.key),
             ),
-        ],
+        ]),
         builder: (context, menu, _) => BlockAction.sign(
           key: ValueKey(shelf.keyOf('tracker-row-order')),
           sign: AgentMark(

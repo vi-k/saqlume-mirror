@@ -391,8 +391,9 @@ extension SettingCatalog {
             unit: "seconds", 2...15, byDefault: Int(WatchPace.standard)),
         value(
             .samplesHours, brief: "how long the measurements of charts are kept",
-            "How long the measurements of the computer and the sessions are kept; charts go back no further.",
-            unit: "hours", 1...24, byDefault: RetentionTerms.standard.samplesHours,
+            "How long the measurements of the computer are kept, up to a week; its charts go back no further "
+                + "(panel.charts_span). Those of the sessions are kept as long, but for a day at most.",
+            unit: "hours", 1...168, byDefault: RetentionTerms.standard.samplesHours,
             loses: "the measurements older than that, and the charts of them"),
         value(
             .historyDays, brief: "how long incidents and events are kept",

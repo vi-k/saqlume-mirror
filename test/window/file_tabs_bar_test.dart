@@ -21,12 +21,16 @@ import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/palette_strip.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
+import 'package:saqlume/tracker/tracker_model.dart' show trackerChangesTabPath;
+import 'package:saqlume/tracker/tracker_task_view.dart'
+    show trackerTabLabel, trackerTabNumber, trackerTabShortLabel, trackerTabTip;
 import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/tracker_workflow_fixture.dart';
 
 /// The owner's word of 2026-11-11: «при большом кол-ве открытых вкладок
 /// новую вкладку не видно. а самая правая вкладка сливается с "Текст" -
@@ -189,6 +193,7 @@ void main() {
     WidgetTester tester,
     List<Map<String, Object?>> items, {
     List<Map<String, Object?>> archive = const [],
+    Map<String, Object?> workflow = _workflow,
     bool unread = false,
   }) async {
     final helper = FakeHelper()
@@ -201,7 +206,7 @@ void main() {
         'project': _project,
         'exists': true,
         'revision': 1,
-        'workflow': _workflow,
+        'workflow': workflow,
         'items': items,
         'aliases': <String, Object?>{},
         'notes': null,
@@ -805,6 +810,200 @@ void main() {
       CompactBlockKind.trackerDeferred: DrawerColour.hue(SectionHue.mutedSky),
       CompactBlockKind.trackerReleases: DrawerColour.hue(SectionHue.red),
     };
+
+    // Task 599: «мне нужно во вкладках между номер задачи и название
+    // поместить эти поля», on the tab itself «без названия».
+    group('important fields', () {
+      final tickets = trackerFieldJson('tickets', 'text', important: true);
+      final mr = trackerFieldJson('mr', 'text', important: true);
+      final fielded = {
+        ..._workflow,
+        'epic_fields': [tickets],
+        'types': [
+          trackerTypeJson(
+            'feature',
+            fields: [tickets, mr, trackerFieldJson('note', 'text')],
+          ),
+          trackerTypeJson(
+            'colleague',
+            fields: [
+              trackerFieldJson('who', 'text', important: true),
+              tickets,
+              mr,
+            ],
+          ),
+          trackerTypeJson(
+            'post',
+            fields: [trackerFieldJson('day', 'date', important: true)],
+          ),
+        ],
+      };
+      Map<String, Object?> typed(
+        int number,
+        String type,
+        Map<String, String> fields,
+      ) => {..._item(number), 'type': type, 'fields': fields};
+
+      testWidgets('stand after the number in the order declared, and between '
+          'it and the title where the title is', (tester) async {
+        final book = await trackerOf(tester, [
+          typed(41, 'feature', {
+            'mr': '!2409',
+            'tickets': 'TT-3279',
+            'note': 'quiet',
+          }),
+          typed(52, 'colleague', {
+            'who': 'Ruslan',
+            'tickets': 'TT-3406',
+            'mr': '!2461',
+          }),
+          typed(53, 'feature', {'mr': '!2470'}),
+          typed(60, 'feature', {'note': 'quiet'}),
+          typed(61, 'post', {'day': 'soon'}),
+          {
+            ..._epic(38),
+            'fields': {'tickets': 'TT-3000'},
+          },
+          _release(5),
+        ], workflow: fielded);
+        final words = lookupAppLocalizations(const Locale('en'));
+        String short(int number) =>
+            trackerTabShortLabel(words, book, task(number));
+        String whole(int number) => trackerTabLabel(words, book, task(number));
+        expect(short(41), '#41 TT-3279 !2409');
+        expect(short(52), '#52 Ruslan TT-3406 !2461');
+        expect(short(53), '#53 !2470', reason: 'an empty field takes no room');
+        expect(short(60), '#60', reason: 'a field not important');
+        expect(short(61), '#61 soon', reason: 'a bad value as written');
+        expect(short(38), 'Epic #38 TT-3000');
+        expect(short(5), 'Release #5');
+        expect(whole(41), '#41 TT-3279 !2409 Task 41');
+        expect(whole(60), '#60 Task 60');
+        expect(whole(38), '#38 TT-3000 Epic 38');
+        expect(
+          trackerTabTip(words, book, task(41)),
+          startsWith('#41 TT-3279 !2409 Task 41'),
+        );
+
+        await show(
+          tester,
+          FileTabs(files: [task(41), task(60)], shown: task(41)),
+          width: 900,
+          tracker: book,
+        );
+        expect(find.text('#41'), findsOneWidget);
+        expect(find.text(' TT-3279 !2409'), findsOneWidget);
+        expect(find.text('#60'), findsOneWidget);
+        expect(find.textContaining('Task'), findsNothing);
+      });
+
+      bool cut(WidgetTester tester, String text) => tester
+          .renderObject<RenderParagraph>(
+            find.descendant(
+              of: find.text(text),
+              matching: find.byType(RichText),
+            ),
+          )
+          .didExceedMaxLines;
+
+      testWidgets('are cut where the tab alone is wider than the bar, the '
+          'number and the close never', (tester) async {
+        final long = List.generate(30, (i) => 'TT-${3000 + i}').join(', ');
+        final book = await trackerOf(tester, [
+          typed(599, 'feature', {'tickets': long}),
+          {
+            ..._epic(38),
+            'fields': {'tickets': long},
+          },
+        ], workflow: fielded);
+        for (final (path, number) in [
+          (task(599), '#599'),
+          (task(38), 'Epic #38'),
+        ]) {
+          // To where the number and the close alone fill the strip.
+          for (var width = 1000.0; width >= 250; width -= 7) {
+            await show(
+              tester,
+              FileTabs(files: [path], shown: path),
+              width: width,
+              tracker: book,
+            );
+            final reason = '$number at $width';
+            expect(tester.takeException(), isNull, reason: reason);
+            expect(cut(tester, number), isFalse, reason: reason);
+            expect(
+              tester.getRect(closeOf(number)).right,
+              lessThanOrEqualTo(width),
+              reason: reason,
+            );
+          }
+        }
+      });
+
+      // The review of task 599, finding 1: with no fields to cut, the room for
+      // them cut the number.
+      testWidgets('with none the label stands whole in every width', (
+        tester,
+      ) async {
+        final book = await trackerOf(tester, [
+          typed(599, 'feature', const {}),
+          _epic(38),
+          _release(5),
+        ], workflow: fielded);
+        final words = lookupAppLocalizations(const Locale('en'));
+        for (final path in [
+          task(599),
+          task(38),
+          task(5),
+          trackerChangesTabPath('/Users/owner/work', 599),
+        ]) {
+          final label = trackerTabNumber(words, book, path);
+          for (var width = 1000.0; width >= 250; width -= 7) {
+            await show(
+              tester,
+              FileTabs(files: [path], shown: path),
+              width: width,
+              tracker: book,
+            );
+            expect(cut(tester, label), isFalse, reason: '$label at $width');
+          }
+        }
+      });
+
+      testWidgets("are cut on the item's own page, first on the bar, and "
+          'leave the others their room', (tester) async {
+        final long = List.generate(30, (i) => 'TT-${3000 + i}').join(', ');
+        final book = await trackerOf(tester, [
+          typed(599, 'feature', {'tickets': long}),
+        ], workflow: fielded);
+        final words = lookupAppLocalizations(const Locale('en'));
+        for (final others in [const <String>[], files]) {
+          for (var width = 1000.0; width >= 260; width -= 7) {
+            await show(
+              tester,
+              FileTabs(files: others),
+              width: width,
+              page: trackerTabShortLabel(words, book, task(599)),
+              item: task(599),
+              tracker: book,
+            );
+            final reason = '${others.length} others at $width';
+            expect(tester.takeException(), isNull, reason: reason);
+            expect(cut(tester, '#599'), isFalse, reason: reason);
+            final close = tester.getRect(closeOf('#599'));
+            expect(close.right, lessThanOrEqualTo(width), reason: reason);
+            if (others.isEmpty) continue;
+            expect(
+              tester
+                  .getSize(find.byKey(const ValueKey('file-tabs-strip')))
+                  .width,
+              greaterThanOrEqualTo(FileTabsBar.least),
+              reason: reason,
+            );
+          }
+        }
+      });
+    });
 
     testWidgets('each item is a tab of its own with a close, named by its '
         'number, an epic and a release by their kind too, never a group', (

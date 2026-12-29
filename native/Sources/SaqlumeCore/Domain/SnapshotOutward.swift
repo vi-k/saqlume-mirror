@@ -38,6 +38,7 @@ extension Snapshot {
         "unloadedSessions": "own rows only",
         "viewers": "none: no viewer tab is marked the owner's on Linux yet (task 111)",
         "deviceLeases": "a foreign holder or waiter keeps its kind and vendor, not its name, folder or row",
+        "deviceQueues": "the same for each waiter",
         "deviceLeaseJournal": "the same for each entry's holder",
         "trackers": "kept: projects and revisions",
         "trackerWorkflowMark": "kept",
@@ -97,11 +98,12 @@ extension Snapshot {
             deviceLeases: deviceLeases.map { lease in
                 var shown = lease
                 shown.holder = own.shown(lease.holder)
-                shown.waiting = lease.waiting.map { waiter in
-                    var shownWaiter = waiter
-                    shownWaiter.holder = own.shown(waiter.holder)
-                    return shownWaiter
-                }
+                shown.waiting = lease.waiting.map(own.shown)
+                return shown
+            },
+            deviceQueues: deviceQueues.map { queue in
+                var shown = queue
+                shown.waiting = queue.waiting.map(own.shown)
                 return shown
             },
             deviceLeaseJournal: deviceLeaseJournal.map { entry in
@@ -174,6 +176,12 @@ struct OwnSessionIdentities: Sendable {
         guard holder.kind != LeaseHolderView.owner.kind else { return holder }
         if let row = holder.rowId, contains(row) { return holder }
         return anonymous(holder)
+    }
+
+    func shown(_ waiter: LeaseWaiterEntry) -> LeaseWaiterEntry {
+        var shown = waiter
+        shown.holder = self.shown(waiter.holder)
+        return shown
     }
 
     private func anonymous(_ holder: LeaseHolderView) -> LeaseHolderView {

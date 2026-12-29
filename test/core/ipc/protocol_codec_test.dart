@@ -444,6 +444,13 @@ void main() {
     expect(ended.name, isNull);
     expect(ended.live, isFalse);
     expect(lease.waiting.last.until, DateTime.utc(2026, 8, 20, 0, 30));
+    // It will do with another device too, which is shut down.
+    expect(lease.waiting.first.among, isEmpty);
+    expect(lease.waiting.last.among, ['Galaxy A55 5G', 'iPhone 17']);
+    final away = snapshot.deviceQueues.values.single;
+    expect(away.device, 'B3712645-07E7-41D3-A5BD-5695618B793E');
+    expect((away.title, away.platform, away.off), ('iPhone 17', 'ios', true));
+    expect(away.waiting.single, lease.waiting.last);
     // What was done to phones no lease covered, newest first: one entry with
     // an application and a live holder, one without either.
     final journal = snapshot.deviceLeaseJournal;

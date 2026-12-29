@@ -1445,12 +1445,14 @@ void main() {
         List<TrackerArchiveRow> archive = const [],
         Set<TrackerDatePeriod> hidden = const {},
         TrackerRowOrder? order = byDay,
+        String search = '',
       }) => [
         for (final (:item, :entries) in trackerWorkingPlaces(
           _list(items, workflow: workflow),
           waitingOnly: waitingOnly,
           archive: archive,
           filter: TrackerFilter(
+            search: search,
             hiddenPeriods: {'day': hidden},
             dates: TrackerDateFields.of(workflow),
             today: today,
@@ -1539,6 +1541,103 @@ void main() {
           'epic 30',
           'epic 40: closed 2 of 40 folded',
         ], reason: 'nothing hidden: an epic stands with none');
+      });
+
+      // Task 596.
+      group('words typed', () {
+        TrackerItem called(TrackerItem item, String title) =>
+            TrackerItem.fromJson({
+              'number': item.number,
+              'folder': item.folder,
+              'is_epic': item.isEpic,
+              'is_release': item.isRelease,
+              'epic': item.epic,
+              'title': title,
+              'status': item.status?.name,
+              'type': item.type?.key,
+              'fields': item.fields,
+              'at_gate': item.atGate,
+              'session': item.session,
+              'order': item.number,
+            });
+        final items = [
+          called(_item(1, type: 'post', status: 'review'), 'Courier waits'),
+          called(_item(2, type: 'post', status: 'working'), 'Plain'),
+          called(
+            _item(5, isRelease: true, more: {'at_gate': 'publish'}),
+            'Courier 2.0',
+          ),
+          called(
+            _item(6, isRelease: true, more: {'at_gate': 'publish'}),
+            'Other',
+          ),
+          called(_item(10, isEpic: true, more: _led), 'Led'),
+          called(_item(11, epic: 10, type: 'post'), 'Courier card'),
+          called(_item(12, epic: 10, type: 'post'), 'Plain'),
+          called(
+            _item(20, isEpic: true, more: {'at_gate': 'plan'}),
+            'Asks the owner',
+          ),
+          called(_item(21, epic: 20, type: 'post'), 'Plain'),
+          called(
+            _item(30, isEpic: true, more: {'at_gate': 'plan'}),
+            'All of the couriers',
+          ),
+          called(_item(31, epic: 30, type: 'post'), 'Plain'),
+        ];
+
+        test('keep what they find alone, those waiting too', () {
+          expect(places(items, search: 'courier'), [
+            'task 1',
+            'release 5',
+            'epic 10: pending 1 of 10 found, task 11 of 10',
+            'epic 30',
+          ], reason: 'by day: all of no day, by number');
+        });
+
+        test('find by the number, and one of a folded group', () {
+          expect(places(items, search: '#21'), [
+            'epic 20: pending 1 of 20 found, task 21 of 20',
+          ]);
+          expect(places(items, search: '#6'), ['release 6']);
+          expect(places(items, search: 'nothing such'), isEmpty);
+        });
+
+        test('find an epic waiting itself while a period is hidden', () {
+          expect(
+            places(
+              items,
+              search: 'courier',
+              hidden: {TrackerDatePeriod.none},
+              order: TrackerRowOrder.byNumber,
+            ),
+            ['release 5', 'epic 30'],
+            reason: 'the period hides tasks alone',
+          );
+        });
+
+        test('go with the person', () {
+          expect(
+            places(
+              items,
+              search: 'courier',
+              waitingOnly: true,
+              order: TrackerRowOrder.byNumber,
+            ),
+            ['task 1', 'release 5', 'epic 30'],
+          );
+        });
+
+        test('find an archived task of a section', () {
+          expect(
+            places(
+              items,
+              search: '#13',
+              archive: [_row(13, epic: 10, type: 'post')],
+            ),
+            ['epic 10: closed 1 of 10 found, archived 13 of 10'],
+          );
+        });
       });
     });
   });

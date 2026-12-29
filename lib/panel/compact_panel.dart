@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -44,6 +45,7 @@ import '../shared/dialogs/queue_remove_dialog.dart';
 import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/dialogs/stop_dialog.dart';
 import '../shared/whole_commands.dart' show CopiedAsWritten;
+import '../shared/window_measure.dart';
 import '../tracker/tracker_filter.dart' show TrackerShelf;
 import '../window/panel_tab.dart';
 import '../window/tab_blocks.dart' show lastInTab;
@@ -94,6 +96,7 @@ import 'side_fit.dart';
 typedef _PhoneFacts = ({
   Object? live,
   DeviceLease? lease,
+  DeviceQueue? queue,
   Same<List<DeviceLeaseJournalEntry>> journal,
   DateTime? now,
 });
@@ -1377,6 +1380,7 @@ class _CompactPanelState extends State<CompactPanel>
     return (
       live: live,
       lease: snapshot?.deviceLeases[identity],
+      queue: snapshot?.deviceQueues[identity],
       journal: Same([
         for (final entry in snapshot?.deviceLeaseJournal ?? const [])
           if (entry.device == identity) entry,
@@ -1388,6 +1392,7 @@ class _CompactPanelState extends State<CompactPanel>
   /// The card of [phone] from what [_phoneFacts] found of it.
   Widget _phoneCard(PhoneOnRow phone, _PhoneFacts facts) {
     final lease = facts.lease;
+    final waiting = facts.queue?.waiting ?? const [];
     final journal = facts.journal.value;
     final live = facts.live;
     // The phone the row went with gone from every list: its row went with it,
@@ -1402,6 +1407,7 @@ class _CompactPanelState extends State<CompactPanel>
           final AdbDevice device => DeviceHoverCard(
             device: device,
             lease: lease,
+            waiting: waiting,
             journal: journal,
             holderLink: _sessionLink,
           ),
@@ -1409,6 +1415,7 @@ class _CompactPanelState extends State<CompactPanel>
             remembered: remembered,
             now: facts.now ?? DateTime.now().toUtc(),
             lease: lease,
+            waiting: waiting,
             journal: journal,
             holderLink: _sessionLink,
           ),
@@ -1419,12 +1426,14 @@ class _CompactPanelState extends State<CompactPanel>
           final IosDevice live => IosDeviceHoverCard(
             device: live,
             lease: lease,
+            waiting: waiting,
             journal: journal,
             holderLink: _sessionLink,
           ),
           final RememberedIosDevice live => IosDeviceHoverCard.remembered(
             remembered: live,
             lease: lease,
+            waiting: waiting,
             journal: journal,
             holderLink: _sessionLink,
           ),
@@ -1436,6 +1445,7 @@ class _CompactPanelState extends State<CompactPanel>
         return DeviceHoverCard.stopped(
           stoppedAvd: avd,
           lease: lease,
+          waiting: waiting,
           journal: journal,
           holderLink: _sessionLink,
         );
@@ -1445,17 +1455,20 @@ class _CompactPanelState extends State<CompactPanel>
           final IosSimulator simulator => IosDeviceHoverCard.simulator(
             simulator: simulator,
             lease: lease,
+            waiting: waiting,
             journal: journal,
             holderLink: _sessionLink,
           ),
           _ => gone,
         };
       // The lease as the snapshot has it now, and none once it ended.
-      case LeasedOnRow(lease: final held):
+      case LeasedOnRow(:final identity, :final title, :final off):
         return LeasedDeviceHoverCard(
-          device: held.device,
-          title: held.title,
+          device: identity,
+          title: title,
+          off: off && lease == null,
           lease: lease,
+          waiting: waiting,
           journal: journal,
           holderLink: _sessionLink,
         );
@@ -1567,6 +1580,10 @@ class _CompactPanelState extends State<CompactPanel>
   /// The phones held, by the phone's own name, as the newest snapshot says.
   Map<String, DeviceLease> get _leases =>
       widget.controller.snapshot?.deviceLeases ?? const {};
+
+  /// The lines for the devices that are not there, by the same name.
+  Map<String, DeviceQueue> get _deviceQueues =>
+      widget.controller.snapshot?.deviceQueues ?? const {};
 
   /// Whether the session that claimed a process is still one of the sessions on
   /// screen. The helper is not asked: the panel holds both lists, and the one
@@ -2024,6 +2041,8 @@ class _CompactPanelState extends State<CompactPanel>
       for (final kind in arranged)
         if (_standsLast(kind)) kind,
     ];
+    final measure = WindowMeasure.of(context);
+    final edge = math.max(0.0, blockSideAir - blockGroundAir(measure));
     return SideFit(
       slots: [
         for (final kind
@@ -2031,7 +2050,7 @@ class _CompactPanelState extends State<CompactPanel>
           _fit(kind),
       ],
       // The head and two rows at least: the owner's word of 2026-11-09.
-      floorRows: 2 * oneRowHeight,
+      floorRows: 2 * oneRowHeight(measure),
       // Over a first block on its ground and under the last, as much as
       // beside them, its own air counted in: the owner's word of
       // 2026-11-29, «сделай сверху и снизу отступ такой же, как с боков».
@@ -2039,10 +2058,8 @@ class _CompactPanelState extends State<CompactPanel>
       // room a scrolling side ended in. None over the agents, which stand
       // on their own air: «у первого блока в панели излишне большой отступ
       // сверху» (2026-11-09).
-      top: arranged.isEmpty || blockIsPinned(arranged.first)
-          ? 0
-          : blockSideAir - blockGroundAir,
-      bottom: blockSideAir - blockGroundAir,
+      top: arranged.isEmpty || blockIsPinned(arranged.first) ? 0 : edge,
+      bottom: edge,
       children: [
         // Without carrying, in the order given: a case may stand the agents
         // anywhere.
@@ -2355,12 +2372,14 @@ class _CompactPanelState extends State<CompactPanel>
         padding: chartPadding,
         series: series,
         now: widget.controller.chartNow,
+        reading: widget.controller.chartReading,
         bands: widget.controller.loadBands,
       ),
       PanelChartKind.memory => MemoryBlock(
         padding: chartPadding,
         series: series,
         now: widget.controller.chartNow,
+        reading: widget.controller.chartReading,
         memoryTotalBytes: widget.controller.chartMemoryTotalBytes,
       ),
       PanelChartKind.thermal ||
@@ -2376,6 +2395,7 @@ class _CompactPanelState extends State<CompactPanel>
         },
         series: series,
         now: widget.controller.chartNow,
+        reading: widget.controller.chartReading,
         incidents: incidents,
       ),
     },
@@ -2472,8 +2492,8 @@ class _CompactPanelState extends State<CompactPanel>
           onShowProject: widget.controller.showProject,
           keepsTracker: _keepsTracker,
           repoHostOf: _repoHostOf,
-          onColour: (fold, hue) =>
-              widget.controller.setSectionColour(fold, hue?.name),
+          onColour: (fold, hue, {path}) =>
+              widget.controller.setSectionColour(fold, hue?.name, path: path),
           onNewSection: (folder, session) => widget.host.openSection(
             DashboardSection.settings,
             anchor: DashboardAnchor.agentSections,
@@ -2543,6 +2563,7 @@ class _CompactPanelState extends State<CompactPanel>
         ios: widget.controller.ios,
         knows: widget.controller.knowsAdb,
         leases: _leases,
+        queues: _deviceQueues,
         pinned: widget.controller.settings.pinnedDevices.toSet(),
         problems: widget.controller.adbProblems,
         underWay: widget.controller.adbUnderWay,
@@ -2619,6 +2640,7 @@ class _CompactPanelState extends State<CompactPanel>
       ),
       CompactBlockKind.deviceQueues => DeviceQueuesBlock(
         leases: _leases,
+        queues: _deviceQueues,
         problems: widget.controller.deviceQueueProblems,
         pressOf: widget.controller.deviceQueuePress,
         leaseUnderWay: widget.controller.leasePressUnderWay,
@@ -3002,6 +3024,7 @@ class _CompactPanelState extends State<CompactPanel>
           controller.ios,
           controller.knowsAdb,
           snapshot?.deviceLeases,
+          snapshot?.deviceQueues,
           settings.pinnedDevices,
           controller.adbProblems,
           controller.adbPressesUnderWay,
@@ -3038,18 +3061,21 @@ class _CompactPanelState extends State<CompactPanel>
         ],
         CompactBlockKind.deviceQueues => [
           snapshot?.deviceLeases,
+          snapshot?.deviceQueues,
           controller.deviceQueueProblems,
           controller.adbPressesUnderWay,
           // The name, the sign and the project of each session's row.
-          for (final lease
-              in snapshot?.deviceLeases.values ?? const <DeviceLease>[])
-            for (final holder in [
+          for (final holder in [
+            for (final lease in _leases.values) ...[
               lease.holder,
               for (final waiter in lease.waiting) waiter.holder,
-            ])
-              if (holder case SessionHolder(rowId: final id?))
-                if (_sessionRow(id) case final row?)
-                  (panelLabel(row), row.vendor, row.project),
+            ],
+            for (final queue in _deviceQueues.values)
+              for (final waiter in queue.waiting) waiter.holder,
+          ])
+            if (holder case SessionHolder(rowId: final id?))
+              if (_sessionRow(id) case final row?)
+                (panelLabel(row), row.vendor, row.project),
         ],
         CompactBlockKind.queues => [
           controller.projectQueues,

@@ -161,6 +161,10 @@ final class ShellTerminal {
   /// it. See `docs/records/2026-10-22-agent-window-leaves-design.md`.
   var forCodex = false;
 
+  /// Whether the owner typed or pasted anything into it, a launched codex's
+  /// since its composer came: see [ConsoleSession.ownerTyped].
+  var ownerTyped = false;
+
   /// Where its shell stands now, or will start.
   String get folder => shell.standsIn ?? startsIn;
 
@@ -395,6 +399,10 @@ final class ShellTerminal {
   /// the composer, and the owner's Return, which sends the words, and
   /// Ctrl+C, unless keys before them wait.
   bool _holdsKeys(String data) {
+    // Not the answer to codex's question of trust, before its composer.
+    if (!_pastes && launching?.typed != false && !isTerminalReport(data)) {
+      ownerTyped = true;
+    }
     if (!_pastes && data == '\r' && _ownersWordsStand) {
       if (shell.tty case final tty?) ownerSends.said(sentKeyOfTerminal(tty));
     }

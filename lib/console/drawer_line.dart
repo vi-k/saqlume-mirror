@@ -14,6 +14,7 @@ import '../panel/block_menu.dart' show panelMenuStyle;
 import '../panel/blocks/section_colours.dart' show SectionPaint;
 import '../panel/compact_block.dart' show headingBand;
 import '../shared/button_shape.dart' show smallButtonCorners;
+import '../shared/window_measure.dart';
 
 /// A drawer line's colours: the line, its handle's fill under it, and the
 /// handle's word. The line is the brighter: «сделай линии ярче.
@@ -851,7 +852,7 @@ final class _HandleMenuState extends State<_HandleMenu> {
       style: panelMenuStyle(Theme.of(context)),
       onOpen: () => HardwareKeyboard.instance.addHandler(_escape),
       onClose: () => HardwareKeyboard.instance.removeHandler(_escape),
-      menuChildren: menu(context, _controller.close),
+      menuChildren: WindowSized.all(menu(context, _controller.close)),
       child: widget.child,
     );
   }

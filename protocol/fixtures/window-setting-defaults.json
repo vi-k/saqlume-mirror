@@ -31,6 +31,7 @@
     "processor",
     "heat"
   ],
+  "status_bar.hidden_accounts": [],
   "status_bar.exact_times": false,
   "charts.rows": [
     "1 processor memory",
@@ -39,5 +40,7 @@
     "-4 none none",
     "-5 none none",
     "-6 none none"
-  ]
+  ],
+  "panel.block_colours": [],
+  "queues.colours": []
 }

@@ -106,9 +106,10 @@ final class DeviceLeaseSleepersTests: XCTestCase {
             return XCTFail("one asleep kept the holder from more")
         }
         window = .open
-        guard case .kept = take(alice, in: 1, for: 7200, now: 110_020) else {
-            return XCTFail("with the window there it waits as any other")
+        guard case .extended(let longer) = take(alice, in: 1, for: 7200, now: 110_020) else {
+            return XCTFail("an hour is the holder's to add")
         }
+        XCTAssertEqual(longer.until, at(111_210 + 3600), "with the window there it waits as any other")
     }
 
     /// The place, and a phone given, go to the process that brings the

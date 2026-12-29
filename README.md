@@ -100,30 +100,31 @@ after **Console** and, for an agent's session, its **Conversation**: first the
 epics the session holds or leads and its other tasks and releases, then the
 other tasks open, such as one done, then the files. Each task, epic and release
 is a tab of its own with a close, named by its number: **#13**, **Epic #10**,
-**Release #5**; the pointer on it shows its title and stage. A task a session
-takes opens no tab by itself: click it in the panel or over the session's
-Conversation, or click its number in a text, to open one. Tabs that do not fit
-go past the edge: the tasks and the files scroll sideways together, with a
-trackpad or the mouse wheel, and fade out at an edge with more past it. The tab
-shown scrolls into sight by itself. Over a page of the window, such as
-Settings, files open in tabs of the page's own, the first of them named after
-the page in place of **Console**. Names wear the colours of their git state,
-and the tree opens down to the file shown. While the session works in a
-worktree, a second block shows the main checkout. The tree takes no keys: they
-stay with the console. Drag a row onto a console, or a file from the Finder,
-and its path is typed at the prompt, from the console's folder when the file
-lies in it. Right-click a row for **New File…**, **New Folder…**, **Rename…**
-and **Delete**: a name is typed in the row itself, Enter or a click elsewhere
-gives it, Esc takes it back, and Delete puts the file in the Trash at once,
-where it can be put back from. Drag a row onto a folder to move it there. The
-magnifier in the heading filters the tree by file names, through the whole
-folder, not only what is open: in a git repository what git keeps and does not
-ignore. As in VS Code's Go to File, the letters typed need only come in their
-order, so `capbook` finds `capture_book.dart`; they are marked in the names
-found, and the file matched best is lit. ↑ and ↓ move between the files found
-and Enter opens the one lit; the × beside the field clears and closes it, as
-Esc does. ⌘-click chooses rows one by one and ⇧-click a run of them; dragged or
-deleted, the rows chosen go together.
+**Release #5**, its type's fields marked `important` after it; the pointer on
+it shows its title and stage. A task a session takes opens no tab by itself:
+click it in the panel or over the session's Conversation, or click its number
+in a text, to open one. Tabs that do not fit go past the edge: the tasks and
+the files scroll sideways together, with a trackpad or the mouse wheel, and
+fade out at an edge with more past it. The tab shown scrolls into sight by
+itself. Over a page of the window, such as Settings, files open in tabs of the
+page's own, the first of them named after the page in place of **Console**.
+Names wear the colours of their git state, and the tree opens down to the file
+shown. While the session works in a worktree, a second block shows the main
+checkout. The tree takes no keys: they stay with the console. Drag a row onto a
+console, or a file from the Finder, and its path is typed at the prompt, from
+the console's folder when the file lies in it. Right-click a row for **New
+File…**, **New Folder…**, **Rename…** and **Delete**: a name is typed in the
+row itself, Enter or a click elsewhere gives it, Esc takes it back, and Delete
+puts the file in the Trash at once, where it can be put back from. Drag a row
+onto a folder to move it there. The magnifier in the heading filters the tree
+by file names, through the whole folder, not only what is open: in a git
+repository what git keeps and does not ignore. As in VS Code's Go to File, the
+letters typed need only come in their order, so `capbook` finds
+`capture_book.dart`; they are marked in the names found, and the file matched
+best is lit. ↑ and ↓ move between the files found and Enter opens the one lit;
+the × beside the field clears and closes it, as Esc does. ⌘-click chooses rows
+one by one and ⇧-click a run of them; dragged or deleted, the rows chosen go
+together.
 
 **Pictures in Markdown.** A Markdown file open in a tab shows its pictures in
 the text: a local picture that stands on a line by itself, or several of them
@@ -832,10 +833,10 @@ the field's name, and its tags are its key and its kind:
 # Post {sign: pencil, colour: orange}
 A task here is one post.
 
-### Day out {field: day, date, row}
+### Day out {field: day, date, important}
 The day the post goes out.
 
-### Channels {field: channels, choices, row}
+### Channels {field: channels, choices, important}
 - ru: Russian
 - en: English
 - linkedin: LinkedIn
@@ -860,28 +861,28 @@ most 200 characters. The options of a `choice` or `choices` are its lines
 `- <key>: <name>`, or `- <key>` for an option named by its key, at most 40; the
 header keeps the key, so an option's name changes freely too. A line
 `- <pattern>: <address>` of a `text` field makes links of its numbers (below).
-The other lines of the section are a hint the session gets with the type. `row`
-shows the value in the task's row, for at most two fields of a type; `owner`
-leaves the field to you, and a session that sets it is refused. A type has at
-most 20 fields. An addition takes its base's fields in their order: a field
-with a key of the base's replaces that field whole in its place, a field with a
-new key comes after them, and `### {field: <key>, drop}` takes one of the
-base's away. Fields are declared in a type's own file, and an epic's under
-`# Epic` of the workflow file (below): a `{field: …}` section under its
-`# Task` or under a stage stays in the text, with a warning. A field that does
-not read, such as one with no kind, two kinds or a `choice` without options, is
-left out, and **Tracker workflow** and the project's page say why by its line;
-the type still applies. **View what applies** writes each type's fields as they
-apply, and the file of a new type says in its comment how to declare one.
+The other lines of the section are a hint the session gets with the type.
+`important` shows the value on the task's tab and in its row; `owner` leaves
+the field to you, and a session that sets it is refused. A type has at most 20
+fields. An addition takes its base's fields in their order: a field with a key
+of the base's replaces that field whole in its place, a field with a new key
+comes after them, and `### {field: <key>, drop}` takes one of the base's away.
+Fields are declared in a type's own file, and an epic's under `# Epic` of the
+workflow file (below): a `{field: …}` section under its `# Task` or under a
+stage stays in the text, with a warning. A field that does not read, such as
+one with no kind, two kinds or a `choice` without options, is left out, and
+**Tracker workflow** and the project's page say why by its line; the type still
+applies. **View what applies** writes each type's fields as they apply, and the
+file of a new type says in its comment how to declare one.
 
 **A field's links.** A `text` field may say how a number in it opens:
 
 ```markdown
-### Tickets {field: tickets, text, row}
+### Tickets {field: tickets, text, important}
 - TT-{n}: https://jira.example.com/browse/TT-{n}
 Keys in Jira, a comma between.
 
-### MR {field: mr, text, row}
+### MR {field: mr, text, important}
 - !{n}: https://gitlab.example.com/app/-/merge_requests/{n}
 - api!{n}: https://gitlab.example.com/api/-/merge_requests/{n}
 ```
@@ -902,10 +903,13 @@ epic's tab, card and row show them, you edit them in its tab, and a session
 sets them with `set_fields` and `epic`.
 
 The window shows a task's fields wherever the task stands. The fields marked
-`row` that have a value make a line under the task's title in every block, the
-Archive too, above its tags: «Wed 23.12 · Russian, English», a day with its
-weekday, and with its year when it is not this year's. The card under the
-pointer lists every field with a value as «Name · value». The bar under a
+`important` that have a value stand after the number on the task's tab, in the
+order they are declared: `#41 TT-3279 !2409`, and between the number and the
+title on its plates over a Conversation and on an epic's page, and in the
+heading of its own tab. They stand under the task's title in every block too,
+the Archive included, above its tags: «Wed 23.12 · Russian, English», a day
+with its weekday, and with its year when it is not this year's. The card under
+the pointer lists every field with a value as «Name · value». The bar under a
 task's stages holds each field as its kind's sign and its value, its name in
 the tip. A press on a field of a live task edits it: a month's calendar for a
 date, with an item to take the date away; the options for a choice, the chosen
@@ -926,7 +930,12 @@ it and what has 12 as a whole number in a `text` field, so `3367` finds
 `TT-3367` and `!3367`, and `12` finds no date and no hour. Other words are
 looked for in the title, in the values and in the names of the options chosen.
 An epic is found by its own number, title and fields as well, whichever of its
-tasks are found.
+tasks are found. In Progress has the same search: while words are typed, only
+what they find stands there, so an epic or a release that waits for you goes
+too when they do not find it, and the heading still counts them all. What was
+found is lit in the row: the words in the title and in the fields under it, or
+the number itself. A row found by a field it does not show, or by a day, has
+nothing lit.
 
 A block whose tasks' types have a date field has an order button in its
 heading: **By number**, as before, and an item for each date field, under its
@@ -2057,9 +2066,11 @@ Three MCP tools work it, for every session, saqlume's or not:
   in the queue. The place stays until the phone comes to the session, the
   session ends or gives the place up with `drop_device`, however long the
   leases ahead of it run; a session of saqlume's that its agent unloaded for
-  idling has not ended. Taking a phone you hold extends the lease, unless
-  another session waits for it: then the lease keeps its end. When someone else
-  has the phone, the answer lists the other running devices of its kind in
+  idling has not ended. Taking a phone you hold extends the lease. While
+  another session waits for it, only a call with `for` does, and by an hour at
+  most in all, at once or in parts: `extend_until` in the answer says how far.
+  So a session need not take more time than its next step wants. When someone
+  else has the phone, the answer lists the other running devices of its kind in
   `others` (simulators for a simulator, emulators for an emulator), each free
   or with its holder and how many wait for it. A session that holds something
   else already is told so in `you_hold` and asked to give back what it does not
@@ -2095,6 +2106,19 @@ could not be written down, the answer still says what was done and carries
 `saved: false`: it holds until saqlume restarts. When the Mac sleeps past the
 end of a lease, the phone goes to the first in the queue who was waiting when
 the lease ended, as if the Mac had been awake.
+
+A session that can work on any of several devices names them all: `take_device`
+with `devices`, from 2 to 16 names, instead of `device`. It gets the first of
+them that is free. When none is, `wait` puts it in the queue of each, and the
+first that comes free is its own; the places it has at the others stop counting
+at once and go when it asks again. If you take that device for yourself, the
+session goes on waiting for the rest. A device that is not connected, or a
+simulator or an emulator that is shut down, may be named too: its queue passes
+the session by until the device is there. When none of the named is connected
+or running and nobody holds one, there is nothing to wait for, and the answer
+says to connect or start one. While the session waits, the answers say in
+`any_of` how things stand at each. `drop_device` with `devices` gives back, or
+stops waiting for, each one named.
 
 A running Android emulator is leased the same way. It is named by its port,
 `emulator-5554`, or by its AVD name, `Pixel_4`, and the lease is kept under the
@@ -2169,14 +2193,15 @@ job or subagents of the session still run, and a session of Claude Code with no
 console in saqlume gets one opened out of sight. If the session is at work,
 asks you something or has your draft in its prompt, the note waits for that to
 be over. The session hears of the phone once. A hand-over under way is
-forgotten when saqlume restarts; the shortened lease stays.
+forgotten when saqlume restarts; the shortened lease stays, and while others
+wait the session cannot take it past that end.
 
 The card also lists, under **Without a lease**, the last five installs and
 uninstalls the guard let through on that phone for an agent session that did
 not hold it: the time, the command (`adb install`, `flutter install`, …), the
 app and the session. It means the guard let the command through, not that the
 app was installed: the command may have failed. Installs from Android Studio,
-Xcode or a terminal with no agent in it are not seen. saqlume keeps the last 20
+Xcode or a terminal with no agent in it are not seen. saqlume keeps the last 30
 for each phone, for seven days.
 
 ## Heavy runs
@@ -2410,11 +2435,15 @@ name. Once you have moved one, a new queue comes last.
 The queues of the whole Mac stand over the project's, whatever project is in
 the centre: **Runs** and **Device queues**. **Runs** is always there and says
 so when no heavy run goes or waits; **Device queues** comes only while a phone,
-an emulator or a simulator is held. **Device queues** gives each held device a
-section with who holds it, in which project and until when, whether it is being
-handed over, and who waits for it in order. A press on a session opens it; the
-card beside a row says until when each one waits and has the buttons of the
-phone's card in **Devices**. A device nobody holds is not there: take it for
+an emulator or a simulator is held, or while one that is not connected or not
+running is waited for. **Device queues** gives each held device a section with
+who holds it, in which project and until when, whether it is being handed over,
+and who waits for it in order. A press on a session opens it; the card beside a
+row says until when each one waits and has the buttons of the phone's card in
+**Devices**. A session that waits for any of several devices stands under each
+of them with the words “any of 2”, and the card names them. A device that is
+waited for but is not connected or not running has a section too, which says so
+in place of the holder. Any other device nobody holds is not there: take it for
 yourself in **Devices**.
 
 A command stands in a queue through the same wrapper as a heavy run:
@@ -2521,11 +2550,24 @@ The look and the ways of the window are asked for in the same manner: the font
 of the consoles and its weights, the signs of the sessions and whether they
 move, what the status bar shows and in what order, the rows of the **Charts**
 block, how long a message waits before it is sent, the editor files open in,
-the journal of your actions and the check of the limits. A font or an editor
-this computer does not have is refused, with the names of those it has. What
-you press in the window goes to the same file, and with the helper stopped the
-window works by your settings all the same and writes them down once it is
-back.
+the journal of your actions and the check of the limits. So are:
+
+- the size of the window's text, from 11 to 18 points, usually 13: the rows,
+  the signs, the menus and the dialogs go with it, while the consoles,
+  **Conversation** and the pages of tasks keep the size of the consoles' font;
+- how close the rows stand: tight, usual or roomy;
+- what a session opens on, its console or its **Conversation**. One you
+  switched yourself stays as you left it;
+- the colours of blocks, of the sections of the **Agents** block and of a
+  project's queues, the same you pick in their menus: "make the notes section
+  green";
+- the logins of Claude whose limits the status bar leaves out. With more than
+  one login, the menu of a right click on the bar has an eye beside each.
+
+A font or an editor this computer does not have is refused, with the names of
+those it has. What you press in the window goes to the same file, and with the
+helper stopped the window works by your settings all the same and writes them
+down once it is back.
 
 The times and shares saqlume itself goes by, and this text names, are settings
 too: what is written here is what they are until you ask for another. Among
@@ -2547,7 +2589,8 @@ them are:
 - the window: the size of the consoles' font, which the Conversation, the
   tracker and documents follow, how long a tooltip and a card wait, how narrow
   and wide the sides and the window may be, how much of the terminal, of the
-  lists and of the drafts is kept, the hours the charts show;
+  lists and of the drafts is kept, how many consoles stay open, how long a
+  time the charts show, up to a week;
 - agents: how many requests may wait for you, how many commands and pictures
   are kept.
 

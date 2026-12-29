@@ -134,6 +134,6 @@ extension Settings {
         for field in HelperSettings.ofFile {
             if let value = values.value(of: field.key) { field.set(&settings, value) }
         }
-        return settings
+        return settings.withSectionColours(SectionColours.entries(values.value(of: SectionColours.key)))
     }
 }

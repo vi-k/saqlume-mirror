@@ -152,11 +152,18 @@ void main() {
       write(name, pngOf(8, 8));
     }
     var told = 0;
-    final book = bookOf()
-      ..addListener(() => told++)
+    final book = bookOf();
+    bool whole() => names.every((name) => book.of(name) != null);
+    // The book knows a picture a moment before it tells of it.
+    var toldOfAll = false;
+    book
+      ..addListener(() {
+        told++;
+        toldOfAll = whole();
+      })
       ..show(names);
     expect(book.known, isFalse);
-    await settleWatch(() => names.every((name) => book.of(name) != null));
+    await settleWatch(() => toldOfAll);
     expect(told, lessThanOrEqualTo(2), reason: 'a page is laid out once');
     // Read once more when the watch hears: nothing new is told.
     final before = told;

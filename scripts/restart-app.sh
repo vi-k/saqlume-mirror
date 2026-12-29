@@ -60,22 +60,25 @@
 # Usage: [SAQLUME_APP_LOG=<file>] scripts/restart-app.sh [<bundle>]
 # By itself: restart-app.sh --instead-of <pid of the window or 0> <bundle>, with
 # the place of `show`.
+# From a show: restart-app.sh --in-show, the place its own.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # The window there was when the restart was asked for; nothing out of the queue.
 INSTEAD_OF=""
+IN_SHOW=""
 if [[ "${1:-}" == --instead-of ]]; then
   INSTEAD_OF="$2"
   shift 2
+elif [[ "${1:-}" == --in-show ]]; then
+  IN_SHOW=1
+  shift
 fi
 BUNDLE="${1:-${ROOT}/build/macos/Build/Products/Debug/saqlume.app}"
 # shellcheck source=scripts/window_lock.sh
 source "${ROOT}/scripts/window_lock.sh"
 # shellcheck source=scripts/queue.sh
 source "${ROOT}/scripts/queue.sh"
-# shellcheck source=scripts/old_locks.sh
-source "${ROOT}/scripts/old_locks.sh"
 # How long the quit waits for the owner's answer. AppleScript's own default is
 # two minutes, and an answer given after it still quits the window.
 PATIENCE=3600
@@ -157,6 +160,15 @@ copies() {
   done
 }
 
+# The pids from this script up to launchd.
+ancestors() {
+  local pid=$$
+  while [[ -n "${pid}" && "${pid}" -gt 1 ]]; do
+    echo "${pid}"
+    pid="$(ps -o ppid= -p "${pid}" | tr -d ' ')"
+  done
+}
+
 # Waits for the shows and the restarts before this one, with the place of
 # `show`: exits with the code of the restart made there, or returns to make it
 # here when there is no such queue.
@@ -181,20 +193,13 @@ is_done() {
   [[ " $(copies | tr '\n' ' ')" == *" ${window} "* ]]
 }
 
-# One restart at a time, and none while a show builds the bundle. A show calls
-# this script with the window's old lock its own; one older than task 537 holds
-# only the lock of `main`, and waiting here for a newer show, which waits for
-# those locks, would stand both.
-if ! held_above "${WINDOW_LOCK}" && ! held_above "${MAIN_LOCK}"; then
+# One restart at a time, and none while a show builds the bundle: a show calls
+# this script with the place of `show` its own.
+if [[ -z "${IN_SHOW}" ]]; then
   if [[ -z "${INSTEAD_OF}" ]]; then
     stand_in_queue
     echo "restarting without the queue of the shows"
   fi
-  trap drop_locks EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  take_lock "${WINDOW_LOCK}" restart
   if is_done; then
     echo "the window is restarted already: pid $(holder)"
     exit 0

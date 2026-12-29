@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/button_shape.dart' show smallButtonCorners;
+import '../shared/window_measure.dart';
 import 'blocks/agent_marks.dart';
 import 'blocks/section_colours.dart';
 import 'compact_block.dart' show BlockAction;
@@ -109,7 +110,11 @@ class PaletteStrip extends StatelessWidget {
       act: null,
       onPressed: source.sign.onPressed,
     );
-    final empty = SizedBox.fromSize(size: BlockAction.size);
+    final measure = WindowMeasure.of(context);
+    final empty = SizedBox(
+      width: measure(BlockAction.size.width),
+      height: measure(BlockAction.size.height),
+    );
     final follows = session != null || machine != null;
     return Column(
       mainAxisSize: MainAxisSize.min,

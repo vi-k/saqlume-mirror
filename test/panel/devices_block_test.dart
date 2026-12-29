@@ -32,6 +32,7 @@ void main() {
     IosFacts ios = IosFacts.unknown,
     bool knows = true,
     Map<String, DeviceLease> leases = const {},
+    Map<String, DeviceQueue> queues = const {},
     Set<String> pinned = const {},
     Map<String, String> problems = const {},
     AdbPress? Function(String key)? underWay,
@@ -67,6 +68,7 @@ void main() {
             ios: ios,
             knows: knows,
             leases: leases,
+            queues: queues,
             pinned: pinned,
             problems: problems,
             underWay: underWay,
@@ -2581,6 +2583,54 @@ void main() {
         expect(find.text('No devices'), findsNothing);
       });
 
+      /// Nobody holds it, and sessions wait for it or another (task 549):
+      /// the row says it is not there, and there is nothing to press.
+      testWidgets('keeps a row while it is waited for', (tester) async {
+        DeviceQueue queue(String device, {required bool off}) => DeviceQueue(
+          device: device,
+          title: 'the $device',
+          platform: 'ios',
+          off: off,
+          waiting: [LeaseWaiterView(holder: session, until: at2310)],
+        );
+        await pump(
+          tester,
+          const AdbFacts(
+            server: AdbServerState(live: true, version: 41),
+            devices: [],
+            remembered: [],
+            avds: ['Pixel_4', 'Pixel_9'],
+          ),
+          queues: {
+            for (final (device, off) in [
+              (ios, false),
+              ('SEVENTEEN', true),
+              ('Pixel_4', true),
+            ])
+              device: queue(device, off: off),
+          },
+          onTakeLease: (_, _) {},
+          cardStays: true,
+        );
+        expect(rowKeyed(tester, 'adb-leased-$ios').label, 'the $ios');
+        expect(signOn(tester, leasedRowKey(ios)), AgentSign.plugCrossed);
+        expect(signOn(tester, leasedRowKey('SEVENTEEN')), AgentSign.emulator);
+        expect(leaseSign(tester, leasedRowKey(ios)), isNull);
+        // The closed emulator has a row of its own; the other one none.
+        expect(find.text('Pixel 4'), findsOneWidget);
+        expect(find.text('Pixel 9'), findsNothing);
+        expect(find.byKey(const ValueKey('adb-leased-Pixel_4')), findsNothing);
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(
+          tester.getCenter(find.byKey(const ValueKey('adb-leased-$ios'))),
+        );
+        await tester.pump();
+        expect(find.byKey(const Key('lease-take-$ios')), findsNothing);
+      });
+
       /// On 2026-11-18 a stalled helper left the window with the lease of the
       /// simulator «HisBible bench» and no list of simulators, and the row
       /// said only its UDID. The lease carries the name the helper last
@@ -2784,6 +2834,20 @@ void main() {
         expect(find.text('Pixel 4'), findsNothing);
       });
 
+      testWidgets('offers no Take', (tester) async {
+        await pump(
+          tester,
+          stopped,
+          pinned: const {medium},
+          onShowEmulator: (_, _) {},
+          onTakeLease: (_, _) => fail('the helper leases no such emulator'),
+        );
+        await pointAt(tester, find.text('Medium Phone API 36.1'));
+
+        expect(_inCard(const Key('emulator-start-$medium')), findsOneWidget);
+        expect(_inCard(const Key('lease-take-$medium')), findsNothing);
+      });
+
       testWidgets('a pinned one that is leased shows its lock', (tester) async {
         await pump(
           tester,
@@ -2975,6 +3039,46 @@ void main() {
         await tester.tap(_inCard(const Key('lease-drop-$seventeen')));
         expect(dropped, [(seventeen, simulatorRowKey(seventeen))]);
       });
+
+      /// The helper leases nothing that does not run: a take would only be
+      /// refused.
+      for (final (how, pinned, waited) in const [
+        ('pinned', {seventeen}, false),
+        ('waited for', <String>{}, true),
+      ]) {
+        testWidgets('a stopped one $how offers no Take', (tester) async {
+          await pump(
+            tester,
+            none,
+            ios: simulators,
+            pinned: pinned,
+            queues: {
+              if (waited)
+                seventeen: DeviceQueue(
+                  device: seventeen,
+                  title: 'iPhone 17',
+                  platform: 'ios',
+                  off: true,
+                  waiting: [
+                    LeaseWaiterView(
+                      holder: const SessionHolder(vendor: 'claude', live: true),
+                      until: DateTime.utc(2026, 12, 28, 20),
+                    ),
+                  ],
+                ),
+            },
+            onShowSimulator: (_, _) {},
+            onTakeLease: (_, _) => fail('the helper leases no such simulator'),
+          );
+          await pointAt(tester, find.text('iPhone 17'));
+
+          expect(
+            _inCard(const Key('simulator-start-$seventeen')),
+            findsOneWidget,
+          );
+          expect(_inCard(const Key('lease-take-$seventeen')), findsNothing);
+        });
+      }
 
       testWidgets('says it is starting under its row', (tester) async {
         await pump(

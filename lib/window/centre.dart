@@ -61,6 +61,7 @@ import '../panel/panel_host.dart';
 import '../project/file_base.dart';
 import '../project/watched_file.dart';
 import '../project/worktree_list.dart' show RepoPages;
+import '../shared/window_measure.dart';
 import '../tracker/tracker_analytics_view.dart';
 import '../tracker/tracker_answer.dart' show TrackerAnswerTyped;
 import '../tracker/tracker_board.dart';
@@ -928,7 +929,7 @@ class _CentrePagesState extends State<CentrePages> {
     if (centreFilesKey(controller, conductor) != key) return false;
     final shown = widget.window.layout.fileTabs[key]?.shown;
     if (shown == path) return true;
-    return shown == null && widget.window.layout.historyDrawerOf(key).full;
+    return shown == null && widget.window.historyDrawerOf(key).full;
   }
 
   /// A press on a link of the item [number] of [project], which shows it at
@@ -1124,11 +1125,22 @@ class _CentrePagesState extends State<CentrePages> {
     final tracker = widget.tracker;
     return ConsoleQuestion(
       changed: Listenable.merge([
-        if (job != null) ?conductor.consoleShowing(job),
+        if (job != null) ?_consoleOn(job),
         if (terminal != null) ...[terminal.codexQuestion, terminal.shell],
         ?tracker,
       ]),
       questions: row.consoleQuestions,
+      over: job == null ? null : () => _consoleOver(job),
+      again: () {
+        act(
+          const Act(
+            OwnerAction.consolePress,
+            place: ActOf.conversation,
+            what: ActOf.again,
+          ),
+        );
+        if (_consoleOn(job!) case final console?) conductor.reconnect(console);
+      },
       asks: () {
         // The helper read the picker itself, whatever state the row is in;
         // a console whose prompt is back has it answered, before the
@@ -1176,6 +1188,22 @@ class _CentrePagesState extends State<CentrePages> {
       },
     );
   }
+
+  /// The console of [job], closed or not opened too: one that never opened
+  /// shows nothing yet.
+  ConsoleSession? _consoleOn(String job) =>
+      conductor.consoleShowing(job) ??
+      switch (_consoleShown(controller, conductor)) {
+        final console? when console.job == job => console,
+        _ => null,
+      };
+
+  ConsoleState? _consoleOver(String job) => switch (_consoleOn(job)?.state) {
+    final ConsoleState state &&
+        (ConsoleClosed() || ConsoleFailed() || ConsoleAttachFailed()) =>
+      state,
+    _ => null,
+  };
 
   /// Sends the answers to a question of codex's [row], in the terminal of the
   /// window it runs in ([answerCodexQuestion]); none where it runs in none.
@@ -1679,7 +1707,7 @@ class _CentrePagesState extends State<CentrePages> {
     AgentSession? row,
   ) {
     final shown = tabs.shown;
-    final drawer = widget.window.layout.historyDrawerOf(key);
+    final drawer = widget.window.historyDrawerOf(key);
     // The tabs' colours the owner chose, and their menus to choose them
     // (task 115), as the drawers' under them.
     return DrawerColoursScope(
@@ -1876,25 +1904,32 @@ class _CentrePagesState extends State<CentrePages> {
       TrackerRoutineKey() => null,
     };
     final live = tracker.list(project)?.itemOf(ref)?.isEpic ?? false;
-    return TrackerTaskView(
-      key: key,
-      project: project,
-      ref: ref,
-      book: tracker,
-      links: widget.links,
-      onOpenFile: onOpenFile,
-      onOpenTask: (number) => _openNumber(project, number),
-      epicTalk:
-          epic != null && widget.window.layout.trackerEpicTalkOf(project, epic),
-      onEpicTalk: epic == null
-          ? null
-          : (talk) =>
-                widget.window.setTrackerEpicTalk(project, epic, talk: talk),
-      tasksPage: _tasksPage(tracker, project),
-      onTasksPage: (change) => _changeTasksPage(tracker, project, change),
-      steps: live ? _stepsOf(tracker, project) : const {},
+    return ContentMeasured(
+      child: TrackerTaskView(
+        key: key,
+        project: project,
+        ref: ref,
+        book: tracker,
+        links: widget.links,
+        onOpenFile: onOpenFile,
+        onOpenTask: (number) => _openNumber(project, number),
+        epicTalk:
+            epic != null &&
+            widget.window.layout.trackerEpicTalkOf(project, epic),
+        onEpicTalk: epic == null
+            ? null
+            : (talk) =>
+                  widget.window.setTrackerEpicTalk(project, epic, talk: talk),
+        tasksPage: _tasksPage(tracker, project),
+        onTasksPage: (change) => _changeTasksPage(tracker, project, change),
+        steps: live ? _stepsOf(tracker, project) : const {},
+      ),
     );
   }
+
+  /// Opens the page a number of an item's fields names, pressed on its
+  /// plate (task 602).
+  void _openFieldPage(Uri address) => unawaited(widget.links.open('$address'));
 
   /// The button of the views of the tasks in progress, on their tab.
   Widget? _projectAction(BuildContext context) {
@@ -1942,6 +1977,7 @@ class _CentrePagesState extends State<CentrePages> {
           window.setHeldEpicShown(key, group, path, shown: shown),
       doneFolded: window.layout.isHeldDoneFolded(key),
       onDoneFold: (folded) => window.setHeldDoneFolded(key, folded: folded),
+      onAddress: _openFieldPage,
       left: window.layout.sessionPanes[key]?.leftProjects ?? const {},
     );
   }
@@ -1975,10 +2011,13 @@ class _CentrePagesState extends State<CentrePages> {
   /// the entries of [filter] when one is given: from its tab and its menu
   /// there.
   void _showConversation(String key, {HistoryFilter? filter}) {
-    final drawer = widget.window.layout.historyDrawerOf(key);
+    final drawer = widget.window.historyDrawerOf(key);
     if (filter != null && filter != drawer.filter) _drawerPlaces.remove(key);
-    final next = drawer.copyWith(full: true, filter: filter ?? drawer.filter);
-    if (next != drawer) widget.window.setHistoryDrawerOf(key, next);
+    widget.window.setHistoryDrawerOf(
+      key,
+      drawer.copyWith(full: true, filter: filter ?? drawer.filter),
+      turned: true,
+    );
     _pressTab(key, null);
   }
 
@@ -1986,10 +2025,11 @@ class _CentrePagesState extends State<CentrePages> {
   /// shows it: from the tab, and from the question of permission on
   /// History's page (the owner's task 195).
   void _showConsole(String key) {
-    final drawer = widget.window.layout.historyDrawerOf(key);
-    if (drawer.full) {
-      widget.window.setHistoryDrawerOf(key, drawer.copyWith(full: false));
-    }
+    widget.window.setHistoryDrawerOf(
+      key,
+      widget.window.historyDrawerOf(key).copyWith(full: false),
+      turned: true,
+    );
     _pressTab(key, null);
   }
 
@@ -2041,6 +2081,8 @@ class _CentrePagesState extends State<CentrePages> {
       _tabs,
       _drawer,
       _panes,
+      // A session just started comes up, and its tab with it (task 565).
+      widget.window.held,
       _drawerColours,
       _epicTalks,
       _projectPages,
@@ -2079,7 +2121,7 @@ class _CentrePagesState extends State<CentrePages> {
           key != _keysAt &&
           shown == null &&
           _consoleArea.hasFocus &&
-          !(row != null && widget.window.layout.historyDrawerOf(key).full);
+          !(row != null && widget.window.historyDrawerOf(key).full);
       _keysAt = key;
       final column = Column(
         children: [
@@ -2151,111 +2193,125 @@ class _CentrePagesState extends State<CentrePages> {
                             alignment: Alignment.topLeft,
                             minWidth: consoles,
                             maxWidth: consoles,
-                            child: Focus(
-                              focusNode: _consoleArea,
-                              // The cards of the tasks the session holds, made
-                              // over the whole centre ([TrackerHeldCards]).
-                              child: SessionEndPlace(
-                                controller: controller,
-                                host: widget.host,
-                                ender: widget.ender,
-                                session: row,
-                                console: row == null ? null : _consoleOf(row),
-                                builder: (context, ending) => HistoryDrawer(
-                                  ending: ending,
-                                  keys: _historyKeys,
+                            child: ContentMeasured(
+                              // A page in a console's place, the settings or
+                              // a project's, is the window's own.
+                              contents:
+                                  _terminalShown(controller, conductor) !=
+                                      null ||
+                                  _consoleShown(controller, conductor) != null,
+                              child: Focus(
+                                focusNode: _consoleArea,
+                                // The cards of the tasks the session holds, made
+                                // over the whole centre ([TrackerHeldCards]).
+                                child: SessionEndPlace(
+                                  controller: controller,
+                                  host: widget.host,
+                                  ender: widget.ender,
                                   session: row,
-                                  place: widget.window.layout.historyDrawerOf(
-                                    key,
-                                  ),
-                                  onPlace: (place) => widget.window
-                                      .setHistoryDrawerOf(key, place),
-                                  read: controller.conversation,
-                                  onAnswerPicker: controller.answerPicker,
-                                  onDeclinePicker: controller.declinePicker,
-                                  onAnswerCodex: _answersCodex(row),
-                                  onCodexAnswersBack: _codexAnswersBack(row),
-                                  onAnswerPermission:
-                                      controller.answerPermission,
-                                  pickerDrafts: conductor.pickerDrafts,
-                                  promptDrafts: conductor.promptDrafts,
-                                  links: widget.links,
-                                  onOpenFile: key == null
-                                      ? null
-                                      : (path) => _openBeside(key, path),
-                                  conversationPlace: key == null
-                                      ? null
-                                      : _drawerPlaces[key],
-                                  onConversationPlace: key == null
-                                      ? null
-                                      : (place) => place == null
-                                            ? _drawerPlaces.remove(key)
-                                            : _drawerPlaces[key] = place,
-                                  trackerTasks: switch ((
-                                    widget.tracker,
-                                    folder,
-                                  )) {
-                                    (final tracker?, final cwd?)
-                                        when key != null =>
-                                      _SessionTasks(tracker, cwd, _openItem),
-                                    _ => null,
-                                  },
-                                  // The tasks it closed and let go of are its
-                                  // too (task 182): one held none now has some.
-                                  heldTasks: key == null ? null : _heldOf(key),
-                                  // The offers waiting on the items it holds
-                                  // or leads, under its prompt (task 219).
-                                  offers: switch (widget.tracker) {
-                                    final tracker? when key != null =>
-                                      _SessionOffers(
-                                        tracker,
-                                        _offerNotesOf(tracker),
-                                        _tabs.value[key]?.held ?? const [],
-                                        AppLocalizations.of(context)!,
-                                        _openItem,
-                                        session: key,
-                                        // Its edits of periodic tasks, held
-                                        // or not (task 334).
-                                        folder: folder,
-                                        proposed: (holder) =>
-                                            trackerHolderTabs(
-                                              holder,
-                                              controller.agentRows,
-                                              widget.conductor.shellTerminals,
-                                            )?.key ==
-                                            key,
-                                      ),
-                                    _ => null,
-                                  },
-                                  offersPlace: key == null
-                                      ? const OffersPlace()
-                                      : widget.window.layout.offersOf(key),
-                                  onOffersPlace: key == null
-                                      ? null
-                                      : (place) => widget.window.setOffersOf(
-                                          key,
-                                          place,
+                                  console: row == null ? null : _consoleOf(row),
+                                  builder: (context, ending) => HistoryDrawer(
+                                    ending: ending,
+                                    keys: _historyKeys,
+                                    session: row,
+                                    place: widget.window.historyDrawerOf(key),
+                                    turned: widget.window.hasTurned(key),
+                                    tabsKey: key,
+                                    onPlace: (place) => widget.window
+                                        .setHistoryDrawerOf(key, place),
+                                    read: controller.conversation,
+                                    onAnswerPicker: controller.answerPicker,
+                                    onDeclinePicker: controller.declinePicker,
+                                    onAnswerCodex: _answersCodex(row),
+                                    onCodexAnswersBack: _codexAnswersBack(row),
+                                    onAnswerPermission:
+                                        controller.answerPermission,
+                                    pickerDrafts: conductor.pickerDrafts,
+                                    promptDrafts: conductor.promptDrafts,
+                                    links: widget.links,
+                                    onOpenFile: key == null
+                                        ? null
+                                        : (path) => _openBeside(key, path),
+                                    conversationPlace: key == null
+                                        ? null
+                                        : _drawerPlaces[key],
+                                    onConversationPlace: key == null
+                                        ? null
+                                        : (place) => place == null
+                                              ? _drawerPlaces.remove(key)
+                                              : _drawerPlaces[key] = place,
+                                    trackerTasks: switch ((
+                                      widget.tracker,
+                                      folder,
+                                    )) {
+                                      (final tracker?, final cwd?)
+                                          when key != null =>
+                                        _SessionTasks(tracker, cwd, _openItem),
+                                      _ => null,
+                                    },
+                                    // The tasks it closed and let go of are its
+                                    // too (task 182): one held none now has some.
+                                    heldTasks: key == null
+                                        ? null
+                                        : _heldOf(key),
+                                    // The offers waiting on the items it holds
+                                    // or leads, under its prompt (task 219).
+                                    offers: switch (widget.tracker) {
+                                      final tracker? when key != null =>
+                                        _SessionOffers(
+                                          tracker,
+                                          _offerNotesOf(tracker),
+                                          _tabs.value[key]?.held ?? const [],
+                                          AppLocalizations.of(context)!,
+                                          _openItem,
+                                          session: key,
+                                          // Its edits of periodic tasks, held
+                                          // or not (task 334).
+                                          folder: folder,
+                                          proposed: (holder) =>
+                                              trackerHolderTabs(
+                                                holder,
+                                                controller.agentRows,
+                                                widget.conductor.shellTerminals,
+                                              )?.key ==
+                                              key,
                                         ),
-                                  onConsole: key == null
-                                      ? null
-                                      : () {
-                                          act(
-                                            const Act(
-                                              OwnerAction.tabOpen,
-                                              place: ActOf.conversation,
-                                              what: ActOf.console,
-                                            ),
-                                          );
-                                          _showConsole(key);
-                                        },
-                                  // Its console asking a question where its
-                                  // input line was, said over History's
-                                  // prompt (task 411); not a permission, whose
-                                  // question History shows with its answers.
-                                  question: key == null || row == null
-                                      ? null
-                                      : _question(key, row),
-                                  child: _shown(key, row, takesKeys: takesKeys),
+                                      _ => null,
+                                    },
+                                    offersPlace: key == null
+                                        ? const OffersPlace()
+                                        : widget.window.layout.offersOf(key),
+                                    onOffersPlace: key == null
+                                        ? null
+                                        : (place) => widget.window.setOffersOf(
+                                            key,
+                                            place,
+                                          ),
+                                    onConsole: key == null
+                                        ? null
+                                        : () {
+                                            act(
+                                              const Act(
+                                                OwnerAction.tabOpen,
+                                                place: ActOf.conversation,
+                                                what: ActOf.console,
+                                              ),
+                                            );
+                                            _showConsole(key);
+                                          },
+                                    // Its console asking a question where its
+                                    // input line was, said over History's
+                                    // prompt (task 411); not a permission, whose
+                                    // question History shows with its answers.
+                                    question: key == null || row == null
+                                        ? null
+                                        : _question(key, row),
+                                    child: _shown(
+                                      key,
+                                      row,
+                                      takesKeys: takesKeys,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -2281,16 +2337,18 @@ class _CentrePagesState extends State<CentrePages> {
                             }
                           else if (trackerNewTabOf(shown) case final made?)
                             switch (widget.tracker) {
-                              final tracker? => TrackerNewView(
-                                key: ValueKey(shown),
-                                book: tracker,
-                                path: shown,
-                                // The tab becomes the made item's, in its
-                                // place, shown or not by then.
-                                onMade: (ref) => widget.window.renameFileTab(
-                                  files!,
-                                  shown,
-                                  trackerTabPath(made.project, ref),
+                              final tracker? => ContentMeasured(
+                                child: TrackerNewView(
+                                  key: ValueKey(shown),
+                                  book: tracker,
+                                  path: shown,
+                                  // The tab becomes the made item's, in its
+                                  // place, shown or not by then.
+                                  onMade: (ref) => widget.window.renameFileTab(
+                                    files!,
+                                    shown,
+                                    trackerTabPath(made.project, ref),
+                                  ),
                                 ),
                               ),
                               null => const SizedBox.shrink(),
@@ -2303,22 +2361,24 @@ class _CentrePagesState extends State<CentrePages> {
                               listenable: _changesBook(shown, of: tabs),
                               builder: (context, _) {
                                 final changes = _changesShownOn(shown, tabs);
-                                return TaskChangesView(
-                                  book: changes.book,
-                                  comments: changes.comments,
-                                  links: widget.links,
-                                  stageName: changes.stageName,
-                                  listed: _changesListed,
-                                  pictureView: _pictureView,
-                                  onPictureView: widget.window.setPictureView,
-                                  onSpot: files == null
-                                      ? null
-                                      : (spot) => _pagePlaced(
-                                          files,
-                                          shown,
-                                          spot.place ?? 0,
-                                          spot.written,
-                                        ),
+                                return ContentMeasured(
+                                  child: TaskChangesView(
+                                    book: changes.book,
+                                    comments: changes.comments,
+                                    links: widget.links,
+                                    stageName: changes.stageName,
+                                    listed: _changesListed,
+                                    pictureView: _pictureView,
+                                    onPictureView: widget.window.setPictureView,
+                                    onSpot: files == null
+                                        ? null
+                                        : (spot) => _pagePlaced(
+                                            files,
+                                            shown,
+                                            spot.place ?? 0,
+                                            spot.written,
+                                          ),
+                                  ),
                                 );
                               },
                             )
@@ -2433,46 +2493,48 @@ class _CentrePagesState extends State<CentrePages> {
         final base = changes?.path == shown && tabs!.changes.contains(shown)
             ? changes!.base
             : null;
-        return MarkdownView(
-          path: shown,
-          document: document,
-          links: widget.links,
-          folder: _centreFolder(),
-          // An html file's source is code: its page is the other look.
-          plain: consoleLinkIsPlain(shown) || consoleLinkIsTabPage(shown),
-          language: consoleLinkIsTabPage(shown)
-              ? 'markup'
-              : codeLanguageOfPath(shown),
-          // A TLA+ file's switch: its symbols until its source is asked
-          // for.
-          symbols:
-              codeHasSymbols(codeLanguageOfPath(shown)) &&
-              !tabs!.sources.contains(shown) &&
-              base == null,
-          look: base != null
-              ? MdLook.changes
-              : consoleLinkIsPlain(shown) || tabs!.sources.contains(shown)
-              ? MdLook.source
-              : MdLook.text,
-          base: base,
-          place:
-              _places[shown]?.place ??
-              (consoleLinkIsTabPage(shown) ? null : tabs!.places[shown]),
-          placeLines: _places[shown]?.lines ?? 0,
-          jump: switch (_jump) {
-            (
-              key: final at,
-              path: final file,
-              :final line,
-              :final anchor,
-              :final number,
-            )
-                when at == files && file == shown =>
-              (line: line, anchor: anchor, number: number),
-            _ => null,
-          },
-          onPlace: (place, lines) => _placed(files!, shown, place, lines),
-          onDismiss: _escOn(files, shown),
+        return ContentMeasured(
+          child: MarkdownView(
+            path: shown,
+            document: document,
+            links: widget.links,
+            folder: _centreFolder(),
+            // An html file's source is code: its page is the other look.
+            plain: consoleLinkIsPlain(shown) || consoleLinkIsTabPage(shown),
+            language: consoleLinkIsTabPage(shown)
+                ? 'markup'
+                : codeLanguageOfPath(shown),
+            // A TLA+ file's switch: its symbols until its source is asked
+            // for.
+            symbols:
+                codeHasSymbols(codeLanguageOfPath(shown)) &&
+                !tabs!.sources.contains(shown) &&
+                base == null,
+            look: base != null
+                ? MdLook.changes
+                : consoleLinkIsPlain(shown) || tabs!.sources.contains(shown)
+                ? MdLook.source
+                : MdLook.text,
+            base: base,
+            place:
+                _places[shown]?.place ??
+                (consoleLinkIsTabPage(shown) ? null : tabs!.places[shown]),
+            placeLines: _places[shown]?.lines ?? 0,
+            jump: switch (_jump) {
+              (
+                key: final at,
+                path: final file,
+                :final line,
+                :final anchor,
+                :final number,
+              )
+                  when at == files && file == shown =>
+                (line: line, anchor: anchor, number: number),
+              _ => null,
+            },
+            onPlace: (place, lines) => _placed(files!, shown, place, lines),
+            onDismiss: _escOn(files, shown),
+          ),
         );
       },
     ),
@@ -2612,6 +2674,7 @@ class _CentrePagesState extends State<CentrePages> {
               // месте открывало эпик/задачу» (the owner, 2026-12-26, #541).
               onOpen: (number) =>
                   _openNumber(tracker.list(whole)?.project ?? whole, number),
+              onAddress: _openFieldPage,
               steps: _stepsOf(tracker, whole),
             );
           // How the work of the project's tracker goes (task 269).
@@ -3431,6 +3494,7 @@ final class _SessionHeld implements HeldTasks {
     required this.onShown,
     required this.doneFolded,
     required this.onDoneFold,
+    required this.onAddress,
     required this.left,
   });
 
@@ -3454,6 +3518,9 @@ final class _SessionHeld implements HeldTasks {
   /// Whether what the session closed is folded, and a press on its row.
   final bool doneFolded;
   final ValueChanged<bool> onDoneFold;
+
+  /// Opens the page a number of an item's important fields names.
+  final ValueChanged<Uri> onAddress;
 
   /// The projects where it held items or closed some
   /// ([SessionPanes.leftProjects]).
@@ -3578,6 +3645,7 @@ final class _SessionHeld implements HeldTasks {
       doneKept: null,
       doneFolded: doneFolded,
       onDoneFold: onDoneFold,
+      onAddress: onAddress,
       padding: padding,
     );
   }
@@ -3586,7 +3654,13 @@ final class _SessionHeld implements HeldTasks {
   String get said {
     final parts = _parts;
     if (parts.isEmpty) return '';
-    String line(TrackerItem item) => '${item.ref.written} ${item.title}';
+    // Its important fields too, which stand on its plate, and no others (task
+    // 599).
+    String line(TrackerBoardPart part, TrackerItem item) => [
+      item.ref.written,
+      ?trackerItemFields(words, part.list.workflow, item),
+      item.title,
+    ].join(' ');
     // The words drawn alone: a task another session renames in a folded group
     // must not let go of what the owner chose.
     bool drawn(
@@ -3601,15 +3675,15 @@ final class _SessionHeld implements HeldTasks {
       view.name,
       for (final part in parts) ...[
         for (final (:item, :entries) in part.places) ...[
-          line(item),
+          line(part, item),
           for (final entry in entries)
             ...switch (entry) {
               TrackerEpicTaskEntry(item: final task, :final under)
                   when drawn(part, item, under) =>
-                ['${under?.name} ${line(task)}'],
+                ['${under?.name} ${line(part, task)}'],
               TrackerArchivedTaskEntry(:final row, :final under)
                   when drawn(part, item, under) =>
-                ['${row.status?.name} #${row.number} ${row.title}'],
+                ['${row.status?.name} ${line(part, row.toItem())}'],
               _ => const <String>[],
             },
           for (final group in TrackerEpicGroup.values)
@@ -3617,7 +3691,7 @@ final class _SessionHeld implements HeldTasks {
               group.name,
         ],
         if (!doneFolded || !trackerDoneHasRow(parts, kept: null))
-          for (final done in _doneOf(part)) line(done.item),
+          for (final done in _doneOf(part)) line(part, done.item),
         if (book.archiveProblem(part.project) case final problem?)
           trackerRefusalReason(words, problem),
       ],

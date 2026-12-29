@@ -51,7 +51,7 @@ permissions:
 # different toolchain, not a moving one; bumping the version is a deliberate
 # act, made together with whatever it does to the goldens.
 env:
-  FLUTTER_VERSION: 3.50.0
+  FLUTTER_VERSION: 3.50.4
 
 jobs:
   # Linux is billed at a tenth of macOS, so asking "is there anything new?" here

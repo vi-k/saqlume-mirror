@@ -9,6 +9,7 @@ import '../../l10n/app_localizations.dart';
 import '../../project/git_ignore_offers.dart';
 import '../../project/git_watch.dart';
 import '../../shared/row_parts.dart';
+import '../../shared/window_measure.dart';
 import '../../tracker/todo_file.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_filter.dart';
@@ -187,8 +188,11 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
             BlockNote(start.says),
             Padding(
               // The words of the button start where the note's do.
-              padding: const EdgeInsets.only(
-                left: rowMarkWidth + rowMarkGap - _buttonRoom,
+              padding: EdgeInsets.only(
+                left:
+                    WindowMeasure.of(context)(rowMarkWidth) +
+                    rowMarkGap -
+                    _buttonRoom,
               ),
               child: TextButton(
                 key: const Key('tracker-start'),

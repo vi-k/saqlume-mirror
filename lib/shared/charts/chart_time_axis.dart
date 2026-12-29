@@ -31,16 +31,31 @@ TextStyle? chartLabelStyle(ThemeData theme, double? labelFontSize) =>
 /// That edge room at the size a chart actually writes in. A smaller label needs
 /// less of it, and one that kept the dashboard's room would drop marks the
 /// narrow column has the space to show.
-double chartEdgeRoom(double? labelFontSize) =>
+double chartEdgeRoom(
+  double? labelFontSize, [
+  TextScaler scaler = TextScaler.noScaling,
+]) =>
     chartEdgeRoomAtThemeSize *
     (labelFontSize ?? chartThemeLabelFontSize) /
-    chartThemeLabelFontSize;
+    chartThemeLabelFontSize *
+    chartLabelGrowth(labelFontSize, scaler);
+
+/// How many times larger than its own size [scaler] draws a label of the
+/// chart: the room the labels take beside and under the plot grows as they do.
+double chartLabelGrowth(double? labelFontSize, TextScaler scaler) {
+  final size = labelFontSize ?? chartThemeLabelFontSize;
+  return scaler.scale(size) / size;
+}
 
 /// The room under the plot for the clock: a line of that writing, plus the gap
 /// [SideTitleWidget] leaves above it. The default is the measured 22 the
 /// dashboard has always had, kept exact so its pictures do not move.
-double chartTimeInset(double? labelFontSize) =>
-    labelFontSize == null ? 22 : labelFontSize * 1.45 + 6;
+double chartTimeInset(
+  double? labelFontSize, [
+  TextScaler scaler = TextScaler.noScaling,
+]) =>
+    (labelFontSize == null ? 22 : labelFontSize * 1.45 + 6) *
+    chartLabelGrowth(labelFontSize, scaler);
 
 /// The step between clock labels for a window this long: the smallest of a few
 /// round steps that keeps the labels to [atMost] across.
@@ -76,14 +91,15 @@ AxisTitles chartTimeTitles({
   required AppLocalizations words,
   required bool show,
   required double? labelFontSize,
+  required TextScaler scaler,
   required Duration labelStep,
   required double width,
 }) {
-  final edgeRoom = chartEdgeRoom(labelFontSize);
+  final edgeRoom = chartEdgeRoom(labelFontSize, scaler);
   return AxisTitles(
     sideTitles: SideTitles(
       showTitles: show,
-      reservedSize: chartTimeInset(labelFontSize),
+      reservedSize: chartTimeInset(labelFontSize, scaler),
       interval: width <= 0 ? null : labelStep.inMilliseconds.toDouble(),
       // None on the edges, by the owner's word: a label on the edge was cut in
       // half. One near the edge is pulled inside instead, which the owner saw
@@ -114,6 +130,60 @@ AxisTitles chartTimeTitles({
     ),
   );
 }
+
+/// The vertical lines of a chart that names no clock times.
+typedef ChartTimeGrid = ({
+  /// Between two lines, from the local midnight the chart starts on.
+  Duration step,
+
+  /// Between two of the stronger ones; null for none.
+  Duration? emphasis,
+
+  /// The lines themselves, where no one step gives them; empty where [step]
+  /// does.
+  List<DateTime> marks,
+});
+
+/// The lines for a chart from [start] to [end]: a few round times of the
+/// owner's clock, however long it is (task 565).
+///
+/// Lines half a day or a day apart are found by the calendar and not by a
+/// step: a day the clocks change is 23 or 25 hours long, and every line
+/// after it would stand an hour off midnight.
+ChartTimeGrid chartTimeGrid(DateTime start, DateTime end) {
+  final span = end.difference(start);
+  ChartTimeGrid every(Duration step, {Duration? emphasis}) =>
+      (step: step, emphasis: emphasis, marks: const []);
+  if (span <= const Duration(hours: 2)) {
+    return every(
+      const Duration(minutes: 10),
+      emphasis: const Duration(minutes: 30),
+    );
+  }
+  if (span <= const Duration(hours: 6)) {
+    return every(const Duration(minutes: 30));
+  }
+  if (span <= const Duration(hours: 24)) return every(const Duration(hours: 2));
+  final hours = span <= const Duration(hours: 72) ? 12 : 24;
+  final first = start.toLocal();
+  final marks = <DateTime>[];
+  for (var index = 0; ; index += 1) {
+    final mark = DateTime(first.year, first.month, first.day, index * hours);
+    if (!mark.isBefore(end)) break;
+    if (mark.isAfter(start)) marks.add(mark);
+  }
+  return (step: Duration(hours: hours), emphasis: null, marks: marks);
+}
+
+/// [marks] as lines of a chart, drawn as [chartTimeGridLine] draws its own.
+List<VerticalLine> chartTimeMarks(ThemeData theme, List<DateTime> marks) => [
+  for (final mark in marks)
+    VerticalLine(
+      x: mark.millisecondsSinceEpoch.toDouble(),
+      color: theme.colorScheme.outlineVariant,
+      strokeWidth: 1,
+    ),
+];
 
 /// Vertical clock lines, with optional emphasis on round local-time marks.
 FlLine chartTimeGridLine({

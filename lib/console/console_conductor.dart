@@ -6,6 +6,7 @@ import 'package:xterm2/xterm.dart' show TerminalStyle;
 
 import '../core/model/agent_session.dart';
 import '../core/model/routine_task.dart';
+import '../core/model/window_values.dart';
 import '../launch/new_session_rules.dart' show absoluteFolder;
 import '../tracker/tracker_drafts.dart';
 import '../tracker/tracker_task_view.dart' show trackerPasteFolder;
@@ -15,6 +16,7 @@ import 'console_launch.dart';
 import 'console_metrics.dart';
 import 'console_palette.dart';
 import 'console_session.dart';
+import 'held_sends.dart';
 import 'job_removal.dart';
 import 'picker_drafts.dart';
 import 'project_history.dart';
@@ -55,16 +57,21 @@ final class TerminalSpot extends ShellSpot {
 final class ConsoleConductor extends ChangeNotifier {
   ConsoleConductor({
     required this._runtime,
-    this._limit = 10,
+    this._keptOpen,
     this._settling = const Duration(seconds: 10),
     this._holds,
     this._centre = const Size(720, 600),
   }) {
     routineRuns.addListener(_routineRunsChanged);
+    _keptOpen?.addListener(_keepWithin);
   }
 
   final ConsoleRuntime _runtime;
-  final int _limit;
+
+  /// How many consoles stay open, as the owner has it now
+  /// ([WindowNumber.consolesKept]).
+  final ValueListenable<int>? _keptOpen;
+  int get _limit => _keptOpen?.value ?? WindowNumber.consolesKept.byDefault;
 
   /// The kind of the owner's shell, the one every bottom terminal starts.
   ShellKind get shellKind => shellKindOf(_runtime.shells.shell);
@@ -99,6 +106,10 @@ final class ConsoleConductor extends ChangeNotifier {
   final bool Function(ConsoleSession console)? _holds;
 
   Size _centre;
+
+  /// The row of the session each console shows, by its id, as the last
+  /// snapshot had it: what is sent from its Conversation goes by it.
+  final _rowIds = Expando<String>();
 
   final _consoles = <ConsoleSession>[];
 
@@ -945,6 +956,11 @@ final class ConsoleConductor extends ChangeNotifier {
   /// links are read from that job's folder.
   void follow(List<AgentSession>? rows) {
     if (rows == null) return;
+    // The first of a job's rows, as its Conversation is drawn by.
+    final rowOf = {for (final row in rows.reversed) ?row.jobId: row.id};
+    for (final console in _consoles) {
+      _rowIds[console] = rowOf[console.showing ?? console.job];
+    }
     for (final console in [..._consoles]) {
       final tty = console.tty;
       if (tty == null || !_isAlive(console)) continue;
@@ -1047,15 +1063,26 @@ final class ConsoleConductor extends ChangeNotifier {
     return console;
   }
 
-  /// Room for one more within [_limit] live consoles, made by letting go of
-  /// the live console shown longest ago that is neither shown, nor held, nor
-  /// keeps words for a session coming up, nor a launch with no job yet, nor brought up by [wake] and held by it
-  /// still. A
-  /// closed or failed one is a placeholder that goes by itself once out of
-  /// sight, and keeps no live console from staying. When there is none to let
-  /// go, the limit is passed this once.
-  void _makeRoom() {
-    while (_consoles.where(_isAlive).length >= _limit) {
+  /// Room for one more within [_limit] live consoles. When there is none to
+  /// let go, the limit is passed this once.
+  void _makeRoom() => _letOldestGo(within: _limit - 1);
+
+  /// Lets go at once of what a smaller [_limit] leaves over. What is held
+  /// stays, and goes when the next console opens.
+  void _keepWithin() {
+    final before = _consoles.length;
+    _letOldestGo(within: _limit);
+    if (_consoles.length != before) notifyListeners();
+  }
+
+  /// Leaves no more than [within] live consoles by letting go of the ones
+  /// shown longest ago that are neither shown, nor held, nor keep words of
+  /// the owner's that have not gone, nor a launch with no job yet, nor
+  /// brought up by [wake] and held by it still. A closed or failed one is a
+  /// placeholder that goes by itself once out of sight, and keeps no live
+  /// console from staying.
+  void _letOldestGo({required int within}) {
+    while (_consoles.where(_isAlive).length > within) {
       ConsoleSession? oldest;
       for (final console in _consoles) {
         if (!_isAlive(console) || identical(console, _shown)) continue;
@@ -1063,9 +1090,14 @@ final class ConsoleConductor extends ChangeNotifier {
         // foreign (task 278).
         if (console.isLaunching) continue;
         if (_waking.contains(console)) continue;
-        // What the owner sent it while its session comes up would go
-        // nowhere (task 572).
-        if (console.holdsWaking) continue;
+        // What the owner sent it while its session comes up, or while it
+        // asks a question, would go nowhere (tasks 572 and 565); so would
+        // what its Conversation counts down, or keeps for a compaction.
+        if (console.holdsUnsent) continue;
+        if (_rowIds[console] case final row?
+            when heldSends.holds(row) || heldSends.onTheWay(row).isNotEmpty) {
+          continue;
+        }
         if (_holds?.call(console) ?? _heldByItsBottom(console)) continue;
         if (oldest == null ||
             (_lastShown[console] ?? 0) < (_lastShown[oldest] ?? 0)) {
@@ -1073,6 +1105,7 @@ final class ConsoleConductor extends ChangeNotifier {
         }
       }
       if (oldest == null) return;
+      _runtime.note('console ${oldest.name}: over the $_limit kept open');
       _letGo(oldest);
     }
   }
@@ -1163,6 +1196,7 @@ final class ConsoleConductor extends ChangeNotifier {
 
   @override
   void dispose() {
+    _keptOpen?.removeListener(_keepWithin);
     for (final console in _consoles) {
       console.removeListener(_changed);
     }

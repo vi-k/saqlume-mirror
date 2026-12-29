@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -35,7 +36,6 @@ exit "\${code:-0}"
     for (final script in [
       'land.sh',
       'landing_check.sh',
-      'old_locks.sh',
       'queue.sh',
       'show.sh',
       'native_inputs.sh',
@@ -282,15 +282,24 @@ exit "$code"
       FileSystemEntity.typeSync('${root.path}/$path') !=
       FileSystemEntityType.notFound;
 
-  /// The locks of the old scripts taken now.
-  List<String> get locks => [
-    for (final lock in ['saqlume-show.lock', 'saqlume-window.lock'])
-      if (exists('copy/.git/$lock')) lock,
-  ];
-
-  /// The pid of the holder of [lock].
-  String lockedBy(String lock) =>
-      read('copy/.git/$lock/holder').split(' ').first;
+  /// The pid of the show whose turn it is. The subshells of the script say its
+  /// command line too, so it is the one no other of them started.
+  int get turnPid {
+    final list = Process.runSync('ps', ['-axww', '-o', 'pid=,ppid=,command=']);
+    final turns = {
+      for (final line in const LineSplitter().convert('${list.stdout}'))
+        if (RegExp(r'^\s*(\d+)\s+(\d+)\s+(.*)$').firstMatch(line)
+            case final found?
+            when found[3]!.startsWith(
+              RegExp(
+                '\\S*bash \\S*${RegExp.escape(copy.path)}'
+                '/scripts/show\\.sh --turn ',
+              ),
+            ))
+          int.parse(found[1]!): int.parse(found[2]!),
+    };
+    return turns.keys.singleWhere((pid) => !turns.containsKey(turns[pid]));
+  }
 
   /// Bash that says it is at [name] and stays there till [open] is called.
   String gate(String name) =>

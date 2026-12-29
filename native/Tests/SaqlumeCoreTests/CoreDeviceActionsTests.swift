@@ -582,7 +582,7 @@ final class RunLog: @unchecked Sendable {
 
     private let lock = NSLock()
     private var recorded: [Call] = []
-    private let answer: Data?
+    private var answer: Data?
     private let outcome: CommandOutcome
     private let error: (any Error)?
 
@@ -598,13 +598,17 @@ final class RunLog: @unchecked Sendable {
 
     var calls: [Call] { lock.withLock { recorded } }
 
+    /// Any other answer, as the tool would write it.
+    func say(_ said: Data) { lock.withLock { answer = said } }
+
     var run: CoreDeviceActions.Run {
         { [self] binary, arguments, timeout in
-            lock.withLock {
+            let said = lock.withLock {
                 recorded.append(Call(binary: binary.path, arguments: arguments, timeout: timeout))
+                return answer
             }
             if let error { throw error }
-            if let answer,
+            if let answer = said,
                let flag = arguments.firstIndex(of: "--json-output"),
                arguments.indices.contains(flag + 1) {
                 try answer.write(to: URL(fileURLWithPath: arguments[flag + 1]))
@@ -624,6 +628,7 @@ final class ListingLog: @unchecked Sendable {
     private var answer: Data?
     private var outcome = CommandOutcome(exitStatus: 0, standardError: "")
     private var timingOut = false
+    private var meanwhile: (@Sendable () -> Void)?
 
     /// `available` by UDID, as the tool would list those devices.
     init(_ devices: [String: Bool]) throws {
@@ -646,6 +651,12 @@ final class ListingLog: @unchecked Sendable {
         lock.withLock { answer = said }
     }
 
+    /// Any other answer, as the tool would print it.
+    func say(answer said: Data) { lock.withLock { answer = said } }
+
+    /// What happens while the tool is asked, from now on.
+    func during(_ event: @escaping @Sendable () -> Void) { lock.withLock { meanwhile = event } }
+
     /// From now on the tool does not answer in time, as `simctl` did on a
     /// loaded Mac on 2026-11-06.
     func timeOut() {
@@ -654,10 +665,11 @@ final class ListingLog: @unchecked Sendable {
 
     var run: CoreDeviceActions.RunToFile {
         { [self] binary, arguments, output, timeout in
-            let (said, late) = lock.withLock {
+            let (said, late, event) = lock.withLock {
                 recorded.append(.init(binary: binary.path, arguments: arguments, timeout: timeout))
-                return (answer, timingOut)
+                return (answer, timingOut, meanwhile)
             }
+            event?()
             if late { throw BoundedCommandError.timedOut }
             try said?.write(to: output)
             return outcome

@@ -12,10 +12,10 @@ import 'chart_time_axis.dart';
 
 /// Processor use over as much of the recent past as saqlume actually has.
 ///
-/// The span is taken from the buckets rather than assumed. The helper thins a
-/// day into five-minute buckets, but a helper that started an hour ago has an
-/// hour of them, and an axis claiming a day under an hour of data would be the
-/// one lie a chart must not tell.
+/// The span is taken from the buckets unless the series says where it begins
+/// ([HostSeries.from]). The helper thins a day into five-minute buckets, but a
+/// helper that started an hour ago has an hour of them, and that hour drawn a
+/// day wide would be the one lie a chart must not tell.
 class MetricChart extends StatelessWidget {
   /// Processor use: the average of each bucket as the line, its peak as the
   /// band, coloured by the load rule's bands.
@@ -31,6 +31,7 @@ class MetricChart extends StatelessWidget {
     this.timeLabelStep,
     this.emphasizedTimeStep,
     this.timeGridStep = const Duration(hours: 1),
+    this.timeMarks = const [],
     this.labelFontSize,
     this.ribbon,
     this.floorRoom = defaultFloorRoom,
@@ -61,6 +62,7 @@ class MetricChart extends StatelessWidget {
     this.timeLabelStep,
     this.emphasizedTimeStep,
     this.timeGridStep = const Duration(hours: 1),
+    this.timeMarks = const [],
     this.labelFontSize,
     this.secondColour = coolColour,
     this.ribbon,
@@ -135,6 +137,10 @@ class MetricChart extends StatelessWidget {
 
   /// Maximum spacing of vertical lines, independent of clock labels.
   final Duration timeGridStep;
+
+  /// The vertical lines in place of those of [timeGridStep], where there are
+  /// any ([ChartTimeGrid.marks]).
+  final List<DateTime> timeMarks;
 
   final HostSeries series;
   final DateTime now;
@@ -218,7 +224,10 @@ class MetricChart extends StatelessWidget {
 
   /// The width of the numbers up the side on a chart that shows them, and
   /// nothing on one that does not.
-  double get leftInset => showValueLabels ? valueInset(valueLabel != null) : 0;
+  double leftInset([TextScaler scaler = TextScaler.noScaling]) =>
+      showValueLabels
+      ? valueInset(valueLabel != null) * chartLabelGrowth(labelFontSize, scaler)
+      : 0;
 
   /// The colour of the second reading — compressed memory.
   ///
@@ -253,11 +262,11 @@ class MetricChart extends StatelessWidget {
   static Color hotWords(Brightness ground) =>
       ground == Brightness.dark ? hotColour : const Color(0xFFD0271E);
 
-  /// Where the drawing begins: the oldest bucket the helper sent. The ribbon
-  /// under the chart is laid out against the same two moments, so they are
-  /// stated once.
+  /// Where the drawing begins: where the series does, or at the oldest bucket
+  /// the helper sent. The ribbon under the chart is laid out against the same
+  /// two moments, so they are stated once.
   static DateTime? windowStart(HostSeries series) =>
-      series.buckets.isEmpty ? null : series.buckets.first.start;
+      series.buckets.isEmpty ? null : series.from ?? series.buckets.first.start;
 
   /// The span the chart covers, which the caller states above it.
   static Duration span(HostSeries series, DateTime now) {
@@ -268,6 +277,7 @@ class MetricChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
     final words = AppLocalizations.of(context)!;
     if (series.buckets.isEmpty) {
       return SizedBox(
@@ -293,12 +303,16 @@ class MetricChart extends StatelessWidget {
     // axis. So the stops are worked out per piece, from that piece's range.
     // The band under the peak is fainter for calm load than for the two levels
     // that want looking at.
+    // Along time the line's extent is from its first point to its last, and
+    // the chart may begin days before it.
+    final firstPoint = series.buckets.first.start;
+    final lastPoint = series.buckets.last.start;
     final pressure = this.pressure;
     final band = pressure != null
         ? overTime(
             series: series.buckets,
-            start: start,
-            end: end,
+            start: firstPoint,
+            end: lastPoint,
             colourOf: (bucket) => _pressed(
               pressure(bucket),
               calm: calm.withValues(alpha: 0.14),
@@ -319,8 +333,8 @@ class MetricChart extends StatelessWidget {
     final line = pressure != null
         ? overTime(
             series: series.buckets,
-            start: start,
-            end: end,
+            start: firstPoint,
+            end: lastPoint,
             colourOf: (bucket) => _pressed(pressure(bucket), calm: calm),
           )
         : bands == null
@@ -339,6 +353,7 @@ class MetricChart extends StatelessWidget {
       // were a flash of orange at every refresh.
       duration: Duration.zero,
       _data(
+        scaler: scaler,
         theme: theme,
         words: words,
         start: start,
@@ -357,7 +372,10 @@ class MetricChart extends StatelessWidget {
       child: ChartCursor(
         start: start,
         end: end,
-        insets: EdgeInsets.only(left: leftInset, bottom: _clockRoom),
+        insets: EdgeInsets.only(
+          left: leftInset(scaler),
+          bottom: _clockRoom(scaler),
+        ),
         valuesAt: (at) {
           final mean = chartLineValueAt(averages, at);
           if (mean == null) return const [];
@@ -386,9 +404,9 @@ class MetricChart extends StatelessWidget {
                   // its thickness is inside the drawing — a line centred on the
                   // last row of pixels would lose half of itself to the edge.
                   Positioned(
-                    left: leftInset,
+                    left: leftInset(scaler),
                     right: 0,
-                    bottom: _clockRoom,
+                    bottom: _clockRoom(scaler),
                     height: ribbonHeight,
                     child: ribbon,
                   ),
@@ -399,6 +417,7 @@ class MetricChart extends StatelessWidget {
   }
 
   LineChartData _data({
+    required TextScaler scaler,
     required ThemeData theme,
     required AppLocalizations words,
     required DateTime start,
@@ -447,7 +466,7 @@ class MetricChart extends StatelessWidget {
           strokeWidth: 1,
         ),
         // Finer lines share the labels' local-midnight baseline.
-        drawVerticalLine: true,
+        drawVerticalLine: timeMarks.isEmpty,
         verticalInterval: (timeGridStep < labelStep ? timeGridStep : labelStep)
             .inMilliseconds
             .toDouble(),
@@ -457,6 +476,10 @@ class MetricChart extends StatelessWidget {
           start: start,
           emphasisStep: emphasizedTimeStep,
         ),
+      ),
+      extraLinesData: ExtraLinesData(
+        extraLinesOnTop: false,
+        verticalLines: chartTimeMarks(theme, timeMarks),
       ),
       borderData: FlBorderData(show: false),
       titlesData: FlTitlesData(
@@ -468,7 +491,7 @@ class MetricChart extends StatelessWidget {
             interval: 25,
             // Wider for a number with a unit after it than for a percentage:
             // «32 GB» does not fit where «75%» does.
-            reservedSize: valueInset(valueLabel != null),
+            reservedSize: leftInset(scaler),
             // The axis is drawn a point above the ceiling so the grid line at
             // the ceiling is not clipped, and that point brought a second
             // number with it: fl_chart labels the maximum as well as every step
@@ -490,6 +513,7 @@ class MetricChart extends StatelessWidget {
           words: words,
           show: showTimeLabels,
           labelFontSize: labelFontSize,
+          scaler: scaler,
           labelStep: labelStep,
           width: width,
         ),
@@ -557,7 +581,8 @@ class MetricChart extends StatelessWidget {
 
   /// The room under the plot that the clock takes, and nothing when the chart
   /// carries no clock.
-  double get _clockRoom => showTimeLabels ? chartTimeInset(labelFontSize) : 0;
+  double _clockRoom(TextScaler scaler) =>
+      showTimeLabels ? chartTimeInset(labelFontSize, scaler) : 0;
 
   /// The stretches of the window the series actually measured, as shares of its
   /// width, in the order they happened.
@@ -733,7 +758,7 @@ class MetricChart extends StatelessWidget {
     _ => calm,
   };
 
-  /// The colour the line is drawn in at its right end, by the same rules
+  /// The colour the line is drawn in at [last], its right end, by the same rules
   /// [banded] and [overTime] draw the whole of it by: the memory chart's by
   /// [pressure] in the last bucket, the processor's by its average there
   /// against [bands], and [calm] for a chart coloured by neither or with
@@ -741,13 +766,12 @@ class MetricChart extends StatelessWidget {
   /// beside the name reads as the line's own; on a light [ground] in the words'
   /// deeper shades ([warmWords], [hotWords]).
   static Color endColour({
-    required HostSeries series,
+    required HostSeriesBucket? last,
     required Color calm,
     required Brightness ground,
     LoadBands? bands,
     MemoryPressureLevel? Function(HostSeriesBucket bucket)? pressure,
   }) {
-    final last = series.buckets.lastOrNull;
     if (last == null) return calm;
     if (pressure != null) {
       return pressureColour(pressure(last), calm: calm, ground: ground);

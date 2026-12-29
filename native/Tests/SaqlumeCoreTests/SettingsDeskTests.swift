@@ -86,6 +86,34 @@ final class SettingsDeskTests: XCTestCase {
         XCTAssertEqual([next[.leaseTerm], next[.leaseLongest]], [60, 60])
     }
 
+    /// Task 565: 12 hours of charts with 6 kept went together before the two
+    /// were a pair.
+    func testChartsLongerThanWasKeptKeepTheirLengthAfterAnUpdate() async throws {
+        let (span, kept) = ("panel.charts_span", "history.samples_hours")
+        var journal = SettingsJournal(data: data)
+        for (key, value) in [(span, 12), (kept, 6)] {
+            try journal.add(SettingChange(at: clock.now, key: key, was: nil, now: .integer(value), by: .file))
+        }
+        try edit("# mine\n\(span) = 12\n\(kept) = 6 # enough\n")
+        let first = desk()
+        XCTAssertEqual(try onDisk(), "# mine\n\(span) = 12\n\(kept) = 12  # enough\n")
+        let values = await first.values
+        XCTAssertEqual([values.value(of: span), values.value(of: kept)], [.integer(12), .integer(12)])
+        let problems = await first.problems
+        XCTAssertNil(problems)
+        let last = await first.journal.changes.last
+        XCTAssertEqual(last?.key, kept)
+        XCTAssertEqual(last?.by, .moved)
+        XCTAssertEqual([last?.was, last?.now], [.integer(6), .integer(12)])
+
+        // Written so since, it is a mistake like any other.
+        try edit("\(span) = 24\n\(kept) = 6\n")
+        let second = desk()
+        XCTAssertEqual(try onDisk(), "\(span) = 24\n\(kept) = 6\n")
+        let told = await second.problems
+        XCTAssertEqual(told?.kind, "against")
+    }
+
     /// «надо автоматически рассчитывать вторую величину, если она не указана»
     /// (the owner, 2026-12-27).
     func testTheHalfTheFileDoesNotNameGoesByTheOther() async throws {

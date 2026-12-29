@@ -35,13 +35,15 @@ struct SettingsProblems: Codable, Equatable, Sendable {
                 kind = "steps"
                 (from, to) = (Double(range.lowerBound), Double(range.upperBound))
                 self.step = step
-            case let .parts(names, _):
+            case let .parts(names):
                 kind = "parts"
                 options = names
             case let .chartRows(charts, rows):
                 kind = "chart_rows"
                 options = charts
                 to = Double(rows.count)
+            case .logins: kind = "logins"
+            case .colours: kind = "colours"
             case .shortcut: kind = "shortcut"
             }
         }

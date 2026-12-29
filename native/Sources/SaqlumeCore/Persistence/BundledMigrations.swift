@@ -642,5 +642,32 @@ CREATE TABLE device_lease_queue (
 
 PRAGMA user_version = 27;
 """#,
+        // 028_device_lease_any_of.sql
+        28: #"""
+-- Which devices a session waits for any one of (task 549).
+--
+-- A session that will do with any of several stands in the queue of each. The
+-- places of one such request carry the same list: the keys of the devices it
+-- named, this one among them, as a JSON array in the order named. Null is a
+-- place of a session that waits for this device alone, which every row from
+-- before is. A list that does not read is read as null: the place stands.
+ALTER TABLE device_lease_queue ADD COLUMN among TEXT;
+
+PRAGMA user_version = 28;
+"""#,
+        // 029_device_lease_furthest.sql
+        29: #"""
+-- How far a lease can be extended while others wait for the device (task 601).
+--
+-- While somebody waits, the holder can move the end of its lease by an hour in
+-- all, at once or in parts. This is the moment past which the end does not go:
+-- written at the first such extension, so that neither another one nor a
+-- restart gives a second hour, and at the end the owner cut the lease to when
+-- they asked for the device back. Null, which every row from before is, means
+-- an hour past `until`.
+ALTER TABLE device_leases ADD COLUMN furthest REAL;
+
+PRAGMA user_version = 29;
+"""#,
     ]
 }

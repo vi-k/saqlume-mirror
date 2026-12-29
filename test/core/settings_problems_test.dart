@@ -74,6 +74,19 @@ void main() {
     );
   });
 
+  test('colours: what they may be', () {
+    expect(
+      body({
+        'kind': 'not_allowed',
+        'key': 'queues.colours',
+        'found': '["plaid ~/work#main"]',
+        'kept': '[]',
+        'allowed': {'kind': 'colours'},
+      }),
+      contains('is a list like ["blue processes"], a colour, a space and'),
+    );
+  });
+
   /// Task 564: two lines name one shortcut.
   test('a shortcut another has, and what one may be', () {
     Map<String, Object?> taken(String kept) => {

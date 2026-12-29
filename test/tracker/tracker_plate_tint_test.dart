@@ -459,6 +459,7 @@ Future<void> _conversation(
             doneKept: null,
             doneFolded: false,
             onDoneFold: (_) {},
+            onAddress: (_) {},
             parts: [
               (
                 project: _project,

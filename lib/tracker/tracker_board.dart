@@ -59,6 +59,7 @@ class TrackerBoard extends StatefulWidget {
     required this.doneKept,
     required this.doneFolded,
     required this.onDoneFold,
+    required this.onAddress,
     this.none,
     this.padding = EdgeInsets.zero,
   });
@@ -80,6 +81,10 @@ class TrackerBoard extends StatefulWidget {
   /// ([trackerDoneHasRow]), and a press on that.
   final bool doneFolded;
   final ValueChanged<bool> onDoneFold;
+
+  /// Opens the page a number of an item's important fields names, on its
+  /// plate (task 602).
+  final ValueChanged<Uri> onAddress;
 
   /// What stands over the foot with nothing in progress; nothing when null.
   final Widget? none;
@@ -137,6 +142,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
             view: widget.view,
             folds: part.folds,
             onOpen: part.onOpen,
+            onAddress: widget.onAddress,
             steps: part.steps,
             stages: _stages[part.project] ??= {},
           ),

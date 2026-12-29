@@ -28,7 +28,8 @@ import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/session_end_card.dart' show SessionEndCard;
 import 'package:saqlume/console/session_heading.dart';
-import 'package:saqlume/console/session_words.dart' show heldTaskWords;
+import 'package:saqlume/console/session_words.dart'
+    show SessionStatusLine, heldTaskWords;
 import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/shell_view.dart';
 import 'package:saqlume/core/ipc/routine_calls.dart';
@@ -63,7 +64,6 @@ import 'package:saqlume/project/git_presence.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/shared/charts/machine_lanes.dart' show thermalFairWords;
 import 'package:saqlume/shared/charts/metric_chart.dart';
-import 'package:saqlume/shared/whole_items_row.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
     show
         TrackerMode,
@@ -87,6 +87,7 @@ import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/saqlume_window.dart';
 import 'package:saqlume/window/source_tab_offer.dart';
 import 'package:saqlume/window/status_bar.dart';
+import 'package:saqlume/window/status_bar_row.dart';
 import 'package:saqlume/window/stop_switcher.dart';
 import 'package:saqlume/window/tab_rail.dart';
 import 'package:saqlume/window/tracker_tab_offer.dart';
@@ -2727,7 +2728,7 @@ void main() {
     expect(drawn.left, window.left);
     expect(drawn.right, window.right);
     expect(drawn.bottom, window.bottom);
-    expect(drawn.height, WindowStatusBar.height);
+    expect(drawn.height, 1 + SessionStatusLine.height);
     for (final area in ['window-left', 'window-centre', 'window-right']) {
       expect(
         tester.getRect(find.byKey(Key(area))).bottom,
@@ -3143,8 +3144,8 @@ void main() {
     await openWithSession(tester, size: const Size(1400, 900));
     expect(
       tester
-          .renderObject<RenderWholeItemsRow>(find.byType(WholeItemsRow))
-          .shownCount,
+          .renderObject<RenderStatusBarRow>(find.byType(StatusBarRow))
+          .shownOf(StatusBarLeave.first),
       1,
     );
     final limits = find.byKey(const ValueKey('status-bar-limits'));
@@ -3219,8 +3220,8 @@ void main() {
     expect(limits, findsNWidgets(3));
     expect(
       tester
-          .renderObject<RenderWholeItemsRow>(find.byType(WholeItemsRow))
-          .shownCount,
+          .renderObject<RenderStatusBarRow>(find.byType(StatusBarRow))
+          .shownOf(StatusBarLeave.first),
       3,
     );
     // In the helper's order, the shared login first, each named.
@@ -3259,8 +3260,8 @@ void main() {
     expect(limits, findsNWidgets(2));
     expect(
       tester
-          .renderObject<RenderWholeItemsRow>(find.byType(WholeItemsRow))
-          .shownCount,
+          .renderObject<RenderStatusBarRow>(find.byType(StatusBarRow))
+          .shownOf(StatusBarLeave.first),
       2,
       reason: 'both shown, not only in the tree',
     );
@@ -3278,21 +3279,19 @@ void main() {
       size: const Size(1700, 900),
     );
     expect(tester.takeException(), isNull, reason: 'no overflow');
-    final row = tester.renderObject<RenderWholeItemsRow>(
-      find.byType(WholeItemsRow),
+    final row = tester.renderObject<RenderStatusBarRow>(
+      find.byType(StatusBarRow),
     );
-    expect(row.shownCount, inInclusiveRange(1, 2));
+    expect(row.shownOf(StatusBarLeave.first), inInclusiveRange(1, 2));
     final line = tester.getRect(
       find.byKey(const ValueKey('session-status-line')),
     );
-    final limits = tester.getRect(find.byType(WholeItemsRow));
-    final room =
-        tester
-            .getRect(find.byKey(const ValueKey('status-bar-incidents')))
-            .left -
-        line.left;
+    final end = tester
+        .getRect(find.byKey(const ValueKey('status-bar-incidents')))
+        .left;
+    final room = end - line.left;
     expect(
-      limits.width,
+      end - line.right,
       lessThanOrEqualTo(room * 2 / 3),
       reason: 'two thirds of the session\'s line, the gap and the limits',
     );
@@ -3301,15 +3300,10 @@ void main() {
       greaterThanOrEqualTo(room / 3 - 12 - 0.5),
       reason: 'the session\'s line keeps its third, less the gap',
     );
-    // The first login stands at the row's start.
-    expect(
-      tester.getRect(find.textContaining('shared 5')).left,
-      greaterThan(limits.left),
-    );
-    expect(
-      tester.getRect(find.textContaining('shared 5')).right,
-      lessThanOrEqualTo(limits.right),
-    );
+    // The first login stands first.
+    final shared = tester.getRect(find.textContaining('shared 5'));
+    expect(shared.left, greaterThan(line.right));
+    expect(shared.right, lessThan(end));
   });
 
   /// With no session's line beside them, nothing keeps the limits to two
@@ -3329,19 +3323,18 @@ void main() {
     );
     expect(tester.takeException(), isNull, reason: 'no overflow');
     expect(find.byKey(const ValueKey('session-status-line')), findsNothing);
-    final row = tester.renderObject<RenderWholeItemsRow>(
-      find.byType(WholeItemsRow),
+    final row = tester.renderObject<RenderStatusBarRow>(
+      find.byType(StatusBarRow),
     );
-    expect(row.shownCount, 3);
-    final room =
-        tester
-            .getRect(find.byKey(const ValueKey('status-bar-incidents')))
-            .left -
-        tester.getRect(find.byKey(const ValueKey('window-status-bar'))).left -
-        8;
+    expect(row.shownOf(StatusBarLeave.first), 3);
+    final end = tester
+        .getRect(find.byKey(const ValueKey('status-bar-incidents')))
+        .left;
     expect(
-      row.size.width,
-      greaterThan(room * 2 / 3),
+      end - tester.getRect(find.textContaining('shared 5')).left,
+      greaterThan(
+        (end - tester.getRect(find.byType(StatusBarRow)).left) * 2 / 3,
+      ),
       reason: 'the case needs more than two thirds of the room',
     );
   });
@@ -3469,6 +3462,95 @@ void main() {
     );
   });
 
+  /// Task 565: the owner says what order the right end stands in, and may
+  /// leave out the limits of one login.
+  testWidgets('the status bar\'s right end stands in the owner\'s order', (
+    tester,
+  ) async {
+    final opened = await openWithSession(
+      tester,
+      logins: ['c1', 'c2'],
+      size: const Size(3000, 900),
+    );
+    double left(Finder what) => tester.getRect(what).left;
+    double at(String key) => left(find.byKey(ValueKey('status-bar-$key')));
+    expect(left(find.textContaining('c2 5')), lessThan(at('incidents')));
+    expect(at('incidents'), lessThan(at('cpu')));
+
+    opened.window.setSessionHeading(
+      SessionHeading(
+        items: const [
+          (item: StatusBarItem.processor, shown: true),
+          (item: StatusBarItem.helper, shown: true),
+          (item: StatusBarItem.limits, shown: true),
+          (item: StatusBarItem.incidents, shown: true),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(at('cpu'), lessThan(at('helper')));
+    expect(at('helper'), lessThan(left(find.textContaining('c1 5'))));
+    expect(
+      left(find.textContaining('c1 5')),
+      lessThan(left(find.textContaining('c2 5'))),
+    );
+    expect(left(find.textContaining('c2 5')), lessThan(at('incidents')));
+  });
+
+  testWidgets('the status bar\'s menu takes the limits of one login off, the '
+      'shared one apart from .claude-shared, and a new one stands', (
+    tester,
+  ) async {
+    Map<String, Object?> snapshot(List<String?> logins) => snapshotJson(
+      agents: [
+        agentSessionJson(name: 'kj', vendor: 'claude', jobId: '975e0f1b'),
+      ],
+      rateLimits: [for (final login in logins) _limitsJson(login)],
+    );
+    final limits = find.byKey(const ValueKey('status-bar-limits'));
+    Finder row(String name) => find.byKey(ValueKey('status-bar-account-$name'));
+    final opened = await openWithSession(tester, size: const Size(4000, 900));
+    Future<void> press(Finder what) async {
+      await tester.tap(what);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(
+      find.byKey(const ValueKey('window-status-bar')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(row('c1'), findsNothing, reason: 'one login has nothing to choose');
+
+    helper.publish(snapshot([null, 'c1', 'shared']));
+    await tester.pumpAndSettle();
+    // The menu is built anew with its next press or opening.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('window-status-bar')),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    expect(limits, findsNWidgets(3));
+    await press(row('/shared'));
+    expect(limits, findsNWidgets(2), reason: '.claude-shared stays');
+    expect(opened.window.layout.sessionHeading.hiddenAccounts, ['/shared']);
+
+    helper.publish(snapshot([null, 'c1', 'c7', 'shared']));
+    await tester.pumpAndSettle();
+    expect(limits, findsNWidgets(3), reason: 'c7, never seen before');
+
+    // With Claude's limits off as a whole a login's row waits.
+    await press(find.byKey(const ValueKey('status-bar-item-limits')));
+    expect(limits, findsNothing);
+    await press(row('/shared'));
+    expect(opened.window.layout.sessionHeading.hiddenAccounts, ['/shared']);
+    await press(find.byKey(const ValueKey('status-bar-item-limits')));
+    await press(row('/shared'));
+    expect(limits, findsNWidgets(4));
+  });
+
   /// No login fits: the machine's items keep their room after the session's
   /// line, and no more.
   testWidgets('the status bar keeps the room before the machine\'s items when '
@@ -3478,8 +3560,8 @@ void main() {
     await openWithSession(tester);
     expect(
       tester
-          .renderObject<RenderWholeItemsRow>(find.byType(WholeItemsRow))
-          .shownCount,
+          .renderObject<RenderStatusBarRow>(find.byType(StatusBarRow))
+          .shownOf(StatusBarLeave.first),
       0,
     );
     expect(
@@ -3488,15 +3570,6 @@ void main() {
               .getRect(find.byKey(const ValueKey('session-status-line')))
               .right,
       moreOrLessEquals(12),
-    );
-    expect(find.text('  ·  '), findsWidgets);
-    expect(
-      find.descendant(
-        of: find.byType(WholeItemsRow),
-        matching: find.text('  ·  '),
-      ),
-      findsOneWidget,
-      reason: 'the tail, in the tree but not shown',
     );
   });
 
@@ -3511,10 +3584,10 @@ void main() {
           .showing(DashboardSection.alerts, job: '975e0f1b')
           .withSessionHeading(
             SessionHeading(
-              hiddenItems: {
+              items: [
                 for (final item in StatusBarItem.values)
-                  if (item != StatusBarItem.limits) item,
-              },
+                  (item: item, shown: item == StatusBarItem.limits),
+              ],
             ),
           ),
       snapshot: snapshotJson(
@@ -3532,8 +3605,8 @@ void main() {
     );
     expect(
       tester
-          .renderObject<RenderWholeItemsRow>(find.byType(WholeItemsRow))
-          .shownCount,
+          .renderObject<RenderStatusBarRow>(find.byType(StatusBarRow))
+          .shownOf(StatusBarLeave.first),
       0,
     );
     expect(
@@ -3554,10 +3627,10 @@ void main() {
       size: const Size(3000, 900),
     );
     final card = find.byKey(const ValueKey('status-bar-limits-card'));
-    final row = tester.renderObject<RenderWholeItemsRow>(
-      find.byType(WholeItemsRow),
+    final row = tester.renderObject<RenderStatusBarRow>(
+      find.byType(StatusBarRow),
     );
-    expect(row.shownCount, 2);
+    expect(row.shownOf(StatusBarLeave.first), 2);
     final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await pointer.addPointer(location: Offset.zero);
     addTearDown(pointer.removePointer);
@@ -3570,12 +3643,12 @@ void main() {
 
     // The window narrows until only c1 fits.
     var width = 3000.0;
-    while (row.shownCount == 2) {
+    while (row.shownOf(StatusBarLeave.first) == 2) {
       width -= 50;
       tester.view.physicalSize = Size(width, 900);
       await tester.pump();
     }
-    expect(row.shownCount, 1);
+    expect(row.shownOf(StatusBarLeave.first), 1);
     await tester.pump();
     expect(card, findsNothing);
     expect(tester.takeException(), isNull);
@@ -3702,9 +3775,10 @@ void main() {
     await tester.tap(item);
     await tester.pumpAndSettle();
     expect(limits, findsNothing);
-    expect(opened.window.layout.sessionHeading.toJson()['hidden_items'], [
-      'limits',
-    ]);
+    expect(
+      opened.window.layout.sessionHeading.shownItems.toSet(),
+      StatusBarItem.values.toSet().difference({StatusBarItem.limits}),
+    );
     await tester.tap(item);
     await tester.pumpAndSettle();
     expect(limits, findsOneWidget);
@@ -3850,9 +3924,10 @@ void main() {
       await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(item, findsNothing);
-      expect(opened.window.layout.sessionHeading.toJson()['hidden_items'], [
-        'trackerSaving',
-      ]);
+      expect(
+        opened.window.layout.sessionHeading.shownItems,
+        StatusBarItem.values.skip(1),
+      );
       await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(item, findsOneWidget);
@@ -3863,11 +3938,16 @@ void main() {
     testWidgets('a narrow window drops the limits before it, and it before '
         "the session's line", (tester) async {
       await openWithSaving(tester, size: const Size(1000, 900));
-      expect(item, findsOneWidget);
       expect(
         tester
-            .renderObject<RenderWholeItemsRow>(find.byType(WholeItemsRow))
-            .shownCount,
+            .renderObject<RenderStatusBarRow>(find.byType(StatusBarRow))
+            .shownOf(StatusBarLeave.last),
+        1,
+      );
+      expect(
+        tester
+            .renderObject<RenderStatusBarRow>(find.byType(StatusBarRow))
+            .shownOf(StatusBarLeave.first),
         0,
       );
     });
@@ -3876,7 +3956,12 @@ void main() {
       tester,
     ) async {
       await openWithSaving(tester, size: const Size(800, 900));
-      expect(item, findsNothing);
+      expect(
+        tester
+            .renderObject<RenderStatusBarRow>(find.byType(StatusBarRow))
+            .shownOf(StatusBarLeave.last),
+        0,
+      );
       expect(tester.takeException(), isNull);
     });
   });
@@ -3989,9 +4074,10 @@ void main() {
     await tester.tap(item);
     await tester.pumpAndSettle();
     expect(codex, findsNothing);
-    expect(opened.window.layout.sessionHeading.toJson()['hidden_items'], [
-      'codexLimits',
-    ]);
+    expect(
+      opened.window.layout.sessionHeading.shownItems.toSet(),
+      StatusBarItem.values.toSet().difference({StatusBarItem.codexLimits}),
+    );
   });
 
   testWidgets('the status bar names the session whose console the centre '

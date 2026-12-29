@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../panel/compact_block.dart' show HereRowGround, hereFrame, quieted;
 import '../panel/hover_card.dart';
+import '../shared/window_measure.dart';
 
 /// One row of [StopSwitcher]: a stop of Control-Tab as the list says it,
 /// its name in [colour] or in the panel's words where it has none, and
@@ -79,8 +80,9 @@ class _StopSwitcherState extends State<StopSwitcher> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients || widget.at < 0) return;
       final position = _scroll.position;
-      final top = widget.at * StopSwitcher.rowHeight;
-      final bottom = top + StopSwitcher.rowHeight;
+      final row = WindowMeasure.of(context)(StopSwitcher.rowHeight);
+      final top = widget.at * row;
+      final bottom = top + row;
       final shown = position.pixels;
       final seen = shown + position.viewportDimension;
       if (top < shown) {
@@ -109,6 +111,7 @@ class _StopSwitcherState extends State<StopSwitcher> {
     final style = theme.textTheme.bodySmall;
     final quiet = quieted(theme, style);
     final scale = MediaQuery.textScalerOf(context);
+    final measure = WindowMeasure.of(context);
     double wide(String text, TextStyle? style) {
       final painter = TextPainter(
         text: TextSpan(text: text, style: style),
@@ -137,7 +140,7 @@ class _StopSwitcherState extends State<StopSwitcher> {
     var widest = 0.0;
     for (final row in widget.rows) {
       final where = row.where == null ? 0.0 : 12 + wide(row.where!, quiet);
-      final width = StopSwitcher.signSide + 6 + named(row) + where;
+      final width = measure(StopSwitcher.signSide) + 6 + named(row) + where;
       if (width > widest) widest = width;
     }
     final want = widest + 2 * 8 + 2 * 12 + 2;
@@ -157,7 +160,7 @@ class _StopSwitcherState extends State<StopSwitcher> {
                     controller: _scroll,
                     shrinkWrap: true,
                     itemCount: widget.rows.length,
-                    itemExtent: StopSwitcher.rowHeight,
+                    itemExtent: measure(StopSwitcher.rowHeight),
                     itemBuilder: (context, index) {
                       final row = widget.rows[index];
                       final line = InkWell(
@@ -169,7 +172,7 @@ class _StopSwitcherState extends State<StopSwitcher> {
                           child: Row(
                             children: [
                               SizedBox.square(
-                                dimension: StopSwitcher.signSide,
+                                dimension: measure(StopSwitcher.signSide),
                                 child: FittedBox(child: row.sign),
                               ),
                               const SizedBox(width: 6),

@@ -61,6 +61,8 @@ CONSTANTS
     None,           \* «нет аренды», «нет передачи»
     MaxTerm,        \* defaultTerm (4 ч), он же самый длинный срок в модели
     Claim,          \* claim (10 мин): телефон, отданный из очереди
+    Extra,          \* queuedExtension (час): на сколько держатель может
+                    \* сдвинуть конец, пока телефон ждут (задача 601)
     Grace,          \* handoverGrace (5 мин)
     GoneGrace,      \* goneGrace (5 мин): сколько держатель может пропадать
     WritesMayFail,  \* может ли запись в SQLite не дойти (saved: false)
@@ -73,7 +75,7 @@ CONSTANTS
     ByProcess       \* держатель — пара «id, процесс» (задача 179)
 
 ASSUME /\ MaxTerm >= 1 /\ Claim >= 1 /\ Grace >= 1 /\ GoneGrace >= 1
-       /\ Claim <= MaxTerm /\ Grace <= MaxTerm
+       /\ Claim <= MaxTerm /\ Grace <= MaxTerm /\ Extra >= 1
 
 \* Метка ветки. В прогонах свойств она просто value. Прогон покрытия
 \* (coverage.cfg) подменяет её печатью, и check.sh требует, чтобы каждая
@@ -106,7 +108,10 @@ Holders == SessionHolders \cup {Owner}
 \* Место в очереди держится не меньше конца аренды плюс Claim (HoldPlaces).
 LongestPlace == MaxTerm + Claim
 
-Lease    == [holder : Holders, left : 0..MaxTerm, claim : BOOLEAN]
+\* spare: на сколько ещё сдвинется конец при очереди. В коде это предел
+\* furthest, момент; здесь — расстояние от конца до него, и в Tick оно
+\* не меняется. Без очереди предела нет (nil): он на Extra дальше конца.
+Lease    == [holder : Holders, left : 0..MaxTerm, claim : BOOLEAN, spare : 0..(MaxTerm + Extra)]
 Waiter   == [holder : Holders, left : 0..LongestPlace]
 Handover == [to : {"owner", "queue"}, left : 0..MaxTerm]
 
@@ -227,6 +232,9 @@ Refuse(b, d, h, joins) ==
          ELSE Seen("Refuse: queued",
                    [b EXCEPT !.queue[d] = Append(q, [holder |-> h, left |-> Claim])])
 
+\* Аренда, у которой никто ещё не продлевал конца при очереди.
+Fresh(h, left) == [holder |-> h, left |-> left, claim |-> FALSE, spare |-> Extra]
+
 \* completeHandover: передача свободного телефона завершена. Владельцу —
 \* его аренда на defaultTerm; очереди — передача снимается, а телефон
 \* раздаёт обычное правило очереди.
@@ -235,9 +243,32 @@ CompleteHO(b, d) ==
     THEN [b EXCEPT !.handover[d] = None,
                    !.lease[d] = IF b.handover[d].to = "owner"
                                 THEN Seen("CompleteHO: to the owner",
-                                          [holder |-> Owner, left |-> MaxTerm, claim |-> FALSE])
+                                          Fresh(Owner, MaxTerm))
                                 ELSE Seen("CompleteHO: to the queue", None)]
     ELSE Seen("CompleteHO: nothing to complete", b)
+
+\* Повторный take держателя: конец и то, что от прибавки осталось. Пока за
+\* ним ждёт живой (queued), конец уходит дальше не больше чем на Extra,
+\* сразу или по частям (слово владельца 2026-12-28, задача 601); укоротить
+\* можно, и предел от этого не сдвинется. Заявка из очереди — не продление:
+\* первый take на ней начинает срок. Предел у заявки бывает только от
+\* просьбы вернуть телефон (HandOver ставит spare 0): перезапуск просьбу
+\* забывает, и при очереди срок не уйдёт дальше назначенного ею конца.
+\* Держатель под передачей сохраняет её конец, он же и предел. take без
+\* срока при очереди конца не трогает; для модели это шаг, который ничего не
+\* меняет.
+Extended(cur, ho, queued, term) ==
+    LET limit == cur.left + cur.spare
+        asked == IF cur.claim /\ ~(queued /\ cur.spare < Extra)
+                 THEN Seen("Take: a claim started", [left |-> term, spare |-> Extra])
+                 ELSE IF queued
+                 THEN Seen("Take: the queue keeps the limit",
+                           [left |-> Min(term, limit), spare |-> limit - Min(term, limit)])
+                 ELSE Seen("Take: extended", [left |-> term, spare |-> Extra])
+    IN IF ho # None
+       THEN Seen("Take: under a handover",
+                 [left |-> Min(asked.left, ho.left), spare |-> ho.left - Min(asked.left, ho.left)])
+       ELSE Seen("Take: no handover", asked)
 
 \* take сперва снимает истёкшую аренду и аренду пропавшего держателя
 \* и доводит до конца передачу, чей конец прошёл, как сделал бы таймер,
@@ -248,27 +279,15 @@ Take(b0, g, d, h, term, joins) ==
         q == b.queue[d]
     IN IF cur # None
        THEN IF cur.holder = h
-            THEN \* Повторный take держателя. Пока за ним ждёт живой, конец
-                 \* не уходит дальше: продления при очереди нет (слово
-                 \* владельца 2026-11-27), укоротить можно. Заявка из очереди
-                 \* — не продление: первый take на ней начинает срок.
-                 \* Держатель под передачей сохраняет её конец.
-                 LET asked == IF cur.claim
-                              THEN Seen("Take: a claim started", term)
-                              ELSE IF \E i \in DOMAIN q : q[i].holder # h
-                              THEN Seen("Take: the queue keeps the end", Min(term, cur.left))
-                              ELSE Seen("Take: extended", term)
-                     end == IF b.handover[d] # None
-                            THEN Seen("Take: under a handover", Min(asked, b.handover[d].left))
-                            ELSE Seen("Take: no handover", asked)
+            THEN LET end == Extended(cur, b.handover[d], \E i \in DOMAIN q : q[i].holder # h, term)
                  IN RemoveWaiter([b EXCEPT !.lease[d] =
-                                     [holder |-> h, left |-> end, claim |-> FALSE]], h, d)
+                                     [holder |-> h, left |-> end.left, claim |-> FALSE,
+                                      spare |-> end.spare]], h, d)
             ELSE Seen("Take: held by another", Refuse(b, d, h, joins))
        ELSE IF q # << >> /\ q[1].holder # h     \* впереди есть живые ждущие
             THEN Seen("Take: waiters ahead", Refuse(b, d, h, joins))
             ELSE Seen("Take: granted",
-                      RemoveWaiter([b EXCEPT !.lease[d] =
-                                       [holder |-> h, left |-> term, claim |-> FALSE]], h, d))
+                      RemoveWaiter([b EXCEPT !.lease[d] = Fresh(h, term)], h, d))
 
 \* drop(by: holder): сессия отпускает только своё. Место в очереди
 \* телефона, который она ждёт, снимает тоже: телефон ей больше не нужен.
@@ -289,7 +308,7 @@ DropAny(b, d) ==
 
 Seize(b, d) ==
     [b EXCEPT !.handover[d] = None,
-              !.lease[d] = [holder |-> Owner, left |-> MaxTerm, claim |-> FALSE]]
+              !.lease[d] = Fresh(Owner, MaxTerm)]
 
 HandOver(b, d, target) ==
     LET cur == IF b.lease[d] # None /\ b.lease[d].left > 0 THEN b.lease[d] ELSE None
@@ -301,7 +320,7 @@ HandOver(b, d, target) ==
        ELSE LET end == IF b.handover[d] # None
                        THEN Seen("HandOver: the end kept", b.handover[d].left)
                        ELSE Seen("HandOver: the end set", Min(cur.left, Grace))
-            IN [b EXCEPT !.lease[d] = [cur EXCEPT !.left = end],
+            IN [b EXCEPT !.lease[d] = [cur EXCEPT !.left = end, !.spare = 0],
                          !.handover[d] = [to |-> target, left |-> end]]
 
 \* settle для одного телефона: снять истёкшее и аренду пропавшего
@@ -318,8 +337,7 @@ SettleDev(l0, q0, h0, g, u) ==
               THEN Seen("Settle: its holder gone", None)
               ELSE Seen("Settle: in force or none", l0)
         l2 == IF h0 # None /\ l1 = None /\ h0.to = "owner"
-              THEN Seen("Settle: handed to the owner",
-                        [holder |-> Owner, left |-> MaxTerm, claim |-> FALSE])
+              THEN Seen("Settle: handed to the owner", Fresh(Owner, MaxTerm))
               ELSE Seen("Settle: not handed to the owner", l1)
         h2 == IF h0 # None /\ l1 = None
               THEN Seen("Settle: handover ended", None)
@@ -329,7 +347,8 @@ SettleDev(l0, q0, h0, g, u) ==
        THEN Seen("Settle: waits for one not found yet", [l |-> l2, q |-> q1, h |-> h2])
        ELSE IF l2 = None /\ q1 # << >>
        THEN Seen("Settle: claimed by the first waiter",
-                 [l |-> [holder |-> Head(q1).holder, left |-> Claim, claim |-> TRUE],
+                 [l |-> [holder |-> Head(q1).holder, left |-> Claim, claim |-> TRUE,
+                          spare |-> Extra],
                   q |-> SelectSeq(q1, LAMBDA w : w.holder # Head(q1).holder),
                   h |-> h2])
        ELSE Seen("Settle: nobody to claim", [l |-> l2, q |-> q1, h |-> h2])
@@ -736,13 +755,13 @@ NoIdlePhoneWithLiveWaiter ==
              ~\E i \in DOMAIN queue[d] : queue[d][i].left > 0 /\ IsLive(queue[d][i].holder))
 
 \* Передача бывает только у телефона сессии, и держатель не продлит аренду
-\* дальше её конца.
+\* дальше её конца, ни сейчас, ни после перезапуска, который её забудет.
 HandoverOnLease ==
     \A d \in Devices : handover[d] # None =>
         Seen("HandoverOnLease: a handover",
              /\ lease[d] # None
              /\ lease[d].holder # Owner
-             /\ lease[d].left <= handover[d].left)
+             /\ lease[d].left + lease[d].spare <= handover[d].left)
 
 \* Без сбоев записи SQLite совпадает с книгой, заявки и очереди тоже.
 StoreMatchesBook ==
@@ -793,6 +812,22 @@ PlaceKeptStep ==
                  \/ r.h \in Waiters(queue'[r.d])
                  \/ lease'[r.d] # None /\ lease'[r.d].holder = r.h
                  \/ quit' = <<r.h, r.d>>)]_vars
+
+\* Предел сессии, за которой ждёт живой, не отодвигается ни на каком шаге:
+\* сколько бы раз она ни продлевала аренду, всего выходит не больше Extra
+\* (слово владельца 2026-12-28, задача 601). Заявка — ещё не срок, пока её
+\* не попросили вернуть, а рука владельца начинает аренду заново. При сбоях
+\* записи перезапуск может поднять из SQLite аренду старше последнего
+\* продления, как и всё прочее.
+QueueKeepsTheLimit ==
+    [][\A d \in Devices :
+         (/\ ~WritesMayFail
+          /\ lease[d] # None /\ lease[d].holder # Owner /\ lease[d].left > 0
+          /\ (~lease[d].claim \/ lease[d].spare < Extra)
+          /\ \E i \in DOMAIN queue[d] : IsLive(queue[d][i].holder)
+          /\ lease'[d] # None /\ lease'[d].holder = lease[d].holder)
+         => Seen("QueueKeepsTheLimit: a lease with a live waiter",
+                 lease'[d].left + lease'[d].spare <= lease[d].left + lease[d].spare)]_vars
 
 \* rekey не отнимает места и у нового id: место живого нового id, ожидание
 \* которого не вышло, остаётся в очереди, или new держит этот телефон после
@@ -896,8 +931,9 @@ ExpiredPhoneServes ==
         ExpiredWithWaiter(d) ~> (Held(d) \/ ~LiveWaiting(d) \/ WaitsForUnfound(d))
 
 \* Живой ждущий у телефона в аренде рано или поздно получает телефон:
-\* держатель при живой очереди аренду не продлевает, а место не кончается раньше аренды (HoldPlaces), и той,
-\* что начнёт стоящий впереди, тоже. До задачи 46 трекера (2026-12-01)
+\* держатель при живой очереди продлевает аренду всего не больше чем на Extra
+\* (QueueKeepsTheLimit), а место не кончается раньше аренды (HoldPlaces),
+\* и той, что начнёт стоящий впереди, тоже. До задачи 46 трекера (2026-12-01)
 \* посылка требовала ожидания дольше остатка аренды и исключала заявку:
 \* первый take на ней начинал срок, который переживал ждущего за ней.
 \* В следствии нарочно нет «ждущий ушёл из очереди»: голодание и выглядит

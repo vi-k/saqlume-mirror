@@ -5,6 +5,7 @@ import '../app/app_dialog.dart';
 import '../console/console_font.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
+import '../shared/window_measure.dart';
 import 'tracker_bar.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
@@ -364,7 +365,7 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
       MenuAnchor(
         controller: _releaseMenu,
         style: panelMenuStyle(theme),
-        menuChildren: [
+        menuChildren: WindowSized.all([
           if (moves)
             for (final release in releases.open)
               _item(
@@ -448,7 +449,7 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
                   room: true,
                 ),
           ],
-        ],
+        ]),
         builder: (context, menu, _) => releaseButton(menu),
       ),
       if (widget.foundInReadOnly) ...[
@@ -457,7 +458,7 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
         MenuAnchor(
           controller: _foundInMenu,
           style: panelMenuStyle(theme),
-          menuChildren: [
+          menuChildren: WindowSized.all([
             for (final row in releases.closed)
               _item(
                 '$prefix-found-in-${row.number}',
@@ -475,7 +476,7 @@ class _TrackerTaskReleaseButtonsState extends State<TrackerTaskReleaseButtons> {
                 () =>
                     onChange(TrackerSetFoundIn(number: number, release: null)),
               ),
-          ],
+          ]),
           builder: (context, menu, _) => foundInButton(menu),
         ),
     ];

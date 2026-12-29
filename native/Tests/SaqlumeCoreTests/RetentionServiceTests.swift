@@ -231,6 +231,34 @@ final class RetentionServiceTests: XCTestCase {
         await connection.close()
     }
 
+    /// Task 565: a week of charts is of the computer alone.
+    func testAWeekKeepsTheComputersMeasurementsAndADayOfTheSessions() async throws {
+        let fixture = try RetentionDatabaseFixture()
+        defer { fixture.remove() }
+        let connection = try SQLiteConnection(at: fixture.databaseURL)
+        try await SchemaMigrator(connection: connection).migrate()
+        let samples = SampleRepository(connection: connection)
+        let now = try utcDate("2026-08-20T12:00:00Z")
+        for hours in [2, 7, 30, 169] {
+            let at = now.addingTimeInterval(-TimeInterval(hours) * 60 * 60)
+            try await samples.insert(host: host(at: at, cpu: Double(hours)))
+            try await samples.insert(agent: AgentSample(
+                sessionID: "at-\(hours)", capturedAt: at, cpuPercent: MachineCPUShare(percent: 1), memoryBytes: 1))
+        }
+        func left() async throws -> [Int64?] {
+            [try await connection.intScalar("SELECT COUNT(*) FROM host_samples"),
+             try await connection.intScalar("SELECT COUNT(*) FROM agent_samples")]
+        }
+        let service = RetentionService(connection: connection)
+        _ = try await service.run(now: now, keeping: RetentionTerms(samplesHours: 168))
+        var counts = try await left()
+        XCTAssertEqual(counts, [3, 2])
+        _ = try await service.run(now: now, keeping: RetentionTerms(samplesHours: 6))
+        counts = try await left()
+        XCTAssertEqual(counts, [1, 1])
+        await connection.close()
+    }
+
     func testRunDeletesOnlyRowsStrictlyOlderThanRetentionBoundaries() async throws {
         let fixture = try RetentionDatabaseFixture()
         defer { fixture.remove() }

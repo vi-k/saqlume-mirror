@@ -285,8 +285,8 @@ final class SetSettingTests: XCTestCase {
         let size = try JSONEncoder().encode(JSONValue.object(read.payload)).count
         XCTAssertLessThan(size, 8 * 1_024)
         // Every session that looks for a setting reads it: 57 more made it no
-        // longer (task 564).
-        XCTAssertLessThanOrEqual(try JSONEncoder().encode(JSONValue.object(groups)).count, 6_951)
+        // longer (task 564), and the new ones of task 565 took a line each.
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(JSONValue.object(groups)).count, 7_600)
     }
 
     func testAGroupIsListedWholeWhenItIsNamed() async throws {
@@ -298,15 +298,15 @@ final class SetSettingTests: XCTestCase {
             return groups
         }
         let all = try await groups(nil)
-        guard case let .array(window)? = all["window"], case let .string(line)? = window.first,
+        guard case let .array(window)? = all["window"], case let .string(line)? = window.last,
               case let .array(bar)? = all["status_bar"] else { return XCTFail("\(all)") }
-        XCTAssertEqual(window.count, 1)
+        XCTAssertEqual(window.count, 3)
         XCTAssertTrue(line.hasSuffix("(6); changed: window.left_least = 300 (default 220)"), line)
         XCTAssertTrue(bar.contains(.string("status_bar.right (changed): what stands at the right of the status bar")))
         let one = try await groups(["window.*"])
         guard case let .array(rows)? = one["window"] else { return XCTFail("\(one)") }
         XCTAssertEqual(one.count, 1)
-        XCTAssertEqual(rows.count, 6)
+        XCTAssertEqual(rows.count, 8)
         let both = try await describe(SettingsQuestion(keys: ["keys.*", runs]))
         XCTAssertNotNil(both.payload["groups"])
         guard case let .array(details)? = both.payload["settings"] else { return XCTFail("\(both.payload)") }
@@ -366,6 +366,34 @@ final class SetSettingTests: XCTestCase {
         _ = try await ask(60)
         let kept = await running.daemon.tuned[.historyDays]
         XCTAssertEqual(kept, 60)
+    }
+
+    /// The charts back to an hour take a week of measurements along, which
+    /// the owner named nowhere.
+    func testWhatTheOtherHalfDeletesIsToldFirstToo() async throws {
+        try await hear("графики за неделю")
+        func ask(_ hours: Int, preview: Bool = false, told: Bool = false) async throws -> HelperRouteResponse {
+            var asked = SettingChangeRequest(
+                key: "panel.charts_span", value: .number(Double(hours)), preview: preview, quote: "графики за неделю")
+            asked.lossTold = told
+            return try await self.ask(asked)
+        }
+        let week = try await ask(168)
+        XCTAssertNil(week.payload["loses"])
+        var kept = await running.daemon.tuned[.samplesHours]
+        XCTAssertEqual(kept, 168)
+        let seen = try await ask(1, preview: true)
+        guard case let .string(lost)? = seen.payload["loses"] else { return XCTFail("\(seen.payload)") }
+        XCTAssertTrue(lost.contains("history.samples_hours would go with panel.charts_span, from 168 to 24"), lost)
+        let before = try Data(contentsOf: file)
+        try await refused("setting_loses") { try await ask(1) }
+        XCTAssertEqual(try Data(contentsOf: file), before)
+        // Named, what is kept stays, and the charts alone move.
+        _ = try await self.ask(SettingChangeRequest(
+            key: "history.samples_hours", value: .number(168), quote: "графики за неделю"))
+        _ = try await ask(1)
+        kept = await running.daemon.tuned[.samplesHours]
+        XCTAssertEqual(kept, 168)
     }
 
     /// The owner is to hear of the number they did not name.
@@ -605,6 +633,126 @@ final class SetSettingTests: XCTestCase {
         XCTAssertNotNil(row["no_effect"])
     }
 
+    /// Task 565: a login misheard would hide nothing, and the owner would
+    /// hear that it did.
+    func testOnlyALoginSaqlumeKnowsIsLeftOutOfTheStatusBar() async throws {
+        let key = "status_bar.hidden_accounts"
+        func change(_ logins: [String], from: [String]) async throws -> HelperRouteResponse {
+            try await self.ask(SettingChangeRequest(
+                key: key, value: .array(logins.map(JSONValue.string)), from: .array(from.map(JSONValue.string)),
+                quote: "убери лимиты c1"))
+        }
+        await running.daemon.keepLimits(of: [nil, "c1", "c2"])
+        try await hear("убери лимиты c1")
+        let told = try await describe(SettingsQuestion(keys: [key]))
+        guard case let .array(rows)? = told.payload["settings"], case let .object(row)? = rows.first,
+              case let .array(known)? = row["known"] else { return XCTFail("\(told.payload)") }
+        XCTAssertTrue(known.contains(.string("/shared")))
+        XCTAssertEqual(known.suffix(2), [.string("c1"), .string("c2")])
+
+        do {
+            _ = try await change(["c9"], from: [])
+            XCTFail("taken")
+        } catch let refusal as SettingRefusal {
+            XCTAssertEqual(refusal.routeFailureCode, "setting_no_such_name")
+            XCTAssertTrue(refusal.routeFailureMessage.contains("/shared, c1, c2"), refusal.routeFailureMessage)
+        }
+        let made = try await change(["c1"], from: [])
+        XCTAssertEqual(made.payload["now"], .array([.string("c1")]))
+        // One that signed out since stays where the owner put it.
+        await running.daemon.keepLimits(of: [nil, "c2"])
+        let both = try await change(["c1", "c2"], from: ["c1"])
+        XCTAssertEqual(both.payload["changed"], .bool(true))
+    }
+
+    /// Task 565: a session names the colours it changes and no other, and the
+    /// answer says of those alone.
+    func testAColourIsChangedByItsNameAndTheRestStay() async throws {
+        func paint(_ words: [String], preview: Bool = false) async throws -> [String: JSONValue] {
+            try await self.ask(SettingChangeRequest(
+                key: "panel.block_colours", value: .array(words.map(JSONValue.string)), preview: preview,
+                quote: "процессы синим")).payload
+        }
+        func list(_ words: String...) -> JSONValue { .array(words.map(JSONValue.string)) }
+        func standing() async throws -> SettingValue? {
+            try await running.daemon.requireFoundation().settings.values.value(of: "panel.block_colours")
+        }
+        try await hear("процессы синим")
+        _ = try await paint(["blue processes", "machine charts"])
+        let seen = try await paint(["red processes", "session git"], preview: true)
+        XCTAssertEqual(seen["was"], list("blue processes", "grey git"))
+        XCTAssertEqual(seen["now"], list("red processes", "session git"))
+        let made = try await paint(["red processes"])
+        XCTAssertEqual(made["now"], list("red processes"))
+        var now = try await standing()
+        XCTAssertEqual(now, .list(["machine charts", "red processes"]))
+        let gone = try await paint(["grey processes"])
+        XCTAssertEqual(gone["now"], list("grey processes"))
+        now = try await standing()
+        XCTAssertEqual(now, .list(["machine charts"]))
+        do {
+            _ = try await paint(["machine git"])
+            XCTFail("taken")
+        } catch let refusal as SettingRefusal {
+            XCTAssertTrue(
+                refusal.routeFailureMessage.contains("for charts, alerts, processes alone"), refusal.routeFailureMessage)
+        }
+        let reset = try await ask(SettingChangeRequest(
+            key: "panel.block_colours", reset: true, quote: "процессы синим"))
+        XCTAssertEqual(reset.payload["now"], .array([]))
+    }
+
+    /// A queue is told by its project's folder; one gone keeps its colour.
+    func testAQueueIsPaintedByTheNameSaqlumeHasForIt() async throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        func paint(_ words: [String]) async throws -> JSONValue? {
+            try await self.ask(SettingChangeRequest(
+                key: "queues.colours", value: .array(words.map(JSONValue.string)), quote: "очередь зелёным")).payload["now"]
+        }
+        try await hear("очередь зелёным")
+        try await running.daemon.showQueues(named: [(home + "/work/app", "main"), (home + "/play/app", "main"), ("/srv/x", "ci")])
+        var now = try await paint(["green \(home)/work/app#main", "red x#ci"])
+        XCTAssertEqual(now, .array([.string("green ~/work/app#main"), .string("red /srv/x#ci")]))
+        do {
+            _ = try await paint(["green app#main"])
+            XCTFail("one of two was guessed")
+        } catch let refusal as SettingRefusal {
+            XCTAssertEqual(refusal.routeFailureCode, "setting_no_such_name")
+            XCTAssertTrue(
+                refusal.routeFailureMessage.contains("~/play/app#main, ~/work/app#main"), refusal.routeFailureMessage)
+        }
+        try await running.daemon.showQueues(named: [])
+        now = try await paint(["blue /srv/x#ci"])
+        XCTAssertEqual(now, .array([.string("blue /srv/x#ci")]))
+        let standing = try await running.daemon.requireFoundation().settings.values.value(of: "queues.colours")
+        XCTAssertEqual(standing, .list(["blue /srv/x#ci", "green ~/work/app#main"]))
+    }
+
+    func testASectionIsPaintedByItsFolder() async throws {
+        let key = SectionColours.key
+        func paint(_ words: [String]) async throws -> HelperRouteResponse {
+            try await self.ask(SettingChangeRequest(
+                key: key, value: .array(words.map(JSONValue.string)), quote: "раздел app красным"))
+        }
+        try await hear("раздел app красным")
+        do {
+            _ = try await paint(["red ~/nowhere"])
+            XCTFail("taken")
+        } catch let refusal as SettingRefusal {
+            XCTAssertEqual(refusal.routeFailureCode, "setting_no_such_name")
+            XCTAssertTrue(refusal.routeFailureMessage.contains("agents_terminals"), refusal.routeFailureMessage)
+        }
+        let made = try await paint(["red app"])
+        guard case let .array(now)? = made.payload["now"], case let .string(word)? = now.first else {
+            return XCTFail("\(made.payload)")
+        }
+        XCTAssertTrue(word.hasPrefix("red ") && word.hasSuffix("/app"), word)
+        let off = try await paint(["parent app"])
+        XCTAssertEqual(off.payload["was"], .array([.string(word)]))
+        let left = try await running.daemon.requireFoundation().settings.values.value(of: key)
+        XCTAssertEqual(left, .list([]))
+    }
+
     func testAFontAndAnEditorAreOnesThisComputerHas() async throws {
         let window = try await answeringWindow()
         defer { window.cancel() }
@@ -784,5 +932,25 @@ final class SetSettingTests: XCTestCase {
         return ProcessSnapshot(
             identity: identity(pid), parentPID: parent, resolvedExecutablePath: path, cwd: cwd,
             cpuPercent: MachineCPUShare(percent: 0), residentBytes: 1_024, basename: name)
+    }
+}
+
+private extension LiveHelperDaemon {
+    func showQueues(named queues: [(project: String, name: String)]) throws {
+        queuesShown = try queues.map {
+            ProjectQueueState(
+                try XCTUnwrap(QueueDescription(
+                    project: $0.project, name: $0.name, places: 1, purpose: "Merges",
+                    allowed: .init(words: "yes", at: Date(timeIntervalSince1970: 0), session: nil, own: nil))),
+                desk: LoadDeskState(
+                    held: false, places: 1, share: LoadShare(cpus: 1, memoryMB: 1), files: false, holders: [],
+                    waiting: [], outside: []))
+        }
+    }
+
+    func keepLimits(of logins: [String?]) {
+        rateLimitBook.entries = logins.map {
+            LoginRateLimits(accountSlot: $0, windows: [:], receivedAt: Date(timeIntervalSince1970: 0))
+        }
     }
 }

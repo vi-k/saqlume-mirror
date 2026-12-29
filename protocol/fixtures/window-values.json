@@ -39,6 +39,11 @@
     "from": 100,
     "to": 100000
   },
+  "console.kept_open": {
+    "default": 10,
+    "from": 3,
+    "to": 30
+  },
   "console.scrollback": {
     "default": 10000,
     "from": 1000,
@@ -97,7 +102,7 @@
   "panel.charts_span": {
     "default": 1,
     "from": 1,
-    "to": 24
+    "to": 168
   },
   "panel.commit_lines": {
     "default": 14,
@@ -149,6 +154,13 @@
     "from": 10,
     "to": 600
   },
+  "sessions.open_on": {
+    "default": "console",
+    "options": [
+      "console",
+      "conversation"
+    ]
+  },
   "sessions.removal_wait": {
     "default": 30,
     "from": 10,
@@ -181,6 +193,19 @@
     "default": 480,
     "from": 320,
     "to": 900
+  },
+  "window.density": {
+    "default": "usual",
+    "options": [
+      "tight",
+      "usual",
+      "roomy"
+    ]
+  },
+  "window.font_size": {
+    "default": 13,
+    "from": 11,
+    "to": 18
   },
   "window.height_least": {
     "default": 480,

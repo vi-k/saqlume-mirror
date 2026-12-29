@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../../shared/window_measure.dart';
 import 'section_colours.dart';
 
 /// The colour of [platform]'s sign on a bright row: the head green, the
@@ -52,7 +53,7 @@ class PlatformMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CustomPaint(
-    size: Size.square(size ?? 12),
+    size: Size.square(WindowMeasure.of(context)(size ?? 12)),
     painter: _PlatformPainter(platform, color),
   );
 }

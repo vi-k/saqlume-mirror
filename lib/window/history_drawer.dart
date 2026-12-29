@@ -67,6 +67,8 @@ class HistoryDrawer extends StatefulWidget {
     required this.session,
     required this.place,
     required this.onPlace,
+    this.turned = true,
+    this.tabsKey,
     required this.read,
     required this.links,
     this.conversationPlace,
@@ -172,6 +174,15 @@ class HistoryDrawer extends StatefulWidget {
   /// How History was left: its tab shown or not, its filter
   /// ([WindowLayout.historyDrawerOf]).
   final HistoryDrawerPlace place;
+
+  /// Whether the owner turned its tab themselves. One that comes to show
+  /// with a session just started takes the keys from its console alone, not
+  /// from where the owner types elsewhere (task 565).
+  final bool turned;
+
+  /// What the centre's tabs go by, the same before the launch's row comes
+  /// and after.
+  final String? tabsKey;
 
   /// Told History's tab shown, or another filter chosen, by the owner.
   final ValueChanged<HistoryDrawerPlace> onPlace;
@@ -428,6 +439,14 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
     final wasPicking = _picking(old);
     final picking = _picking(widget);
     if (full && (!wasFull || old.session?.id != widget.session?.id)) {
+      final itself =
+          !wasFull &&
+          !widget.turned &&
+          widget.tabsKey != null &&
+          old.tabsKey == widget.tabsKey &&
+          !(_console()?.hasFocus ?? false) &&
+          FocusManager.instance.primaryFocus is! FocusScopeNode;
+      if (itself) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.place.full && !_underADialog()) {
           _keysToPrompt();

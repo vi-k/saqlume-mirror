@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/formatting.dart';
+import '../../core/model/host_sample.dart';
 import '../../core/model/host_series.dart';
 import '../../core/model/rule_catalogue.dart';
 import '../../l10n/app_localizations.dart';
@@ -53,10 +54,6 @@ enum PanelChartSize {
   double get emptySlotHeight => height + titleFontSize + 14;
 }
 
-/// Round clock marks shared by every chart in the panel.
-const panelTimeLabelStep = Duration(minutes: 30);
-const panelTimeGridStep = Duration(minutes: 10);
-
 /// What the number right of a chart's name is: the average of [series]'s last
 /// interval, which began on the clock's own mark and is still filling, where
 /// the Overview's tile says the last reading (task 515). Nothing for the
@@ -68,6 +65,12 @@ String? _valueTip(AppLocalizations words, HostSeries series) {
       : words.chartValueTip(formatDuration(words, interval));
 }
 
+/// What the number beside a chart's name is read from.
+HostSeriesBucket? _last(HostSeries series, HostSample? reading) =>
+    reading == null
+    ? series.buckets.lastOrNull
+    : HostSeriesBucket.ofSample(reading);
+
 /// The last hour of the machine's processor, in the height a glance can spare.
 ///
 /// The same chart the dashboard draws — not a second one written for a narrow
@@ -78,6 +81,7 @@ class ProcessorBlock extends StatelessWidget {
     super.key,
     required this.series,
     required this.now,
+    this.reading,
     this.bands = LoadBands.fallback,
     this.padding = const EdgeInsets.symmetric(
       horizontal: panelSidePadding,
@@ -88,12 +92,17 @@ class ProcessorBlock extends StatelessWidget {
   final EdgeInsets padding;
   final HostSeries series;
   final DateTime? now;
+
+  /// The last reading of the machine, which the number beside the name says:
+  /// the last interval of a week is a quarter of an hour (task 565). Without
+  /// one it is of that interval.
+  final HostSample? reading;
   final LoadBands bands;
 
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
-    final last = series.buckets.lastOrNull;
+    final last = _last(series, reading);
     return ChartFrame(
       title: words.blockProcessor,
       padding: padding,
@@ -101,19 +110,19 @@ class ProcessorBlock extends StatelessWidget {
       now: now,
       // The Overview tile's number, said of the last bucket, in the colour the
       // line ends in.
-      valueTooltip: _valueTip(words, series),
+      valueTooltip: reading == null ? _valueTip(words, series) : null,
       value: last == null
           ? null
           : (
               text: formatMachineCPU(MetricChart.cpuAverage(last)),
               colour: MetricChart.endColour(
-                series: series,
+                last: last,
                 calm: Theme.of(context).colorScheme.primary,
                 ground: Theme.of(context).brightness,
                 bands: bands,
               ),
             ),
-      chart: (at) => MetricChart(
+      chart: (at, grid) => MetricChart(
         series: series,
         now: at,
         // Shorter than the dashboard's, by the owner's word: the panel is read
@@ -124,9 +133,10 @@ class ProcessorBlock extends StatelessWidget {
         showValueLabels: false,
         showTimeLabels: false,
         labelFontSize: PanelChartSize.compact.labelFontSize,
-        timeLabelStep: panelTimeLabelStep,
-        emphasizedTimeStep: panelTimeLabelStep,
-        timeGridStep: panelTimeGridStep,
+        timeLabelStep: grid.step,
+        emphasizedTimeStep: grid.emphasis,
+        timeGridStep: grid.step,
+        timeMarks: grid.marks,
         bands: bands,
       ),
     );
@@ -140,6 +150,7 @@ class MemoryBlock extends StatelessWidget {
     super.key,
     required this.series,
     required this.now,
+    this.reading,
     this.memoryTotalBytes = 0,
     this.padding = const EdgeInsets.symmetric(
       horizontal: panelSidePadding,
@@ -151,13 +162,16 @@ class MemoryBlock extends StatelessWidget {
   final HostSeries series;
   final DateTime? now;
 
+  /// The last reading of the machine: see [ProcessorBlock.reading].
+  final HostSample? reading;
+
   /// All the memory the machine has, which the chart draws against.
   final int memoryTotalBytes;
 
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
-    final last = series.buckets.lastOrNull;
+    final last = _last(series, reading);
     return ChartFrame(
       title: words.tileMemory,
       padding: padding,
@@ -165,19 +179,19 @@ class MemoryBlock extends StatelessWidget {
       now: now,
       // The memory in use, as the Overview tile says it, coloured by how hard
       // the machine was pressed for it at the end of the line.
-      valueTooltip: _valueTip(words, series),
+      valueTooltip: reading == null ? _valueTip(words, series) : null,
       value: last == null
           ? null
           : (
               text: formatBytes(words, last.memoryUsedBytesAverage),
               colour: MetricChart.endColour(
-                series: series,
+                last: last,
                 calm: Theme.of(context).colorScheme.primary,
                 ground: Theme.of(context).brightness,
                 pressure: MetricChart.memoryPressure,
               ),
             ),
-      chart: (at) => MetricChart.memory(
+      chart: (at, grid) => MetricChart.memory(
         series: series,
         now: at,
         totalBytes: memoryTotalBytes,
@@ -185,9 +199,10 @@ class MemoryBlock extends StatelessWidget {
         showValueLabels: false,
         showTimeLabels: false,
         labelFontSize: PanelChartSize.compact.labelFontSize,
-        timeLabelStep: panelTimeLabelStep,
-        emphasizedTimeStep: panelTimeLabelStep,
-        timeGridStep: panelTimeGridStep,
+        timeLabelStep: grid.step,
+        emphasizedTimeStep: grid.emphasis,
+        timeGridStep: grid.step,
+        timeMarks: grid.marks,
       ),
     );
   }
@@ -246,7 +261,7 @@ class ChartFrame extends StatelessWidget {
 
   final HostSeries series;
   final DateTime? now;
-  final Widget Function(DateTime now) chart;
+  final Widget Function(DateTime now, ChartTimeGrid grid) chart;
 
   @override
   Widget build(BuildContext context) {
@@ -353,7 +368,7 @@ class ChartFrame extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          chart(at),
+          chart(at, chartTimeGrid(MetricChart.windowStart(series)!, at)),
         ],
       ),
     );

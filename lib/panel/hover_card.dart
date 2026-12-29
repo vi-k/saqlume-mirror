@@ -24,6 +24,7 @@ import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
+import '../shared/window_measure.dart';
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
 import 'blocks/load_desk_rows.dart' show loadCores, loadMemory, loadShareMemory;
@@ -1059,8 +1060,10 @@ class _CopyButtonState extends State<CopyButton> {
     // «кнопки копирования в буффер сделай побольше», after his word of
     // 2026-10-24, «сделай кнопку копирования меньше», had made it 16 points
     // with a mark of 10.
+    final measure = WindowMeasure.of(context);
+    final side = measure(copyButtonSize);
     final Widget button = SizedBox.square(
-      dimension: copyButtonSize,
+      dimension: side,
       child: IconButton(
         padding: EdgeInsets.zero,
         constraints: const BoxConstraints(),
@@ -1081,12 +1084,12 @@ class _CopyButtonState extends State<CopyButton> {
           widget.tooltip ?? AppLocalizations.of(context)!.copyCommandTooltip,
       child: widget.flushEnd
           ? SizedBox(
-              width: copyButtonSize - copyMarkAir,
-              height: copyButtonSize,
+              width: side - copyMarkAir * measure.scale,
+              height: side,
               child: OverflowBox(
                 alignment: AlignmentDirectional.centerStart,
-                minWidth: copyButtonSize,
-                maxWidth: copyButtonSize,
+                minWidth: side,
+                maxWidth: side,
                 child: button,
               ),
             )
@@ -1775,6 +1778,7 @@ class DeviceHoverCard extends StatelessWidget {
     super.key,
     required this.device,
     this.lease,
+    this.waiting = const [],
     this.journal = const [],
     this.holderLink,
   }) : remembered = null,
@@ -1786,6 +1790,7 @@ class DeviceHoverCard extends StatelessWidget {
     required RememberedAdbAddress this.remembered,
     required this.now,
     this.lease,
+    this.waiting = const [],
     this.journal = const [],
     this.holderLink,
   }) : device = null,
@@ -1797,6 +1802,7 @@ class DeviceHoverCard extends StatelessWidget {
     super.key,
     required String this.stoppedAvd,
     this.lease,
+    this.waiting = const [],
     this.journal = const [],
     this.holderLink,
   }) : device = null,
@@ -1812,6 +1818,10 @@ class DeviceHoverCard extends StatelessWidget {
 
   /// Who holds the phone, and nothing for a free one. See [LeaseFacts].
   final DeviceLease? lease;
+
+  /// Who waits for it while nobody holds it: it is not there, and any one of
+  /// several will do for them (task 549).
+  final List<LeaseWaiterView> waiting;
 
   /// What was done to this phone with no lease on it, newest first; the card
   /// shows the newest few. See [LeaseJournal].
@@ -1882,7 +1892,13 @@ class DeviceHoverCard extends StatelessWidget {
         Text(_state(words), style: theme.textTheme.bodySmall),
         if (_what(words, name) case final what?)
           Text(what, style: theme.textTheme.bodySmall),
-        if (lease case final lease?) LeaseFacts(lease, link: holderLink),
+        if (lease case final lease?)
+          LeaseFacts(lease, link: holderLink)
+        else if (LeaseWaiting.shows(waiting))
+          Padding(
+            padding: const EdgeInsets.only(top: _groupGap),
+            child: LeaseWaiting(waiting, link: holderLink),
+          ),
         if (journal.isNotEmpty) LeaseJournal(journal, link: holderLink),
       ],
     );
@@ -1972,6 +1988,7 @@ class IosDeviceHoverCard extends StatelessWidget {
     super.key,
     required IosDevice this.device,
     this.lease,
+    this.waiting = const [],
     this.journal = const [],
     this.holderLink,
   }) : remembered = null,
@@ -1981,6 +1998,7 @@ class IosDeviceHoverCard extends StatelessWidget {
     super.key,
     required RememberedIosDevice this.remembered,
     this.lease,
+    this.waiting = const [],
     this.journal = const [],
     this.holderLink,
   }) : device = null,
@@ -1990,6 +2008,7 @@ class IosDeviceHoverCard extends StatelessWidget {
     super.key,
     required IosSimulator this.simulator,
     this.lease,
+    this.waiting = const [],
     this.journal = const [],
     this.holderLink,
   }) : device = null,
@@ -2001,6 +2020,10 @@ class IosDeviceHoverCard extends StatelessWidget {
 
   /// Who holds the phone, and nothing for a free one. See [LeaseFacts].
   final DeviceLease? lease;
+
+  /// Who waits for it while nobody holds it: it is not there, and any one of
+  /// several will do for them (task 549).
+  final List<LeaseWaiterView> waiting;
 
   /// What was done to this phone with no lease on it, newest first; the card
   /// shows the newest few. See [LeaseJournal].
@@ -2030,7 +2053,13 @@ class IosDeviceHoverCard extends StatelessWidget {
         Text(_state(words), style: theme.textTheme.bodySmall),
         if (_xcode(words) case final said?)
           Text(said, style: theme.textTheme.bodySmall),
-        if (lease case final lease?) LeaseFacts(lease, link: holderLink),
+        if (lease case final lease?)
+          LeaseFacts(lease, link: holderLink)
+        else if (LeaseWaiting.shows(waiting))
+          Padding(
+            padding: const EdgeInsets.only(top: _groupGap),
+            child: LeaseWaiting(waiting, link: holderLink),
+          ),
         if (journal.isNotEmpty) LeaseJournal(journal, link: holderLink),
       ],
     );
@@ -2097,7 +2126,9 @@ class LeasedDeviceHoverCard extends StatelessWidget {
     super.key,
     required this.device,
     this.title,
+    this.off = false,
     this.lease,
+    this.waiting = const [],
     this.journal = const [],
     this.holderLink,
   });
@@ -2109,9 +2140,16 @@ class LeasedDeviceHoverCard extends StatelessWidget {
   /// it the card is headed by the name and says the identity under it.
   final String? title;
 
+  /// See [DeviceQueue.off].
+  final bool off;
+
   /// Who holds the phone, and nothing for one released under the pointer.
   /// See [LeaseFacts].
   final DeviceLease? lease;
+
+  /// Who waits for it while nobody holds it: it is not there, and any one of
+  /// several will do for them (task 549).
+  final List<LeaseWaiterView> waiting;
 
   /// What was done to this phone with no lease on it, newest first. See
   /// [LeaseJournal].
@@ -2134,26 +2172,44 @@ class LeasedDeviceHoverCard extends StatelessWidget {
         ),
         if (title != null) Text(device, style: theme.textTheme.bodySmall),
         const SizedBox(height: _groupGap),
-        Text(words.deviceStateNotAttached, style: theme.textTheme.bodySmall),
-        if (lease case final lease?) LeaseFacts(lease, link: holderLink),
+        Text(
+          off ? words.deviceStateStopped : words.deviceStateNotAttached,
+          style: theme.textTheme.bodySmall,
+        ),
+        if (lease case final lease?)
+          LeaseFacts(lease, link: holderLink)
+        else if (LeaseWaiting.shows(waiting))
+          Padding(
+            padding: const EdgeInsets.only(top: _groupGap),
+            child: LeaseWaiting(waiting, link: holderLink),
+          ),
         if (journal.isNotEmpty) LeaseJournal(journal, link: holderLink),
       ],
     );
   }
 }
 
-/// The card of a held phone in the block of the device queues: what it is, who
-/// holds it, and who waits for it until when. Nothing of how the phone is
+/// The card of a phone in the block of the device queues: what it is, who
+/// holds it or that it is not there, and who waits for it until when. Nothing of how the phone is
 /// reached: the helper is asked that only while the devices block is on screen.
 class DeviceQueueHoverCard extends StatelessWidget {
   const DeviceQueueHoverCard(
-    this.lease, {
+    DeviceLease this.lease, {
     super.key,
     this.link,
     this.projectOf,
-  });
+  }) : queue = null;
 
-  final DeviceLease lease;
+  const DeviceQueueHoverCard.away(
+    DeviceQueue this.queue, {
+    super.key,
+    this.link,
+    this.projectOf,
+  }) : lease = null;
+
+  /// The lease of a held phone, or the line for one that is not there.
+  final DeviceLease? lease;
+  final DeviceQueue? queue;
 
   /// See [LeaseFacts.projectOf].
   final String? Function(SessionHolder session)? projectOf;
@@ -2163,22 +2219,168 @@ class DeviceQueueHoverCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final device = lease?.device ?? queue!.device;
+    final title = lease?.title ?? queue?.title;
     return HoverCardSurface(
       children: [
         Text(
-          lease.title ?? lease.device,
+          title ?? device,
           style: theme.textTheme.titleSmall,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        if (lease.title != null)
-          Text(lease.device, style: cardPathStyle(theme)),
-        LeaseFacts(lease, link: link, terms: true, projectOf: projectOf),
+        if (title != null) Text(device, style: cardPathStyle(theme)),
+        if (lease case final lease?)
+          LeaseFacts(lease, link: link, terms: true, projectOf: projectOf),
+        if (queue case final queue?) ...[
+          const SizedBox(height: _groupGap),
+          Text(
+            queue.off ? words.deviceStateStopped : words.deviceStateNotAttached,
+            style: theme.textTheme.bodySmall,
+          ),
+          if (LeaseWaiting.shows(queue.waiting))
+            LeaseWaiting(
+              queue.waiting,
+              link: link,
+              terms: true,
+              projectOf: projectOf,
+            ),
+        ],
       ],
     );
   }
 }
+
+/// Who waits for a device, on its card: by name on one line, or each on a line
+/// of its own.
+class LeaseWaiting extends StatelessWidget {
+  const LeaseWaiting(
+    this.line, {
+    super.key,
+    this.link,
+    this.terms = false,
+    this.projectOf,
+  });
+
+  final List<LeaseWaiterView> line;
+
+  /// As [LeaseFacts.link], [LeaseFacts.terms] and [LeaseFacts.projectOf].
+  final SessionRowLink? link;
+  final bool terms;
+  final String? Function(SessionHolder session)? projectOf;
+
+  /// Whether [line] has anybody a card names. The owner is never in the line:
+  /// his press takes a free phone and is answered «held» on a taken one, and
+  /// never waits. One the helper put there all the same is not named by a word
+  /// these cards do not have.
+  static bool shows(List<LeaseWaiterView> line) =>
+      line.any((waiter) => waiter.holder is SessionHolder);
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall;
+    final waiting = [
+      for (final waiter in line)
+        if (waiter.holder case final SessionHolder session)
+          (
+            name: leaseHolderName(words, session),
+            id: session.rowId,
+            live: session.live,
+            until: waiter.until,
+            among: waiter.among,
+            project: _projectBeside(words, session, projectOf),
+          ),
+    ];
+    // What else will do for one of them needs a line under its name.
+    if (!terms && !waiting.any((each) => each.among.length > 1)) {
+      return Text.rich(
+        sentenceAround(
+          words.leaseWaiting,
+          waiting.map((each) => each.name).join(', '),
+          valueSpan: sessionNamesSpan(
+            context,
+            [
+              for (final each in waiting)
+                (name: each.name, id: each.id, live: each.live),
+            ],
+            link: link,
+            style: style,
+            key: 'lease-waiting',
+          ),
+        ),
+        style: style,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(words.leaseWaitingTitle, style: style),
+        for (final (index, each) in waiting.indexed) ...[
+          Text.rich(
+            sentenceAround(
+              (who) => words.leaseWaitingUntil(
+                index + 1,
+                who,
+                formatClockTimeAhead(words, each.until, now: clock.now()),
+              ),
+              each.name,
+              valueStyle: TextStyle(color: sessionNameColour(context, each.id)),
+              valueSpan: _inProject(
+                sessionNameSpan(
+                  context,
+                  name: each.name,
+                  id: each.id,
+                  link: link,
+                  live: each.live,
+                  style: style,
+                  key: 'lease-waiting',
+                ),
+                each.project,
+              ),
+            ),
+            style: style,
+          ),
+          if (each.among.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Text(
+                words.leaseWaitingAnyOf(each.among.join(', ')),
+                style: cardPathStyle(theme),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+/// The project of [session] when its name does not end with it already: one
+/// with no name of its own is called by its program and folder.
+String? _projectBeside(
+  AppLocalizations words,
+  SessionHolder session,
+  String? Function(SessionHolder session)? projectOf,
+) {
+  final project = projectOf?.call(session);
+  return project == null ||
+          leaseHolderName(words, session).endsWith(' · $project')
+      ? null
+      : project;
+}
+
+InlineSpan _inProject(InlineSpan name, String? project) => project == null
+    ? name
+    : TextSpan(
+        children: [
+          name,
+          TextSpan(text: ' · $project'),
+        ],
+      );
 
 /// What the card of a held phone says of its lease, a group of its own under
 /// what the phone is: who holds it until when, whether that session is still
@@ -2221,20 +2423,6 @@ class LeaseFacts extends StatelessWidget {
     final style = theme.textTheme.bodySmall;
     final until = formatClockTimeAhead(words, lease.until, now: clock.now());
     final holder = lease.holder;
-    // The owner is never in the line: his press takes a free phone and is
-    // answered «held» on a taken one, and never waits. One the helper put
-    // there all the same is not named by a word this card does not have.
-    final waiting = [
-      for (final waiter in lease.waiting)
-        if (waiter.holder case final SessionHolder session)
-          (
-            name: leaseHolderName(words, session),
-            id: session.rowId,
-            live: session.live,
-            until: waiter.until,
-            project: _projectOf(words, session),
-          ),
-    ];
     return Padding(
       padding: const EdgeInsets.only(top: _groupGap),
       child: Column(
@@ -2280,87 +2468,17 @@ class LeaseFacts extends StatelessWidget {
           // install beside it; quiet, in the style a card names things by.
           if (lease.apps.isNotEmpty)
             Text(lease.apps.join(', '), style: cardPathStyle(theme)),
-          if (waiting.isNotEmpty && terms)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(words.leaseWaitingTitle, style: style),
-                for (final (index, each) in waiting.indexed)
-                  Text.rich(
-                    sentenceAround(
-                      (who) => words.leaseWaitingUntil(
-                        index + 1,
-                        who,
-                        formatClockTimeAhead(
-                          words,
-                          each.until,
-                          now: clock.now(),
-                        ),
-                      ),
-                      each.name,
-                      valueStyle: TextStyle(
-                        color: sessionNameColour(context, each.id),
-                      ),
-                      valueSpan: _inProject(
-                        sessionNameSpan(
-                          context,
-                          name: each.name,
-                          id: each.id,
-                          link: link,
-                          live: each.live,
-                          style: style,
-                          key: 'lease-waiting',
-                        ),
-                        each.project,
-                      ),
-                    ),
-                    style: style,
-                  ),
-              ],
-            )
-          else if (waiting.isNotEmpty)
-            Text.rich(
-              sentenceAround(
-                words.leaseWaiting,
-                waiting.map((each) => each.name).join(', '),
-                valueSpan: sessionNamesSpan(
-                  context,
-                  [
-                    for (final each in waiting)
-                      (name: each.name, id: each.id, live: each.live),
-                  ],
-                  link: link,
-                  style: style,
-                  key: 'lease-waiting',
-                ),
-              ),
-              style: style,
+          if (LeaseWaiting.shows(lease.waiting))
+            LeaseWaiting(
+              lease.waiting,
+              link: link,
+              terms: terms,
+              projectOf: projectOf,
             ),
         ]),
       ),
     );
   }
-
-  /// The project of [session] when its name does not end with it already: one
-  /// with no name of its own is called by its program and folder.
-  String? _projectOf(AppLocalizations words, SessionHolder session) {
-    final project = projectOf?.call(session);
-    return project == null ||
-            leaseHolderName(words, session).endsWith(' · $project')
-        ? null
-        : project;
-  }
-
-  static InlineSpan _inProject(InlineSpan name, String? project) =>
-      project == null
-      ? name
-      : TextSpan(
-          children: [
-            name,
-            TextSpan(text: ' · $project'),
-          ],
-        );
 
   /// The holder's name as [sessionNameSpan] says it, with its project; null,
   /// the plain name, when there is neither a way to its row nor a project.
@@ -2372,7 +2490,7 @@ class LeaseFacts extends StatelessWidget {
     final link = this.link;
     final id = holder.rowId;
     final words = AppLocalizations.of(context)!;
-    final project = _projectOf(words, holder);
+    final project = _projectBeside(words, holder, projectOf);
     if (project == null && (link == null || id == null)) return null;
     return _inProject(
       sessionNameSpan(
@@ -2518,7 +2636,7 @@ class SessionName extends StatelessWidget {
             style: style,
             child: SizedBox.square(
               key: markKey,
-              dimension: size,
+              dimension: WindowMeasure.of(context)(size),
               // The sign scaled from a row's square, not stretched to fill
               // this one: the knot takes 11 of a row's 12 and the spark all
               // of it ([VendorMark.sideOf]), and so here — «сейчас

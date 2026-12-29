@@ -5,8 +5,7 @@
 # `set -euo pipefail`; on its own it does nothing.
 #
 # The queues, their order and the landing are Saqlume's own
-# (docs/architecture.md, «Очереди проекта» and «Вливание»). The scripts used to
-# have locks of their own till task 546.
+# (docs/architecture.md, «Очереди проекта» and «Вливание»).
 
 QUEUE_COPY="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN=""

@@ -164,11 +164,11 @@ enum TrackerWorkflowMarkdown {
     }
 
     /// [field] as the section of a type's file that declares it (task 425):
-    /// `### <name> {field: <key>, <kind>[, row][, owner]}`, its options
+    /// `### <name> {field: <key>, <kind>[, important][, owner]}`, its options
     /// or its links, then its hint.
     static func fieldSection(_ field: TrackerTypeField) -> String {
         var tags = ["field: \(field.key)", field.kind.rawValue]
-        if field.row { tags.append("row") }
+        if field.important { tags.append("important") }
         if field.owner { tags.append("owner") }
         var lines = ["### \(TrackerWorkflowScan.escapingOpeners(field.name)) {\(tags.joined(separator: ", "))}"]
         lines += field.options.map { "- \($0.key): \(TrackerWorkflowScan.escapingOpeners($0.name))" }

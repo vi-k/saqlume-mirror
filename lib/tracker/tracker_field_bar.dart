@@ -11,6 +11,7 @@ import '../l10n/app_localizations.dart';
 import '../panel/block_menu.dart'
     show panelMenuDivider, panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
+import '../shared/window_measure.dart';
 import 'tracker_bar.dart';
 import 'tracker_field_line.dart';
 import 'tracker_fields.dart';
@@ -180,12 +181,12 @@ class _TrackerBarFieldState extends State<TrackerBarField> {
     return MenuAnchor(
       controller: _menu,
       style: panelMenuStyle(theme),
-      menuChildren: switch (field.kind) {
+      menuChildren: WindowSized.all(switch (field.kind) {
         TrackerFieldKind.date => _calendar(words, theme, onSet),
         TrackerFieldKind.choice => _options(words, theme, onSet, many: false),
         TrackerFieldKind.choices => _options(words, theme, onSet, many: true),
         TrackerFieldKind.text => const [],
-      },
+      }),
       builder: (context, menu, _) => button(
         () => menu.isOpen ? menu.close() : menu.open(),
         lit: menu.isOpen,

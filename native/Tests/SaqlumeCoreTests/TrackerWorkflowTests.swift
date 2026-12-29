@@ -1699,7 +1699,7 @@ final class TrackerWorkflowTests: XCTestCase {
             Before any cycle.
             # Task
             Own lines.
-            ### Day {field: day, date, row}
+            ### Day {field: day, date, important}
             A day.
             ## Build {id: build}
             Work.
@@ -1738,7 +1738,7 @@ final class TrackerWorkflowTests: XCTestCase {
             Work.
             ## Accept {gate}
             # Epic
-            ### Tickets {field: tickets, text, row}
+            ### Tickets {field: tickets, text, important}
             - TT-{n}: https://jira.example/browse/TT-{n}
             The keys, a comma between.
             ### Links {field: links, drop}
@@ -1750,7 +1750,7 @@ final class TrackerWorkflowTests: XCTestCase {
         XCTAssertEqual(workflow.epicFields.map(\.key), ["tickets"])
         let field = try XCTUnwrap(workflow.epicFields.first)
         XCTAssertEqual(field.kind, .text)
-        XCTAssertTrue(field.row)
+        XCTAssertTrue(field.important)
         XCTAssertEqual(
             field.links, [.init(pattern: "TT-{n}", address: "https://jira.example/browse/TT-{n}")])
         XCTAssertEqual(field.hint, "The keys, a comma between.")
@@ -1786,7 +1786,7 @@ final class TrackerWorkflowTests: XCTestCase {
         let laid = try over(
             """
             # Epic
-            ### MR {field: mr, text, row}
+            ### MR {field: mr, text, important}
             ### Keys {field: tickets, text, owner}
             ### {field: day, drop}
             ### {field: none, drop}
@@ -1815,7 +1815,7 @@ final class TrackerWorkflowTests: XCTestCase {
             # Epic
             ## Plan {id: plan}
             Plan it.
-            ### Day {field: day, date, row}
+            ### Day {field: day, date, important}
             Not here either.
             """
         let workflow = parsed(text)
@@ -1823,7 +1823,7 @@ final class TrackerWorkflowTests: XCTestCase {
         XCTAssertEqual(build.text, "Work.\n### Day {field: day, date}\nA day.")
         XCTAssertEqual(build.typeTexts, [.bug: "Red."])
         let plan = workflow.cycles[.epic]!.stage("plan")!
-        XCTAssertEqual(plan.text, "Plan it.\n### Day {field: day, date, row}\nNot here either.")
+        XCTAssertEqual(plan.text, "Plan it.\n### Day {field: day, date, important}\nNot here either.")
         XCTAssertEqual(workflow.warnings.map(\.line), [4, 12])
         XCTAssertEqual(workflow.warnings.map(\.message), [strayField, strayField])
     }

@@ -299,7 +299,7 @@ final class TrackerTypeFileTests: XCTestCase {
                 let opened = try XCTUnwrap(text.range(of: "<!--\n"))
                 let comment = try XCTUnwrap(text[opened.upperBound...].components(separatedBy: "-->").first)
                 let day = language == .ru ? "### День выхода" : "### Release day"
-                XCTAssertTrue(comment.contains("\(day) {field: day, date, row}"), comment)
+                XCTAssertTrue(comment.contains("\(day) {field: day, date, important}"), comment)
                 for kind in ["date", "choice", "choices", "text"] {
                     XCTAssertTrue(comment.contains(kind), "\(kind): \(comment)")
                 }
@@ -436,11 +436,11 @@ final class TrackerTypeFileTests: XCTestCase {
 
     private func field(
         _ key: String, _ name: String, _ kind: TrackerTypeField.Kind, options: [(String, String)] = [],
-        row: Bool = false, owner: Bool = false, hint: String = "", line: Int
+        important: Bool = false, owner: Bool = false, hint: String = "", line: Int
     ) -> TrackerTypeField {
         TrackerTypeField(
             key: key, name: name, kind: kind,
-            options: options.map { TrackerTypeField.Option(key: $0.0, name: $0.1) }, row: row, owner: owner,
+            options: options.map { TrackerTypeField.Option(key: $0.0, name: $0.1) }, important: important, owner: owner,
             hint: hint, line: line)
     }
 
@@ -451,10 +451,10 @@ final class TrackerTypeFileTests: XCTestCase {
             # Пост {sign: pencil, colour: orange}
             Задача здесь — один пост.
 
-            ### День выхода {field: day, date, row}
+            ### День выхода {field: day, date, important}
             День, когда пост выходит в Telegram.
 
-            ### Каналы {field: channels, choices, row}
+            ### Каналы {field: channels, choices, important}
             - ru
             - en
             - linkedin: LinkedIn
@@ -477,10 +477,10 @@ final class TrackerTypeFileTests: XCTestCase {
         XCTAssertEqual(
             read.fields,
             [
-                field("day", "День выхода", .date, row: true, hint: "День, когда пост выходит в Telegram.", line: 4),
+                field("day", "День выхода", .date, important: true, hint: "День, когда пост выходит в Telegram.", line: 4),
                 field(
                     "channels", "Каналы", .choices, options: [("ru", "ru"), ("en", "en"), ("linkedin", "LinkedIn")],
-                    row: true, hint: "Где пост выходит.\nLinkedIn — раз в неделю.", line: 7),
+                    important: true, hint: "Где пост выходит.\nLinkedIn — раз в неделю.", line: 7),
                 field("links", "Выходы", .text, owner: true, hint: "Ссылки через запятую.", line: 14),
                 field("tone", "Тон", .choice, options: [("calm", "Спокойный"), ("loud", "Громкий")], line: 17),
             ])
@@ -576,7 +576,7 @@ final class TrackerTypeFileTests: XCTestCase {
         XCTAssertEqual(got.warnings, [issue(2, "A field needs a key: {field: <key>, …}; " + skipped)])
         // No field tag, a kind among the tags (review of task 425, finding
         // 7): a field's section all the same, and no text of the intro.
-        let untagged = read("# Пост\nВступление.\n### День выхода {date, row}\nКогда выходит.\n## Вышел {gate}\n")
+        let untagged = read("# Пост\nВступление.\n### День выхода {date, important}\nКогда выходит.\n## Вышел {gate}\n")
         XCTAssertEqual(untagged?.fields, [])
         XCTAssertEqual(untagged?.intro, "Вступление.")
         XCTAssertEqual(warnings(untagged), [issue(3, "A field needs a key: {field: <key>, …}; " + skipped)])
@@ -600,7 +600,7 @@ final class TrackerTypeFileTests: XCTestCase {
         XCTAssertEqual(got.fields, [field("day", "День", .date, line: 2)])
         XCTAssertEqual(got.warnings, [issue(3, "The field day is declared twice in the file; the second is skipped.")])
         // No kind.
-        got = declared("### День {field: day, row}")
+        got = declared("### День {field: day, important}")
         XCTAssertEqual(got.fields, [])
         XCTAssertEqual(got.warnings, [issue(2, "A field needs one kind: date, choice, choices or text; " + skipped)])
         // Two kinds.

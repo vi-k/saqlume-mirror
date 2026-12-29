@@ -2,7 +2,7 @@ import Foundation
 
 /// A field a task type declares in its own file (task 425,
 /// `docs/records/2026-12-22-type-fields-design.md`): a `###` section under
-/// the type's `#` heading, `### Name {field: <key>, <kind>[, row][, owner]}`,
+/// the type's `#` heading, `### Name {field: <key>, <kind>[, important][, owner]}`,
 /// its options lines `- <key>: <name>` and the rest of its lines the hint.
 /// A task keeps the field's value in its header, `field.<key>: <value>`.
 struct TrackerTypeField: Equatable, Sendable {
@@ -35,8 +35,8 @@ struct TrackerTypeField: Equatable, Sendable {
     /// The options of a `choice` or `choices` field in the order written;
     /// none for the others.
     let options: [Option]
-    /// Whether the value stands in the task's row.
-    let row: Bool
+    /// Whether the value stands on the task's tab and in its row (task 599).
+    let important: Bool
     /// Whether the owner alone sets it.
     let owner: Bool
     /// The section's lines that are no option, joined.
@@ -88,7 +88,7 @@ struct TrackerTypeField: Equatable, Sendable {
         let key = word
 
         var kinds: [Kind] = []
-        var row = false
+        var important = false
         var owner = false
         var drop = false
         var keyed = false
@@ -98,7 +98,7 @@ struct TrackerTypeField: Equatable, Sendable {
                 keyed = true
                 continue
             }
-            let known = Kind(rawValue: tag.key) != nil || ["row", "owner", "drop"].contains(tag.key)
+            let known = Kind(rawValue: tag.key) != nil || ["important", "owner", "drop"].contains(tag.key)
             guard known else {
                 unknown.append(tag.key)
                 continue
@@ -107,7 +107,7 @@ struct TrackerTypeField: Equatable, Sendable {
                 warn(line, "The \(tag.key) tag takes no value; it is read as \(tag.key).")
             }
             switch tag.key {
-            case "row": row = true
+            case "important": important = true
             case "owner": owner = true
             case "drop": drop = true
             default:
@@ -208,8 +208,8 @@ struct TrackerTypeField: Equatable, Sendable {
         }
         return .field(
             TrackerTypeField(
-                key: key, name: title.isEmpty ? key : title, kind: kind, options: options, row: row, owner: owner,
-                hint: TrackerWorkflowScan.joined(hint), line: line, links: links))
+                key: key, name: title.isEmpty ? key : title, kind: kind, options: options, important: important,
+                owner: owner, hint: TrackerWorkflowScan.joined(hint), line: line, links: links))
     }
 
     /// Why a line of a link is none.
@@ -270,9 +270,6 @@ extension TrackerTypeField {
     /// The most fields a type has.
     static let mostFields = 20
 
-    /// The most fields of a type in its row.
-    static let mostRows = 2
-
     /// The fields of a type whose file declares [own] and takes [drops]
     /// away over [base], its base's fields as built (task 425): the base's
     /// in their order, a field of a key the base has in its place whole,
@@ -300,40 +297,17 @@ extension TrackerTypeField {
         return fields
     }
 
-    /// [fields] held to a type's limits (task 425): the first `mostFields`,
-    /// the `row` tag of those past the first `mostRows` in a row taken off.
-    /// [warn] names each field cut or untagged, [owner] whose they are.
+    /// The first `mostFields` of [fields], a type's limit (task 425).
+    /// [warn] names each field cut, [owner] whose they are. Any of them may
+    /// be important: «сколько человек выбрал, столько пусть и видит» (the
+    /// owner, task 599).
     static func limited(
         _ fields: [TrackerTypeField], of owner: String = "A type", warn: (_ field: TrackerTypeField, _ message: String) -> Void
     ) -> [TrackerTypeField] {
-        var kept: [TrackerTypeField] = []
-        var rows = 0
-        for field in fields {
-            guard kept.count < mostFields else {
-                warn(field, "\(owner) has at most \(mostFields) fields; the field \(field.key) is skipped.")
-                continue
-            }
-            guard field.row else {
-                kept.append(field)
-                continue
-            }
-            guard rows < mostRows else {
-                warn(
-                    field,
-                    "\(owner) shows at most \(mostRows) fields in its row; the field \(field.key) loses its row tag.")
-                kept.append(field.withoutRow)
-                continue
-            }
-            rows += 1
-            kept.append(field)
+        for field in fields.dropFirst(mostFields) {
+            warn(field, "\(owner) has at most \(mostFields) fields; the field \(field.key) is skipped.")
         }
-        return kept
-    }
-
-    private var withoutRow: TrackerTypeField {
-        TrackerTypeField(
-            key: key, name: name, kind: kind, options: options, row: false, owner: owner, hint: hint, line: line,
-            links: links)
+        return Array(fields.prefix(mostFields))
     }
 }
 

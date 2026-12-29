@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
@@ -8,9 +9,11 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/blocks/tracker_working_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
 import 'package:saqlume/tracker/tracker_filter_menu.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
     show
@@ -25,6 +28,7 @@ import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
+import '../support/found_words.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
@@ -147,6 +151,7 @@ void main() {
     TrackerBook? tracker,
     ConsoleLinks? links,
     void Function(String? id)? onHover,
+    ValueNotifier<bool>? fold,
   }) async {
     // The buttons the last row handed the panel's card, drawn under the
     // block as the card would draw them.
@@ -165,7 +170,7 @@ void main() {
               child: ListView(
                 shrinkWrap: true,
                 children: [
-                  TrackerWorkingBlock(
+                  switch (TrackerWorkingBlock(
                     shown: shownProject,
                     window: window,
                     links: links,
@@ -176,7 +181,17 @@ void main() {
                             onHover(id);
                             actions.value = handed;
                           },
-                  ),
+                  )) {
+                    final block when fold == null => block,
+                    final block => ValueListenableBuilder(
+                      valueListenable: fold,
+                      builder: (context, folded, _) => BlockFold(
+                        folded: folded,
+                        onFold: ({required folded}) => fold.value = folded,
+                        child: block,
+                      ),
+                    ),
+                  },
                   ValueListenableBuilder(
                     valueListenable: actions,
                     builder: (context, handed, _) =>
@@ -200,11 +215,18 @@ void main() {
     void Function(String? id)? onHover,
     Map<String, Object?>? workflow,
     FakeHelper? by,
+    ValueNotifier<bool>? fold,
   }) async {
     Directory('$project/.tracker').createSync();
     final tracker = await trackerOf(tester, items, workflow: workflow, by: by);
     shownProject.show(project);
-    await pumpBlock(tester, tracker: tracker, links: links, onHover: onHover);
+    await pumpBlock(
+      tester,
+      tracker: tracker,
+      links: links,
+      onHover: onHover,
+      fold: fold,
+    );
     return tracker;
   }
 
@@ -805,6 +827,254 @@ void main() {
       expect(key('tracker-row-8/12'), findsOneWidget);
       expect(window.layout.trackerWaitingOnly, isFalse);
       expect(window.layout.trackerHiddenPeriods, isEmpty);
+    });
+
+    blockTest('the funnel says its own while words are typed, and its cross '
+        'empties both', (tester) async {
+      final tracker = await shown(tester, posts(), workflow: workflow());
+      window.setTrackerPeriodHidden(
+        '$project@working',
+        'day',
+        TrackerDatePeriod.before,
+        hidden: true,
+      );
+      tracker.setSearch(project, 'waits', shelf: TrackerShelf.working);
+      await tester.pumpAndSettle();
+      expect(rows(tester, all), [2, 3]);
+      expect(within('tracker-filter@working', find.text('1')), findsOneWidget);
+
+      window.setTrackerWaitingOnly(true);
+      await press(tester, 'tracker-filter-reset@working');
+      expect(window.layout.trackerHiddenPeriods, isEmpty);
+      expect(tracker.search(project, shelf: TrackerShelf.working), '');
+      expect(key('tracker-search@working-field'), findsNothing);
+      expect(window.layout.trackerWaitingOnly, isTrue);
+    });
+  });
+
+  // Task 596.
+  group('the search', () {
+    const magnifier = 'tracker-search@working';
+    const field = 'tracker-search@working-field';
+    List<Map<String, Object?>> tasks() => [
+      task(2, 'Courier card', status: 'working'),
+      task(3, 'Plain waits', status: 'review'),
+      epic(8, 'Big work', session: 'claude abc'),
+      task(11, 'Courier call', epic: 8),
+      epic(9, 'Asks', atGate: 'plan'),
+    ];
+    Future<void> press(WidgetTester tester, String name) async {
+      await tester.tap(key(name));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> type(WidgetTester tester, String typed) async {
+      await tester.enterText(key(field), typed);
+      await tester.pumpAndSettle();
+    }
+
+    blockTest('keeps what the words find, a task of a folded group too, and '
+        'the heading counts all', (tester) async {
+      final tracker = await shown(tester, tasks());
+      expect(key(field), findsNothing);
+      await press(tester, magnifier);
+      expect(find.text(words.trackerSearchHint), findsOneWidget);
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: key(field),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+      expect(key('tracker-row-8/11'), findsNothing, reason: 'folded');
+
+      final title = head(tester).title;
+      await type(tester, 'courier');
+      expect(key('tracker-row-2'), findsOneWidget);
+      expect(key('tracker-row-8/11'), findsOneWidget);
+      expect(key('tracker-row-3'), findsNothing);
+      expect(find.textContaining('Asks'), findsNothing);
+      expect(head(tester).title, title);
+      expect(head(tester).titleEnd, words.trackerWorkingWaiting(2));
+      expect(
+        key('tracker-filter-reset@working'),
+        findsNothing,
+        reason: 'the line has its own cross',
+      );
+      expect(tracker.search(project), '', reason: 'not of the Backlog');
+
+      await type(tester, 'nothing such');
+      expect(find.text(words.trackerAllHidden), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(key(field), findsNothing);
+      expect(key('tracker-row-3'), findsOneWidget);
+
+      await press(tester, magnifier);
+      await type(tester, '#3');
+      await press(tester, magnifier);
+      expect(key(field), findsNothing);
+      expect(key('tracker-row-2'), findsOneWidget);
+    });
+
+    blockTest('the magnifier of a folded block opens it, the words kept', (
+      tester,
+    ) async {
+      final fold = ValueNotifier(false);
+      addTearDown(fold.dispose);
+      final tracker = await shown(tester, tasks(), fold: fold);
+      tracker.setSearch(project, 'plain', shelf: TrackerShelf.working);
+      fold.value = true;
+      await tester.pumpAndSettle();
+      expect(key(field), findsNothing);
+      await press(tester, magnifier);
+      expect(fold.value, isFalse);
+      expect(find.widgetWithText(TextField, 'plain'), findsOneWidget);
+      expect(key('tracker-row-2'), findsNothing);
+    });
+
+    blockTest('a new task the words hide is said, and Show empties them', (
+      tester,
+    ) async {
+      final helper = FakeHelper();
+      final tracker = await shown(tester, tasks(), by: helper);
+      tracker.setSearch(project, 'courier', shelf: TrackerShelf.working);
+      await tester.pumpAndSettle();
+      helper.reply('tracker_change', {
+        'project': project,
+        'exists': true,
+        'revision': 2,
+        'items': [...tasks(), task(12, 'Fresh', epic: 8)],
+        'aliases': <String, Object?>{},
+        'notes': null,
+        'made': 12,
+      });
+      await tester.runAsync(
+        () => tracker.add(
+          project,
+          TrackerAddTask(
+            title: 'Fresh',
+            type: TrackerTypeKey.fromWire('feature'),
+            epic: 8,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerNewHidden(12)), findsOneWidget);
+      await press(tester, 'tracker-new-show@working');
+      expect(tracker.search(project, shelf: TrackerShelf.working), '');
+      expect(key(field), findsNothing);
+      expect(key('tracker-row-8/12'), findsOneWidget);
+    });
+
+    // Round 1 of the review of task 596: the line built again took the keys
+    // from the console, and the last letter emptied closed it.
+    blockTest('coming back to a project, the line waits for a press and '
+        'stays while it is emptied', (tester) async {
+      final other = Directory('$project/other')..createSync();
+      Directory('${other.path}/.git').createSync();
+      Directory('${other.path}/.tracker').createSync();
+      final helper = FakeHelper();
+      final tracker = await shown(tester, tasks(), by: helper);
+      helper.replyBy(
+        'tracker_list',
+        (payload) => {
+          'project': payload['project'],
+          'exists': true,
+          'revision': 1,
+          'items': tasks(),
+          'aliases': <String, Object?>{},
+          'notes': null,
+        },
+      );
+      Future<void> go(String? to) async {
+        await tester.runAsync(() async {
+          to == null ? shownProject.show(null) : shownProject.show(to);
+          await pumpEventQueue();
+        });
+        await tester.pumpAndSettle();
+      }
+
+      bool typing() => tester
+          .widget<EditableText>(
+            find.descendant(
+              of: key(field),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .focusNode
+          .hasFocus;
+
+      await press(tester, magnifier);
+      expect(typing(), isTrue);
+      await type(tester, 'plain');
+      await go(other.path);
+      expect(key(field), findsNothing);
+      await go(project);
+      expect(find.widgetWithText(TextField, 'plain'), findsOneWidget);
+      expect(typing(), isFalse, reason: 'after another project');
+      await go(null);
+      await go(project);
+      expect(typing(), isFalse, reason: 'after no project');
+
+      await go(other.path);
+      await press(tester, magnifier);
+      expect(typing(), isTrue);
+      await go(project);
+      await type(tester, 'p');
+      await type(tester, '');
+      expect(key(field), findsOneWidget);
+      expect(tracker.search(project, shelf: TrackerShelf.working), '');
+      expect(key('tracker-row-2'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(key(field), findsNothing);
+    });
+
+    blockTest('words found before the block was built stay in a line the last '
+        'letter does not close', (tester) async {
+      Directory('$project/.tracker').createSync();
+      final tracker = await trackerOf(tester, tasks());
+      tracker.setSearch(project, 'p', shelf: TrackerShelf.working);
+      shownProject.show(project);
+      await pumpBlock(tester, tracker: tracker);
+      await type(tester, '');
+      expect(key(field), findsOneWidget);
+    });
+
+    blockTest('a release with no title is found by the name its row says', (
+      tester,
+    ) async {
+      final tracker = await shown(tester, [
+        ...tasks(),
+        {
+          ...task(5, 'release'),
+          'folder': '5-release',
+          'is_release': true,
+          'status': null,
+          'type': null,
+          'at_gate': 'acceptance',
+        },
+      ]);
+      final name = words.trackerReleaseUntitled(5);
+      Future<void> search(String typed) async {
+        tracker.setSearch(project, typed, shelf: TrackerShelf.working);
+        await tester.pumpAndSettle();
+      }
+
+      final row = key('tracker-release-head-5-release');
+      expect(row, findsOneWidget);
+      await search(name.toLowerCase());
+      expect(row, findsOneWidget);
+      expect(foundWords(tester).join(' '), name);
+      await search('courier');
+      expect(row, findsNothing);
     });
   });
 }

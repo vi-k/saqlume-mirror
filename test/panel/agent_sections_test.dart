@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/panel/blocks/agent_sections.dart';
@@ -17,6 +20,14 @@ void main() {
       expect(fnv1a64(''), 'cbf29ce484222325');
       expect(fnv1a64('a'), 'af63dc4c8601ec8c');
       expect(fnv1a64('foobar'), '85944171f73967e8');
+    });
+
+    /// The helper counts it too, for the settings file (task 565).
+    test('is the helper\'s', () {
+      final fixture = jsonDecode(
+        File('protocol/fixtures/fnv1a64.json').readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect({for (final text in fixture.keys) text: fnv1a64(text)}, fixture);
     });
 
     /// The helper takes letters, digits and `-_.:` and nothing else; a path has

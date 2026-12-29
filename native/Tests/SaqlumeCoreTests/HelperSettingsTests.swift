@@ -11,7 +11,7 @@ final class HelperSettingsTests: XCTestCase {
             HelperSettings.fields.map(\.key).sorted(),
             SettingCatalog.all.map(\.key)
                 .filter { ![Setting.runsAtOnce.key, Setting.runsExtra.key].contains($0) && !SettingCatalog.isOfWindow($0) }
-                .filter { !SettingCatalog.isWindowValue($0) }
+                .filter { !SettingCatalog.isWindowValue($0) && $0 != SectionColours.key }
                 .filter { key in !(SettingCatalog.ofHelper + SettingCatalog.incidentNumbers).contains { $0.key == key } }
                 .sorted())
         XCTAssertEqual(
@@ -71,8 +71,12 @@ final class HelperSettingsTests: XCTestCase {
         case let .choice(options): options.map(SettingValue.text)
         case .text: [.text("a")]
         case let .steps(range, step): [.integer(range.lowerBound), .integer(range.lowerBound + step)]
-        case let .parts(names, _): [.list(names), .list(["-\(names[0])"] + names.dropFirst())]
+        case let .parts(names): [.list(names), .list(["-\(names[0])"] + names.dropFirst())]
         case let .chartRows(_, rows): [.list(rows), .list(rows.reversed())]
+        case .logins: [.list([]), .list(["/shared", "c1"])]
+        case let .colours(colours) where colours.sections: [.list([]), .list(["blue agents_terminals", "red ~/work/app"])]
+        case let .colours(colours):
+            [.list([]), .list(["blue \(colours.names?.first ?? "~/work/app#main")", "red \(colours.names?.last ?? "~/work/app#test")"])]
         case let .shortcut(linux): [.text(""), .text(linux ? "ctrl+shift+k" : "cmd+k")]
         }
     }

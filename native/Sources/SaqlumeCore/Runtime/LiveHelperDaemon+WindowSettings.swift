@@ -60,21 +60,23 @@ extension LiveHelperDaemon {
     }
 
     /// Puts into the file what the window kept before it, but for the
-    /// defaults and what the owner just pressed.
+    /// defaults and what the owner just pressed. Each setting once: one a later
+    /// build brings into the catalogue is moved when its window first says it.
     private func moveWindowSettings(
         _ report: WindowSettingsReport, desk: SettingsDesk, taken: (String, JSONValue) -> SettingValue?
     ) async throws {
         guard let values = report.values else { return }
-        let moved = await desk.windowMoved
-        guard !moved else { return }
+        let moved = await desk.moved
+        let fresh = Set(values.keys.filter(SettingCatalog.isOfWindow)).subtracting(moved)
+        guard !fresh.isEmpty else { return }
         let catalog = await desk.values.catalog
         let pressed = Set(report.owed.map(\.key))
         var kept: [String: SettingValue] = [:]
-        for (key, json) in values where !pressed.contains(key) {
+        for (key, json) in values where fresh.contains(key) && !pressed.contains(key) {
             guard let value = taken(key, json), value != catalog[key]?.byDefault(catalog.host) else { continue }
             kept[key] = value
         }
-        do { try await desk.moveWindow(kept) } catch { throw SettingRefusal(.file(error)) }
+        do { try await desk.moveOnce(kept, of: fresh) } catch { throw SettingRefusal(.file(error)) }
         await followingUp?.value
     }
 

@@ -13,6 +13,9 @@ import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/cut_line.dart';
 import '../shared/row_parts.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
+import '../shared/window_measure.dart';
+import '../tracker/tracker_field_line.dart';
+import '../tracker/tracker_fields.dart' show TrackerFieldWords;
 import '../tracker/tracker_model.dart' show TrackerStatus;
 import '../tracker/tracker_review_bar.dart' show trackerReviewRowLine;
 import '../tracker/tracker_row_parts.dart'
@@ -55,10 +58,11 @@ Widget heldOpening(VoidCallback open, Widget child) =>
 
 /// An item's number, `#237`, bold (w700, as the mock) in its block's
 /// words, with no part in the words chosen; and its title in the text's
-/// colour, chosen and copied as words are. On a band its [sign] stands
-/// before it, an epic's peak or a release's tag. A title that does not wrap
-/// is cut with an ellipsis; one cut with [tipped] says the number and the
-/// whole of it in a tooltip.
+/// colour, chosen and copied as words are. Its important fields stand
+/// between them ([heldNamed]). On a band its [sign] stands before it, an
+/// epic's peak or a release's tag. A title that does not wrap is cut with an
+/// ellipsis; one cut with [tipped] says the number and the whole of it in a
+/// tooltip.
 Widget heldNumbered(
   HeldTask task, {
   required TextStyle style,
@@ -106,24 +110,72 @@ Widget heldNumbered(
     ),
     const SizedBox(width: _numberGap),
     Flexible(
-      child: tipped
-          ? CutLine(
-              TextSpan(text: task.title),
-              textKey: ValueKey('held-${task.number}'),
-              style: style.copyWith(color: text),
-              tip: '${task.ref} ${task.title}',
-            )
-          : Text(
-              // A command in it whole where it wraps (the owner's task 257).
-              wholeCommands(task.title),
-              key: ValueKey('held-${task.number}'),
-              maxLines: wraps ? null : 1,
-              overflow: wraps ? null : TextOverflow.ellipsis,
-              style: style.copyWith(color: text),
-            ),
+      child: TrackerFieldLinks(
+        onAddress: task.onAddress,
+        builder: (linked) => tipped
+            ? CutLine(
+                heldNamed(task, words: words, linked: linked),
+                textKey: ValueKey('held-${task.number}'),
+                style: style.copyWith(color: text),
+                tip: heldWhole(task),
+              )
+            : Text.rich(
+                heldNamed(task, words: words, wraps: wraps, linked: linked),
+                key: ValueKey('held-${task.number}'),
+                maxLines: wraps ? null : 1,
+                overflow: wraps ? null : TextOverflow.ellipsis,
+                style: style.copyWith(color: text),
+              ),
+      ),
     ),
   ],
 );
+
+/// What stands after the number of [task]: its important fields in [words],
+/// the number's colour, where it has some, then its title: «мне нужно тоже
+/// самое и внутри вкладок, на плашках задач» (the owner, 2026-12-28, task
+/// 599). One text, so that the title is what an ellipsis takes first and
+/// wraps under them. The numbers of the fields that open a page are links by
+/// [linked] (task 602), plain without it.
+TextSpan heldNamed(
+  HeldTask task, {
+  Color? words,
+  bool wraps = false,
+  TrackerFieldLinked? linked,
+}) => TextSpan(
+  children: [
+    if (task.fields case final fields?)
+      TextSpan(
+        style: TextStyle(color: words),
+        children: [
+          ...heldFields(fields, linked),
+          const TextSpan(text: ' '),
+        ],
+      ),
+    // A command in it whole where it wraps (the owner's task 257).
+    TextSpan(text: wraps ? wholeCommands(task.title) : task.title),
+  ],
+);
+
+/// The values of important [fields] with a space between, their links by
+/// [linked]: on a plate and in a heading.
+List<InlineSpan> heldFields(
+  List<TrackerFieldWords> fields,
+  TrackerFieldLinked? linked,
+) => [
+  for (final (index, (:field, :text)) in fields.indexed) ...[
+    if (index > 0) const TextSpan(text: ' '),
+    if (field != null && linked != null)
+      ...linked(field, text)
+    else
+      TextSpan(text: text),
+  ],
+];
+
+/// All that names [task] in words, for a tooltip: its number, its important
+/// fields and its title.
+String heldWhole(HeldTask task) =>
+    [task.ref, ...?task.fields?.map((each) => each.text), task.title].join(' ');
 
 /// The room between an item's number and its title.
 const _numberGap = 4.0;
@@ -289,7 +341,7 @@ class HeldSection extends StatelessWidget {
     final colours = heldSectionColours(Theme.of(context), paint);
     final band = Container(
       key: bandKey,
-      height: bandHeight,
+      height: WindowMeasure.of(context)(bandHeight),
       padding: bandPadding,
       decoration: BoxDecoration(
         color: colours.band,
@@ -880,11 +932,7 @@ class _CompactLine extends StatelessWidget {
       TextSpan(text: task.ref),
       style: style.copyWith(fontWeight: _numberWeight),
     );
-    final title = cutLineWidth(
-      context,
-      TextSpan(text: task.title),
-      style: style,
-    );
+    final title = cutLineWidth(context, heldNamed(task), style: style);
     final beside = width - number - _numberGap - gap;
     return math.max(
       0,
@@ -966,7 +1014,7 @@ class HeldLinePlate extends StatelessWidget {
     // What the plate names of the task. Over the stage now opens its card
     // alone, not the two at once (the review of task 539, finding 4).
     Widget tipped(Widget child) =>
-        Tooltip(message: '${task.ref} ${task.title}', child: child);
+        Tooltip(message: heldWhole(task), child: child);
     final number = Container(
       padding: const EdgeInsets.fromLTRB(6, 2, 5, 2),
       alignment: Alignment.center,

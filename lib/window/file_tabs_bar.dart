@@ -34,6 +34,7 @@ import '../markdown/md_doc.dart';
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/compact_block.dart';
+import '../shared/window_measure.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_item_block.dart';
 import '../tracker/tracker_model.dart';
@@ -61,8 +62,10 @@ typedef FileTabsPage = ({
 ///
 /// Task 238 (`docs/records/2026-12-09-tracker-tabs-redo-design.md`): each
 /// task, epic and release open is a tab of its own, with a close, named by
-/// its number alone — `#13`, `Epic #13`, `Release #13` — its title and
-/// stage in its tooltip ([trackerTabShortLabel], [trackerTabTip]). The
+/// its number alone — `#13`, `Epic #13`, `Release #13` — and, since task
+/// 599, the important fields of its type after it, `#41 TT-3279 !2409`, its
+/// title and stage in its tooltip ([trackerTabNumber], [trackerTabFields],
+/// [trackerTabTip]). The
 /// epics the session holds or leads stand first, then the other items it
 /// holds ([FileTabs.heldOpen]), then the other items open, then the files
 /// ([orderOf]). Nothing on the bar goes into a group: «Групп задач «Задачи
@@ -217,7 +220,8 @@ class FileTabsBar extends StatelessWidget {
   /// по `#N`» (task 238, «Вид», 3; its review, finding 1).
   final Listenable? reveals;
 
-  /// The tabs' height: a line of the window's small text and a little air;
+  /// The tabs' height at the window's usual font size: a line of its small
+  /// text and a little air;
   /// the owner's word of 2026-11-10 «давай табы сделаем меньше по высоте».
   /// The line under them ([line]) takes its own under that.
   static const height = 22.0;
@@ -371,9 +375,14 @@ class FileTabsBar extends StatelessWidget {
           ),
       ],
     ];
+    // The important fields of the item whose page this is, after its number.
+    final fields = item == null ? null : trackerTabFields(words, tracker, item);
     Widget first(double? longest) => _Tab(
       key: ValueKey(page == null ? 'file-tab-console' : 'file-tab-page'),
-      label: page ?? words.fileTabConsole,
+      label: item != null && fields != null
+          ? trackerTabNumber(words, tracker, item)
+          : page ?? words.fileTabConsole,
+      fields: fields,
       longest: longest,
       shown: consoleShown,
       colours: pageColours,
@@ -481,18 +490,21 @@ class FileTabsBar extends StatelessWidget {
     }
 
     final bar = Container(
-      height: FileTabsBar.height,
+      height: WindowMeasure.of(context)(FileTabsBar.height),
       width: double.infinity,
       alignment: Alignment.centerLeft,
       color: scheme.surfaceContainer,
-      child: pages.isEmpty
+      child: pages.isEmpty && fields == null
           ? row(null)
           : LayoutBuilder(
-              builder: (context, box) => row(
-                _pagesCap(context, box.maxWidth, [
-                  for (final each in looks) each.label,
-                ]),
-              ),
+              builder: (context, box) {
+                final named = [for (final each in looks) each.label];
+                return row(
+                  fields == null
+                      ? _pagesCap(context, box.maxWidth, named)
+                      : _fieldsRoom(context, box.maxWidth, named),
+                );
+              },
             ),
     );
     // The colours of the tab shown, the line's under the bar.
@@ -524,6 +536,35 @@ class FileTabsBar extends StatelessWidget {
   double? _pagesCap(BuildContext context, double width, List<String> looks) {
     final measure = _measurer(context);
     TabWidth own(String label) => (cut: measure(label), kept: _Tab.padding * 2);
+    return tabsCap(_fixedRoom(context, width, looks), [
+      own(page ?? AppLocalizations.of(context)!.fileTabConsole),
+      for (final each in pages) own(each.label),
+    ]);
+  }
+
+  /// The room the important fields of the item whose page this is have on
+  /// its tab, the first of a bar [width] wide, in points, its number and its
+  /// close whole: like a page's own tabs it does not scroll, and leaves the
+  /// others theirs (task 599).
+  double _fieldsRoom(BuildContext context, double width, List<String> looks) {
+    final words = AppLocalizations.of(context)!;
+    final measure = _measurer(context);
+    var room = _fixedRoom(context, width, looks);
+    if (conversation) room -= measure(words.viewHistory) + _Tab.padding * 2;
+    return math.max(
+      0,
+      room -
+          measure(trackerTabNumber(words, tracker, item!)) -
+          (onClosePage == null
+              ? _Tab.padding * 2
+              : _Tab.closedPadding(context)),
+    );
+  }
+
+  /// What a bar [width] wide leaves the tabs that do not scroll: without the
+  /// [looks], the page's button and the [FileTabsBar.least] of the strip.
+  double _fixedRoom(BuildContext context, double width, List<String> looks) {
+    final measure = _measurer(context);
     var room = width;
     if (looks.isNotEmpty) {
       room -= FileTabsBar.apart;
@@ -533,14 +574,11 @@ class FileTabsBar extends StatelessWidget {
     }
     // The button of the page's tab, with the room round it.
     if (pageAction != null && tabs.shown == null) {
-      room -= BlockAction.size.width + 16;
+      room -= WindowMeasure.of(context)(BlockAction.size.width) + 16;
     }
     // The tabs that scroll, with room for one to be read among them.
     if (tabs.files.isNotEmpty) room -= FileTabsBar.apart + FileTabsBar.least;
-    return tabsCap(room, [
-      own(page ?? AppLocalizations.of(context)!.fileTabConsole),
-      for (final each in pages) own(each.label),
-    ]);
+    return room;
   }
 
   /// The colours of the tracker's item [path]'s tab: its block's
@@ -568,26 +606,51 @@ class FileTabsBar extends StatelessWidget {
     final held = tabs.held;
     final measure = _measurer(context);
     String labelOf(String path) => isTrackerTab(path)
-        ? trackerTabShortLabel(words, tracker, path)
+        ? trackerTabNumber(words, tracker, path)
         : path.split('/').last;
     final strip = math.max(0.0, room - FileTabsBar.apart);
     // A file's name is cut only where its tab alone is wider than the strip
     // (task 577).
-    final longest = math.max(0.0, strip - _Tab.closedPadding);
+    final closed = _Tab.closedPadding(context);
+    final longest = math.max(0.0, strip - closed);
+    // An item's important fields are cut there too, never its number (task
+    // 599).
+    double fieldsRoom(String path) =>
+        math.max(0, longest - measure(labelOf(path)));
     double widthOf(String path) {
       final name = measure(labelOf(path), slanted: fleeting.contains(path));
-      return _Tab.closedPadding +
-          (isTrackerTab(path) ? name : math.min(name, longest));
+      return closed +
+          switch (isTrackerTab(path)) {
+            true =>
+              name +
+                  switch (trackerTabFields(words, tracker, path)) {
+                    final fields? => _fieldsWidth(
+                      measure,
+                      fields,
+                      fieldsRoom(path),
+                    ),
+                    null => 0,
+                  },
+            false => math.min(name, longest),
+          };
     }
 
     Widget tab(String path) {
       final item = isTrackerTab(path);
+      final fields = item ? trackerTabFields(words, tracker, path) : null;
       return _FileTab(
         path: path,
         colours: item ? _itemColours(context, path) : null,
         label: labelOf(path),
+        fields: fields,
         tip: item ? trackerTabTip(words, tracker, path) : null,
-        longest: item ? null : longest,
+        // An item with no fields to cut stands whole: its label is all that
+        // names it (the review of task 599, finding 1).
+        longest: switch (fields) {
+          _ when !item => longest,
+          null => null,
+          _ => fieldsRoom(path),
+        },
         shown: shown == path,
         fleeting: fleeting.contains(path),
         onShow: () => onShow(path),
@@ -1104,6 +1167,19 @@ double Function(String text, {bool slanted}) _measurer(BuildContext context) {
   };
 }
 
+/// How wide an item's important [fields] stand on its tab with [room] for
+/// them, in points, their space before them counted in; none where there is
+/// no room for a letter and its «…» (task 599).
+double _fieldsWidth(
+  double Function(String text, {bool slanted}) measure,
+  String fields,
+  double? room,
+) {
+  final whole = measure(' $fields');
+  if (room == null || whole <= room) return whole;
+  return room < measure(' ${fields.characters.first}…') ? 0 : room;
+}
+
 /// A file's tab, or a tracker item's: its name and a close, and a menu on
 /// the right button. Every item's tab has its close, as a file's: task
 /// 238, requirement 6.
@@ -1112,6 +1188,7 @@ class _FileTab extends StatefulWidget {
     required this.path,
     this.colours,
     required this.label,
+    this.fields,
     this.tip,
     this.longest,
     required this.shown,
@@ -1130,14 +1207,18 @@ class _FileTab extends StatefulWidget {
   /// The colours it wears: a tracker's tab's; none for a file.
   final DrawerLineColours? colours;
 
-  /// Its name: a file's, or a tracker item's number ([trackerTabShortLabel]).
+  /// Its name: a file's, or a tracker item's number ([trackerTabNumber]).
   final String label;
+
+  /// A tracker item's important fields ([trackerTabFields]); null for none.
+  final String? fields;
 
   /// What the pointer on a tracker item's tab says ([trackerTabTip]); a
   /// file's says its path.
   final String? tip;
 
-  /// The widest [label] stands, in points, cut with «…»; null for whole.
+  /// The widest a file's [label] or an item's [fields] stand, in points, cut
+  /// with «…»; null for whole.
   final double? longest;
   final bool shown;
   final bool fleeting;
@@ -1171,6 +1252,7 @@ class _FileTabState extends State<_FileTab> {
     final tab = _Tab(
       colours: widget.colours,
       label: widget.label,
+      fields: widget.fields,
       longest: widget.longest,
       shown: widget.shown,
       slanted: widget.fleeting,
@@ -1278,6 +1360,7 @@ class _Tab extends StatelessWidget {
   const _Tab({
     super.key,
     required this.label,
+    this.fields,
     this.longest,
     required this.shown,
     this.slanted = false,
@@ -1293,11 +1376,18 @@ class _Tab extends StatelessWidget {
 
   /// The room a tab with a close takes past its words, in points: its left
   /// end, the close and the room either side of it.
-  static double get closedPadding => padding + 4 + BlockAction.size.width + 4;
+  static double closedPadding(BuildContext context) =>
+      padding + 4 + WindowMeasure.of(context)(BlockAction.size.width) + 4;
 
   final String label;
 
-  /// The widest [label] stands, in points; null for as wide as it is.
+  /// A tracker item's important fields after [label], its number (task 599);
+  /// null for none.
+  final String? fields;
+
+  /// The widest what may be cut stands, in points: [fields] where there are
+  /// some, their space before them counted in, and [label] otherwise; null
+  /// for as wide as it is.
   final double? longest;
   final bool shown;
 
@@ -1352,25 +1442,22 @@ class _Tab extends StatelessWidget {
       // палец» (the owner, 2026-11-28). The others keep the platform's.
       mouseCursor: conversation ? SystemMouseCursors.click : null,
       child: Container(
-        height: FileTabsBar.height,
+        height: WindowMeasure.of(context)(FileTabsBar.height),
         color: painted != null ? painted.fill : (shown ? ground : null),
         padding: EdgeInsets.only(left: padding, right: close == null ? 12 : 4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             // A file's name wider than the strip and a page's own in a narrow
-            // centre are cut with «…», whole in the tab's tooltip; an item's
-            // number never is (tasks 238, 577).
-            ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: longest ?? double.infinity),
-              child: Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                overflow: TextOverflow.ellipsis,
-                style: style,
-              ),
-            ),
+            // centre are cut with «…», whole in the tab's tooltip, and so are
+            // an item's fields; its number never is (tasks 238, 577, 599). A
+            // text of its own, or the «…» would take the number's end.
+            if (fields case final fields?) ...[
+              Text(label, maxLines: 1, softWrap: false, style: style),
+              if (_fieldsWidth(_measurer(context), fields, longest) > 0)
+                _cut(' $fields', style),
+            ] else
+              _cut(label, style),
             // In the colour of the tab's words, as a section's buttons in its
             // heading's: «кнопка закрытия вкладки должна соответствовать
             // цвету вкладки» (the owner's task 444, 2026-12-22). A tab with
@@ -1384,6 +1471,18 @@ class _Tab extends StatelessWidget {
       ),
     );
   }
+
+  /// [text] in [style], cut with «…» at [longest].
+  Widget _cut(String text, TextStyle? style) => ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: longest ?? double.infinity),
+    child: Text(
+      text,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    ),
+  );
 
   /// The fill and words in [colours]: the handle's on the console's
   /// [ground] shown; not shown, no fill and the words muted on the bar's

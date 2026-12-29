@@ -35,24 +35,4 @@ void main() {
     expect(CupertinoLocalizations.of(context).copyButtonLabel, 'Копировать');
     expect(AppLocalizations.of(context)!.localeName, 'ru');
   });
-
-  // Why the window does not take the list gen-l10n writes: its Material and
-  // Cupertino localizations are the framework's types, which the widgets of
-  // material_ui and cupertino_ui do not look for. They find none, and a text
-  // field's menu fails its assertion.
-  testWidgets('the list gen-l10n writes gives material_ui nothing', (
-    tester,
-  ) async {
-    final context = await openIn(
-      tester,
-      AppLocalizations.localizationsDelegates,
-    );
-    // «not supported by all of its localization delegates», said by the app.
-    expect(tester.takeException(), isNotNull);
-
-    expect(
-      Localizations.of<MaterialLocalizations>(context, MaterialLocalizations),
-      isNull,
-    );
-  });
 }

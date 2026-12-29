@@ -51,12 +51,15 @@ class StateLane {
 
   int get steps => colours.length;
 
-  /// The word for the step the lane stands on at the end of [series], and the
+  /// The word for the step the lane stands on at [last], or without it at the end of [series], and the
   /// colour it is drawn in there: what the panel says beside a stepped chart's
   /// name. The last known step when the lane comes from [points]; the last
   /// bucket's otherwise. Nothing when the lane has no words or the step is
   /// unknown.
-  ({String text, Color colour})? now(HostSeries series) {
+  ({String text, Color colour})? now(
+    HostSeries series, {
+    HostSeriesBucket? last,
+  }) {
     final labels = stepLabels;
     if (labels == null) return null;
     final int? step;
@@ -66,9 +69,9 @@ class StateLane {
       step = last?.step;
       colour = last?.colour;
     } else {
-      final last = series.buckets.lastOrNull;
-      step = last == null ? null : stepOf(last);
-      colour = last == null ? null : colourOf?.call(last);
+      final end = last ?? series.buckets.lastOrNull;
+      step = end == null ? null : stepOf(end);
+      colour = end == null ? null : colourOf?.call(end);
     }
     if (step == null) return null;
     final index = step.clamp(0, steps - 1);
@@ -104,6 +107,7 @@ class StateChart extends StatelessWidget {
     this.timeLabelStep,
     this.emphasizedTimeStep,
     this.timeGridStep = const Duration(hours: 1),
+    this.timeMarks = const [],
   });
 
   final HostSeries series;
@@ -130,6 +134,10 @@ class StateChart extends StatelessWidget {
 
   /// Maximum spacing of vertical lines, independent of clock labels.
   final Duration timeGridStep;
+
+  /// The vertical lines in place of those of [timeGridStep], where there are
+  /// any ([ChartTimeGrid.marks]).
+  final List<DateTime> timeMarks;
 
   /// The room left between two lanes, in the axis's own units.
   ///
@@ -266,7 +274,8 @@ class StateChart extends StatelessWidget {
   /// How tall a lane's name is drawn, so it can be centred on the lane rather
   /// than hung from its middle. A line of writing at the size this chart asks
   /// for, which is what [_LaneName] lays out.
-  double get _nameHeight => (labelFontSize ?? chartThemeLabelFontSize) + 2;
+  double _nameHeight(TextScaler scaler) =>
+      scaler.scale(labelFontSize ?? chartThemeLabelFontSize) + 2;
 
   /// The line between lane [index] and the lane above it: halfway across the
   /// gap the two of them leave between their bands.
@@ -280,6 +289,7 @@ class StateChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     if (series.buckets.isEmpty) {
@@ -295,7 +305,7 @@ class StateChart extends StatelessWidget {
     final labelStep =
         timeLabelStep ??
         chartLabelInterval(end.difference(start), atMost: labelsAcross);
-    final plotHeight = height - chartTimeInset(labelFontSize);
+    final plotHeight = height - chartTimeInset(labelFontSize, scaler);
     final pointsForHover = [for (final lane in lanes) _points(lane)];
     return SizedBox(
       height: height,
@@ -303,7 +313,7 @@ class StateChart extends StatelessWidget {
         start: start,
         end: end,
         insets: EdgeInsets.only(
-          bottom: showTimeLabels ? chartTimeInset(labelFontSize) : 0,
+          bottom: showTimeLabels ? chartTimeInset(labelFontSize, scaler) : 0,
         ),
         valuesAt: (at) {
           final values = <String>[];
@@ -331,6 +341,7 @@ class StateChart extends StatelessWidget {
               // intermediate levels and blend states the machine never held.
               duration: Duration.zero,
               _data(
+                scaler: scaler,
                 theme: theme,
                 words: words,
                 start: start,
@@ -354,7 +365,7 @@ class StateChart extends StatelessWidget {
                               (_laneBottom(index) + _laneSpan(index) / 2) /
                                   _span) *
                           plotHeight -
-                      _nameHeight / 2,
+                      _nameHeight(scaler) / 2,
                   child: _LaneName(name: lane.name, fontSize: labelFontSize),
                 ),
           ],
@@ -364,6 +375,7 @@ class StateChart extends StatelessWidget {
   }
 
   LineChartData _data({
+    required TextScaler scaler,
     required ThemeData theme,
     required AppLocalizations words,
     required DateTime start,
@@ -382,7 +394,7 @@ class StateChart extends StatelessWidget {
       // Level guides are placed explicitly below, at the actual step heights.
       drawHorizontalLine: false,
       // The same local clock grid as the metric charts.
-      drawVerticalLine: true,
+      drawVerticalLine: timeMarks.isEmpty,
       verticalInterval: (timeGridStep < labelStep ? timeGridStep : labelStep)
           .inMilliseconds
           .toDouble(),
@@ -395,6 +407,7 @@ class StateChart extends StatelessWidget {
     ),
     extraLinesData: ExtraLinesData(
       extraLinesOnTop: false,
+      verticalLines: chartTimeMarks(theme, timeMarks),
       horizontalLines: [
         for (final (index, lane) in lanes.indexed)
           for (var step = 0; step < lane.steps; step++)
@@ -421,6 +434,7 @@ class StateChart extends StatelessWidget {
         words: words,
         show: showTimeLabels,
         labelFontSize: labelFontSize,
+        scaler: scaler,
         labelStep: labelStep,
         width: width,
       ),

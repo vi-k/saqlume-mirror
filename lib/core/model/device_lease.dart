@@ -99,19 +99,29 @@ final class OwnerHolder extends LeaseHolderView {
 
 /// One place in the line for a phone, and how long its holder will wait.
 class LeaseWaiterView {
-  const LeaseWaiterView({required this.holder, required this.until});
+  const LeaseWaiterView({
+    required this.holder,
+    required this.until,
+    this.among = const [],
+  });
 
   final LeaseHolderView holder;
   final DateTime until;
+
+  /// The names of the devices it waits for any one of, this one among them, in
+  /// the order it asked; empty for one that waits for this one alone (task
+  /// 549).
+  final List<String> among;
 
   @override
   bool operator ==(Object other) =>
       other is LeaseWaiterView &&
       other.holder == holder &&
-      other.until == until;
+      other.until == until &&
+      listEquals(other.among, among);
 
   @override
-  int get hashCode => Object.hash(holder, until);
+  int get hashCode => Object.hash(holder, until, Object.hashAll(among));
 }
 
 /// Where a phone goes when its holder has finished: to the owner, or to the
@@ -211,9 +221,7 @@ class DeviceLease {
       for (final app in _list(json, 'apps'))
         app is String ? app : throw invalidProtocolMessage(),
     ]),
-    waiting: List.unmodifiable([
-      for (final entry in _list(json, 'waiting')) ?_waiter(entry),
-    ]),
+    waiting: _waiting(json),
     handover: LeaseHandoverView.tryFromJson(json['handover']),
     claim: json['claim'] == true,
   );
@@ -242,6 +250,12 @@ class DeviceLease {
         final holder? => LeaseWaiterView(
           holder: holder,
           until: requiredDateTime(json, 'until'),
+          among: switch (json['among']) {
+            final List<Object?> names => List.unmodifiable(
+              names.whereType<String>(),
+            ),
+            _ => const [],
+          },
         ),
         null => null,
       };
@@ -255,6 +269,11 @@ class DeviceLease {
         final List<Object?> list => list,
         _ => throw invalidProtocolMessage(),
       };
+
+  static List<LeaseWaiterView> _waiting(Map<String, Object?> json) =>
+      List.unmodifiable([
+        for (final entry in _list(json, 'waiting')) ?_waiter(entry),
+      ]);
 
   @override
   bool operator ==(Object other) =>
@@ -281,6 +300,60 @@ class DeviceLease {
     handover,
     claim,
   );
+}
+
+/// The line for a phone, an emulator or a simulator nobody holds because it is
+/// not there: shut down, or not connected. Only a session that waits for any
+/// one of several stands in such a line (task 549).
+class DeviceQueue {
+  const DeviceQueue({
+    required this.device,
+    this.title,
+    required this.platform,
+    required this.off,
+    required this.waiting,
+  });
+
+  /// As [DeviceLease.device], [DeviceLease.title] and [DeviceLease.platform].
+  final String device;
+  final String? title;
+  final String platform;
+
+  /// Whether it is a simulator or an emulator of this machine that does not
+  /// run; else it is a phone that is not connected.
+  final bool off;
+
+  /// As [DeviceLease.waiting].
+  final List<LeaseWaiterView> waiting;
+
+  /// The line, or nothing when it cannot be read, as [DeviceLease.tryFromJson].
+  static DeviceQueue? tryFromJson(Object? json) {
+    try {
+      final map = objectMap(json);
+      return DeviceQueue(
+        device: requiredString(map, 'device'),
+        title: optionalString(map, 'title'),
+        platform: requiredString(map, 'platform'),
+        off: map['off'] == true,
+        waiting: DeviceLease._waiting(map),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is DeviceQueue &&
+      other.device == device &&
+      other.title == title &&
+      other.platform == platform &&
+      other.off == off &&
+      listEquals(other.waiting, waiting);
+
+  @override
+  int get hashCode =>
+      Object.hash(device, title, platform, off, Object.hashAll(waiting));
 }
 
 /// One thing done to a phone that no lease covered, as the helper's journal

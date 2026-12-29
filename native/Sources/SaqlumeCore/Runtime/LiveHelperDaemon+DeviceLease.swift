@@ -39,10 +39,12 @@ extension LiveHelperDaemon {
             isRunning: { registry.running($0) },
             fate: { Self.fate(of: $0, in: registry) },
             window: { [state = deviceLeaseState, clock = dependencies.clock] in state.window(at: clock()) },
-            granted: { leases in
-                for lease in leases {
+            reaches: { [state = deviceLeaseState, clock = dependencies.clock] in state.reaches($0, at: clock()) },
+            granted: { given in
+                for (lease, ofSeveral) in given {
                     Self.tell(
-                        lease.holder, Self.grantNotice(lease, in: language()), in: box, process: lease.process)
+                        lease.holder, Self.grantNotice(lease, ofSeveral: ofSeveral, in: language()), in: box,
+                        process: lease.process)
                 }
             },
             returned: { leases in
@@ -135,9 +137,28 @@ extension LiveHelperDaemon {
         let queue = try Self.leaseDuration(take.wait, longest: .infinity) != nil
         let (holder, process) = try await callerHolderAndProcess(context)
         let desk = try requireDeviceLeaseDesk()
-        let (phone, listing) = try await phone(named: take.device, at: desk, for: holder)
-        let (outcome, stored) = try await saved {
-            try await desk.take(phone, by: holder, process: process, for: term, apps: take.apps, queue: queue)
+        let phone: LeasablePhone
+        let listing: LeaseListing
+        let outcome: TakeOutcome
+        let stored: Bool
+        let several = try await phonesNamed(take.devices, at: desk)
+        if let (phones, listed) = several, phones.count > 1 {
+            let (any, kept) = try await saved {
+                try await desk.take(
+                    anyOf: phones, by: holder, process: process, for: term, apps: take.apps, queue: queue)
+            }
+            guard case let .got(device, got) = any, let one = phones.first(where: { $0.key == device }) else {
+                return Self.marked(
+                    await noneAnswer(any, phones: phones, listing: listed, caller: holder, process: process, desk: desk),
+                    saved: kept)
+            }
+            (phone, listing, outcome, stored) = (one, listed, got, kept)
+        } else {
+            // Several names of one device are a call for it.
+            (phone, listing) = try await self.phone(named: take.devices?.first ?? take.device, at: desk, for: holder)
+            (outcome, stored) = try await saved {
+                try await desk.take(phone, by: holder, process: process, for: term, apps: take.apps, queue: queue)
+            }
         }
         // The desk took it for the id the caller lives under now, which a
         // cycle between the naming and the desk may have changed, or for
@@ -157,7 +178,34 @@ extension LiveHelperDaemon {
             saved: stored)
     }
 
-    func dropDevice(_ device: String?, context: RequestContext) async throws -> HelperRouteResponse {
+    /// `devices` are let go of, or their queues left, one after another; the
+    /// answer is then `devices`, each with what a call for it alone answers.
+    func dropDevice(
+        _ device: String?, _ devices: [String]? = nil, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        guard let devices else { return try await dropDevice(device, context: context) }
+        let desk = try requireDeviceLeaseDesk()
+        // Every name is known before anything is let go of.
+        var keys: [String] = []
+        for name in devices {
+            guard let key = try await leaseKey(named: name, at: desk) else {
+                throw DeviceLeaseRefusal.noSuchDevices([name])
+            }
+            if !keys.contains(key) { keys.append(key) }
+        }
+        var answers: [JSONValue] = []
+        var stored = true
+        for key in keys {
+            var said = try await dropDevice(key, context: context).payload
+            if said.removeValue(forKey: "saved") != nil { stored = false }
+            said["device"] = .string(key)
+            answers.append(.object(said))
+        }
+        return Self.marked(
+            HelperRouteResponse(type: "device_drop", payload: ["devices": .array(answers)]), saved: stored)
+    }
+
+    private func dropDevice(_ device: String?, context: RequestContext) async throws -> HelperRouteResponse {
         let (holder, process) = try await callerHolderAndProcess(context)
         let desk = try requireDeviceLeaseDesk()
         guard let device else {
@@ -172,15 +220,23 @@ extension LiveHelperDaemon {
         guard let key = try await leaseKey(named: device, at: desk) else {
             throw DeviceLeaseRefusal.noSuchDevice
         }
+        let among = await desk.snapshot().queues[key]?
+            .first { ours($0.holder, process: $0.process, holder, process: process) }?.among ?? []
         let (outcome, stored) = try await saved {
             try await desk.dropOrUnqueue(device: key, by: holder, process: process)
         }
         guard case let .dropped(dropped) = outcome else {
             // A place in the queue, not a lease: the phone is still whoever's
             // it was, and the agent waits for it no more.
-            return Self.marked(HelperRouteResponse(type: "device_drop", payload: [
-                "result": .string("unqueued"), "device": .string(key),
-            ]), saved: stored)
+            var payload: [String: JSONValue] = ["result": .string("unqueued"), "device": .string(key)]
+            let left = await desk.snapshot().queues
+            let still = left.keys.sorted().filter { other in
+                left[other, default: []].contains {
+                    among.contains(other) && ours($0.holder, process: $0.process, holder, process: process)
+                }
+            }
+            if !still.isEmpty { payload["still_waiting_for"] = .array(still.map(JSONValue.string)) }
+            return Self.marked(HelperRouteResponse(type: "device_drop", payload: payload), saved: stored)
         }
         if dropped == nil,
            let other = await desk.snapshot().leases.first(where: { $0.device == key }),
@@ -203,7 +259,7 @@ extension LiveHelperDaemon {
         let (holder, process) = try await callerHolderAndProcess(context)
         let desk = try requireDeviceLeaseDesk()
         let phones = try await leasablePhones()
-        let (leases, queues, handovers) = await desk.snapshot()
+        let (leases, queues, handovers, platforms) = await desk.snapshot()
         let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
         let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
         // A leased phone the helper no longer sees is still on the list: the
@@ -212,7 +268,17 @@ extension LiveHelperDaemon {
         let unseen = leases.filter { !seen.contains($0.device) }.map {
             LeasablePhone(key: $0.device, platform: $0.platform, names: [$0.device], title: nil, connected: false)
         }
-        let devices = (phones + unseen).sorted { $0.key < $1.key }.map { phone -> JSONValue in
+        // So is one that only sessions waiting for it still name.
+        let titles = deviceLeaseState.titles
+        let known = seen.union(unseen.map(\.key))
+        let waitedFor = queues.keys.filter { !known.contains($0) }.compactMap { device in
+            platforms[device].map { platform in
+                LeasablePhone(
+                    key: device, platform: platform, names: [device], title: titles[device], connected: false,
+                    simulator: platform == .ios && deviceLeaseState.isVirtual(device))
+            }
+        }
+        let devices = (phones + unseen + waitedFor).sorted { $0.key < $1.key }.map { phone -> JSONValue in
             var entry: [String: JSONValue] = [
                 "device": .string(phone.key),
                 "platform": .string(phone.platform.rawValue),
@@ -230,6 +296,7 @@ extension LiveHelperDaemon {
                 ].merging(Self.handoverField(handovers[phone.key])) { $1 })
             }
             let queue = queues[phone.key] ?? []
+            if held[phone.key] == nil, !phone.connected, !queue.isEmpty { entry["state"] = .string("out_of_reach") }
             entry["waiting"] = .array(queue.map { Self.waiterEntry($0, namer: namer) })
             if let index = queue.firstIndex(where: { ours($0.holder, process: $0.process, holder, process: process) }) {
                 entry["place"] = .number(Double(index + 1))
@@ -374,7 +441,7 @@ extension LiveHelperDaemon {
         let desk = try requireDeviceLeaseDesk()
         let (key, holder, process) = try await noticeAddressee(device, of: named, process: given, at: desk)
         var payload: [String: JSONValue] = ["device": .string(key)]
-        let (leases, _, handovers) = await desk.snapshot()
+        let (leases, _, handovers, _) = await desk.snapshot()
         let lease = leases.first { $0.device == key }
         let registry = sessionRegistry
         let theirs = lease?.process.flatMap { held in
@@ -397,7 +464,10 @@ extension LiveHelperDaemon {
                     payload["lent"] = .bool(true)
                 } else if again, handovers[key] == nil {
                     Self.tell(
-                        holder, Self.grantNotice(lease, in: resolvedLanguage()), in: box,
+                        holder,
+                        Self.grantNotice(
+                            lease, ofSeveral: await desk.isOfSeveral(lease), in: resolvedLanguage()),
+                        in: box,
                         process: process ?? lease.process)
                     note = lend()
                 }
@@ -454,7 +524,7 @@ extension LiveHelperDaemon {
     func leaseNotices(
         about key: String, for holder: LeaseHolder, process: ProcessIdentity? = nil, at desk: DeviceLeaseDesk
     ) async -> [String] {
-        let (leases, _, handovers) = await desk.snapshot()
+        let (leases, _, handovers, _) = await desk.snapshot()
         guard let lease = leases.first(where: { $0.device == key }) else { return [] }
         let language = resolvedLanguage()
         var notices: [String] = []
@@ -1329,7 +1399,9 @@ extension LiveHelperDaemon {
     /// `leasablePhones()`, with what a take says of the devices that do not
     /// run (task 472).
     private func leaseListing() async throws -> LeaseListing {
-        let listing = deviceLeaseState.beginPhoneListing()
+        // As old as its beginning: a Mac asleep in the middle of it wakes to
+        // what adb said before.
+        let (listing, began) = (deviceLeaseState.beginPhoneListing(), dependencies.clock())
         let facts = await adbFacts()
         let android = Self.androidPhones(facts)
         let actions = dependencies.iosActions
@@ -1339,6 +1411,7 @@ extension LiveHelperDaemon {
         for row in remembered { titles[row.udid] = row.details.name }
         for (udid, memory) in iosDetails { titles[udid] = memory.details?.name ?? titles[udid] }
         let present = Set(attached.map(\.udid))
+        let reached = deviceLeaseState.xcodeReach
         let udids = present.union(titles.keys).union(remembered.map(\.udid))
         let iPhones = udids.sorted().map { udid in
             LeasablePhone(
@@ -1346,7 +1419,7 @@ extension LiveHelperDaemon {
                 platform: .ios,
                 names: [udid],
                 title: titles[udid],
-                connected: present.contains(udid) || xcodeSaid[udid]?.reach != nil
+                connected: present.contains(udid) || reached.contains(udid)
             )
         }
         let leased = Set(await deviceLeaseDesk?.snapshot().leases.map(\.device) ?? [])
@@ -1358,7 +1431,10 @@ extension LiveHelperDaemon {
             android + ios, identifiers: deviceLeaseState.coreDeviceIdentifiers,
             spellings: deviceLeaseState.coreDeviceSpellings
         )
-        deviceLeaseState.set(phones: phones, at: dependencies.clock(), listing: listing)
+        deviceLeaseState.note(
+            virtual: Set(facts.avds).union(simulators.map(\.udid)), attached: present,
+            titles: Dictionary(simulators.map { ($0.udid, $0.name) }, uniquingKeysWith: { first, _ in first }))
+        deviceLeaseState.set(phones: phones, at: began, till: dependencies.clock(), listing: listing)
         return LeaseListing(
             phones: phones, avds: Set(facts.avds),
             idleSimulators: simulators.filter { !$0.booted && !leased.contains($0.udid) }
@@ -1391,9 +1467,10 @@ extension LiveHelperDaemon {
         guard deviceLeaseState.beginListing() else { return }
         let state = deviceLeaseState
         let iPhones = book.leases.filter { $0.platform == .ios }.map(\.device)
+        let named = Set(book.queues.values.joined().flatMap(\.among))
         state.noteListing(Task { [weak self] in
             defer { state.endListing() }
-            await self?.askXcode(ofHeld: iPhones)
+            await self?.askXcode(ofHeld: iPhones, named: named)
             _ = try? await self?.leasablePhones()
         })
     }
@@ -1409,17 +1486,31 @@ extension LiveHelperDaemon {
     ///
     /// A simulator is skipped: CoreDevice does not list one. An iPhone
     /// CoreDevice does not know is asked of once a minute while it is held.
-    func askXcode(ofHeld held: [String]) async {
-        let simulators = Set((deviceLeaseState.phones ?? []).filter(\.simulator).map(\.key))
+    ///
+    /// One that a session waiting for any of several [named] is asked of as
+    /// often while the cable does not show it: whether it can be used is then
+    /// Xcode's to say, and the queue goes by that (task 549).
+    func askXcode(ofHeld held: [String], named: Set<String> = []) async {
+        let phones = deviceLeaseState.phones ?? []
+        let simulators = Set(phones.filter(\.simulator).map(\.key))
         let known = deviceLeaseState.coreDeviceIdentifiers
-        guard held.contains(where: { !simulators.contains($0) && known[$0] == nil }),
+        let nameless = held.contains { !simulators.contains($0) && known[$0] == nil }
+        guard nameless || phones.contains(where: { named.contains($0.key) && isAwayFromTheCable($0) }),
               deviceLeaseState.beginXcodeAsk(at: dependencies.clock(), every: Self.idlePhoneRelisting)
         else { return }
-        let coreDevice = dependencies.coreDevice
+        await askXcode()
+    }
+
+    /// Whether `phone` is an iPhone that only Xcode may still reach.
+    private func isAwayFromTheCable(_ phone: LeasablePhone) -> Bool {
+        phone.platform == .ios && !phone.simulator && !deviceLeaseState.isAttached(phone.key)
+    }
+
+    private func askXcode() async {
+        let (coreDevice, asked) = (dependencies.coreDevice, dependencies.clock())
         guard case let .success(said) = await Self.awayFromActor({ Result { try coreDevice.coreDeviceListing() } })
         else { return }
-        deviceLeaseState.noteCoreDeviceIdentifiers(said.identifiers)
-        deviceLeaseState.noteCoreDeviceSpellings(said.spellings)
+        deviceLeaseState.note(said, at: asked)
     }
 
     /// What the guard matches names against: the phones last listed, or none
@@ -1568,13 +1659,83 @@ extension LiveHelperDaemon {
         throw DeviceLeaseRefusal.noSuchDevice
     }
 
+    /// The phones a take of any of several means (task 549), each once, in the
+    /// order named. One that cannot be used now is among them, a simulator or
+    /// an emulator that does not run included: it is waited for. A name of no
+    /// phone refuses the whole call. So does a list none of whose devices can
+    /// be used or is held: such a wait would have no end, and nobody would see
+    /// it.
+    private func phonesNamed(
+        _ names: [String]?, at desk: DeviceLeaseDesk
+    ) async throws -> ([LeasablePhone], LeaseListing)? {
+        guard let names, names.count > 1 else { return nil }
+        var (phones, listing) = try await self.phones(named: names, at: desk)
+        guard phones.count > 1 else { return (phones, listing) }
+        let leased = Set(await desk.snapshot().leases.map(\.device))
+        var hopeless: Bool { !phones.contains { $0.connected || leased.contains($0.key) } }
+        // One Xcode reached a while ago may be unplugged since: with the
+        // devices block shut nobody has asked again.
+        let old = !deviceLeaseState.xcodeSaidLately(at: dependencies.clock())
+        if phones.filter(isAwayFromTheCable).contains(where: { hopeless || old && $0.connected }) {
+            await askXcode()
+            (phones, listing) = try await self.phones(named: names, at: desk)
+        }
+        guard !hopeless else { throw DeviceLeaseRefusal.outOfReach(phones.map(\.key)) }
+        return (phones, listing)
+    }
+
+    private func phones(
+        named names: [String], at desk: DeviceLeaseDesk
+    ) async throws -> ([LeasablePhone], LeaseListing) {
+        let listing = try await leaseListing()
+        // A phone that left every list goes by its key while a lease or a
+        // queue stands under it.
+        let (leases, _, _, platforms) = await desk.snapshot()
+        let kept = Dictionary(leases.map { ($0.device, $0.platform) }, uniquingKeysWith: { first, _ in first })
+            .merging(platforms) { leased, _ in leased }
+        var phones: [LeasablePhone] = []
+        var unknown: [String] = []
+        for name in names {
+            let found: LeasablePhone
+            if let listed = try await desk.resolve(name, among: listing.phones, holder: nil) {
+                found = listed
+            } else if let idle = listing.idle(named: name) {
+                switch idle {
+                case let .emulator(avd):
+                    found = LeasablePhone(key: avd, platform: .android, names: [avd], title: avd, connected: false)
+                case let .simulators(udids) where udids.count == 1:
+                    found = LeasablePhone(
+                        key: udids[0], platform: .ios, names: [udids[0]],
+                        title: deviceLeaseState.titles[udids[0]], connected: false, simulator: true)
+                case .simulators:
+                    throw DeviceLeaseRefusal.notRunning(idle)
+                }
+            } else if let platform = kept[name] {
+                found = LeasablePhone(
+                    key: name, platform: platform, names: [name], title: deviceLeaseState.titles[name],
+                    connected: false)
+            } else {
+                unknown.append(name)
+                continue
+            }
+            if !phones.contains(where: { $0.key == found.key }) { phones.append(found) }
+        }
+        guard unknown.isEmpty else { throw DeviceLeaseRefusal.noSuchDevices(unknown) }
+        return (phones, listing)
+    }
+
     /// The key a name means for a drop: a phone the helper knows, or a lease
-    /// kept under the name itself; nil for neither.
+    /// or a queue kept under the name itself or under the one phone last
+    /// listed by that name; nil for none.
     private func leaseKey(named name: String, at desk: DeviceLeaseDesk) async throws -> String? {
         let phones = try await leasablePhones()
         if let found = try? await desk.resolve(name, among: phones, holder: nil) { return found.key }
-        let leases = await desk.snapshot().leases
-        return leases.contains { $0.device == name } ? name : nil
+        let (leases, queues, _, _) = await desk.snapshot()
+        let kept = Set(leases.map(\.device)).union(queues.keys)
+        if kept.contains(name) { return name }
+        let titles = deviceLeaseState.titles
+        let called = kept.filter { titles[$0] == name }
+        return called.count == 1 ? called.first : nil
     }
 
     /// The guard's key for a name: the phone's key, or a lease kept under the
@@ -1637,6 +1798,7 @@ extension LiveHelperDaemon {
         guard let book else { return [] }
         let namer = leaseHolderNamer(rows: rows, unloaded: unloaded)
         let titles = deviceLeaseState.titles
+        let names = Self.namesApart(book, titles: titles)
         return book.leases.map { lease in
             DeviceLeaseEntry(
                 device: lease.device,
@@ -1645,14 +1807,55 @@ extension LiveHelperDaemon {
                 holder: namer.holding(lease, process: lease.process),
                 until: lease.until,
                 apps: lease.apps,
-                waiting: (book.queues[lease.device] ?? []).map {
-                    LeaseWaiterEntry(holder: namer.waiting($0.holder, process: $0.process), until: $0.until)
-                },
+                waiting: Self.waiterEntries(book.queues[lease.device], namer: namer, names: names),
                 handover: book.handovers[lease.device].map {
                     LeaseHandoverEntry(to: $0.to, until: $0.until)
                 },
                 claim: lease.claim ? true : nil
             )
+        }
+    }
+
+    private static func waiterEntries(
+        _ queue: [LeaseWaiter]?, namer: LeaseHolderNamer, names: [String: String]
+    ) -> [LeaseWaiterEntry] {
+        (queue ?? []).map { waiter in
+            LeaseWaiterEntry(
+                holder: namer.waiting(waiter.holder, process: waiter.process), until: waiter.until,
+                among: waiter.among.count > 1 ? waiter.among.map { names[$0] ?? $0 } : nil)
+        }
+    }
+
+    /// What each device somebody holds or waits for is called: its title, and
+    /// its key after it when another of them goes by the same one, as the
+    /// window heads their queues (`names_apart.dart`).
+    private static func namesApart(_ book: DeviceLeaseDesk.Book, titles: [String: String]) -> [String: String] {
+        let devices = Set(book.leases.map(\.device)).union(book.queues.keys)
+        let shared = Dictionary(grouping: devices) { titles[$0] ?? $0 }.filter { $0.value.count > 1 }
+        return Dictionary(uniqueKeysWithValues: devices.map { device in
+            let title = titles[device] ?? device
+            return (device, shared[title] != nil && title != device ? "\(title) · \(device)" : title)
+        })
+    }
+
+    /// The queues for devices nobody holds and nobody can use now, for the
+    /// snapshot: a lease would name them, and there is none.
+    func deviceQueueEntries(
+        _ book: DeviceLeaseDesk.Book?, rows: [AgentSession], unloaded: [UnloadedSession]? = nil
+    ) -> [DeviceQueueEntry] {
+        guard let book else { return [] }
+        let leased = Set(book.leases.map(\.device))
+        let state = deviceLeaseState
+        let away = book.queues.keys.filter { !leased.contains($0) && state.isAway($0) }.sorted()
+        guard !away.isEmpty else { return [] }
+        let namer = leaseHolderNamer(rows: rows, unloaded: unloaded)
+        let titles = state.titles
+        let names = Self.namesApart(book, titles: titles)
+        return away.compactMap { device in
+            guard let platform = book.platforms[device] else { return nil }
+            return DeviceQueueEntry(
+                device: device, title: titles[device], platform: platform, off: state.isVirtual(device),
+                waiting: Self.waiterEntries(book.queues[device], namer: namer, names: names))
         }
     }
 
@@ -1736,6 +1939,7 @@ extension LiveHelperDaemon {
             unloadedSessions: current.unloadedSessions,
             viewers: current.viewers,
             deviceLeases: deviceLeaseEntries(book, rows: current.agents),
+            deviceQueues: deviceQueueEntries(book, rows: current.agents),
             deviceLeaseJournal: deviceLeaseJournalEntries(journal, rows: current.agents),
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
@@ -1925,8 +2129,11 @@ extension LiveHelperDaemon {
         AgentNotices.seize(device: lease.device, at: leaseClock(lease.takenAt), in: language)
     }
 
-    static func grantNotice(_ lease: DeviceLease, in language: AppLanguage.Resolved = .en) -> String {
-        AgentNotices.grant(device: lease.device, until: leaseClock(lease.until), in: language)
+    static func grantNotice(
+        _ lease: DeviceLease, ofSeveral: Bool = false, in language: AppLanguage.Resolved = .en
+    ) -> String {
+        AgentNotices.grant(
+            device: lease.device, until: leaseClock(lease.until), ofSeveral: ofSeveral, in: language)
     }
 
     // MARK: - Answers
@@ -1947,6 +2154,13 @@ extension LiveHelperDaemon {
         func queue(_ waiting: [LeaseWaiter]) {
             payload["waiting"] = .array(waiting.map { Self.waiterEntry($0, namer: namer) })
         }
+        /// How far the caller can extend, while others wait and the owner has
+        /// not asked for the phone back (task 601).
+        func limit(_ lease: DeviceLease, _ waiting: [LeaseWaiter]) {
+            guard !waiting.isEmpty, handover == nil else { return }
+            payload["extend_until"] = .string(Self.leaseMoment(lease.queuedLimit))
+            payload["extend_until_local"] = .string(Self.leaseClock(lease.queuedLimit))
+        }
         switch outcome {
         case let .taken(lease):
             payload["result"] = .string("taken")
@@ -1955,11 +2169,14 @@ extension LiveHelperDaemon {
         case let .extended(lease):
             payload["result"] = .string("extended")
             describe(lease)
-            queue(await desk.snapshot().queues[device] ?? [])
+            let waiting = await desk.snapshot().queues[device] ?? []
+            queue(waiting)
+            limit(lease, waiting)
         case let .kept(lease, waiting):
             payload["result"] = .string("kept")
             describe(lease)
             queue(waiting)
+            limit(lease, waiting)
         case let .held(lease, waiting):
             payload["result"] = .string("held")
             if let lease { describe(lease) }
@@ -1975,50 +2192,67 @@ extension LiveHelperDaemon {
         return HelperRouteResponse(type: type, payload: payload)
     }
 
-    /// What a take tells a session beside its outcome (task 472), nothing
-    /// where there is nothing to tell:
-    ///
-    /// - `connected` false, when the phone is not within reach;
-    /// - `others`, when someone else has the phone: the running devices of its
-    ///   kind, each free or with its holder and how many wait for it. Whether
-    ///   one suits, saqlume cannot tell and does not say;
-    /// - `you_hold` and `note`, when the phone is the caller's: what else it
-    ///   holds, and a word to give back what it does not use.
-    private func takeHints(
-        _ outcome: TakeOutcome, phone: LeasablePhone, listing: LeaseListing,
+    /// The answer to a take of any of several none of which the caller can
+    /// have: `queued` or `held`, with each device it named in `any_of`.
+    private func noneAnswer(
+        _ any: AnyTakeOutcome, phones: [LeasablePhone], listing: LeaseListing,
         caller: LeaseHolder, process: ProcessIdentity?, desk: DeviceLeaseDesk
-    ) async -> [String: JSONValue] {
-        let (leases, queues, _) = await desk.snapshot()
-        var hints: [String: JSONValue] = [:]
-        if !phone.connected { hints["connected"] = .bool(false) }
-        func entry(_ key: String, title: String?) -> [String: JSONValue] {
+    ) async -> HelperRouteResponse {
+        guard case let .none(answers) = any else { return HelperRouteResponse(type: "device_take", payload: [:]) }
+        let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
+        let (leases, queues, handovers, _) = await desk.snapshot()
+        let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
+        var queued = false
+        let entries = answers.map { answer -> JSONValue in
+            let phone = phones.first { $0.key == answer.device }
             var entry: [String: JSONValue] = [
-                "device": .string(key), "waiting_count": .number(Double(queues[key]?.count ?? 0)),
+                "device": .string(answer.device),
+                "waiting_count": .number(Double(queues[answer.device]?.count ?? 0)),
             ]
-            if let title { entry["title"] = .string(title) }
-            return entry
+            if let title = phone?.title { entry["title"] = .string(title) }
+            if phone?.connected == false { entry["connected"] = .bool(false) }
+            if case let .queued(place, _) = answer.outcome {
+                queued = true
+                entry["place"] = .number(Double(place))
+            }
+            if let lease = held[answer.device] {
+                entry["holder"] = Self.wire(namer.holding(lease))
+                entry["until"] = .string(Self.leaseMoment(lease.until))
+                entry["until_local"] = .string(Self.leaseClock(lease.until))
+                entry["apps"] = .array(lease.apps.map(JSONValue.string))
+                entry.merge(Self.handoverField(handovers[answer.device])) { $1 }
+            }
+            return .object(entry)
         }
-        switch outcome {
-        case .taken, .extended, .kept:
-            let titles = Dictionary(
-                listing.phones.map { ($0.key, $0.title) }, uniquingKeysWith: { first, _ in first })
-            let mine = leases
-                .filter { $0.device != phone.key }
-                .filter { ours($0.holder, process: $0.process, caller, process: process) }
-                .sorted { $0.device < $1.device }
-            guard !mine.isEmpty else { break }
-            hints["you_hold"] = .array(mine.map { .object(entry($0.device, title: titles[$0.device] ?? nil)) })
-            hints["note"] = .string(Self.holdsMoreNote)
-        case .held, .queued:
-            let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
-            let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
-            guard let kind = listing.kind(of: phone) else { break }
-            let others = listing.phones
-                .filter { $0.connected && $0.key != phone.key && listing.kind(of: $0) == kind }
-                .sorted { $0.key < $1.key }
-            guard !others.isEmpty else { break }
-            hints["others"] = .array(others.map { other in
-                var said = entry(other.key, title: other.title)
+        var payload: [String: JSONValue] = [
+            "result": .string(queued ? "queued" : "held"), "any_of": .array(entries),
+        ]
+        if !queued {
+            let others = await otherDevices(than: phones, listing: listing, caller: caller, process: process, desk: desk)
+            if !others.isEmpty { payload["others"] = .array(others) }
+        }
+        return HelperRouteResponse(type: "device_take", payload: payload)
+    }
+
+    /// The running devices of the kinds of `named`, those not among them, for
+    /// `others`.
+    private func otherDevices(
+        than named: [LeasablePhone], listing: LeaseListing, caller: LeaseHolder, process: ProcessIdentity?,
+        desk: DeviceLeaseDesk
+    ) async -> [JSONValue] {
+        let (leases, queues, _, _) = await desk.snapshot()
+        let namer = leaseHolderNamer(rows: shared.snapshot()?.agents ?? [])
+        let held = Dictionary(leases.map { ($0.device, $0) }, uniquingKeysWith: { first, _ in first })
+        let kinds = named.compactMap(listing.kind(of:))
+        let keys = Set(named.map(\.key))
+        return listing.phones
+            .filter { phone in
+                phone.connected && !keys.contains(phone.key)
+                    && listing.kind(of: phone).map(kinds.contains) == true
+            }
+            .sorted { $0.key < $1.key }
+            .map { other in
+                var said = Self.deviceEntry(other.key, title: other.title, queues: queues)
                 guard let lease = held[other.key] else {
                     said["free"] = .bool(true)
                     return .object(said)
@@ -2030,7 +2264,52 @@ extension LiveHelperDaemon {
                     said["holder"] = Self.wire(namer.holding(lease))
                 }
                 return .object(said)
-            })
+            }
+    }
+
+    private static func deviceEntry(
+        _ key: String, title: String?, queues: [String: [LeaseWaiter]]
+    ) -> [String: JSONValue] {
+        var entry: [String: JSONValue] = [
+            "device": .string(key), "waiting_count": .number(Double(queues[key]?.count ?? 0)),
+        ]
+        if let title { entry["title"] = .string(title) }
+        return entry
+    }
+
+    /// What a take tells a session beside its outcome (task 472), nothing
+    /// where there is nothing to tell:
+    ///
+    /// - `connected` false, when the phone is not within reach;
+    /// - `others`, when someone else has the phone: the running devices of its
+    ///   kind, each free or with its holder and how many wait for it. Whether
+    ///   one suits, saqlume cannot tell and does not say. Beside it `hint`:
+    ///   how to wait for any of them;
+    /// - `you_hold` and `note`, when the phone is the caller's: what else it
+    ///   holds, and a word to give back what it does not use.
+    private func takeHints(
+        _ outcome: TakeOutcome, phone: LeasablePhone, listing: LeaseListing,
+        caller: LeaseHolder, process: ProcessIdentity?, desk: DeviceLeaseDesk
+    ) async -> [String: JSONValue] {
+        let (leases, queues, _, _) = await desk.snapshot()
+        var hints: [String: JSONValue] = [:]
+        if !phone.connected { hints["connected"] = .bool(false) }
+        switch outcome {
+        case .taken, .extended, .kept:
+            let titles = Dictionary(
+                listing.phones.map { ($0.key, $0.title) }, uniquingKeysWith: { first, _ in first })
+            let mine = leases
+                .filter { $0.device != phone.key }
+                .filter { ours($0.holder, process: $0.process, caller, process: process) }
+                .sorted { $0.device < $1.device }
+            guard !mine.isEmpty else { break }
+            hints["you_hold"] = .array(mine.map { .object(Self.deviceEntry($0.device, title: titles[$0.device] ?? nil, queues: queues)) })
+            hints["note"] = .string(Self.holdsMoreNote)
+        case .held, .queued:
+            let others = await otherDevices(than: [phone], listing: listing, caller: caller, process: process, desk: desk)
+            guard !others.isEmpty else { break }
+            hints["others"] = .array(others)
+            hints["hint"] = .string(Self.anyOfHint)
         }
         return hints
     }
@@ -2038,6 +2317,10 @@ extension LiveHelperDaemon {
     /// Said beside `you_hold`.
     static let holdsMoreNote = "You also hold the devices in you_hold. Call drop_device for each one nothing "
         + "of yours runs on now: other sessions may need it. Take it again when you are ready to run."
+
+    /// Said beside `others`.
+    static let anyOfHint = "If any of several devices will do, call take_device with devices, all their names, and "
+        + "wait: you stand in the queue of each and get the first that comes free."
 
     /// The hand-over of a lease as an agent reads it: `handover` with whom
     /// the phone goes to and when, or nothing while none is under way.
@@ -2057,11 +2340,13 @@ extension LiveHelperDaemon {
     }
 
     private static func waiterEntry(_ waiter: LeaseWaiter, namer: LeaseHolderNamer) -> JSONValue {
-        .object([
+        var entry: [String: JSONValue] = [
             "holder": wire(namer.waiting(waiter.holder)),
             "until": .string(leaseMoment(waiter.until)),
             "until_local": .string(leaseClock(waiter.until)),
-        ])
+        ]
+        if waiter.among.count > 1 { entry["any_of"] = .array(waiter.among.map(JSONValue.string)) }
+        return .object(entry)
     }
 
     private static func wire(_ view: LeaseHolderView) -> JSONValue {
@@ -2292,6 +2577,16 @@ final class DeviceLeaseState: @unchecked Sendable {
     private var listingsBegun = 0
     private var listedNumber = 0
     private var knownTitles: [String: String] = [:]
+    /// The keys of the simulators and emulators of this machine, running or
+    /// not, and the iPhones on the cable or the network, by the last listing.
+    private var virtual: Set<String> = []
+    private var attached: Set<String> = []
+    /// The iPhones CoreDevice reached when it last answered.
+    private var reachedByXcode: Set<String> = []
+    private var xcodeSaidAt: Date?
+    private var pace = WatchPace()
+    /// When `reaches` first found no fresh listing.
+    private var unlistedSince: Date?
     private var identifiers: [String: String] = [:]
     private var spelled: [String: Set<String>] = [:]
     private var xcodeAskedAt: Date?
@@ -2347,7 +2642,7 @@ final class DeviceLeaseState: @unchecked Sendable {
     /// The last answer of `leasablePhones()`; nil until the first.
     var phones: [LeasablePhone]? { lock.withLock { listedPhones } }
 
-    /// When that answer was given; nil until the first.
+    /// When that answer was asked for; nil until the first.
     var listedAt: Date? { lock.withLock { listedMoment } }
 
     /// Keeps `phones` as a listing begun now: a list a case sets by hand.
@@ -2369,18 +2664,89 @@ final class DeviceLeaseState: @unchecked Sendable {
     /// `describe_devices`), and one that asked adb earlier but answered
     /// later would put back a phone already unplugged. Returns whether it
     /// was kept.
+    ///
+    /// The listing is as old as `moment`, when it began. One that took too
+    /// long to be fresh at its end does not begin the wait for a fresh one
+    /// anew: `adb` slow each time would hold the queues for good.
     @discardableResult
-    func set(phones: [LeasablePhone], at moment: Date, listing number: Int) -> Bool {
+    func set(phones: [LeasablePhone], at moment: Date, till end: Date? = nil, listing number: Int) -> Bool {
         lock.withLock {
             guard number > listedNumber else { return false }
             listedNumber = number
             listedPhones = phones
             listedMoment = moment
+            if (end ?? moment).timeIntervalSince(moment) <= freshness { unlistedSince = nil }
             for phone in phones {
                 if let title = phone.title { knownTitles[phone.key] = title }
             }
             return true
         }
+    }
+
+    func set(pace: WatchPace) { lock.withLock { self.pace = pace } }
+
+    /// How old a listing may be for the queues to go by it, and no less than
+    /// two cycles, which list the phones while anybody waits.
+    static let listingFreshness: TimeInterval = 30
+    /// How long a fresh listing is waited for: `adb` may hang.
+    static let listingPatience: TimeInterval = 60
+
+    private var freshness: TimeInterval { max(Self.listingFreshness, 2 * pace.every) }
+
+    /// Whether the phone of [key] can be used now, by the last listing; nil
+    /// while that listing is too old to say, as after a start or a Mac's
+    /// sleep: the queue then waits for a new one. After `listingPatience`
+    /// the old one says, and with none every phone is taken to be there.
+    func reaches(_ key: String, at now: Date) -> Bool? {
+        lock.withLock {
+            let connected = { self.listedPhones?.first { $0.key == key }?.connected ?? false }
+            if let listedMoment, now.timeIntervalSince(listedMoment) <= freshness {
+                unlistedSince = nil
+                return connected()
+            }
+            let since = unlistedSince ?? now
+            unlistedSince = since
+            guard now.timeIntervalSince(since) >= Self.listingPatience else { return nil }
+            return listedPhones == nil ? true : connected()
+        }
+    }
+
+    /// Whether the last listing had the phone of [key] out of reach.
+    func isAway(_ key: String) -> Bool {
+        lock.withLock { listedPhones.map { !$0.contains { $0.key == key && $0.connected } } ?? false }
+    }
+
+    func note(virtual: Set<String>, attached: Set<String>, titles: [String: String]) {
+        lock.withLock {
+            self.virtual = virtual
+            self.attached = attached
+            knownTitles.merge(titles) { _, new in new }
+        }
+    }
+
+    /// Whether [key] is a simulator or an emulator of this machine.
+    func isVirtual(_ key: String) -> Bool { lock.withLock { virtual.contains(key) } }
+
+    /// Whether `usbmuxd` last listed the iPhone.
+    func isAttached(_ key: String) -> Bool { lock.withLock { attached.contains(key) } }
+
+    /// What CoreDevice said when asked at `moment`, whoever asked: every
+    /// iPhone it reaches, in place of what it said before, and the names it
+    /// calls each by.
+    func note(_ said: CoreDeviceListing, at moment: Date) {
+        lock.withLock {
+            reachedByXcode = Set(said.facts.filter { $0.value.reach != nil }.keys)
+            xcodeSaidAt = moment
+        }
+        noteCoreDeviceIdentifiers(said.identifiers)
+        noteCoreDeviceSpellings(said.spellings)
+    }
+
+    var xcodeReach: Set<String> { lock.withLock { reachedByXcode } }
+
+    /// Whether that is as new as a listing the queues go by.
+    func xcodeSaidLately(at now: Date) -> Bool {
+        lock.withLock { xcodeSaidAt.map { now.timeIntervalSince($0) <= Self.listingFreshness } ?? false }
     }
 
     /// The name each phone went by when a listing last named it, by the key
@@ -2510,8 +2876,8 @@ final class DeviceLeaseState: @unchecked Sendable {
 }
 
 /// Why a lease route refused. Fixed sentences, apart from the phones named in
-/// `which_device` and for a device that does not run: only keys the helper
-/// read itself.
+/// `which_device` and for a device that cannot be used now, only keys the
+/// helper read itself, and the names of the call's own that no phone goes by.
 enum DeviceLeaseRefusal: Error, Equatable, Sendable {
     case notInASession
     /// The caller is in a session the helper sees, under no id yet.
@@ -2522,6 +2888,10 @@ enum DeviceLeaseRefusal: Error, Equatable, Sendable {
     case whichLease([String])
     case badDuration(longest: TimeInterval)
     case noSuchDevice
+    /// Of the several the call named, these are no phone's names.
+    case noSuchDevices([String])
+    /// None of the devices named can be used now, and none is held.
+    case outOfReach([String])
     /// The name is of a simulator or an emulator of this machine that does
     /// not run. The code is `no_such_device` still: the window reads it.
     case notRunning(IdleDevices)
@@ -2538,7 +2908,8 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .sessionNotNamed: "session_not_named"
         case .whichDevice, .whichLease: "which_device"
         case .badDuration: "bad_duration"
-        case .noSuchDevice, .notRunning: "no_such_device"
+        case .noSuchDevice, .noSuchDevices, .notRunning: "no_such_device"
+        case .outOfReach: "devices_out_of_reach"
         case .monitoringOff: "monitoring_off"
         case .ownerOnly: "owner_only"
         }
@@ -2562,6 +2933,12 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
                 + (longest.isFinite ? ", and at most \(SettingValues.span(longest))" : "") + "."
         case .noSuchDevice:
             "saqlume knows no phone by that name. describe_devices lists the ones it knows."
+        case let .noSuchDevices(names):
+            "saqlume knows no phone by the name \(names.joined(separator: ", ")), so nothing was done. "
+                + "describe_devices lists the ones it knows."
+        case let .outOfReach(keys):
+            "None of these can be used now, and nobody holds one: \(keys.joined(separator: ", ")). "
+                + "Connect or start one, then call take_device again."
         case let .notRunning(.emulator(avd)):
             "The emulator \(avd) is not running, or has not finished booting. Start it, wait until it "
                 + "has booted, then call take_device again."

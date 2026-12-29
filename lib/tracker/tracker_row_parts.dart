@@ -24,6 +24,7 @@ import '../shared/button_shape.dart' show smallButtonCorners;
 import '../shared/row_parts.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
+import '../shared/window_measure.dart';
 import 'tracker_bar.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_model.dart';
@@ -227,14 +228,15 @@ class TrackerTypeGlyph extends StatelessWidget {
     final colour = color ?? look.colour(Theme.of(context).brightness);
     final icon = look.icon;
     if (icon == null) return AgentMark(look.sign, size: size, color: colour);
-    final side = size - 2 * AgentMark.margin;
+    final cell = WindowMeasure.of(context)(size);
+    final side = cell - 2 * AgentMark.margin;
     Widget swatch() => OverflowBox(
-      maxWidth: size,
-      maxHeight: size,
+      maxWidth: cell,
+      maxHeight: cell,
       child: AgentMark(AgentSign.swatch, size: size, color: colour),
     );
     return SizedBox.square(
-      dimension: size,
+      dimension: cell,
       child: Center(
         child: SizedBox.square(
           dimension: side,
@@ -483,7 +485,8 @@ EdgeInsets trackerWordsPadding(BuildContext context, TextStyle? style) {
     textDirection: TextDirection.ltr,
     textScaler: MediaQuery.textScalerOf(context),
   )..layout();
-  final room = max(0.0, (rowActionHeight - painter.height) / 2);
+  final line = WindowMeasure.of(context)(rowActionHeight);
+  final room = max(0.0, (line - painter.height) / 2);
   painter.dispose();
   return EdgeInsets.only(top: room, bottom: room, right: caretRoom);
 }
@@ -947,6 +950,7 @@ class TrackerTypeMark extends StatelessWidget {
       ),
       _ => null,
     };
+    final measure = WindowMeasure.of(context);
     if (own != null) {
       return Tooltip(
         message: own.tip,
@@ -956,8 +960,8 @@ class TrackerTypeMark extends StatelessWidget {
               WidgetSpan(
                 alignment: PlaceholderAlignment.middle,
                 child: SizedBox(
-                  width: trackerTypeColumn,
-                  height: trackerTypeSignSize,
+                  width: measure(trackerTypeColumn),
+                  height: measure(trackerTypeSignSize),
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: AgentMark(
@@ -981,8 +985,8 @@ class TrackerTypeMark extends StatelessWidget {
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: SizedBox(
-              width: trackerTypeColumn,
-              height: trackerTypeSignSize,
+              width: measure(trackerTypeColumn),
+              height: measure(trackerTypeSignSize),
               child: type == null
                   ? null
                   : Align(
@@ -1067,8 +1071,7 @@ class TrackerTypeFilter extends StatelessWidget {
                   color: hidden.contains(type) ? null : trackerLit(theme),
                   borderRadius: smallButtonCorners,
                 ),
-                child: SizedBox.fromSize(
-                  size: BlockAction.size,
+                child: SizedBox.expand(
                   child: Center(
                     child: Opacity(
                       opacity: hidden.contains(type) ? 0.35 : 1,
@@ -1139,13 +1142,15 @@ class TrackerTypeSign extends StatelessWidget {
     final onChange = next == null ? null : this.onChange;
     // A sign's box may stand past its [cell] by its margin, its ink within
     // the cell (`TrackerGrid.headingSign`): not squeezed to the cell.
+    final measure = WindowMeasure.of(context);
+    final (box, room) = (cell * measure.scale, measure(size));
     final sign = SizedBox.fromSize(
-      size: cell,
+      size: box,
       child: OverflowBox(
         minWidth: 0,
         minHeight: 0,
-        maxWidth: max(size, cell.width),
-        maxHeight: max(size, cell.height),
+        maxWidth: max(room, box.width),
+        maxHeight: max(room, box.height),
         child: Center(
           child: routine
               ? AgentMark(
@@ -1276,7 +1281,7 @@ class _TrackerEpicChoiceState extends State<TrackerEpicChoice> {
     return MenuAnchor(
       controller: _menu,
       style: panelMenuStyle(theme),
-      menuChildren: [
+      menuChildren: WindowSized.all([
         for (final epic in widget.epics)
           item(
             '$prefix-epic-to-${epic.number}',
@@ -1288,7 +1293,7 @@ class _TrackerEpicChoiceState extends State<TrackerEpicChoice> {
           words.trackerEpicOutside,
           current == null ? null : () => widget.onChoose(null),
         ),
-      ],
+      ]),
       builder: (context, menu, _) => widget.bar != null
           ? trackerBarEpicButton(
               key: ValueKey('$prefix-epic'),
@@ -1387,7 +1392,7 @@ class _TrackerModeChoiceState extends State<TrackerModeChoice> {
     return MenuAnchor(
       controller: _menu,
       style: panelMenuStyle(theme),
-      menuChildren: [
+      menuChildren: WindowSized.all([
         for (final (mode, label) in [
           (TrackerMode.interactive, words.trackerWorkWithMe),
           (TrackerMode.auto, words.trackerWorkOnItsOwn),
@@ -1398,7 +1403,7 @@ class _TrackerModeChoiceState extends State<TrackerModeChoice> {
             onPressed: mode == widget.mode ? null : () => choose(mode),
             child: Text(label),
           ),
-      ],
+      ]),
       builder: (context, menu, _) => TrackerActionWord(
         key: ValueKey('$prefix-mode'),
         word: words.trackerModeOfTask(widget.mode.name),
@@ -1499,7 +1504,7 @@ class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
     return MenuAnchor(
       controller: _menu,
       style: panelMenuStyle(theme),
-      menuChildren: [
+      menuChildren: WindowSized.all([
         for (final kind in choices)
           MenuItemButton(
             key: ValueKey('$prefix-type-to-${kind.key}'),
@@ -1542,7 +1547,7 @@ class _TrackerTypeMenuState extends State<TrackerTypeMenu> {
             child: Text(words.trackerTypeLookMenu),
           ),
         ],
-      ],
+      ]),
       builder: (context, menu, _) {
         void toggle() => menu.isOpen ? menu.close() : menu.open();
         if (bar != null) return barButton(toggle, menu.isOpen);

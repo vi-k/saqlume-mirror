@@ -21,7 +21,7 @@ final class SchemaMigratorTests: XCTestCase {
         XCTAssertEqual(journalMode, "wal")
         XCTAssertEqual(foreignKeys, 1)
         XCTAssertEqual(busyTimeout, 2_000)
-        XCTAssertEqual(version, 27)
+        XCTAssertEqual(version, 29)
         XCTAssertEqual(
             Set(tableNames),
             Set([
@@ -90,7 +90,7 @@ final class SchemaMigratorTests: XCTestCase {
         let after = try await schemaDefinition(in: connection)
         let version = try await connection.intScalar("PRAGMA user_version")
         XCTAssertEqual(after, before)
-        XCTAssertEqual(version, 27)
+        XCTAssertEqual(version, 29)
         await connection.close()
     }
 
@@ -115,7 +115,7 @@ final class SchemaMigratorTests: XCTestCase {
         let stopAuditTableCount = try await connection.intScalar(
             "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = 'stop_audits'"
         )
-        XCTAssertEqual(version, 27)
+        XCTAssertEqual(version, 29)
         XCTAssertEqual(existingType, "important")
         XCTAssertEqual(stopAuditTableCount, 1)
         await connection.close()
@@ -129,7 +129,7 @@ final class SchemaMigratorTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("Fixtures/databases/v1.sql")
         try await connection.executeScript(String(contentsOf: v1URL, encoding: .utf8))
         let broken = SchemaMigrator(connection: connection, migrationLoader: { version in
-            XCTAssertTrue((2...27).contains(version), "Unexpected migration version \(version)")
+            XCTAssertTrue((2...29).contains(version), "Unexpected migration version \(version)")
             guard version == 2 else { return "" }
             return "CREATE TABLE partial_stop_audit (id TEXT); THIS IS NOT SQL; PRAGMA user_version=2;"
         })
@@ -144,7 +144,7 @@ final class SchemaMigratorTests: XCTestCase {
         XCTAssertEqual(partialTableCount, 0)
         try await SchemaMigrator(connection: connection).migrate()
         let retriedVersion = try await connection.intScalar("PRAGMA user_version")
-        XCTAssertEqual(retriedVersion, 27)
+        XCTAssertEqual(retriedVersion, 29)
         await connection.close()
     }
 
@@ -167,7 +167,7 @@ final class SchemaMigratorTests: XCTestCase {
         XCTAssertEqual(initialTableCount, 0)
         try await SchemaMigrator(connection: connection).migrate()
         let retriedVersion = try await connection.intScalar("PRAGMA user_version")
-        XCTAssertEqual(retriedVersion, 27)
+        XCTAssertEqual(retriedVersion, 29)
         await connection.close()
     }
 
@@ -214,7 +214,7 @@ final class SchemaMigratorTests: XCTestCase {
         XCTAssertEqual(incident.message, "Swap grew by 299 MB in five minutes")
         XCTAssertNil(incident.reason)
         XCTAssertNil(incident.openedReason)
-        XCTAssertEqual(version, 27)
+        XCTAssertEqual(version, 29)
         await connection.close()
     }
 
@@ -455,7 +455,7 @@ final class SchemaMigratorTests: XCTestCase {
             "SELECT opened_message FROM incidents WHERE id = ?",
             parameters: [.text("incident-1")]
         )
-        XCTAssertEqual(version, 27)
+        XCTAssertEqual(version, 29)
         // The best that can be said for a row written before the column existed:
         // whatever it holds now is all there ever was.
         XCTAssertEqual(
@@ -757,7 +757,7 @@ final class SchemaMigratorTests: XCTestCase {
         )
 
         let version = try await connection.intScalar("PRAGMA user_version")
-        XCTAssertEqual(version, 27)
+        XCTAssertEqual(version, 29)
         XCTAssertEqual(page.hostSamples.map(\.hasNameService), [nil, true, false])
         await connection.close()
     }

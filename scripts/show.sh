@@ -68,8 +68,7 @@ set -euo pipefail
 SCRIPTS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/queue.sh
 source "${SCRIPTS}/queue.sh"
-# shellcheck source=scripts/old_locks.sh
-source "${SCRIPTS}/old_locks.sh"
+COMMON="$(git -C "${SCRIPTS}" rev-parse --path-format=absolute --git-common-dir)"
 MAIN="$(dirname "${COMMON}")"
 STATE="${COMMON}/saqlume-shows"
 # How long the build lets landings of shows go first, and the pause before it
@@ -191,11 +190,9 @@ turn() {
   local number commit log code until=0 helper=0
   cd "${MAIN}"
   pass_signals_on
-  trap drop_locks EXIT
   take_result "$1" "$2"
 
   if [[ -z "${SAQLUME_RUN_BIN:-}" ]]; then find_run || exit; else RUN="${SAQLUME_RUN_BIN}"; fi
-  take_lock "${WINDOW_LOCK}" show
   while :; do
     code=0
     run_child "${RUN}" --queue @main --waits none \
@@ -219,7 +216,7 @@ turn() {
   if ((helper)); then
     echo "the helper is looked at again once the window is restarted"
   fi
-  logged "${log}" "${MAIN}/scripts/restart-app.sh" || code=$?
+  logged "${log}" "${MAIN}/scripts/restart-app.sh" --in-show || code=$?
   if ((code == 0 || helper)); then
     helper=0
     logged "${log}" "${MAIN}/scripts/restart-helper.sh" --register || helper=$?
@@ -244,7 +241,7 @@ below() {
     }'
 }
 
-# Ends the build under way with all it started, and lets the lock go.
+# Ends the build under way with all it started.
 # shellcheck disable=SC2329 # the trap of `build` calls it
 end_build() {
   local pids _
@@ -260,7 +257,6 @@ end_build() {
     # shellcheck disable=SC2086
     kill -KILL ${pids} 2>/dev/null || true
   fi
-  drop_locks
 }
 
 # Whether the main checkout can be built, or the words why not.
@@ -297,7 +293,6 @@ build() {
     echo "letting the landings of other shows go first:${waiting}"
     exit "${YIELDED}"
   fi
-  take_lock "${MAIN_LOCK}" build
 
   for _ in 1 2 3; do
     commit="$(git rev-parse main)"

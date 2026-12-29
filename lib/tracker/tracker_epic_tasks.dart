@@ -13,6 +13,7 @@ import '../panel/blocks/section_colours.dart';
 import '../panel/compact_block.dart' show BlockFoldMark;
 import '../shared/app_buttons.dart' show HoverGround, PlainPress;
 import '../shared/path_names.dart';
+import '../shared/window_measure.dart';
 import '../window/project_page_layout.dart';
 import 'tracker_book.dart';
 import 'tracker_done.dart';
@@ -63,6 +64,7 @@ class TrackerPlates {
     required this.view,
     required this.folds,
     required this.onOpen,
+    required this.onAddress,
     required this.steps,
     required this.stages,
   }) : words = AppLocalizations.of(context)!,
@@ -83,6 +85,9 @@ class TrackerPlates {
 
   /// Shows an item.
   final ValueChanged<TrackerItem> onOpen;
+
+  /// Opens the page a number of an item's fields names (task 602).
+  final ValueChanged<Uri> onAddress;
 
   /// What the session of an item does now, by the item's number
   /// (`trackerSteps`).
@@ -129,6 +134,7 @@ class TrackerPlates {
       routine: held.routine,
       routineKind: held.routineKind,
       number: held.number,
+      fields: held.fields,
       title: held.title,
       ref: held.ref,
       state: goesOn ? words.trackerMayGoOnPill.toLowerCase() : held.state,
@@ -138,6 +144,7 @@ class TrackerPlates {
       plainWork: !goesOn && held.plainWork,
       block: block,
       open: () => onOpen(item),
+      onAddress: onAddress,
       stages: held.stages,
       progress: held.progress,
     );
@@ -477,7 +484,7 @@ class TrackerEpicTabs extends StatelessWidget {
         onPressed: () => onTab(tab),
         child: HoverGround(
           child: Container(
-            height: 26,
+            height: WindowMeasure.of(context)(26),
             padding: const EdgeInsets.symmetric(horizontal: 8),
             decoration: BoxDecoration(
               border: Border(
@@ -542,6 +549,7 @@ class TrackerEpicTasks extends StatefulWidget {
     required this.page,
     required this.onPage,
     required this.onOpen,
+    required this.onAddress,
     this.steps = const {},
   });
 
@@ -563,6 +571,7 @@ class TrackerEpicTasks extends StatefulWidget {
   final void Function(ProjectPageLayout Function(ProjectPageLayout page))
   onPage;
   final ValueChanged<int> onOpen;
+  final ValueChanged<Uri> onAddress;
   final Map<int, String> steps;
 
   @override
@@ -585,6 +594,7 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
       view: widget.page.view,
       folds: trackerPageFolds(widget.page, widget.onPage),
       onOpen: (item) => widget.onOpen(item.number),
+      onAddress: widget.onAddress,
       steps: widget.steps,
       stages: _stages,
     );

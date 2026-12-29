@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../shared/window_measure.dart';
 
 /// A desktop toggle with the standard switch's input and accessibility support.
 class DesktopSwitch extends StatelessWidget {
@@ -20,8 +21,8 @@ class DesktopSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: 34,
-    height: 22,
+    width: WindowMeasure.of(context)(34),
+    height: WindowMeasure.of(context)(22),
     child: FittedBox(
       child: Switch(value: value, onChanged: actedOn(act, onChanged)),
     ),

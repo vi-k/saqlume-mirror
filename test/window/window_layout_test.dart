@@ -1529,23 +1529,85 @@ void main() {
             .withSessionHeading(hidden.withItem(StatusBarItem.heat, false))
             .encode(),
       )!.sessionHeading;
-      expect(read.hiddenItems, {
-        StatusBarItem.processor,
-        StatusBarItem.incidents,
-        StatusBarItem.heat,
-      });
+      expect(read.shownItems, [
+        for (final item in StatusBarItem.values)
+          if (item != StatusBarItem.processor &&
+              item != StatusBarItem.incidents &&
+              item != StatusBarItem.heat)
+            item,
+      ]);
       expect(read.parts, hidden.parts);
-      expect(read.withItem(StatusBarItem.heat, true).hiddenItems, {
-        StatusBarItem.processor,
-        StatusBarItem.incidents,
-      });
+      expect(read.withItem(StatusBarItem.heat, true).items, hidden.items);
       // The other changes keep the items as they were.
       final moved = read.moved(0, up: false).withExactTimes(true);
-      expect(moved.hiddenItems, read.hiddenItems);
+      expect(moved.items, read.items);
       expect(
-        moved.withShown(SessionHeadingPart.state, false).hiddenItems,
-        read.hiddenItems,
+        moved.withShown(SessionHeadingPart.state, false).items,
+        read.items,
       );
+    });
+
+    /// Task 565: they stand in the order the owner asked for, one it does not
+    /// name at its own place, and a store from before there was an order as
+    /// they stood then.
+    test('the status bar\'s items keep the owner\'s order', () {
+      SessionHeading stored(Map<String, Object?> heading) =>
+          WindowLayout.decode(
+            jsonEncode({'left': [], 'session_heading': heading}),
+          )!.sessionHeading;
+      expect(
+        stored({
+          'hidden_items': ['sleep', 'helper', 'of_a_later_build'],
+        }).items,
+        [
+          for (final item in StatusBarItem.values)
+            (
+              item: item,
+              shown:
+                  item != StatusBarItem.sleep && item != StatusBarItem.helper,
+            ),
+        ],
+      );
+      final asked = stored({
+        'items': [
+          {'item': 'memory', 'shown': true},
+          {'item': 'of_a_later_build', 'shown': true},
+          {'item': 'trackerSaving', 'shown': false},
+          {'item': 'memory', 'shown': false},
+        ],
+      });
+      expect(asked.items.take(3), [
+        (item: StatusBarItem.memory, shown: true),
+        (item: StatusBarItem.limits, shown: true),
+        (item: StatusBarItem.codexLimits, shown: true),
+      ]);
+      expect(asked.items, hasLength(StatusBarItem.values.length));
+      expect(asked.shows(StatusBarItem.trackerSaving), isFalse);
+      expect(
+        WindowLayout.decode(layout().withSessionHeading(asked).encode())!
+            .sessionHeading
+            .items,
+        asked.items,
+      );
+    });
+
+    /// The logins taken off are kept, so a new one stands.
+    test('a login\'s limits are off by its name, the shared one apart from '
+        '.claude-shared', () {
+      final hidden = SessionHeading.initial
+          .withAccount(null, false)
+          .withAccount('c1', false)
+          .withAccount('c1', false);
+      expect(hidden.hiddenAccounts, ['/shared', 'c1']);
+      expect(hidden.showsAccount(null), isFalse);
+      expect(hidden.showsAccount('shared'), isTrue);
+      expect(hidden.showsAccount('c9'), isTrue);
+      final read = WindowLayout.decode(
+        layout().withSessionHeading(hidden).encode(),
+      )!.sessionHeading;
+      expect(read.hiddenAccounts, hidden.hiddenAccounts);
+      expect(read.withExactTimes(true).hiddenAccounts, hidden.hiddenAccounts);
+      expect(read.withAccount('c1', true).hiddenAccounts, ['/shared']);
     });
 
     /// `docs/records/2026-10-24-open-in-editor-design.md`: the editor
@@ -1850,9 +1912,10 @@ void main() {
         expect(layout.sessionPanes.keys, [a]);
       });
 
-      // «Всё» is what a row with none reads: one back on its console's tab
-      // and on «Всё» is as a row with none, and is not kept.
-      test('a row back at the defaults is kept no more', () {
+      // «Всё» is what a row with none reads, and is written as none. Its
+      // console the owner went back to is kept: another setting would open it
+      // on its Conversation (task 565).
+      test('a row back on its console is kept, one back on «All» is not', () {
         final shown = WindowLayout.initial.withHistoryDrawerOf(
           a,
           const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
@@ -1863,7 +1926,20 @@ void main() {
               .historyDrawerOf(a)
               .copyWith(full: false, filter: HistoryFilter.all),
         );
-        expect(back.sessionPanes, isEmpty);
+        expect(back.sessionPanes, {a: const SessionPanes(historyFull: false)});
+        final read = WindowLayout.decode(back.encode())!;
+        expect(read.sessionPanes, back.sessionPanes);
+        final prompts = WindowLayout.initial.withHistoryDrawerOf(
+          a,
+          const HistoryDrawerPlace(filter: HistoryFilter.prompts),
+        );
+        expect(prompts.sessionPanes[a]!.historyFull, isNull);
+        expect(
+          prompts
+              .withHistoryDrawerOf(a, const HistoryDrawerPlace())
+              .sessionPanes,
+          isEmpty,
+        );
         // Its tab shown on «Всё» is kept, «Всё» written as none.
         final onAll = back.withHistoryDrawerOf(
           a,

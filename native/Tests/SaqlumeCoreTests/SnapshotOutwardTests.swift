@@ -55,6 +55,9 @@ final class SnapshotOutwardTests: XCTestCase {
                 id: "viewer", vendor: .claude, name: "claude agents", pid: 7, startedAt: Self.now, tty: "pts/3",
                 cwd: "/p", cwdBasename: "p", inConversation: false, stopped: false)],
             deviceLeases: [lease],
+            deviceQueues: [DeviceQueueEntry(
+                device: "other", platform: .ios, off: true,
+                waiting: [holder("mine"), holder("foreign")].map { LeaseWaiterEntry(holder: $0, until: Self.now) })],
             deviceLeaseJournal: [DeviceLeaseJournalEntry(
                 device: "phone", platform: .android, at: Self.now, what: "took", app: nil, holder: holder("foreign"))],
             trackerWorkflowMark: 3, trackerDirectoryMark: 0)
@@ -202,6 +205,8 @@ final class SnapshotOutwardTests: XCTestCase {
         XCTAssertEqual(lease.waiting.first?.holder.rowId, "mine")
         XCTAssertEqual(lease.waiting.first?.holder.name, "a session")
         XCTAssertNil(shown.deviceLeaseJournal.first?.holder.name)
+        XCTAssertEqual(shown.deviceQueues.first?.waiting.map(\.holder.name), ["a session", nil])
+        XCTAssertEqual(shown.deviceQueues.first?.waiting.map(\.holder.rowId), ["mine", nil])
         XCTAssertEqual(
             OwnSessionIdentities(agents: [], unloaded: []).shown(.owner), .owner)
     }

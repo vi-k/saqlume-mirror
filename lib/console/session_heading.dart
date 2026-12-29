@@ -38,7 +38,7 @@ enum SessionHeadingPart {
 
 /// What the owner may take off the window's status bar besides the parts of
 /// the session's line: what stands at its right end, in the order it stands
-/// there. The limits of Claude first, where they came to the right end from
+/// there until they ask for another ([SessionHeading.items]). The limits of Claude first, where they came to the right end from
 /// the bar's middle; then the incidents, «происшествия пусть будут первыми
 /// в строке» (the owner, 2026-11-11), then the owner's agents, then the
 /// helper and the machine. The processor and
@@ -47,7 +47,7 @@ enum SessionHeadingPart {
 /// происшествия, память, не спать, связь с helper».
 ///
 /// Stored by name ([SessionHeading.toJson]): a store from before an item
-/// does not name it, and the item stands.
+/// does not name it, and the item stands at its own place.
 enum StatusBarItem {
   /// Whether the tracker of the centre's project is saved to its repository,
   /// and a press that saves it: left of the limits, in the menu's session
@@ -118,34 +118,60 @@ extension StatusBarItemGroup on StatusBarItem {
 /// One part of the heading, and whether it stands.
 typedef SessionHeadingChoice = ({SessionHeadingPart part, bool shown});
 
+/// One item of the bar's right end, and whether it stands.
+typedef StatusBarItemChoice = ({StatusBarItem item, bool shown});
+
 /// The window's status line as the owner set it: which parts stand after the
 /// session's name, in what order, whether a time says its minutes past a day,
-/// and which [StatusBarItem]s stand beside it.
+/// which [StatusBarItem]s stand beside it and in what order, and whose limits
+/// are left out.
 @immutable
 final class SessionHeading {
   /// Every part once, in [parts]'s order; a part [parts] leaves out stands
-  /// where it stands in [initial], shown as it is there.
+  /// where it stands in [initial], shown as it is there. The same of [items].
   factory SessionHeading({
     List<SessionHeadingChoice> parts = const [],
     bool exactTimes = false,
-    Set<StatusBarItem> hiddenItems = const {},
-  }) {
-    final kept = <SessionHeadingChoice>[];
-    for (final choice in parts) {
-      if (kept.every((have) => have.part != choice.part)) kept.add(choice);
-    }
-    for (final (index, part) in SessionHeadingPart.values.indexed) {
-      if (kept.any((have) => have.part == part)) continue;
-      kept.insert(math.min(index, kept.length), (part: part, shown: true));
-    }
-    return SessionHeading._(
-      List.unmodifiable(kept),
-      exactTimes,
-      Set.unmodifiable(hiddenItems),
-    );
-  }
+    List<StatusBarItemChoice> items = const [],
+    List<String> hiddenAccounts = const [],
+  }) => SessionHeading._(
+    [
+      for (final (part, shown) in _each(SessionHeadingPart.values, [
+        for (final (:part, :shown) in parts) (part, shown),
+      ]))
+        (part: part, shown: shown),
+    ],
+    exactTimes,
+    [
+      for (final (item, shown) in _each(StatusBarItem.values, [
+        for (final (:item, :shown) in items) (item, shown),
+      ]))
+        (item: item, shown: shown),
+    ],
+    List.unmodifiable({...hiddenAccounts}),
+  );
 
-  const SessionHeading._(this.parts, this.exactTimes, this.hiddenItems);
+  SessionHeading._(
+    List<SessionHeadingChoice> parts,
+    this.exactTimes,
+    List<StatusBarItemChoice> items,
+    this.hiddenAccounts,
+  ) : parts = List.unmodifiable(parts),
+      items = List.unmodifiable(items);
+
+  /// Each of [all] once, in the order of [chosen], one it leaves out shown at
+  /// its own place.
+  static List<(T, bool)> _each<T>(List<T> all, List<(T, bool)> chosen) {
+    final kept = <(T, bool)>[];
+    for (final choice in chosen) {
+      if (kept.every((have) => have.$1 != choice.$1)) kept.add(choice);
+    }
+    for (final (index, one) in all.indexed) {
+      if (kept.any((have) => have.$1 == one)) continue;
+      kept.insert(math.min(index, kept.length), (one, true));
+    }
+    return kept;
+  }
 
   /// The heading before the owner says anything: every part, in the order of
   /// [SessionHeadingPart], each shown.
@@ -158,11 +184,30 @@ final class SessionHeading {
   /// than «2 д 3 ч».
   final bool exactTimes;
 
-  /// The [StatusBarItem]s the owner took off; everything else stands.
-  final Set<StatusBarItem> hiddenItems;
+  /// Every [StatusBarItem], in the owner's order, hidden ones included.
+  final List<StatusBarItemChoice> items;
+
+  /// The logins of Claude whose limits the owner took off, by the names the
+  /// settings file has them under ([accountName]). A login of no name here
+  /// stands, a new one too.
+  final List<String> hiddenAccounts;
+
+  /// The name of the login of [slot] there. No folder has a slash in its name,
+  /// so none is taken for the shared login, `.claude-shared` neither.
+  static String accountName(String? slot) => slot ?? '/shared';
 
   /// Whether [item] stands on the bar.
-  bool shows(StatusBarItem item) => !hiddenItems.contains(item);
+  bool shows(StatusBarItem item) => shownItems.contains(item);
+
+  /// The items that stand, in order.
+  Iterable<StatusBarItem> get shownItems => [
+    for (final choice in items)
+      if (choice.shown) choice.item,
+  ];
+
+  /// Whether the limits of the login of [slot] stand while those of Claude do.
+  bool showsAccount(String? slot) =>
+      !hiddenAccounts.contains(accountName(slot));
 
   /// The parts that stand, in order.
   Iterable<SessionHeadingPart> get shown => [
@@ -171,15 +216,12 @@ final class SessionHeading {
   ];
 
   /// The same heading with [part] shown or not.
-  SessionHeading withShown(SessionHeadingPart part, bool shown) =>
-      SessionHeading(
-        parts: [
-          for (final choice in parts)
-            choice.part == part ? (part: part, shown: shown) : choice,
-        ],
-        exactTimes: exactTimes,
-        hiddenItems: hiddenItems,
-      );
+  SessionHeading withShown(SessionHeadingPart part, bool shown) => copyWith(
+    parts: [
+      for (final choice in parts)
+        choice.part == part ? (part: part, shown: shown) : choice,
+    ],
+  );
 
   /// The same heading with the part at [index] moved one place up or down;
   /// itself at either end.
@@ -191,23 +233,41 @@ final class SessionHeading {
     final order = [...parts];
     order[to] = parts[index];
     order[index] = parts[to];
-    return SessionHeading(
-      parts: order,
-      exactTimes: exactTimes,
-      hiddenItems: hiddenItems,
+    return copyWith(parts: order);
+  }
+
+  SessionHeading withExactTimes(bool exact) => copyWith(exactTimes: exact);
+
+  /// The same heading with [item] standing on the bar or not.
+  SessionHeading withItem(StatusBarItem item, bool shown) => copyWith(
+    items: [
+      for (final choice in items)
+        choice.item == item ? (item: item, shown: shown) : choice,
+    ],
+  );
+
+  /// The same heading with the limits of the login of [slot] shown or not.
+  SessionHeading withAccount(String? slot, bool shown) {
+    final name = accountName(slot);
+    return copyWith(
+      hiddenAccounts: [
+        for (final hidden in hiddenAccounts)
+          if (hidden != name) hidden,
+        if (!shown) name,
+      ],
     );
   }
 
-  SessionHeading withExactTimes(bool exact) =>
-      SessionHeading(parts: parts, exactTimes: exact, hiddenItems: hiddenItems);
-
-  /// The same heading with [item] standing on the bar or not.
-  SessionHeading withItem(StatusBarItem item, bool shown) => SessionHeading(
-    parts: parts,
-    exactTimes: exactTimes,
-    hiddenItems: shown
-        ? hiddenItems.difference({item})
-        : hiddenItems.union({item}),
+  SessionHeading copyWith({
+    List<SessionHeadingChoice>? parts,
+    bool? exactTimes,
+    List<StatusBarItemChoice>? items,
+    List<String>? hiddenAccounts,
+  }) => SessionHeading(
+    parts: parts ?? this.parts,
+    exactTimes: exactTimes ?? this.exactTimes,
+    items: items ?? this.items,
+    hiddenAccounts: hiddenAccounts ?? this.hiddenAccounts,
   );
 
   Map<String, Object?> toJson() => {
@@ -216,10 +276,11 @@ final class SessionHeading {
         {'part': choice.part.name, 'shown': choice.shown},
     ],
     'exact_times': exactTimes,
-    'hidden_items': [
-      for (final item in StatusBarItem.values)
-        if (hiddenItems.contains(item)) item.name,
+    'items': [
+      for (final choice in items)
+        {'item': choice.item.name, 'shown': choice.shown},
     ],
+    'hidden_accounts': hiddenAccounts,
   };
 
   /// A stored heading; a part this build does not know is dropped, one it
@@ -239,15 +300,38 @@ final class SessionHeading {
                 (part: part, shown: shown),
       ],
       exactTimes: json['exact_times'] == true,
-      // Shown unless the store says otherwise. A store of the day the
-      // processor and the heat stood alone at the line's end says them as
-      // two flags of their own.
-      hiddenItems: {
-        if (json['hidden_items'] case final List hidden)
-          for (final name in hidden) ?StatusBarItem.values.asNameMap()[name],
-        if (json['processor'] == false) StatusBarItem.processor,
-        if (json['heat'] == false) StatusBarItem.heat,
+      items: switch (json['items']) {
+        final List stored => [
+          for (final entry in stored)
+            if (entry case {
+              'item': final String name,
+              'shown': final bool shown,
+            })
+              if (StatusBarItem.values.asNameMap()[name] case final item?)
+                (item: item, shown: shown),
+        ],
+        // A store from before they had an order says the hidden ones alone;
+        // one of the day the processor and the heat stood alone at the line's
+        // end, two flags of their own.
+        _ => [
+          for (final item in StatusBarItem.values)
+            (
+              item: item,
+              shown: switch (json['hidden_items']) {
+                final List hidden when hidden.contains(item.name) => false,
+                _ => switch (item) {
+                  StatusBarItem.processor => json['processor'] != false,
+                  StatusBarItem.heat => json['heat'] != false,
+                  _ => true,
+                },
+              },
+            ),
+        ],
       },
+      hiddenAccounts: [
+        if (json['hidden_accounts'] case final List hidden)
+          ...hidden.whereType<String>(),
+      ],
     );
   }
 }

@@ -1679,7 +1679,7 @@ void main() {
           'post',
           name: 'Post',
           fields: [
-            trackerFieldJson('day', 'date', name: 'День выхода', row: true),
+            trackerFieldJson('day', 'date', name: 'День выхода', important: true),
             trackerFieldJson('time', 'text', name: 'Час'),
             trackerFieldJson('linkedin-day', 'date', name: 'День LinkedIn'),
           ],

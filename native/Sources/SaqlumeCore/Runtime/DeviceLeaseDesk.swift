@@ -54,10 +54,15 @@ actor DeviceLeaseDesk {
     /// window is there to bring it back (task 480). Read at every call.
     private let fate: @Sendable (LeaseHolder) -> LeaseFate
     private let window: @Sendable () -> LeaseWindow
+    /// Whether a device can be used now (`LeaseSleepers.reaches`). Read at
+    /// every call.
+    private let reaches: @Sendable (String) -> Bool?
     private let sleeper: @Sendable (Duration) async throws -> Void
     /// Told of every lease the desk gave out by itself — from the queue, or
     /// to the owner at the end of a handover — so the new holder can be told.
-    private let granted: @Sendable ([DeviceLease]) -> Void
+    /// With each phone, whether it is one of several its session named
+    /// (`LeaseWaiter.among`).
+    private let granted: @Sendable ([(lease: DeviceLease, ofSeveral: Bool)]) -> Void
     /// Told of every phone taken back from a sleeping session it was handed
     /// to, whose place stands again: what it was told of the phone is not so.
     private let returned: @Sendable ([DeviceLease]) -> Void
@@ -122,7 +127,8 @@ actor DeviceLeaseDesk {
         sleeper: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
         },
-        granted: @escaping @Sendable ([DeviceLease]) -> Void = { _ in },
+        reaches: @escaping @Sendable (String) -> Bool? = { _ in true },
+        granted: @escaping @Sendable ([(lease: DeviceLease, ofSeveral: Bool)]) -> Void = { _ in },
         returned: @escaping @Sendable ([DeviceLease]) -> Void = { _ in }
     ) {
         self.store = store
@@ -133,6 +139,7 @@ actor DeviceLeaseDesk {
         self.fate = fate
         self.window = window
         self.sleeper = sleeper
+        self.reaches = reaches
         self.granted = granted
         self.returned = returned
         self.startedAt = clock()
@@ -193,15 +200,11 @@ actor DeviceLeaseDesk {
     /// on to while the store was unread.
     private func handedOn(_ row: DeviceLeaseRecord) -> DeviceLeaseRecord {
         var row = row
-        row.lease = row.lease.map {
-            DeviceLease(
-                device: $0.device, platform: $0.platform, holder: current($0.holder, process: $0.process),
-                until: $0.until, apps: $0.apps, takenAt: $0.takenAt, claim: $0.claim, process: $0.process)
-        }
+        if let lease = row.lease { row.lease?.holder = current(lease.holder, process: lease.process) }
         row.queue = row.queue.map {
             LeaseWaiter(
                 holder: current($0.holder, process: $0.process), until: $0.until, since: $0.since,
-                process: $0.process)
+                process: $0.process, among: $0.among)
         }
         return row
     }
@@ -285,7 +288,34 @@ actor DeviceLeaseDesk {
             process: process, for: term, apps: apps, queue: queue, now: now, isLive: isLive, running: isRunning,
             sleepers: sleepers)
         settle(now: now)
-        return try await commit(answering: outcome, from: before, own: phone.key)
+        return try await commit(answering: outcome, from: before, own: [phone.key])
+    }
+
+    /// `take` of any one of `phones`, in the order named (task 549): the
+    /// first the caller can have, or a place in the queue of each
+    /// (`DeviceLeaseBook.takeAny`).
+    func take(
+        anyOf phones: [LeasablePhone], by holder: LeaseHolder, process: ProcessIdentity? = nil,
+        for term: TimeInterval?, apps: [String]?, queue: Bool
+    ) async throws -> AnyTakeOutcome {
+        let now = clock()
+        let named = current(holder, process: process)
+        // What another id of the caller holds or waits for among them is the
+        // caller's, as in `take`; the request goes on under the one it stands
+        // under.
+        let earlier = phones.map { caller(holder, at: $0.key, process: process) }.first { $0 != named }
+        let ids = [earlier, named].compactMap { $0 }
+        let wished = phones.map {
+            LeaseWish(
+                key: $0.key, platform: $0.platform, reachable: $0.connected,
+                foreign: foreign(ids, at: $0.key, process: process))
+        }
+        let before = book
+        let outcome = book.takeAny(
+            wished, by: ids[0], also: Array(ids.dropFirst()), process: process, for: term, apps: apps, queue: queue, now: now,
+            isLive: isLive, running: isRunning, sleepers: sleepers)
+        settle(now: now)
+        return try await commit(answering: outcome, from: before, own: Set(phones.map(\.key)))
     }
 
     /// Frees `device` (a key, already resolved) and hands it to the first live
@@ -322,7 +352,7 @@ actor DeviceLeaseDesk {
         if let holder, foreign(holder, at: device, process: process),
             !book.waits(caller(holder, at: device, process: process), process: process, for: device)
         {
-            return try await commit(answering: .dropped(nil), from: before, own: device)
+            return try await commit(answering: .dropped(nil), from: before, own: [device])
         }
         let who = holder.map { caller($0, at: device, process: process) }
         let waiting = who.map { who in
@@ -332,7 +362,7 @@ actor DeviceLeaseDesk {
         let dropped = book.drop(device, by: who, process: process, now: now, isLive: isLive, running: isRunning)
         settle(now: now)
         let outcome: DeviceDrop = waiting == true ? .unqueued : .dropped(dropped)
-        return try await commit(answering: outcome, from: before, own: device)
+        return try await commit(answering: outcome, from: before, own: [device])
     }
 
     /// The owner's «Забрать»: the phone is his now, whoever held it.
@@ -341,7 +371,7 @@ actor DeviceLeaseDesk {
         let now = clock()
         let lease = book.seize(device, platform: platform, now: now, isLive: isLive, running: isRunning)
         settle(now: now)
-        return try await commit(answering: lease, from: before, own: device)
+        return try await commit(answering: lease, from: before, own: [device])
     }
 
     /// The owner's «Забрать после» and «Отпустить» on a session's phone: the
@@ -352,8 +382,11 @@ actor DeviceLeaseDesk {
         let outcome = book.handOver(
             device, to: target, grace: book.terms.handover, now: now, isLive: isLive, running: isRunning)
         settle(now: now)
-        return try await commit(answering: outcome, from: before, own: device)
+        return try await commit(answering: outcome, from: before, own: [device])
     }
+
+    /// Whether the phone was handed to its holder as one of several it named.
+    func isOfSeveral(_ lease: DeviceLease) -> Bool { !book.others(of: lease).isEmpty }
 
     /// The handovers under way, by phone.
     func handovers() -> [String: LeaseHandover] { book.handovers }
@@ -478,17 +511,22 @@ actor DeviceLeaseDesk {
     /// (`LeaseParty.kin`), and the caller's own place or claim beside it
     /// stays its own (the fifth review of task 179).
     private func foreign(_ holder: LeaseHolder, at device: String, process: ProcessIdentity?) -> Bool {
-        let holder = current(holder, process: process)
+        foreign([current(holder, process: process)], at: device, process: process)
+    }
+
+    /// The same under any of the caller's `ids`.
+    private func foreign(_ ids: [LeaseHolder], at device: String, process: ProcessIdentity?) -> Bool {
         let (lease, _) = book.standing(
             device, now: clock(), isLive: isLive, running: isRunning, sleepers: sleepers)
-        guard let lease, lease.holder == holder else { return false }
+        guard let lease, ids.contains(lease.holder) else { return false }
         return runsElsewhere(lease.process, than: process)
     }
 
-    /// The book as the helper shows it: the leases in force, the queues and
-    /// the hand-overs under way.
+    /// The book as the helper shows it: the leases in force, the queues, the
+    /// hand-overs under way and the platform of each phone with a queue.
     typealias Book = (
-        leases: [DeviceLease], queues: [String: [LeaseWaiter]], handovers: [String: LeaseHandover]
+        leases: [DeviceLease], queues: [String: [LeaseWaiter]], handovers: [String: LeaseHandover],
+        platforms: [String: DevicePlatform]
     )
 
     /// The leases in force (one that ran out and awaits the timer is not
@@ -499,7 +537,7 @@ actor DeviceLeaseDesk {
         let leases = book.leases.values.filter { $0.until > now }.sorted { $0.device < $1.device }
         return (
             leases, book.standingQueues(now: now, isLive: isLive, running: isRunning, sleepers: sleepers),
-            book.handovers)
+            book.handovers, book.platforms)
     }
 
     /// A stream that yields after every change of the book, so the daemon can
@@ -517,7 +555,7 @@ actor DeviceLeaseDesk {
 
     // MARK: - Internals
 
-    private var sleepers: LeaseSleepers { LeaseSleepers(fate: fate, window: window()) }
+    private var sleepers: LeaseSleepers { LeaseSleepers(fate: fate, window: window(), reaches: reaches) }
 
     /// The book's `settle`, with what it gave out told to `granted` and what
     /// it took back to a queue to `returned`.
@@ -529,7 +567,7 @@ actor DeviceLeaseDesk {
                 && book.waits($0.holder, process: $0.process, for: $0.device)
         }
         if !back.isEmpty { returned(back) }
-        if !given.isEmpty { granted(given) }
+        if !given.isEmpty { granted(given.map { ($0, !book.others(of: $0).isEmpty) }) }
     }
 
     /// Writes the phones whose lease or queue differs from `written` (the
@@ -545,8 +583,8 @@ actor DeviceLeaseDesk {
     /// are written, the phone is kept in `unwritten` for the next batch, and the
     /// first failure is thrown at the end.
     ///
-    /// `own` is the phone the call is about: then only its failed write is
-    /// thrown. The batch also writes again the phones an earlier batch failed
+    /// `own` are the phones the call is about: then only their failed write
+    /// is thrown. The batch also writes again the phones an earlier batch failed
     /// to write, and the phones `settle` moved on the way; their failed writes
     /// are the cycle's to report, and a call told its decision was not saved
     /// for another phone's row would be told wrong (the lease store model's
@@ -554,7 +592,7 @@ actor DeviceLeaseDesk {
     /// many phones, throws any failure.
     private func commit(
         from before: DeviceLeaseBook, written: [String: DeviceLeaseRecord]? = nil,
-        own: String? = nil
+        own: Set<String>? = nil
     ) async throws {
         let stored = written ?? before.records
         let after = book.records
@@ -562,7 +600,7 @@ actor DeviceLeaseDesk {
         if book != before { changeContinuation?.yield() }
         let changed = Set(stored.keys).union(after.keys).filter { stored[$0] != after[$0] }
         decided?.formUnion(changed)
-        if let own { decided?.insert(own) }
+        if let own { decided?.formUnion(own) }
         let devices = changed.union(unwritten).sorted()
         if devices.isEmpty { return }
         let records = devices.map { after[$0] ?? DeviceLeaseRecord(device: $0) }
@@ -577,7 +615,7 @@ actor DeviceLeaseDesk {
                     await self?.wrote(record.device, failed: false)
                 } catch {
                     await self?.wrote(record.device, failed: true)
-                    if own == nil || own == record.device { failure = failure ?? error }
+                    if own?.contains(record.device) != false { failure = failure ?? error }
                 }
             }
             if let failure { throw failure }
@@ -586,10 +624,10 @@ actor DeviceLeaseDesk {
         try await next.value
     }
 
-    /// `commit` for a call about the phone `own`: the call's outcome, or
-    /// `DeviceLeaseUnsaved` with it when the phone's row was not written.
+    /// `commit` for a call about the phones `own`: the call's outcome, or
+    /// `DeviceLeaseUnsaved` with it when the row of one was not written.
     private func commit<Outcome: Sendable>(
-        answering outcome: Outcome, from before: DeviceLeaseBook, own: String
+        answering outcome: Outcome, from before: DeviceLeaseBook, own: Set<String>
     ) async throws -> Outcome {
         do {
             try await commit(from: before, own: own)

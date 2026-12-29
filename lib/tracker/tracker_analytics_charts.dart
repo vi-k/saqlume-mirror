@@ -14,6 +14,7 @@ import '../app/action_log.dart';
 import '../app/formatting.dart';
 import '../l10n/app_localizations.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
+import '../shared/window_measure.dart';
 import 'tracker_analytics.dart';
 
 /// From this width of the page on, the blocks and the charts stand in two
@@ -296,6 +297,7 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
       color: theme.colorScheme.outlineVariant,
       strokeWidth: 1,
     );
+    final measure = WindowMeasure.of(context);
     final chart = LineChart(
       duration: Duration.zero,
       LineChartData(
@@ -318,7 +320,7 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
           leftTitles: AxisTitles(
             sideTitles: SideTitles(
               showTitles: true,
-              reservedSize: _left,
+              reservedSize: measure(_left),
               interval: maxY / 2,
               getTitlesWidget: (value, meta) => SideTitleWidget(
                 meta: meta,
@@ -400,9 +402,11 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
         padding: const EdgeInsets.only(top: 16),
         child: LayoutBuilder(
           builder: (context, room) {
-            final plot = room.maxWidth - _left;
-            final high = room.maxHeight - _bottom;
-            double x(double at) => _left + (at - minX) / (maxX - minX) * plot;
+            final left = measure(_left);
+            final bottom = measure(_bottom);
+            final plot = room.maxWidth - left;
+            final high = room.maxHeight - bottom;
+            double x(double at) => left + (at - minX) / (maxX - minX) * plot;
             // The point under the pointer, or else the one pressed.
             final shown = hovered ?? (_open?.$1 == row.key ? _open?.$2 : null);
             final point = shown == null || shown >= row.points.length
@@ -418,7 +422,7 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
                   left: 0,
                   right: 0,
                   top: 0,
-                  bottom: _bottom,
+                  bottom: bottom,
                   child: chart,
                 ),
                 // Each change's number over its line.
@@ -439,10 +443,10 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
                 // first from the left edge, the last to the right one.
                 for (var step = 0; step <= 3; step++)
                   Positioned(
-                    left: _left,
+                    left: left,
                     right: 0,
                     bottom: 0,
-                    height: _bottom - 4,
+                    height: bottom - 4,
                     child: Align(
                       alignment: Alignment(-1 + 2 * step / 3, 1),
                       child: Text(
@@ -482,7 +486,7 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
     required Size room,
   }) {
     final theme = Theme.of(context);
-    const height = 28.0;
+    final height = WindowMeasure.of(context)(28);
     final top = y - height - 10 >= -14 ? y - height - 10 : y + 12;
     return Positioned(
       left: 0,
@@ -507,6 +511,8 @@ class _TrackerAnalyticsChartsState extends State<TrackerAnalyticsCharts> {
               child: Text(
                 text,
                 key: key,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onInverseSurface,
                 ),

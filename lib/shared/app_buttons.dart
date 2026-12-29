@@ -4,6 +4,7 @@ import '../app/action_log.dart';
 import '../panel/blocks/agent_marks.dart' show SignMotion;
 import '../panel/compact_block.dart' show quieted;
 import 'button_shape.dart';
+import 'window_measure.dart';
 
 // The app's own buttons, the ones Material's theme does not draw: a button on
 // a row and in its card, a control on a block's heading, the ground that
@@ -13,7 +14,8 @@ import 'button_shape.dart';
 // (task 356), and takes null only where the press is written elsewhere: what
 // it calls writes it, or it opens a menu whose items do.
 
-/// How tall a row's action marks are, and therefore how tall every row is.
+/// How tall a row's action marks are, and therefore how tall every row is, at
+/// the window's usual font size ([WindowMeasure]).
 const double rowActionHeight = 18;
 
 /// One thing the owner can do to a row. It stands on the row for a button that
@@ -56,11 +58,12 @@ class RowAction extends StatelessWidget {
     if (context.getInheritedWidgetOfExactType<_InCard>() != null) {
       return _cardButton(context);
     }
+    final measure = WindowMeasure.of(context);
     return Tooltip(
       message: tooltip,
       child: SizedBox(
-        width: 22,
-        height: rowActionHeight,
+        width: measure(22),
+        height: measure(rowActionHeight),
         child: IconButton(
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints(),
@@ -84,6 +87,7 @@ class RowAction extends StatelessWidget {
   Widget _cardButton(BuildContext context) {
     final theme = Theme.of(context);
     final resting = onPressed == null;
+    final side = Size.square(WindowMeasure.of(context)(_cardButtonSize));
     // The sign at rest is drawn faint rather than in the disabled colour: a
     // sign that brings its own, as the red bin does, would keep it.
     final sign = IconTheme.merge(
@@ -98,8 +102,8 @@ class RowAction extends StatelessWidget {
         style: IconButton.styleFrom(
           foregroundColor: theme.colorScheme.onSurfaceVariant,
           padding: EdgeInsets.zero,
-          minimumSize: const Size.square(_cardButtonSize),
-          fixedSize: const Size.square(_cardButtonSize),
+          minimumSize: side,
+          fixedSize: side,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: VisualDensity.compact,
         ),
@@ -189,8 +193,8 @@ class BlockAction extends StatelessWidget {
     this.toggle,
   }) : icon = null;
 
-  /// The cell every control takes, whatever its sign; one with a [count] is
-  /// as wide as the two need.
+  /// The cell every control takes, whatever its sign, at the window's usual
+  /// font size; one with a [count] is as wide as the two need.
   static const size = Size(18, 14);
 
   final IconData? icon;
@@ -231,7 +235,7 @@ class BlockAction extends StatelessWidget {
         child: count == null
             ? Center(child: glyph)
             : SizedBox(
-                height: size.height,
+                height: WindowMeasure.of(context)(size.height),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 3),
                   child: Row(
@@ -272,6 +276,7 @@ class SmallButton extends StatelessWidget {
     this.toggle,
   });
 
+  /// The cell at the window's usual font size; it grows with it.
   final Size? size;
   final String tooltip;
 
@@ -286,15 +291,21 @@ class SmallButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final toggle = this.toggle;
+    final measure = WindowMeasure.of(context);
     final button = Tooltip(
       message: tooltip,
       excludeFromSemantics: toggle != null,
       child: InkWell(
         onTap: acted(act, onPressed),
         borderRadius: smallButtonCorners,
-        child: size == null
-            ? child
-            : SizedBox.fromSize(size: size, child: child),
+        child: switch (size) {
+          null => child,
+          final size => SizedBox(
+            width: measure(size.width),
+            height: measure(size.height),
+            child: child,
+          ),
+        },
       ),
     );
     return toggle == null

@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../core/model/window_values.dart';
 import '../panel/card_beside.dart' show cardMargin, cardWidth;
+import 'window_measure.dart';
 
 /// A card over [child], the words it is the card of.
 ///
@@ -238,13 +239,15 @@ final class _AnchoredCardState extends State<AnchoredCard> {
   @override
   Widget build(BuildContext context) => OverlayPortal(
     controller: _portal,
-    overlayChildBuilder: (context) => switch (widget.refresh) {
-      final refresh? => ListenableBuilder(
-        listenable: refresh,
-        builder: (context, _) => _card(context),
-      ),
-      null => _card(context),
-    },
+    overlayChildBuilder: (context) => WindowSized(
+      child: switch (widget.refresh) {
+        final refresh? => ListenableBuilder(
+          listenable: refresh,
+          builder: (context, _) => _card(context),
+        ),
+        null => Builder(builder: _card),
+      },
+    ),
     child: MouseRegion(
       key: _words,
       onEnter: _enterWords,
@@ -278,9 +281,12 @@ final class _AnchoredCardState extends State<AnchoredCard> {
           )
         : whole;
     return Theme(
-      data: Theme.of(context).brightness == Brightness.dark
-          ? saqlumeDarkTheme
-          : saqlumeTheme,
+      data: measuredTheme(
+        context,
+        Theme.of(context).brightness == Brightness.dark
+            ? saqlumeDarkTheme
+            : saqlumeTheme,
+      ),
       child: Builder(
         builder: (context) => switch (widget.card(context)) {
           final card? => CustomSingleChildLayout(

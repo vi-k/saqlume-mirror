@@ -345,6 +345,7 @@ class Snapshot {
     this.unloadedSessions = const [],
     this.viewers = const [],
     this.deviceLeases = const {},
+    this.deviceQueues = const {},
     this.deviceLeaseJournal = const [],
     this.trackers = const {},
     this.taskChanges = const {},
@@ -438,6 +439,11 @@ class Snapshot {
   /// build cannot read is left out, and its phone shows as free. See
   /// [DeviceLease].
   final Map<String, DeviceLease> deviceLeases;
+
+  /// The lines for the devices that are not there and nobody holds, by the
+  /// device's own name as in [deviceLeases]. Empty from a helper that predates
+  /// a request for any of several. See [DeviceQueue].
+  final Map<String, DeviceQueue> deviceQueues;
 
   /// What was done to phones no lease covered, newest first, as the helper
   /// kept it. Empty from a helper that predates the journal; an entry this
@@ -611,6 +617,7 @@ class Snapshot {
           if (!lost(viewer.tty, viewer.ttyLeader)) viewer,
       ]),
       deviceLeases: deviceLeases,
+      deviceQueues: deviceQueues,
       deviceLeaseJournal: deviceLeaseJournal,
       trackers: trackers,
       sessionWords: sessionWords,
@@ -688,6 +695,16 @@ class Snapshot {
     ]),
     deviceLeases: Map.unmodifiable({
       for (final lease in _leases(json)) lease.device: lease,
+    }),
+    deviceQueues: Map.unmodifiable({
+      for (final queue in [
+        for (final item in switch (json['device_queues']) {
+          final List<Object?> list => list,
+          _ => const <Object?>[],
+        })
+          ?DeviceQueue.tryFromJson(item),
+      ])
+        queue.device: queue,
     }),
     deviceLeaseJournal: List.unmodifiable([
       for (final item in switch (json['device_lease_journal']) {

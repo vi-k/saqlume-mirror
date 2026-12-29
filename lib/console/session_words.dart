@@ -40,6 +40,8 @@ import '../shared/anchored_card.dart';
 import '../shared/charts/metric_chart.dart' show MetricChart;
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart';
+import '../shared/window_measure.dart';
+import '../tracker/tracker_fields.dart' show TrackerFieldWords;
 import '../tracker/tracker_model.dart'
     show TrackerItem, TrackerStageMark, TrackerTypeKey, TrackerWorkflowRef;
 import 'console_file_menu.dart';
@@ -751,7 +753,8 @@ typedef HeldStages = ({
 /// for its kind's sign and has no kind to turn (task 324);
 /// [lineState], its state where the stage stands in a line, flush with
 /// the plate, for an item with no stage now (task 261), alike; [block], the panel's block it stands in, whose colour it wears; [open]
-/// opens its tab; [stages], none with no cycle; [progress], an epic's tasks
+/// opens its tab; [onAddress] the page a number of its fields names;
+/// [stages], none with no cycle; [progress], an epic's tasks
 /// done of all, none for a task, a release or an epic with none counted.
 ///
 /// No longer a line of the console's in the palette's sky: «этапы —
@@ -772,6 +775,10 @@ typedef HeldTask = ({
   RoutineKind routineKind,
   int number,
   String ref,
+
+  /// The values of its important fields, between its number and its title,
+  /// `TT-3279 !2409`; null for none (task 599).
+  List<TrackerFieldWords>? fields,
   String title,
   String state,
   Widget Function(Color tint) pill,
@@ -780,6 +787,9 @@ typedef HeldTask = ({
   bool plainWork,
   CompactBlockKind? block,
   VoidCallback open,
+
+  /// Opens the page a number of its [fields] names (task 602).
+  ValueChanged<Uri> onAddress,
   HeldStages? stages,
   ({int done, int total})? progress,
 });
@@ -1128,7 +1138,8 @@ final class SessionStatusLine extends StatefulWidget {
     this.repository,
   });
 
-  /// The line's height in the window's status bar ([WindowStatusBar]),
+  /// The line's height at the window's usual font size in its status bar
+  /// ([WindowStatusBar]),
   /// which draws the ground and the line over it.
   static const height = 20.0;
 
@@ -1235,15 +1246,16 @@ final class _SessionStatus extends StatelessWidget {
       SessionHeadingScope.of(context),
       _mark(context, quiet),
     );
+    final high = WindowMeasure.of(context)(SessionStatusLine.height);
     Widget inLine(Widget child) => SizedBox(
-      height: SessionStatusLine.height,
+      height: high,
       child: Center(widthFactor: 1, child: child),
     );
     // No button at the end: the bar's right button opens its menu, and the
     // settings are there, «кнопку настроек убрать. сделать меню по правой
     // кнопке. оттуда в настройки» (the owner, 2026-11-11).
     return SizedBox(
-      height: SessionStatusLine.height,
+      height: high,
       child: Row(
         children: [
           Expanded(
@@ -1261,6 +1273,7 @@ final class _SessionStatus extends StatelessWidget {
                     child: _NameCard(
                       session: session,
                       child: _named(
+                        context,
                         quiet,
                         sessionNameColour(context, session.id),
                       ),
@@ -1345,7 +1358,7 @@ extension on _SessionStatus {
       key: const ValueKey('session-status-mark'),
       padding: const EdgeInsets.only(right: 4),
       child: SizedBox.square(
-        dimension: _markSize,
+        dimension: WindowMeasure.of(context)(_markSize),
         child: FittedBox(child: mark),
       ),
     );
@@ -1359,7 +1372,8 @@ extension on _SessionStatus {
   /// mark): the sign in a square as wide as the spark at the name's size,
   /// three points before the name, in a line as tall as the row's
   /// ([_SessionStatus._nameHeight]).
-  Widget _named(TextStyle quiet, Color named) {
+  Widget _named(BuildContext context, TextStyle quiet, Color named) {
+    final measure = WindowMeasure.of(context);
     const size = _SessionStatus._size;
     final vendor = session.vendor;
     final style = quiet.copyWith(
@@ -1377,7 +1391,7 @@ extension on _SessionStatus {
     final scale = VendorMark.scaleBeside(size);
     return SizedBox(
       key: const ValueKey('session-status-name'),
-      height: SessionStatusLine.height,
+      height: measure(SessionStatusLine.height),
       // As wide as the name, not as the room it may take.
       child: Align(
         widthFactor: 1,
@@ -1389,7 +1403,9 @@ extension on _SessionStatus {
                 children: [
                   SignBeside(
                     style: style,
-                    width: VendorMark.sideOf(AgentVendor.claude) * scale,
+                    width: measure(
+                      VendorMark.sideOf(AgentVendor.claude) * scale,
+                    ),
                     child: VendorMark(
                       vendor,
                       size: VendorMark.sideOf(vendor) * scale,

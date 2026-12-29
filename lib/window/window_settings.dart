@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 
 import '../console/session_heading.dart';
 import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
 import '../panel/block_arrangement.dart';
+import 'colour_words.dart';
 import 'window_layout.dart';
 
 /// Where the window keeps its copy of its settings: the layout, but for the
@@ -114,28 +116,39 @@ final class WindowSetting {
       for (final choice in layout.sessionHeading.parts)
         _said(_partNames[choice.part]!, shown: choice.shown),
     ],
-    (layout, words) => _headed(
-      layout,
-      parts: [
-        for (final word in words)
-          if (_partNames.keyOf(_named(word)) case final part?)
-            (part: part, shown: _isShown(word)),
-      ],
+    (layout, words) => layout.withSessionHeading(
+      layout.sessionHeading.copyWith(
+        parts: [
+          for (final word in words)
+            if (_partNames.keyOf(_named(word)) case final part?)
+              (part: part, shown: _isShown(word)),
+        ],
+      ),
     ),
   );
 
   static final statusItems = _list(
     'status_bar.right',
     (layout) => [
-      for (final item in StatusBarItem.values)
-        _said(_itemNames[item]!, shown: layout.sessionHeading.shows(item)),
+      for (final choice in layout.sessionHeading.items)
+        _said(_itemNames[choice.item]!, shown: choice.shown),
     ],
-    (layout, words) => _headed(
-      layout,
-      hiddenItems: {
-        for (final word in words)
-          if (!_isShown(word)) ?_itemNames.keyOf(_named(word)),
-      },
+    (layout, words) => layout.withSessionHeading(
+      layout.sessionHeading.copyWith(
+        items: [
+          for (final word in words)
+            if (_itemNames.keyOf(_named(word)) case final item?)
+              (item: item, shown: _isShown(word)),
+        ],
+      ),
+    ),
+  );
+
+  static final hiddenAccounts = _list(
+    'status_bar.hidden_accounts',
+    (layout) => layout.sessionHeading.hiddenAccounts,
+    (layout, words) => layout.withSessionHeading(
+      layout.sessionHeading.copyWith(hiddenAccounts: words),
     ),
   );
 
@@ -178,8 +191,29 @@ final class WindowSetting {
     ),
   );
 
-  /// The three the menu of the status bar changes at once.
-  static final ofHeading = [headingParts, statusItems, exactTimes];
+  static final blockColours = _list(
+    'panel.block_colours',
+    (layout) => blockColourWords(layout.blockColours),
+    (layout, words) => layout.withBlockColours(blockColoursOf(words)),
+  );
+
+  static final queueColours = _list(
+    'queues.colours',
+    (layout) => queueColourWords(layout.keptQueues, home: _home),
+    (layout, words) => layout.withKeptQueues(
+      queuesInColours(layout.keptQueues, words, home: _home),
+    ),
+  );
+
+  static final _home = Platform.environment['HOME'] ?? '';
+
+  /// Those the menu of the status bar changes at once.
+  static final ofHeading = [
+    headingParts,
+    statusItems,
+    hiddenAccounts,
+    exactTimes,
+  ];
 
   static final all = [
     sendDelay,
@@ -193,6 +227,8 @@ final class WindowSetting {
     pollLimits,
     ...ofHeading,
     chartRows,
+    blockColours,
+    queueColours,
   ];
 
   static WindowSetting? named(String key) => _byKey[key];
@@ -223,21 +259,6 @@ final class WindowSetting {
   static bool _isShown(String word) => !word.startsWith('-');
   static String _named(String word) =>
       _isShown(word) ? word : word.substring(1);
-
-  static WindowLayout _headed(
-    WindowLayout layout, {
-    List<SessionHeadingChoice>? parts,
-    Set<StatusBarItem>? hiddenItems,
-  }) {
-    final heading = layout.sessionHeading;
-    return layout.withSessionHeading(
-      SessionHeading(
-        parts: parts ?? heading.parts,
-        exactTimes: heading.exactTimes,
-        hiddenItems: hiddenItems ?? heading.hiddenItems,
-      ),
-    );
-  }
 
   /// JSON has one kind of number, and the helper's may come as `3.0`.
   static int? _whole(Object? value) =>

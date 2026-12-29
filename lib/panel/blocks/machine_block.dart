@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/model/host_sample.dart';
 import '../../core/model/host_series.dart';
 import '../../core/model/incident.dart';
 import '../../l10n/app_localizations.dart';
@@ -15,6 +16,7 @@ class MachineStateBlock extends StatelessWidget {
     required this.kind,
     required this.series,
     required this.now,
+    this.reading,
     this.incidents = const [],
     this.padding = const EdgeInsets.symmetric(
       horizontal: panelSidePadding,
@@ -26,6 +28,9 @@ class MachineStateBlock extends StatelessWidget {
   final MachineChartKind kind;
   final HostSeries series;
   final DateTime? now;
+
+  /// The last reading of the machine: see [ProcessorBlock.reading].
+  final HostSample? reading;
   final List<Incident> incidents;
 
   @override
@@ -38,7 +43,13 @@ class MachineStateBlock extends StatelessWidget {
         ? null
         : kind
               .lane(context, series: series, now: at, incidents: incidents)
-              .now(series);
+              .now(
+                series,
+                last: switch (reading) {
+                  final reading? => HostSeriesBucket.ofSample(reading),
+                  null => null,
+                },
+              );
     return ChartFrame(
       padding: padding,
       title: kind.label(words),
@@ -52,16 +63,17 @@ class MachineStateBlock extends StatelessWidget {
               colour: laneWords(value.colour, Theme.of(context).brightness),
             ),
       valueIsWord: true,
-      chart: (at) => StateChart(
+      chart: (at, grid) => StateChart(
         key: Key('${kind.name}-chart'),
         series: series,
         now: at,
         height: PanelChartSize.compact.height,
         showTimeLabels: false,
         labelFontSize: PanelChartSize.compact.labelFontSize,
-        timeLabelStep: panelTimeLabelStep,
-        emphasizedTimeStep: panelTimeLabelStep,
-        timeGridStep: panelTimeGridStep,
+        timeLabelStep: grid.step,
+        emphasizedTimeStep: grid.emphasis,
+        timeGridStep: grid.step,
+        timeMarks: grid.marks,
         showLaneNames: false,
         uniformSteps: kind == MachineChartKind.lid,
         lanes: kind.lanes(

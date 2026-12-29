@@ -386,6 +386,8 @@ struct QueuePlaceRequest: Equatable, Sendable {
 struct DeviceTakeRequest: Equatable, Sendable {
     /// Any name adb or Xcode gives the phone; none for the one connected.
     let device: String?
+    /// The devices any one of which will do, in place of `device` (task 549).
+    var devices: [String]? = nil
     /// How long, under the key `for`.
     let term: String?
     /// The application ids the holder works with. Absent keeps those of a
@@ -622,7 +624,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     case setSectionOrder(names: [String])
     /// The owner gives a section a colour of the panel's set; `nil` takes
     /// his pick away. The helper never draws anything.
-    case setSectionColour(name: String, colour: String?)
+    case setSectionColour(name: String, colour: String?, path: String? = nil)
     /// How many programs the owner wants the panel's list of processes to
     /// show. Which numbers he is offered is the panel's business; the helper
     /// only stores the one he chose and bounds it against the machine.
@@ -707,7 +709,8 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// `docs/records/2026-11-04-device-lease-design.md`.
     case takeDevice(DeviceTakeRequest)
     /// An agent gives back a phone it holds; none named is its only one.
-    case dropDevice(device: String?)
+    /// `devices` are several to give back or stop waiting for at once.
+    case dropDevice(device: String?, devices: [String]? = nil)
     /// An agent asks which phones there are and who holds them.
     case describeDevices
     /// The owner takes a phone from the panel.

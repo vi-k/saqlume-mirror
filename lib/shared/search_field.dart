@@ -17,7 +17,7 @@ import 'button_shape.dart';
 /// поля». Without, the field stays, and a cross at its end inside the
 /// frame, while something is typed, only empties it.
 ///
-/// With [takesKeys] it takes the keys as it opens, and gives them back as
+/// With [takesKeys] as it opens it takes the keys, and gives them back as
 /// it closes or a press elsewhere comes, to whoever had them before; without,
 /// it waits for a press, as a field does.
 ///
@@ -63,10 +63,14 @@ class _SearchFieldState extends State<SearchField> {
   late final _focus = FocusNode(debugLabel: widget.name);
   FocusNode? _before;
 
+  /// Whether it took the keys as it opened, whatever it is built with since.
+  late final bool _took;
+
   @override
   void initState() {
     super.initState();
-    if (!widget.takesKeys) return;
+    _took = widget.takesKeys;
+    if (!_took) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _before = FocusManager.instance.primaryFocus;
@@ -103,9 +107,7 @@ class _SearchFieldState extends State<SearchField> {
       onChanged: widget.onChanged,
       // A press elsewhere gives the keys back to whoever had them and
       // leaves what is typed as it is.
-      onTapOutside: widget.takesKeys
-          ? (_) => giveKeysBack(_focus, _before)
-          : null,
+      onTapOutside: _took ? (_) => giveKeysBack(_focus, _before) : null,
       onEditingComplete: () {},
       onSubmitted: (_) => widget.onEnter?.call(),
     );

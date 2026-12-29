@@ -22,6 +22,7 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
 import '../shared/button_shape.dart' show smallButtonCorners;
 import '../shared/sign_beside.dart';
+import '../shared/window_measure.dart';
 import 'tracker_book.dart';
 import 'tracker_model.dart';
 import 'tracker_offers.dart' show trackerRefusalReason, trackerRefusalSaid;
@@ -635,7 +636,7 @@ class _TrackerTypeDialogState extends State<TrackerTypeDialog> {
       child: MenuAnchor(
         controller: _baseMenu,
         style: panelMenuStyle(theme),
-        menuChildren: [
+        menuChildren: WindowSized.all([
           MenuItemButton(
             key: const ValueKey('tracker-type-base-none'),
             style: panelMenuItemStyle(theme),
@@ -666,7 +667,7 @@ class _TrackerTypeDialogState extends State<TrackerTypeDialog> {
               ),
               child: Text(trackerTypeName(words, workflow, key)),
             ),
-        ],
+        ]),
         builder: (context, menu, _) => TextButton(
           key: const ValueKey('tracker-type-base'),
           onPressed: busy

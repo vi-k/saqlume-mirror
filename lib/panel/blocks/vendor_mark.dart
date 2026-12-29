@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../../core/model/agent_session.dart';
+import '../../shared/window_measure.dart';
 
 /// The program a session runs in, in a column between its mark and its name:
 /// Claude's spark or OpenAI's knot for codex.
@@ -55,7 +56,7 @@ class VendorMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CustomPaint(
-    size: Size.square(size ?? sideOf(vendor)),
+    size: Size.square(WindowMeasure.of(context)(size ?? sideOf(vendor))),
     painter: _VendorPainter(vendor, color),
   );
 }

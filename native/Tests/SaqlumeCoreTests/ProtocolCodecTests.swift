@@ -200,6 +200,12 @@ final class ProtocolCodecTests: XCTestCase {
             ]),
             .setSectionColour(name: "agents_section:s1", colour: nil)
         )
+        XCTAssertEqual(
+            try HelperRouteRequest.decode(kind: .setSectionColour, payload: [
+                "name": .string("agents_folder:85"), "colour": .string("red"), "path": .string("~/мой код"),
+            ]),
+            .setSectionColour(name: "agents_folder:85", colour: "red", path: "~/мой код")
+        )
     }
 
     func testAMisshapenSectionRequestIsRefused() {
@@ -374,10 +380,25 @@ final class ProtocolCodecTests: XCTestCase {
                     holder: LeaseHolderView(
                         kind: "session", vendor: .claude, name: nil, cwd: nil, rowId: nil, live: false
                     ),
-                    until: Date(timeIntervalSince1970: 1_787_185_800)
+                    until: Date(timeIntervalSince1970: 1_787_185_800),
+                    among: ["Galaxy A55 5G", "iPhone 17"]
                 ),
             ],
             claim: true
+        )])
+        // The other device that will do for that session, shut down.
+        XCTAssertEqual(decodedSnapshot.deviceQueues, [DeviceQueueEntry(
+            device: "B3712645-07E7-41D3-A5BD-5695618B793E",
+            title: "iPhone 17",
+            platform: .ios,
+            off: true,
+            waiting: [LeaseWaiterEntry(
+                holder: LeaseHolderView(
+                    kind: "session", vendor: .claude, name: nil, cwd: nil, rowId: nil, live: false
+                ),
+                until: Date(timeIntervalSince1970: 1_787_185_800),
+                among: ["Galaxy A55 5G", "iPhone 17"]
+            )]
         )])
         // Two installs the guard let through without a lease, newest first:
         // one with its app, one whose app the bridge did not read, by a

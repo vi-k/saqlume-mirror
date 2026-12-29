@@ -919,6 +919,12 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var settingsStayBehind = false
     /// Why they could not, once told to the journal.
     var settingsMoveTrouble: String?
+    /// The colours of the sections still lie with the state
+    /// (`moveSectionColours`).
+    var sectionColoursStayBehind = false
+    /// The folders last looked through for those of which only the hash is
+    /// known (`nameSectionColours`).
+    var foldersNamed: Set<String> = []
     /// What is kept beside the settings under the owner's lock (task 560).
     var settingLocks = SettingLocks()
     /// The last writing of them failed: what they hold is not on disk.

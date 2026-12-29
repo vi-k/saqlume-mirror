@@ -457,8 +457,8 @@ extension LiveHelperDaemon {
             return try await askAboutRun("stop_run", runID: runID, context: context)
         case let .takeDevice(take):
             return try await takeDevice(take, context: context)
-        case let .dropDevice(device):
-            return try await dropDevice(device, context: context)
+        case let .dropDevice(device, devices):
+            return try await dropDevice(device, devices, context: context)
         case .describeDevices:
             return try await describeDevices(context: context)
         case let .setDeviceLease(device):
@@ -931,6 +931,7 @@ extension LiveHelperDaemon {
             await publishIncidentSnapshot()
             return HelperRouteResponse(type: "agent_section_set", payload: [:])
         case let .deleteAgentSection(id):
+            await forgetSectionColour(id)
             let settings = shared.settings().withoutAgentSection(id)
             try persist(settings: settings)
             shared.set(settings: settings)
@@ -973,11 +974,9 @@ extension LiveHelperDaemon {
             shared.set(settings: settings)
             await publishIncidentSnapshot()
             return HelperRouteResponse(type: "section_order_set", payload: [:])
-        case let .setSectionColour(name, colour):
-            let settings = shared.settings().withSectionColour(name, colour)
-            try persist(settings: settings)
-            shared.set(settings: settings)
-            await publishIncidentSnapshot()
+        case let .setSectionColour(name, colour, path):
+            try await requireWindow(context)
+            try await paintSection(name, colour, path: path)
             return HelperRouteResponse(type: "section_colour_set", payload: [:])
         case let .setProcessRows(rows):
             try await requireWindow(context)

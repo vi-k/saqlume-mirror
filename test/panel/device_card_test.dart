@@ -838,6 +838,65 @@ void main() {
       expect(find.textContaining('Held'), findsNothing);
     });
 
+    /// Who waits stands on one line by name until one of them will do with
+    /// another device too (task 549).
+    testWidgets('one that waits for any of several has a line for them', (
+      tester,
+    ) async {
+      LeaseWaiterView waiter(String name, [List<String> among = const []]) =>
+          LeaseWaiterView(
+            holder: SessionHolder(vendor: 'claude', name: name, live: true),
+            until: at2310,
+            among: among,
+          );
+      final several = [
+        waiter('first', ['Pixel', 'iPhone 17']),
+        waiter('second'),
+      ];
+      DeviceLease held(List<LeaseWaiterView> waiting) => DeviceLease(
+        device: 'R5CX61HDS1H',
+        platform: 'android',
+        holder: const OwnerHolder(),
+        until: at2310,
+        waiting: waiting,
+      );
+      await pump(
+        tester,
+        DeviceHoverCard(
+          device: phone,
+          lease: held([waiter('first'), waiter('second')]),
+        ),
+      );
+      expect(find.textContaining('first, second'), findsOneWidget);
+      expect(find.textContaining('any of these'), findsNothing);
+
+      const will = 'any of these will do: Pixel, iPhone 17';
+      await pump(tester, DeviceHoverCard(device: phone, lease: held(several)));
+      expect(find.text('Waiting:'), findsOneWidget);
+      expect(find.text(will), findsOneWidget);
+      expect(find.textContaining('2. second'), findsOneWidget);
+
+      // Nobody holds it: it is not there, and is waited for.
+      for (final card in [
+        DeviceHoverCard.stopped(stoppedAvd: 'Pixel', waiting: several),
+        IosDeviceHoverCard.simulator(
+          simulator: const IosSimulator(
+            udid: 'B-2',
+            name: 'iPhone 17',
+            systemVersion: '26.5',
+            booted: false,
+          ),
+          waiting: several,
+        ),
+        LeasedDeviceHoverCard(device: 'B-2', off: true, waiting: several),
+      ]) {
+        await pump(tester, card);
+        expect(find.text(will), findsOneWidget, reason: '$card');
+        expect(find.textContaining('Held'), findsNothing);
+        expect(find.textContaining('stopped'), findsOneWidget);
+      }
+    });
+
     /// With the name the lease gives, the card is headed by it and says the
     /// identity under it.
     testWidgets('a leased phone with a name says both', (tester) async {

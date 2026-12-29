@@ -221,6 +221,11 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// a helper that predates leases, which is the panel as it was.
     let deviceLeases: [DeviceLeaseEntry]
 
+    /// The devices nobody holds and nobody can use now, a simulator shut down
+    /// or a phone away, that sessions wait for (task 549). Empty from a
+    /// helper before them.
+    let deviceQueues: [DeviceQueueEntry]
+
     /// The installs and uninstalls the guard let through for sessions holding
     /// no lease on the phone, newest first, every phone's in one list. Empty
     /// from a helper that predates the journal, which is the panel as it was.
@@ -356,6 +361,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         unloadedSessions: [UnloadedSession] = [],
         viewers: [ViewerSession] = [],
         deviceLeases: [DeviceLeaseEntry] = [],
+        deviceQueues: [DeviceQueueEntry] = [],
         deviceLeaseJournal: [DeviceLeaseJournalEntry] = [],
         trackers: [SnapshotTracker] = [],
         // No default: a snapshot built without the mark would take it back
@@ -379,6 +385,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         self.unloadedSessions = unloadedSessions
         self.viewers = viewers
         self.deviceLeases = deviceLeases
+        self.deviceQueues = deviceQueues
         self.deviceLeaseJournal = deviceLeaseJournal
         self.trackers = trackers
         self.trackerWorkflowMark = trackerWorkflowMark
@@ -395,7 +402,7 @@ struct Snapshot: Codable, Equatable, Sendable {
             systemProcessesVisible: systemProcessesVisible, pinned: pinned,
             ownerTerminal: ownerTerminal, hookConfigurationStamp: hookConfigurationStamp,
             unloadedSessions: unloadedSessions, viewers: viewers, deviceLeases: deviceLeases,
-            deviceLeaseJournal: deviceLeaseJournal, trackers: trackers,
+            deviceQueues: deviceQueues, deviceLeaseJournal: deviceLeaseJournal, trackers: trackers,
             trackerWorkflowMark: workflowMark, trackerDirectoryMark: directoryMark, rateLimits: rateLimits
         )
     }
@@ -513,6 +520,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         case unloadedSessions
         case viewers
         case deviceLeases
+        case deviceQueues
         case deviceLeaseJournal
         case trackers
         case trackerWorkflowMark
@@ -582,6 +590,7 @@ struct Snapshot: Codable, Equatable, Sendable {
             [DeviceLeaseEntry].self,
             forKey: .deviceLeases
         ) ?? []
+        deviceQueues = try container.decodeIfPresent([DeviceQueueEntry].self, forKey: .deviceQueues) ?? []
         deviceLeaseJournal = try container.decodeIfPresent(
             [DeviceLeaseJournalEntry].self,
             forKey: .deviceLeaseJournal
@@ -731,6 +740,22 @@ struct LeaseHandoverEntry: Codable, Equatable, Sendable {
 struct LeaseWaiterEntry: Codable, Equatable, Sendable {
     var holder: LeaseHolderView
     let until: Date
+    /// The devices any one of which will do for it, by the names the panel
+    /// shows, this one among them. Nothing for one that waits for this device
+    /// alone, and from a helper before task 549.
+    var among: [String]? = nil
+}
+
+/// A device nobody holds and nobody can use now, with the queue for it.
+struct DeviceQueueEntry: Codable, Equatable, Sendable {
+    /// `device`, `title` and `platform` as in `DeviceLeaseEntry`.
+    let device: String
+    var title: String? = nil
+    let platform: DevicePlatform
+    /// A simulator or an emulator of this machine that does not run; else a
+    /// phone that is not connected.
+    let off: Bool
+    var waiting: [LeaseWaiterEntry]
 }
 
 /// A lease holder as the panel and an agent read it.

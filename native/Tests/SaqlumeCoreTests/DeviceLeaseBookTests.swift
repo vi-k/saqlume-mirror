@@ -595,11 +595,142 @@ final class DeviceLeaseBookTests: XCTestCase {
         XCTAssertEqual(book.lease(of: phone, now: at(500))?.holder, .owner)
     }
 
-    // A lease is not extended past a live waiter: «продление при очереди
-    // не задумано», the owner's word of 2026-11-27 on `PatientWaiterServed`
-    // of the lease model.
+    // Past a live waiter a lease is extended by an hour in all: «продление при
+    // очереди: не больше часа», the owner's word of 2026-12-28 (task 601).
 
-    func testAHolderWithALiveWaiterKeepsItsEnd() {
+    /// The end `alice`'s take for `term` at `now` comes to, and whether it is
+    /// answered `kept`.
+    private func extend(
+        _ book: inout DeviceLeaseBook, _ term: TimeInterval?, now: TimeInterval,
+        file: StaticString = #filePath, line: UInt = #line
+    ) -> (end: TimeInterval, kept: Bool) {
+        let outcome = take(&book, alice, term: term, now: now)
+        _ = book.settle(now: at(now), isLive: allLive)
+        switch outcome {
+        case .extended(let lease): return (lease.until.timeIntervalSince(t0), false)
+        case .kept(let lease, _): return (lease.until.timeIntervalSince(t0), true)
+        default:
+            XCTFail("\(outcome)", file: file, line: line)
+            return (0, false)
+        }
+    }
+
+    /// `alice` holds the phone for an hour, `bob` waits for it.
+    private func anHourWithAWaiter() -> DeviceLeaseBook {
+        var book = DeviceLeaseBook()
+        _ = take(&book, alice, term: 3600)
+        _ = take(&book, bob, queue: true, now: 1)
+        _ = book.settle(now: at(1), isLive: allLive)
+        return book
+    }
+
+    func testAHolderAddsAnHourInPartsWhileAnotherWaits() {
+        var book = anHourWithAWaiter()
+        XCTAssertTrue(extend(&book, 3600, now: 1800) == (5400, false))
+        XCTAssertEqual(book.queues[phone]?.map(\.until), [at(5400 + 600)], "the place outlasts the lease")
+        XCTAssertTrue(extend(&book, 3600, now: 3600) == (7200, false))
+        XCTAssertTrue(extend(&book, 3600, now: 3700) == (7200, true))
+        XCTAssertEqual(book.nextDeadline(isLive: allLive), at(7200))
+        XCTAssertEqual(book.settle(now: at(7200), isLive: allLive).map(\.holder), [bob])
+    }
+
+    func testAskingForMoreThanTheHourGivesTheHour() {
+        var book = anHourWithAWaiter()
+        XCTAssertTrue(extend(&book, 14400, now: 100) == (7200, false))
+        XCTAssertTrue(extend(&book, 14400, now: 200) == (7200, true))
+    }
+
+    /// Less may be asked for, and it gives nothing back above the limit.
+    func testAShorterTermDoesNotMoveTheLimit() {
+        var book = anHourWithAWaiter()
+        XCTAssertTrue(extend(&book, 60, now: 100) == (160, false))
+        XCTAssertTrue(extend(&book, 14400, now: 110) == (7200, false))
+    }
+
+    /// With the queue gone the term is the holder's to name, and the next
+    /// queue finds an hour to add to the end it has then.
+    func testANewQueueGivesANewHour() {
+        var book = anHourWithAWaiter()
+        XCTAssertTrue(extend(&book, 14400, now: 100) == (7200, false))
+        _ = book.drop(phone, by: bob, now: at(200), isLive: allLive)
+        XCTAssertTrue(extend(&book, 10000, now: 200) == (10200, false))
+        _ = take(&book, carol, queue: true, now: 300)
+        XCTAssertTrue(extend(&book, 86400, now: 400) == (13800, false))
+        XCTAssertTrue(extend(&book, 86400, now: 500) == (13800, true))
+    }
+
+    /// The owner asked for the phone back: no hour is left, nor after a
+    /// restart, which forgets the request and not the limit.
+    func testAPhoneAskedBackIsNotExtendedNorAfterARestart() {
+        var book = anHourWithAWaiter()
+        XCTAssertTrue(extend(&book, 3600, now: 1800) == (5400, false))
+        _ = book.handOver(phone, to: .queue, grace: 300, now: at(2000), isLive: allLive)
+        XCTAssertTrue(extend(&book, 3600, now: 2010) == (2300, true))
+
+        var restarted = DeviceLeaseBook()
+        restarted.adopt(book.record(of: phone), now: at(2020), unfoundUntil: at(2020))
+        XCTAssertNil(restarted.handovers[phone])
+        XCTAssertTrue(extend(&restarted, 3600, now: 2030) == (2300, true))
+    }
+
+    /// The owner asked for a phone the session had from the queue and had not
+    /// started on: a restart forgets the request, and the first take is held
+    /// to the end it gave while others wait.
+    func testAClaimAskedBackKeepsItsEndAfterARestart() {
+        for waits in [true, false] {
+            var book = anHourWithAWaiter()
+            if waits { _ = take(&book, carol, queue: true, now: 2) }
+            _ = book.drop(phone, by: alice, now: at(10), isLive: allLive)
+            XCTAssertEqual(book.settle(now: at(10), isLive: allLive).map(\.holder), [bob])
+            _ = book.handOver(phone, to: .queue, grace: 300, now: at(20), isLive: allLive)
+
+            var restarted = DeviceLeaseBook()
+            restarted.adopt(book.record(of: phone), now: at(30), unfoundUntil: at(30))
+            for now in [40.0, 50] {
+                _ = take(&restarted, bob, term: 14400, now: now)
+                guard let lease = restarted.leases[phone] else { return XCTFail("\(waits)") }
+                XCTAssertEqual(lease.holder, bob)
+                XCTAssertFalse(lease.claim)
+                // With nobody behind it the term is the holder's to name.
+                XCTAssertEqual(lease.until, at(waits ? 320 : now + 14400))
+            }
+        }
+    }
+
+    /// A restart in the middle of the hour gives no second one.
+    func testARestartKeepsTheLimit() {
+        var book = anHourWithAWaiter()
+        XCTAssertTrue(extend(&book, 3600, now: 1800) == (5400, false))
+        var restarted = DeviceLeaseBook()
+        restarted.adopt(book.record(of: phone), now: at(1900), unfoundUntil: at(1900))
+        XCTAssertTrue(extend(&restarted, 14400, now: 2000) == (7200, false))
+    }
+
+    /// The limit goes with the lease to the session's next id and process.
+    func testTheLimitGoesToTheNextIdAndProcess() {
+        let (first, second) = (
+            ProcessIdentity(pid: 1, startTime: 1, uid: 501), ProcessIdentity(pid: 2, startTime: 1, uid: 501))
+        var book = DeviceLeaseBook()
+        func take(_ holder: LeaseHolder, in process: ProcessIdentity?, _ term: TimeInterval, now: TimeInterval)
+            -> TakeOutcome
+        {
+            book.take(
+                phone, platform: .android, by: holder, process: process, for: term, apps: nil, queue: holder == bob,
+                now: at(now), isLive: allLive, running: { $0 == (now < 300 ? first : second) })
+        }
+        _ = take(alice, in: first, 3600, now: 0)
+        _ = take(bob, in: nil, 60, now: 1)
+        _ = take(alice, in: first, 5000, now: 100)
+        XCTAssertTrue(book.rename(alice, to: carol, now: at(200)))
+        // Brought back in another process, it calls before the cycle saw it.
+        guard case .extended(let lease) = take(carol, in: second, 14400, now: 400) else { return XCTFail() }
+        XCTAssertEqual(lease.process, second)
+        XCTAssertEqual(lease.until, at(7200))
+    }
+
+    /// A take that names no term, made to look or to change the apps, moves
+    /// nothing.
+    func testATakeWithoutATermKeepsTheEndWhileAnotherWaits() {
         var book = DeviceLeaseBook()
         _ = take(&book, alice, apps: ["com.a"])
         _ = take(&book, bob, queue: true, now: 1)
@@ -633,16 +764,16 @@ final class DeviceLeaseBookTests: XCTestCase {
         XCTAssertEqual(lease.until, at(100 + 14400))
     }
 
-    func testTheOwnerWithALiveWaiterKeepsHisEndToo() {
+    func testTheOwnerWithALiveWaiterAddsNoMoreThanAnHourToo() {
         var book = DeviceLeaseBook()
         _ = take(&book, .owner)
         _ = take(&book, bob, queue: true, now: 1)
-        let outcome = take(&book, .owner, now: 100)
-        guard case .kept(let lease, _) = outcome else { return XCTFail("\(outcome)") }
-        XCTAssertEqual(lease.until, at(14400))
+        let outcome = take(&book, .owner, term: 86400, now: 100)
+        guard case .extended(let lease) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(lease.until, at(14400 + 3600))
     }
 
-    func testAClaimStartsItsTermWithOthersWaitingAndIsNotExtendedAfter() {
+    func testAClaimStartsItsTermWithOthersWaitingAndGetsAnHourAfter() {
         var book = DeviceLeaseBook()
         _ = take(&book, alice)
         _ = take(&book, bob, queue: true, now: 1)
@@ -657,9 +788,11 @@ final class DeviceLeaseBookTests: XCTestCase {
         XCTAssertEqual(lease.takenAt, at(100))
         XCTAssertEqual(book.claims, [])
 
-        let again = take(&book, bob, now: 300)
-        guard case .kept(let kept, let waiting) = again else { return XCTFail("\(again)") }
-        XCTAssertEqual(kept.until, at(2000))
+        let again = take(&book, bob, term: 14400, now: 300)
+        guard case .extended(let longer) = again else { return XCTFail("\(again)") }
+        XCTAssertEqual(longer.until, at(2000 + 3600))
+        guard case .kept(let kept, let waiting) = take(&book, bob, term: 14400, now: 400) else { return XCTFail() }
+        XCTAssertEqual(kept.until, at(2000 + 3600))
         XCTAssertEqual(waiting.map(\.holder), [carol])
     }
 

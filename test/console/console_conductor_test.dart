@@ -13,6 +13,7 @@ import 'package:saqlume/console/console_metrics.dart';
 import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/console_pty.dart';
 import 'package:saqlume/console/console_session.dart';
+import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/job_removal.dart';
 import 'package:saqlume/console/owner_sends.dart';
 import 'package:saqlume/console/saqlume_run_bin.dart';
@@ -31,10 +32,11 @@ ConsoleConductor _conductor(
   FakeAsync async,
   FakeConsoleWorld world, {
   int limit = 10,
+  ValueNotifier<int>? keptOpen,
   bool Function(ConsoleSession console)? holds,
 }) => ConsoleConductor(
   runtime: world.runtime(clock: () => _start.add(async.elapsed)),
-  limit: limit,
+  keptOpen: keptOpen ?? ValueNotifier(limit),
   holds: holds,
 );
 
@@ -431,6 +433,108 @@ void main() {
         async.elapse(const Duration(seconds: 3));
         expect(first.holdsWaking, isFalse);
         expect(back, isEmpty);
+        _open(async, conductor, _job(3));
+        expect(conductor.consoles.map((console) => console.job), [
+          _job(2),
+          _job(3),
+        ]);
+      });
+    });
+
+    test('fewer consoles kept open let the oldest go at once', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final keptOpen = ValueNotifier(5);
+        final conductor = _conductor(async, world, keptOpen: keptOpen);
+        for (var n = 0; n < 5; n++) {
+          _open(async, conductor, _job(n));
+        }
+        conductor.open(_job(0));
+        var told = 0;
+        conductor.addListener(() => told++);
+
+        keptOpen.value = 3;
+        expect(conductor.consoles.map((console) => console.job), [
+          _job(0),
+          _job(3),
+          _job(4),
+        ]);
+        expect(told, 1);
+        expect(
+          world.journal,
+          contains('console ${_job(1)}: over the 3 kept open'),
+        );
+
+        keptOpen.value = 4;
+        expect(told, 1);
+        _open(async, conductor, _job(5));
+        expect(conductor.consoles, hasLength(4));
+        conductor.dispose();
+        expect(() => keptOpen.value = 3, returnsNormally);
+      });
+    });
+
+    test('fewer consoles kept open let go of none that is held, shown, or '
+        'starting', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        final keptOpen = ValueNotifier(10);
+        final conductor = _conductor(
+          async,
+          world,
+          keptOpen: keptOpen,
+          holds: (console) => console.job == _job(0),
+        );
+        _open(async, conductor, _job(0));
+        final asks = _open(async, conductor, _job(1));
+        world.ptys[1].say(claudePrompt);
+        async.elapse(const Duration(seconds: 3));
+        world.ptys[1].say(claudeLimitMenu);
+        async.elapse(const Duration(seconds: 2));
+        final back = <String>[];
+        asks.typeOnceAnswered('one', onDropped: () => back.add('one'));
+        expect(asks.holdsWaking, isFalse);
+        final wakes = _open(async, conductor, _job(2));
+        wakes.type('two', send: true, onDropped: () => back.add('two'));
+        _open(async, conductor, _job(3));
+        _open(async, conductor, _job(4));
+
+        keptOpen.value = 1;
+        expect(conductor.consoles.map((console) => console.job), [
+          _job(0),
+          _job(1),
+          _job(2),
+          _job(4),
+        ]);
+        async.elapse(const Duration(seconds: 3));
+        expect(back, isEmpty);
+      });
+    });
+
+    test('fewer consoles kept open let go of none whose Conversation has a '
+        'prompt that has not gone', () {
+      fakeAsync((async) {
+        addTearDown(heldSends.forget);
+        final world = FakeConsoleWorld();
+        final keptOpen = ValueNotifier(10);
+        final conductor = _conductor(async, world, keptOpen: keptOpen);
+        for (var n = 0; n < 3; n++) {
+          _open(async, conductor, _job(n));
+        }
+        conductor.follow([for (var n = 0; n < 3; n++) _jobRow(_job(n))]);
+        var gone = 0;
+        heldSends.hold(
+          'job-${_job(0)}',
+          HeldSend(kind: HeldKind.prompt, go: () => gone++, back: () {}),
+        );
+
+        keptOpen.value = 1;
+        expect(conductor.consoles.map((console) => console.job), [
+          _job(0),
+          _job(2),
+        ]);
+        async.elapse(const Duration(seconds: 5));
+        expect(gone, 1);
         _open(async, conductor, _job(3));
         expect(conductor.consoles.map((console) => console.job), [
           _job(2),

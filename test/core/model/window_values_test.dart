@@ -26,6 +26,14 @@ void main() {
         'default': AnalyticsPeriod.byDefault.word,
         'options': [for (final period in AnalyticsPeriod.values) period.word],
       },
+      WindowDensity.key: {
+        'default': WindowDensity.byDefault.name,
+        'options': [for (final density in WindowDensity.values) density.name],
+      },
+      SessionOpening.key: {
+        'default': SessionOpening.byDefault.name,
+        'options': [for (final opening in SessionOpening.values) opening.name],
+      },
     }, fixture('window-values.json'));
   });
 
@@ -58,6 +66,8 @@ void main() {
       'pointer.tip_wait': 0,
       'limits.every': 30,
       'tracker.analytics_period': 'all',
+      'window.density': 'tight',
+      'sessions.open_on': 'conversation',
       'keys.new_session': 'shift+cmd+f3',
       'keys.terminal': '',
     })!;
@@ -65,6 +75,8 @@ void main() {
     expect(values.time(WindowNumber.limitsEvery), const Duration(minutes: 30));
     expect(values[WindowNumber.cardWait], 250);
     expect(values.analyticsPeriod, AnalyticsPeriod.all);
+    expect(values.density, WindowDensity.tight);
+    expect(values.sessionOpening, SessionOpening.conversation);
     expect(
       values.keys(WindowAction.newSession),
       const Shortcut('f3', shift: true, command: true),
@@ -80,6 +92,8 @@ void main() {
       'limits.every': 4,
       'limits.on_return': 7,
       'tracker.analytics_period': 'a_year',
+      'window.density': 'airy',
+      'sessions.open_on': 1,
       'keys.new_session': 'cmd+home',
       'keys.new_terminal': 5,
       'keys.of_later': 'cmd+l',
@@ -89,6 +103,8 @@ void main() {
     expect(values[WindowNumber.limitsEvery], 14);
     expect(values[WindowNumber.limitsOnReturn], 7);
     expect(values.analyticsPeriod, AnalyticsPeriod.month);
+    expect(values.density, WindowDensity.usual);
+    expect(values.sessionOpening, SessionOpening.console);
     for (final action in [WindowAction.newSession, WindowAction.newTerminal]) {
       expect(values.keys(action), action.byDefault);
     }

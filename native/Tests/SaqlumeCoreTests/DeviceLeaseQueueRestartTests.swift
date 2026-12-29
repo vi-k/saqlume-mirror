@@ -76,6 +76,135 @@ final class DeviceLeaseQueueRestartTests: XCTestCase {
         XCTAssertEqual(after, before)
     }
 
+    private func phone(_ key: String) -> LeasablePhone {
+        LeasablePhone(key: key, platform: .ios, names: [key], title: nil, connected: true)
+    }
+
+    /// Alice holds P1 and dave P2, bob waits for either.
+    private func eitherOfTwo() async throws -> DeviceLeaseDesk {
+        let desk = world.desk()
+        try await desk.load()
+        for (holder, key) in [(alice, "P1"), (dave, "P2")] {
+            _ = try await desk.take(
+                phone(key), by: holder, process: world.process(of: holder), for: 3600, apps: nil, queue: false)
+        }
+        world.now = at(10)
+        guard case .none = try await desk.take(
+            anyOf: [phone("P1"), phone("P2")], by: bob, process: world.process(of: bob), for: 3600, apps: nil,
+            queue: true)
+        else { throw XCTSkip("bob got one of them") }
+        return desk
+    }
+
+    /// The places of a request for any of several stand after a restart, and
+    /// are still one request: the one that comes free ends it.
+    func testARequestForAnyOfTwoStandsAsItStood() async throws {
+        let before = await (try await eitherOfTwo()).snapshot().queues
+        XCTAssertEqual(before.mapValues { $0.map(\.among) }, ["P1": [["P1", "P2"]], "P2": [["P1", "P2"]]])
+
+        world.now = at(100)
+        let desk = world.desk()
+        try await desk.load()
+        try await desk.tick()
+        let after = await desk.snapshot().queues
+        XCTAssertEqual(after, before)
+
+        _ = try await desk.drop(device: "P2", by: dave, process: world.process(of: dave))
+        XCTAssertEqual(world.granted.map(\.device), ["P2"])
+        let begun = try await desk.take(
+            anyOf: [phone("P1"), phone("P2")], by: bob, process: world.process(of: bob), for: 3600, apps: nil,
+            queue: false)
+        guard case .got("P2", .extended) = begun else { return XCTFail("\(begun)") }
+        let left = await desk.snapshot()
+        XCTAssertEqual(left.queues, [:])
+
+        let last = world.desk()
+        try await last.load()
+        let kept = await last.snapshot()
+        XCTAssertEqual(kept.queues, [:], "the end of the request is written for each device")
+        XCTAssertEqual(kept.leases.first { $0.device == "P2" }?.holder, bob)
+    }
+
+    /// Another process under the same id gets nothing of the request of the
+    /// first, and queues nowhere.
+    func testAnotherProcessUnderTheIdHasNoPartInItsRequest() async throws {
+        let desk = try await eitherOfTwo()
+        try await desk.tick()
+        _ = try await desk.drop(device: "P2", by: dave, process: world.process(of: dave))
+        let before = await desk.snapshot()
+        let outcome = try await desk.take(
+            anyOf: [phone("P1"), phone("P2")], by: bob, process: Self.process(77), for: 3600, apps: nil, queue: true)
+        guard case .none = outcome else { return XCTFail("\(outcome)") }
+        let after = await desk.snapshot()
+        XCTAssertEqual(after.leases, before.leases)
+        XCTAssertEqual(after.queues, before.queues)
+    }
+
+    /// A `/clear` the cycle has not told of yet: what the caller waits for
+    /// under its id before does not make the phone of another process under
+    /// that id its own.
+    func testASetAskedAfterAClearLeavesThePhoneOfAnotherProcess() async throws {
+        let desk = world.desk()
+        try await desk.load()
+        let (mine, theirs) = (world.process(of: bob), Self.process(77))
+        world.run(.session(vendor: .claude, sessionID: "beside"), in: theirs)
+        _ = try await desk.take(phone("P1"), by: alice, process: world.process(of: alice), for: 3600, apps: nil, queue: false)
+        _ = try await desk.take(phone("P1"), by: bob, process: mine, for: 3600, apps: nil, queue: true)
+        _ = try await desk.take(phone("P2"), by: bob, process: theirs, for: 3600, apps: ["theirs"], queue: false)
+        let before = await desk.snapshot().leases
+        XCTAssertEqual(before.first { $0.device == "P2" }?.process, theirs)
+
+        let cleared = LeaseHolder.session(vendor: .claude, sessionID: "cleared")
+        world.run(cleared, in: mine)
+        let outcome = try await desk.take(
+            anyOf: [phone("P1"), phone("P2")], by: cleared, process: mine, for: 3600, apps: ["mine"], queue: false)
+
+        guard case .none = outcome else { return XCTFail("\(outcome)") }
+        let after = await desk.snapshot().leases
+        XCTAssertEqual(after, before)
+    }
+
+    /// Held under the id after the `/clear`, waited for under the one before:
+    /// both are the caller's, and it gets no second phone.
+    func testASetAskedAfterAClearFindsThePhoneHeldUnderTheNewId() async throws {
+        let desk = world.desk()
+        try await desk.load()
+        let mine = world.process(of: bob)
+        let cleared = LeaseHolder.session(vendor: .claude, sessionID: "cleared")
+        world.run(cleared, in: mine)
+        _ = try await desk.take(phone("P1"), by: alice, process: world.process(of: alice), for: 3600, apps: nil, queue: false)
+        _ = try await desk.take(phone("P1"), by: bob, process: mine, for: 3600, apps: nil, queue: true)
+        _ = try await desk.take(phone("P2"), by: cleared, process: mine, for: 3600, apps: nil, queue: false)
+
+        let outcome = try await desk.take(
+            anyOf: [phone("P1"), phone("P2"), phone("P3")], by: cleared, process: mine, for: 3600, apps: nil,
+            queue: true)
+
+        guard case .got("P2", .extended) = outcome else { return XCTFail("\(outcome)") }
+        let after = await desk.snapshot()
+        XCTAssertEqual(after.leases.map(\.device), ["P1", "P2"])
+        XCTAssertEqual(after.queues, [:], "the request made now stands for the one before the clear")
+    }
+
+    /// Brought back in another process, it lets go of the phone it was given
+    /// before the cycle has seen it: the request ends with it.
+    func testLettingGoOfWhatItGotInAnotherProcessEndsTheRequest() async throws {
+        let desk = try await eitherOfTwo()
+        _ = try await desk.drop(device: "P2", by: dave, process: world.process(of: dave))
+        let given = await desk.snapshot().leases.first { $0.device == "P2" }
+        XCTAssertEqual(given?.holder, bob)
+        XCTAssertEqual(given?.claim, true)
+
+        let back = Self.process(77)
+        world.run(bob, in: back)
+        let dropped = try await desk.drop(device: "P2", by: bob, process: back)
+
+        XCTAssertEqual(dropped?.holder, bob)
+        let after = await desk.snapshot()
+        XCTAssertEqual(after.leases.map(\.device), ["P1"])
+        XCTAssertEqual(after.queues, [:])
+    }
+
     /// A session that asks again after the restart, told to or not, stands
     /// where it stood, once.
     func testAskingAgainKeepsTheOnePlace() async throws {
@@ -458,6 +587,6 @@ private final class RestartWorld: @unchecked Sendable {
                 self.lock.withLock { !self.read || self.live.values.contains { $0 == process } }
             },
             sleeper: { _ in try await Task.sleep(for: .seconds(3600)) },
-            granted: { leases in self.lock.withLock { self.grants += leases } })
+            granted: { given in self.lock.withLock { self.grants += given.map(\.lease) } })
     }
 }

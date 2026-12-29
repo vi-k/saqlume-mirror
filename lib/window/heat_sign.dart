@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../core/model/host_sample.dart';
+import '../shared/window_measure.dart';
 
 /// A thermometer whose column stands as high as the machine is hot: a
 /// quarter of the tube at [ThermalLevel.nominal], half at fair, three
@@ -43,7 +44,7 @@ class HeatSign extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CustomPaint(
-    size: Size.square(size),
+    size: Size.square(WindowMeasure.of(context)(size)),
     painter: _HeatPainter(heightOf(level), glass, fill),
   );
 }

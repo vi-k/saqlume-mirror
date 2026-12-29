@@ -39,7 +39,9 @@ extension LiveHelperDaemon {
     func noticeSettings() async {
         guard let desk = foundation?.settings else { return }
         await moveSettings()
+        await moveSectionColours()
         await desk.look()
+        await nameSectionColours(desk: desk)
         if let foundation {
             await settleLocks(desk: desk, files: HelperStateFile(data: foundation.paths.baseDirectory))
             if await refreshSettingAsks(of: desk) { await publishIncidentSnapshot() }
@@ -122,7 +124,7 @@ extension LiveHelperDaemon {
             let byDefault = values.standing(spec.key) ?? spec.byDefault(catalog.host)
             let value = values.value(of: spec.key) ?? byDefault
             var fields: [String: JSONValue] = [
-                "key": .string(spec.key), "what": .string(spec.what), "value": value.json,
+                "key": .string(spec.key), "what": .string(spec.what), "value": saidByName(value, of: spec).json,
                 "default": byDefault.json, "allowed": .string(spec.kind(catalog.host).allowed),
             ]
             fields["changed"] = .bool(values.changed[spec.key] != nil)
@@ -132,6 +134,7 @@ extension LiveHelperDaemon {
             fields["applies"] = .string(spec.applies.words)
             fields["no_effect"] = spec.idle?(values, around).map(JSONValue.string)
             fields["unit"] = spec.unit.map(JSONValue.string)
+            fields["known"] = knownNames(for: spec.key).map { .array($0.map(JSONValue.string)) }
             fields["effect"] = spec.effect.map { .string($0(value, values)) }
             if case let .owner(place, _) = spec.lock {
                 fields["owner_confirms"] = .bool(true)
@@ -232,18 +235,48 @@ extension LiveHelperDaemon {
         if asked.swap != nil, !catalog.isShortcut(asked.key) { throw SettingRefusal.nothingToSwap(asked.key) }
         if spec.lock != .none { return try await askForSetting(asked, spec, by: caller, context: context) }
         let from = try wholeList(asked, spec, host: catalog.host)
-        let (value, unchecked) = try await installedValue(
+        // Before it is told whether it may be: a name may come short.
+        let named = try knownNames(
+            in: asked.value.flatMap(SettingValue.init), of: spec, standing: await desk.values.value(of: spec.key))
+        let asked = {
+            var known = asked
+            if asked.value != nil, let named { known.value = named.json }
+            return known
+        }()
+        var (value, unchecked) = try await installedValue(
             try await askedValue(asked), of: spec, in: await desk.values)
+        // Of colours, those named alone, with the word that takes one off.
+        let colours = spec.kind(catalog.host).colours
+        if colours != nil { value = named }
+        let painted: [String]? = if let colours, case let .list(words)? = value {
+            colours.words(words)?.map(\.name)
+        } else { nil }
+        func told(_ value: SettingValue) -> SettingValue {
+            guard let colours, let painted, case let .list(words) = value else { return value }
+            return saidByName(.list(colours.only(painted, of: words)), of: spec)
+        }
 
         let outcome: SettingsDesk.Outcome
         let lost: String?
         do {
-            let seen = try await desk.preview(asked.key, to: value, from: from, keepNumbers: asked.keepNumbers, swap: asked.swap)
-            lost = spec.lost(from: seen.was, to: seen.now)
+            let seen = try await desk.preview(
+                asked.key, to: value, from: from, keepNumbers: asked.keepNumbers, swap: asked.swap,
+                merging: painted != nil)
+            // The other half of a pair may delete what this one does not: the
+            // charts back to an hour leave a day of the week kept for them.
+            let losing = [SettingMove(asked.key, was: seen.was, now: seen.now), seen.also].compactMap { $0 }
+                .compactMap { move in
+                    catalog[move.key]?.lost(from: move.was, to: move.now).map { what in
+                        (key: move.key, what: move.key == asked.key ? what : "\(what). \(move.key) would go with "
+                            + "\(asked.key), from \(move.was.literal) to \(move.now.literal); set it to "
+                            + "\(move.was.literal) first if the owner wants them kept")
+                    }
+                }
+            lost = losing.isEmpty ? nil : losing.map(\.what).joined(separator: "; ")
             if asked.preview {
                 outcome = seen
             } else {
-                if let lost, !asked.lossTold { throw SettingRefusal.loses(asked.key, lost) }
+                if let lost, let first = losing.first, !asked.lossTold { throw SettingRefusal.loses(first.key, lost) }
                 let agent = try await trackerAgent(context)
                 var heard = heardPrompts(heardBy: agent.holder, process: agent.process)
                 // A project may have no tracker.
@@ -252,7 +285,8 @@ extension LiveHelperDaemon {
                         heardBy: agent.holder, process: agent.process, sinceTaken: true)
                 }
                 outcome = try await changeSetting(
-                    asked.key, to: value, from: from, keepNumbers: asked.keepNumbers, swap: asked.swap
+                    asked.key, to: value, from: from, keepNumbers: asked.keepNumbers, swap: asked.swap,
+                    merging: painted != nil
                 ) { [heard] last in
                     SettingPermission.words(asked.quote, since: last, among: heard).map {
                         .session(
@@ -276,7 +310,7 @@ extension LiveHelperDaemon {
         }
 
         var payload: [String: JSONValue] = [
-            "key": .string(asked.key), "was": outcome.was.json, "now": outcome.now.json,
+            "key": .string(asked.key), "was": told(outcome.was).json, "now": told(outcome.now).json,
             "default": (values.standing(asked.key) ?? spec.byDefault(catalog.host)).json,
             "changed": .bool(outcome.changed),
             "applies": .string(spec.applies.words),
@@ -329,6 +363,8 @@ extension LiveHelperDaemon {
         _ asked: SettingChangeRequest, _ spec: SettingSpec, host: SettingHost
     ) throws(SettingRefusal) -> SettingValue? {
         let kind = spec.kind(host)
+        // Colours are laid over those that stand.
+        guard kind.colours == nil else { return nil }
         if kind.isList, let json = asked.value {
             guard let read = kind.read(json) else { throw .notAllowed(spec.key, kind.allowed) }
             let missing = kind.missing(in: read.given)
@@ -433,6 +469,8 @@ enum SettingRefusal: Error, Equatable, Sendable {
     case loses(String, String)
     /// This computer has none such; what it has.
     case notInstalled(String, String)
+    /// Names of nothing Saqlume knows; those it does.
+    case noSuch(String, [String], known: [String])
     /// Of a setting under the owner's lock (task 560).
     case noReason(String)
     case refused(String, Date)
@@ -476,6 +514,7 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .nothingToSwap: "setting_nothing_to_swap"
         case .loses: "setting_loses"
         case .notInstalled: "setting_not_installed"
+        case .noSuch: "setting_no_such_name"
         case .noReason: "setting_no_reason"
         case .refused: "setting_refused"
         case .askGone: "setting_ask_gone"
@@ -530,6 +569,10 @@ extension SettingRefusal: HelperRouteFailure, DiagnosticallyNameable {
                 + "can do it once it is restarted."
         case let .notInstalled(key, has):
             "Nothing changed: this computer has no such value for \(key). It has: \(has)."
+        case let .noSuch(key, names, known):
+            "Nothing changed: Saqlume knows none called \(names.joined(separator: ", ")) for \(key). It knows: "
+                + "\(known.isEmpty ? "none yet" : known.joined(separator: ", ")). Ask the owner which they mean "
+                + "unless their words say."
         case let .noReason(key):
             "Nothing changed: \(key) limits the agents themselves, and the owner is asked about it. Say in why, in "
                 + "their language and in one or two sentences, what you need it for: they read it beside the buttons."

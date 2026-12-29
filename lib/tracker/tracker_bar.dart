@@ -7,6 +7,7 @@ import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart' show SectionPaint;
 import '../panel/compact_block.dart' show loudIn, tintedGround, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
+import '../shared/window_measure.dart';
 import 'tracker_model.dart' show TrackerMode;
 import 'tracker_pill.dart' show trackerPillInk;
 import 'tracker_row_parts.dart' show trackerQuiet;
@@ -118,6 +119,7 @@ class _TrackerBarButtonState extends State<TrackerBarButton> {
     final onTap = widget.onTap;
     final active = onTap != null;
     final lit = active && (widget.lit || _over);
+    final height = WindowMeasure.of(context)(trackerBarHeight);
     return Tooltip(
       message: widget.tip,
       child: Semantics(
@@ -130,9 +132,9 @@ class _TrackerBarButtonState extends State<TrackerBarButton> {
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             child: Container(
-              height: widget.grows ? null : trackerBarHeight,
+              height: widget.grows ? null : height,
               constraints: widget.grows
-                  ? const BoxConstraints(minHeight: trackerBarHeight)
+                  ? BoxConstraints(minHeight: height)
                   : null,
               padding: const EdgeInsets.symmetric(horizontal: 4),
               decoration: BoxDecoration(
@@ -608,8 +610,8 @@ class TrackerModeToggle extends StatelessWidget {
             act: null,
             onPressed: press,
             child: Container(
-              width: 24,
-              height: 18,
+              width: WindowMeasure.of(context)(24),
+              height: WindowMeasure.of(context)(18),
               alignment: Alignment.center,
               color: on ? fill : null,
               child: AgentMark(sign, size: 11, color: on ? ink : look.quiet),

@@ -15,6 +15,7 @@ import 'package:saqlume/core/model/project_queue.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/queues_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
+import 'package:saqlume/shared/window_measure.dart';
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
@@ -160,7 +161,10 @@ void main() {
           );
           expect(
             button.right - left.left,
-            moreOrLessEquals(sectionHeadingRoom(width, sides), epsilon: 0.5),
+            moreOrLessEquals(
+              sectionHeadingRoom(width, sides, const WindowMeasure()),
+              epsilon: 0.5,
+            ),
           );
         });
       }

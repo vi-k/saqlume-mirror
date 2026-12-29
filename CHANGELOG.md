@@ -10,6 +10,22 @@ and this project uses
 
 ### Added
 
+- **Search in the In Progress block.** Its heading has the magnifier of the
+  Backlog, the Deferred and the Archive: it finds the tasks, the epics and the
+  releases there by number, by words of the title and by fields, a task of an
+  epic under its folded group too. While words are typed only what they find
+  stands, those waiting for you too, and the heading counts all as before.
+- **The search of the tracker's blocks lights what it found.** In the Backlog,
+  In Progress, the Deferred and the Archive the words typed are lit in a row's
+  title and in the fields under it, and a number typed in the row's number.
+- **A task's important fields on its tab.** The fields a type marks
+  `important`, as many as it likes, stand after the number on the tab over the
+  centre, `#41 TT-3279 !2409`, and between the number and the title where the
+  tab's whole name is said. They stand there too on a task's plates over a
+  Conversation and on its epic's page, and in the heading of its own tab. An
+  epic's show the same way. In a task's row they wrap instead of being cut. On
+  a plate and in a heading a number whose field says how it opens is a link, as
+  in a row: a click opens its page, a click beside it does what it did.
 - **Pictures in a Markdown file's text.** A Markdown file's tab shows a local
   picture where it stands on a line by itself, its caption under it: PNG, JPEG,
   GIF, WebP, BMP and SVG, and HEIC and TIFF on a Mac. A tall or a wide one is
@@ -278,6 +294,26 @@ and this project uses
   saqlume goes by what it measured, for every worktree of the project. One test
   and an analyzer are never held, and a session sure that its run is light says
   so with `# saqlume: light` at the end of the command.
+- **Queues of a project's own.** A project can have queues for what its
+  sessions must do in turn, such as merging into `main`: a session proposes one
+  with `set_queue`, and it is there once you allow it. Any command takes its
+  turn with `saqlume-run --queue <name>`, from any session or a terminal. A
+  template lands branches one after another, rebasing and checking each
+  (`set_landing`, `saqlume-run --land <branch>`). The new **Queues** tab shows
+  who holds each queue and who waits, with the heavy runs and the queues for
+  the devices of the whole Mac over them.
+- **Wait for any of several devices.** A session that can work on any of
+  several phones, emulators or simulators names them all, `take_device` with
+  `devices`, and with `wait` stands in the queue of each. The first that comes
+  free is its own, and it leaves the other queues. One of them may be
+  disconnected or shut down: it comes to the session once it is there. **Device
+  queues** and the cards say which sessions wait for any of several, and show a
+  device that is waited for while it is not there.
+- **A device can be kept longer while others wait.** A session that holds a
+  phone, an emulator or a simulator could not extend it once another session
+  queued, so sessions took hours to spare. Now it can add an hour in all, at
+  once or in parts, by calling `take_device` again with `for`; `extend_until`
+  in the answer says how far it can go.
 - **A session hears that it holds a place for nothing.** When a heavy run of
   saqlume's own session has held its place for half an hour and hardly uses the
   processor while another run waits, saqlume tells the session once: by a note
@@ -1046,7 +1082,7 @@ and this project uses
   epic's name beside it, as the bar at the top of the Conversation is done in
   its band's words: its green sank into a green, a yellow or a sky block.
 - **Each task a tab of its own.** Every task, epic and release open over the
-  centre is a tab of its own with a close, named by its number alone: **#13**,
+  centre is a tab of its own with a close, named by its number: **#13**,
   **Epic #10**, **Release #5**; the pointer on it shows its title and stage.
   The **Tasks N** and **Done N** groups are gone: an epic's other tasks open
   from the panel. Where the tabs do not fit, they scroll sideways, those of the
@@ -1281,6 +1317,9 @@ and this project uses
 
 ### Fixed
 
+- **No Take on a device that does not run.** The card of a stopped simulator or
+  emulator you pinned offered **Take**, which was always refused. Now it offers
+  to start the device, and Take comes once it runs.
 - **Small words stay whole in the pictures of a feed.** A large sheet or
   screenshot in a task's feed, in the Conversation or waiting over a field lost
   strokes of its small letters, and thin lines with them, when it stood more

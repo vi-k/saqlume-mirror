@@ -6,7 +6,7 @@ import '../console/console_palette.dart' show panelGround;
 import '../l10n/app_localizations.dart';
 import '../panel/blocks/agents_block.dart' show markCalling, markMoving;
 import '../shared/app_buttons.dart' show PlainPress;
-import '../shared/whole_commands.dart' show wholeCommands;
+import 'tracker_found.dart';
 import 'tracker_model.dart';
 import 'tracker_row_parts.dart' show trackerQuiet;
 
@@ -466,8 +466,7 @@ class TrackerFirstLineBeside extends StatelessWidget {
               ),
             ],
           ),
-          // A command in it whole where it wraps (the owner's task 257).
-          if (rest.trim().isNotEmpty) Text(wholeCommands(rest), style: style),
+          ?rest,
         ],
       );
     },
@@ -494,11 +493,7 @@ class TrackerLeadTitle extends StatelessWidget {
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          first,
-          // A command in it whole where it wraps (the owner's task 257).
-          if (rest.trim().isNotEmpty) Text(wholeCommands(rest), style: style),
-        ],
+        children: [first, ?rest],
       );
     },
   );
@@ -532,10 +527,12 @@ class TrackerLead extends InheritedWidget {
 
 /// The first line of [text] in [style] that fits [room] after the row's
 /// number ([TrackerLead]), as a widget: the number, then the words; and the
-/// words left for the lines under it. The painter breaks a word longer than
+/// words left for the lines under it, none when all fit. What the search of
+/// the block found in the number and the words is lit in both
+/// ([TrackerFound]). The painter breaks a word longer than
 /// the line in the middle; the word goes whole to the next line instead.
 /// The number is never broken: one wider than [room] stands alone.
-({Widget first, String rest}) _split(
+({Widget first, Widget? rest}) _split(
   BuildContext context,
   String text,
   TextStyle? style,
@@ -571,23 +568,43 @@ class TrackerLead extends InheritedWidget {
     final space = text.lastIndexOf(' ', end - 1);
     end = space < 0 ? 0 : space;
   }
-  final words = Text(
-    text.substring(0, end).trimRight(),
+  final search = TrackerFound.of(context);
+  final found = search.inTitle(text);
+  final brightness = Theme.of(context).brightness;
+  final fits = text.substring(0, end).trimRight();
+  final words = trackerFoundText(
+    fits,
+    trackerFoundWithin(found, 0, fits.length),
+    brightness: brightness,
     style: style,
     maxLines: 1,
   );
-  final rest = text.substring(end).trimLeft();
+  final left = text.substring(end).trimLeft();
+  final rest = left.trim().isEmpty
+      ? null
+      : trackerFoundText(
+          left,
+          trackerFoundWithin(found, text.length - left.length, text.length),
+          brightness: brightness,
+          style: style,
+          // A command in it whole where it wraps (the owner's task 257).
+          whole: true,
+        );
   if (lead == null) return (first: words, rest: rest);
+  final lit = search.isNumber(lead.number);
   return (
     first: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
+        trackerFoundText(
           leading,
+          [if (lit) (start: 0, end: leading.trimRight().length)],
+          brightness: brightness,
           key: ValueKey('tracker-number-${lead.number}'),
           maxLines: 1,
           softWrap: false,
-          style: lead.style,
+          // Its quiet words are lost on the ground of what was found.
+          style: lit ? lead.style?.copyWith(color: style?.color) : lead.style,
         ),
         Expanded(child: words),
       ],

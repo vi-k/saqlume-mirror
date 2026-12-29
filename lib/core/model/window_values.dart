@@ -13,6 +13,7 @@ enum WindowNumber {
   consoleFontSize('console.font_size', 13, 8, 32),
   scrollback('console.scrollback', 10000, 1000, 100000),
   historyCommands('console.history_commands', 10000, 100, 100000),
+  consolesKept('console.kept_open', 10, 3, 30),
   draftsKept('conversation.drafts_kept', 30, 1, 365, Duration(days: 1)),
   picturesKept('conversation.pictures_kept', 1, 1, 30, Duration(days: 1)),
 
@@ -26,6 +27,7 @@ enum WindowNumber {
   limitsDimAfter('limits.dim_after', 60, 10, 10080, Duration(minutes: 1)),
   limitsGoneAfter('limits.gone_after', 1440, 60, 43200, Duration(minutes: 1)),
 
+  fontSize('window.font_size', 13, 11, 18),
   leftLeast('window.left_least', 220, 160, 900),
   leftMost('window.left_most', 480, 160, 900),
   rightLeast('window.right_least', 260, 200, 1000),
@@ -33,7 +35,7 @@ enum WindowNumber {
   centreLeast('window.centre_least', 480, 320, 900),
   heightLeast('window.height_least', 480, 320, 900),
 
-  chartsSpan('panel.charts_span', 1, 1, 24, Duration(hours: 1)),
+  chartsSpan('panel.charts_span', 1, 1, 168, Duration(hours: 1)),
   changedFiles('panel.changed_files', 50, 10, 500),
   treeRows('panel.tree_rows', 200, 50, 2000),
   commitLines('panel.commit_lines', 14, 3, 60),
@@ -96,6 +98,27 @@ enum AnalyticsPeriod {
   static const byDefault = month;
 }
 
+/// How close the rows and blocks of the window stand, by the settings file's
+/// words (task 565).
+enum WindowDensity {
+  tight,
+  usual,
+  roomy;
+
+  static const key = 'window.density';
+  static const byDefault = usual;
+}
+
+/// What a session the owner did not switch shows in the centre, by the
+/// settings file's words (task 565).
+enum SessionOpening {
+  console,
+  conversation;
+
+  static const key = 'sessions.open_on';
+  static const byDefault = console;
+}
+
 /// The values in force: those the helper said, and the default for every
 /// other, for one of another kind and for one outside its limits.
 @immutable
@@ -130,6 +153,14 @@ final class WindowValues {
     (period) => period.word == _said[AnalyticsPeriod.key],
     orElse: () => AnalyticsPeriod.byDefault,
   );
+
+  WindowDensity get density =>
+      WindowDensity.values.asNameMap()[_said[WindowDensity.key]] ??
+      WindowDensity.byDefault;
+
+  SessionOpening get sessionOpening =>
+      SessionOpening.values.asNameMap()[_said[SessionOpening.key]] ??
+      SessionOpening.byDefault;
 
   /// The shortcut of [action]; null where the owner left it none.
   Shortcut? keys(WindowAction action) => switch (_said[action.key]) {

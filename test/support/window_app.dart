@@ -105,6 +105,7 @@ Future<WindowCase> openWindow(
   addTearDown(window.dispose);
   final controller = AppController(
     client: HelperClient(transport: helper, delay: helper.waitBeforeReconnect),
+    values: window.values,
     clock: () => now ?? DateTime.parse(fixedCapturedAt),
     ticker: noTicker,
     staleGrace: staleGrace,

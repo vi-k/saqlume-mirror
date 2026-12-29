@@ -257,6 +257,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/024_tracker_proj
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/025_device_lease_holder_process.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/026_rate_limit_polls.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/027_device_lease_queue.sql
+$(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/028_device_lease_any_of.sql
+$(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/029_device_lease_furthest.sql
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceConformances.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceFileSystem.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/PersistenceMode.swift
@@ -373,6 +375,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+HeavyRuns.swif
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+HelperSettings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+InstalledChoices.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Ios.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+KnownNames.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Limits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadRuns.swift
@@ -386,6 +389,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PrivacyPrompts
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Queues.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Requests.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SectionColours.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionChanges.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionComments.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+SessionWords.swift
@@ -462,8 +466,10 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperSettingSpecs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperSettings.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperStateFile.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/HelperValueSpecs.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SectionColours.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingAsks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingCatalog.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingColours.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingLocks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingSpec.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Settings/SettingsDesk.swift

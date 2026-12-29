@@ -209,13 +209,14 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         let running = try await fixture.start()
 
         let response = try await running.daemon.handle(
-            .setSectionColour(name: "agents_folder:85", colour: "sea")
+            .setSectionColour(name: "agents_terminals", colour: "teal"), context: .inProcess
         )
 
         XCTAssertEqual(response.type, "section_colour_set")
         XCTAssertEqual(
-            try fixture.settingsOnDisk().sectionColours,
-            [SectionColourEntry(name: "agents_folder:85", colour: "sea")]
+            try String(contentsOf: fixture.root.appendingPathComponent(SettingsFile.name), encoding: .utf8)
+                .contains(#"agents.section_colours = ["teal agents_terminals"]"#),
+            true
         )
         await running.runtime.shutdown()
     }

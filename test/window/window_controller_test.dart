@@ -1,11 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
+import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
+import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerNumber;
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -167,6 +169,18 @@ void main() {
       'signs.style': 1001,
       'conversation.send_delay': 5000,
     });
+  });
+
+  test('a colour of a block or a queue is owed too', () {
+    final window = WindowController(memory: ListMemory())
+      ..setBlockColour(CompactBlockKind.git, const DrawerColour.session())
+      ..setQueueFolded('/work/app', 'main', folded: true);
+    expect(window.layout.settingsOwed.keys, ['panel.block_colours']);
+    window.setQueueColour('/work/app', 'main', SectionHue.blue);
+    expect(window.layout.settingsOwed.keys, [
+      'panel.block_colours',
+      'queues.colours',
+    ]);
   });
 
   /// What is there may still be read by the next run, and the settings file

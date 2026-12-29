@@ -22,6 +22,7 @@ import '../../project/tree_search.dart';
 import '../../project/worktree_facts.dart';
 import '../../shared/button_shape.dart';
 import '../../shared/search_field.dart';
+import '../../shared/window_measure.dart';
 import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart' show CompactBlockKind;
@@ -720,7 +721,9 @@ class _FilesBlockState extends State<FilesBlock> {
     style: smallIconButtonStyle,
     visualDensity: VisualDensity.compact,
     padding: EdgeInsets.zero,
-    constraints: const BoxConstraints.tightFor(width: 20, height: 20),
+    constraints: BoxConstraints.tight(
+      Size.square(WindowMeasure.of(context)(20)),
+    ),
     color: _query != null
         ? theme.colorScheme.primary
         : quieted(theme, theme.textTheme.labelSmall)?.color,
@@ -849,7 +852,9 @@ class _FilesBlockState extends State<FilesBlock> {
     style: smallIconButtonStyle,
     visualDensity: VisualDensity.compact,
     padding: EdgeInsets.zero,
-    constraints: const BoxConstraints.tightFor(width: 20, height: 20),
+    constraints: BoxConstraints.tight(
+      Size.square(WindowMeasure.of(context)(20)),
+    ),
     color: quieted(theme, theme.textTheme.labelSmall)?.color,
     onPressed: acted(
       const Act(OwnerAction.blockFold, what: ActOf.allFolders, on: true),

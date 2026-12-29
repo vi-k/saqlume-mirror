@@ -33,7 +33,7 @@ import 'history_drawer_place.dart';
 final class SessionPanes {
   const SessionPanes({
     this.historyFilter,
-    this.historyFull = false,
+    this.historyFull,
     this.heldView,
     this.epicsShown = const {},
     this.doneFolded = false,
@@ -46,8 +46,11 @@ final class SessionPanes {
 
   final HistoryFilter? historyFilter;
 
-  /// History's tab shown ([HistoryDrawerPlace.full]).
-  final bool historyFull;
+  /// History's tab shown ([HistoryDrawerPlace.full]), as the owner turned it;
+  /// none, they never did, and the setting says it ([SessionOpening], task
+  /// 565). A build before it wrote only the tab shown: a console they went
+  /// back to there reads as never turned.
+  final bool? historyFull;
 
   /// The view of the tasks held at the top of the Conversation, as
   /// the owner turned it (`WindowLayout.heldViewOf`); none, not turned.
@@ -87,7 +90,7 @@ final class SessionPanes {
   /// As a row with none of its own: nothing worth keeping.
   bool get isDefault =>
       historyFilter == null &&
-      !historyFull &&
+      historyFull == null &&
       heldView == null &&
       epicsShown.isEmpty &&
       !doneFolded &&
@@ -139,7 +142,7 @@ final class SessionPanes {
 
   Map<String, Object?> toJson() => {
     'history_filter': ?historyFilter?.name,
-    if (historyFull) 'history_full': true,
+    'history_full': ?historyFull,
     'held_view': ?heldView?.name,
     if (epicsShown.isNotEmpty)
       'epics_shown': {
@@ -197,7 +200,10 @@ final class SessionPanes {
       historyFilter: HistoryFilter.values
           .where((known) => known.name == filter)
           .firstOrNull,
-      historyFull: value['history_full'] == true,
+      historyFull: switch (value['history_full']) {
+        final bool full => full,
+        _ => null,
+      },
       heldView: HeldView.values
           .where((known) => known.name == view)
           .firstOrNull,

@@ -12,6 +12,7 @@ import '../../core/model/helper_setting.dart';
 import '../../core/model/settings.dart';
 import '../../core/native/native_control.dart';
 import '../../l10n/app_localizations.dart';
+import '../../shared/window_measure.dart';
 import '../desktop_controls.dart';
 
 /// What the body of the «Agent requests» card holds: the policy for pictures
@@ -319,7 +320,9 @@ class _RunRow extends StatelessWidget {
           // Bounded, so a long status in some language wraps rather than
           // squeezing the command to nothing on a narrow page.
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _statusWidth),
+            constraints: BoxConstraints(
+              maxWidth: WindowMeasure.of(context)(_statusWidth),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [

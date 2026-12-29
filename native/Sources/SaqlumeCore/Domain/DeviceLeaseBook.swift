@@ -13,6 +13,11 @@ import Foundation
 /// (`LeaseSleepers`): the place of one unloaded for idling stands, and goes to
 /// the process that brings the session back (task 480).
 ///
+/// A session that will do with any one of several devices stands in the queue
+/// of each, and its places are one request (`LeaseWaiter.among`): the first
+/// device to come free is its, and the rest pass it by from then on (task
+/// 549). For a place of a request for one device no rule here is changed.
+///
 /// Durations are not validated here: the limit (`longestTerm`) is the route
 /// layer's to enforce by rejecting a request, and a book handed a longer one
 /// simply honours it.
@@ -28,6 +33,10 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// How long a holder the tracker no longer sees keeps its phones: the
     /// owner's word of 2026-11-28, «Отпускать через 5 минут».
     static let goneGrace: TimeInterval = 300
+    /// How much a holder can add to its lease in all while others wait for
+    /// the phone: the owner's word of 2026-12-28, «продление при очереди:
+    /// не больше часа» (task 601).
+    static let queuedExtension: TimeInterval = 3600
 
     var terms = DeviceLeaseTerms.standard
     private(set) var leases: [String: DeviceLease]
@@ -42,7 +51,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// The platform of every phone that has a queue. A waiter carries none, yet
     /// a lease granted to it must, so the book remembers it from the take that
     /// queued the waiter.
-    private var platforms: [String: DevicePlatform]
+    private(set) var platforms: [String: DevicePlatform]
     /// When the sampling cycle first found each holder of a lease gone
     /// (`notice`), by its id and its process: two processes under one id
     /// (a conversation `/resume`d beside the one that left it) go each in
@@ -91,7 +100,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
         guard let platform = record.queuePlatform, !record.queue.isEmpty else { return }
         let end = now.addingTimeInterval(terms.claim)
         queues[record.device] = record.queue.map {
-            LeaseWaiter(holder: $0.holder, until: max($0.until, end), since: $0.since, process: $0.process)
+            $0.waiting(until: max($0.until, end))
         }
         platforms[record.device] = platform
         self.unfoundUntil = unfoundUntil
@@ -132,11 +141,16 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// ahead the phone is taken for the full term, not the claim. A waiter
     /// passed by (`Turn.skip`) is nobody ahead, and holds no extension back.
     ///
-    /// The holder's own take extends its lease while nobody waits for the phone.
-    /// With a live waiter the end does not move on, «продление при очереди
-    /// не задумано» (the owner's word of 2026-11-27), and the take is answered
-    /// `kept`; a shorter term may still be asked. A claim from the queue is no
-    /// extension: the first take on it starts the term asked for.
+    /// The holder's own take sets its end anew while nobody waits for the
+    /// phone. With a live waiter the end moves on by `queuedExtension` at most,
+    /// at once or in parts: how far it can go is written with the lease
+    /// (`DeviceLease.furthest`) at the first such take, and neither a shorter
+    /// term nor a restart gives more. Only a term named moves the end then: a
+    /// take without one, made to look or to change `apps`, takes no hour from
+    /// those who wait. A take that asked for more and got none, or named no
+    /// term, is answered `kept`. A claim from the queue is no extension: the
+    /// first take on it starts the term asked for, while others wait no further
+    /// than the end a request for the phone gave it.
     ///
     /// [process] is the root of the caller's process, kept with what it
     /// takes or the place it stands in; nil keeps the one the book has.
@@ -159,25 +173,40 @@ struct DeviceLeaseBook: Equatable, Sendable {
 
         if let current = leases[device] {
             if current.holder == holder {
-                let queued = !current.claim
-                    && (queues[device] ?? []).contains {
-                        !LeaseParty.kin($0.holder, $0.process, holder, process ?? current.process)
-                            && turn(of: $0, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
-                    }
-                var end = queued ? min(until, current.until) : until
+                let waited = (queues[device] ?? []).contains {
+                    !LeaseParty.kin($0.holder, $0.process, holder, process ?? current.process)
+                        && turn(of: $0, at: device, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
+                }
+                let queued = waited && !current.claim
+                var extended = current
+                extended.claim = false
+                extended.apps = apps ?? current.apps
+                extended.process = process ?? current.process
+                extended.until = until
+                extended.furthest = nil
+                if queued {
+                    extended.until = term == nil ? current.until : min(until, current.queuedLimit)
+                    extended.furthest = current.queuedLimit
+                } else if waited, let asked = current.furthest {
+                    // A claim has a limit only once asked back, and a restart
+                    // forgets the request: its end holds the first term.
+                    extended.until = min(until, asked)
+                    extended.furthest = asked
+                }
                 // A holder asked to let go keeps the end it was given.
-                if let handover = handovers[device] { end = min(end, handover.until) }
-                let extended = DeviceLease(
-                    device: device, platform: current.platform, holder: holder,
-                    until: end, apps: apps ?? current.apps, takenAt: current.takenAt,
-                    process: process ?? current.process)
+                if let handover = handovers[device] {
+                    extended.until = min(extended.until, handover.until)
+                    extended.furthest = handover.until
+                }
                 leases[device] = extended
                 removeWaiter(holder, process: extended.process, from: device)
-                if queued && until > current.until {
-                    return .kept(extended, waiting: queues[device] ?? [])
+                endRequest(of: holder, process: extended.process, for: device)
+                if queued && (term == nil || (until > extended.until && extended.until <= current.until)) {
+                    return .kept(extended, waiting: shown(queues[device] ?? [], of: device, now: now))
                 }
                 return .extended(extended)
             }
+            if queue { narrowRequest(of: holder, process: process, to: device) }
             return refused(
                 device, platform: platform, by: holder, process: process, lease: current, queue: queue,
                 now: now)
@@ -185,19 +214,77 @@ struct DeviceLeaseBook: Equatable, Sendable {
 
         let ahead = (queues[device] ?? []).prefix { !LeaseParty.kin($0.holder, $0.process, holder, process) }
         if ahead.contains(where: {
-            turn(of: $0, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
+            turn(of: $0, at: device, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
         }) {
+            if queue { narrowRequest(of: holder, process: process, to: device) }
             return refused(
                 device, platform: platform, by: holder, process: process, lease: nil, queue: queue,
                 now: now)
         }
         let placed = queues[device]?.first { LeaseParty.kin($0.holder, $0.process, holder, process) }?.process
         removeWaiter(holder, process: process ?? placed, from: device)
+        endRequest(of: holder, process: process ?? placed, for: device)
         let lease = DeviceLease(
             device: device, platform: platform, holder: holder,
             until: until, apps: apps ?? [], takenAt: now, process: process ?? placed)
         leases[device] = lease
         return .taken(lease)
+    }
+
+    /// Takes the first of `wished` the caller can have, or queues it for every
+    /// one of them (`among`).
+    ///
+    /// One it holds already is extended, or its term begun. Else the first in
+    /// the order named that is reachable and free to it is taken. Else, with
+    /// `queue`, it stands in the queue of each: where it stood it keeps its
+    /// place, and a request of its for any of them is replaced as a whole.
+    ///
+    /// `also` are the caller's other ids, one it went by before a `/clear`:
+    /// what they hold is held, and what they wait for is answered with it.
+    mutating func takeAny(
+        _ wished: [LeaseWish],
+        by holder: LeaseHolder,
+        also others: [LeaseHolder] = [],
+        process: ProcessIdentity? = nil,
+        for term: TimeInterval?,
+        apps: [String]?,
+        queue: Bool,
+        now: Date,
+        isLive: (LeaseHolder) -> Bool,
+        running: (ProcessIdentity) -> Bool = { _ in true },
+        sleepers: LeaseSleepers = .none
+    ) -> AnyTakeOutcome {
+        let ids = [holder] + others
+        for id in ids { comeBack(id, in: process, now: now, running: running) }
+        for wish in wished { tidy(wish.key, now: now, isLive: isLive, running: running, sleepers: sleepers) }
+        let own = wished.filter { wish in !wish.foreign && ids.contains { $0 == leases[wish.key]?.holder } }
+        for wish in own.prefix(1) + wished.filter({ $0.reachable && !$0.foreign && own.isEmpty }) {
+            let outcome = take(
+                wish.key, platform: wish.platform, by: own.isEmpty ? holder : leases[wish.key]?.holder ?? holder,
+                process: process, for: term, apps: apps, queue: false, now: now, isLive: isLive, running: running, sleepers: sleepers)
+            switch outcome {
+            case .taken, .extended, .kept:
+                // The request made now stands for every earlier one that named
+                // any of these, and it is answered.
+                for key in wished.map(\.key) {
+                    for id in ids {
+                        removeWaiter(id, process: process, from: key)
+                        endRequest(of: id, process: process, for: key)
+                    }
+                }
+                return .got(device: wish.key, outcome)
+            case .held, .queued: continue
+            }
+        }
+        let keys = wished.map(\.key)
+        if queue { replaceRequests(of: holder, process: process, with: keys) }
+        return .none(wished.map { wish in
+            AnyTakeOutcome.Answer(
+                device: wish.key,
+                outcome: refused(
+                    wish.key, platform: wish.platform, by: holder, process: process, lease: leases[wish.key],
+                    queue: queue, among: keys, now: now))
+        })
     }
 
     /// Frees a phone. `holder` nil is the owner's hand and frees any lease; a
@@ -208,6 +295,9 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// A session that does not hold the phone but waits for it leaves the
     /// queue: it needs the phone no more, and a place left standing would be
     /// granted the claim when the phone came free (`waits` tells beforehand).
+    /// Its places for the other devices of that request stand. A phone the
+    /// queue gave it, let go of before it began, ends the request: it needs
+    /// none of them. Not where the owner asked for the phone back.
     ///
     /// The phone is not handed on here: whoever calls `drop` calls `settle`
     /// straight after, which grants the claim to the first live waiter.
@@ -235,6 +325,12 @@ struct DeviceLeaseBook: Equatable, Sendable {
         // (the seventh review of task 179). Without a process, every place
         // under the id would be its; it leaves none.
         if let holder, process != nil { removeWaiter(holder, process: process, from: device) }
+        if let holder, current.claim, handovers[device] == nil {
+            endRequest(of: current.holder, process: current.process, for: device)
+            // Brought back in another process, it stands in the queues in that
+            // one already (`comeBack`), and the lease let go of does not.
+            if process != nil { endRequest(of: holder, process: process, for: device) }
+        }
         // The owner's own hand ends what he asked for; the holder letting go
         // is what the handover waits for, and `settle` completes it.
         if holder == nil { endHandover(device) }
@@ -320,10 +416,11 @@ struct DeviceLeaseBook: Equatable, Sendable {
             }
         }
         let end = handovers[device]?.until ?? min(current.until, now.addingTimeInterval(grace))
-        let cut = DeviceLease(
-            device: device, platform: current.platform, holder: current.holder,
-            until: end, apps: current.apps, takenAt: current.takenAt, claim: current.claim,
-            process: current.process)
+        var cut = current
+        cut.until = end
+        // The request itself is in memory only: after a restart a queue must
+        // not let the holder have back the hour it no longer has.
+        cut.furthest = end
         let handover = LeaseHandover(to: target, until: end)
         leases[device] = cut
         handovers[device] = handover
@@ -352,15 +449,21 @@ struct DeviceLeaseBook: Equatable, Sendable {
             if let lease = completeHandover(device, now: now) { granted.append(lease) }
         }
         if now >= unfoundUntil { unfound = [] }
+        mend(now: now)
         for device in queues.keys.sorted() {
             pruneQueue(device, now: now, isLive: isLive, running: running, sleepers: sleepers)
             awaited.remove(device)
             guard leases[device] == nil, let platform = platforms[device] else { continue }
             let next = (queues[device] ?? []).first {
-                turn(of: $0, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
+                turn(of: $0, at: device, now: now, isLive: isLive, running: running, sleepers: sleepers) != .skip
             }
-            guard let first = next else { continue }
-            if turn(of: first, now: now, isLive: isLive, running: running, sleepers: sleepers) == .wait {
+            guard let first = next else {
+                // Everybody was passed by. One that waits for any of several
+                // may be there when the device is: no patience runs out.
+                if queues[device]?.contains(where: { !$0.among.isEmpty }) == true { awaited.insert(device) }
+                continue
+            }
+            if turn(of: first, at: device, now: now, isLive: isLive, running: running, sleepers: sleepers) == .wait {
                 awaited.insert(device)
                 continue
             }
@@ -371,6 +474,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
             removeWaiter(first.holder, process: first.process, from: device)
             granted.append(leases[device]!)
         }
+        mend(now: now)
         for device in Array(queues.keys) { holdPlaces(device, now: now) }
         if !unfound.isEmpty {
             unfound.formIntersection(queues.values.flatMap { $0.map(LeaseParty.init) })
@@ -446,10 +550,10 @@ struct DeviceLeaseBook: Equatable, Sendable {
         var left: Set<LeaseParty> = []
         for (device, lease) in leases where taking && goes(lease.holder, lease.process) && lease.until > now {
             left.insert(LeaseParty(lease))
-            leases[device] = DeviceLease(
-                device: device, platform: lease.platform, holder: new,
-                until: lease.until, apps: lease.apps, takenAt: lease.takenAt,
-                claim: lease.claim, process: into(lease.process))
+            var moved = lease
+            moved.holder = new
+            moved.process = into(lease.process)
+            leases[device] = moved
             changed = true
         }
         for (device, queue) in queues {
@@ -466,7 +570,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
             let merged = LeaseWaiter(
                 holder: new, until: places.map { queue[$0].until }.max() ?? queue[first].until,
                 since: places.map { queue[$0].since }.min() ?? queue[first].since,
-                process: mover)
+                process: mover, among: Self.union(places.map { queue[$0].among }))
             var next = queue
             let at = places.min() ?? first
             next[at] = merged
@@ -559,15 +663,17 @@ struct DeviceLeaseBook: Equatable, Sendable {
     }
 
     /// The queues as the panel shows them: without the places settle would
-    /// throw out, the dead and those whose wait ran out.
+    /// throw out, the dead and those whose wait ran out, and without those of
+    /// a session another device of its request came to.
     func standingQueues(
         now: Date, isLive: (LeaseHolder) -> Bool,
         running: (ProcessIdentity) -> Bool = { _ in true },
         sleepers: LeaseSleepers = .none
     ) -> [String: [LeaseWaiter]] {
         return Dictionary(uniqueKeysWithValues: queues.keys.compactMap { device in
-            let standing = standingPlaces(
-                for: device, now: now, isLive: isLive, running: running, sleepers: sleepers)
+            let standing = shown(
+                standingPlaces(for: device, now: now, isLive: isLive, running: running, sleepers: sleepers),
+                of: device, now: now)
             return standing.isEmpty ? nil : (device, standing)
         })
     }
@@ -623,11 +729,12 @@ struct DeviceLeaseBook: Equatable, Sendable {
         sleepers: LeaseSleepers
     ) {
         guard let lease = leases[device], lease.claim else { return }
-        let waiter = LeaseWaiter(
+        var waiter = LeaseWaiter(
             holder: lease.holder, until: now.addingTimeInterval(terms.claim), since: lease.takenAt,
             process: lease.process)
-        guard turn(of: waiter, now: now, isLive: isLive, running: running, sleepers: sleepers) == .skip
+        guard turn(of: waiter, at: device, now: now, isLive: isLive, running: running, sleepers: sleepers) == .skip
         else { return }
+        waiter.among = request(of: lease.holder, process: lease.process, for: device)
         forgiveLateness(of: lease, now: now, isLive: isLive, running: running)
         leases[device] = nil
         queues[device] = [waiter] + (queues[device] ?? [])
@@ -661,6 +768,12 @@ struct DeviceLeaseBook: Equatable, Sendable {
         guard let lease = leases[device], dueAt(lease, isLive: isLive, running: running) <= now else { return }
         forgiveLateness(of: lease, now: now, isLive: isLive, running: running)
         leases[device] = nil
+        // One that did not answer leaves the whole request, as a session that
+        // waited for this phone alone leaves its queue. Not where the owner
+        // asked for the phone back.
+        if lease.claim, handovers[device] == nil {
+            endRequest(of: lease.holder, process: lease.process, for: device)
+        }
     }
 
     /// When a lease's phone comes due for its queue: at the end of its term,
@@ -687,10 +800,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
     ) {
         let late = now.timeIntervalSince(dueAt(lease, isLive: isLive, running: running))
         guard late > 0, let queue = queues[lease.device] else { return }
-        queues[lease.device] = queue.map {
-            LeaseWaiter(
-                holder: $0.holder, until: $0.until.addingTimeInterval(late), since: $0.since, process: $0.process)
-        }
+        queues[lease.device] = queue.map { $0.waiting(until: $0.until.addingTimeInterval(late)) }
     }
 
     /// A place in the queue of a leased phone does not run out before the
@@ -702,7 +812,7 @@ struct DeviceLeaseBook: Equatable, Sendable {
         guard let lease = lease(of: device, now: now), let queue = queues[device] else { return }
         let end = lease.until.addingTimeInterval(terms.claim)
         queues[device] = queue.map {
-            $0.until >= end ? $0 : LeaseWaiter(holder: $0.holder, until: end, since: $0.since, process: $0.process)
+            $0.until >= end ? $0 : $0.waiting(until: end)
         }
     }
 
@@ -721,20 +831,20 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// nor those whose wait ran out. At a phone `awaited` no wait runs out:
     /// a place past its end stands on for `claim`, as `adopt` gives it. So
     /// too where this very call has just leased the phone, before `settle`;
-    /// and so for one that cannot take the phone yet, asleep or not found.
+    /// and so for one that cannot take the phone yet, asleep or not found, or
+    /// waiting for any of several while this one is out of reach.
     private func standingPlaces(
         for device: String, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool,
         sleepers: LeaseSleepers
     ) -> [LeaseWaiter] {
         (queues[device] ?? []).compactMap { waiter in
-            guard let turn = turn(of: waiter, now: now, isLive: isLive, running: running, sleepers: sleepers)
+            guard let turn = turn(
+                of: waiter, at: device, now: now, isLive: isLive, running: running, sleepers: sleepers)
             else { return nil }
             if waiter.until > now { return waiter }
             let asleep = !Self.live(waiter.holder, waiter.process, isLive, running)
             guard awaited.contains(device) || turn != .ready || asleep else { return nil }
-            return LeaseWaiter(
-                holder: waiter.holder, until: now.addingTimeInterval(terms.claim), since: waiter.since,
-                process: waiter.process)
+            return waiter.waiting(until: now.addingTimeInterval(terms.claim))
         }
     }
 
@@ -751,9 +861,25 @@ struct DeviceLeaseBook: Equatable, Sendable {
 
     /// The waiter's turn; nil when it is not there any more. One not found
     /// since the start is waited for until `unfoundUntil`. One asleep is
-    /// brought back by the window, so without the window it is passed by.
+    /// brought back by the window, so without the window it is passed by. One
+    /// that waits for any of several is passed by too once another of them
+    /// came to it, and while this one is out of reach.
     private func turn(
-        of waiter: LeaseWaiter, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool,
+        of waiter: LeaseWaiter, at device: String, now: Date, isLive: (LeaseHolder) -> Bool,
+        running: (ProcessIdentity) -> Bool, sleepers: LeaseSleepers
+    ) -> Turn? {
+        let turn = turnOfTheSession(waiter, now: now, isLive: isLive, running: running, sleepers: sleepers)
+        guard let turn, turn != .skip, !waiter.among.isEmpty else { return turn }
+        if served(waiter, besides: device, now: now) { return .skip }
+        switch sleepers.reaches(device) {
+        case true?: return turn
+        case false?: return .skip
+        case nil: return .wait
+        }
+    }
+
+    private func turnOfTheSession(
+        _ waiter: LeaseWaiter, now: Date, isLive: (LeaseHolder) -> Bool, running: (ProcessIdentity) -> Bool,
         sleepers: LeaseSleepers
     ) -> Turn? {
         if now < unfoundUntil, unfound.contains(LeaseParty(waiter)) { return .wait }
@@ -793,24 +919,139 @@ struct DeviceLeaseBook: Equatable, Sendable {
     /// until a lease begins ahead of it and `holdPlaces` holds it on; how long
     /// the caller means to wait does not matter (the owner's word of
     /// 2026-12-01, «бери вариант 3»). One already standing keeps its place.
+    /// With `among` the place is one of a request for any of those devices.
     private mutating func refused(
         _ device: String, platform: DevicePlatform, by holder: LeaseHolder, process: ProcessIdentity?,
-        lease: DeviceLease?, queue: Bool, now: Date
+        lease: DeviceLease?, queue: Bool, among: [String] = [], now: Date
     ) -> TakeOutcome {
-        guard queue else { return .held(lease, waiting: queues[device] ?? []) }
+        guard queue else { return .held(lease, waiting: shown(queues[device] ?? [], of: device, now: now)) }
         var waiting = queues[device] ?? []
-        if !waiting.contains(where: { LeaseParty.kin($0.holder, $0.process, holder, process) }) {
+        if let at = waiting.firstIndex(where: { LeaseParty.kin($0.holder, $0.process, holder, process) }) {
+            waiting[at].among = among
+            if !among.isEmpty, let process { waiting[at].process = process }
+        } else {
             waiting.append(
                 LeaseWaiter(
-                    holder: holder, until: now.addingTimeInterval(terms.claim), since: now, process: process))
+                    holder: holder, until: now.addingTimeInterval(terms.claim), since: now, process: process,
+                    among: among))
         }
         queues[device] = waiting
         platforms[device] = platform
         // As settle would: the answer shows the place as it stands.
         holdPlaces(device, now: now)
-        let place = (waiting.firstIndex { LeaseParty.kin($0.holder, $0.process, holder, process) }
-            ?? waiting.count - 1) + 1
-        return .queued(place: place, waiting: queues[device] ?? waiting)
+        let standing = shown(queues[device] ?? waiting, of: device, now: now)
+        let place = (standing.firstIndex { LeaseParty.kin($0.holder, $0.process, holder, process) }
+            ?? standing.count - 1) + 1
+        return .queued(place: place, waiting: standing)
+    }
+
+    // MARK: - Any of several (task 549)
+
+    /// Whether another device of the request [waiter]'s place is one of was
+    /// given to it and awaits its answer: its place here stands, for the
+    /// device may go back (`returnClaim`, `seize`), and nothing is given to it.
+    private func served(_ waiter: LeaseWaiter, besides device: String, now: Date) -> Bool {
+        waiter.among.contains {
+            guard $0 != device, let lease = leases[$0], lease.claim, lease.until > now else { return false }
+            return LeaseParty.kin(lease.holder, lease.process, waiter.holder, waiter.process)
+        }
+    }
+
+    /// `queue` of `device` as others are told of it: without the places of
+    /// those `served` by another device.
+    private func shown(_ queue: [LeaseWaiter], of device: String, now: Date) -> [LeaseWaiter] {
+        queue.filter { !served($0, besides: device, now: now) }
+    }
+
+    /// The devices [holder] of [process] named beside `device`, that one
+    /// among them; none when it waits nowhere for any of several with it.
+    private func request(of holder: LeaseHolder, process: ProcessIdentity?, for device: String) -> [String] {
+        queues.values.joined().first {
+            $0.among.contains(device) && LeaseParty.kin($0.holder, $0.process, holder, process)
+        }?.among ?? []
+    }
+
+    /// The other devices the holder of [lease] still stands at by the request
+    /// the lease came from; none for one that waited for this device alone.
+    func others(of lease: DeviceLease) -> [String] {
+        request(of: lease.holder, process: lease.process, for: lease.device).filter { $0 != lease.device }
+    }
+
+    /// Takes away every place of [holder]'s requests that name `device`.
+    private mutating func endRequest(of holder: LeaseHolder, process: ProcessIdentity?, for device: String) {
+        for (key, queue) in queues where queue.contains(where: { $0.among.contains(device) }) {
+            setQueue(
+                queue.filter {
+                    !($0.among.contains(device) && LeaseParty.kin($0.holder, $0.process, holder, process))
+                }, for: key)
+        }
+    }
+
+    /// The caller asks to wait for `device` alone: its places for the others
+    /// it named beside it go, and the one here stays where it is.
+    private mutating func narrowRequest(of holder: LeaseHolder, process: ProcessIdentity?, to device: String) {
+        for key in request(of: holder, process: process, for: device) where key != device {
+            removeWaiter(holder, process: process, from: key)
+        }
+    }
+
+    /// Makes room for a request for `keys`: the caller's requests that name
+    /// any of them end at the devices left out of the new one.
+    private mutating func replaceRequests(
+        of holder: LeaseHolder, process: ProcessIdentity?, with keys: [String]
+    ) {
+        for key in keys {
+            for old in request(of: holder, process: process, for: key) where !keys.contains(old) {
+                removeWaiter(holder, process: process, from: old)
+            }
+        }
+    }
+
+    /// Every key of `lists` once, in the order they come.
+    private static func union(_ lists: [[String]]) -> [String] {
+        var seen: Set<String> = []
+        return lists.joined().filter { seen.insert($0).inserted }
+    }
+
+    /// Brings the places of each request into step: they name the devices the
+    /// session still stands at, or was given and has not begun on, and none is
+    /// left once it holds one of them. What a write cut off between two devices
+    /// left behind is mended the same way after a start, and so is a request
+    /// whose places came together under one id (`move`).
+    private mutating func mend(now: Date) {
+        var places: [LeaseParty: [String]] = [:]
+        for device in queues.keys.sorted() {
+            for waiter in queues[device] ?? [] where !waiter.among.isEmpty {
+                places[LeaseParty(waiter), default: []].append(device)
+            }
+        }
+        for (party, devices) in places {
+            var requests: [[String]] = []
+            for device in devices {
+                let among = queues[device]?.first { LeaseParty($0) == party }?.among ?? []
+                let joined = requests.filter { !Set($0).isDisjoint(with: among) }
+                requests.removeAll { joined.contains($0) }
+                requests.append(Self.union(joined + [among]))
+            }
+            for request in requests {
+                let its = request.compactMap { leases[$0] }.filter {
+                    $0.until > now && LeaseParty.kin($0.holder, $0.process, party.holder, party.process)
+                }
+                let over = its.contains { !$0.claim }
+                let claimed = its.filter(\.claim).map(\.device)
+                let among = request.filter { devices.contains($0) || claimed.contains($0) }
+                for device in devices where request.contains(device) {
+                    setQueue(
+                        (queues[device] ?? []).compactMap { waiter in
+                            guard LeaseParty(waiter) == party, !waiter.among.isEmpty else { return waiter }
+                            if over { return nil }
+                            var kept = waiter
+                            kept.among = among
+                            return kept
+                        }, for: device)
+                }
+            }
+        }
     }
 }
 

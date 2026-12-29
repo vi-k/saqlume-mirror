@@ -202,6 +202,9 @@ final class DiagnosticsLogger: @unchecked Sendable {
         // the asker's session was found, whether the window heard. Never the
         // command that asked.
         "service", "in_session", "told",
+        // The colours of sections whose folder was found by its hash, and of
+        // those it was not: numbers.
+        "named", "unnamed",
     ]
 
     private static func sanitized(_ value: DiagnosticLogValue, key: String) -> Any? {

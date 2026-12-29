@@ -11,6 +11,7 @@ import '../markdown/md_glyphs.dart' show timeColour;
 import '../markdown/md_text.dart' show mdColumns;
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agents_block.dart' show markCalling;
+import '../shared/window_measure.dart';
 import 'tracker_feed.dart' show TrackerActionWord;
 import 'tracker_grid.dart';
 import 'tracker_model.dart';
@@ -830,7 +831,7 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
         MenuAnchor(
           controller: _continueMenu,
           style: panelMenuStyle(theme),
-          menuChildren: [
+          menuChildren: WindowSized.all([
             MenuItemButton(
               key: ValueKey('$prefix-stage-continue-more'),
               style: panelMenuItemStyle(theme),
@@ -847,7 +848,7 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
               onPressed: () => _answer(TrackerLimitAction.anew),
               child: Text(words.trackerLimitAnew),
             ),
-          ],
+          ]),
           builder: (context, menu, _) => _button(
             '$prefix-stage-continue',
             words.trackerLimitContinue,
@@ -858,7 +859,7 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
         MenuAnchor(
           controller: _menu,
           style: panelMenuStyle(theme),
-          menuChildren: [
+          menuChildren: WindowSized.all([
             for (final key in actions.returnTo)
               MenuItemButton(
                 key: ValueKey('$prefix-stage-return-$key'),
@@ -869,7 +870,7 @@ class _TrackerStageButtonsState extends State<TrackerStageButtons> {
                 },
                 child: Text(actions.nameOf(key)),
               ),
-          ],
+          ]),
           builder: (context, menu, _) => _button(
             '$prefix-stage-return',
             words.trackerStageReturn,

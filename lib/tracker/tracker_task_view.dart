@@ -42,12 +42,14 @@ import '../panel/blocks/tracker_routine_block.dart' show routinePillColour;
 import '../panel/compact_block.dart'
     show headingBand, rowActionHeight, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
+import '../shared/cut_line.dart';
 import '../shared/picture_intake.dart';
 import '../shared/sign_beside.dart';
 import '../shared/smaller_image.dart';
 import '../shared/undo_apart.dart';
 import '../shared/waiting_pictures.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
+import '../shared/window_measure.dart';
 import '../window/edit_menu.dart';
 import '../window/file_drop.dart';
 import '../window/project_page_layout.dart';
@@ -63,6 +65,7 @@ import 'tracker_edits.dart';
 import 'tracker_epic_tasks.dart';
 import 'tracker_feed.dart';
 import 'tracker_field_bar.dart';
+import 'tracker_field_line.dart' show TrackerFieldLinks;
 import 'tracker_filter.dart'
     show TrackerPlacing, TrackerShelf, trackerTaskClosed, trackerUnderWay;
 import 'tracker_grid.dart';
@@ -165,8 +168,9 @@ String? trackerTabStage(TrackerBook? book, String path) {
   return trackerStageName(item, book?.list(tab.project)?.workflow);
 }
 
-/// What a tracker tab says on the bar: a task's `#13 Title`, live or
-/// archived ([TrackerBook.titleOf]), a release's its name
+/// What names a tracker tab whole: a task's `#13 Title`, live or archived
+/// ([TrackerBook.titleOf]), its important fields between the two
+/// ([trackerTabFields], task 599), a release's its name
 /// ([trackerReleaseName]), the number alone before either is read; a new
 /// item's tab its name in [words].
 String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
@@ -194,16 +198,76 @@ String trackerTabLabel(AppLocalizations words, TrackerBook? book, String path) {
   if (release != null && release.isRelease) {
     return '${tab.ref.written} ${trackerReleaseName(words, release)}';
   }
-  final title = book?.titleOf(tab.project, tab.ref);
-  return title == null ? tab.ref.written : '${tab.ref.written} $title';
+  return [
+    tab.ref.written,
+    ?trackerTabFields(words, book, path),
+    ?book?.titleOf(tab.project, tab.ref),
+  ].join(' ');
 }
 
-/// What a tracker item's tab says on the bar over the centre (task 238,
-/// requirement 7): a task its number, `#13`, an epic `Epic #13`, a release
-/// `Release #13`, live or archived, the number alone before either is
-/// read; a new item's tab its name ([trackerTabLabel]). «На табе только
-/// номер... Номер стоит всегда, даже у единственной вкладки».
-String trackerTabShortLabel(
+/// The values of the important fields of the task or the epic a tracker
+/// tab shows, live or archived, a space between, in the order its type or
+/// the workflow declares them (task 599), as its row words them; null for
+/// a tab of anything else and with no value: «TT-3279 !2409».
+String? trackerTabFields(
+  AppLocalizations words,
+  TrackerBook? book,
+  String path,
+) {
+  final tab = trackerTabOf(path);
+  final item = trackerTabAnyItem(book, path);
+  if (tab == null || item == null) return null;
+  return trackerItemFields(words, book?.list(tab.project)?.workflow, item);
+}
+
+/// The values of the important fields of [item], a task or an epic, as its
+/// tab and its plates say them after its number ([trackerTabFields]); null
+/// with none.
+String? trackerItemFields(
+  AppLocalizations words,
+  TrackerWorkflowRef? workflow,
+  TrackerItem item,
+) => trackerItemFieldWords(
+  words,
+  workflow,
+  item,
+)?.map((each) => each.text).join(' ');
+
+/// [trackerItemFields] by the field, whose numbers open their pages on a
+/// plate and in a heading (task 602).
+List<TrackerFieldWords>? trackerItemFieldWords(
+  AppLocalizations words,
+  TrackerWorkflowRef? workflow,
+  TrackerItem item,
+) {
+  final today = clock.now();
+  final shown = [
+    for (final (:field, :reading) in trackerFieldsWithValues(
+      workflow,
+      item.type,
+      item.fields,
+      importantOnly: true,
+      epic: item.isEpic,
+    ))
+      (
+        field: reading is TrackerFieldBad ? null : field,
+        text: trackerFieldShown(
+          field,
+          reading,
+          locale: words.localeName,
+          today: today,
+        ),
+      ),
+  ];
+  return shown.isEmpty ? null : shown;
+}
+
+/// What a tracker item's tab says on the bar over the centre first, which
+/// is never cut (task 238, requirement 7): a task its number, `#13`, an
+/// epic `Epic #13`, a release `Release #13`, live or archived, the number
+/// alone before either is read; a new item's tab its name
+/// ([trackerTabLabel]). «Номер стоит всегда, даже у единственной вкладки».
+String trackerTabNumber(
   AppLocalizations words,
   TrackerBook? book,
   String path,
@@ -221,9 +285,22 @@ String trackerTabShortLabel(
   return tab.ref.written;
 }
 
-/// What the pointer on a tracker item's tab says: its `#13 Title`
-/// ([trackerTabLabel]) and, at one, its stage, `#13 Title · Build` (task
-/// 238, «Вид», 5).
+/// The whole of what a tracker item's tab says on the bar over the centre:
+/// its number ([trackerTabNumber]) and its important fields after it
+/// ([trackerTabFields]), `#41 TT-3279 !2409`, with no title: «без названия»
+/// (the owner, task 599).
+String trackerTabShortLabel(
+  AppLocalizations words,
+  TrackerBook? book,
+  String path,
+) => [
+  trackerTabNumber(words, book, path),
+  ?trackerTabFields(words, book, path),
+].join(' ');
+
+/// What the pointer on a tracker item's tab says: its `#13 Title`, its
+/// important fields between them ([trackerTabLabel]) and, at one, its
+/// stage, `#13 Title · Build` (task 238, «Вид», 5).
 String trackerTabTip(AppLocalizations words, TrackerBook? book, String path) {
   final label = trackerTabLabel(words, book, path);
   if (trackerChangesTabOf(path) case (:final project, :final number)?) {
@@ -270,6 +347,7 @@ typedef TrackerHeld = ({
   RoutineKind routineKind,
   int number,
   String ref,
+  List<TrackerFieldWords>? fields,
   String title,
   String state,
   Widget Function(Color tint) pill,
@@ -343,6 +421,7 @@ TrackerHeld trackerItemHeld(
     routineKind: item.routineKind,
     number: item.number,
     ref: item.ref.written,
+    fields: trackerItemFieldWords(words, list?.workflow, item),
     title: item.isRelease ? trackerReleaseName(words, item) : item.title,
     state: state.toLowerCase(),
     pill: (tint) => TrackerHeldPill(
@@ -2441,7 +2520,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final deferred = status == TrackerStatus.deferred;
     return MenuAnchor(
       style: panelMenuStyle(theme),
-      menuChildren: [
+      menuChildren: WindowSized.all([
         for (final offered in trackerOwnersStatusesFrom(status))
           MenuItemButton(
             key: ValueKey(
@@ -2457,7 +2536,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   : trackerOwnersStatusWords(words, status, offered),
             ),
           ),
-      ],
+      ]),
       builder: (context, menu, _) => PlainPress(
         key: const ValueKey('tracker-task-status'),
         act: null,
@@ -4096,7 +4175,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         paint: over,
         // By all of the band, its progress too (task 541).
         onBand: () => widget.onOpenTask?.call(epic.number),
-        band: _epicOverBand(context, epic, over),
+        band: _epicOverBand(context, words, epic, over),
         body: [_taskPlate(context, words, task, over, tab)],
       );
     } else {
@@ -4925,7 +5004,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           ).copyWith(color: look.words, fontWeight: FontWeight.w700),
         ),
         const SizedBox(width: 6),
-        Expanded(child: _titleField(words, item, look, title, wraps: true)),
+        Expanded(
+          child: _afterFields(
+            words,
+            item,
+            look.words,
+            _titleField(words, item, look, title, wraps: true),
+          ),
+        ),
       ],
     );
     // A task's mark is the sign of its kind (task 82), turning as its kind
@@ -5025,6 +5111,54 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       ],
     );
   }
+
+  /// The [title] of [item] with its important fields before it, after its
+  /// number, in the number's colour [colour], as on its tab: «мне нужно тоже
+  /// самое и внутри вкладок, на плашках задач» (the owner, 2026-12-28, task
+  /// 599). They have no more than [_fieldsShare] of the room the two share,
+  /// what the number, the state and the progress leave them, so that the
+  /// title keeps its own in a narrow heading (the review of task 599, finding
+  /// 2); cut, they are whole in a tooltip and in the bar under the heading.
+  /// Laid out one way with fields and without, or the first one filled while
+  /// the owner edits the title would build its field anew and lose its undo
+  /// (the second review of task 599).
+  Widget _afterFields(
+    AppLocalizations words,
+    TrackerItem item,
+    Color colour,
+    Widget title,
+  ) => LayoutBuilder(
+    builder: (context, room) => Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        if (trackerItemFieldWords(words, _workflow, item)
+            case final fields?) ...[
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: room.maxWidth * _fieldsShare),
+            child: TrackerFieldLinks(
+              onAddress: _openAddress,
+              builder: (linked) => CutLine(
+                TextSpan(children: heldFields(fields, linked)),
+                textKey: const ValueKey('tracker-heading-fields'),
+                style: trackerPlateType(
+                  Theme.of(context),
+                  13,
+                ).copyWith(color: colour),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+        ],
+        Expanded(child: title),
+      ],
+    ),
+  );
+
+  static const _fieldsShare = 0.4;
+
+  /// Opens the page a number of a field names (task 602).
+  void _openAddress(Uri address) => unawaited(widget.links.open('$address'));
 
   /// The field of [item]'s title, in [style], with no frame: a task's
   /// [wraps] under itself; an epic's and a release's stand in a band, one
@@ -5215,6 +5349,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       routineKind: held.routineKind,
       number: held.number,
       ref: held.ref,
+      fields: held.fields,
       title: said == null ? held.title : '$said · ${held.title}',
       state: held.state,
       pill: held.pill,
@@ -5223,6 +5358,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       plainWork: held.plainWork,
       block: held.block,
       open: () => widget.onOpenTask?.call(number),
+      onAddress: _openAddress,
       stages: held.stages,
       progress: held.progress,
     );
@@ -5594,7 +5730,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     _setField(field, text, seen: true, opened: opened),
                   )
                 : null,
-            onAddress: (address) => unawaited(widget.links.open('$address')),
+            onAddress: _openAddress,
           ),
     ];
     if (shown.isEmpty) return null;
@@ -6007,6 +6143,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// Conversation's section of an epic has them.
   Widget _epicOverBand(
     BuildContext context,
+    AppLocalizations words,
     TrackerItem epic,
     SectionPaint paint,
   ) {
@@ -6014,44 +6151,56 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final colours = heldSectionColours(theme, paint);
     final style = trackerPlateType(theme, HeldMeasures.bandTitleSize);
     final progress = widget.book.list(widget.project)?.epicCount(epic.number);
+    final fields = trackerItemFieldWords(words, _workflow, epic);
     return Row(
       children: [
         Expanded(
           child: Align(
             alignment: Alignment.centerLeft,
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  // The epic's peak, as its band over the Conversation
-                  // has it (task 245).
-                  WidgetSpan(
-                    alignment: PlaceholderAlignment.middle,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 5),
-                      child: AgentMark(
-                        AgentSign.peak,
-                        key: const ValueKey('tracker-heading-epic-sign'),
-                        size: 11,
-                        color: colours.words,
+            child: TrackerFieldLinks(
+              onAddress: _openAddress,
+              builder: (linked) => Text.rich(
+                TextSpan(
+                  children: [
+                    // The epic's peak, as its band over the Conversation
+                    // has it (task 245).
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: AgentMark(
+                          AgentSign.peak,
+                          key: const ValueKey('tracker-heading-epic-sign'),
+                          size: 11,
+                          color: colours.words,
+                        ),
                       ),
                     ),
-                  ),
-                  TextSpan(
-                    text: '#${epic.number}  ',
-                    style: style.copyWith(
-                      color: colours.words,
-                      fontWeight: FontWeight.w700,
+                    TextSpan(
+                      text: '#${epic.number}  ',
+                      style: style.copyWith(
+                        color: colours.words,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
-                  TextSpan(
-                    text: epic.title,
-                    style: style.copyWith(color: colours.words),
-                  ),
-                ],
+                    if (fields != null)
+                      TextSpan(
+                        style: style.copyWith(color: colours.words),
+                        children: [
+                          ...heldFields(fields, linked),
+                          const TextSpan(text: '  '),
+                        ],
+                      ),
+                    TextSpan(
+                      text: epic.title,
+                      style: style.copyWith(color: colours.words),
+                    ),
+                  ],
+                ),
+                key: const ValueKey('tracker-heading-epic-name'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              key: const ValueKey('tracker-heading-epic-name'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
             ),
           ),
         ),
@@ -6141,7 +6290,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   ),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: _titleField(words, item, look, title, wraps: false),
+                    child: _afterFields(
+                      words,
+                      item,
+                      colours.words,
+                      _titleField(words, item, look, title, wraps: false),
+                    ),
                   ),
                 ],
               ),
@@ -6198,6 +6352,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         page: widget.tasksPage,
         onPage: (change) => widget.onTasksPage?.call(change),
         onOpen: (number) => widget.onOpenTask?.call(number),
+        onAddress: _openAddress,
         steps: widget.steps,
       ),
     );
@@ -6476,7 +6631,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           if (others.isNotEmpty)
             MenuAnchor(
               style: panelMenuStyle(theme),
-              menuChildren: [
+              menuChildren: WindowSized.all([
                 for (final release in others)
                   MenuItemButton(
                     key: ValueKey(
@@ -6494,7 +6649,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                     ),
                     child: Text(trackerReleaseName(words, release)),
                   ),
-              ],
+              ]),
               builder: (context, menu, _) => TrackerActionWord(
                 key: ValueKey('tracker-release-move-$number'),
                 word: words.trackerReleaseMoveTo,

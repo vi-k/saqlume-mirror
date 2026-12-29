@@ -46,8 +46,8 @@ const trackerFieldLongestText = 200;
 /// A field a type declares, as the helper's summary says it: its [key],
 /// its [name] as its file writes it, its [kind], the [options] of a choice
 /// in their order, the [links] of a text's numbers, whether its value shows
-/// in a task's row ([row]) and whether only the owner edits it ([owner]),
-/// and its [hint], the text under its heading.
+/// on a task's tab and in its row ([important]) and whether only the owner
+/// edits it ([owner]), and its [hint], the text under its heading.
 final class TrackerTypeFieldDecl {
   const TrackerTypeFieldDecl({
     required this.key,
@@ -55,7 +55,7 @@ final class TrackerTypeFieldDecl {
     required this.kind,
     this.options = const [],
     this.links = const [],
-    this.row = false,
+    this.important = false,
     this.owner = false,
     this.hint = '',
   });
@@ -96,7 +96,7 @@ final class TrackerTypeFieldDecl {
               when pattern.split(_linkNumber).length == 2)
             (pattern: pattern, address: address),
       ]),
-      row: json['row'] == true,
+      important: json['important'] == true,
       owner: json['owner'] == true,
       hint: json['hint'] as String? ?? '',
     );
@@ -109,7 +109,7 @@ final class TrackerTypeFieldDecl {
 
   /// Of a `text` field alone; none from a helper of before task 492.
   final List<TrackerFieldLink> links;
-  final bool row;
+  final bool important;
   final bool owner;
   final String hint;
 
@@ -429,25 +429,30 @@ String trackerFieldShown(
   TrackerFieldBad(:final raw) => raw,
 };
 
+/// The words of a field's value as a line says them, and the [field], by
+/// which its numbers open pages ([trackerFieldLinks]); none for a value that
+/// does not do for its field, which opens nothing.
+typedef TrackerFieldWords = ({TrackerTypeFieldDecl? field, String text});
+
 String _two(int number) => '$number'.padLeft(2, '0');
 
 /// The fields a task of [type] has a value of among [values], in the order
 /// its type declares them ([TrackerWorkflowRef.fieldsOf]), or, with [epic],
 /// an epic ([TrackerWorkflowRef.epicFields]), each with its value read;
-/// [rowOnly], only those marked to show in its row. A value of a field that
-/// is not declared is not among them.
+/// [importantOnly], only the important ones, which its tab and its row show.
+/// A value of a field that is not declared is not among them.
 List<({TrackerTypeFieldDecl field, TrackerFieldReading reading})>
 trackerFieldsWithValues(
   TrackerWorkflowRef? workflow,
   TrackerTypeKey? type,
   Map<String, String> values, {
-  bool rowOnly = false,
+  bool importantOnly = false,
   bool epic = false,
 }) {
   if (workflow == null || values.isEmpty) return const [];
   return [
     for (final field in epic ? workflow.epicFields : workflow.fieldsOf(type))
-      if (!rowOnly || field.row)
+      if (!importantOnly || field.important)
         if (values[field.key] case final raw?)
           if (trackerFieldReading(field, raw) case final reading?)
             (field: field, reading: reading),

@@ -7,6 +7,7 @@ import '../../core/model/adb_facts.dart';
 import '../../core/model/agent_session.dart';
 import '../../core/model/device_lease.dart';
 import '../../l10n/app_localizations.dart';
+import '../../shared/window_measure.dart';
 import '../compact_block.dart';
 import '../hover_card.dart';
 import 'agent_marks.dart';
@@ -22,7 +23,8 @@ import 'vendor_mark.dart';
 
 /// The queues for the phones, emulators and simulators of this Mac (task 547):
 /// each one somebody holds, with who holds it until when, what goes on with
-/// it, and who waits for it in order. A free one is not here: it has no queue.
+/// it, and who waits for it in order. A free one is not here: it has no queue,
+/// unless it is not there and sessions wait for it or another (task 549).
 ///
 /// The same leases the devices block shows a lock for ([DeviceLease]), and the
 /// same presses in the card ([leasePresses]); how a phone is reached is that
@@ -31,6 +33,7 @@ class DeviceQueuesBlock extends StatefulWidget {
   const DeviceQueuesBlock({
     super.key,
     required this.leases,
+    this.queues = const {},
     this.problems = const {},
     this.pressOf,
     this.leaseUnderWay,
@@ -49,6 +52,10 @@ class DeviceQueuesBlock extends StatefulWidget {
 
   /// The phones held, by their identity.
   final Map<String, DeviceLease> leases;
+
+  /// The lines for the devices that are not there and nobody holds, by the
+  /// same name.
+  final Map<String, DeviceQueue> queues;
 
   /// What the last press on each phone could not do, by the phone, with the
   /// name it went by: it stands under its holder, and at the top once nobody
@@ -136,7 +143,10 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
         if (!widget.leases.containsKey(device))
           _problem(context, device, problem.said, name: problem.name),
       for (final device in devices)
-        _section(context, words, widget.leases[device]!, names[device]!),
+        switch (widget.leases[device]) {
+          final lease? => _held(context, words, lease, names[device]!),
+          null => _away(context, words, widget.queues[device]!, names[device]!),
+        },
     ];
     if (widget.cardOpen && !_drawn.contains(widget.cardFor)) _lookAtCard();
     return CompactBlock(
@@ -147,10 +157,13 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
     );
   }
 
-  /// What each held phone is called, two of one name told apart.
+  /// What each phone here is called, two of one name told apart.
   Map<String, String> _names() => namesApart([
     for (final MapEntry(key: device, value: lease) in widget.leases.entries)
       (key: device, name: lease.title ?? device, identity: device),
+    for (final MapEntry(key: device, value: queue) in widget.queues.entries)
+      if (!widget.leases.containsKey(device))
+        (key: device, name: queue.title ?? device, identity: device),
   ]);
 
   void _lookAtCard() {
@@ -165,26 +178,18 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
     });
   }
 
-  CompactSection _section(
+  /// A phone somebody holds.
+  CompactSection _held(
     BuildContext context,
     AppLocalizations words,
     DeviceLease lease,
     String name,
   ) {
     final theme = Theme.of(context);
-    final quiet = quieted(theme, theme.textTheme.bodySmall);
     final device = lease.device;
     final key = deviceQueueKey(device);
-    final platform = lease.platform == 'ios'
-        ? DevicePlatform.apple
-        : DevicePlatform.android;
     final press = widget.pressOf?.call(device);
     final problem = widget.problems[device];
-    // The owner is never in the line: his press takes a free phone.
-    final line = [
-      for (final waiter in lease.waiting)
-        if (waiter.holder case final SessionHolder session) session,
-    ];
     String until(DateTime time) =>
         formatClockTimeAhead(words, time, now: clock.now());
     final state = [
@@ -196,33 +201,14 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
       if (lease.holder case SessionHolder(live: false)) words.leaseSessionEnded,
       if (lease.claim) words.deviceQueueClaim,
     ];
-    return CompactSection(
-      id: key,
-      label: name,
-      folds: false,
-      mark: PlatformMark(
-        platform,
-        color: platformColour(platform, theme.brightness),
-      ),
-      onHover: _hover(key, device),
-      actions: [
-        if (press != null)
-          SizedBox(
-            key: Key('device-queue-busy-$device'),
-            width: 11,
-            height: 11,
-            child: CircularProgressIndicator(
-              strokeWidth: 1.5,
-              color: quiet?.color,
-            ),
-          )
-        else if (line.isNotEmpty)
-          Text(
-            words.deviceQueueWaiting(line.length),
-            maxLines: 1,
-            style: quieted(theme, theme.textTheme.labelSmall),
-          ),
-      ],
+    return _section(
+      context,
+      words,
+      device: device,
+      name: name,
+      platform: lease.platform,
+      waiting: lease.waiting,
+      press: press,
       entries: [
         _row(
           context,
@@ -235,13 +221,7 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
             size: 12,
             color: leaseColour(theme, lease.holder),
           ),
-          trailing: Text(
-            words.leaseUntil(until(lease.until)),
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: quiet,
-          ),
+          trailing: _quiet(theme, words.leaseUntil(until(lease.until))),
         ),
         for (final (index, said) in state.indexed)
           CompactRow(
@@ -263,13 +243,106 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
             onHover: _hover('$key/under-way', device),
           ),
         if (problem != null) _problem(context, device, problem.said),
+      ],
+    );
+  }
+
+  /// One that is not there, with no card presses: there is no lease to end.
+  CompactSection _away(
+    BuildContext context,
+    AppLocalizations words,
+    DeviceQueue queue,
+    String name,
+  ) {
+    final device = queue.device;
+    final key = '${deviceQueueKey(device)}/away';
+    return _section(
+      context,
+      words,
+      device: device,
+      name: name,
+      platform: queue.platform,
+      waiting: queue.waiting,
+      entries: [
+        CompactRow(
+          key: ValueKey(key),
+          label: queue.off
+              ? words.deviceStateStopped
+              : words.deviceStateNotAttached,
+          small: true,
+          dimmed: true,
+          lit: widget.cardFor == key,
+          onHover: _hover(key, device),
+        ),
+      ],
+    );
+  }
+
+  static Text _quiet(ThemeData theme, String said) => Text(
+    said,
+    maxLines: 1,
+    softWrap: false,
+    overflow: TextOverflow.ellipsis,
+    style: quieted(theme, theme.textTheme.bodySmall),
+  );
+
+  /// One device: its heading, [entries], and who waits for it.
+  CompactSection _section(
+    BuildContext context,
+    AppLocalizations words, {
+    required String device,
+    required String name,
+    required String platform,
+    required List<LeaseWaiterView> waiting,
+    AdbPress? press,
+    required List<CompactRow> entries,
+  }) {
+    final theme = Theme.of(context);
+    final key = deviceQueueKey(device);
+    final mark = platform == 'ios'
+        ? DevicePlatform.apple
+        : DevicePlatform.android;
+    // The owner is never in the line: his press takes a free phone.
+    final line = [
+      for (final waiter in waiting)
+        if (waiter.holder case final SessionHolder session)
+          (session: session, among: waiter.among),
+    ];
+    return CompactSection(
+      id: key,
+      label: name,
+      folds: false,
+      mark: PlatformMark(mark, color: platformColour(mark, theme.brightness)),
+      onHover: _hover(key, device),
+      actions: [
+        if (press != null)
+          SizedBox.square(
+            key: Key('device-queue-busy-$device'),
+            dimension: WindowMeasure.of(context)(11),
+            child: CircularProgressIndicator(
+              strokeWidth: 1.5,
+              color: quieted(theme, theme.textTheme.bodySmall)?.color,
+            ),
+          )
+        else if (line.isNotEmpty)
+          Text(
+            words.deviceQueueWaiting(line.length),
+            maxLines: 1,
+            style: quieted(theme, theme.textTheme.labelSmall),
+          ),
+      ],
+      entries: [
+        ...entries,
         for (final (index, waiter) in line.indexed)
           _row(
             context,
             words,
-            waiter,
+            waiter.session,
             device: device,
             key: '$key/$index',
+            trailing: waiter.among.length < 2
+                ? null
+                : _quiet(theme, words.deviceQueueAnyOf(waiter.among.length)),
             mark: LoadPlaceMark(index + 1, kind: LoadPlaceKind.queue),
             groupLabel: index == 0 ? words.loadDeskWaitingGroup : null,
           ),
@@ -419,14 +492,23 @@ class _DeviceQueuesBlockState extends State<DeviceQueuesBlock> {
     );
   }
 
-  Widget _card(String device) => switch (widget.leases[device]) {
-    final lease? => DeviceQueueHoverCard(
-      lease,
-      link: widget.link,
-      projectOf: (session) => _projectOf(session, _sessionOf(session)),
-    ),
-    null => const SizedBox.shrink(),
-  };
+  Widget _card(String device) {
+    String? projectOf(SessionHolder session) =>
+        _projectOf(session, _sessionOf(session));
+    return switch ((widget.leases[device], widget.queues[device])) {
+      (final lease?, _) => DeviceQueueHoverCard(
+        lease,
+        link: widget.link,
+        projectOf: projectOf,
+      ),
+      (null, final queue?) => DeviceQueueHoverCard.away(
+        queue,
+        link: widget.link,
+        projectOf: projectOf,
+      ),
+      (null, null) => const SizedBox.shrink(),
+    };
+  }
 
   RowCardActions _actions(String device) => RowCardActions((context) {
     final lease = widget.leases[device];

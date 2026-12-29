@@ -161,6 +161,7 @@ extension LiveHelperDaemon {
     /// Tells what counts looks how often they come (`watch.every`).
     private func takePace() {
         let pace = WatchPace(every: tuned.seconds(.watchEvery, per: 1))
+        deviceLeaseState.set(pace: pace)
         sessions?.set(pace: pace)
         unloadedJobWatch.pace = pace
         codexThreadMemory.pace = pace
@@ -302,6 +303,7 @@ extension LiveHelperDaemon {
             // The desk knows its leases whatever the scan did; only the rows
             // that name their holders are the last cycle's.
             deviceLeases: deviceLeaseEntries(leaseBook, rows: previousAgents),
+            deviceQueues: deviceQueueEntries(leaseBook, rows: previousAgents),
             deviceLeaseJournal: deviceLeaseJournalEntries(leaseJournal, rows: previousAgents),
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
@@ -1796,6 +1798,7 @@ extension LiveHelperDaemon {
                 )
             },
             deviceLeases: deviceLeaseEntries(leaseBook, rows: agentRows, unloaded: greyRows),
+            deviceQueues: deviceQueueEntries(leaseBook, rows: agentRows, unloaded: greyRows),
             deviceLeaseJournal: deviceLeaseJournalEntries(leaseJournal, rows: agentRows),
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
@@ -2632,6 +2635,7 @@ extension LiveHelperDaemon {
             unloadedSessions: current.unloadedSessions,
             viewers: current.viewers,
             deviceLeases: current.deviceLeases,
+            deviceQueues: current.deviceQueues,
             deviceLeaseJournal: current.deviceLeaseJournal,
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
@@ -2710,6 +2714,7 @@ extension LiveHelperDaemon {
             unloadedSessions: current.unloadedSessions.map(unloadedTransform),
             viewers: current.viewers,
             deviceLeases: current.deviceLeases,
+            deviceQueues: current.deviceQueues,
             deviceLeaseJournal: current.deviceLeaseJournal,
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,
@@ -2772,6 +2777,7 @@ extension LiveHelperDaemon {
             unloadedSessions: current.unloadedSessions,
             viewers: current.viewers,
             deviceLeases: current.deviceLeases,
+            deviceQueues: current.deviceQueues,
             deviceLeaseJournal: current.deviceLeaseJournal,
             trackers: trackerEntries,
             trackerWorkflowMark: trackerState.workflowMark,

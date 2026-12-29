@@ -17,9 +17,11 @@ import '../../tracker/tracker_sessions.dart' show trackerHeardLive;
 import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
+import '../block_fold.dart' show BlockFold;
 import '../block_menu.dart';
 import '../compact_block.dart';
 import 'agent_marks.dart';
+import 'tracker_block_search.dart';
 import 'tracker_new_hidden.dart';
 
 /// The tasks at work of the project whose console the centre shows, beside
@@ -94,6 +96,9 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
   /// The task just added that the funnel hides, said under the heading.
   final _newHidden = TrackerNewHidden();
 
+  /// The magnifier and the line it opens (task 596).
+  late final _search = TrackerBlockSearch(TrackerShelf.working, setState);
+
   @override
   void didUpdateWidget(TrackerWorkingBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -163,6 +168,7 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
             tracker,
             list,
             shelf: TrackerShelf.working,
+            words: words,
           );
     // Places, not the count: a led epic with no task stands here though the
     // heading counts no epic but one waiting for the owner (task 168).
@@ -180,8 +186,13 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
         ? null
         : _newHidden.of(tracker, list, TrackerShelf.working, filter);
     // The cross and «Show»: the order and the person are not the funnel's.
-    void showAll() =>
-        widget.window.setTrackerFilterUsual(TrackerShelf.working.keyOf(main));
+    void showAll() {
+      widget.window.setTrackerFilterUsual(TrackerShelf.working.keyOf(main));
+      _search.close(tracker, main);
+    }
+
+    final fold = BlockFold.take(context);
+    final searches = list != null && list.git == TrackerGitState.ok;
     // A new task is asked for in a tab, so only where tabs open.
     final tab = widget.links?.tab;
     final block = CompactBlock.body(
@@ -194,7 +205,16 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (list != null)
-            ..._dayActions(words, list, archive, filter, heardLive, showAll),
+            ..._filterActions(
+              words,
+              list,
+              archive,
+              filter,
+              heardLive,
+              searches: searches,
+              fold: fold,
+              showAll: showAll,
+            ),
           BlockAction.sign(
             key: const Key('tracker-working-waiting'),
             sign: AgentMark(
@@ -230,7 +250,9 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
                 widget.window.setTrackerWaitingOnly(false);
               },
             ),
-          // Keyed: the line over them comes and goes, the rows stay.
+          if (searches && _search.shown(tracker, main, fold))
+            _search.line(context, words, tracker, main),
+          // Keyed: the lines over them come and go, the rows stay.
           KeyedSubtree(
             key: const Key('tracker-working-rows'),
             child: none
@@ -296,20 +318,27 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
     );
   }
 
-  /// The order's button, the funnel and, while it hides, its cross (task
-  /// 448): each only where a task of the block has a date field, or while
-  /// the owner's choice stands, to be taken back.
-  List<Widget> _dayActions(
+  /// The order's button and the funnel (task 448), each only where a task of
+  /// the block has a date field, or while the owner's choice stands, to be
+  /// taken back, the magnifier (task 596), and the cross while the funnel
+  /// hides. Words typed only light the magnifier: a narrow panel has no room
+  /// for a number or a cross of theirs, and the search line has its own. So
+  /// the funnel's number is of what it hides alone.
+  List<Widget> _filterActions(
     AppLocalizations words,
     TrackerList list,
     List<TrackerArchiveRow> archive,
     TrackerFilter filter,
-    bool Function(TrackerItem item) heardLive,
-    VoidCallback showAll,
-  ) {
+    bool Function(TrackerItem item) heardLive, {
+    required bool searches,
+    required BlockFold? fold,
+    required VoidCallback showAll,
+  }) {
     const shelf = TrackerShelf.working;
+    final tracker = widget.tracker!;
     bool waits(TrackerItem item) =>
         trackerWaitsForOwner(item, list.workflow, heardLive: heardLive(item));
+    final funnel = filter.withoutWords;
     return [
       if (TrackerRowOrderButton.shows(
         widget.window.layout,
@@ -338,18 +367,28 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
           shelf: shelf,
           filter: filter,
           window: widget.window,
-          book: widget.tracker!,
+          book: tracker,
           waits: waits,
           hidden: trackerHiddenCount(
             list,
             archive,
             shelf,
-            filter,
+            funnel,
             waits: waits,
           ),
           onOpen: widget.onCloseCard,
         ),
-      if (!filter.usual)
+      if (searches)
+        _search.sign(
+          words,
+          tracker,
+          list.project,
+          fold,
+          colour: filter.searches
+              ? Theme.of(context).colorScheme.primary
+              : null,
+        ),
+      if (!funnel.usual)
         BlockAction.sign(
           key: ValueKey(shelf.keyOf('tracker-filter-reset')),
           sign: const AgentMark(AgentSign.cross, size: 10),

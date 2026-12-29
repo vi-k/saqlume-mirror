@@ -376,18 +376,24 @@ enum AgentNotices {
         AppLanguage.Resolved.allCases.contains { text.hasPrefix(grantOpening(device: device, in: $0)) }
     }
 
-    /// A phone waited for is the session's.
-    static func grant(device: String, until: String, in language: AppLanguage.Resolved) -> String {
+    /// A phone waited for is the session's. With [ofSeveral] it was one of
+    /// the devices any one of which would do.
+    static func grant(
+        device: String, until: String, ofSeveral: Bool = false, in language: AppLanguage.Resolved
+    ) -> String {
         let opening = grantOpening(device: device, in: language)
         return switch language {
         case .en:
             opening + "\(until). "
                 + "Call take_device for it to keep it; otherwise it goes to the next in line. "
+                + (ofSeveral ? "Of the devices you named you wait for the others no more. " : "")
                 + "If you hold another device and run nothing on it now, call drop_device for that one."
         case .ru:
             opening + "\(until). "
                 + "Чтобы оставить его за собой, вызови для него take_device; иначе он перейдёт "
-                + "следующему в очереди. Если держишь другое устройство и сейчас на нём ничего "
+                + "следующему в очереди. "
+                + (ofSeveral ? "Остальных устройств, которые ты назвал вместе с ним, ты больше не ждёшь. " : "")
+                + "Если держишь другое устройство и сейчас на нём ничего "
                 + "не идёт, отпусти его: drop_device."
         }
     }

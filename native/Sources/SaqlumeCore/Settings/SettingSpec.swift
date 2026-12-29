@@ -62,17 +62,28 @@ enum SettingKind: Equatable, Sendable {
     case text(Int)
     /// A whole number of the range, so far apart from its lower end.
     case steps(ClosedRange<Int>, by: Int)
-    /// The parts of something by their names, one with `-` before it hidden;
-    /// `ordered` when the owner says what order they stand in.
-    case parts([String], ordered: Bool)
+    /// The parts of something by their names, in the order the owner says, one
+    /// with `-` before it hidden.
+    case parts([String])
     /// The rows of the charts, top to bottom, each its number and the charts
     /// at its left and right: `1 processor memory`, `-4 none none` a hidden
     /// one. `rows` are those that ship.
     case chartRows(charts: [String], rows: [String])
+    /// Logins of Claude by the names Saqlume calls them (`ClaudeLogin`),
+    /// `sharedLogin` the one with no folder of its own.
+    case logins
+    /// The colours of what the owner can paint. A session names those it
+    /// changes alone, the file and the window all of them.
+    case colours(SettingColours)
     /// Keys pressed together (`Shortcut`), or none.
     case shortcut(linux: Bool)
 
     static let noChart = "none"
+    /// No folder has a slash in its name, so no other login is called this:
+    /// `shared` could be `~/.claude-shared`.
+    static let sharedLogin = "/shared"
+    private static let longestLogin = 40
+    private static let mostLogins = 100
 
     /// `value` as this setting keeps it; nil when it may not be that.
     func taking(_ value: SettingValue) -> SettingValue? {
@@ -85,16 +96,20 @@ enum SettingKind: Equatable, Sendable {
         case let (.text(longest), .text(text)): text.count <= longest ? value : nil
         case let (.steps(range, step), .integer(number)):
             range.contains(number) && (number - range.lowerBound).isMultiple(of: step) ? value : nil
-        case let (.parts(names, ordered), .list(words)):
-            Self.whole(words, as: ordered ? .theirs : .shipped, shipped: names) { names.contains($0) ? $0 : nil }
+        case let (.parts(names), .list(words)):
+            Self.whole(words, shipped: names) { names.contains($0) ? $0 : nil }
         case let (.chartRows(charts, rows), .list(words)):
-            Self.whole(words, as: .theirs, shipped: rows) { row in
+            Self.whole(words, shipped: rows) { row in
                 let said = row.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
                 guard said.count == 3, said[1...].allSatisfy({ $0 == Self.noChart || charts.contains($0) }) else {
                     return nil
                 }
                 return rows.contains { Self.name(of: $0) == said[0] } ? said[0] : nil
             }
+        case let (.logins, .list(words)):
+            words.count <= Self.mostLogins && Set(words).count == words.count && words.allSatisfy(Self.isLogin)
+                ? value : nil
+        case let (.colours(colours), .list(words)): colours.kept(words).map(SettingValue.list)
         case let (.shortcut(linux), .text(text)): Shortcut.taking(text, linux: linux).map(SettingValue.text)
         default: nil
         }
@@ -109,13 +124,17 @@ enum SettingKind: Equatable, Sendable {
         case let .choice(options): "one of " + options.map { SettingValue.text($0).literal }.joined(separator: ", ")
         case let .text(longest): "text of at most \(longest) characters"
         case let .steps(range, step): "a whole number from \(range.lowerBound) to \(range.upperBound) in steps of \(step)"
-        case let .parts(names, ordered):
-            "a list of strings, each of these once" + (ordered ? " in the order they stand" : "")
-                + ", with - before one that is hidden: " + names.joined(separator: ", ")
+        case let .parts(names):
+            "a list of strings, each of these once in the order they stand, with - before one that is hidden: "
+                + names.joined(separator: ", ")
         case let .chartRows(charts, rows):
             "a list of \(rows.count) strings, the rows from top to bottom, each \"number left right\" with every "
                 + "number from 1 to \(rows.count) once and - before it when the row is hidden; left and right are "
                 + "\(Self.noChart) or one of " + charts.joined(separator: ", ")
+        case .logins:
+            "a list of strings, each the name of a login once, such as c1; \(Self.sharedLogin) is the one a program "
+                + "signs in with when it names none"
+        case let .colours(colours): colours.allowed
         case let .shortcut(linux): Shortcut.allowed(linux: linux)
         }
     }
@@ -135,7 +154,7 @@ enum SettingKind: Equatable, Sendable {
         guard case let .list(words) = value else { return [] }
         let named = Set(words.map(Self.name))
         return switch self {
-        case let .parts(names, _): names.filter { !named.contains($0) }
+        case let .parts(names): names.filter { !named.contains($0) }
         case let .chartRows(_, rows): rows.map(Self.name).filter { !named.contains($0) }
         default: []
         }
@@ -145,19 +164,22 @@ enum SettingKind: Equatable, Sendable {
 
     var isList: Bool {
         switch self {
-        case .parts, .chartRows: true
+        case .parts, .chartRows, .logins, .colours: true
         default: false
         }
     }
 
-    private enum Order { case theirs, shipped }
+    private static func isLogin(_ name: String) -> Bool {
+        name == sharedLogin || (1...longestLogin).contains(name.count) && !name.contains("/")
+            && !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+    }
 
     /// `words` with each of `shipped` once: one they leave out stands at its
     /// own place as it ships, so a part a later version brings appears where
     /// it does for everybody. Nil when one is told twice or not known: `name`
     /// says whose word it is, the `-` before it taken off.
     private static func whole(
-        _ words: [String], as order: Order, shipped: [String], name: (String) -> String?
+        _ words: [String], shipped: [String], name: (String) -> String?
     ) -> SettingValue? {
         var kept: [(name: String, word: String)] = []
         for word in words {
@@ -168,9 +190,6 @@ enum SettingKind: Equatable, Sendable {
         let names = shipped.map(Self.name)
         for (index, known) in names.enumerated() where !kept.contains(where: { $0.name == known }) {
             kept.insert((known, shipped[index]), at: min(index, kept.count))
-        }
-        if order == .shipped {
-            kept.sort { (names.firstIndex(of: $0.name) ?? 0) < (names.firstIndex(of: $1.name) ?? 0) }
         }
         return .list(kept.map(\.word))
     }

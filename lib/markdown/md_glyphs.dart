@@ -41,6 +41,13 @@ typedef MdFrameInks = ({
   Color asking,
 });
 
+/// A highlighter's yellow, the console's bright one, half through on the
+/// light ground and a third on the dark: a line lit ([MdPaint.flash]), and
+/// what the search of the tracker's blocks found in a row (`TrackerFound`).
+Color mdHighlighter(Brightness brightness) =>
+    consoleTheme(Brightness.dark).brightYellow
+        .withValues(alpha: brightness == Brightness.light ? 0.5 : 0.3);
+
 /// How far a time is from its words towards the console's ground: as far
 /// as an answer's time, in [ClaudeTheme.inactive], is from the console's
 /// text. «разница между цветом текста и цветом времени должна быть как
@@ -235,13 +242,11 @@ final class MdPaint {
       );
 
   /// What a lit line is lit with at its brightest ([RenderMdGrid.flash]):
-  /// the console's bright yellow, a highlighter's, half through on the
-  /// light ground and a third on the dark. The window's green was lost
+  /// a highlighter's yellow ([mdHighlighter]). The window's green was lost
   /// among History's tasks and steps, which are drawn in it: «сделай цвет
   /// зажигания - жёлтый. зеленый сечас теряется среди сводки» (the owner,
   /// 2026-11-18).
-  late final flash = consoleTheme(Brightness.dark).brightYellow
-      .withValues(alpha: brightness == Brightness.light ? 0.5 : 0.3);
+  late final flash = mdHighlighter(brightness);
 
   /// The ground of a line added since the file's last commit
   /// ([MdDiffMarks]): VS Code's `diffEditor.insertedLineBackground`, as

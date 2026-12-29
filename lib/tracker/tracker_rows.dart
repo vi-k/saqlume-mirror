@@ -23,6 +23,7 @@ import '../panel/compact_block.dart';
 import '../panel/hover_card.dart' show HoverCardSurface;
 import '../panel/side_fit.dart' show FitRows;
 import '../shared/row_parts.dart';
+import '../shared/window_measure.dart';
 import '../window/window_controller.dart';
 import '../window/window_layout.dart' show WindowLayout;
 import 'task_send.dart';
@@ -31,6 +32,7 @@ import 'tracker_card.dart';
 import 'tracker_comments_first.dart';
 import 'tracker_field_line.dart';
 import 'tracker_filter.dart';
+import 'tracker_found.dart';
 import 'tracker_item_block.dart' show trackerItemBlock;
 import 'tracker_model.dart';
 import 'tracker_offers.dart';
@@ -40,7 +42,7 @@ import 'tracker_release_parts.dart';
 import 'tracker_review_bar.dart' show trackerReviewRowLine;
 import 'tracker_row_entries.dart';
 import 'tracker_row_parts.dart';
-import 'tracker_search.dart' show trackerArchiveNewestFirst;
+import 'tracker_search.dart' show TrackerSearch, trackerArchiveNewestFirst;
 import 'tracker_sessions.dart';
 import 'tracker_stage_actions.dart';
 import 'tracker_stage_pills.dart' show TrackerStageCells;
@@ -112,13 +114,15 @@ enum TrackerRowsView {
 /// 425): the kinds and the periods of its date fields [layout] keeps for
 /// it, none of the latter in the Archive ([trackerPeriodsOf]), the tags and
 /// words [book] keeps till the window quits. The periods are counted from
-/// [today], the machine's moment when null.
+/// [today], the machine's moment when null. With [words], those typed look
+/// for a release by the name its row says.
 TrackerFilter trackerFilterOf(
   WindowLayout layout,
   TrackerBook book,
   TrackerList list, {
   TrackerShelf shelf = TrackerShelf.backlog,
   DateTime? today,
+  AppLocalizations? words,
 }) => TrackerFilter(
   hiddenTypes: layout.trackerHiddenTypes[shelf.keyOf(list.project)] ?? const {},
   tags: book.tags(list.project, shelf: shelf),
@@ -131,6 +135,9 @@ TrackerFilter trackerFilterOf(
   dates: TrackerDateFields.of(list.workflow),
   workflow: list.workflow,
   today: today,
+  releaseName: words == null
+      ? null
+      : (release) => trackerReleaseName(words, release),
 );
 
 /// The order of [shelf]'s block of [project]'s tracker (tasks 136 and 425):
@@ -2423,10 +2430,18 @@ class _TrackerRowsState extends State<TrackerRows>
       _archiveByNumber,
       _rowOrder,
     ]),
-    builder: _rows,
+    builder: (context, _) =>
+        TrackerFound(typed: _typedWords, child: _rows(context)),
   );
 
-  Widget _rows(BuildContext context, Widget? _) {
+  /// The words typed into the search of the block the rows stand in: the
+  /// releases' has none.
+  String get _typedWords => switch (widget.view.shelf) {
+    final shelf? => _book.search(_project, shelf: shelf),
+    null => '',
+  };
+
+  Widget _rows(BuildContext context) {
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final list = widget.book.list(widget.project);
@@ -2564,6 +2579,7 @@ class _TrackerRowsState extends State<TrackerRows>
             widget.book,
             list,
             shelf: _shelf,
+            words: words,
           ),
           order: trackerRowOrderOf(widget.window.layout, list.project, _shelf),
           today: clock.now(),
@@ -3058,8 +3074,8 @@ class _TrackerRowsState extends State<TrackerRows>
                 ),
               ),
               SizedBox(
-                width: rowMarkWidth,
-                height: rowActionHeight,
+                width: WindowMeasure.of(context)(rowMarkWidth),
+                height: WindowMeasure.of(context)(rowActionHeight),
                 child: Center(
                   child: found
                       ? null
@@ -3093,7 +3109,7 @@ class _TrackerRowsState extends State<TrackerRows>
     required List<Widget> children,
   }) => Padding(
     key: ValueKey('$key-slot'),
-    padding: const EdgeInsets.only(top: 6),
+    padding: EdgeInsets.only(top: WindowMeasure.of(context).gap(6)),
     child: _hereKeyed(
       here: here,
       number: number,
@@ -3123,7 +3139,7 @@ class _TrackerRowsState extends State<TrackerRows>
     required Widget sliver,
   }) => SliverPadding(
     key: ValueKey('$key-slot'),
-    padding: const EdgeInsets.only(top: 6),
+    padding: EdgeInsets.only(top: WindowMeasure.of(context).gap(6)),
     sliver: _hereKeyed(
       here: here,
       number: number,
@@ -3203,12 +3219,17 @@ class _TrackerRowsState extends State<TrackerRows>
   /// a section of the Agents block: the pointer walking down an epic's tasks
   /// is on a row all the way, and the card open beside one does not go and
   /// come again at the next (the second review of task 260).
-  static const _inEpicRoom = EdgeInsets.fromLTRB(
-    sectionInset,
-    0,
-    sectionInset,
-    2,
-  );
+  static EdgeInsets _inEpicRoom(BuildContext context) =>
+      _rowRoom(context) + const EdgeInsets.symmetric(horizontal: sectionInset);
+
+  /// The air of a row over its words and under them, by the owner's density.
+  static EdgeInsets _rowRoom(BuildContext context) {
+    final measure = WindowMeasure.of(context);
+    return EdgeInsets.only(
+      top: measure.rowAirAbove,
+      bottom: measure.rowAirBelow,
+    );
+  }
 
   /// The heading of [epic], laid out as a task's row: its number, its title
   /// with the state on a pill beside the first line and the lead session under
@@ -3297,8 +3318,8 @@ class _TrackerRowsState extends State<TrackerRows>
                     ),
                   ),
                   SizedBox(
-                    width: rowMarkWidth,
-                    height: rowActionHeight,
+                    width: WindowMeasure.of(context)(rowMarkWidth),
+                    height: WindowMeasure.of(context)(rowActionHeight),
                     child: !foldable
                         ? null
                         : PlainPress(
@@ -3482,7 +3503,7 @@ class _TrackerRowsState extends State<TrackerRows>
     );
     final here = _isHere(list.project, release.number);
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
+      padding: EdgeInsets.only(top: WindowMeasure.of(context).gap(6)),
       child: _hereKeyed(
         here: here,
         number: release.number,
@@ -3722,7 +3743,7 @@ class _TrackerRowsState extends State<TrackerRows>
     final row = DecoratedBox(
       decoration: trackerLitRow(theme, lit: lit),
       child: Padding(
-        padding: inEpic ? _inEpicRoom : const EdgeInsets.only(bottom: 2),
+        padding: inEpic ? _inEpicRoom(context) : _rowRoom(context),
         child: _RowPress(
           key: ValueKey('tracker-words-${item.number}'),
           onTap: () => widget.onOpen(item.number),
@@ -4196,11 +4217,11 @@ class _TrackerRowsState extends State<TrackerRows>
     );
   }
 
-  /// The values of the fields of task [number] of [type] marked to show in
-  /// its row (task 425), among [values], in the order its type declares
-  /// them, a ` · ` between: one line under its title, as small and quiet as
-  /// its tags, cut short at its end; a number of it that opens a page takes a
-  /// press ([TrackerFieldLine]), the rest is the row's. A value that does
+  /// The values of the important fields of task [number] of [type] (tasks
+  /// 425 and 599), among [values], in the order its type declares them, a
+  /// ` · ` between: under its title, as small and quiet as its tags, on as
+  /// many lines as they take, so that every one the owner marked shows; a
+  /// number among them that opens a page takes a press ([TrackerFieldLine]), the rest is the row's. A value that does
   /// not do for its field stands as written, quieter, after a warning. None
   /// when none has a value: the row is as it was.
   Widget? _fieldLine(
@@ -4216,7 +4237,7 @@ class _TrackerRowsState extends State<TrackerRows>
       _book.list(_project)?.workflow,
       type,
       values,
-      rowOnly: true,
+      importantOnly: true,
       epic: epic,
     );
     if (shown.isEmpty) return null;
@@ -4227,12 +4248,12 @@ class _TrackerRowsState extends State<TrackerRows>
     )?.copyWith(color: trackerQuiet(theme, tint));
     final quiet = trackerQuiet(theme, tint);
     final today = clock.now();
+    final search = TrackerSearch(_typedWords);
     return Padding(
       padding: const EdgeInsets.only(top: 1),
       child: TrackerFieldLine(
         textKey: ValueKey('tracker-fields-$number'),
         onAddress: widget.onAddress,
-        maxLines: 1,
         style: style,
         spans: (linked) => [
           for (final (index, (:field, :reading)) in shown.indexed) ...[
@@ -4250,8 +4271,13 @@ class _TrackerRowsState extends State<TrackerRows>
                 ),
               ),
               TextSpan(
-                text: reading.raw,
                 style: TextStyle(color: quiet.withValues(alpha: 0.75)),
+                children: trackerFoundSpans(
+                  reading.raw,
+                  search.inField(field, reading.raw, raw: true),
+                  brightness: theme.brightness,
+                  ink: theme.colorScheme.onSurface,
+                ),
               ),
             ] else
               ...linked(
@@ -4418,7 +4444,7 @@ class _TrackerRowsState extends State<TrackerRows>
     );
     final says = trackerEpicPillWords(words, TrackerEpicState.closed);
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
+      padding: EdgeInsets.only(top: WindowMeasure.of(context).gap(6)),
       child: _TrackerArchivedRow(
         key: ValueKey('tracker-archived-release-${row.number}'),
         onTap: () => widget.onOpen(row.number),
@@ -4571,8 +4597,8 @@ class _TrackerArchivedRowState extends State<_TrackerArchivedRow> {
       decoration: trackerLitRow(theme, lit: _lit),
       child: Padding(
         padding: widget.inEpic
-            ? _TrackerRowsState._inEpicRoom
-            : const EdgeInsets.only(bottom: 2),
+            ? _TrackerRowsState._inEpicRoom(context)
+            : _TrackerRowsState._rowRoom(context),
         child: widget.child,
       ),
     );

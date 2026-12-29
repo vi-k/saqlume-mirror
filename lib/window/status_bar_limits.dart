@@ -18,7 +18,9 @@ import '../panel/hover_card.dart'
 import '../shared/charts/metric_chart.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show CopiedAsWritten;
+import '../shared/window_measure.dart' show measuredTheme;
 import 'status_bar.dart' show WindowStatusBar, statusBarQuiet;
+import 'status_bar_row.dart' show StatusBarRow;
 
 /// The logins whose limits the window's status bar shows, read at [now], in
 /// the helper's order (the shared login first, then by alias): every login
@@ -463,7 +465,7 @@ final class _StatusBarCardState extends State<StatusBarCard> {
 
   /// While the card is open, after each frame: the card goes with its item
   /// once the item is no longer painted, as a login the bar has no room for
-  /// any more ([WholeItemsRow]) — with the pointer on the card, nothing else
+  /// any more ([StatusBarRow]) — with the pointer on the card, nothing else
   /// would close it.
   void _watchItem() {
     SchedulerBinding.instance.addPostFrameCallback((_) {
@@ -533,9 +535,12 @@ final class _StatusBarCardState extends State<StatusBarCard> {
       info.childPaintTransform,
       Offset.zero & info.childSize,
     );
-    final panel = Theme.of(context).brightness == Brightness.dark
-        ? saqlumeDarkTheme
-        : saqlumeTheme;
+    final panel = measuredTheme(
+      context,
+      Theme.of(context).brightness == Brightness.dark
+          ? saqlumeDarkTheme
+          : saqlumeTheme,
+    );
     return Theme(
       data: panel,
       child: CustomSingleChildLayout(

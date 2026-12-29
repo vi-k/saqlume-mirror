@@ -175,7 +175,7 @@ void main() {
         trackerTypeJson(
           'post',
           fields: [
-            trackerFieldJson('day', 'date', name: 'Day out', row: true),
+            trackerFieldJson('day', 'date', name: 'Day out', important: true),
             trackerFieldJson('time', 'text', name: 'Hour'),
             trackerFieldJson('linkedin-day', 'date', name: 'LinkedIn day'),
             trackerFieldJson(

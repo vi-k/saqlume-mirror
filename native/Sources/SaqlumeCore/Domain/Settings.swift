@@ -96,7 +96,9 @@ struct AgentSectionChoice: Codable, Equatable, Sendable {
 ///
 /// The colour is a key of the panel's set (`red`, `sea`, …) rather than
 /// a colour: the theme picks the shade, and his choice outlives a new one.
-/// The helper never reads it.
+/// Since task 565 the settings file keeps them (`SectionColours`), and these
+/// are what the panel is told of it; the state has a copy for an earlier
+/// version to find.
 struct SectionColourEntry: Codable, Equatable, Sendable {
     let name: String
     let colour: String
@@ -612,6 +614,12 @@ struct Settings: Codable, Equatable, Sendable {
         settings.sectionColours.removeAll { $0.name == name }
         guard let colour else { return settings }
         settings.sectionColours.append(SectionColourEntry(name: name, colour: colour))
+        return settings
+    }
+
+    func withSectionColours(_ colours: [SectionColourEntry]) -> Settings {
+        var settings = self
+        settings.sectionColours = colours
         return settings
     }
 

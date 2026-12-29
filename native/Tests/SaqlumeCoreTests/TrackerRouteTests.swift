@@ -20211,7 +20211,7 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         try Self.put(
-            "# Post\n\n### Day {field: day, date, row}\n\n## Draft {id: draft}\nWrite.\n\n## Out {id: out, gate}\nPublish.\n",
+            "# Post\n\n### Day {field: day, date, important}\n\n## Draft {id: draft}\nWrite.\n\n## Out {id: out, gate}\nPublish.\n",
             Self.typeFile(project, "post"))
         try Self.put(TrackerTypedProject.list("post feature"), Self.projectWorkflow(project))
         try await Self.owner(
@@ -20567,7 +20567,7 @@ extension TrackerRouteTests {
         try """
             <!-- saqlume-workflow: extends -->
             # Epic
-            ### Tickets {field: tickets, text, row}
+            ### Tickets {field: tickets, text, important}
             - TT-{n}: https://jira.example/browse/TT-{n}
 
             """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)

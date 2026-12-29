@@ -612,20 +612,20 @@ final class TrackerWorkflowMarkdownTests: XCTestCase {
         let file = try TrackerTypeFile.parse(typeFile, key: post).get()
         guard case .full(let workflow) = file.document else { return XCTFail("not a full file") }
         let owned = TrackerTypeField(
-            key: "note", name: "Заметка", kind: .text, options: [], row: false, owner: true,
+            key: "note", name: "Заметка", kind: .text, options: [], important: false, owner: true,
             hint: "", line: 0)
         let fields = file.fields + [owned]
         for language in AppLanguage.Resolved.allCases {
             let text = TrackerWorkflowMarkdown.typeSection(
                 name: "Пост", key: post, from: [nil], intro: file.intro, fields: fields,
                 cycle: workflow.cycles[.task], problem: nil, language: language)
-            XCTAssertTrue(text.contains("### День выхода {field: day, date, row}\n"), text)
-            XCTAssertTrue(text.contains("### Каналы {field: channels, choices, row}\n- ru: ru\n"), text)
+            XCTAssertTrue(text.contains("### День выхода {field: day, date, important}\n"), text)
+            XCTAssertTrue(text.contains("### Каналы {field: channels, choices, important}\n- ru: ru\n"), text)
             XCTAssertTrue(text.contains("{field: note, text, owner}"), text)
             let read = try TrackerTypeFile.parse(text, key: post).get()
             func shape(_ field: TrackerTypeField) -> [String] {
                 [
-                    field.key, field.name, field.kind.rawValue, "\(field.options)", "\(field.row)", "\(field.owner)",
+                    field.key, field.name, field.kind.rawValue, "\(field.options)", "\(field.important)", "\(field.owner)",
                     field.hint,
                 ]
             }

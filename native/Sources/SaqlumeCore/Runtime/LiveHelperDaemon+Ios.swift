@@ -115,7 +115,7 @@ extension LiveHelperDaemon {
     /// is what the next refusal from Flutter has to be read against.
     private func xcodeFacts(about udids: [String]) async -> [String: XcodeDeviceFacts] {
         guard !udids.isEmpty else { return [:] }
-        let coreDevice = dependencies.coreDevice
+        let (coreDevice, moment) = (dependencies.coreDevice, dependencies.clock())
         let asked = await Self.awayFromActor { Result { try coreDevice.coreDeviceListing() } }
         let everything: [String: XcodeDeviceFacts]
         switch asked {
@@ -123,8 +123,7 @@ extension LiveHelperDaemon {
             everything = said.facts
             // Beside the cached answer, for the phone lease: one more name of
             // each iPhone, read from the question already asked.
-            deviceLeaseState.noteCoreDeviceIdentifiers(said.identifiers)
-            deviceLeaseState.noteCoreDeviceSpellings(said.spellings)
+            deviceLeaseState.note(said, at: moment)
             xcodeUnreadable = false
         case let .failure(error):
             if case CoreDeviceFailure.noXcode = error { return [:] }

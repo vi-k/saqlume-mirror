@@ -53,7 +53,6 @@ void main() {
       addTearDown(world.cleanUp);
       final conductor = ConsoleConductor(
         runtime: world.runtime(clock: () => DateTime.utc(2026, 12, 27)),
-        limit: 10,
       );
       final terminal = conductor.openTerminal('/Users/owner');
       unawaited(

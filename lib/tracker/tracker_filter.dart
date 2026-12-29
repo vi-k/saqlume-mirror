@@ -244,6 +244,7 @@ final class TrackerFilter {
     this.dates = TrackerDateFields.none,
     this.workflow,
     this.today,
+    this.releaseName,
   });
 
   final Set<TrackerTypeKey?> hiddenTypes;
@@ -263,6 +264,11 @@ final class TrackerFilter {
   /// The moment the periods are counted from; the machine's when null.
   final DateTime? today;
 
+  /// The name a release's row says, which the words typed look for: one
+  /// with no title is titled by the helper after its folder, and the row
+  /// says «Release 9» (`trackerReleaseName`). None, the title.
+  final String Function(TrackerItem release)? releaseName;
+
   /// Whether it hides nothing: every kind, no tag and no words.
   bool get usual => !narrows;
 
@@ -272,13 +278,27 @@ final class TrackerFilter {
   bool get narrows =>
       hiddenTypes.isNotEmpty ||
       tags.isNotEmpty ||
-      search.trim().isNotEmpty ||
+      searches ||
       hiddenPeriods.values.any((periods) => periods.isNotEmpty);
 
   /// Whether it looks for tasks, by words typed or a tag ticked: what it
   /// finds shows in an epic's folded sections too (task 525). A kind or a
   /// period hidden looks for none and opens no section.
-  bool get finds => tags.isNotEmpty || search.trim().isNotEmpty;
+  bool get finds => tags.isNotEmpty || searches;
+
+  /// Whether words are typed.
+  bool get searches => search.trim().isNotEmpty;
+
+  /// The same choice with no words typed: what the funnel alone hides.
+  TrackerFilter get withoutWords => TrackerFilter(
+    hiddenTypes: hiddenTypes,
+    tags: tags,
+    hiddenPeriods: hiddenPeriods,
+    dates: dates,
+    workflow: workflow,
+    today: today,
+    releaseName: releaseName,
+  );
 
   /// Whether a live task [item] is shown.
   bool shows(TrackerItem item) =>
@@ -295,10 +315,27 @@ final class TrackerFilter {
   /// its title or a field of its own (task 492). A tag ticked, a kind or a
   /// period hidden is about tasks, and leaves it to them.
   bool findsEpic(int number, String title, Map<String, String> fields) =>
-      search.trim().isNotEmpty &&
+      searches &&
       tags.isEmpty &&
       hiddenTypes.isEmpty &&
       _periods.isEmpty &&
+      _wordsFind(number, title, fields);
+
+  /// Whether an epic or a release waiting for the owner itself stands in In
+  /// progress though none of its tasks is shown: a period hidden is about
+  /// tasks and leaves it (task 448), words typed look for it as for any
+  /// other (task 596).
+  bool showsWaiting(TrackerItem item) =>
+      !searches ||
+      _wordsFind(
+        item.number,
+        item.isRelease ? releaseName?.call(item) ?? item.title : item.title,
+        item.fields,
+      );
+
+  /// Whether the words typed find the epic or the release of [number] and
+  /// [title] with [fields].
+  bool _wordsFind(int number, String title, Map<String, String> fields) =>
       TrackerSearch(search).finds(
         number: number,
         title: title,
@@ -344,7 +381,8 @@ final class TrackerFilter {
   }
 
   /// The owner's choice alone: [dates], [workflow] and [today] are what it
-  /// reads the fields by, which a list read again or a new day changes.
+  /// reads the fields by, which a list read again or a new day changes, and
+  /// [releaseName] the words of the window's language.
   @override
   bool operator ==(Object other) {
     if (other is! TrackerFilter ||

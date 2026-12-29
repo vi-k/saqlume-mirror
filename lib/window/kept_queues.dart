@@ -7,8 +7,9 @@ import '../panel/blocks/section_colours.dart';
 /// the order they stand in, the colours he gave them and those he folded.
 ///
 /// The window's own rather than the helper's, where the sections of the agents
-/// have theirs: nobody else reads it, a press needs no answer, and the names of
-/// branches come without end while the helper's settings hold 16 KB.
+/// have theirs: a press needs no answer, and the names of branches come without
+/// end while the helper's settings hold 16 KB. The colours stand in the
+/// settings file too, for a session to change (task 565).
 @immutable
 final class KeptQueues {
   const KeptQueues([this.projects = const {}]);
@@ -93,6 +94,12 @@ final class ProjectQueues {
         if (key != name) key: value,
       name: ?hue,
     }),
+    folded: folded,
+  );
+
+  ProjectQueues withColours(Map<String, SectionHue> colours) => ProjectQueues(
+    order: order,
+    colours: Map.unmodifiable(colours),
     folded: folded,
   );
 

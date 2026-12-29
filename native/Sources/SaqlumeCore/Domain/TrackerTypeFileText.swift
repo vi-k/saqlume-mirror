@@ -72,11 +72,11 @@ enum TrackerTypeFileText {
                 "Ключ design — этап, чьё решение проходит ревью до ворот; build — этап, с которого ревью",
                 "считает начало работы. Этапу без такого смысла дай другой ключ.",
                 "Поля задачи — разделы ### под заголовком #, до этапов, например:",
-                "### День выхода {field: day, date, row}",
+                "### День выхода {field: day, date, important}",
                 "Вид — date (день), choice (один из списка), choices (несколько из списка) или text",
                 "(строка до 200 знаков). У choice и choices под заголовком строки вариантов - ключ: название;",
-                "остальные строки — подсказка сессии. row — значение видно в ряду задачи, owner — правит",
-                "только владелец.",
+                "остальные строки — подсказка сессии. important — значение видно на вкладке и в ряду задачи,",
+                "owner — правит только владелец.",
                 "-->",
             ]
         case .en:
@@ -93,11 +93,11 @@ enum TrackerTypeFileText {
                 "The key design is a stage whose decision is reviewed before its gate; build, the stage review",
                 "counts the start of the work from. Give a stage without that meaning another key.",
                 "A task's fields are ### sections under the # heading, before the stages, for example:",
-                "### Release day {field: day, date, row}",
+                "### Release day {field: day, date, important}",
                 "The kind is date (a day), choice (one of a list), choices (some of a list) or text (a line",
                 "of up to 200 characters). Under a choice or choices heading, lines of options - key: name;",
-                "the other lines are a hint to the session. row shows the value in the task's row, owner",
-                "lets the owner alone set it.",
+                "the other lines are a hint to the session. important shows the value on the task's tab and in",
+                "its row, owner lets the owner alone set it.",
                 "-->",
             ]
         }

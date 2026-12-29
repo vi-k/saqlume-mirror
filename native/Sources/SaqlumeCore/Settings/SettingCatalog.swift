@@ -58,7 +58,7 @@ struct SettingCatalog: Sendable {
     func numbers(of key: String) -> [String] { numbersOf[key] ?? [] }
 
     static let all: [SettingSpec] =
-        runs + sleep + general + ofHelper + incidents + incidentNumbers + ofTheOwner + ofWindow
+        runs + sleep + general + ofHelper + [SectionColours.spec] + incidents + incidentNumbers + ofTheOwner + ofWindow
             + ofWindowValues + shortcuts
 
     private static let runs: [SettingSpec] = [

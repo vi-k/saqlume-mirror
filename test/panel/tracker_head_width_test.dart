@@ -19,9 +19,11 @@ import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/block_fold.dart';
 import 'package:saqlume/panel/block_menu.dart';
 import 'package:saqlume/panel/blocks/tracker_backlog_block.dart';
+import 'package:saqlume/panel/blocks/tracker_working_block.dart';
 import 'package:saqlume/panel/compact_block.dart' show panelSidePadding;
 import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -88,12 +90,14 @@ void main() {
   /// Twelve open tasks, three of them bugs: the bugs hidden, the heading
   /// says «скрыто 3», and every sign of the heading stands.
   /// The heading of a block [width] points wide, less its sides unless
-  /// said.
-  Future<void> pumpHeading(
+  /// said. [working], the In progress block's: all twelve at work but the
+  /// three, which wait for the owner.
+  Future<TrackerBook> pumpHeading(
     WidgetTester tester,
     Locale locale, {
     double width = 260.0 - 2 * panelSidePadding,
     bool offersTall = false,
+    bool working = false,
   }) async {
     final helper = FakeHelper();
     final list = {
@@ -108,7 +112,11 @@ void main() {
             'is_epic': false,
             'epic': null,
             'title': 'Task $number',
-            'status': 'open',
+            'status': !working
+                ? 'open'
+                : number <= 3
+                ? 'review'
+                : 'working',
             'order': number * 1024,
             'created': '2026-11-19 10:00',
             'closed': null,
@@ -170,15 +178,26 @@ void main() {
                       child: BlockFold(
                         folded: false,
                         onFold: ({required folded}) {},
-                        sign: blockSign(CompactBlockKind.trackerBacklog),
-                        onTall: offersTall ? ({required tall}) {} : null,
-                        child: TrackerBacklogBlock(
-                          shown: shownProject,
-                          window: window,
-                          ignore: ignore,
-                          links: links,
-                          tracker: tracker,
+                        sign: blockSign(
+                          working
+                              ? CompactBlockKind.trackerWorking
+                              : CompactBlockKind.trackerBacklog,
                         ),
+                        onTall: offersTall ? ({required tall}) {} : null,
+                        child: working
+                            ? TrackerWorkingBlock(
+                                shown: shownProject,
+                                window: window,
+                                links: links,
+                                tracker: tracker,
+                              )
+                            : TrackerBacklogBlock(
+                                shown: shownProject,
+                                window: window,
+                                ignore: ignore,
+                                links: links,
+                                tracker: tracker,
+                              ),
                       ),
                     ),
                   ],
@@ -190,6 +209,41 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    return tracker;
+  }
+
+  // Task 596: a count by the magnifier or a cross of its own pushed the
+  // block's name out of a panel of 260 points, so words typed light the
+  // magnifier and move nothing.
+  for (final locale in AppLocalizations.supportedLocales) {
+    testWidgets('the heading of In progress fits 260 points, words typed or '
+        'not, ${locale.languageCode}', (tester) async {
+      final tracker = await pumpHeading(tester, locale, working: true);
+      final words = lookupAppLocalizations(locale);
+      final waiting = find.text(words.trackerWorkingWaiting(3));
+      final name = find.text(words.trackerWorkingBlock(12));
+      final signs = [
+        find.byKey(const Key('tracker-search@working')),
+        find.byKey(const Key('tracker-working-waiting')),
+        find.byKey(const ValueKey('block-fold')),
+      ];
+      List<Rect> places() => [
+        for (final one in [name, waiting, ...signs]) tester.getRect(one),
+      ];
+      final before = places();
+      for (final said in [name, waiting]) {
+        final paragraph = tester.renderObject<RenderParagraph>(said);
+        expect(
+          paragraph.size.width,
+          greaterThanOrEqualTo(paragraph.getMaxIntrinsicWidth(0)),
+        );
+      }
+      expect(before[1].right, lessThanOrEqualTo(before[2].left));
+
+      tracker.setSearch(project, 'Task 1', shelf: TrackerShelf.working);
+      await tester.pumpAndSettle();
+      expect(places(), before);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
 
   // Task 521: a side of 260 points has room for the button that makes the

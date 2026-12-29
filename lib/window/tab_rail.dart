@@ -9,6 +9,7 @@ import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_carry.dart';
 import '../shared/app_buttons.dart' show PlainPress;
+import '../shared/window_measure.dart';
 import 'panel_tab.dart';
 
 /// The column of buttons at the window's right edge, one per tab of the
@@ -289,7 +290,7 @@ class _TabButton extends StatelessWidget {
           act: Act(OwnerAction.panelTabPress, what: tab, on: !open),
           onPressed: onPress,
           child: SizedBox(
-            height: TabRail._height,
+            height: WindowMeasure.of(context)(TabRail._height),
             child: Stack(
               children: [
                 Positioned.fill(

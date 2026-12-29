@@ -15,6 +15,7 @@ import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueColour;
 import '../shared/app_buttons.dart' show PlainPress;
+import '../shared/window_measure.dart';
 import 'routine_rule_choice.dart';
 import 'tracker_bar.dart';
 import 'tracker_edits.dart' show trackerLineDiff;
@@ -308,7 +309,7 @@ class TrackerRoutineBar extends StatelessWidget {
       if (close != null)
         MenuAnchor(
           style: panelMenuStyle(theme),
-          menuChildren: [
+          menuChildren: WindowSized.all([
             for (final status in [RoutineStatus.done, RoutineStatus.dropped])
               MenuItemButton(
                 key: ValueKey('tracker-periodic-close-${status.wire}'),
@@ -316,7 +317,7 @@ class TrackerRoutineBar extends StatelessWidget {
                 onPressed: () => close(status),
                 child: Text(words.trackerRoutineCloseAs(status.wire)),
               ),
-          ],
+          ]),
           builder: (context, menu, _) => TrackerBarButton(
             key: const ValueKey('tracker-periodic-close'),
             tip: words.trackerRoutineClose,

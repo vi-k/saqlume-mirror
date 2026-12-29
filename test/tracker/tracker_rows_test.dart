@@ -61,6 +61,7 @@ import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_helper.dart';
+import '../support/found_words.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
 import '../support/snapshot_fixtures.dart';
@@ -195,6 +196,7 @@ Map<String, Object?> _list(
 /// unless [kind] says otherwise.
 Map<String, Object?> _archived(
   int number, {
+  String? title,
   String kind = 'task',
   int? epic,
   String? type = 'feature',
@@ -205,7 +207,7 @@ Map<String, Object?> _archived(
   'number': number,
   'kind': kind,
   'status': kind == 'task' ? 'done' : null,
-  'title': 'Old $number',
+  'title': title ?? 'Old $number',
   'epic': epic,
   'path': '$number-old',
   'created': '2026-11-01T10:00:00+05:00',
@@ -5573,8 +5575,8 @@ void main() {
     });
   });
 
-  // The fields of a type (task 425): the values of the fields marked `row`
-  // on a line of their own under the title, over the tags.
+  // The fields of a type (task 425): the values of the important
+  // fields under the title, over the tags.
   group('fields', () {
     // Tuesday, 22 December 2026, the sheet's today.
     final today = DateTime(2026, 12, 22, 9);
@@ -5586,7 +5588,7 @@ void main() {
           name: 'Post',
           stages: ['design', 'build', 'acceptance'],
           fields: [
-            trackerFieldJson('day', 'date', name: 'Day out', row: true),
+            trackerFieldJson('day', 'date', name: 'Day out', important: true),
             trackerFieldJson('time', 'text', name: 'Hour'),
             trackerFieldJson(
               'channels',
@@ -5594,7 +5596,7 @@ void main() {
               name: 'Channels',
               options: ['ru', 'en', 'linkedin'],
               names: {'linkedin': 'LinkedIn'},
-              row: true,
+              important: true,
             ),
           ],
         ),
@@ -5661,7 +5663,7 @@ void main() {
               trackerFieldJson(
                 'mr',
                 'text',
-                row: true,
+                important: true,
                 links: {
                   '!{n}': 'https://git.example/app/{n}',
                   'api!{n}': 'https://git.example/api/{n}',
@@ -5674,7 +5676,7 @@ void main() {
           trackerFieldJson(
             'tickets',
             'text',
-            row: true,
+            important: true,
             links: {'TT-{n}': 'https://jira.example/TT-{n}'},
           ),
         ],
@@ -5705,6 +5707,112 @@ void main() {
       expect(pages, hasLength(2));
     });
 
+    // Task 596: «можем ли мы подсвечивать найденный отрывок?».
+    for (final (view, status) in [
+      (TrackerRowsView.backlog, 'open'),
+      (TrackerRowsView.deferred, 'deferred'),
+      (TrackerRowsView.working, 'working'),
+      (TrackerRowsView.archive, 'done'),
+    ]) {
+      testWidgets('the search of ${view.name} lights what it found', (
+        tester,
+      ) async {
+        rowsView = view;
+        final archive = view == TrackerRowsView.archive;
+        final (:book, opened: _, added: _, :panel, cards: _) = await pumpRows(
+          tester,
+          [
+            if (!archive) ...[
+              _item(2, title: 'Courier 41', type: 'post', status: status),
+              _item(
+                41,
+                title: 'Plain',
+                type: 'post',
+                status: status,
+                fields: {'channels': 'linkedin', 'day': 'by courier'},
+              ),
+            ],
+          ],
+          workflow: workflow,
+          archive: archive ? _archive : null,
+          archived: [
+            if (archive) ...[
+              _archived(2, title: 'Courier 41', type: 'post'),
+              _archived(
+                41,
+                title: 'Plain',
+                type: 'post',
+                fields: {'channels': 'linkedin', 'day': 'by courier'},
+              ),
+            ],
+          ],
+        );
+        await tester.pumpAndSettle();
+        expect(foundWords(tester), isEmpty);
+        Future<List<String>> found(String typed) async {
+          book.setSearch(_project, typed, shelf: view.shelf!);
+          await tester.pumpAndSettle();
+          return foundWords(tester)..sort();
+        }
+
+        expect(await found('courier'), ['Courier', 'courier']);
+        expect(await found('41'), ['#41']);
+        expect(await found('LINK'), hasLength(1), reason: 'a field');
+        if (!archive) {
+          await mouseOver(tester, find.textContaining('Plain').first);
+          await tester.pumpAndSettle();
+          expect(panel.card, isNotNull);
+          expect(foundWords(tester), hasLength(1), reason: 'not on the card');
+        }
+        expect(await found(''), isEmpty);
+      });
+    }
+
+    // Task 599: «сколько человек выбрал, столько пусть и видит».
+    testWidgets('important fields past one line go on on the next', (
+      tester,
+    ) async {
+      final names = [for (var i = 0; i < 6; i++) 'field$i'];
+      await pumpRows(
+        tester,
+        [
+          _item(2, fields: {'field0': 'a value long enough'}),
+          _item(
+            3,
+            fields: {for (final name in names) name: 'a value long enough'},
+          ),
+        ],
+        workflow: {
+          ...workflow,
+          'types': [
+            trackerTypeJson(
+              'feature',
+              fields: [
+                for (final name in names)
+                  trackerFieldJson(name, 'text', important: true),
+              ],
+            ),
+          ],
+        },
+      );
+      final line = tester.getSize(_key('tracker-fields-2')).height;
+      expect(
+        tester.getSize(_key('tracker-fields-3')).height,
+        greaterThanOrEqualTo(2 * line),
+      );
+      expect(
+        tester
+            .renderObject<RenderParagraph>(
+              find.descendant(
+                of: _key('tracker-fields-3'),
+                matching: find.byType(RichText),
+              ),
+            )
+            .didExceedMaxLines,
+        isFalse,
+      );
+    });
+
     testWidgets('the field line stands above the tags', (tester) async {
       await withClock(Clock.fixed(today), () async {
         await pumpRows(tester, [
@@ -5717,7 +5825,7 @@ void main() {
       });
     });
 
-    testWidgets('a field without row stays out of the row', (tester) async {
+    testWidgets('a field not important stays out of the row', (tester) async {
       await withClock(Clock.fixed(today), () async {
         await pumpRows(tester, [
           _item(
@@ -5781,7 +5889,8 @@ void main() {
       });
     });
 
-    testWidgets('a narrow row ellipsizes the field line', (tester) async {
+    // Task 599: on the next line, not cut, as many fields as are important.
+    testWidgets('a narrow row wraps the fields', (tester) async {
       await withClock(Clock.fixed(today), () async {
         await pumpRows(
           tester,
@@ -5789,10 +5898,6 @@ void main() {
           workflow: workflow,
           width: 120,
         );
-        final line = tester.widget<Text>(_key('tracker-fields-2'));
-        expect(line.maxLines, 1);
-        expect(line.softWrap, isFalse);
-        expect(line.overflow, TextOverflow.ellipsis);
         expect(tester.takeException(), isNull);
         final paragraph = tester.renderObject<RenderParagraph>(
           find.descendant(
@@ -5800,7 +5905,11 @@ void main() {
             matching: find.byType(RichText),
           ),
         );
-        expect(paragraph.didExceedMaxLines, isTrue, reason: 'cut, not wrapped');
+        expect(
+          paragraph.didExceedMaxLines,
+          isFalse,
+          reason: 'wrapped, not cut',
+        );
       });
     });
   });

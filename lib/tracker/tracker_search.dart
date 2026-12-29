@@ -38,6 +38,9 @@ final _stamp = RegExp(
   r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$',
 );
 
+/// Where something found stands in a text, by its code units.
+typedef TrackerFoundPlace = ({int start, int end});
+
 /// What is typed into a search of the tracker, and what it finds, by the
 /// helper's rule (`TrackerSearch`), held to it by one table of cases,
 /// `protocol/fixtures/tracker-field-search.json` (task 492).
@@ -99,6 +102,43 @@ final class TrackerSearch {
       ).any((word) => word.toLowerCase().contains(_needle)),
     );
   }
+
+  /// Whether the number typed is [number] itself.
+  bool isNumber(int number) => _asked == number;
+
+  /// Where the words typed stand in [title]: everywhere they do, one after
+  /// another. A number typed is not looked for there.
+  List<TrackerFoundPlace> inTitle(String title) => _places(title);
+
+  /// Where what is typed stands in [shown], a value of [field] as a row
+  /// draws it; [raw], as written, the value being one that does not do. A
+  /// day is drawn in other words than it is searched by, and has none.
+  List<TrackerFoundPlace> inField(
+    TrackerTypeFieldDecl field,
+    String shown, {
+    bool raw = false,
+  }) {
+    if (_asked != null) {
+      final inText = _inText;
+      if (inText == null || field.kind != TrackerFieldKind.text) {
+        return const [];
+      }
+      return [
+        for (final match in inText.allMatches(shown))
+          (start: match.start, end: match.end),
+      ];
+    }
+    if (field.kind == TrackerFieldKind.date && !raw) return const [];
+    return _places(shown);
+  }
+
+  /// Small letters are as many as the text's: Dart makes one of each.
+  List<TrackerFoundPlace> _places(String text) => _needle.isEmpty
+      ? const []
+      : [
+          for (final match in _needle.allMatches(text.toLowerCase()))
+            (start: match.start, end: match.end),
+        ];
 
   /// The words of [value] of [field]: as written, and the names of the
   /// options it chose, which the window shows in place of their keys.

@@ -23,6 +23,58 @@ void main() {
     swapDeltaBytes: 0,
   );
 
+  /// Task 565: a week of lines ten minutes apart is a thousand of them.
+  group('the vertical lines go by how long the chart is', () {
+    final end = DateTime(2026, 8, 24, 9, 7);
+    ChartTimeGrid over(Duration span) => chartTimeGrid(end.subtract(span), end);
+
+    for (final (hours, step, emphasis) in [
+      (1, 10, 30),
+      (2, 10, 30),
+      (3, 30, null),
+      (6, 30, null),
+      (7, 120, null),
+      (24, 120, null),
+    ]) {
+      test('$hours h: every $step minutes', () {
+        final grid = over(Duration(hours: hours));
+        expect(grid.step, Duration(minutes: step));
+        expect(grid.emphasis?.inMinutes, emphasis);
+        expect(grid.marks, isEmpty);
+      });
+    }
+
+    test('two days: noon and midnight', () {
+      expect(over(const Duration(hours: 48)).marks, [
+        DateTime(2026, 8, 22, 12),
+        DateTime(2026, 8, 23),
+        DateTime(2026, 8, 23, 12),
+        DateTime(2026, 8, 24),
+      ]);
+    });
+
+    test('a week: every midnight, by the clock of the wall also where a day '
+        'of it is 23 or 25 hours long', () {
+      // In UTC no day is; with TZ=Europe/Berlin two of the year are.
+      var day = DateTime(2026);
+      final changes = <DateTime>[DateTime(2026, 8, 20)];
+      while (day.year == 2026) {
+        final next = DateTime(day.year, day.month, day.day + 1);
+        if (next.difference(day) != const Duration(hours: 24)) changes.add(day);
+        day = next;
+      }
+      for (final change in changes) {
+        final till = DateTime(change.year, change.month, change.day + 3, 9);
+        final marks = chartTimeGrid(
+          till.subtract(const Duration(days: 7)),
+          till,
+        ).marks;
+        expect(marks, hasLength(7), reason: '$change');
+        expect(marks.map((mark) => mark.hour), everyElement(0));
+      }
+    });
+  });
+
   /// The owner asked to read the level off the colour. fl_chart stretches a
   /// gradient over the box of the piece it paints, so the stops are placed
   /// from that piece's own range: a threshold above the range never shows, one
@@ -152,10 +204,7 @@ void main() {
       bucketSeconds: 60,
       buckets: [
         for (final minute in minutes)
-          bucketAt(
-            start.add(Duration(minutes: minute)).toIso8601String(),
-            10,
-          ),
+          bucketAt(start.add(Duration(minutes: minute)).toIso8601String(), 10),
       ],
     );
 
@@ -356,7 +405,11 @@ void main() {
         },
       );
 
-      expect(calm.gradient, isNull, reason: 'nothing changed, so nothing fades');
+      expect(
+        calm.gradient,
+        isNull,
+        reason: 'nothing changed, so nothing fades',
+      );
       expect(calm.color, const Color(0xFF00FF00));
 
       final pressed = MetricChart.overTime(
@@ -385,7 +438,10 @@ void main() {
       expect(gradient.stops!.first, 0);
       expect(gradient.stops!.last, 1);
       // The two critical buckets are one stretch, not two.
-      expect(gradient.colors.where((c) => c == MetricChart.hotColour).length, 2);
+      expect(
+        gradient.colors.where((c) => c == MetricChart.hotColour).length,
+        2,
+      );
     });
 
     test('a bucket from a helper too old to say is drawn as calm', () {

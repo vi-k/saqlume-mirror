@@ -10,7 +10,8 @@ extension LiveHelperDaemon {
     /// Assembles `Settings` out of the state and what the settings file says.
     func loadSettings(desk: SettingsDesk, files: HelperStateFile, logger: DiagnosticsLogger) async throws {
         if let state = try files.read() {
-            shared.set(settings: state.taking(await desk.values))
+            await moveSectionColours(of: state, desk: desk, logger: logger)
+            shared.set(settings: assembled(state, await desk.values))
             settingLocks = files.readLocks()
             // A setting this version no longer has is asked for by nobody.
             settingAsks.recall(settingLocks.waiting.filter { HelperSettings.field($0.key) != nil })
@@ -20,7 +21,8 @@ extension LiveHelperDaemon {
             return
         }
         guard let former = try files.readFormer() else {
-            let settings = shared.settings().taking(await desk.values)
+            await moveSectionColours(of: shared.settings(), desk: desk, logger: logger)
+            let settings = assembled(shared.settings(), await desk.values)
             shared.set(settings: settings)
             try files.write(settings, locks: settingLocks)
             await settleLocks(desk: desk, files: files)
@@ -28,6 +30,7 @@ extension LiveHelperDaemon {
         }
         shared.set(settings: former)
         settingsStayBehind = true
+        await moveSectionColours(of: former, desk: desk, logger: logger)
         await moveSettings(desk: desk, files: files, logger: logger)
     }
 
@@ -52,7 +55,7 @@ extension LiveHelperDaemon {
             let values = await desk.values
             // Another call may have done it meanwhile.
             guard settingsStayBehind else { return }
-            let settings = shared.settings().taking(values)
+            let settings = assembled(shared.settings(), values)
             try files.write(settings, locks: settingLocks)
             shared.set(settings: settings)
             settingsStayBehind = false
@@ -81,7 +84,7 @@ extension LiveHelperDaemon {
     @discardableResult
     func changeSetting(
         _ key: String, to value: SettingValue?, from: SettingValue? = nil, chosen: Date? = nil,
-        askedBy: SettingChange.Asker? = nil, keepNumbers: Bool = false, swap: String? = nil,
+        askedBy: SettingChange.Asker? = nil, keepNumbers: Bool = false, swap: String? = nil, merging: Bool = false,
         by author: @Sendable (SettingChange?) -> SettingChange.Author?
     ) async throws -> SettingsDesk.Outcome {
         let desk = try requireFoundation().settings
@@ -91,12 +94,18 @@ extension LiveHelperDaemon {
             await moveSettings()
             if settingsStayBehind { throw SettingRefusal.file(settingsMoveTrouble ?? "settings.json was not moved") }
         }
+        if key == SectionColours.key, sectionColoursStayBehind {
+            await moveSectionColours()
+            if sectionColoursStayBehind { throw SettingRefusal.file(settingsMoveTrouble ?? "the colours were not moved") }
+        }
         let outcome: SettingsDesk.Outcome
         if let field = HelperSettings.ofState.first(where: { $0.key == key }) {
             outcome = try await changeLocked(field, of: spec, to: value, askedBy: askedBy, by: author, host: catalog.host, desk: desk)
         } else {
             do {
-                outcome = try await desk.change(key, to: value, from: from, chosen: chosen, keepNumbers: keepNumbers, swap: swap, by: author)
+                outcome = try await desk.change(
+                    key, to: value, from: from, chosen: chosen, keepNumbers: keepNumbers, swap: swap, merging: merging,
+                    by: author)
             } catch let refusal as SettingsDesk.Refusal {
                 if case .needs(_, .telegramToken) = refusal { throw LiveHelperDaemonError.telegramTokenMissing }
                 throw SettingRefusal(refusal)
@@ -159,10 +168,11 @@ extension LiveHelperDaemon {
         shared.set(tuned: values)
         // The helper's own still lie elsewhere, and are taken when they are
         // moved.
-        if !settingsStayBehind { shared.set(settings: shared.settings().taking(values)) }
+        if !settingsStayBehind { shared.set(settings: assembled(shared.settings(), values)) }
         let said = Set(SettingCatalog.saidByWindow.map(\.key) + [Setting.lidResumeCharge.key])
         followUp(keys.filter {
-            SettingCatalog.isOfWindow($0) || SettingCatalog.isWindowValue($0) || said.contains($0) || values.catalog[$0]?.rule != nil
+            SettingCatalog.isOfWindow($0) || SettingCatalog.isWindowValue($0) || said.contains($0) || $0 == SectionColours.key
+                || values.catalog[$0]?.rule != nil
                 || (!settingsStayBehind && HelperSettings.field($0) != nil)
         })
     }

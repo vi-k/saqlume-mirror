@@ -31,6 +31,10 @@ extension SettingCatalog {
         "worktrees": "how long a quiet one counts as new",
     ]
 
+    /// Two numbers that did not know of each other before task 565.
+    static let chartsAndKept = SettingPair(
+        lower: "panel.charts_span", upper: Setting.samplesHours.key, strict: false, leader: nil, apart: .none)
+
     static let windowPairs = [
         SettingPair(
             lower: "window.left_least", upper: "window.left_most", strict: false, leader: nil, apart: .difference),
@@ -43,6 +47,8 @@ extension SettingCatalog {
             apart: .difference),
         SettingPair(
             lower: "agents.asks_of_session", upper: "agents.asks_of_all", strict: false, leader: nil, apart: .none),
+        // A chart longer than what is kept would stand half empty for good.
+        chartsAndKept,
     ]
 
     private static func value(
@@ -56,6 +62,14 @@ extension SettingCatalog {
             byDefault: { _ in .integer(byDefault) }, effect: effect, loses: loses, idle: idle, folded: folded)
     }
 
+    private static func choice(
+        _ key: String, brief: String, _ what: String, _ options: [String], byDefault: String
+    ) -> SettingSpec {
+        SettingSpec(
+            key: key, brief: brief, what: what, unit: nil, applies: .atOnce, kind: { _ in .choice(options) },
+            byDefault: { _ in .text(byDefault) })
+    }
+
     private static let consoles: [SettingSpec] = [
         value(
             "console.font_size", brief: "the size of the font of the consoles and the Conversation",
@@ -67,6 +81,12 @@ extension SettingCatalog {
             "How many lines above the screen a terminal of Saqlume's window keeps to scroll back to. More take more "
                 + "memory in every terminal.",
             unit: "lines", 1_000...100_000, byDefault: 10_000, applies: .toNewOnes("terminals opened after it")),
+        value(
+            "console.kept_open", brief: "how many consoles stay open",
+            "How many consoles of sessions Saqlume's window keeps open while others are looked at. Past that it lets "
+                + "go of the one shown longest ago: its session works on, and takes a moment to come back to. An "
+                + "open console takes about 100 megabytes of memory.",
+            unit: "consoles", 3...30, byDefault: 10, folded: false),
         value(
             "console.history_commands", brief: "how many commands a project's history keeps",
             "How many commands typed in the terminals of a project Saqlume remembers for its history.",
@@ -135,6 +155,17 @@ extension SettingCatalog {
 
     private static let sizes: [SettingSpec] = [
         value(
+            "window.font_size", brief: "the size of the text of the window",
+            "The size of the ordinary text of Saqlume's window; smaller and larger text, the rows and the signs go "
+                + "with it. The consoles, the Conversation, the tracker's pages and Markdown have their own, "
+                + "console.font_size.",
+            unit: "points", 11...18, byDefault: 13, folded: false),
+        choice(
+            "window.density", brief: "how close the rows and blocks of the window stand",
+            "How much room is left between the rows, the blocks and the lines of lists in Saqlume's window. The size "
+                + "of the text stays (window.font_size).",
+            ["tight", "usual", "roomy"], byDefault: "usual"),
+        value(
             "window.left_least", brief: "how narrow the left side may be",
             "The least width of the left side of Saqlume's window.", unit: "points", 160...900, byDefault: 220),
         value(
@@ -162,15 +193,10 @@ extension SettingCatalog {
     private static let lists: [SettingSpec] = [
         value(
             "panel.charts_span", brief: "how far back the charts go",
-            "The stretch of time the charts at the side of Saqlume's window show.",
-            unit: "hours", 1...24, byDefault: 1,
-            effect: { value, values in
-                guard case let .integer(span) = value else { return "" }
-                let kept = values[.samplesHours]
-                return span > kept
-                    ? "the charts stay empty before the last \(kept) hours: no more is kept (history.samples_hours)"
-                    : "the charts show the last \(span) hours"
-            }),
+            "The stretch of time the charts at the side of Saqlume's window show, up to a week. They go back no "
+                + "further than the measurements are kept (\(Setting.samplesHours.key)), which a longer stretch moves "
+                + "along: the charts fill up as the days pass.",
+            unit: "hours", 1...168, byDefault: 1),
         value(
             "panel.changed_files", brief: "how many changed files are listed",
             "How many changed files of a project the Changes block lists before it says how many more there are.",
@@ -241,6 +267,11 @@ extension SettingCatalog {
     ]
 
     private static let sessionsAndAgents: [SettingSpec] = [
+        choice(
+            "sessions.open_on", brief: "whether a session opens on its console or its Conversation",
+            "What a session shows in the centre of Saqlume's window until the owner switches it: its console or its "
+                + "Conversation. One they switched themselves stays as they left it.",
+            ["console", "conversation"], byDefault: "console"),
         value(
             "sessions.removal_wait", brief: "how long a session may take to go",
             "How long Saqlume waits for a session the owner removes to go before it says that it did not.",

@@ -17,11 +17,19 @@ import 'package:saqlume/tracker/tracker_task_view.dart' show TrackerHeldStages;
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
+import '../support/tracker_workflow_fixture.dart';
 
 const _cycle = [
   {'id': 'design', 'name': 'Design', 'gate': true},
   {'id': 'build', 'name': 'Build', 'gate': false},
 ];
+
+final _tickets = trackerFieldJson(
+  'tickets',
+  'text',
+  important: true,
+  links: {'TT-{n}': 'https://jira.example/browse/TT-{n}'},
+);
 
 /// The board the tab «In progress» and the top of a Conversation share (task
 /// 567), as the Conversation has it: of several projects, what is done with
@@ -30,6 +38,7 @@ void main() {
   late FakeHelper helper;
   late DateTime now;
   late List<String> opened;
+  late List<Uri> pages;
   late HeldView view;
   late bool doneFolded;
   late String a;
@@ -40,6 +49,7 @@ void main() {
     helper = FakeHelper();
     now = DateTime(2026, 12, 26, 12);
     opened = [];
+    pages = [];
     view = HeldView.compact;
     doneFolded = false;
     final root = Directory.systemTemp.createTempSync('saqlume-board');
@@ -53,7 +63,14 @@ void main() {
     }
   });
 
-  Map<String, Object?> item(int number, {bool isEpic = false}) => {
+  Map<String, Object?> item(
+    int number, {
+    bool isEpic = false,
+    int? epic,
+    Map<String, String> fields = const {},
+  }) => {
+    'epic': ?epic,
+    if (fields.isNotEmpty) 'fields': fields,
     'number': number,
     'folder': '$number-x',
     'is_epic': isEpic,
@@ -64,7 +81,12 @@ void main() {
     'stage': ?(isEpic ? null : 'build'),
   };
 
-  Map<String, Object?> row(int number, {required Duration ago}) => {
+  Map<String, Object?> row(
+    int number, {
+    required Duration ago,
+    Map<String, String> fields = const {},
+  }) => {
+    if (fields.isNotEmpty) 'fields': fields,
     'number': number,
     'kind': 'task',
     'status': 'done',
@@ -131,6 +153,15 @@ void main() {
           'origin': 'standard',
           'problems': <Object?>[],
           'cycles': {'task': _cycle, 'epic': _cycle},
+          'types': [
+            trackerTypeJson(
+              'feature',
+              stages: ['design', 'build'],
+              fields: [_tickets, trackerFieldJson('note', 'text')],
+            ),
+          ],
+          'default_type': 'feature',
+          'epic_fields': [_tickets],
         },
       },
     );
@@ -179,6 +210,7 @@ void main() {
                     doneKept: doneKept,
                     doneFolded: doneFolded,
                     onDoneFold: (folded) => setState(() => doneFolded = folded),
+                    onAddress: pages.add,
                     parts: [
                       for (final project in items.keys)
                         if (book.list(project) case final list?)
@@ -237,6 +269,88 @@ void main() {
     ]..sort((a, b) => a.$1.compareTo(b.$1));
     return [for (final (_, title) in found) title];
   }
+
+  // Task 599: «мне нужно тоже самое и внутри вкладок, на плашках задач».
+  testWidgets('important fields stand between the number and the title', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      items: {
+        a: [
+          item(1, isEpic: true, fields: {'tickets': 'TT-1'}),
+          item(2, epic: 1, fields: {'tickets': 'TT-2', 'note': 'quiet'}),
+          item(3, fields: {'tickets': 'TT-3'}),
+          item(4, fields: {'note': 'quiet'}),
+        ],
+      },
+      archive: {
+        a: [
+          row(5, ago: const Duration(minutes: 5), fields: {'tickets': 'TT-5'}),
+        ],
+      },
+    );
+    String said(int number) => tester
+        .widget<Text>(find.byKey(ValueKey('held-$number')))
+        .textSpan!
+        .toPlainText();
+    for (final _ in HeldView.values) {
+      expect(said(1), 'TT-1 Item 1', reason: '$view');
+      expect(said(2), 'TT-2 Item 2', reason: '$view');
+      expect(said(3), 'TT-3 Item 3', reason: '$view');
+      expect(said(4), 'Item 4', reason: '$view');
+      expect(said(5), 'TT-5 Old 5', reason: '$view');
+      await tester.tap(find.text('turn'));
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  // Task 602: «следующей задачей надо будет добавить возможность делать из
+  // полей ссылки».
+  testWidgets('a number of an important field opens its page, the rest of '
+      'the plate its item', (tester) async {
+    await show(
+      tester,
+      items: {
+        a: [
+          item(1, isEpic: true, fields: {'tickets': 'TT-1'}),
+          item(2, epic: 1, fields: {'tickets': 'TT-2, TT-22 later'}),
+          item(3, fields: {'tickets': 'TT-3'}),
+        ],
+      },
+      archive: {
+        a: [
+          row(5, ago: const Duration(minutes: 5), fields: {'tickets': 'TT-5'}),
+        ],
+      },
+    );
+    Future<void> press(String words) async {
+      await tester.tapOnText(find.textRange.ofSubstring(words));
+      await tester.pump();
+    }
+
+    for (final _ in HeldView.values) {
+      for (final ticket in ['TT-1', 'TT-2,', 'TT-22', 'TT-3', 'TT-5']) {
+        await press(ticket);
+      }
+      expect(
+        [for (final page in pages) page.pathSegments.last],
+        ['TT-1', 'TT-2', 'TT-22', 'TT-3', 'TT-5'],
+        reason: '$view',
+      );
+      expect(opened, isEmpty, reason: '$view: the page alone');
+      pages.clear();
+      for (final words in ['Item 1', 'later', 'Item 3', 'Old 5']) {
+        await press(words);
+      }
+      expect(opened, ['a#1', 'a#2', 'a#3', 'a#5'], reason: '$view');
+      expect(pages, isEmpty, reason: '$view');
+      opened.clear();
+      await tester.tap(find.text('turn'));
+      await tester.pumpAndSettle();
+    }
+  });
 
   testWidgets('of two projects: each by number, the epics wider apart, what '
       'is done of both in one section at the foot, the first closed first', (

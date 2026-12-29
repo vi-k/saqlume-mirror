@@ -7,6 +7,7 @@ import '../../core/model/adb_facts.dart';
 import '../../core/model/device_lease.dart';
 import '../../core/model/ios_facts.dart';
 import '../../l10n/app_localizations.dart';
+import '../../shared/window_measure.dart';
 import '../compact_block.dart';
 import 'agent_marks.dart';
 import 'agents_block.dart';
@@ -153,16 +154,34 @@ final class SimulatorOnRow extends PhoneOnRow {
 /// window with the lease of the simulator «HisBible bench» and no list of
 /// simulators, and the row said only `FA115A0C-AB98-4D86…`. Its key is
 /// prefixed — see [leasedRowKey].
+///
+/// And one nobody holds that is not there while sessions wait for it or
+/// another (task 549): see [DeviceQueue].
 final class LeasedOnRow extends PhoneOnRow {
-  const LeasedOnRow(this.lease);
+  LeasedOnRow(DeviceLease lease)
+    : identity = lease.device,
+      title = lease.title,
+      platform = lease.platform,
+      off = false;
 
-  final DeviceLease lease;
+  LeasedOnRow.awaited(DeviceQueue queue)
+    : identity = queue.device,
+      title = queue.title,
+      platform = queue.platform,
+      off = queue.off;
 
   @override
-  String get key => leasedRowKey(lease.device);
+  final String identity;
+
+  /// As [DeviceLease.title] and [DeviceLease.platform].
+  final String? title;
+  final String platform;
+
+  /// See [DeviceQueue.off].
+  final bool off;
 
   @override
-  String get identity => lease.device;
+  String get key => leasedRowKey(identity);
 }
 
 /// What is plugged into this Mac, and the one press that moves a phone onto
@@ -204,6 +223,7 @@ class DevicesBlock extends StatefulWidget {
     this.ios = IosFacts.unknown,
     this.knows = true,
     this.leases = const {},
+    this.queues = const {},
     this.pinned = const {},
     this.problems = const {},
     this.underWay,
@@ -275,6 +295,10 @@ class DevicesBlock extends StatefulWidget {
   ///
   /// See `docs/records/2026-11-04-device-lease-design.md`, «Панель».
   final Map<String, DeviceLease> leases;
+
+  /// The lines for the devices that are not there and nobody holds, by the
+  /// same name: each keeps its row, as a lease does.
+  final Map<String, DeviceQueue> queues;
 
   /// The emulators the owner pinned, by AVD name, and the simulators, by
   /// UDID: a closed one keeps its row, as a leased one does, by his word of
@@ -400,14 +424,14 @@ class _DevicesBlockState extends State<DevicesBlock> {
   /// daemons list, Android before the iPhones, and under them the ones only
   /// remembered, in the same order.
   ///
-  /// Last, the leases of phones none of the lists above has: see
-  /// [LeasedOnRow].
+  /// Last, the phones none of the lists above has that somebody holds or waits
+  /// for: see [LeasedOnRow].
   List<PhoneOnRow> _phones() {
     final facts = widget.facts;
     final (:attached, :remembered, :booted, :shut) = _iosPhones();
     final stopped = [
       for (final avd in facts.stoppedAvds)
-        if (widget.leases.containsKey(avd) || widget.pinned.contains(avd))
+        if (_leasedOrAwaited(avd) || widget.pinned.contains(avd))
           StoppedEmulatorOnRow(avd),
     ];
     final sorted = <PhoneOnRow>[
@@ -423,9 +447,16 @@ class _DevicesBlockState extends State<DevicesBlock> {
     final leased = [
       for (final lease in widget.leases.values)
         if (!listed.contains(lease.device)) LeasedOnRow(lease),
+      for (final queue in widget.queues.values)
+        if (!listed.contains(queue.device) &&
+            !widget.leases.containsKey(queue.device))
+          LeasedOnRow.awaited(queue),
     ]..sort((a, b) => a.identity.compareTo(b.identity));
     return sorted..addAll(leased);
   }
+
+  bool _leasedOrAwaited(String device) =>
+      widget.leases.containsKey(device) || widget.queues.containsKey(device);
 
   /// The iPhones `usbmuxd` lists and the ones the helper only remembers, each
   /// by name and then by UDID.
@@ -459,7 +490,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
     final simulators = [...ios.simulators]
       ..sort((a, b) => byName(a.name, a.udid, b.name, b.udid));
     bool kept(IosSimulator simulator) =>
-        widget.leases.containsKey(simulator.udid) ||
+        _leasedOrAwaited(simulator.udid) ||
         widget.pinned.contains(simulator.udid);
     return (
       attached: [for (final device in attached) IosDeviceOnRow(device)],
@@ -563,7 +594,7 @@ class _DevicesBlockState extends State<DevicesBlock> {
     // Its own name, as Xcode lists it; two of one name on two iOS versions
     // are told apart by the UDID, by the rule above.
     SimulatorOnRow(:final simulator) => simulator.name,
-    LeasedOnRow(:final lease) => lease.title ?? lease.device,
+    LeasedOnRow(:final title, :final identity) => title ?? identity,
   };
 
   List<CompactRow> _rows(AppLocalizations words, List<PhoneOnRow> phones) {
@@ -638,14 +669,14 @@ class _DevicesBlockState extends State<DevicesBlock> {
   Widget _turning(String key) => Builder(
     builder: (context) {
       final theme = Theme.of(context);
+      final measure = WindowMeasure.of(context);
       return SizedBox(
         key: Key('adb-busy-$key'),
-        width: rowActionHeight,
-        height: rowActionHeight,
+        width: measure(rowActionHeight),
+        height: measure(rowActionHeight),
         child: Center(
-          child: SizedBox(
-            width: 11,
-            height: 11,
+          child: SizedBox.square(
+            dimension: measure(11),
             child: CircularProgressIndicator(
               strokeWidth: 1.5,
               color: quieted(theme, theme.textTheme.bodySmall)?.color,
@@ -798,8 +829,8 @@ class _DevicesBlockState extends State<DevicesBlock> {
       // The phone's name, or its identity, dimmed, with its link crossed
       // out: no list has it, and the lock beside it is why the row is here
       // at all.
-      LeasedOnRow(:final lease) => CompactRow(
-        key: ValueKey('adb-leased-${lease.device}'),
+      LeasedOnRow(:final identity) => CompactRow(
+        key: ValueKey('adb-leased-$identity'),
         label: name,
         mark: _mark(sign, key: 'adb-sign-${phone.key}'),
         secondMark: second,
@@ -820,8 +851,8 @@ class _DevicesBlockState extends State<DevicesBlock> {
     RememberedIosOnRow() ||
     SimulatorOnRow() => DevicePlatform.apple,
     // As the helper wrote it when the lease was taken.
-    LeasedOnRow(:final lease) =>
-      lease.platform == 'ios' ? DevicePlatform.apple : DevicePlatform.android,
+    LeasedOnRow(:final platform) =>
+      platform == 'ios' ? DevicePlatform.apple : DevicePlatform.android,
   };
 
   /// The sign of [phone]'s platform in the row's second column: on a bright
@@ -938,7 +969,8 @@ class _DevicesBlockState extends State<DevicesBlock> {
     SimulatorOnRow() => AgentSign.emulator,
     // No list has it, so it is reached by nothing: the cable crossed
     // out, the sign of a phone pulled off it, which is the usual way a
-    // leased phone leaves every list.
+    // leased phone leaves every list. A closed one is of this machine.
+    LeasedOnRow(off: true) => AgentSign.emulator,
     LeasedOnRow() => AgentSign.plugCrossed,
     // The same vocabulary for an iPhone: the column answers «how is this
     // reached», and the answer does not depend on whose phone it is.
@@ -1120,7 +1152,8 @@ class _DevicesBlockState extends State<DevicesBlock> {
   ///
   /// No take on an emulator that did not say its AVD: the helper leases an
   /// emulator by its AVD alone, and answers any other name for it with
-  /// `no_such_device`.
+  /// `no_such_device`. Nor on an emulator or a simulator that does not run,
+  /// pinned or waited for: it is refused the same way.
   List<Widget> _leaseAction(BuildContext context, PhoneOnRow phone) {
     final words = AppLocalizations.of(context)!;
     final device = phone.identity;
@@ -1143,10 +1176,15 @@ class _DevicesBlockState extends State<DevicesBlock> {
       );
     }
     final take = widget.onTakeLease;
+    // The helper leases nothing it has no list of.
     if (take == null) return const [];
-    if (phone case DeviceOnRow(:final device)
-        when device.isEmulator && device.avdName == null) {
-      return const [];
+    switch (phone) {
+      case LeasedOnRow() || StoppedEmulatorOnRow():
+      case SimulatorOnRow(:final simulator) when !simulator.booted:
+      case DeviceOnRow(:final device)
+          when device.isEmulator && device.avdName == null:
+        return const [];
+      case _:
     }
     return [
       RowAction.sign(

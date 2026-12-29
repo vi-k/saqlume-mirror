@@ -3506,15 +3506,15 @@ extension LiveHelperDaemon {
     /// A field a type declares as the window's summary and a session's
     /// `types` carry it (task 425, `protocol/fixtures/tracker-type-fields.json`):
     /// its key, name, kind, options with their names, the links of a text's
-    /// numbers when there are some (task 492), whether it stands in
-    /// the row, whether the owner alone sets it, and its hint.
+    /// numbers when there are some (task 492), whether it is
+    /// important, whether the owner alone sets it, and its hint.
     static func fieldSummary(_ field: TrackerTypeField) -> JSONValue {
         var summary: [String: JSONValue] = [
             "key": .string(field.key),
             "name": .string(field.name),
             "kind": .string(field.kind.rawValue),
             "options": .array(field.options.map { .object(["key": .string($0.key), "name": .string($0.name)]) }),
-            "row": .bool(field.row),
+            "important": .bool(field.important),
             "owner": .bool(field.owner),
             "hint": .string(field.hint),
         ]

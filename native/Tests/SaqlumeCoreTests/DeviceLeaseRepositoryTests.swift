@@ -46,7 +46,7 @@ final class DeviceLeaseRepositoryTests: XCTestCase {
         )
         XCTAssertEqual(columns, [
             "device", "platform", "holder_kind", "holder_vendor", "holder_session",
-            "until", "apps", "taken_at", "claim", "holder_process",
+            "until", "apps", "taken_at", "claim", "holder_process", "furthest",
         ])
         let version = try await connection.intScalar("PRAGMA user_version")
         XCTAssertEqual(version, SchemaMigrator.latestVersion)
@@ -113,6 +113,43 @@ final class DeviceLeaseRepositoryTests: XCTestCase {
         await connection.close()
     }
 
+    /// How far a lease can be extended comes back with it, and saving one
+    /// without the limit clears it.
+    func testTheLimitOfALeaseComesBack() async throws {
+        let (store, connection, fixture) = try await makeStore()
+        defer { fixture.remove() }
+        var held = lease("P1", holder: .session(vendor: .claude, sessionID: "abc"))
+        held.furthest = Date(timeIntervalSince1970: 5_600.25)
+        try await store.save(held)
+        let read = try await store.all()
+        XCTAssertEqual(read, [held])
+
+        held.furthest = nil
+        try await store.save(held)
+        let cleared = try await store.all()
+        XCTAssertEqual(cleared, [held])
+        await connection.close()
+    }
+
+    /// Version 29 adds the limit, and a lease written before it has an hour
+    /// past its end.
+    func testMigrationTwentyNineGivesAnOlderLeaseAnHour() async throws {
+        let (store, connection, fixture) = try await makeStore()
+        defer { fixture.remove() }
+        try await connection.executeScript(
+            """
+            ALTER TABLE device_leases DROP COLUMN furthest;
+            PRAGMA user_version = 28;
+            INSERT INTO device_leases (device, platform, holder_kind, until, taken_at)
+            VALUES ('P1', 'android', 'owner', 2000, 1000);
+            """)
+        try await SchemaMigrator(connection: connection).migrate()
+        let read = try await store.all()
+        XCTAssertEqual(read, [lease("P1", holder: .owner)])
+        XCTAssertEqual(read.first?.queuedLimit, Date(timeIntervalSince1970: 5_600))
+        await connection.close()
+    }
+
     private func waiter(_ id: String, since: Double, process: ProcessIdentity? = nil) -> LeaseWaiter {
         LeaseWaiter(
             holder: .session(vendor: .codex, sessionID: id), until: Date(timeIntervalSince1970: 9_000),
@@ -141,6 +178,45 @@ final class DeviceLeaseRepositoryTests: XCTestCase {
         try await store.write(DeviceLeaseRecord(device: "P2"))
         let left = try await store.records()
         XCTAssertEqual(left, [shorter])
+        await connection.close()
+    }
+
+    /// The devices a place names beside its own come back in their order. A
+    /// list that does not read leaves a place for this device alone.
+    func testThePlacesOfARequestForAnyOfSeveralComeBack() async throws {
+        let (store, connection, fixture) = try await makeStore()
+        defer { fixture.remove() }
+        var several = waiter("b", since: 1_100)
+        several.among = ["P2", "P1"]
+        let record = DeviceLeaseRecord(
+            device: "P1", queue: [waiter("a", since: 1_000), several], queuePlatform: .android)
+        try await store.write(record)
+        let read = try await store.records()
+        XCTAssertEqual(read, [record])
+
+        try await connection.execute("UPDATE device_lease_queue SET among = 'P2, P1' WHERE place = 1")
+        let mended = try await store.records()
+        XCTAssertEqual(mended.first?.queue, [waiter("a", since: 1_000), waiter("b", since: 1_100)])
+        await connection.close()
+    }
+
+    /// Version 28 adds the devices named together, and every place from
+    /// before it waits for its device alone.
+    func testMigrationTwentyEightKeepsThePlacesFromBefore() async throws {
+        let (store, connection, fixture) = try await makeStore()
+        defer { fixture.remove() }
+        try await connection.executeScript(
+            """
+            ALTER TABLE device_leases DROP COLUMN furthest;
+            ALTER TABLE device_lease_queue DROP COLUMN among;
+            PRAGMA user_version = 27;
+            INSERT INTO device_lease_queue
+                (device, place, platform, holder_kind, holder_vendor, holder_session, until, since)
+            VALUES ('P1', 0, 'android', 'session', 'codex', 'a', 9000, 1100);
+            """)
+        try await SchemaMigrator(connection: connection).migrate()
+        let read = try await store.records()
+        XCTAssertEqual(read.first?.queue, [waiter("a", since: 1_100)])
         await connection.close()
     }
 
