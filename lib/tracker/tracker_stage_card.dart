@@ -204,7 +204,9 @@ final class _TrackerStageHoverState extends State<TrackerStageHover> {
   Widget build(BuildContext context) => _StageHoverScope(
     state: this,
     child: AnchoredCard(
-      of: widget.item.number,
+      // The strip of another view too: a turn of the view keeps this state
+      // (`heldReadStages`), and the plate the card stands over goes.
+      of: (widget.item.number, widget.child.runtimeType),
       region: const ValueKey('tracker-stage-card'),
       anchor: () => switch (_under.value) {
         final id? => _keys[id],

@@ -166,14 +166,16 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
       archive: archive,
       folds: const TrackerEpicFolds.none(),
     );
-    return CustomScrollView(
+    return SingleChildScrollView(
       // Where it was left, while the window is open.
       key: PageStorageKey('tracker-working:$project'),
-      slivers: [
-        TrackerBoard(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 16),
+      // On a layer of its own, which a scroll moves as it is: without one
+      // each step of it drew every plate, those off the screen too, and a
+      // project's epics keep hundreds of them (2026-12-29).
+      child: RepaintBoundary(
+        child: TrackerBoard(
           book: book,
-          lazy: true,
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 16),
           parts: [
             (
               project: project,
@@ -200,7 +202,7 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView> {
             ).copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
         ),
-      ],
+      ),
     );
   }
 }

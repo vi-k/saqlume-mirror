@@ -656,25 +656,32 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
         ),
     ];
     if (rows.isEmpty) return const SizedBox.shrink();
-    return CustomScrollView(
+    return SingleChildScrollView(
       // Where it was left, while the window is open.
       key: PageStorageKey('tracker-epic:${widget.project}#${epic.number}'),
-      slivers: [
-        SliverPadding(
-          padding: HeldMeasures.inset,
-          sliver: DecoratedSliver(
-            key: const ValueKey('tracker-epic-tasks'),
-            decoration: BoxDecoration(
-              color: heldSectionColours(plates.theme, paint).ground,
-              borderRadius: BorderRadius.circular(heldSectionRadius),
-            ),
-            sliver: SliverPadding(
-              padding: const EdgeInsets.all(HeldMeasures.gap),
-              sliver: heldRowsSliver(rows),
+      padding: HeldMeasures.inset,
+      // On a layer of its own, as the plates of [TrackerWorkingView] are.
+      child: RepaintBoundary(
+        child: DecoratedBox(
+          key: const ValueKey('tracker-epic-tasks'),
+          decoration: BoxDecoration(
+            color: heldSectionColours(plates.theme, paint).ground,
+            borderRadius: BorderRadius.circular(heldSectionRadius),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(HeldMeasures.gap),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, row) in rows.indexed) ...[
+                  if (index > 0) const SizedBox(height: HeldMeasures.gap),
+                  row,
+                ],
+              ],
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

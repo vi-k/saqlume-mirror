@@ -303,9 +303,6 @@ abstract final class HeldMeasures {
 /// edge, rounded as a section is, [bandHeight] high, and [body] under the
 /// band, [HeldMeasures.gap] apart and round. The Conversation's section of an
 /// epic it holds and the heading of a tracker tab draw it (task 261).
-///
-/// With [lazy] and a [body] it is a sliver, the rows of the body built as
-/// they show ([heldRowsSliver]), and has no [onPressed].
 class HeldSection extends StatelessWidget {
   const HeldSection({
     super.key,
@@ -318,8 +315,7 @@ class HeldSection extends StatelessWidget {
     this.bandPadding = const EdgeInsets.symmetric(horizontal: 6),
     this.onBand,
     this.onPressed,
-    this.lazy = false,
-  }) : assert(!lazy || onPressed == null, 'a sliver takes no press');
+  });
 
   final SectionPaint paint;
 
@@ -340,9 +336,6 @@ class HeldSection extends StatelessWidget {
   /// itself; none otherwise.
   final VoidCallback? onPressed;
 
-  /// Whether it is a sliver of a list, not a box.
-  final bool lazy;
-
   @override
   Widget build(BuildContext context) {
     final colours = heldSectionColours(Theme.of(context), paint);
@@ -360,38 +353,17 @@ class HeldSection extends StatelessWidget {
       ),
       child: this.band,
     );
-    final heading = switch (onBand) {
-      final open? => heldOpening(open, band),
-      null => band,
-    };
-    final ground = BoxDecoration(
-      color: colours.ground,
-      borderRadius: BorderRadius.circular(heldSectionRadius),
-    );
-    if (lazy) {
-      return DecoratedSliver(
-        key: sectionKey,
-        decoration: ground,
-        sliver: SliverMainAxisGroup(
-          slivers: [
-            SliverToBoxAdapter(child: heading),
-            if (body.isNotEmpty)
-              SliverPadding(
-                padding: const EdgeInsets.all(HeldMeasures.gap),
-                sliver: heldRowsSliver(body),
-              ),
-          ],
-        ),
-      );
-    }
     final section = DecoratedBox(
       key: sectionKey,
-      decoration: ground,
+      decoration: BoxDecoration(
+        color: colours.ground,
+        borderRadius: BorderRadius.circular(heldSectionRadius),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          heading,
+          if (onBand case final open?) heldOpening(open, band) else band,
           if (body.isNotEmpty)
             Padding(
               padding: const EdgeInsets.all(HeldMeasures.gap),
@@ -416,83 +388,6 @@ class HeldSection extends StatelessWidget {
   }
 }
 
-/// [rows] one under another in a list that builds those that show and draws
-/// each on a layer of its own, with [over] the room over each,
-/// [HeldMeasures.gap] between two unless said. An epic keeps every task it
-/// closed, and a project's epics hold hundreds: with all of them built each
-/// step of a scroll drew them all, and each word of the helper built them all
-/// again (2026-12-29).
-Widget heldRowsSliver(List<Widget> rows, {List<double>? over}) {
-  double room(int index) => over?[index] ?? (index == 0 ? 0 : HeldMeasures.gap);
-  return SliverList(
-    delegate: _HeldRowsDelegate(
-      [
-        for (final (index, row) in rows.indexed)
-          Padding(
-            padding: EdgeInsets.only(top: room(index)),
-            child: row,
-          ),
-      ],
-      [
-        for (final (index, row) in rows.indexed)
-          room(index) + _roughHeight(row),
-      ],
-    ),
-  );
-}
-
-/// How high [row] stands in the window's own type, near enough for the length
-/// of a list whose rows are not built yet.
-double _roughHeight(Widget row) => switch (row) {
-  HeldTaskPlate(view: HeldView.full) => 48,
-  HeldTaskPlate() => 23,
-  HeldItemSection(view: HeldView.full) => 53,
-  HeldItemSection() => HeldMeasures.bandHeight,
-  // The row that folds what is done, with the room round it.
-  Padding() => 24,
-  // A row that folds a group.
-  PlainPress(child: Padding()) => 14,
-  // The stages of an epic under its heading, and its step.
-  _ => 19,
-};
-
-/// The rows of [heldRowsSliver]. How long they are in all is told by [rough],
-/// the height of each, in the measure of those built: a list that has built
-/// but its first, the row of a group, took all the others to be as low, and
-/// the scrollbar's thumb shrank as the page went by.
-final class _HeldRowsDelegate extends SliverChildListDelegate {
-  // No indexes for the screen reader: a plate that keeps its stages' reading
-  // by a GlobalKey (`heldReadStages`) takes its card's node to another
-  // place as the view turns, and under an index the old node was still there
-  // ("The traversalParentIdentifier must be unique").
-  _HeldRowsDelegate(super.children, this.rough)
-    : super(addSemanticIndexes: false);
-
-  final List<double> rough;
-
-  @override
-  double? estimateMaxScrollOffset(
-    int firstIndex,
-    int lastIndex,
-    double leadingScrollOffset,
-    double trailingScrollOffset,
-  ) {
-    double of(int from, int to) {
-      var sum = 0.0;
-      for (var index = from; index < to; index++) {
-        sum += rough[index];
-      }
-      return sum;
-    }
-
-    final built = of(firstIndex, lastIndex + 1);
-    final measure = built <= 0
-        ? 1.0
-        : (trailingScrollOffset - leadingScrollOffset) / built;
-    return trailingScrollOffset + of(lastIndex + 1, rough.length) * measure;
-  }
-}
-
 /// An epic or a release held or in progress, [keyed], as its section
 /// ([HeldSection]), on the board of the tab «In progress» and of the top of
 /// a session's Conversation (`TrackerBoard`).
@@ -504,7 +399,6 @@ final class _HeldRowsDelegate extends SliverChildListDelegate {
 /// [rows]. A press on the band, and on the stages and the step under it,
 /// opens it; one with no [rows] opens by all of it. Between its tasks
 /// nothing is pressed: a miss past a task does not open its epic (task 541).
-/// [lazy], one with [rows] is a sliver ([HeldSection.lazy]).
 class HeldItemSection extends StatelessWidget {
   const HeldItemSection(
     this.keyed, {
@@ -515,7 +409,6 @@ class HeldItemSection extends StatelessWidget {
     this.step,
     this.rows = const [],
     this.stagesShown = true,
-    this.lazy = false,
   });
 
   final HeldKeyed keyed;
@@ -527,12 +420,6 @@ class HeldItemSection extends StatelessWidget {
 
   /// Whether its stage now stands on the band in the compact view.
   final bool stagesShown;
-
-  /// Whether it stands in a list that builds what shows.
-  final bool lazy;
-
-  /// Whether it is a sliver of that list, not a box.
-  bool get isSliver => lazy && rows.isNotEmpty;
 
   @override
   Widget build(BuildContext context) {
@@ -546,7 +433,6 @@ class HeldItemSection extends StatelessWidget {
       sectionKey: ValueKey('held-$n-section'),
       bandKey: ValueKey('held-$n-band'),
       paint: paint,
-      lazy: isSliver,
       onBand: alone ? null : task.open,
       onPressed: alone ? task.open : null,
       band: Row(

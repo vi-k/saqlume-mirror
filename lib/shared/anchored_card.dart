@@ -258,13 +258,13 @@ final class _AnchoredCardState extends State<AnchoredCard> {
   );
 
   Widget _card(BuildContext context) {
+    // Before [AnchoredCard.anchor] is asked: another's words may have taken
+    // the place of the part it stood over in this very frame.
+    if (_shut) return const SizedBox.shrink();
     final overlay = Overlay.of(context).context.findRenderObject();
     final words = _words.currentContext?.findRenderObject();
     final part = widget.anchor?.call()?.currentContext?.findRenderObject();
-    if (_shut ||
-        overlay is! RenderBox ||
-        words is! RenderBox ||
-        !words.hasSize) {
+    if (overlay is! RenderBox || words is! RenderBox || !words.hasSize) {
       return const SizedBox.shrink();
     }
     Rect inOverlay(RenderBox box) =>

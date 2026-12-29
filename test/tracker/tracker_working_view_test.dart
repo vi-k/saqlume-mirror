@@ -20,6 +20,7 @@ import 'package:saqlume/panel/block_colour.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
+import 'package:saqlume/tracker/tracker_epic_tasks.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerEpicGroup;
 import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/tracker/tracker_stage_card.dart';
@@ -55,6 +56,12 @@ void main() {
   late List<Map<String, Object?>> acts;
   late TrackerBook shownBook;
   Map<int, String>? stepsNow;
+
+  /// The epic whose tab of tasks [show] shows in place of the page's, and
+  /// whether the owner has gone to another tab; [again] draws it so.
+  int? epicTab;
+  var away = false;
+  late VoidCallback again;
   final words = lookupAppLocalizations(const Locale('en'));
 
   setUp(() {
@@ -64,6 +71,8 @@ void main() {
     opened = [];
     acts = [];
     stepsNow = null;
+    epicTab = null;
+    away = false;
     actionLog.writeTo(
       (line) => acts.add(jsonDecode(line) as Map<String, Object?>),
     );
@@ -207,18 +216,44 @@ void main() {
             session: null,
             child: Material(
               child: StatefulBuilder(
-                builder: (context, setState) => ListenableBuilder(
-                  listenable: book,
-                  builder: (context, _) => TrackerWorkingView(
-                    book: book,
-                    project: project,
-                    page: page,
-                    onPage: (change) => setState(() => page = change(page)),
-                    onOpen: opened.add,
-                    onAddress: (_) {},
-                    steps: stepsNow ?? steps,
-                  ),
-                ),
+                builder: (context, setState) {
+                  again = () => setState(() {});
+                  void onPage(
+                    ProjectPageLayout Function(ProjectPageLayout) change,
+                  ) => setState(() => page = change(page));
+                  return ListenableBuilder(
+                    listenable: book,
+                    builder: (context, _) => switch (epicTab) {
+                      _ when away => const SizedBox.shrink(),
+                      final epic? => TrackerEpicTasks(
+                        book: book,
+                        project: project,
+                        epic: book
+                            .list(project)!
+                            .items
+                            .firstWhere((item) => item.number == epic),
+                        paint: const SectionPaint(
+                          hue: SectionHue.sky,
+                          step: 0,
+                          byOwner: false,
+                        ),
+                        page: page,
+                        onPage: onPage,
+                        onOpen: opened.add,
+                        onAddress: (_) {},
+                      ),
+                      null => TrackerWorkingView(
+                        book: book,
+                        project: project,
+                        page: page,
+                        onPage: onPage,
+                        onOpen: opened.add,
+                        onAddress: (_) {},
+                        steps: stepsNow ?? steps,
+                      ),
+                    },
+                  );
+                },
               ),
             ),
           ),
@@ -227,17 +262,6 @@ void main() {
     );
     await tester.runAsync(pumpEventQueue);
     await tester.pumpAndSettle();
-  }
-
-  /// Where what [found] finds stands, a section of a list ([HeldSection.lazy])
-  /// too, which is a sliver.
-  Rect rectOf(WidgetTester tester, Finder found) {
-    final drawn = tester.renderObject(found);
-    if (drawn is! RenderSliver) return tester.getRect(found);
-    return MatrixUtils.transformRect(
-      drawn.getTransformTo(null),
-      drawn.paintBounds,
-    );
   }
 
   /// The numbers of the plates and sections drawn, from the top.
@@ -253,7 +277,7 @@ void main() {
     for (final element in find.byType(HeldSection).evaluate()) {
       final section = element.widget as HeldSection;
       found.add((
-        rectOf(tester, find.byWidget(section)),
+        tester.getRect(find.byWidget(section)),
         int.parse('${section.sectionKey}'.replaceAll(RegExp('[^0-9]'), '')),
       ));
     }
@@ -330,84 +354,42 @@ void main() {
   // Every plate stood built, seen or not: each step of a scroll drew them
   // all, and each word of the helper built them all again, 130 ms with the
   // groups of three epics unfolded (2026-12-29).
-  testAtNow('the plates off the screen are not built: an epic of many tasks, '
-      'and what is done after it', (tester) async {
-    for (final view in [HeldView.full, HeldView.compact]) {
-      page = page.copyWith(view: view);
+  // Each step of a scroll drew every plate, and with an epic of hundreds it
+  // stuttered («Страница "В работе" лагает при скролле», the owner,
+  // 2026-12-29).
+  for (final epic in [null, 10]) {
+    final tab = epic == null ? 'the page' : "an epic's tab";
+    testAtNow('a scroll of $tab draws no plate again', (tester) async {
+      epicTab = epic;
       await show(
         tester,
         size: const Size(900, 600),
-        items: [
-          item(1),
-          item(10, isEpic: true),
-          for (var n = 0; n < 100; n++)
-            item(100 + n, epic: 10, status: 'open', stage: null),
-        ],
-        archive: [
-          for (var n = 0; n < 100; n++) row(300 + n, epic: 10),
-          for (var n = 0; n < 100; n++) row(500 + n),
-        ],
-      );
-      int built() => find
-          .byType(HeldTaskPlate, skipOffstage: false)
-          .evaluate()
-          .length;
-      expect(built(), inInclusiveRange(5, 60), reason: view.name);
-
-      final list = find.byType(Scrollable).first;
-      await tester.scrollUntilVisible(
-        find.text('Old 350'),
-        400,
-        scrollable: list,
-        maxScrolls: 200,
-      );
-      expect(built(), lessThan(60), reason: view.name);
-      await tester.scrollUntilVisible(
-        find.text('Old 599'),
-        400,
-        scrollable: list,
-        maxScrolls: 200,
-      );
-      expect(built(), lessThan(60), reason: view.name);
-    }
-  });
-
-  testAtNow('the page is told as long as it is before its foot is built', (
-    tester,
-  ) async {
-    for (final view in [HeldView.full, HeldView.compact]) {
-      page = page.copyWith(view: view);
-      await show(
-        tester,
-        size: const Size(900, 600),
-        items: [
-          for (final epic in [10, 11]) item(epic, isEpic: true),
-          for (var n = 0; n < 40; n++)
-            item(100 + n, epic: 10 + n % 2, status: 'open', stage: null),
-        ],
-        archive: [
-          for (var n = 0; n < 120; n++)
-            row(300 + n, epic: n < 80 ? 10 + n % 2 : null),
-        ],
+        items: [item(10, isEpic: true)],
+        archive: [for (var n = 0; n < 100; n++) row(300 + n, epic: 10)],
       );
       final position = tester
           .state<ScrollableState>(find.byType(Scrollable).first)
           .position;
-      final told = position.maxScrollExtent;
-      while (position.pixels < position.maxScrollExtent) {
-        position.jumpTo(
-          (position.pixels + 300).clamp(0, position.maxScrollExtent),
-        );
-        await tester.pump();
+      final words = tester.renderObject(find.text('Old 310'));
+      var scrolled = 0;
+      var drawn = 0;
+      debugOnProfilePaint = (object) {
+        scrolled++;
+        if (object == words) drawn++;
+      };
+      try {
+        for (var step = 1; step <= 5; step++) {
+          position.jumpTo(step * 40);
+          await tester.pump();
+        }
+      } finally {
+        debugOnProfilePaint = null;
       }
-      expect(find.text('Old 419'), findsOneWidget);
-      expect(
-        told / position.maxScrollExtent,
-        inInclusiveRange(0.9, 1.1),
-        reason: view.name,
-      );
-    }
-  });
+      expect(position.pixels, 200);
+      expect(scrolled, greaterThan(0));
+      expect(drawn, 0);
+    });
+  }
 
   testAtNow('its plates move as the view turns and a group folds', (
     tester,
@@ -446,10 +428,142 @@ void main() {
     }
   });
 
+  // Codex's review of 2026-12-29: the rows built before kept the places they
+  // had in the other view, and the page, built anew, stood elsewhere.
+  for (final epic in [null, 10]) {
+    final tab = epic == null ? 'the page' : "an epic's tab";
+    testAtNow('$tab comes back where it was left after a turn of the view', (
+      tester,
+    ) async {
+      epicTab = epic;
+      page = page.copyWith(view: HeldView.compact);
+      await show(
+        tester,
+        size: const Size(900, 600),
+        items: [item(10, isEpic: true)],
+        archive: [for (var n = 0; n < 200; n++) row(300 + n, epic: 10)],
+      );
+      Future<void> scroll(double by) async {
+        for (var done = 0.0; done < by; done += 300) {
+          await tester.drag(
+            find.byType(SingleChildScrollView),
+            const Offset(0, -300),
+          );
+          await tester.pump();
+        }
+      }
+
+      int first() => tester
+          .widgetList<HeldTaskPlate>(find.byType(HeldTaskPlate).hitTestable())
+          .first
+          .keyed
+          .task
+          .number;
+
+      await scroll(3000);
+      page = page.copyWith(view: HeldView.full);
+      again();
+      await tester.pump();
+      await scroll(600);
+      final left = first();
+      expect(left, greaterThan(310));
+
+      away = true;
+      again();
+      await tester.pump();
+      expect(find.byType(HeldTaskPlate), findsNothing);
+      away = false;
+      again();
+      await tester.pump();
+      expect(first(), left);
+    });
+
+    // Its second review: the compact view is the shorter.
+    testAtNow('$tab turned at its foot shows its plates as it comes back', (
+      tester,
+    ) async {
+      epicTab = epic;
+      page = page.copyWith(view: HeldView.full);
+      await show(
+        tester,
+        size: const Size(900, 600),
+        items: [item(10, isEpic: true)],
+        archive: [for (var n = 0; n < 80; n++) row(300 + n, epic: 10)],
+      );
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      page = page.copyWith(view: HeldView.compact);
+      again();
+      await tester.pump();
+      away = true;
+      again();
+      await tester.pump();
+      away = false;
+      again();
+      await tester.pump();
+      expect(find.text('Old 379').hitTestable(), findsOneWidget);
+    });
+
+    testAtNow('$tab turns its view with the card of a stage open', (
+      tester,
+    ) async {
+      epicTab = epic;
+      page = page.copyWith(view: HeldView.compact);
+      await show(tester, items: [item(10, isEpic: true), item(11, epic: 10)]);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      for (final (from, view) in [
+        (HeldView.compact, HeldView.full),
+        (HeldView.full, HeldView.compact),
+        (HeldView.compact, HeldView.line),
+        (HeldView.full, HeldView.line),
+      ]) {
+        page = page.copyWith(view: from);
+        again();
+        await tester.pump();
+        await mouse.moveTo(
+          tester.getCenter(
+            find.byKey(
+              ValueKey(
+                from == HeldView.full
+                    ? 'held-11-stage-build'
+                    : 'held-11-cell-build',
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(
+          find.byType(TrackerStageCard),
+          findsOneWidget,
+          reason: 'before ${view.name}',
+        );
+        page = page.copyWith(view: view);
+        again();
+        await tester.pump();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: '${from.name} to ${view.name}',
+        );
+        await tester.pump();
+        expect(find.byType(TrackerStageCard), findsNothing);
+        await mouse.moveTo(Offset.zero);
+        await tester.pump(const Duration(seconds: 1));
+      }
+    });
+  }
+
   // The centre hands the tab over at every word of the helper, several times
   // a second while sessions work (2026-12-29).
   testAtNow('handed over again with nothing changed on it, it builds no plate; '
-      'with a step, a session, the view or the day changed, it does', (tester) async {
+      'with a step, a session, the view or the day changed, it does', (
+    tester,
+  ) async {
     page = page.copyWith(view: HeldView.full);
     await show(
       tester,
@@ -657,7 +771,7 @@ void main() {
       opened.clear();
       for (final n in [3, 12, 40, 10]) {
         await press(
-          rectOf(tester, key('held-$n-section')).bottomCenter -
+          tester.getRect(key('held-$n-section')).bottomCenter -
               const Offset(0, 2),
         );
       }
@@ -845,7 +959,7 @@ void main() {
         item(5),
       ],
     );
-    Rect at(String key) => rectOf(tester, find.byKey(ValueKey(key)));
+    Rect at(String key) => tester.getRect(find.byKey(ValueKey(key)));
     expect(at('held-2-plate').top - at('held-1-plate').bottom, 6);
     expect(at('held-3-section').top - at('held-2-plate').bottom, 8);
     expect(at('held-5-plate').top - at('held-3-section').bottom, 8);

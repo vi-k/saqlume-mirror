@@ -1340,7 +1340,10 @@ and this project uses
   of an epic's tasks drew every plate at each step of a scroll, those off the
   screen too, and In Progress built them all again at every word from the
   sessions. With hundreds of tasks that took a tenth of a second at a time. Now
-  only what shows is drawn, and it is built again only when it changed.
+  a scroll moves what is drawn already, and In Progress is built again only
+  when something on it changed.
+- **The view turns with a stage's card open.** The card closes; it could fail
+  over the plate that went.
 - **No Take on a device that does not run.** The card of a stopped simulator or
   emulator you pinned offered **Take**, which was always refused. Now it offers
   to start the device, and Take comes once it runs.
