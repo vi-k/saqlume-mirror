@@ -8,22 +8,27 @@ import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/changes/task_changes_view.dart';
 import 'package:saqlume/console/console_view.dart';
 import 'package:saqlume/console/conversation_view.dart';
+import 'package:saqlume/console/shell_view.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/dashboard/alerts/alerts_page.dart';
 import 'package:saqlume/dashboard/overview/overview_page.dart';
 import 'package:saqlume/dashboard/project/project_page.dart';
 import 'package:saqlume/dashboard/settings/settings_page.dart';
+import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_view.dart';
 import 'package:saqlume/tracker/tracker_analytics_view.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
+import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_task_view.dart';
 import 'package:saqlume/tracker/tracker_working_view.dart';
 import 'package:saqlume/window/centre.dart';
+import 'package:saqlume/window/image_file_view.dart';
 import 'package:saqlume/window/project_page_layout.dart';
 import 'package:saqlume/window/window_controller.dart';
 
+import '../markdown/md_grid_helpers.dart';
 import '../support/centre_app.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
@@ -51,7 +56,37 @@ enum _Shown {
   overview,
   alerts,
   settings,
+  terminal,
+  picture,
+  form,
 }
+
+/// What else of the app's own the centre's file builds, and why it has no
+/// cases of its own.
+const _besides = <String, String>{
+  'HtmlPageView': "a page of the native side's, built anew by its own tab",
+  'AppSelector': 'it selects',
+  'TrackerSelector': 'it selects',
+  'CentrePages': 'the centre itself',
+  '_Notices': 'over every view: counted in the cases of each',
+  '_Notice': 'one of them',
+  'FileTabsBar': 'over every view of a session',
+  'HeldViewTabs': "on the bar of an epic's page",
+  'HistoryDrawer': 'the Conversation stands in it',
+  'ContentMeasured': 'around each view',
+  'DrawerColoursScope': 'around each view',
+  'SessionEndPlace': 'around the console',
+  '_SessionBoard': 'under the console',
+  'TrackerBoard': 'in it',
+  'TrackerHeldCards': "around a task's page",
+  '_HeldFile': 'around a file',
+  'ProjectShortName': "on a project's page",
+  'ProjectTrackerCards': "on a project's page",
+  'ConsentPlaque': 'while it asks',
+  '_ConsentRequest': 'while it asks',
+  'QuitPlaque': 'while it asks',
+  'AgentMark': 'on a tab',
+};
 
 /// What the centre builds again when the controller or the trackers' book
 /// speaks: a word of what it does not show builds nothing (#615). Every
@@ -70,8 +105,11 @@ void main() {
   late Map<String, int> revisions;
   late List<Map<String, Object?>> items;
   var heard = 0;
+  // Whether the session has a conversation of its own.
+  var talks = false;
 
   setUp(() {
+    talks = false;
     // On the disk: a project's page asks whether its tracker's folder is
     // there.
     final root = Directory.systemTemp.createTempSync('saqlume-rebuilds');
@@ -127,6 +165,8 @@ void main() {
         cpuCores: heard / 10,
         memoryBytes: 1024 * 1024 * heard,
       ),
+      if (talks && id == 'it')
+        'conversation': {'key': 'claude:abc', 'length': 2},
       'last_hook_event_at': at,
     };
     return snapshotJson(
@@ -145,6 +185,19 @@ void main() {
           {'project': key, 'revision': value},
       ];
   }
+
+  /// What the helper says of the session's conversation.
+  Map<String, Object?> talk() => {
+    'key': 'claude:abc',
+    'entries': [
+      for (final (kind, text) in [('prompt', 'Mend it'), ('answer', 'Mended')])
+        {
+          'kind': kind,
+          'text': text,
+          'at': DateTime(2026, 12, 10, 10).toUtc().toIso8601String(),
+        },
+    ],
+  };
 
   Future<void> open(WidgetTester tester, _Shown what) async {
     tester.view.physicalSize = const Size(1000, 900);
@@ -252,8 +305,9 @@ void main() {
     // The view that says the most of a task: what its holder does now too.
     window.changeProjectPage(
       project,
-      (page) =>
-          page.copyWith(workingView: HeldView.full, epicView: HeldView.full),
+      (page) => page
+          .copyWith(workingView: HeldView.full)
+          .withEpicView(20, HeldView.full),
     );
     switch (what) {
       case _Shown.console:
@@ -303,6 +357,19 @@ void main() {
         controller.openSection(DashboardSection.alerts);
       case _Shown.settings:
         controller.openSection(DashboardSection.settings);
+      case _Shown.terminal:
+        final terminal = consoles.conductor.openTerminal(project);
+        controller.showTerminal(terminal.id);
+      case _Shown.picture:
+        await console();
+        final picture = File('$project/shot.png')..writeAsBytesSync(const [0]);
+        window.openFileTab('job:$_job', picture.path);
+      case _Shown.form:
+        await console();
+        window.openFileTab(
+          'job:$_job',
+          trackerNewTabPath(project, book.newDraftId()),
+        );
     }
     await tester.runAsync(pumpEventQueue);
     await tester.pumpAndSettle();
@@ -375,11 +442,99 @@ void main() {
         final before = book.list(elsewhere);
         expect(await afterTracker(tester, elsewhere), isEmpty);
         expect(book.list(elsewhere), isNot(same(before)), reason: 'it spoke');
-      });
+        // The form listens to the book itself, as it did before the centre
+        // selected: a word of a tracker's comes seldom.
+      }, skip: what == _Shown.form);
     });
   }
 
+  test('every view the centre makes has its cases', () {
+    final made = _madeByCentre();
+    expect(made, contains('ConsoleView'), reason: 'the source is read');
+    final known = {
+      for (final what in _Shown.values) '${_viewOf(what)}',
+      ..._besides.keys,
+    };
+    expect(
+      made.difference(known),
+      isEmpty,
+      reason:
+          'A new view of the centre goes to _Shown, and its cases count what '
+          'it builds; what is no view of its own, to _besides with the reason '
+          '(«Подписка на известия» in docs/conventions.md).',
+    );
+    // In the drawer, which another file makes.
+    expect(known.difference(made), {'$ConversationView'});
+  });
+
   group('what is shown is built as it changes', () {
+    // «при полностью раскрытой беседе после рестарта saqlume история
+    // не загрузилась» (the owner, 2026-11-27): the row of the next snapshot
+    // equals the one before it, and the page is to have it all the same.
+    testWidgets('conversation: read again with the next snapshot after a read '
+        'that failed, and no more once it is read', (tester) async {
+      talks = true;
+      var refused = true;
+      helper
+        ..refuseIf(
+          'describe_conversation',
+          (_) => refused,
+          code: 'busy',
+          message: 'no',
+        )
+        ..reply('describe_conversation', talk());
+      int reads() => helper.requests
+          .where((each) => each.type == 'describe_conversation')
+          .length;
+      Future<void> next() async {
+        await tester.runAsync(() async {
+          helper.publish(snapshot());
+          await pumpEventQueue();
+        });
+        await tester.pump();
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+      }
+
+      await open(tester, _Shown.conversation);
+      final before = reads();
+      expect(before, greaterThan(0));
+      expect(find.byType(MdGridView), findsNothing);
+      await next();
+      expect(reads(), greaterThan(before), reason: 'it failed again');
+      refused = false;
+      await next();
+      expect(
+        mdGridDrawn(tester, find.byType(MdGridView).first).join('\n'),
+        contains('Mended'),
+      );
+      final read = reads();
+      await next();
+      await next();
+      expect(reads(), read);
+      expect(await after(tester, () => helper.publish(snapshot())), isEmpty);
+    });
+
+    testWidgets('conversation: the day going over', (tester) async {
+      talks = true;
+      helper.reply('describe_conversation', talk());
+      var now = DateTime(2026, 12, 10, 23, 59);
+      await withClock(Clock(() => now), () async {
+        await open(tester, _Shown.conversation);
+        String drawn() => [
+          for (final page in find.byType(MdGridView).evaluate())
+            ...mdGridDrawn(tester, find.byWidget(page.widget)),
+        ].join('\n').toLowerCase();
+        expect(drawn(), contains('mended'));
+        expect(drawn(), isNot(contains('yest.')));
+        expect(await after(tester, () => helper.publish(snapshot())), isEmpty);
+        now = DateTime(2026, 12, 11, 0, 1);
+        await after(tester, () => helper.publish(snapshot()));
+        await tester.pumpAndSettle();
+        expect(drawn(), contains('yest.'));
+      });
+    });
+
     for (final what in [_Shown.epic, _Shown.working]) {
       testWidgets('${what.name}: what the holder of a task does now', (
         tester,
@@ -487,4 +642,36 @@ Type _viewOf(_Shown what) => switch (what) {
   _Shown.overview => OverviewPage,
   _Shown.alerts => AlertsPage,
   _Shown.settings => SettingsPage,
+  _Shown.terminal => ShellView,
+  _Shown.picture => ImageFileView,
+  _Shown.form => TrackerNewView,
 };
+
+/// The names of the app's own widgets that the centre's file makes: what
+/// [_viewOf] and [_besides] name between them.
+Set<String> _madeByCentre() {
+  final parents = <String, String>{
+    for (final file in Directory('lib').listSync(recursive: true))
+      if (file is File && file.path.endsWith('.dart'))
+        for (final found in RegExp(
+          r'^(?:(?:final|abstract|base|sealed) )*class (\w+)(?:<[^{]*?>)?'
+          r'\s+extends (\w+)',
+          multiLine: true,
+        ).allMatches(file.readAsStringSync()))
+          found[1]!: found[2]!,
+  };
+  bool isWidget(String name) => switch (parents[name]) {
+    null => name.endsWith('Widget') || name == 'ValueListenableBuilder',
+    final parent => isWidget(parent),
+  };
+  final source = File('lib/window/centre.dart')
+      .readAsLinesSync()
+      .where((line) => !line.trimLeft().startsWith('//'))
+      .join('\n');
+  return {
+    for (final made in RegExp(
+      r'(?<![\w.])(_?[A-Z]\w*)(?:<[^()]*?>)?(?:\.(?!of\b|shownOf\b)\w+)?\(',
+    ).allMatches(source))
+      if (parents.containsKey(made[1]) && isWidget(made[1]!)) made[1]!,
+  };
+}

@@ -51,6 +51,14 @@ String? gitFolderOf(ShownProject shown, List<AgentSession> rows, String home) {
   return shown.folder ?? shown.project;
 }
 
+/// What [gitFolderOf] reads of [rows], whichever console is shown: the
+/// folder of each session with one.
+List<Object?> gitFolderRows(List<AgentSession> rows) => [
+  for (final session in rows)
+    if (session.jobId case final job? when session.parentSessionId == null)
+      (job, session.cwd),
+];
+
 /// The checkout the session of the console in the centre is in, in depth:
 /// its branch, how that stands against the main checkout's branch and its
 /// upstream, what git is in the middle of, the project's stash and the

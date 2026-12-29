@@ -728,7 +728,8 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks>
   final _stages = <String, GlobalKey>{};
   final _turns = TrackerPlateTurns();
 
-  HeldView get _view => widget.page.epicViewIn(WindowValues.of(context));
+  HeldView get _view =>
+      widget.page.epicViewIn(WindowValues.of(context), widget.epic.number);
 
   @override
   Widget build(BuildContext context) => kept((

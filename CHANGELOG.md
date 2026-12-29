@@ -13,10 +13,11 @@ and this project uses
 - **The views of tasks are tabs.** **In full**, **Compact** and **In a line**
   stand side by side with new signs, the one shown lit, where one button went
   round them: over a Conversation, on a project's **In Progress** and on an
-  epic's page. **In a line** is on all three now, and an epic's page and **In
-  Progress** each keep a view of their own. A session sets for you which view
-  each of the three starts with: ask it. With hundreds of tasks a press shows
-  at once: those in sight turn first.
+  epic's page. **In a line** is on all three now, and **In Progress** and each
+  epic keep a view of their own. A session sets for you which view each of the
+  three starts with, a Conversation with an epic apart from one with tasks
+  alone: ask it. With hundreds of tasks a press shows at once: those in sight
+  turn first.
 - **A session with no task offers to add one first.** Ask a session to change a
   project that has a tracker, and while it holds no open task it proposes,
   before its first edit, to take the task there is for it or to add one, with

@@ -74,9 +74,10 @@ final class SessionWordsField extends StatelessWidget {
   final WordsSelection? selection;
 
   /// Rebuilt as the words of [held] change: a task taken or let go. Its board
-  /// hears of the rest itself ([HeldTasks.board]). Of one shape with tasks held or none: another would mount the
-  /// field's selection anew, and the console's Command-C would copy the
-  /// words chosen in the one gone ([WordsSelection]).
+  /// hears of the rest itself ([HeldTasks.board]). Of one shape with tasks
+  /// held or none: another would mount the field's selection anew, and the
+  /// console's Command-C would copy the words chosen in the one gone
+  /// ([WordsSelection]).
   @override
   Widget build(BuildContext context) => ListenableSelector(
     listenable: held ?? const _NoTasks(),
@@ -224,7 +225,7 @@ abstract interface class HeldTasks implements Listenable {
   Future<void>? get foldersPending;
 }
 
-/// No tasks held, ever: the field's [ListenableBuilder] with none.
+/// No tasks held, ever: what to listen to where there are none.
 final class _NoTasks implements Listenable {
   const _NoTasks();
 

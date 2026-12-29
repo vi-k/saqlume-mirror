@@ -392,7 +392,10 @@ void main() {
   testAtNow('its plates move as the view turns and a group folds', (
     tester,
   ) async {
-    page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
+    page = page.copyWith(
+      workingView: HeldView.full,
+      epicViews: {10: HeldView.full},
+    );
     await show(
       tester,
       items: [
@@ -412,7 +415,7 @@ void main() {
       HeldView.full,
       HeldView.compact,
     ]) {
-      page = page.copyWith(workingView: view, epicView: view);
+      page = page.copyWith(workingView: view, epicViews: {10: view});
       tester
           .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
           .onPage((page) => page);
@@ -436,7 +439,7 @@ void main() {
       epicTab = epic;
       page = page.copyWith(
         workingView: HeldView.compact,
-        epicView: HeldView.compact,
+        epicViews: {10: HeldView.compact},
       );
       await show(
         tester,
@@ -462,7 +465,10 @@ void main() {
           .number;
 
       await scroll(3000);
-      page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
+      page = page.copyWith(
+        workingView: HeldView.full,
+        epicViews: {10: HeldView.full},
+      );
       again();
       await tester.pump();
       await scroll(600);
@@ -488,7 +494,7 @@ void main() {
         epicTab = epic;
         page = page.copyWith(
           workingView: HeldView.compact,
-          epicView: HeldView.compact,
+          epicViews: {10: HeldView.compact},
         );
         const size = Size(900, 600);
         await show(
@@ -543,7 +549,7 @@ void main() {
           expect(place.maxScrollExtent, greaterThan(0));
           place.jumpTo(at);
           await tester.pump();
-          page = page.copyWith(workingView: view, epicView: view);
+          page = page.copyWith(workingView: view, epicViews: {10: view});
           again();
           await tester.pump();
           final seen = inSight();
@@ -586,7 +592,10 @@ void main() {
       tester,
     ) async {
       epicTab = epic;
-      page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
+      page = page.copyWith(
+        workingView: HeldView.full,
+        epicViews: {10: HeldView.full},
+      );
       await show(
         tester,
         size: const Size(900, 600),
@@ -600,7 +609,7 @@ void main() {
       await tester.pump();
       page = page.copyWith(
         workingView: HeldView.compact,
-        epicView: HeldView.compact,
+        epicViews: {10: HeldView.compact},
       );
       again();
       await tester.pump();
@@ -619,7 +628,7 @@ void main() {
       epicTab = epic;
       page = page.copyWith(
         workingView: HeldView.compact,
-        epicView: HeldView.compact,
+        epicViews: {10: HeldView.compact},
       );
       await show(tester, items: [item(10, isEpic: true), item(11, epic: 10)]);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -631,7 +640,7 @@ void main() {
         (HeldView.compact, HeldView.line),
         (HeldView.full, HeldView.line),
       ]) {
-        page = page.copyWith(workingView: from, epicView: from);
+        page = page.copyWith(workingView: from, epicViews: {10: from});
         again();
         await tester.pump();
         await mouse.moveTo(
@@ -651,7 +660,7 @@ void main() {
           findsOneWidget,
           reason: 'before ${view.name}',
         );
-        page = page.copyWith(workingView: view, epicView: view);
+        page = page.copyWith(workingView: view, epicViews: {10: view});
         again();
         await tester.pump();
         expect(
@@ -678,7 +687,7 @@ void main() {
         epicTab = epic;
         page = page.copyWith(
           workingView: HeldView.full,
-          epicView: HeldView.full,
+          epicViews: {10: HeldView.full},
         );
         await show(
           tester,
@@ -728,7 +737,7 @@ void main() {
           await builtAgain(
             () => page = page.copyWith(
               workingView: HeldView.compact,
-              epicView: HeldView.compact,
+              epicViews: {10: HeldView.compact},
             ),
           ),
           isTrue,
@@ -859,7 +868,7 @@ void main() {
     }
 
     for (final view in const [HeldView.full, HeldView.compact]) {
-      page = page.copyWith(workingView: view, epicView: view);
+      page = page.copyWith(workingView: view, epicViews: {10: view});
       await show(
         tester,
         items: items,
@@ -910,7 +919,7 @@ void main() {
     tester,
   ) async {
     for (final view in HeldView.values) {
-      page = page.copyWith(workingView: view, epicView: view);
+      page = page.copyWith(workingView: view, epicViews: {10: view});
       await show(
         tester,
         items: [
@@ -930,7 +939,10 @@ void main() {
   testAtNow('what the session does now stands in the full view alone', (
     tester,
   ) async {
-    page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
+    page = page.copyWith(
+      workingView: HeldView.full,
+      epicViews: {10: HeldView.full},
+    );
     const steps = {10: 'Leading it', 11: 'Writing the test'};
     final items = [item(10, isEpic: true), item(11, epic: 10)];
     await show(tester, items: items, steps: steps);
@@ -939,7 +951,7 @@ void main() {
 
     page = page.copyWith(
       workingView: HeldView.compact,
-      epicView: HeldView.compact,
+      epicViews: {10: HeldView.compact},
     );
     await show(tester, items: items, steps: steps);
     expect(find.text('Leading it'), findsNothing);
@@ -970,7 +982,7 @@ void main() {
         tester.widget<TrackerStageCard>(find.byType(TrackerStageCard)).stage;
 
     for (final view in const [HeldView.full, HeldView.compact]) {
-      page = page.copyWith(workingView: view, epicView: view);
+      page = page.copyWith(workingView: view, epicViews: {10: view});
       await show(tester, items: items);
       final task = view == HeldView.full
           ? 'held-11-stage-build'
@@ -1002,7 +1014,7 @@ void main() {
       item(7, status: 'open', stage: null, more: {'woke': '2026-12-26 11:00'}),
     ];
     for (final view in const [HeldView.full, HeldView.compact]) {
-      page = page.copyWith(workingView: view, epicView: view);
+      page = page.copyWith(workingView: view, epicViews: {10: view});
       await show(tester, items: items);
       expect(drawn(tester), [7], reason: view.name);
       expect(
@@ -1028,7 +1040,7 @@ void main() {
       item(8),
     ];
     for (final view in const [HeldView.full, HeldView.compact]) {
-      page = page.copyWith(workingView: view, epicView: view);
+      page = page.copyWith(workingView: view, epicViews: {10: view});
       await show(tester, items: items);
       expect(
         find.byKey(const ValueKey('tracker-working-decide-7')),
@@ -1060,7 +1072,10 @@ void main() {
 
   testAtNow('a task done stands with the stages it went by, an epic closed '
       'as a section, each with when it closed', (tester) async {
-    page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
+    page = page.copyWith(
+      workingView: HeldView.full,
+      epicViews: {10: HeldView.full},
+    );
     await show(
       tester,
       archive: [
@@ -1133,7 +1148,7 @@ void main() {
 
   testAtNow('in the narrowest centre nothing overflows', (tester) async {
     for (final view in HeldView.values) {
-      page = page.copyWith(workingView: view, epicView: view);
+      page = page.copyWith(workingView: view, epicViews: {10: view});
       await show(
         tester,
         size: const Size(480.0, 3000),

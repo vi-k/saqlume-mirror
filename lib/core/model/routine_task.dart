@@ -3,6 +3,8 @@
 /// helper keeps the schedule; the window draws what the helper says of it.
 library;
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 import 'load_pause.dart';
 import 'window_values.dart';
 
@@ -267,6 +269,32 @@ final class RoutineRunLine {
   /// Its command ran in a terminal, which kept what it printed: no log
   /// (task 522).
   final bool inTerminal;
+
+  /// All it says: every snapshot reads it anew, and the same line is equal.
+  List<Object?> get _said => [
+    id,
+    started,
+    ended,
+    outcome,
+    by,
+    report,
+    why,
+    log,
+    logPath,
+    session,
+    next,
+    nextReason,
+    announced,
+    interrupted,
+    inTerminal,
+  ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is RoutineRunLine && listEquals(other._said, _said);
+
+  @override
+  int get hashCode => Object.hashAll(_said);
 }
 
 /// A periodic task's `login` for the shared login of Claude Code, chosen
@@ -608,6 +636,45 @@ final class RoutineTaskSummary {
 
   /// Its command runs in a terminal of the window's (task 522).
   final bool inTerminal;
+
+  /// All it says: every snapshot reads it anew, and what shows the tasks is
+  /// built only as one of them changes (#615).
+  List<Object?> get _said => [
+    project,
+    key,
+    title,
+    status,
+    runner,
+    rule,
+    next,
+    nextReason,
+    phase,
+    last,
+    unannounced,
+    unannouncedOthers,
+    unannouncedThrough,
+    session,
+    commandChanged,
+    editsOpen,
+    when,
+    due,
+    onReturn,
+    run,
+    paused,
+    pausable,
+    lowered,
+    asks,
+    once,
+    manual,
+    inTerminal,
+  ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is RoutineTaskSummary && listEquals(other._said, _said);
+
+  @override
+  int get hashCode => Object.hashAll(_said);
 
   /// What starts it.
   RoutineKind get kind => manual

@@ -113,6 +113,87 @@ void main() {
     expect(Snapshot.fromJson(snapshotJson()).routineTasks, isEmpty);
   });
 
+  // What is left out of the comparison stands still on the screen (#615).
+  test('a summary read anew is equal, and one with any other word is not', () {
+    final run = <String, Object?>{
+      'id': 'mail-1',
+      'started': '2026-12-14T10:00:00Z',
+      'ended': '2026-12-14T10:01:00Z',
+      'outcome': 'found',
+    };
+    final task = <String, Object?>{
+      'project': '/p',
+      'key': 'mail',
+      'title': 'Mail',
+      'status': 'open',
+      'runner': 'agent',
+      'last': run,
+    };
+    RoutineTaskSummary read(Map<String, Object?> json) =>
+        RoutineTaskSummary.tryFromJson(jsonDecode(jsonEncode(json)))!;
+    const at = '2026-12-14T11:00:00Z';
+    final others = <String, Object?>{
+      'project': '/q',
+      'key': 'post',
+      'title': 'Post',
+      'status': 'paused',
+      'runner': 'command',
+      'rule': 'every 30m',
+      'next': at,
+      'next_reason': 'later',
+      'phase': 'agent',
+      'unannounced': run,
+      'unannounced_others': 1,
+      'unannounced_through': 'mail-1',
+      'session': 'claude a',
+      'command_changed': true,
+      'edits_open': 1,
+      'when': 'away',
+      'due': at,
+      'on_return': 'pause',
+      'run': 'mail-2',
+      'paused': {'by': <Object?>[], 'since': at},
+      'pausable': true,
+      'lowered': true,
+      'asks': true,
+      'once': true,
+      'manual': true,
+      'place': 'terminal',
+    };
+    final otherRuns = <String, Object?>{
+      'id': 'mail-2',
+      'started': at,
+      'ended': at,
+      'outcome': 'failed',
+      'by': 'owner',
+      'report': 'One letter',
+      'why': 'timeout',
+      'log': 'mail-1',
+      'log_path': '/p/mail-1.log',
+      'session': 'claude a',
+      'next': at,
+      'next_reason': 'later',
+      'announced': true,
+      'interrupted': 1,
+      'place': 'terminal',
+    };
+    expect(read(task), read(task));
+    expect(read(task).hashCode, read(task).hashCode);
+    for (final MapEntry(:key, :value) in others.entries) {
+      expect(read({...task, key: value}), isNot(read(task)), reason: key);
+    }
+    for (final MapEntry(:key, :value) in otherRuns.entries) {
+      expect(
+        read({
+          ...task,
+          'last': {...run, key: value},
+        }),
+        isNot(read(task)),
+        reason: 'last.$key',
+      );
+    }
+  });
+
   group('the pill of a row', () {
     final due = DateTime.utc(2026, 12, 14, 10);
     RoutineTaskSummary task({

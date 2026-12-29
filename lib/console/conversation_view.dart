@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart'
     show listEquals, mapEquals, setEquals, visibleForTesting;
 import 'package:flutter/gestures.dart'
@@ -2370,7 +2371,7 @@ class _ConversationViewState extends State<ConversationView> {
     final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
     final console = consoleTheme(brightness);
-    final now = DateTime.now();
+    final now = clock.now();
     // Yesterday's «вчера» ([formatTimeNear]): the page is made again at
     // midnight ([_pageDay]).
     String time(DateTime at) => formatTimeNear(words, at, now: now);
@@ -2619,7 +2620,7 @@ class _ConversationViewState extends State<ConversationView> {
         .toTextStyle()
         .copyWith(letterSpacing: 0);
     // The page's day: at midnight both say «вчера» ([_pageDay]).
-    final now = DateTime.now();
+    final now = clock.now();
     final day = DateTime(now.year, now.month, now.day);
     // No command is in the header, where a number is as typed.
     final numbers = _numberLinks(null);

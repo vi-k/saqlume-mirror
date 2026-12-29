@@ -997,24 +997,54 @@ void main() {
       expect(
         ProjectPageLayout.fromJson(const {
           'working_view': 'odd',
-          'epic_view': 3,
+          'epic_view': 'line',
+          'epic_views': {'7': 'odd', 'x': 'line', '8': 3},
         }).isDefault,
+        isTrue,
+      );
+      expect(
+        ProjectPageLayout.fromJson(const {'epic_views': 'line'}).isDefault,
         isTrue,
       );
     });
 
-    test('the one view of the builds before is chosen in both places, till '
-        'either is chosen anew', () {
+    // No epic takes it: the settings would say nothing of any of them then.
+    test('the one view of the builds before is chosen on «In progress», till '
+        'chosen anew', () {
       final read = ProjectPageLayout.fromJson(const {'view': 'full'});
       expect(read.workingView, HeldView.full);
-      expect(read.epicView, HeldView.full);
-      expect(read.toJson(), {'working_view': 'full', 'epic_view': 'full'});
+      expect(read.epicViews, isEmpty);
+      expect(read.toJson(), {'working_view': 'full'});
       final chosen = ProjectPageLayout.fromJson(const {
         'view': 'full',
         'working_view': 'line',
       });
       expect(chosen.workingView, HeldView.line);
-      expect(chosen.epicView, isNull);
+      expect(chosen.epicViews, isEmpty);
+    });
+
+    // «давай у эпиков запоминать для каждого» (the owner, 2026-12-29).
+    test('each epic keeps the view chosen on it, the others the settings', () {
+      final values = WindowValues.fromJson(const {
+        'tracker.view_in_epic': 'full',
+      })!;
+      final page = const ProjectPageLayout()
+          .withEpicView(12, HeldView.line)
+          .withEpicView(7, HeldView.compact)
+          .withEpicView(12, HeldView.full)
+          .withEpicView(12, HeldView.line);
+      expect(page.epicViewIn(values, 12), HeldView.line);
+      expect(page.epicViewIn(values, 7), HeldView.compact);
+      expect(page.epicViewIn(values, 8), HeldView.full);
+      expect(page.workingView, isNull);
+      expect(page.toJson(), {
+        'epic_views': {'7': 'compact', '12': 'line'},
+      });
+      final read = ProjectPageLayout.fromJson(page.toJson());
+      expect(read, page);
+      expect(read.hashCode, page.hashCode);
+      expect(page, isNot(page.withEpicView(7, HeldView.line)));
+      expect(page, isNot(page.withEpicView(8, HeldView.full)));
     });
 
     test('a view chosen holds over the settings, and stays chosen where it is '
@@ -1025,21 +1055,21 @@ void main() {
       })!;
       const start = ProjectPageLayout();
       expect(start.workingViewIn(const WindowValues()), HeldView.compact);
-      expect(start.epicViewIn(const WindowValues()), HeldView.compact);
+      expect(start.epicViewIn(const WindowValues(), 7), HeldView.compact);
       expect(start.workingViewIn(values), HeldView.line);
-      expect(start.epicViewIn(values), HeldView.full);
+      expect(start.epicViewIn(values, 7), HeldView.full);
       final chosen = start.copyWith(workingView: HeldView.compact);
       expect(chosen.isDefault, isFalse);
       expect(ProjectPageLayout.fromJson(chosen.toJson()), chosen);
       expect(chosen.workingViewIn(values), HeldView.compact);
-      expect(chosen.epicViewIn(values), HeldView.full);
+      expect(chosen.epicViewIn(values, 7), HeldView.full);
     });
 
     test('the page of each project is kept as it was left (task 532)', () {
       const working = ProjectPageLayout(
         tab: ProjectPageTab.working,
         workingView: HeldView.full,
-        epicView: HeldView.line,
+        epicViews: {7: HeldView.line, 3: HeldView.full},
         doneFolded: true,
       );
       final left = layout()
@@ -1059,7 +1089,7 @@ void main() {
         '/dev/a': {
           'tab': 'working',
           'working_view': 'full',
-          'epic_view': 'line',
+          'epic_views': {'3': 'full', '7': 'line'},
           'folded': {
             'working': [3],
             'pending': [3, 7],

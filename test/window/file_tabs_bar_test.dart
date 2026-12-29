@@ -462,6 +462,48 @@ void main() {
     });
   }
 
+  // The review of task 619, finding 2: the names of the tabs pinned kept
+  // their least, and the file shown had none left for its own.
+  for (final fontSize in [13, 18]) {
+    for (final conversation in [true, false]) {
+      testWidgets('the file shown with its looks is named before the '
+          '${conversation ? "session's" : "project's"} own tabs, in Russian '
+          'at $fontSize', (tester) async {
+        await show(
+          tester,
+          FileTabs(files: files, shown: files.first),
+          width: 480,
+          // The test's letters are squares; about as wide as the window's.
+          textScale: 0.5,
+          fontSize: fontSize,
+          locale: const Locale('ru'),
+          view: HeldView.compact,
+          conversation: conversation,
+          page: conversation ? null : 'Проект',
+          pages: conversation
+              ? const []
+              : [
+                  for (final label in ['В работе · ждут 2', 'Аналитика'])
+                    (
+                      key: ValueKey(label),
+                      label: label,
+                      shown: false,
+                      what: ActOf.page,
+                      onShow: () {},
+                    ),
+                ],
+          changes: false,
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const ValueKey('file-look-changes')), findsOneWidget);
+        expect(
+          tester.getSize(find.byKey(const ValueKey('file-tabs-strip'))).width,
+          greaterThanOrEqualTo(FileTabsBar.least),
+        );
+      });
+    }
+  }
+
   // «Мимолётная вкладка остаётся курсивом» (the design of task 74), past the
   // edge too.
   testWidgets('a fleeting tab is slanted, another is not', (tester) async {

@@ -552,7 +552,7 @@ class FileTabsBar extends StatelessWidget {
             for (final each in looks) each.label,
           ]);
           final (:longest, :tight) = item == null
-              ? _pinned(context, free)
+              ? _pinned(context, free, looked: looks.isNotEmpty)
               : _itemPinned(context, free, fields);
           return row(longest, tight: tight);
         },
@@ -586,8 +586,14 @@ class FileTabsBar extends StatelessWidget {
   /// is not enough: the views give up the room round their signs; the names
   /// are cut, down to [FileTabsBar.leastWords]; the tabs that scroll get less
   /// than [FileTabsBar.least]. The bar never runs past its edge: with no room
-  /// even so, the names are cut further.
-  ({double? longest, bool tight}) _pinned(BuildContext context, double free) {
+  /// even so, the names are cut further. So they are under a file [looked] at
+  /// with its looks in the bar: the tabs that scroll keep their
+  /// [FileTabsBar.least] there, the file's own name among them.
+  ({double? longest, bool tight}) _pinned(
+    BuildContext context,
+    double free, {
+    required bool looked,
+  }) {
     final words = AppLocalizations.of(context)!;
     final measure = _measurer(context);
     TabWidth own(String label, {bool closes = false}) => (
@@ -605,7 +611,7 @@ class FileTabsBar extends StatelessWidget {
     if (cap(strip, tight: false) == null) return (longest: null, tight: false);
     final tight = _viewsShown;
     final cut = cap(strip, tight: tight);
-    if (cut == null || cut >= FileTabsBar.leastWords) {
+    if (cut == null || cut >= FileTabsBar.leastWords || looked) {
       return (longest: cut, tight: tight);
     }
     final most = cap(math.min(strip, FileTabsBar.apart), tight: tight);

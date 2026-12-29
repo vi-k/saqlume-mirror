@@ -3203,11 +3203,12 @@ class _CompactPanelState extends State<CompactPanel>
   List<Object?> _dependsOn(CompactBlockKind kind, AppController controller) {
     final settings = controller.settings;
     final snapshot = controller.snapshot;
-    // What the rows of the tracker, the worktrees, Git and the changes are
-    // told of the sessions: their rows, which the centre shows, and their
-    // signs ([_sessionLink]).
+    // What the rows of the tracker and the worktrees are told of the
+    // sessions: their rows, which the centre shows, and their signs
+    // ([_sessionLink]). Without the measurements, new in nearly every
+    // snapshot: none of these blocks shows one.
     List<Object?> sessions() => [
-      _sessionRows(),
+      for (final session in _sessionRows()) session.unmeasured,
       controller.centreConsole,
       controller.centreLaunchRow,
       controller.centreThreadRow,
@@ -3288,6 +3289,8 @@ class _CompactPanelState extends State<CompactPanel>
         CompactBlockKind.trackerRoutineOnce ||
         CompactBlockKind.trackerRoutine => [
           controller.routineTasks,
+          // Why what waits for the owner to be away does not run yet.
+          snapshot?.presence?.hold,
           clock.now().minute,
           ...sessions(),
         ],
@@ -3406,12 +3409,16 @@ class _CompactPanelState extends State<CompactPanel>
         CompactBlockKind.trackerReleases ||
         CompactBlockKind.trackerDeferred ||
         CompactBlockKind.trackerArchive ||
-        CompactBlockKind.worktrees ||
+        CompactBlockKind.worktrees => sessions(),
+        // The folder of the session shown, and no sign of any: the open
+        // files, which hear for themselves, ask nothing here.
         CompactBlockKind.git ||
-        CompactBlockKind.changes ||
         CompactBlockKind.files ||
-        CompactBlockKind.mainFiles ||
-        CompactBlockKind.openFiles => [controller.agentRows, ...sessions()],
+        CompactBlockKind.mainFiles => gitFolderRows(controller.agentRows),
+        CompactBlockKind.changes => [
+          ...gitFolderRows(controller.agentRows),
+          for (final session in controller.agentRows) session.changesKey,
+        ],
         _ => const [],
       },
     ];

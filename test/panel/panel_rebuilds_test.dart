@@ -9,16 +9,31 @@ import 'package:saqlume/console/console_conductor.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/blocks/agents_block.dart';
+import 'package:saqlume/panel/blocks/changes_block.dart';
 import 'package:saqlume/panel/blocks/chart_block.dart';
 import 'package:saqlume/panel/blocks/consumers_block.dart';
 import 'package:saqlume/panel/blocks/devices_block.dart';
+import 'package:saqlume/panel/blocks/files_block.dart';
+import 'package:saqlume/panel/blocks/git_block.dart';
 import 'package:saqlume/panel/blocks/incidents_block.dart';
+import 'package:saqlume/panel/blocks/load_desk_block.dart';
+import 'package:saqlume/panel/blocks/open_files_block.dart';
+import 'package:saqlume/panel/blocks/tracker_backlog_block.dart';
+import 'package:saqlume/panel/blocks/tracker_releases_block.dart';
+import 'package:saqlume/panel/blocks/tracker_routine_block.dart';
+import 'package:saqlume/panel/blocks/tracker_shelf_block.dart';
+import 'package:saqlume/panel/blocks/tracker_working_block.dart';
+import 'package:saqlume/panel/blocks/worktrees_block.dart';
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/panel/hover_card.dart';
 import 'package:saqlume/panel/panel_host.dart';
+import 'package:saqlume/project/git_ignore_offers.dart';
+import 'package:saqlume/window/shown_project.dart';
+import 'package:saqlume/window/window_controller.dart';
 
 import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
+import '../support/list_memory.dart';
 import '../support/rebuilds.dart';
 import '../support/snapshot_fixtures.dart';
 
@@ -51,7 +66,11 @@ void main() {
   // built whole for a month at every snapshot with this file green (#615).
   var heard = 0;
 
-  Future<AppController> open(WidgetTester tester) async {
+  Future<AppController> open(
+    WidgetTester tester, {
+    List<CompactBlockKind>? only,
+    TrackerBlockSources? sources,
+  }) async {
     tester.view.physicalSize = const Size(280, 2000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -75,8 +94,9 @@ void main() {
         home: CompactPanel(
           controller: controller,
           host: WindowPanelHost(controller, consoles),
-          blocks: blocks,
+          blocks: only ?? blocks,
           chartRows: arrangedChartRows(const []),
+          sources: sources,
         ),
       ),
     );
@@ -90,19 +110,45 @@ void main() {
     double cpuCores = 1.05,
     int memoryBytes = 912 * 1024 * 1024,
     int processCount = 7,
-  }) => snapshotJson(
-    capturedAt: capturedAt,
-    agents: [
-      agentSessionJson(
-        state: state,
-        cpuCores: cpuCores,
-        memoryBytes: memoryBytes,
-        processCount: processCount,
-      ),
-    ],
-    incidents: [incidentJson()],
-    topConsumers: [topConsumerJson()],
-  );
+    String cwd = '/dev/app',
+    List<Object?> routines = const [],
+    String? hold,
+  }) =>
+      snapshotJson(
+          capturedAt: capturedAt,
+          agents: [
+            agentSessionJson(
+              state: state,
+              cpuCores: cpuCores,
+              memoryBytes: memoryBytes,
+              processCount: processCount,
+              jobId: 'aaaaaaaa',
+              cwd: cwd,
+            ),
+          ],
+          incidents: [incidentJson()],
+          topConsumers: [topConsumerJson()],
+        )
+        ..['routine_tasks'] = routines
+        ..['presence'] = {'away': false, 'hold': hold};
+
+  /// A periodic task whose time came: it waits for the owner to be away.
+  Map<String, Object?> routine({String title = 'Mail'}) => {
+    'project': '/dev/app',
+    'key': 'mail',
+    'title': title,
+    'status': 'open',
+    'runner': 'agent',
+    'rule': 'every 30m',
+    'when': 'away',
+    'phase': 'away',
+    'last': {
+      'id': 'mail-1',
+      'started': '2026-08-24T08:00:00Z',
+      'ended': '2026-08-24T08:01:00Z',
+      'outcome': 'found',
+    },
+  };
 
   /// How many times each block was built again by [publish].
   Future<Map<Type, int>> buildsOf(
@@ -210,6 +256,117 @@ void main() {
     // came off it on 2026-12-13 (task 281).
     await buildsOf(tester, snapshot(cpuCores: 0.42, processCount: 9));
     expect(find.text('9'), findsNothing);
+  });
+
+  /// The blocks of the right panel are told of the sessions for the sign and
+  /// the folder of each: they were built at nearly every snapshot for the
+  /// readings none of them shows (#615, the review).
+  group('a block of a project is built by no reading of a session', () {
+    const ofProject = <CompactBlockKind, Type>{
+      CompactBlockKind.trackerBacklog: TrackerBacklogBlock,
+      CompactBlockKind.trackerWorking: TrackerWorkingBlock,
+      CompactBlockKind.trackerReleases: TrackerReleasesBlock,
+      CompactBlockKind.trackerDeferred: TrackerShelfPanelBlock,
+      CompactBlockKind.trackerArchive: TrackerShelfPanelBlock,
+      CompactBlockKind.trackerRoutineManual: TrackerRoutineBlock,
+      CompactBlockKind.worktrees: WorktreesBlock,
+      CompactBlockKind.git: GitBlock,
+      CompactBlockKind.changes: ChangesBlock,
+      CompactBlockKind.files: FilesBlock,
+      CompactBlockKind.openFiles: OpenFilesBlock,
+    };
+    for (final MapEntry(key: kind, value: type) in ofProject.entries) {
+      testWidgets(kind.name, (tester) async {
+        final shown = ShownProject();
+        addTearDown(shown.dispose);
+        final window = WindowController(memory: ListMemory());
+        addTearDown(window.dispose);
+        final ignore = GitIgnoreOffers.off();
+        addTearDown(ignore.dispose);
+        await open(
+          tester,
+          only: [kind],
+          sources: (
+            shown: shown,
+            window: window,
+            ignore: ignore,
+            links: null,
+            git: null,
+            repository: null,
+            tracker: null,
+            routineTerminals: null,
+          ),
+        );
+        helper.publish(snapshot());
+        await tester.pumpAndSettle();
+        expect(find.byType(type), findsOneWidget);
+
+        await buildsOf(tester, snapshot(cpuCores: 0.42, processCount: 9));
+        expect(builds.byType, isEmpty);
+        // Git and the files need of the sessions the folder of each, the
+        // open files nothing.
+        final ofFolder = const {
+          CompactBlockKind.git,
+          CompactBlockKind.changes,
+          CompactBlockKind.files,
+        }.contains(kind);
+        final ofNone = kind == CompactBlockKind.openFiles;
+        await buildsOf(tester, snapshot(state: 'waiting'));
+        expect(builds[type], ofFolder || ofNone ? 0 : 1, reason: 'the state');
+        await buildsOf(
+          tester,
+          snapshot(state: 'waiting', cwd: '/dev/app/copy'),
+        );
+        expect(builds[type], ofNone ? 0 : 1, reason: 'the folder');
+      });
+    }
+
+    testWidgets('trackerRoutine with a task in it', (tester) async {
+      final shown = ShownProject();
+      addTearDown(shown.dispose);
+      final window = WindowController(memory: ListMemory());
+      addTearDown(window.dispose);
+      final ignore = GitIgnoreOffers.off();
+      addTearDown(ignore.dispose);
+      await open(
+        tester,
+        only: [CompactBlockKind.trackerRoutine, CompactBlockKind.loadDesk],
+        sources: (
+          shown: shown,
+          window: window,
+          ignore: ignore,
+          links: null,
+          git: null,
+          repository: null,
+          tracker: null,
+          routineTerminals: null,
+        ),
+      );
+      helper.publish(snapshot(routines: [routine()]));
+      await tester.pumpAndSettle();
+      expect(find.byType(TrackerRoutineBlock), findsOneWidget);
+      expect(find.byType(LoadDeskBlock), findsOneWidget);
+
+      await buildsOf(tester, snapshot(routines: [routine()]));
+      expect(builds.byType, isEmpty);
+      await buildsOf(tester, snapshot(routines: [routine(title: 'Post')]));
+      expect(builds[TrackerRoutineBlock], 1);
+      // What holds it back is said on its row.
+      await buildsOf(
+        tester,
+        snapshot(
+          routines: [routine(title: 'Post')],
+          hold: 'on battery',
+        ),
+      );
+      expect(builds[TrackerRoutineBlock], 1);
+      expect(
+        tester
+            .widget<TrackerRoutineBlock>(find.byType(TrackerRoutineBlock))
+            .awayHold,
+        'on battery',
+      );
+    });
   });
 
   testWidgets('a new reading of the machine builds the charts again and not '

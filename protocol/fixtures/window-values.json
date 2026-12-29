@@ -189,10 +189,17 @@
     "from": 1,
     "to": 720
   },
-  "tracker.view_in_conversation": {
-    "default": "by_tasks",
+  "tracker.view_in_conversation_epic": {
+    "default": "compact",
     "options": [
-      "by_tasks",
+      "full",
+      "compact",
+      "line"
+    ]
+  },
+  "tracker.view_in_conversation_tasks": {
+    "default": "full",
+    "options": [
       "full",
       "compact",
       "line"

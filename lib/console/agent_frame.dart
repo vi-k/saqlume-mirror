@@ -719,17 +719,18 @@ final class _AgentFrameState extends State<AgentFrame> {
           // and the header stuck over it has a line of its own
           // ([ConversationPins]): «сводка пусть отделяется полосой от
           // шапки, где эпик и задача» (the owner, 2026-12-29).
-          ListenableSelector(
-            listenable: Listenable.merge([slot.held]),
-            selector: (_) => (slot.held?.said ?? '').isEmpty,
-            builder: (context, _, none, _) => none
-                ? const SizedBox.shrink()
-                : SizedBox(
-                    key: const ValueKey('history-summary-rule'),
-                    height: DrawerLine.thickness,
-                    child: ColoredBox(color: rule),
-                  ),
-          ),
+          if (slot.held case final held?)
+            ListenableSelector(
+              listenable: held,
+              selector: (held) => held.said.isEmpty,
+              builder: (context, _, none, _) => none
+                  ? const SizedBox.shrink()
+                  : SizedBox(
+                      key: const ValueKey('history-summary-rule'),
+                      height: DrawerLine.thickness,
+                      child: ColoredBox(color: rule),
+                    ),
+            ),
         ],
       );
     }

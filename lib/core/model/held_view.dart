@@ -14,11 +14,15 @@ enum HeldView { full, compact, line }
 /// The places the tasks are drawn in by [HeldView], each with a setting of
 /// the view it starts with, for as long as the owner chose none there: «Добавь
 /// настройки для изменения, какой режим включается по умолчанию отдельно для
-/// каждого использования из трёх» (2026-12-29, task 619).
+/// каждого использования из трёх» (2026-12-29, task 619). A Conversation has
+/// two: «две настройки для Беседы: отдельно для задачи, отдельно для эпика»
+/// (2026-12-29).
 enum HeldPlace {
-  /// The top of a session's Conversation; by default as its tasks have it,
-  /// [byTasks].
-  conversation('tracker.view_in_conversation', null),
+  /// The top of a session's Conversation with no epic nor release on it.
+  conversationTasks('tracker.view_in_conversation_tasks', HeldView.full),
+
+  /// The top of a session's Conversation with an epic or a release on it.
+  conversationEpic('tracker.view_in_conversation_epic', HeldView.compact),
 
   /// The tab «In progress» of a project's page.
   inProgress('tracker.view_in_progress', HeldView.compact),
@@ -31,16 +35,6 @@ enum HeldPlace {
   /// The setting's key.
   final String key;
 
-  /// The view with the setting not turned; null for [byTasks].
-  final HeldView? byDefault;
-
-  /// The word of [conversation]'s setting for no one view: the board says it
-  /// by the tasks on it.
-  static const byTasks = 'by_tasks';
-
-  /// The words the setting may have, by the settings file.
-  List<String> get options => [
-    if (byDefault == null) byTasks,
-    for (final view in HeldView.values) view.name,
-  ];
+  /// The view with the setting not turned.
+  final HeldView byDefault;
 }

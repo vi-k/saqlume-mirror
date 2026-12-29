@@ -39,7 +39,7 @@ import '../console/shell_view.dart';
 import '../core/ipc/helper_client.dart';
 import '../core/model/agent_session.dart';
 import '../core/model/codex_question.dart';
-import '../core/model/conversation.dart' show HistoryFilter;
+import '../core/model/conversation.dart' show ConversationEntry, HistoryFilter;
 import '../core/model/held_view.dart';
 import '../core/model/window_values.dart';
 import '../core/native/native_control.dart';
@@ -2029,9 +2029,8 @@ class _CentrePagesState extends State<CentrePages> {
           key,
       onOpenItem: _openNumber,
       steps: (project) => _stepsOf(tracker, project),
-      turned:
-          window.layout.heldViewOf(key) ??
-          WindowValues.of(context).conversationView,
+      turned: window.layout.heldViewOf(key),
+      values: WindowValues.of(context),
       isShown: (group, path) => window.layout.isHeldEpicShown(key, group, path),
       onShown: (group, path, {required shown}) =>
           window.setHeldEpicShown(key, group, path, shown: shown),
@@ -2470,12 +2469,22 @@ class _CentrePagesState extends State<CentrePages> {
   /// (`AgentSession.unmeasured`), of which its Conversation draws one alone,
   /// how full its context is. Its board, its offers and its tasks hear for
   /// themselves of what they show.
+  ///
+  /// A Conversation the helper did not answer is read again with the next
+  /// snapshot, whatever that says of the row: the row handed over then is
+  /// another one, equal or not. And its times are told from today, so the
+  /// day going over builds it.
   Object _agentShown(String? key) {
     final row = key == null ? null : _centreRow(key);
     final terminal = _terminalShown(controller, conductor);
     final codex = codexInCentre(controller, conductor);
+    final now = clock.now();
     return (
       row: row?.unmeasured,
+      unread: _unread.contains(row?.conversation?.key)
+          ? identityHashCode(row)
+          : null,
+      day: DateTime(now.year, now.month, now.day),
       context: row?.contextWindow,
       codex: terminal != null && runsCodex(terminal, controller.agentRows),
       answers: _answersCodex(row) != null,
@@ -2487,6 +2496,15 @@ class _CentrePagesState extends State<CentrePages> {
             : _beside(),
       ),
     );
+  }
+
+  /// The conversations whose last read the helper did not answer, by key.
+  final _unread = <String>{};
+
+  Future<List<ConversationEntry>?> _readConversation(String key) async {
+    final read = await controller.conversation(key);
+    read == null ? _unread.add(key) : _unread.remove(key);
+    return read;
   }
 
   /// The agent in the centre: its console or its terminal, History over it;
@@ -2512,7 +2530,7 @@ class _CentrePagesState extends State<CentrePages> {
         turned: widget.window.hasTurned(key),
         tabsKey: key,
         onPlace: (place) => widget.window.setHistoryDrawerOf(key, place),
-        read: controller.conversation,
+        read: _readConversation,
         onAnswerPicker: controller.answerPicker,
         onDeclinePicker: controller.declinePicker,
         onAnswerCodex: _answersCodex(row),
@@ -3743,6 +3761,7 @@ final class _SessionHeld implements HeldTasks {
     required this.onOpenItem,
     required this.steps,
     required this.turned,
+    required this.values,
     required this.isShown,
     required this.onShown,
     required this.doneFolded,
@@ -3783,9 +3802,12 @@ final class _SessionHeld implements HeldTasks {
   /// ([SessionPanes.leftProjects]).
   final Set<String> left;
 
-  /// The view the owner turned the board to, or the settings start it with;
-  /// none for as its items have it.
+  /// The view the owner turned the board to; none for as the settings start
+  /// it.
   final HeldView? turned;
+
+  /// The settings, which start the board by what stands on it.
+  final WindowValues values;
 
   /// The key of the session's tabs, as [holds] compares a holder's.
   final String key;
@@ -3812,15 +3834,16 @@ final class _SessionHeld implements HeldTasks {
         (project: tab.project, item: item),
   ];
 
-  /// How the board stands: as [turned], and without it in full with no
-  /// epic nor release among what it holds, «сделай у задач по умолчанию
+  /// How the board stands: as [turned], and without it as the settings have
+  /// it for tasks alone, by default in full, «сделай у задач по умолчанию
   /// режим "Полностью"», «надо в Беседе, где задача, но нет эпика» (the
-  /// owner, 2026-12-26, task 539), else compact.
+  /// owner, 2026-12-26, task 539), or with an epic or a release among what it
+  /// holds, by default compact.
   HeldView get view =>
       turned ??
-      (_items.every((each) => !each.item.isEpic && !each.item.isRelease)
-          ? HeldView.full
-          : HeldView.compact);
+      values.conversationView(
+        epic: _items.any((each) => each.item.isEpic || each.item.isRelease),
+      );
 
   /// What stands on the board, by project: the epics it leads with all their
   /// tasks, the other items it holds, and all it closed, but for the tasks

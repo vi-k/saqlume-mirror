@@ -37,7 +37,7 @@ final class WindowValueSpecsTests: XCTestCase {
     func testTheDefaultsAndLimitsAreThoseOfTheWindow() throws {
         let fixture: [String: Limits] = try fixture("window-values")
         XCTAssertEqual(Set(SettingCatalog.ofWindowValues.map(\.key)), Set(fixture.keys))
-        XCTAssertEqual(fixture.count, 49)
+        XCTAssertEqual(fixture.count, 50)
         for spec in SettingCatalog.ofWindowValues {
             let said = try XCTUnwrap(fixture[spec.key])
             XCTAssertEqual(spec.byDefault(Self.mac).json, said.byDefault, spec.key)

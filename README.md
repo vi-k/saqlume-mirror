@@ -1015,7 +1015,7 @@ closed stay at the foot of the tab for a day. A click on a plate opens its own
 tab at once, not its session's Conversation. The three tabs with signs at the
 right of the bar of tabs turn the view of them all: in full, compact or in a
 line. An epic's page has its own three, beside its **Tasks** and
-**Conversation**, and keeps its own view.
+**Conversation**, and each epic keeps its own view.
 
 **How the work goes.** The **Analytics** tab of a project's page shows how its
 work went over the last 7 or 30 days or all time, each number with the period
@@ -2694,9 +2694,9 @@ the journal of your actions and the check of the limits. So are:
 - how close the rows stand: tight, usual or roomy;
 - what a session opens on, its console or its **Conversation**. One you
   switched yourself stays as you left it;
-- how tasks are drawn at first, in full, compact or in a line, apart for the
-  Conversation, for **In Progress** and for an epic's page. A view you pressed
-  yourself stays;
+- how tasks are drawn at first, in full, compact or in a line, apart for a
+  **Conversation** with tasks alone, for one with an epic, for **In Progress**
+  and for an epic's page. A view you pressed yourself stays;
 - the colours of blocks, of the sections of the **Agents** block and of a
   project's queues, the same you pick in their menus: "make the notes section
   green";

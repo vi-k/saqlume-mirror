@@ -23,6 +23,7 @@ Object trackerItemPageShown(
 ) {
   final tab = trackerTabPath(project, ref);
   final number = ref.number;
+  final values = WindowValues.of(context);
   final run = switch (ref) {
     TrackerRoutineKey(:final value) => book.routineLive(project, value),
     TrackerNumber() => null,
@@ -33,7 +34,8 @@ Object trackerItemPageShown(
       book,
       project,
       page,
-      page.epicViewIn(WindowValues.of(context)),
+      // No epic goes by a key: a routine's page has no plates.
+      number == null ? values.epicView : page.epicViewIn(values, number),
       steps,
     ),
     known: _trackerKnown(book, project),

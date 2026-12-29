@@ -268,12 +268,21 @@ extension SettingCatalog {
             unit: nil, applies: .toNewOnes("the next time they are opened"),
             kind: { _ in .choice(["7_days", "30_days", "all"]) }, byDefault: { _ in .text("30_days") }, folded: true),
         choice(
-            "tracker.view_in_conversation", brief: "how the tasks over a Conversation are drawn at first",
-            "How the tasks at the top of a session's Conversation are drawn until the owner chooses a view there by "
-                + "its tabs: full, each with its stages under it; compact, each in one line; line, one after another "
-                + "in a line; or by_tasks, full where there is no epic nor release among them and compact with one. "
-                + "A Conversation whose view the owner chose keeps it.",
-            ["by_tasks"] + taskViews, byDefault: "by_tasks", folded: true),
+            "tracker.view_in_conversation_tasks",
+            brief: "how a Conversation's tasks alone are drawn at first",
+            "How the tasks at the top of a session's Conversation are drawn, with no epic nor release among them, "
+                + "until the owner chooses a view there by its tabs: full, each with its stages under it; compact, "
+                + "each in one line; or line, one after another in a line. A Conversation whose view the owner chose "
+                + "keeps it.",
+            taskViews, byDefault: "full", folded: true),
+        choice(
+            "tracker.view_in_conversation_epic",
+            brief: "how a Conversation's tasks with an epic are drawn at first",
+            "How the tasks at the top of a session's Conversation are drawn, with an epic or a release among them, "
+                + "until the owner chooses a view there by its tabs: full, each with its stages under it; compact, "
+                + "each in one line; or line, one after another in a line. A Conversation whose view the owner chose "
+                + "keeps it.",
+            taskViews, byDefault: "compact", folded: true),
         choice(
             "tracker.view_in_progress", brief: "how the tasks of In progress are drawn at first",
             "How the tasks on the tab In progress of a project's page are drawn until the owner chooses a view there "
@@ -283,8 +292,8 @@ extension SettingCatalog {
         choice(
             "tracker.view_in_epic", brief: "how the tasks on an epic's page are drawn at first",
             "How the tasks on an epic's page are drawn until the owner chooses a view there by its tabs: full, each "
-                + "with its stages under it; compact, each in one line; or line, one after another in a line. The "
-                + "epics of a project whose view the owner chose on one of them keep it.",
+                + "with its stages under it; compact, each in one line; or line, one after another in a line. An "
+                + "epic whose view the owner chose keeps it.",
             taskViews, byDefault: "compact", folded: true),
     ]
 

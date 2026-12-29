@@ -11632,7 +11632,7 @@ void main() {
       );
       await tester.tap(_key('held-view-full'));
       await tester.pumpAndSettle();
-      expect(tab.page.value.epicView, HeldView.full);
+      expect(tab.page.value.epicViews, {13: HeldView.full});
       expect(tab.page.value.workingView, isNull);
       expect(_key('held-20-stages'), findsOneWidget);
       await tester.tap(find.text('Pending · 1'));

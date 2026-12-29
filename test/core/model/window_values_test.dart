@@ -37,8 +37,8 @@ void main() {
       },
       for (final place in HeldPlace.values)
         place.key: {
-          'default': place.byDefault?.name ?? HeldPlace.byTasks,
-          'options': place.options,
+          'default': place.byDefault.name,
+          'options': [for (final view in HeldView.values) view.name],
         },
     }, fixture('window-values.json'));
   });
@@ -74,7 +74,8 @@ void main() {
       'tracker.analytics_period': 'all',
       'window.density': 'tight',
       'sessions.open_on': 'conversation',
-      'tracker.view_in_conversation': 'line',
+      'tracker.view_in_conversation_tasks': 'line',
+      'tracker.view_in_conversation_epic': 'full',
       'tracker.view_in_progress': 'full',
       'tracker.view_in_epic': 'line',
       'keys.new_session': 'shift+cmd+f3',
@@ -86,7 +87,8 @@ void main() {
     expect(values.analyticsPeriod, AnalyticsPeriod.all);
     expect(values.density, WindowDensity.tight);
     expect(values.sessionOpening, SessionOpening.conversation);
-    expect(values.conversationView, HeldView.line);
+    expect(values.conversationView(epic: false), HeldView.line);
+    expect(values.conversationView(epic: true), HeldView.full);
     expect(values.workingView, HeldView.full);
     expect(values.epicView, HeldView.line);
     expect(
@@ -106,7 +108,8 @@ void main() {
       'tracker.analytics_period': 'a_year',
       'window.density': 'airy',
       'sessions.open_on': 1,
-      'tracker.view_in_conversation': 'grid',
+      'tracker.view_in_conversation_tasks': 'grid',
+      'tracker.view_in_conversation_epic': 1,
       'tracker.view_in_progress': 'by_tasks',
       'tracker.view_in_epic': 2,
       'keys.new_session': 'cmd+home',
@@ -120,7 +123,8 @@ void main() {
     expect(values.analyticsPeriod, AnalyticsPeriod.month);
     expect(values.density, WindowDensity.usual);
     expect(values.sessionOpening, SessionOpening.console);
-    expect(values.conversationView, isNull);
+    expect(values.conversationView(epic: false), HeldView.full);
+    expect(values.conversationView(epic: true), HeldView.compact);
     expect(values.workingView, HeldView.compact);
     expect(values.epicView, HeldView.compact);
     for (final action in [WindowAction.newSession, WindowAction.newTerminal]) {
