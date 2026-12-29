@@ -376,7 +376,7 @@ class _OutsideQueuesBlockState extends State<OutsideQueuesBlock> {
             context,
             words,
             job,
-            number: answer!.moreWaiting ? null : at + 1,
+            number: answer!.numbered ? at + 1 : null,
             faded: faded,
             groupLabel: at == 0 && !answer.moreWaiting
                 ? words.loadDeskWaitingGroup
@@ -530,7 +530,7 @@ class _OutsideQueuesBlockState extends State<OutsideQueuesBlock> {
         keyed(
           job,
           running: false,
-          position: answer.moreWaiting ? null : at + 1,
+          position: answer.numbered ? at + 1 : null,
         ),
     ];
   }

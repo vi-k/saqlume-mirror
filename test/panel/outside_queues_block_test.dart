@@ -402,6 +402,25 @@ void main() {
     expect(says('Ждёт, задача 7'), findsOneWidget);
   });
 
+  testWidgets('jobs whose order is not promised have no number, and none are '
+      'said to stand before them', (tester) async {
+    await pump(
+      tester,
+      state: said(OutsideAnswer(waiting: [job('7'), job('8')], inOrder: false)),
+    );
+    expect(find.text('ждут 2'), findsOneWidget);
+    expect(row('more'), findsNothing);
+    expect(find.text('ждут'), findsOneWidget);
+    for (final (id, number) in [('7', '1'), ('8', '2')]) {
+      expect(
+        find.descendant(of: row('job/$id'), matching: find.text(number)),
+        findsNothing,
+      );
+    }
+    await mouseOn(tester, row('job/7'));
+    expect(says('Ждёт, задача 7'), findsOneWidget);
+  });
+
   testWidgets('away, what was there stays under the time it was so', (
     tester,
   ) async {

@@ -49,6 +49,19 @@ void main() {
     expect(read({...least(), 'more_waiting': true}).empty, isFalse);
   });
 
+  test('the waiting are numbered where their order is told and whole', () {
+    for (final (said, numbered) in [
+      (<String, Object?>{}, true),
+      ({'in_order': true}, true),
+      ({'in_order': false}, false),
+      ({'more_waiting': true}, false),
+      ({'more_waiting': true, 'in_order': true}, false),
+    ]) {
+      expect(read({...least(), ...said}).numbered, numbered, reason: '$said');
+    }
+    expect(read({...least(), 'in_order': false}).empty, isTrue);
+  });
+
   test('a place taken by nobody knows what', () {
     final answer = read({
       ...least(),
@@ -101,6 +114,7 @@ void main() {
     ({...least(), 'waiting': 'x'}, 'waiting', OutsideNeed.list),
     ({...least(), 'places': 'x'}, 'places', OutsideNeed.list),
     ({...least(), 'more_waiting': 1}, 'more_waiting', OutsideNeed.flag),
+    ({...least(), 'in_order': 'no'}, 'in_order', OutsideNeed.flag),
     (
       {
         ...least(),

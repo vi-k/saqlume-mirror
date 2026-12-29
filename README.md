@@ -2581,7 +2581,8 @@ The command prints one JSON object:
   not know is passed over.
 - `waiting` goes in the order the jobs will run. If jobs you cannot list may
   stand before them, say `"more_waiting": true`, and they are shown without
-  numbers.
+  numbers. If a later one may go first, say `"in_order": false`: they are shown
+  without numbers too, but as the whole list.
 - `place` is where a job runs or asks to run; `null` means that any place will
   do. `places` tells which are taken, so that one taken by a job you cannot
   name is seen too.

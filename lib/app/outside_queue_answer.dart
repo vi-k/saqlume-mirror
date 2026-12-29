@@ -12,6 +12,7 @@ final class OutsideAnswer {
     this.running = const [],
     this.waiting = const [],
     this.moreWaiting = false,
+    this.inOrder = true,
     this.cut = false,
     this.unshownRunning = 0,
     this.unshownWaiting = 0,
@@ -50,6 +51,7 @@ final class OutsideAnswer {
         for (final (at, job) in stands.indexed) _job(job, 'waiting[$at]'),
       ],
       moreWaiting: _flag(whole, 'more_waiting', '') ?? false,
+      inOrder: _flag(whole, 'in_order', '') ?? true,
       cut:
           running.length + waiting.length > maximumJobs ||
           places.length > maximumPlaces,
@@ -68,11 +70,19 @@ final class OutsideAnswer {
   final List<OutsidePlace> places;
   final List<OutsideJob> running;
 
-  /// In the order they will go.
+  /// In the order they will go, if [inOrder].
   final List<OutsideJob> waiting;
 
   /// Others may stand before those shown: the command does not know them all.
   final bool moreWaiting;
+
+  /// The command promises the order of [waiting]: false where a later one may
+  /// go first, as when it fits a place that came free and the first does not
+  /// (task 607).
+  final bool inOrder;
+
+  /// Whether the place of one among [waiting] is its place in the queue.
+  bool get numbered => inOrder && !moreWaiting;
 
   /// The command told of more than is shown.
   final bool cut;
