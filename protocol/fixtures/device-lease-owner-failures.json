@@ -3,6 +3,7 @@
   "failures": [
     "owner_only",
     "runtime_stage_unavailable",
-    "no_such_device"
+    "no_such_device",
+    "device_shutting_down"
   ]
 }

@@ -1745,7 +1745,11 @@ class _CompactPanelState extends State<CompactPanel>
       LoadDesk? desk,
       ProjectQueue? queue,
     ) {
-      for (final run in <LoadRun>[...?desk?.holders, ...?desk?.standing]) {
+      for (final run in <LoadRun>[
+        ...?desk?.holders,
+        ...?desk?.standing,
+        ...?desk?.waiting,
+      ]) {
         runs[run.token] = (run: run, queue: queue);
       }
     }
@@ -1758,10 +1762,22 @@ class _CompactPanelState extends State<CompactPanel>
     return runs;
   }
 
+  /// What a session has going now, past the queue too; not a run that waits
+  /// or stands. Which device a run is on nothing says.
+  List<String> _runsGoing(String session) => [
+    for (final LoadBlockRun(:run) in _loadRuns.values)
+      if (run case LoadHolder(pausing: false, session: final of?, :final label)
+          when of == session)
+        label,
+    for (final run in [
+      ...?widget.controller.loadDesk?.outside.whereType<LoadSessionRun>(),
+    ])
+      if (run.session == session) run.command.join(' '),
+  ];
+
   bool _loadRunUnderWay(LoadBlockRun run) => switch (run.queue) {
-    final queue? => widget.controller
-        .queuePresses(queue)
-        .underWay(run.run.token),
+    final queue? =>
+      widget.controller.queuePresses(queue).underWay(run.run.token),
     null => widget.controller.loadPressUnderWay(run.run.token),
   };
 
@@ -1834,11 +1850,7 @@ class _CompactPanelState extends State<CompactPanel>
       controller,
       device: device,
       name: name,
-      runOf: (session) => _loadRuns.values
-          .where((run) => run.run.session == session)
-          .firstOrNull
-          ?.run
-          .label,
+      runsOf: _runsGoing,
       isOn: () =>
           controller.snapshot?.machineLoad?.groups.any(
             (group) => group.device == device,
@@ -3260,6 +3272,7 @@ class _CompactPanelState extends State<CompactPanel>
           settings.pinnedDevices,
           controller.adbProblems,
           controller.adbPressesUnderWay,
+          snapshot?.deviceShutdowns,
         ],
         // The helper's summary, and the sessions that may wait for the
         // owner; a minute moves an overdue mark.
@@ -3313,6 +3326,7 @@ class _CompactPanelState extends State<CompactPanel>
           snapshot?.deviceQueues,
           controller.deviceQueueProblems,
           controller.adbPressesUnderWay,
+          snapshot?.deviceShutdowns,
           // The name, the sign and the project of each session's row.
           for (final holder in [
             for (final lease in _leases.values) ...[

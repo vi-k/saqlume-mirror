@@ -18,9 +18,14 @@ import 'package:saqlume/panel/compact_block.dart';
 const _gb = 1 << 30;
 final _now = DateTime.utc(2026, 12, 29, 12);
 
-AgentSession _session(String id) => AgentSession.fromJson({
+AgentSession _session(
+  String id, {
+  String vendor = 'claude',
+  Map<String, Object?> more = const {},
+}) => AgentSession.fromJson({
+  ...more,
   'id': id,
-  'vendor': 'claude',
+  'vendor': vendor,
   'state': 'working',
   'cwd_basename': id,
   'name': id,
@@ -144,7 +149,11 @@ class _Bench extends StatefulWidget {
     this.problems = const {},
     this.isStopping,
     this.monitored = true,
+    this.sessions = const [],
   });
+
+  /// The sessions besides «a», «b» and «c».
+  final List<AgentSession> sessions;
 
   final MachineLoad? load;
   final LoadMemory memory;
@@ -177,7 +186,12 @@ class _BenchState extends State<_Bench> {
           load: widget.load,
           monitored: widget.monitored,
           sources: LoadContext(
-            sessions: [_session('a'), _session('b'), _session('c')],
+            sessions: [
+              _session('a'),
+              _session('b'),
+              _session('c'),
+              ...widget.sessions,
+            ],
             leases: {'S': _lease},
             terminals: const <TerminalRow>[],
           ),
@@ -413,6 +427,73 @@ void main() {
       expect(inCard(find.textContaining(why)), findsOneWidget, reason: label);
       expect(inCard(find.byType(RowAction)), findsNothing, reason: label);
     }
+  });
+
+  testWidgets('a session «Agents» does not stop has no stop here either', (
+    tester,
+  ) async {
+    final others = [
+      _session('job', more: {'job_id': 'j1', 'pid': 7}),
+      _session('window', vendor: 'codex', more: {'pid': 8}),
+      _session('thread', vendor: 'codex', more: {'thread_id': 't1'}),
+    ];
+    await show(
+      tester,
+      _Bench(
+        load: _load([
+          _group(LoadGroupKind.session, session: 'a', cores: 1),
+          for (final session in others)
+            _group(LoadGroupKind.session, session: session.id, cores: 1),
+        ]),
+        memory: LoadMemory(),
+        sessions: others,
+        presses: MachineLoadPresses(onStopSession: (_) => fail('pressed')),
+      ),
+    );
+    final mouse = await pointer(tester, rowOf('a'));
+    expect(inCard(find.byType(RowAction)), findsOneWidget);
+    expect(inCard(find.textContaining('в «Агентах»')), findsNothing);
+    for (final session in others) {
+      await mouse.moveTo(tester.getCenter(rowOf(session.id)));
+      await tester.pump();
+      await tester.pump();
+      expect(inCard(find.byType(RowAction)), findsNothing, reason: session.id);
+      expect(
+        inCard(find.textContaining('в «Агентах»')),
+        findsOneWidget,
+        reason: session.id,
+      );
+    }
+  });
+
+  testWidgets('two simulators of one name are told apart, on the row, in the '
+      'card and in the question', (tester) async {
+    final said = <String>[];
+    MachineLoadGroup simulator(String device) => _group(
+      LoadGroupKind.device,
+      device: device,
+      title: 'iPhone 17',
+      cores: 1,
+    );
+    await show(
+      tester,
+      _Bench(
+        width: 440,
+        load: _load([
+          simulator('8B1E2988-05D8-4FAB-9A10-0A8AD3F0C6E1'),
+          simulator('A644D0B1-4FB0-4D9B-A814-9B74031276B8'),
+          _group(LoadGroupKind.device, device: 'T', title: 'iPad', cores: 1),
+        ]),
+        memory: LoadMemory(),
+        presses: MachineLoadPresses(onShutDown: (_, name) => said.add(name)),
+      ),
+    );
+    expect(rowOf('симулятор iPad, ничей'), findsOneWidget);
+    expect(rowOf('симулятор iPhone 17 · 8B1E2988, ничей'), findsOneWidget);
+    await pointer(tester, rowOf('симулятор iPhone 17 · A644D0B1, ничей'));
+    expect(inCard(find.text('Симулятор iPhone 17 · A644D0B1')), findsOneWidget);
+    await tester.tap(inCard(find.byType(RowAction)));
+    expect(said, ['симулятор iPhone 17 · A644D0B1']);
   });
 
   testWidgets('what was told to stop has no second press', (tester) async {

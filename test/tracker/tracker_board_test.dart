@@ -20,11 +20,6 @@ import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/tracker_workflow_fixture.dart';
 
-const _cycle = [
-  {'id': 'design', 'name': 'Design', 'gate': true},
-  {'id': 'build', 'name': 'Build', 'gate': false},
-];
-
 final _tickets = trackerFieldJson(
   'tickets',
   'text',
@@ -43,6 +38,7 @@ void main() {
   late HeldView view;
   late List<HeldView> views;
   late bool groupsFolded;
+  late String buildName;
   late bool doneFolded;
   late String a;
   late String b;
@@ -56,6 +52,7 @@ void main() {
     view = HeldView.compact;
     views = HeldView.ofProject;
     groupsFolded = true;
+    buildName = 'Build';
     doneFolded = false;
     final root = Directory.systemTemp.createTempSync('saqlume-board');
     addTearDown(() => root.deleteSync(recursive: true));
@@ -67,6 +64,11 @@ void main() {
       Directory('$project/.tracker').createSync();
     }
   });
+
+  List<Map<String, Object?>> cycle() => [
+    {'id': 'design', 'name': 'Design', 'gate': true},
+    {'id': 'build', 'name': buildName, 'gate': false},
+  ];
 
   Map<String, Object?> item(
     int number, {
@@ -102,7 +104,7 @@ void main() {
     'path': '$number-old',
     'closed':
         '${now.subtract(ago).toUtc().toIso8601String().substring(0, 19)}Z',
-    'cycle': _cycle,
+    'cycle': cycle(),
     'stage': 'build',
     'entered': ['design'],
     'held_by': 'claude me',
@@ -161,7 +163,7 @@ void main() {
         'workflow': {
           'origin': 'standard',
           'problems': <Object?>[],
-          'cycles': {'task': _cycle, 'epic': _cycle},
+          'cycles': {'task': cycle(), 'epic': cycle()},
           'types': [
             trackerTypeJson(
               'feature',
@@ -725,6 +727,54 @@ void main() {
       expect(pages, hasLength(3));
     });
 
+    /// Whether the words under [key] are cut with an ellipsis.
+    bool cut(WidgetTester tester, Finder of) => tester
+        .renderObject<RenderParagraph>(
+          find
+              .descendant(
+                of: of,
+                matching: find.byType(RichText),
+                matchRoot: true,
+              )
+              .first,
+        )
+        .didExceedMaxLines;
+
+    // The review of the task, finding 1: the fields and the stage had half
+    // the line each, however little the other took.
+    testWidgets('neither the fields nor the stage is cut while the two fit', (
+      tester,
+    ) async {
+      for (final (stage, tickets) in [
+        ('Build', 'TT-1234 TT-1235 later'),
+        ('Build as they decided', 'TT-1'),
+      ]) {
+        buildName = stage;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await show(
+          tester,
+          items: {
+            a: [
+              item(2, fields: {'tickets': tickets}),
+            ],
+          },
+          width: 480,
+        );
+        expect(cut(tester, key('held-2-line-fields')), isFalse, reason: stage);
+        expect(cut(tester, key('held-2-line-stage')), isFalse, reason: stage);
+        // Longer than half the line, the one or the other.
+        final longer = tester
+            .getSize(
+              key(
+                stage == 'Build' ? 'held-2-line-fields' : 'held-2-line-stage',
+              ),
+            )
+            .width;
+        expect(longer, greaterThan(236), reason: stage);
+        expect(plate(tester, 2).width, lessThan(472), reason: stage);
+      }
+    });
+
     testWidgets('in a narrow window the fields are cut, the number and the '
         'stage whole', (tester) async {
       await show(
@@ -736,19 +786,8 @@ void main() {
         },
         width: 260,
       );
-      bool cut(Finder text) => tester
-          .renderObject<RenderParagraph>(
-            find
-                .descendant(
-                  of: text,
-                  matching: find.byType(RichText),
-                  matchRoot: true,
-                )
-                .first,
-          )
-          .didExceedMaxLines;
-      expect(cut(key('held-2-line-fields')), isTrue);
-      expect(cut(key('held-2-number')), isFalse);
+      expect(cut(tester, key('held-2-line-fields')), isTrue);
+      expect(cut(tester, key('held-2-number')), isFalse);
       final stage = tester.getRect(key('held-2-line-stage'));
       expect(stage.right, plate(tester, 2).right);
       expect(

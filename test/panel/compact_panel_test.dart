@@ -23611,6 +23611,113 @@ void main() {
       expect(find.text('2.6'), findsOneWidget);
     });
 
+    testWidgets('a run that waits has its name, and the question of a device '
+        'names those that go', (tester) async {
+      Map<String, Object?> run(String token, String label) => {
+        'token': token,
+        'session': 'a',
+        'cwd': '/p',
+        'label': label,
+        'command': [label],
+        'since': fixedCapturedAt,
+      };
+      final world_ = world();
+      final load = world_['machine_load']! as Map<String, Object?>;
+      await open(
+        tester,
+        snapshot: {
+          ...world_,
+          'load_desk': {
+            'held': false,
+            'places': 2,
+            'files': true,
+            'holders': [
+              {...run('t1', 'pausing'), 'place': 1, 'pausing': true},
+              {
+                ...run('t2', 'build'),
+                'place': 2,
+                'held_since': fixedCapturedAt,
+              },
+            ],
+            'waiting': [
+              {...run('t3', 'later'), 'position': 1},
+            ],
+            'outside': [
+              {
+                'kind': 'session_run',
+                'key': '9-1',
+                'session': 'a',
+                'cwd': '/p',
+                'command': ['flutter', 'test'],
+                'since': fixedCapturedAt,
+                'noticed_at': fixedCapturedAt,
+                'cores': 3.0,
+                'why': 'no_wrapper',
+              },
+            ],
+            'orders': 0,
+          },
+          'device_leases': [
+            {
+              'device': 'S',
+              'platform': 'ios',
+              'title': 'iPhone 17',
+              'holder': {
+                'kind': 'session',
+                'vendor': 'codex',
+                'name': 'hb#103',
+                'row_id': 'a',
+                'live': true,
+              },
+              'until': '2099-08-20T01:00:00Z',
+              'apps': <Object?>[],
+              'taken_at': fixedCapturedAt,
+              'waiting': <Object?>[],
+            },
+          ],
+          'machine_load': {
+            ...load,
+            'groups': [
+              ...load['groups']! as List<Object?>,
+              group('run', more: {'session': 'a', 'token': 't3'}),
+            ],
+          },
+        },
+        side: WindowSide.right,
+        withCentre: true,
+      );
+      await tester.tap(find.byKey(const Key('load-fold-load:session\u0000a')));
+      await tester.pumpAndSettle();
+      expect(find.text('run: later'), findsOneWidget);
+      // It runs nothing yet: its card says so and has nothing to press.
+      final mouse = await _cardOfSection(tester, find.text('run: later'));
+      expect(find.textContaining('No. 1 in the queue'), findsOneWidget);
+      expect(find.byKey(const Key('load-card-stop-t3')), findsNothing);
+      expect(find.byKey(const Key('load-card-pause-t3')), findsNothing);
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      await _cardOfSection(
+        tester,
+        find.textContaining('simulator iPhone'),
+        mouse: mouse,
+      );
+      await tester.tap(
+        find.byKey(
+          const Key('load-shut-down-load:device\u0000ios_simulator\u0000S'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'hb#103 has runs going now, maybe on this device: '
+          'build, flutter test.',
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('a build daemon is stopped by the question of processes', (
       tester,
     ) async {

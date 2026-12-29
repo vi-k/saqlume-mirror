@@ -83,6 +83,9 @@ struct LoadGroups {
         let rows = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let roots = Dictionary(
             sessions.filter { $0.root.pid > 0 }.map { ($0.root, $0) }, uniquingKeysWith: { first, _ in first })
+        // The rows of codex's threads no window shows: none is a process.
+        let threads = Dictionary(
+            sessions.filter { $0.root.pid == 0 }.map { ($0.root, $0) }, uniquingKeysWith: { first, _ in first })
         let ownVendors = Set(sessions.filter(\.own).map(\.vendor))
         let letGo = LetGoProcesses(
             adopters: adopters, sessionRoots: Set(roots.keys), membership: membership,
@@ -103,7 +106,7 @@ struct LoadGroups {
                 continue
             }
             places[process.identity] = place(
-                line, roots: roots, rows: rows, daemons: daemons, ownVendors: ownVendors)
+                line, roots: roots, threads: threads, rows: rows, daemons: daemons, ownVendors: ownVendors)
         }
         return places
     }
@@ -120,23 +123,33 @@ struct LoadGroups {
     }
 
     private func place(
-        _ line: [ProcessSnapshot], roots: [ProcessIdentity: LoadGroupSession], rows: [String: LoadGroupSession],
+        _ line: [ProcessSnapshot], roots: [ProcessIdentity: LoadGroupSession],
+        threads: [ProcessIdentity: LoadGroupSession], rows: [String: LoadGroupSession],
         daemons: [ProcessIdentity: BuildDaemonKind], ownVendors: Set<AgentVendor>
     ) -> LoadPlace? {
         var part = LoadPart.other
         for process in line {
             let identity = process.identity
-            if part == .other {
-                if let token = runs[identity] { part = .run(token) }
-                else if let key = sessionRuns[identity] { part = .sessionRun(key) }
-            }
+            if part == .other { part = runPart(identity) }
             if Self.isSimulatorService(process) { return LoadPlace(group: .simulatorService, part: .other) }
             if let key = routines[identity] { return LoadPlace(group: .routine(key), part: part) }
-            if let kind = daemons[identity] { return LoadPlace(group: .buildDaemon(kind), part: .other) }
+            if let kind = daemons[identity] {
+                return isForeign(line, rows: rows) ? nil : LoadPlace(group: .buildDaemon(kind), part: .other)
+            }
             if let session = roots[identity] {
                 guard session.own else { return nil }
                 let isRoot = identity == line[0].identity
                 return LoadPlace(group: .session(outermost(session, rows: rows)), part: isRoot ? .agent : part)
+            }
+            // A command on codex's server names its thread, and a window that
+            // went on to another conversation claims it no more (`/new`).
+            if let thread = shape.environments[identity]?.thread, let row = shape.rowByThread[thread],
+               let session = threads[row] {
+                guard session.own else { return nil }
+                // The run's root may stand above what names the thread: macOS
+                // tells the environment of no shell of its own.
+                let run = line.lazy.map { runPart($0.identity) }.first { $0 != .other }
+                return LoadPlace(group: .session(outermost(session, rows: rows)), part: run ?? .other)
             }
         }
         // The tree that would have said is gone, and the claim is not.
@@ -162,6 +175,18 @@ struct LoadGroups {
             }
         }
         return nil
+    }
+
+    /// The run [identity] is the root of; `other` for any other process.
+    private func runPart(_ identity: ProcessIdentity) -> LoadPart {
+        if let token = runs[identity] { return .run(token) }
+        return sessionRuns[identity].map { .sessionRun($0) } ?? .other
+    }
+
+    /// Whether the first claim on [line] is of a session not the owner's.
+    private func isForeign(_ line: [ProcessSnapshot], rows: [String: LoadGroupSession]) -> Bool {
+        guard let id = line.lazy.compactMap({ membership.sessionID(of: $0.identity) }).first else { return false }
+        return !(rows[id]?.own ?? membership.isOwn(id))
     }
 
     /// The row a session stands under in «Агенты»: the outermost own one.

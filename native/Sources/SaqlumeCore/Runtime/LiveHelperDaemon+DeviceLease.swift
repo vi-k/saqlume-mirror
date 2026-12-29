@@ -313,6 +313,7 @@ extension LiveHelperDaemon {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
         let desk = try requireDeviceLeaseDesk()
         let (phone, _) = try await phone(named: device, at: desk, for: .owner)
+        try refuseGoingDown(phone.key)
         let (outcome, stored) = try await saved {
             try await desk.take(phone, by: .owner, for: tuned.seconds(.leaseTerm), apps: nil, queue: false)
         }
@@ -327,6 +328,7 @@ extension LiveHelperDaemon {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
         let desk = try requireDeviceLeaseDesk()
         let key = try await leaseKey(named: device, at: desk) ?? device
+        try refuseGoingDown(key)
         let (dropped, stored) = try await saved { try await desk.drop(device: key, by: nil) }
         return Self.marked(Self.dropAnswer("device_lease_dropped", dropped: dropped), saved: stored)
     }
@@ -342,6 +344,7 @@ extension LiveHelperDaemon {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
         let desk = try requireDeviceLeaseDesk()
         let (phone, _) = try await phone(named: device, at: desk, for: .owner)
+        try refuseGoingDown(phone.key)
         let before = await desk.snapshot().leases.first { $0.device == phone.key }
         let (lease, stored) = try await saved { try await desk.seize(device: phone.key, platform: phone.platform) }
         var notice: [String: JSONValue] = [:]
@@ -396,6 +399,13 @@ extension LiveHelperDaemon {
         }
         if let current = shared.snapshot() { await publish(current) }
         return Self.marked(HelperRouteResponse(type: "device_shutting_down", payload: payload), saved: stored)
+    }
+
+    /// While a device goes down its lease is the owner's, and no other press
+    /// moves it: let go of, it would go to the next session in the line, and
+    /// off under it (task 606).
+    private func refuseGoingDown(_ device: String) throws {
+        if deviceShutdowns.isGoing(device) { throw DeviceLeaseRefusal.shuttingDown }
     }
 
     private func deviceWentDown(_ device: String, lease: DeviceLease, failure: (any Error)?) async {
@@ -626,6 +636,7 @@ extension LiveHelperDaemon {
         guard try await passesOwnersLocks(context) else { throw DeviceLeaseRefusal.ownerOnly }
         let desk = try requireDeviceLeaseDesk()
         let key = try await leaseKey(named: device, at: desk) ?? device
+        try refuseGoingDown(key)
         let (outcome, stored) = try await saved { try await desk.handOver(device: key, to: target) }
         let type = "device_lease_handover"
         let answer: HelperRouteResponse
@@ -2978,6 +2989,8 @@ enum DeviceLeaseRefusal: Error, Equatable, Sendable {
     case ownerOnly
     /// The device's lease is not the one the owner was asked about.
     case leaseChanged
+    /// The owner turned the device off and it is not off yet.
+    case shuttingDown
 }
 
 extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
@@ -2992,6 +3005,7 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .monitoringOff: "monitoring_off"
         case .ownerOnly: "owner_only"
         case .leaseChanged: "lease_changed"
+        case .shuttingDown: "device_shutting_down"
         }
     }
 
@@ -3033,6 +3047,8 @@ extension DeviceLeaseRefusal: HelperRouteFailure, DiagnosticallyNameable {
             "only the owner's window may change a lease by hand"
         case .leaseChanged:
             "the device has another lease than the one asked about"
+        case .shuttingDown:
+            "the device is being turned off, and its lease ends with it"
         }
     }
 

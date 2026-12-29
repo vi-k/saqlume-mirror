@@ -802,13 +802,7 @@ mixin _SessionCardMaking<T extends StatefulWidget> on State<T> {
       // of 2026-10-19, «призрак + корзина». A conversation with no process
       // has nothing to unload, and a thread of codex's server none to stop.
       // A window of codex deletes as a job does ([isCodexWindow]).
-      onStop:
-          session.unloaded == null &&
-              session.jobId == null &&
-              !session.isThreadRow &&
-              !isCodexWindow(session)
-          ? block.onStop
-          : null,
+      onStop: stopsWithItsTree(session) ? block.onStop : null,
       // A codex thread no window shows has no unload either: codex's archive
       // takes it out of codex's own list, which is not what an unload is
       // (the owner's word of 2026-10-23), and the server lets it go by

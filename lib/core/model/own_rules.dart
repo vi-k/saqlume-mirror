@@ -106,6 +106,16 @@ bool isCodexWindow(AgentSession session) =>
     session.unloaded == null &&
     session.viewer == null;
 
+/// Whether the session is ended by stopping its processes. A job of Claude
+/// Code is unloaded and deleted by Claude Code, a conversation of codex is
+/// deleted by codex, in a window or without one, and one that is unloaded has
+/// nothing to stop: see the owner's words by the buttons of «Agents».
+bool stopsWithItsTree(AgentSession session) =>
+    session.unloaded == null &&
+    session.jobId == null &&
+    !session.isThreadRow &&
+    !isCodexWindow(session);
+
 /// The same for codex: a window showing a conversation of Saqlume's in a
 /// terminal none of the window's own runs on, [windowTerminals]. A press on
 /// it continues the conversation in a terminal of the window, `codex resume`,

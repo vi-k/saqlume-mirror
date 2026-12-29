@@ -9,19 +9,19 @@ import '../../core/model/device_lease.dart';
 import '../../l10n/app_localizations.dart';
 
 /// Asks the owner before a simulator or an emulator is turned off (task 606):
-/// whose it is and until when, the run its holder has going, and who gets it
+/// whose it is and until when, the runs its holder has going, and who gets it
 /// next. [name] is what it is called with its kind, «simulator iPhone 17».
 ///
 /// The question follows the lease while it is open, and what comes back is the
 /// lease it named as the owner agreed: the helper refuses once another stands
-/// there. Null for the way out. [runOf] names the run a session of that row
-/// has going, and [isOn] says whether the device still runs.
+/// there. Null for the way out. [runsOf] names the runs a session of that row
+/// has going, on the device or not, and [isOn] says whether the device still runs.
 Future<({DeviceLease? lease})?> askDeviceShutDown(
   BuildContext context,
   AppController controller, {
   required String device,
   required String name,
-  required String? Function(String session) runOf,
+  required List<String> Function(String session) runsOf,
   required bool Function() isOn,
 }) => showAppDialog<({DeviceLease? lease})>(
   dialog: ActOf.shutDown,
@@ -31,7 +31,7 @@ Future<({DeviceLease? lease})?> askDeviceShutDown(
     builder: (context, _) => _ShutDownDialog(
       name: name,
       lease: controller.snapshot?.deviceLeases[device],
-      runOf: runOf,
+      runsOf: runsOf,
       isOn: isOn(),
     ),
   ),
@@ -41,13 +41,13 @@ class _ShutDownDialog extends StatelessWidget {
   const _ShutDownDialog({
     required this.name,
     required this.lease,
-    required this.runOf,
+    required this.runsOf,
     required this.isOn,
   });
 
   final String name;
   final DeviceLease? lease;
-  final String? Function(String session) runOf;
+  final List<String> Function(String session) runsOf;
   final bool isOn;
 
   @override
@@ -73,8 +73,12 @@ class _ShutDownDialog extends StatelessWidget {
           },
         if (lease?.holder case final SessionHolder holder)
           if (holder.rowId case final id?)
-            if (runOf(id) case final run?)
-              words.shutDownHeldRun(leaseHolderName(words, holder), run),
+            if (runsOf(id) case final runs when runs.isNotEmpty)
+              words.shutDownHeldRuns(
+                runs.length,
+                leaseHolderName(words, holder),
+                runs.join(', '),
+              ),
         if (_next(lease) case final next?)
           words.shutDownNext(leaseHolderName(words, next)),
       ],

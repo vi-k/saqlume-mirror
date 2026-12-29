@@ -29,6 +29,9 @@ struct DeviceShutdowns: Equatable, Sendable {
         if failed { self.failed.insert(device) }
     }
 
+    /// Whether [device] is on its way off.
+    func isGoing(_ device: String) -> Bool { going.contains(device) }
+
     /// Forgets the failure of a device that runs no more: it went down late,
     /// or the owner turned it off elsewhere.
     mutating func keepFailures(of running: Set<String>) {

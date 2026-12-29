@@ -8,6 +8,7 @@ import '../../core/model/agent_session.dart';
 import '../../core/model/device_lease.dart';
 import '../../core/model/load_desk.dart';
 import '../../core/model/machine_load.dart';
+import '../../core/model/own_rules.dart';
 import '../../core/model/project_queue.dart';
 import '../../core/model/protocol_values.dart';
 import '../../l10n/app_localizations.dart';
@@ -19,6 +20,7 @@ import 'agents_block.dart' show panelLabel;
 import 'lease_presses.dart';
 import 'load_desk_rows.dart';
 import 'machine_load_rows.dart';
+import 'names_apart.dart';
 import 'session_sections.dart' show sessionNameColour;
 
 /// A run the block may have a row for: of the heavy runs' desk, or of a
@@ -159,6 +161,10 @@ class _MachineLoadBlockState extends State<MachineLoadBlock> {
   final _drawn = <String, LoadRow>{};
   bool _cardLookPending = false;
 
+  /// What each device row is called, by its key: two of one name are told
+  /// apart, as in the block of devices.
+  var _deviceNames = const <String, String>{};
+
   @override
   void didUpdateWidget(MachineLoadBlock old) {
     super.didUpdateWidget(old);
@@ -215,6 +221,15 @@ class _MachineLoadBlockState extends State<MachineLoadBlock> {
     }
 
     gather(rows);
+    _deviceNames = namesApart([
+      for (final row in _drawn.values)
+        if (_isDevice(row))
+          (
+            key: row.key,
+            name: _plainDeviceName(words, row),
+            identity: _deviceIdentity(row) ?? _plainDeviceName(words, row),
+          ),
+    ]);
     if (widget.cardOpen && !_drawn.containsKey(widget.cardFor)) _lookAtCard();
     return MouseRegion(
       onEnter: (_) {
@@ -587,8 +602,20 @@ class _MachineLoadBlockState extends State<MachineLoadBlock> {
     null => '—',
   };
 
-  /// What a device is called with its kind, «simulator iPhone 17».
-  static String _deviceName(AppLocalizations words, LoadRow row) {
+  /// What a device is called with its kind, «simulator iPhone 17», and by its
+  /// identity too where another one shown goes by the same name.
+  String _deviceName(AppLocalizations words, LoadRow row) =>
+      _deviceNames[row.key] ?? _plainDeviceName(words, row);
+
+  /// The start of a simulator's UDID, enough to find it in the block of
+  /// devices: the whole of it would push the numbers off the row.
+  static String? _deviceIdentity(LoadRow row) => switch (row.group) {
+    MachineLoadGroup(isSimulator: true, :final device?) =>
+      device.split('-').first,
+    final group => group?.device,
+  };
+
+  static String _plainDeviceName(AppLocalizations words, LoadRow row) {
     final group = row.group;
     final isSimulator = group?.isSimulator ?? false;
     final name =
@@ -715,6 +742,8 @@ class _MachineLoadBlockState extends State<MachineLoadBlock> {
             if (row.parts.firstOrNull case final most?)
               if ((most.cores ?? 0) > 0)
                 words.machineLoadMostOf(_label(words, most)),
+            if (session != null && !stopsWithItsTree(session))
+              words.machineLoadCardEndedInAgents,
           ],
           LoadRowKind.rest => [words.machineLoadCardRest],
           LoadRowKind.run => [
@@ -813,7 +842,9 @@ class _MachineLoadBlockState extends State<MachineLoadBlock> {
       case LoadRowKind.session:
         final session = row.session;
         final stop = presses.onStopSession;
-        if (session == null || stop == null) return const [];
+        if (session == null || stop == null || !stopsWithItsTree(session)) {
+          return const [];
+        }
         return [
           power(
             'stop-session',
@@ -825,7 +856,11 @@ class _MachineLoadBlockState extends State<MachineLoadBlock> {
       case LoadRowKind.run:
         final run = widget.runs[group?.token];
         final desk = run?.queue?.desk ?? widget.desk;
-        if (run == null || desk == null) return const [];
+        // One that waits runs nothing: it has no press, and its card says its
+        // place in the queue.
+        if (run == null || desk == null || run.run is LoadWaiter) {
+          return const [];
+        }
         final pause = presses.onPauseRun;
         final stop = presses.onStopRun;
         return LoadDeskRows(

@@ -1453,6 +1453,28 @@ void main() {
       expect(problem.said, contains('simulator iPhone 17'));
       controller.dismissAdbProblem(row);
       expect(controller.loadRowProblems, isEmpty);
+
+      // Till it is off no block has a press on its lease, whichever it was
+      // turned off from; one that stayed on is free again.
+      for (final (shutdowns, busy) in [
+        (
+          [
+            {'device': 'S', 'failed': false},
+          ],
+          true,
+        ),
+        (
+          [
+            {'device': 'S', 'failed': true},
+          ],
+          false,
+        ),
+        (const <Object?>[], false),
+      ]) {
+        helper.publish({...snapshotJson(), 'device_shutdowns': shutdowns});
+        await pumpEventQueue();
+        expect(controller.leasePressUnderWay('S'), busy);
+      }
     },
   );
 

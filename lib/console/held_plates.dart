@@ -1031,7 +1031,7 @@ class HeldLinePlate extends StatelessWidget {
     );
     final fields = task.fields;
     final number = Container(
-      padding: const EdgeInsets.fromLTRB(6, 2, 5, 2),
+      padding: _numberPadding,
       child: Align(
         widthFactor: 1,
         child: Row(
@@ -1062,81 +1062,123 @@ class HeldLinePlate extends StatelessWidget {
       ),
     );
     final named = now == null ? number : tipped(number);
+    // The stage or the state beside the number: with no fields it is what
+    // gives way, with them on no more than [_besideRoom].
+    Widget beside(double room, Widget child) => fields == null
+        ? Flexible(child: child)
+        : ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: room),
+            child: child,
+          );
+    Widget drawn(double room) => ClipRRect(
+      key: ValueKey('held-$n-line'),
+      borderRadius: corners,
+      child: IntrinsicHeight(
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // What may be cut takes what the stage leaves.
+            if (task.routine || fields != null)
+              Flexible(child: named)
+            else
+              named,
+            // A stage named longer than the line is cut with an
+            // ellipsis, its number whole: «название этапа из
+            // workflow любой длины» (risk 3 of the design of task
+            // 237). As wide as its name, no wider.
+            if (now != null)
+              beside(
+                room,
+                // Under the reading, which holds the card's hover:
+                // the stage opens its card, the number does not
+                // (task 542).
+                Builder(
+                  builder: (context) => trackerStageWords(
+                    context,
+                    cut: false,
+                    Container(
+                      key: ValueKey('held-$n-line-stage'),
+                      color: inks.fillNow(calling: task.calling),
+                      padding: const EdgeInsets.fromLTRB(6, 2, 7, 2),
+                      child: Align(
+                        widthFactor: 1,
+                        child: Text(
+                          now.name,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: trackerPlateType(theme, trackerStageNowSize)
+                              .copyWith(
+                                color: inks.inkNow(calling: task.calling),
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else if (!task.routine)
+              beside(
+                room,
+                KeyedSubtree(
+                  key: ValueKey('held-$n-line-state'),
+                  child: task.lineState(colour),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
     final whole = SelectionContainer.disabled(
       child: heldOpening(
         task.open,
         read(
           framed(
-            ClipRRect(
-              key: ValueKey('held-$n-line'),
-              borderRadius: corners,
-              child: IntrinsicHeight(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // What may be cut shares the line with the stage.
-                    if (task.routine || fields != null)
-                      Flexible(child: named)
-                    else
-                      named,
-                    // A stage named longer than the line is cut with an
-                    // ellipsis, its number whole: «название этапа из
-                    // workflow любой длины» (risk 3 of the design of task
-                    // 237). As wide as its name, no wider.
-                    if (now != null)
-                      Flexible(
-                        // Under the reading, which holds the card's hover:
-                        // the stage opens its card, the number does not
-                        // (task 542).
-                        child: Builder(
-                          builder: (context) => trackerStageWords(
-                            context,
-                            cut: false,
-                            Container(
-                              key: ValueKey('held-$n-line-stage'),
-                              color: inks.fillNow(calling: task.calling),
-                              padding: const EdgeInsets.fromLTRB(6, 2, 7, 2),
-                              child: Align(
-                                widthFactor: 1,
-                                child: Text(
-                                  now.name,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.ellipsis,
-                                  style:
-                                      trackerPlateType(
-                                        theme,
-                                        trackerStageNowSize,
-                                      ).copyWith(
-                                        color: inks.inkNow(
-                                          calling: task.calling,
-                                        ),
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      )
-                    else if (!task.routine)
-                      Flexible(
-                        child: KeyedSubtree(
-                          key: ValueKey('held-$n-line-state'),
-                          child: task.lineState(colour),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
+            fields == null
+                ? drawn(double.infinity)
+                : LayoutBuilder(
+                    builder: (context, constraints) => drawn(
+                      _besideRoom(context, constraints.maxWidth, fields),
+                    ),
+                  ),
           ),
         ),
       ),
     );
     return now == null ? tipped(whole) : whole;
   }
+
+  /// The most of a line [width] wide the stage beside [fields] may take: what
+  /// the number and the fields leave free, or half the line, whichever is
+  /// more. The fields take the rest, and are cut only where the two do not
+  /// fit (the review of task 608, finding 1).
+  double _besideRoom(
+    BuildContext context,
+    double width,
+    List<TrackerFieldWords> fields,
+  ) {
+    final style = heldTitleStyle(Theme.of(context));
+    final number = cutLineWidth(
+      context,
+      TextSpan(text: keyed.task.ref),
+      style: style.copyWith(fontWeight: _numberWeight),
+    );
+    final said = cutLineWidth(
+      context,
+      TextSpan(children: heldFields(fields, null)),
+      style: style,
+    );
+    final named =
+        _numberPadding.horizontal +
+        number.ceilToDouble() +
+        _numberGap +
+        said.ceilToDouble();
+    return math.max(width / 2, width - named);
+  }
+
+  static const _numberPadding = EdgeInsets.fromLTRB(6, 2, 5, 2);
 }
 
 /// A task closed: the sign of how, a tick for done in the palette's green,

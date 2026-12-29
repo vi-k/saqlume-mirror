@@ -3574,18 +3574,21 @@ final class AppController extends ChangeNotifier {
   final Map<String, String> _leasePressedOn = {};
 
   /// Whether a press on the lease of [device] is on its way, from whichever
-  /// row or block.
-  bool leasePressUnderWay(String device) => _leasePressedOn.entries.any(
-    (pressed) =>
-        pressed.value == device &&
-        switch (_adbUnderWay[pressed.key]) {
-          AdbPress.takeLease ||
-          AdbPress.releaseLease ||
-          AdbPress.handOverLease ||
-          AdbPress.shutDown => true,
-          _ => false,
-        },
-  );
+  /// row or block, or the device is being turned off: its lease then ends by
+  /// itself, and the helper refuses any other press on it.
+  bool leasePressUnderWay(String device) =>
+      snapshot?.deviceShutdowns[device] == false ||
+      _leasePressedOn.entries.any(
+        (pressed) =>
+            pressed.value == device &&
+            switch (_adbUnderWay[pressed.key]) {
+              AdbPress.takeLease ||
+              AdbPress.releaseLease ||
+              AdbPress.handOverLease ||
+              AdbPress.shutDown => true,
+              _ => false,
+            },
+      );
 
   /// The press made on [device] in the block of the device queues whose answer
   /// has not come back yet.
@@ -4638,6 +4641,7 @@ final class AppController extends ChangeNotifier {
         'no_such_device' => words.failureLeaseNoSuchDevice(device),
         'owner_only' => words.failureLeaseOwnerOnly,
         'lease_changed' => words.failureLeaseChanged(device),
+        'device_shutting_down' => words.failureDeviceShuttingDown(device),
         // The helper is up and its lease desk is not, yet: the same as a
         // helper not ready to answer at all.
         'runtime_stage_unavailable' => words.failureRuntimeUnavailable,

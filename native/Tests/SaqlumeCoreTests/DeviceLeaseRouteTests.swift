@@ -607,8 +607,10 @@ final class DeviceLeaseRouteTests: XCTestCase {
     /// routes themselves, is one the panel has a sentence for: the fixture
     /// it reads them from names each, and nothing else.
     func testEveryOwnerRefusalIsInTheFixture() async throws {
-        let fixture = try Self.fixture()
+        let fixture = try Self.fixture(emulator: true)
         defer { fixture.remove() }
+        let held = HeldShutter()
+        fixture.deviceShutter = held.shutter
         let running = try await Self.start(fixture)
         let window = RequestContext(callerIdentity: Self.window.identity)
         let presses: [HelperRouteRequest] = [
@@ -624,6 +626,9 @@ final class DeviceLeaseRouteTests: XCTestCase {
 
         for request in presses { await refusal(request, Self.callerA) }
         await refusal(.setDeviceLease(device: "emulator-5554"), window)
+        _ = try await running.daemon.handle(.shutDownDevice(device: Self.avd, lease: nil), context: window)
+        await refusal(.dropDeviceLease(device: Self.avd), window)
+        held.letGo()
         await running.daemon.stopDeviceLeases()
         for request in presses { await refusal(request, window) }
 
@@ -3719,6 +3724,38 @@ final class DeviceLeaseRouteTests: XCTestCase {
                 device: Self.avd, holder: .session(vendor: .codex, sessionID: Self.sessionB),
                 process: Self.agentB.identity, back: nil), context: window)
         XCTAssertEqual(found.payload["notice"], .string(notice))
+        await running.runtime.shutdown()
+    }
+
+    /// The owner's lease on a device going down is not theirs to let go of in
+    /// another block: the next session in the line would get it, and lose it.
+    func testALeaseOnADeviceGoingDownStaysTillItIsOff() async throws {
+        let fixture = try Self.fixture(emulator: true)
+        defer { fixture.remove() }
+        let held = HeldShutter()
+        fixture.deviceShutter = held.shutter
+        let running = try await Self.start(fixture)
+        let window = RequestContext(callerIdentity: Self.window.identity)
+        let desk = try XCTUnwrap(running.daemon.deviceLeaseDesk)
+        _ = try await running.daemon.handle(.shutDownDevice(device: Self.avd, lease: nil), context: window)
+        let before = await desk.snapshot().leases
+
+        for press in [
+            .dropDeviceLease(device: Self.avd), .handOverDeviceLease(device: Self.avd, to: .queue),
+            .handOverDeviceLease(device: Self.avd, to: .owner),
+        ] as [HelperRouteRequest] {
+            let code = await Self.failureCode { try await running.daemon.handle(press, context: window) }
+            XCTAssertEqual(code, "device_shutting_down")
+        }
+        let after = await desk.snapshot().leases
+        XCTAssertEqual(before.map(\.holder), [.owner])
+        XCTAssertEqual(after, before)
+
+        held.letGo()
+        try await Self.settled(running.daemon, nil)
+        for _ in 0..<200 where await !desk.snapshot().leases.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let left = await desk.snapshot().leases
+        XCTAssertEqual(left, [])
         await running.runtime.shutdown()
     }
 

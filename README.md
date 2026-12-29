@@ -2228,14 +2228,15 @@ not start from saqlume is in it. A number that cannot be told is a dash, not a
 zero.
 
 The card of a row has what can be done with it. A session, a run, a program or
-a routine's command can be stopped, after a question. A device can be asked
-for, taken, or turned off. Before it turns a simulator or an emulator off,
-saqlume says who holds it, until when, whether a run is on it and who gets it
-next; the session is told that you turned it off and not to turn it on again
-without your word. A phone is never turned off. Where there is no button, the
-card says why. The button in the heading holds the queue of heavy runs. A click
-on a session's name opens it. While the pointer is on the block, the rows stay
-where they are and only the numbers change.
+a routine's command can be stopped, after a question; a background session of
+Claude Code and a conversation of codex are ended in **Agents**. A device can
+be asked for, taken, or turned off. Before it turns a simulator or an emulator
+off, saqlume says who holds it, until when, what runs the session has going and
+who gets it next; the session is told that you turned it off and not to turn it
+on again without your word. A phone is never turned off. Where there is no
+button, the card says why. The button in the heading holds the queue of heavy
+runs. A click on a session's name opens it. While the pointer is on the block,
+the rows stay where they are and only the numbers change.
 
 ## Heavy runs
 

@@ -116,6 +116,70 @@ import Testing
         #expect(places[id(13)]?.group == .buildDaemon(.kotlin))
     }
 
+    /// A daemon somebody else's session let go is no work of saqlume's, nor
+    /// is the one it started; while the session lives and after.
+    @Test func aBuildDaemonOfAForeignSessionIsOutside() {
+        var input = groups(
+            [process(10, under: 1, "claude"), process(12, under: 1, "java"), process(13, under: 12, "java")],
+            [session("x", 10, own: false)])
+        input.buildDaemons = [id(12): .gradle, id(13): .kotlin]
+        input.membership.remember(sessionID: "x", label: "theirs", descendants: [id(12)])
+        input.membership.mark("x", own: false)
+        for sessions in [input.sessions, []] {
+            input.sessions = sessions
+            let places = input.assign()
+            #expect(places[id(12)] == nil)
+            #expect(places[id(13)] == nil)
+        }
+    }
+
+    /// `/new` in a window of codex gives the conversation before it a row of
+    /// its own, with no process, and its command still runs on the server.
+    @Test func aCommandOfAThreadNoWindowShowsIsThatThreads() {
+        let row = ProcessIdentity(pid: 0, startTime: 7, uid: 501)
+        var input = groups(
+            [
+                process(10, under: 1, "codex"), process(70, under: 1, "codex"), process(71, under: 70, "zsh"),
+                process(72, under: 71, "swift"),
+            ],
+            [
+                session("window", 10),
+                LoadGroupSession(id: "before", vendor: .codex, root: row, parent: nil, own: true),
+            ])
+        input.shape = ProcessTreeShape(
+            detached: [id(70)], threadServers: [id(70)], rowByThread: ["t": row],
+            environments: [id(71): RunEnvironment(carries: true, thread: "t")])
+        input.runs = [id(71): "token"]
+        #expect(input.assign()[id(72)] == LoadPlace(group: .session("before"), part: .run("token")))
+        // The window claimed it while it showed the conversation.
+        input.membership.remember(sessionID: "window", label: "w", descendants: [id(71), id(72)])
+        #expect(input.assign()[id(72)] == LoadPlace(group: .session("before"), part: .run("token")))
+        input.sessions[1] = LoadGroupSession(id: "before", vendor: .codex, root: row, parent: nil, own: false)
+        #expect(input.assign()[id(72)] == nil)
+    }
+
+    /// macOS tells the environment of no shell of its own, so the thread is
+    /// named by what the shell started, below the root of the run.
+    @Test func aRunOfAThreadIsARunWhenOnlyItsChildNamesTheThread() {
+        let row = ProcessIdentity(pid: 0, startTime: 7, uid: 501)
+        var input = groups(
+            [
+                process(70, under: 1, "codex"), process(71, under: 70, "zsh"), process(72, under: 71, "java"),
+                process(73, under: 70, "zsh"), process(74, under: 73, "java"),
+                process(75, under: 70, "zsh"), process(76, under: 75, "java"),
+            ], [LoadGroupSession(id: "before", vendor: .codex, root: row, parent: nil, own: true)])
+        let named = RunEnvironment(carries: true, thread: "t")
+        input.shape = ProcessTreeShape(
+            detached: [id(70)], threadServers: [id(70)], rowByThread: ["t": row],
+            environments: [id(72): named, id(74): named, id(76): named])
+        input.runs = [id(71): "token"]
+        input.sessionRuns = [id(73): "73-1000"]
+        let places = input.assign()
+        #expect(places[id(72)] == LoadPlace(group: .session("before"), part: .run("token")))
+        #expect(places[id(74)] == LoadPlace(group: .session("before"), part: .sessionRun("73-1000")))
+        #expect(places[id(76)] == LoadPlace(group: .session("before"), part: .other))
+    }
+
     @Test func aStrayIsItsSessionsAndThenWhatTheSessionLeft() {
         var input = groups([process(10, under: 1, "claude"), process(50, under: 1, "node")], [session("a", 10)])
         input.membership.remember(sessionID: "a", label: "sq", descendants: [id(50)])

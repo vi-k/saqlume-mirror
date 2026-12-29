@@ -82,7 +82,11 @@ void main() {
                 controller,
                 device: 'S',
                 name: 'симулятор iPhone 17',
-                runOf: (session) => session == 'hb#103' ? 'сборка' : null,
+                runsOf: (session) => switch (session) {
+                  'hb#103' => ['сборка', 'тесты'],
+                  'hb#105' => ['сборка'],
+                  _ => const [],
+                },
                 isOn: () => on,
               ),
             ),
@@ -99,13 +103,25 @@ void main() {
     await open();
     expect(find.text('Выключить симулятор iPhone 17?'), findsOneWidget);
     expect(find.textContaining('держит hb#103 до'), findsOneWidget);
-    expect(find.textContaining('идёт прогон: сборка'), findsOneWidget);
+    // Which device a run is on is not known, so all of them are named.
+    expect(
+      find.text(
+        'У hb#103 сейчас идут прогоны, может быть, на этом устройстве: '
+        'сборка, тесты.',
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('получит hb#105'), findsOneWidget);
 
     helper.publish(snapshot([lease('hb#105', taken: 't2')]));
     await tester.pumpAndSettle();
     expect(find.textContaining('держит hb#105 до'), findsOneWidget);
-    expect(find.textContaining('идёт прогон'), findsNothing);
+    expect(
+      find.text(
+        'У hb#105 сейчас идёт прогон, может быть, на этом устройстве: сборка.',
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('shut-down-confirm')));
     await tester.pumpAndSettle();
     expect(answers.single?.lease?.takenAt, 't2');
