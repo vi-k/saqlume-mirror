@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show debugOnProfilePaint;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -4955,6 +4956,7 @@ void main() {
         bool console = false,
         List<Map<String, Object?>>? archive,
         ValueChanged<String>? onCloseItem,
+        List<Map<String, Object?>> routines = const [],
       }) async {
         if (archive != null) {
           helper.reply('tracker_archive', {
@@ -4969,6 +4971,7 @@ void main() {
           'revision': 1,
           'archive': ?(archive == null ? null : {'version': 'v1'}),
           'items': items,
+          'routines': routines,
           'aliases': <String, Object?>{},
           'notes': null,
         });
@@ -5556,6 +5559,168 @@ void main() {
           HeldView.compact,
         );
       });
+
+      // «в эпике лагает» (the owner, 2026-12-29): with the groups of an epic
+      // open over the Conversation, each word of the sessions built all its
+      // plates again, and each step of a scroll drew them all.
+      testWidgets('the board over a Conversation is built again only as it '
+          'changes, and a scroll draws no plate of it again', (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(10, 'Payments', epic: true),
+          for (var number = 11; number <= 50; number++)
+            itemOf(number, 'Item $number', inEpic: 10),
+        ]);
+        final epic = trackerTabPath(project, TrackerNumber(10));
+        await show(tester, controller, consoles, '975e0f1b');
+        window
+          ..holdTrackerTabs({
+            job: [epic],
+          })
+          ..setHeldEpicShown(job, TrackerEpicGroup.pending, epic, shown: true);
+        await _pressHistoryTab(tester);
+        await tester.pumpAndSettle();
+        TrackerBoard board() => tester.widget(find.byType(TrackerBoard));
+
+        var before = board();
+        var step = 0;
+        Future<void> word() async {
+          helper.publish(
+            snapshotJson(
+              agents: [
+                agentSessionJson(id: 'it', jobId: '975e0f1b'),
+                agentSessionJson(id: 'other ${step++}', jobId: 'aaaaaaaa'),
+              ],
+            ),
+          );
+          await tester.pump();
+          await tester.pump();
+        }
+
+        final field = tester.widget(find.byType(SessionWordsField));
+        await word();
+        expect(
+          tester.widget(find.byType(SessionWordsField)),
+          isNot(same(field)),
+          reason: 'the word reached the centre',
+        );
+        expect(board(), same(before));
+
+        final position = tester
+            .state<ScrollableState>(
+              find
+                  .descendant(
+                    of: find.byKey(const ValueKey('session-words-scroll')),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .position;
+        expect(position.maxScrollExtent, greaterThan(200));
+        final words = tester.renderObject(
+          find.byKey(const ValueKey('held-14')),
+        );
+        var scrolled = 0;
+        var drawn = 0;
+        debugOnProfilePaint = (object) {
+          scrolled++;
+          if (object == words) drawn++;
+        };
+        try {
+          for (var step = 1; step <= 5; step++) {
+            position.jumpTo(step * 10);
+            await tester.pump();
+          }
+        } finally {
+          debugOnProfilePaint = null;
+        }
+        expect(scrolled, greaterThan(0));
+        expect(drawn, 0);
+
+        // A press on a group, a turn of the view and an item let go of are
+        // seen at once.
+        window.setHeldEpicShown(
+          job,
+          TrackerEpicGroup.pending,
+          epic,
+          shown: false,
+        );
+        await tester.pumpAndSettle();
+        expect(board(), isNot(same(before)));
+        expect(find.byKey(const ValueKey('held-14')), findsNothing);
+        before = board();
+        window.setHeldViewOf(job, HeldView.line);
+        await tester.pumpAndSettle();
+        expect(board().view, HeldView.line);
+        window.holdTrackerTabs(const {});
+        await tester.pumpAndSettle();
+        expect(find.byType(TrackerBoard), findsNothing);
+      });
+
+      // The state of a run is in no list of the tracker: the board, built
+      // again only as it changes, is to notice it all the same (task 613).
+      testWidgets(
+        'the board over a Conversation follows the run of a routine',
+        (tester) async {
+          final (controller, consoles) = await withTracker(
+            tester,
+            const [],
+            routines: [
+              {
+                'number': 0,
+                'key': 'mail',
+                'folder': 'routines/mail',
+                'is_routine': true,
+                'title': 'The mail',
+                'status': null,
+                'session': 'claude it',
+                'routine': {'status': 'open', 'runner': 'agent'},
+              },
+            ],
+          );
+          await show(tester, controller, consoles, '975e0f1b');
+          window.holdTrackerTabs({
+            job: [trackerTabPath(project, const TrackerRoutineKey('mail'))],
+          });
+          Future<void> runs(Map<String, Object?> run) async {
+            helper.publish(
+              snapshotJson(
+                  agents: [agentSessionJson(id: 'it', jobId: '975e0f1b')],
+                )
+                ..['routine_tasks'] = [
+                  {
+                    'project': project,
+                    'key': 'mail',
+                    'title': 'The mail',
+                    'status': 'open',
+                    'runner': 'agent',
+                    'session': 'claude it',
+                    ...run,
+                  },
+                ],
+            );
+            await tester.pumpAndSettle();
+          }
+
+          await runs(const {});
+          await _pressHistoryTab(tester);
+          await tester.pumpAndSettle();
+          List<String> pills() => [
+            for (final pill in tester.widgetList<TrackerPill>(
+              find.descendant(
+                of: find.byType(TrackerBoard),
+                matching: find.byType(TrackerPill),
+              ),
+            ))
+              pill.words,
+          ];
+          expect(find.byType(TrackerBoard), findsOneWidget);
+          expect(pills(), isEmpty);
+          await runs(const {'phase': 'agent', 'run': 'mail-1'});
+          expect(pills(), ['RUNNING']);
+          await runs(const {});
+          expect(pills(), isEmpty);
+        },
+      );
 
       // «и "В работе" и в Беседе должен быть один виджет» (the owner,
       // 2026-12-26, task 567).

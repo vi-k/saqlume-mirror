@@ -177,7 +177,7 @@ extension TrackerWorkflow {
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases,
             warnings: warnings + owned.warnings, offered: offered, taskLook: taskLook, sessions: sessions,
-            repositories: repositories, epicFields: epicFields)
+            repositories: repositories, epicFields: epicFields, noTask: noTask)
     }
 }
 

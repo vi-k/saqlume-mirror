@@ -840,8 +840,19 @@ actor RoutineDesk {
 
     /// The first words of a run's session (`trackerPeriodicRunPrompt`).
     static func prompt(run: String, routineKey: RoutineKey) -> String {
-        "Run \(run) of routine \(routineKey): read it with describe_tracker, take it with take_task, "
-            + "do what it says, end with finish_run."
+        "Run \(run) of routine \(routineKey): \(promptsOrder)"
+    }
+
+    private static let promptsOrder =
+        "read it with describe_tracker, take it with take_task, do what it says, end with finish_run."
+
+    /// Whether a session's message is the first words of a run (`prompt`),
+    /// typed by the window: the run is taken only after them.
+    static func isPrompt(_ message: String) -> Bool {
+        let line = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.range(
+            of: #"^Run \S+ of routine \S+: "# + NSRegularExpression.escapedPattern(for: promptsOrder) + "$",
+            options: .regularExpression) != nil
     }
 
     private func stateData(project: String, routineKey: RoutineKey) -> Data? {

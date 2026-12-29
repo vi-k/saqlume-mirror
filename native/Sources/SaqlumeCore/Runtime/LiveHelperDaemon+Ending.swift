@@ -117,7 +117,7 @@ extension LiveHelperDaemon {
 
     /// The open items [held] has in [project], and in the helper's other
     /// trackers.
-    private func openWork(
+    func openWork(
         of held: TrackerHeld, besides project: String
     ) async -> (here: [TrackerItem], elsewhere: [(project: String, item: TrackerItem)]) {
         var here: [TrackerItem] = []
@@ -142,7 +142,7 @@ extension LiveHelperDaemon {
 
     /// Whether [holder] is the session of a routine's run going on: the run
     /// ends it itself (`TrackerBook.endRunSession`).
-    private func runsARoutine(_ holder: LeaseHolder, in index: TrackerIndex) -> Bool {
+    func runsARoutine(_ holder: LeaseHolder, in index: TrackerIndex) -> Bool {
         index.routines.live.values.contains { item in
             item.routine?.isRunning == true
                 && item.session.flatMap(Self.trackerHolder).map { oneSession($0, holder) } == true

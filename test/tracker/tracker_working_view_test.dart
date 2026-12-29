@@ -241,6 +241,7 @@ void main() {
                         onPage: onPage,
                         onOpen: opened.add,
                         onAddress: (_) {},
+                        steps: stepsNow ?? steps,
                       ),
                       null => TrackerWorkingView(
                         book: book,
@@ -351,9 +352,6 @@ void main() {
     expect(find.text('Done in 48 hours · 1'), findsOneWidget);
   });
 
-  // Every plate stood built, seen or not: each step of a scroll drew them
-  // all, and each word of the helper built them all again, 130 ms with the
-  // groups of three epics unfolded (2026-12-29).
   // Each step of a scroll drew every plate, and with an epic of hundreds it
   // stuttered («Страница "В работе" лагает при скролле», the owner,
   // 2026-12-29).
@@ -560,63 +558,71 @@ void main() {
 
   // The centre hands the tab over at every word of the helper, several times
   // a second while sessions work (2026-12-29).
-  testAtNow('handed over again with nothing changed on it, it builds no plate; '
-      'with a step, a session, the view or the day changed, it does', (
-    tester,
-  ) async {
-    page = page.copyWith(view: HeldView.full);
-    await show(
-      tester,
-      items: [
-        item(7),
-        item(10, isEpic: true),
-        item(11, epic: 10),
-        item(12, status: 'review', more: {'accepted': '2026-12-26 11:00'}),
-      ],
-      archive: [row(30)],
-      steps: const {7: 'Runs the tests'},
-    );
-    Future<bool> builtAgain([VoidCallback? change]) async {
-      final before = plate(tester, 7);
-      change?.call();
-      tester
-          .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
-          .onPage((page) => page);
-      await tester.pump();
-      return !identical(plate(tester, 7), before);
-    }
+  for (final epic in [null, 10]) {
+    final tab = epic == null ? 'the page' : "an epic's tab";
+    testAtNow(
+      '$tab handed over again with nothing changed on it builds no plate; '
+      'with a step, a session, the view or the day changed, it does',
+      (tester) async {
+        page = page.copyWith(view: HeldView.full);
+        await show(
+          tester,
+          items: [
+            item(7),
+            item(10, isEpic: true),
+            item(11, epic: 10),
+            item(12, status: 'review', more: {'accepted': '2026-12-26 11:00'}),
+          ],
+          archive: [row(30)],
+          steps: const {11: 'Runs the tests'},
+        );
+        Future<bool> builtAgain([VoidCallback? change]) async {
+          final before = plate(tester, 11);
+          change?.call();
+          again();
+          await tester.pump();
+          return !identical(plate(tester, 11), before);
+        }
 
-    expect(await builtAgain(), isFalse);
-    expect(await builtAgain(() => stepsNow = {7: 'Runs the tests'}), isFalse);
+        expect(await builtAgain(), isFalse);
+        expect(
+          await builtAgain(() => stepsNow = {11: 'Runs the tests'}),
+          isFalse,
+        );
 
-    expect(await builtAgain(() => stepsNow = {7: 'Writes it down'}), isTrue);
-    expect(find.text('Writes it down'), findsOneWidget);
+        expect(
+          await builtAgain(() => stepsNow = {11: 'Writes it down'}),
+          isTrue,
+        );
+        expect(find.text('Writes it down'), findsOneWidget);
 
-    TrackerSessions sessions({required bool live}) => TrackerSessions(
-      console: (_) => null,
-      live: (_) => live,
-      name: (_) => null,
-      start: (_) {},
-      missed: (_) {},
+        TrackerSessions sessions({required bool live}) => TrackerSessions(
+          console: (_) => null,
+          live: (_) => live,
+          name: (_) => null,
+          start: (_) {},
+          missed: (_) {},
+        );
+        shownBook.sessions = sessions(live: true);
+        await builtAgain();
+        expect(
+          await builtAgain(() => shownBook.sessions = sessions(live: false)),
+          isTrue,
+        );
+        expect(
+          await builtAgain(() => page = page.copyWith(view: HeldView.compact)),
+          isTrue,
+        );
+        // The compact view shows no step.
+        expect(await builtAgain(() => stepsNow = {11: 'Commits'}), isFalse);
+        // The days on the plates are told from today.
+        expect(
+          await builtAgain(() => now = now.add(const Duration(days: 1))),
+          isTrue,
+        );
+      },
     );
-    shownBook.sessions = sessions(live: true);
-    await builtAgain();
-    expect(
-      await builtAgain(() => shownBook.sessions = sessions(live: false)),
-      isTrue,
-    );
-    expect(
-      await builtAgain(() => page = page.copyWith(view: HeldView.compact)),
-      isTrue,
-    );
-    // The compact view shows no step.
-    expect(await builtAgain(() => stepsNow = {7: 'Commits'}), isFalse);
-    // The days on the plates are told from today.
-    expect(
-      await builtAgain(() => now = now.add(const Duration(days: 1))),
-      isTrue,
-    );
-  });
+  }
 
   testAtNow('a group folds by a press, kept in the layout and told to the '
       'journal', (tester) async {

@@ -86,7 +86,8 @@ final class HookStateTests: XCTestCase {
         let reading = editor.inspect(vendor: .claude, bridgeURL: bridgeURL)
 
         XCTAssertEqual(reading.state, .needsRepair)
-        XCTAssertEqual(reading.reasons, [.eventsMissing])
+        // The guard of the owner's message stood on the same event.
+        XCTAssertEqual(reading.reasons, [.eventsMissing, .taskGuardMissing])
     }
 
     /// The hooks a build before task 130 wrote: everything but the end of a
@@ -206,7 +207,8 @@ final class HookStateTests: XCTestCase {
         for (dropped, reasons) in cases {
             for (vendor, url) in [(AgentVendor.claude, claudeSettingsURL!), (.codex, codexHooksURL!)] {
                 let name = "\(vendor), \(dropped)"
-                let trusted = ["pre_tool_use:1:0", "stop:1:0"] + (dropped == 1 ? ["pre_tool_use:2:0"] : [])
+                let trusted = ["pre_tool_use:1:0", "stop:1:0", "user_prompt_submit:1:0"]
+                    + (dropped == 1 ? ["pre_tool_use:2:0"] : [])
                 try writeData(
                     Data(trustedHooksTOML(events: CodexHookAdapter.events, extra: trusted).utf8), to: codexConfigURL)
                 try? FileManager.default.removeItem(at: url)
@@ -359,7 +361,8 @@ final class HookStateTests: XCTestCase {
         try writeData(
             Data(trustedHooksTOML(
                 events: others,
-                extra: ["pre_tool_use:1:0", "pre_tool_use:2:0", "pre_tool_use:3:0", "pre_tool_use:4:0", "stop:1:0"]
+                extra: ["pre_tool_use:1:0", "pre_tool_use:2:0", "pre_tool_use:3:0", "pre_tool_use:4:0", "stop:1:0",
+                    "user_prompt_submit:1:0"]
             ).utf8),
             to: codexConfigURL
         )
@@ -727,7 +730,7 @@ final class HookStateTests: XCTestCase {
 
         let state = manager.manager.state(vendor: .claude)
 
-        XCTAssertEqual(state.reasons, [.bridgeStale, .eventsMissing, .guardMissing])
+        XCTAssertEqual(state.reasons, [.bridgeStale, .eventsMissing, .guardMissing, .taskGuardMissing])
     }
 
     /// The status line is said after the guards, the way the vocabulary
@@ -874,6 +877,42 @@ final class HookStateTests: XCTestCase {
         )
         XCTAssertNotNil((mended["hooks"] as? [String: Any])?["PostToolUseFailure"])
         XCTAssertFalse(manager.manager.state(vendor: .claude).reasons.contains(.eventsMissing))
+    }
+
+    /// The guard before the owner's message (task 612), which stands on an
+    /// event of its own: an installation of a build before it says so, and
+    /// the helper adds it by itself after the event's own handler, whose group
+    /// stays as it was, for Codex keeps its trust by the place and the words.
+    func testMendingAddsTheTaskGuardBesideTheEventsHandler() throws {
+        let manager = try makeManager(published: "hook-binary", shipped: "hook-binary")
+        let files = [(AgentVendor.claude, claudeSettingsURL!), (.codex, codexHooksURL!)]
+        func groups(_ url: URL) throws -> [[String: Any]] {
+            let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+            return try XCTUnwrap((object?["hooks"] as? [String: Any])?["UserPromptSubmit"] as? [[String: Any]])
+        }
+        var before: [AgentVendor: [String: Any]] = [:]
+        for (vendor, url) in files {
+            try manager.editor.install(vendor: vendor, bridgeURL: bridgeURL)
+            XCTAssertEqual(try groups(url).count, 2, "\(vendor)")
+            before[vendor] = try groups(url)[0]
+            try editGuard(in: url, vendor: vendor, event: "UserPromptSubmit") { _ in nil }
+            XCTAssertEqual(try groups(url).count, 1, "\(vendor)")
+            XCTAssertTrue(manager.manager.state(vendor: vendor).reasons.contains(.taskGuardMissing), "\(vendor)")
+        }
+
+        XCTAssertTrue(try manager.manager.mendBridge())
+
+        for (vendor, url) in files {
+            XCTAssertFalse(manager.manager.state(vendor: vendor).reasons.contains(.taskGuardMissing), "\(vendor)")
+            let mended = try groups(url)
+            XCTAssertEqual(mended.count, 2, "\(vendor)")
+            XCTAssertEqual(mended[0] as NSDictionary, try XCTUnwrap(before[vendor]) as NSDictionary, "\(vendor)")
+            let handler = try XCTUnwrap((mended[1]["hooks"] as? [[String: Any]])?.first)
+            XCTAssertNil(mended[1]["matcher"], "\(vendor)")
+            XCTAssertEqual(handler["timeout"] as? Int, 5, "\(vendor)")
+            XCTAssertNil(handler["async"], "it must answer before the session begins, \(vendor)")
+        }
+        XCTAssertFalse(try manager.manager.mendBridge(), "nothing left to mend")
     }
 
     /// The same for a guard an older build did not know (tasks 509 and
@@ -1147,7 +1186,9 @@ final class HookStateTests: XCTestCase {
     /// Where the guards stand in a Codex file Saqlume wrote alone: the groups
     /// of `PreToolUse` from the second to the fourth and the second of
     /// `Stop`, after the event handler.
-    private static let codexGuardKeys = ["pre_tool_use:1:0", "pre_tool_use:2:0", "pre_tool_use:3:0", "stop:1:0"]
+    private static let codexGuardKeys = [
+        "pre_tool_use:1:0", "pre_tool_use:2:0", "pre_tool_use:3:0", "stop:1:0", "user_prompt_submit:1:0",
+    ]
 
     /// Rewrites the group holding our guard on `event`, or takes it out for
     /// `nil`. Of those on `PreToolUse` it is the device guard's.

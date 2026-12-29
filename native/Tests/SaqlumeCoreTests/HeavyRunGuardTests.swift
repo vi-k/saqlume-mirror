@@ -103,6 +103,18 @@ final class HeavyRunGuardTests: XCTestCase {
         XCTAssertNotNil(refusal("cd $X && flutter test", memory: try memory(.light, of: "flutter test")))
     }
 
+    /// What task 609 began with: a run measured heavy went past the queue
+    /// when a function of the line started it.
+    func testARunMeasuredHeavyIsRefusedThroughAFunctionToo() throws {
+        let heavy = try memory(.heavy, of: "TZ=UTC flutter test test/window")
+        let function = #"run(){ TZ=UTC flutter test "${@:2}" > /tmp/$1.log 2>&1; }; "#
+        let text = try XCTUnwrap(refusal(function + "run panel test/panel & run win test/window & wait", memory: heavy))
+        XCTAssertTrue(text.contains("уже замечен тяжёлым"), text)
+        XCTAssertTrue(text.contains(#": TZ=UTC "$SAQLUME_RUN_BIN" --label <что> -- flutter test test/window;"#), text)
+        XCTAssertNil(refusal(function + "run panel test/panel", memory: heavy))
+        XCTAssertNotNil(refusal(function + "run all"))
+    }
+
     func testWhatTheSessionMaySayAndWhereItAlreadyIs() {
         XCTAssertNil(refusal("flutter test # saqlume: light"))
         XCTAssertNil(refusal(#""$SAQLUME_RUN_BIN" --label x -- flutter test"#))

@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../agents/desk/run_book.dart';
 import '../app/action_log.dart';
 import '../app/app_controller.dart';
+import '../app/app_scope.dart' show Same;
 import '../app/dashboard_section.dart';
 import '../app/formatting.dart';
 import '../changes/line_comments_book.dart';
@@ -17,7 +18,7 @@ import '../changes/task_changes.dart';
 import '../changes/task_changes_book.dart';
 import '../changes/task_changes_view.dart';
 import '../console/bottom_memory.dart';
-import '../console/chosen_ways.dart' show agentAtWork;
+import '../console/chosen_ways.dart' show WordsPut, agentAtWork, chosenWays;
 import '../console/console_conductor.dart';
 import '../console/console_font.dart';
 import '../console/console_link.dart';
@@ -29,6 +30,7 @@ import '../console/conversation_prompt.dart'
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
+import '../console/held_sends.dart' show heldSends;
 import '../console/held_view.dart';
 import '../console/held_view_button.dart';
 import '../console/offers_place.dart';
@@ -68,6 +70,8 @@ import '../tracker/tracker_board.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_comments_first.dart';
 import '../tracker/tracker_done.dart' show TrackerDone, trackerDoneLately;
+import '../tracker/tracker_epic_tasks.dart'
+    show TrackerPlatesKept, trackerListShown;
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup;
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_new_view.dart';
@@ -2583,6 +2587,39 @@ class _CentrePagesState extends State<CentrePages> {
   /// holds one and the conductor shows it; otherwise the page, so the centre
   /// is never left empty. [row] is the agent's, as the tabs over it have
   /// it ([_centreRow]).
+  /// The session of [key] in place of the file or the task open over it:
+  /// words were put into its prompt, which the owner is to finish (task 610).
+  void _uncover(String key) {
+    if (widget.window.layout.fileTabs[key]?.shown == null) return;
+    widget.window.showFileTab(key, null);
+  }
+
+  /// [text] put into the prompt of the [codex] of [row] for the owner to
+  /// finish, as `ConsoleView` puts it into Claude Code's: into the
+  /// Conversation's when it is open, and not while something sent before has
+  /// not gone, whose Return would take [text] with it.
+  bool _putToCodex(
+    ShellTerminal codex,
+    String? key,
+    AgentSession? row,
+    String text,
+  ) {
+    var put = row == null
+        ? WordsPut.noPrompt
+        : chosenWays.putWords(row.id, text);
+    if (put == WordsPut.noPrompt) {
+      final waits =
+          codex.taskWaits ||
+          row != null &&
+              (heldSends.heldBefore(row.id) || heldSends.compactingNow(row.id));
+      put = !waits && codex.putTask(text) ? WordsPut.taken : WordsPut.refused;
+      if (put == WordsPut.taken) codex.takeKeys?.call();
+    }
+    if (put == WordsPut.refused) return false;
+    if (key != null) _uncover(key);
+    return true;
+  }
+
   Widget _shown(String? key, AgentSession? row, {bool takesKeys = false}) {
     final console = _consoleShown(controller, conductor);
     final terminal = _terminalShown(controller, conductor);
@@ -2607,8 +2644,9 @@ class _CentrePagesState extends State<CentrePages> {
           folder: codex?.folder,
           send: codex == null
               ? null
-              : (task, {required send, onDropped}) =>
-                    send ? codex.sendTask(task) : codex.putTask(task),
+              : (task, {required send, onDropped}) => send
+                    ? codex.sendTask(task)
+                    : _putToCodex(codex, key, row, task),
         ),
       );
     }
@@ -2635,6 +2673,7 @@ class _CentrePagesState extends State<CentrePages> {
         bottoms: widget.bottoms,
         beside: _beside(),
         shownProject: widget.shownProject,
+        onPut: key == null ? null : () => _uncover(key),
         onCloseLaunch: _closeLaunch,
         takesKeys: takesKeys,
       );
@@ -3638,6 +3677,46 @@ final class _SessionHeld implements HeldTasks {
     for (final task in _before.closed) {
       if (task.row case final row?) book.archivedFolder(task.project, row);
     }
+    return _SessionBoard(
+      key: ValueKey('tracker-session-board:$key'),
+      held: this,
+      padding: padding,
+    );
+  }
+
+  /// What [boardOf] builds the board from, compared by `==`.
+  Object _shown(BuildContext context) {
+    final view = this.view;
+    return (
+      book: book,
+      paths: Same(paths),
+      view: view,
+      doneFolded: doneFolded,
+      parts: Same([
+        for (final part in _parts)
+          (
+            plates: trackerListShown(
+              context,
+              book,
+              part.project,
+              view,
+              part.steps,
+            ),
+            // Whose the tasks closed are is read from the sessions, not from
+            // the list.
+            done: Same([for (final done in _doneOf(part)) done.item.folder]),
+            folded: Same([
+              for (final (:item, entries: _) in part.places)
+                if (item.isEpic)
+                  for (final group in TrackerEpicGroup.values)
+                    part.folds.isFolded(group, item.number),
+            ]),
+          ),
+      ]),
+    );
+  }
+
+  TrackerBoard boardOf(EdgeInsets padding) {
     return TrackerBoard(
       // The keys the stages are read under and the timer are the session's.
       key: ValueKey('tracker-board:$key'),
@@ -3691,8 +3770,7 @@ final class _SessionHeld implements HeldTasks {
             if (item.isEpic && !part.folds.isFolded(group, item.number))
               group.name,
         ],
-        if (titled &&
-            (!doneFolded || !trackerDoneHasRow(parts, kept: null)))
+        if (titled && (!doneFolded || !trackerDoneHasRow(parts, kept: null)))
           for (final done in _doneOf(part)) line(part, done.item),
         if (book.archiveProblem(part.project) case final problem?)
           trackerRefusalReason(words, problem),
@@ -3776,6 +3854,27 @@ final class _SessionHeld implements HeldTasks {
 
   @override
   int get hashCode => Object.hash(book, Object.hashAll(paths), words, key);
+}
+
+/// The board of [held], built again only when what stands on it changed: the
+/// centre makes [held] anew at each word of the sessions, and an epic opened
+/// there has as many plates as on its own tab.
+class _SessionBoard extends StatefulWidget {
+  const _SessionBoard({super.key, required this.held, required this.padding});
+
+  final _SessionHeld held;
+  final EdgeInsets padding;
+
+  @override
+  State<_SessionBoard> createState() => _SessionBoardState();
+}
+
+class _SessionBoardState extends State<_SessionBoard> with TrackerPlatesKept {
+  @override
+  Widget build(BuildContext context) => kept((
+    held: widget.held._shown(context),
+    padding: widget.padding,
+  ), () => widget.held.boardOf(widget.padding));
 }
 
 /// The open offers of the items a session holds or leads, the tabs

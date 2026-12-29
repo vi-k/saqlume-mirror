@@ -527,6 +527,7 @@ enum ActOf {
   question,
   queueAnswer,
   queueRemove,
+  queueShow,
   quit,
   recentFolder,
   release,

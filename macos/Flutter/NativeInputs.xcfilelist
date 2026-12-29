@@ -169,6 +169,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HookConfigurationEditor.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HookSanitizer.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/LeaseNoticeBox.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/MidTurnAnswerGuard.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/NoTaskGuard.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/OwnersLastMessage.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/PermissionAsk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/PermissionGuard.swift
@@ -178,6 +179,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/RoleLinks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/SettingsCommandReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/SettingsFileGuard.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/SettingsScriptReader.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/ShellFunctions.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/StableHookManager.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/StatusLineBridge.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/SummaryStopGuard.swift
@@ -516,6 +518,7 @@ $(SRCROOT)/../native/Sources/SaqlumeMultiCall/main.swift
 $(SRCROOT)/../native/Sources/SystemLibC/SystemLibC.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SnapshotOutward.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerMentions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerNoTask.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/TrackerSessionNaming.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/WatchPace.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Persistence/Migrations/030_process_membership_own.sql
@@ -531,3 +534,4 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/ServiceUnit.swif
 $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/SystemdUser.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/LetGoProcesses.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+MachineLoad.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+NoTask.swift

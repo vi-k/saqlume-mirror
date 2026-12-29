@@ -188,6 +188,21 @@ void main() {
     }
   });
 
+  /// An installation of a build before the guard of the user's message
+  /// (task 612).
+  test('a missing task guard has a line of its own', () {
+    for (final (locale, said) in const [
+      (Locale('en'), 'the task reminder is missing'),
+      (Locale('ru'), 'без подсказки о задаче'),
+    ]) {
+      final line = hookRepairReasonLabel(
+        lookupAppLocalizations(locale),
+        HookRepairReason.fromWire('taskGuardMissing'),
+      );
+      expect(line, said);
+    }
+  });
+
   /// The hooks stand and Claude Code's status line does not run saqlume's
   /// bridge: the row says so in both languages, in its own words.
   test('a status line without saqlume is read and has a line in both '

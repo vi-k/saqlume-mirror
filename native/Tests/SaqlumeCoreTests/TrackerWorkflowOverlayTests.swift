@@ -433,7 +433,7 @@ final class TrackerWorkflowOverlayTests: XCTestCase {
         cycles[kind] = nil
         return TrackerWorkflow(
             version: base.version, firstThing: base.firstThing, cycles: cycles,
-            releases: kind == .release ? .none : base.releases, warnings: [])
+            releases: kind == .release ? .none : base.releases, warnings: [], noTask: base.noTask)
     }
 
     func testTheTemplateOverABaseWithoutACycleAddsNoCycle() throws {

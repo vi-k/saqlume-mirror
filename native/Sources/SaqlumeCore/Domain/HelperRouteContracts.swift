@@ -87,6 +87,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case checkDeviceCommand = "check_device_command"
     case checkHeavyRun = "check_heavy_run"
     case checkTurnEnd = "check_turn_end"
+    case checkNoTask = "check_no_task"
     case askPicker = "ask_picker"
     case answerPicker = "answer_picker"
     case declinePicker = "decline_picker"
@@ -218,7 +219,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .captureScreen, .describeApp, .describeCaller, .runInApp, .describeRun, .stopRun,
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
              .seizeDeviceLease, .shutDownDevice, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
-             .checkTurnEnd,
+             .checkTurnEnd, .checkNoTask,
              .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
              // Waits for a program's answer, up to `LimitsProbe.patience`.
              .pollLimits,
@@ -452,6 +453,20 @@ struct HeavyRunCheck: Equatable, Sendable {
     let sessionID: String
     /// As `DeviceCommandCheck.process`.
     var process: ProcessIdentity? = nil
+}
+
+/// The guard before the owner's message asks what a session without a task is
+/// told (`NoTaskGuard`, task 612).
+struct NoTaskCheck: Equatable, Sendable {
+    let vendor: AgentVendor
+    let sessionID: String
+    /// The folder the message came in, as its hook says.
+    let cwd: String
+    /// As `DeviceCommandCheck.process`.
+    var process: ProcessIdentity? = nil
+    /// The message as the words of a timer are kept
+    /// (`SessionSummary.armedText`), to tell a turn the timer began.
+    var armed: String? = nil
 }
 
 /// The stop guard asks whether a turn that ends owes a word of what its
@@ -764,6 +779,9 @@ enum HelperRouteRequest: Equatable, Sendable {
     case checkHeavyRun(HeavyRunCheck)
     /// The stop guard's question at the end of a turn. See `TurnEndCheck`.
     case checkTurnEnd(TurnEndCheck)
+    /// The question of the guard before the owner's message. See
+    /// `NoTaskCheck`.
+    case checkNoTask(NoTaskCheck)
     /// A session says what it works on, what it does now and what the owner
     /// might say to it next, for the field under its console. See
     /// `SessionSummary`. [recommended] and [drafts] mark some of
@@ -1206,6 +1224,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .checkDeviceCommand: .checkDeviceCommand
         case .checkHeavyRun: .checkHeavyRun
         case .checkTurnEnd: .checkTurnEnd
+        case .checkNoTask: .checkNoTask
         case .setSummary: .setSummary
         case .readyToEnd: .readyToEnd
         case .askPicker: .askPicker

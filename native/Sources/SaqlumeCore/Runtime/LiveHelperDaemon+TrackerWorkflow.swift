@@ -113,7 +113,7 @@ extension LiveHelperDaemon {
                         version: workflow.version, firstThing: workflow.firstThing,
                         cycles: workflow.cycles.filter { $0.key != .task }, releases: workflow.releases,
                         warnings: workflow.warnings, offered: workflow.offered ?? owners.offered, taskLook: nil,
-                        epicFields: workflow.epicFields)
+                        epicFields: workflow.epicFields, noTask: workflow.noTask)
                 }
                 text = TrackerWorkflowMarkdown.render(workflow, language: language, note: nil)
                 // A composed order may not fit in one file (task 169's

@@ -155,6 +155,22 @@ void main() {
       expect(over, findsOneWidget);
     });
 
+    /// The review of task 610: a request put in while it came up was left
+    /// in the console under the Conversation.
+    testWidgets('stays on its console with words put there for the owner to '
+        'finish', (tester) async {
+      final (opened, world) = await launch(tester);
+      helper.publish(snapshotJson(agents: [claude(job)]));
+      await tester.pumpAndSettle();
+      expect(opened.shownProject.send!('to finish: ', send: false), isTrue);
+      await comesUp(tester, world);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(world.ptys.last.written.join(), contains('to finish: '));
+      expect(over, findsNothing);
+      expect(notes().single, contains('stays on its console'));
+    });
+
     testWidgets('takes no keys from where the owner types elsewhere', (
       tester,
     ) async {

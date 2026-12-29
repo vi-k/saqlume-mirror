@@ -690,14 +690,18 @@ final class _AgentFrameState extends State<AgentFrame> {
       key: _field,
       child: SingleChildScrollView(
         key: const ValueKey('session-words-scroll'),
-        child: SessionWordsField(
-          key: const ValueKey('session-words-field'),
-          session: session,
-          links: widget.links,
-          selection: widget.words,
-          onShow: slot.show,
-          held: slot.held,
-          inks: _summaryInks(brightness),
+        // On a layer of its own, which a scroll moves as it is: an epic's
+        // plates in it were all drawn again at each step.
+        child: RepaintBoundary(
+          child: SessionWordsField(
+            key: const ValueKey('session-words-field'),
+            session: session,
+            links: widget.links,
+            selection: widget.words,
+            onShow: slot.show,
+            held: slot.held,
+            inks: _summaryInks(brightness),
+          ),
         ),
       ),
     );

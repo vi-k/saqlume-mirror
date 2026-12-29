@@ -70,7 +70,7 @@ final class TrackerWorkflowTests: XCTestCase {
         case .failure(let issue):
             XCTFail("broken: \(issue)", file: file, line: line)
             return TrackerWorkflow(
-                version: nil, firstThing: "", cycles: [:], releases: .none, warnings: [])
+                version: nil, firstThing: "", cycles: [:], releases: .none, warnings: [], noTask: nil)
         }
     }
 

@@ -109,6 +109,17 @@ enum ClaudeHookAdapter {
         ["hooks": [["type": "command", "command": command, "timeout": 5]]]
     }
 
+    /// The event the guard of a session without a task stands on
+    /// (`NoTaskGuard`, task 612): the owner's message, which has no matcher.
+    /// A group beside the event's own handler, which stays asynchronous.
+    static let taskGuardEvent = "UserPromptSubmit"
+
+    /// The task guard's group: the same line as the device guard's, and
+    /// synchronous, so the session begins with its words.
+    static func taskGuardEntry(command: String) -> [String: Any] {
+        ["hooks": [["type": "command", "command": command, "timeout": 5]]]
+    }
+
     /// The event the question guards stand on, the picker's (`PickerGuard`)
     /// and the question of permission's (`PermissionGuard`), and the tools
     /// they stand behind: the picker, which Claude Code 2.1.334 answers with

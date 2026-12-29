@@ -892,9 +892,10 @@ struct HookConfigurationEditor {
     /// before a Bash command, the one that hands a session its notices before
     /// its calls of the tracker (task 509), the one that keeps the helper's own
     /// files from the tools that edit (task 579), the summary's stop guard at
-    /// the end of a turn (`SummaryStopGuard`), and for Claude Code the picker guard at the
-    /// picker's permission request (`PickerGuard`). All run the same line;
-    /// the payload says which of them answers.
+    /// the end of a turn (`SummaryStopGuard`), the one that has a session
+    /// without a task offer one (`NoTaskGuard`, task 612), and for Claude Code
+    /// the picker guard at the picker's permission request (`PickerGuard`). All
+    /// run the same line; the payload says which of them answers.
     /// Each guard comes with the reason the panel gives when it is missing.
     private static func guards(
         for vendor: AgentVendor
@@ -914,6 +915,7 @@ struct HookConfigurationEditor {
                 ClaudeHookAdapter.fileGuardEntry, .fileGuardMissing
             ),
             ((ClaudeHookAdapter.stopGuardEvent, nil, nil), ClaudeHookAdapter.stopGuardEntry, .stopGuardMissing),
+            ((ClaudeHookAdapter.taskGuardEvent, nil, nil), ClaudeHookAdapter.taskGuardEntry, .taskGuardMissing),
             (
                 (
                     ClaudeHookAdapter.questionGuardEvent, ClaudeHookAdapter.questionGuardMatcher,
@@ -938,6 +940,7 @@ struct HookConfigurationEditor {
                 CodexHookAdapter.fileGuardEntry, .fileGuardMissing
             ),
             ((CodexHookAdapter.stopGuardEvent, nil, nil), CodexHookAdapter.stopGuardEntry, .stopGuardMissing),
+            ((CodexHookAdapter.taskGuardEvent, nil, nil), CodexHookAdapter.taskGuardEntry, .taskGuardMissing),
         ]
         // agy runs every hook synchronously inside its own loop, and its
         // payload is not read for a command; it gets no guard.

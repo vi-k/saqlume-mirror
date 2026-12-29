@@ -383,6 +383,10 @@ final class RuntimeRequestRouterTests: XCTestCase {
                 "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d-4f5e-9a2b-8c1d2e3f4a5b"),
                 "at": .string("2026-12-26T04:00:00Z"),
             ], .checkTurnEnd),
+            ("check_no_task", [
+                "vendor": .string("claude"), "session_id": .string("0b6c1f0e-3a7d-4f5e-9a2b-8c1d2e3f4a5b"),
+                "cwd": .string("/work/app"),
+            ], .checkNoTask),
         ]
 
         for (index, item) in cases.enumerated() {

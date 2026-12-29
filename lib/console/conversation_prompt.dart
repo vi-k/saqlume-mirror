@@ -556,6 +556,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     _text.addListener(_keep);
     conversationPromptDrafts.listen(_listened = _draftKey, _heard);
     widget.typing?._type = _insert;
+    chosenWays.offerPut(widget.session.id, _putWords);
     if (!widget.holds) _offer();
     _tellWrittenSoon();
     widget.chosen?.addListener(_letChoiceGo);
@@ -651,6 +652,11 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       widget.typing?._type = _insert;
     }
     final id = widget.session.id;
+    if (old.session.id != id) {
+      chosenWays
+        ..withdrawPut(old.session.id, _putWords)
+        ..offerPut(id, _putWords);
+    }
     if (old.session.id != id || old.holds != widget.holds) {
       chosenWays.withdraw(old.session.id, _take);
       if (!widget.holds) _offer();
@@ -712,7 +718,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     conversationPromptDrafts.unlisten(_listened, _heard);
     widget.chosen?.removeListener(_letChoiceGo);
     if (widget.typing?._type == _insert) widget.typing?._type = null;
-    chosenWays.withdraw(widget.session.id, _take);
+    chosenWays
+      ..withdraw(widget.session.id, _take)
+      ..withdrawPut(widget.session.id, _putWords);
     // No offer stays to make them smaller.
     _tooLarge = false;
     _text.dispose();
@@ -800,8 +808,25 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       place: WayPlace.conversation,
       list: list,
     );
+    _append(way);
+    if (send) _send();
+  }
+
+  /// Words of the window's own put in for the owner to finish
+  /// ([ChosenWays.putWords]).
+  WordsPut _putWords(String text) {
+    if (widget.holds || waysBlocked(widget.session.id) == WaysBlocked.all) {
+      return WordsPut.refused;
+    }
+    _append(text);
+    return WordsPut.taken;
+  }
+
+  /// [text] on a line of its own after what is written, the cursor and the
+  /// keys at its end.
+  void _append(String text) {
     final written = _text.text.trimRight();
-    final joined = written.trim().isEmpty ? way : '$written\n$way';
+    final joined = written.trim().isEmpty ? text : '$written\n$text';
     _put(
       TextEditingValue(
         text: joined,
@@ -809,7 +834,6 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       ),
     );
     widget.focusNode.requestFocus();
-    if (send) _send();
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {

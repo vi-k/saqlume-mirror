@@ -14,11 +14,14 @@ import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_done.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
+import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_row_entries.dart';
 import 'package:saqlume/tracker/tracker_task_view.dart' show TrackerHeldStages;
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
+import '../support/snapshot_fixtures.dart';
+import '../support/tracker_sessions_fakes.dart';
 import '../support/tracker_workflow_fixture.dart';
 
 final _tickets = trackerFieldJson(
@@ -111,6 +114,22 @@ void main() {
     'held_by': 'claude me',
   };
 
+  /// The snapshot with what the run of [routine] of the first project does:
+  /// [run] over a routine open and held.
+  Map<String, Object?> running(String routine, Map<String, Object?> run) =>
+      snapshotJson()
+        ..['routine_tasks'] = [
+          {
+            'project': a,
+            'key': routine,
+            'title': 'The mail',
+            'status': 'open',
+            'runner': 'agent',
+            'session': 'claude me',
+            ...run,
+          },
+        ];
+
   /// The board of [items] and [archive] by project, a button over it turning
   /// its view.
   Future<void> show(
@@ -120,6 +139,8 @@ void main() {
     Duration? doneKept,
     bool archiveFails = false,
     String? routine,
+    Map<String, Object?>? run,
+    bool asks = false,
     double width = 900,
   }) async {
     if (archiveFails) {
@@ -186,10 +207,14 @@ void main() {
       ticker: noTicker,
     );
     addTearDown(controller.dispose);
-    final book = TrackerBook(controller);
+    final book = TrackerBook(controller)
+      ..sessions = fakeSessions(
+        inputs: {'claude me': FakeSessionInput(askingOwner: asks)},
+      );
     addTearDown(book.dispose);
     await tester.runAsync(() async {
       await controller.start();
+      if (run != null) helper.publish(running(routine!, run));
       for (final project in items.keys) {
         await book.watch(project);
       }
@@ -586,6 +611,147 @@ void main() {
     await tester.tap(find.text('@mail'));
     await tester.tap(key('held-3-plate'));
     expect(opened, ['a@mail', 'a#3']);
+  });
+
+  // Its state as its row in the panel says it, in every view: with no stages
+  // the plate would say nothing of the run (task 613).
+  group('the state of a routine on its plate (task 613)', () {
+    const going = {'phase': 'agent', 'run': 'mail-1'};
+
+    /// The words of the pills on the board.
+    List<String> pills(WidgetTester tester) => [
+      for (final pill in tester.widgetList<TrackerPill>(
+        find.byType(TrackerPill),
+      ))
+        pill.words,
+    ];
+
+    setUp(() {
+      view = HeldView.full;
+      views = HeldView.ofSession;
+    });
+
+    for (final (name, run, asks, said) in [
+      ('going', going, false, 'RUNNING'),
+      ('its session asking the owner', going, true, 'WAITING FOR YOU'),
+      (
+        'standing',
+        {
+          ...going,
+          'paused': {
+            'by': ['owner'],
+            'since': '2026-12-26T06:00:00Z',
+          },
+        },
+        false,
+        'RUN PAUSED',
+      ),
+    ]) {
+      testWidgets('$name, it says $said in each view', (tester) async {
+        final semantics = tester.ensureSemantics();
+        await show(
+          tester,
+          items: {a: []},
+          routine: 'mail',
+          run: run,
+          asks: asks,
+        );
+        for (final _ in HeldView.ofSession) {
+          expect(pills(tester), [said], reason: '$view');
+          expect(
+            find.bySemanticsLabel(RegExp(said, caseSensitive: false)),
+            findsOneWidget,
+            reason: '$view',
+          );
+          await tester.tap(find.text('turn'));
+          await tester.pumpAndSettle();
+        }
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('one that waits for its time, or that no snapshot names, '
+        'says nothing', (tester) async {
+      for (final run in [const <String, Object?>{}, null]) {
+        await show(tester, items: {a: []}, routine: 'mail', run: run);
+        for (final _ in HeldView.ofSession) {
+          expect(pills(tester), isEmpty, reason: '$view');
+          expect(key('held-0-line-state'), findsNothing);
+          await tester.tap(find.text('turn'));
+          await tester.pumpAndSettle();
+        }
+      }
+    });
+
+    testWidgets('in full and compact a long key is cut before the state in '
+        'a narrow window, whole over the pointer, a short one is not', (
+      tester,
+    ) async {
+      final long = 'r${'outine' * 6}';
+      for (final routine in ['mail', long]) {
+        await show(
+          tester,
+          items: {a: []},
+          routine: routine,
+          run: going,
+          width: 320,
+        );
+        for (final _ in HeldView.ofProject) {
+          final number = find.text('@$routine');
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(of: number, matching: find.byType(RichText)),
+          );
+          expect(paragraph.didExceedMaxLines, routine == long);
+          expect(
+            tester.getRect(number).right,
+            lessThan(tester.getRect(find.text('RUNNING')).left),
+            reason: '$view',
+          );
+          expect(
+            find.byTooltip('@$long'),
+            routine == long ? findsOneWidget : findsNothing,
+          );
+          expect(tester.takeException(), isNull, reason: '$view');
+          await tester.tap(find.text('turn'));
+          await tester.pumpAndSettle();
+        }
+        // Back over the line to the full view.
+        view = HeldView.full;
+      }
+    });
+
+    testWidgets('in a line it stands flush with the key, and in a narrow '
+        'window the key is cut, not the state', (tester) async {
+      view = HeldView.line;
+      final long = 'r${'outine' * 6}';
+      for (final (routine, width) in [('mail', 900.0), (long, 260.0)]) {
+        await show(
+          tester,
+          items: {a: []},
+          routine: routine,
+          run: going,
+          width: width,
+        );
+        final plate = tester.getRect(key('held-0-line'));
+        final state = tester.getRect(key('held-0-line-state'));
+        expect(state.right, plate.right, reason: routine);
+        expect(state.top, plate.top, reason: routine);
+        expect(state.bottom, plate.bottom, reason: routine);
+        expect(
+          tester.getRect(find.text('@$routine')).right,
+          lessThanOrEqualTo(state.left),
+        );
+        expect(plate.right, lessThanOrEqualTo(width));
+        bool cut(Finder text) => tester
+            .renderObject<RenderParagraph>(
+              find.descendant(of: text, matching: find.byType(RichText)),
+            )
+            .didExceedMaxLines;
+        expect(cut(find.text('@$routine')), routine == long);
+        expect(cut(find.text('RUNNING')), isFalse);
+        expect(tester.takeException(), isNull);
+      }
+    });
   });
 
   // «в Беседе нужно вернуть режим "В строку"» (the owner, 2026-12-29).

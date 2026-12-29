@@ -186,8 +186,8 @@ struct StableHookManager: @unchecked Sendable {
     /// bridge is only moved to this one.
     ///
     /// A guard a former build did not know goes in too, under a bridge that
-    /// is this build's already (tasks 509 and 579): on Linux the bridge is the program
-    /// itself and never lags behind, and on a Mac the helper of the former
+    /// is this build's already (tasks 509, 579 and 612): on Linux the bridge is
+    /// the program itself and never lags behind, and on a Mac the helper of the former
     /// build may publish the new bridge before it goes, with the entries it
     /// knows.
     func mendBridge() throws -> Bool {
@@ -200,7 +200,7 @@ struct StableHookManager: @unchecked Sendable {
             mended = true
         }
         var refusal: (any Error)?
-        let unknown: Set<HookRepairReason> = [.trackerGuardMissing, .fileGuardMissing]
+        let unknown: Set<HookRepairReason> = [.trackerGuardMissing, .fileGuardMissing, .taskGuardMissing]
         for vendor in AgentVendor.installationOrder
             where !unknown.isDisjoint(with: state(vendor: vendor).reasons) && !hooksTurnedOff(vendor) {
             do {

@@ -40,6 +40,15 @@ final class HeavyRunMemoryTests: XCTestCase {
         XCTAssertNotEqual(print("flutter test test/a test/b", in: app)?.words, main.words)
     }
 
+    /// The one run a function of the line makes is remembered as the same
+    /// run written out (task 609).
+    func testARunByAFunctionIsRememberedAsWrittenOut() throws {
+        let app = try folder("main/app")
+        let plain = try XCTUnwrap(HeavyRunCall(command: "flutter test test/window", cwd: app, home: nil).fingerprint)
+        let line = #"run(){ flutter test "${@:2}" > $1.log; }; run win test/window"#
+        XCTAssertEqual(HeavyRunCall(command: line, cwd: app, home: nil).fingerprint, plain)
+    }
+
     func testScriptsOfOneNameAreTwoRuns() throws {
         _ = try folder("main/.git")
         let main = root.appendingPathComponent("main").path

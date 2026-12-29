@@ -67,6 +67,7 @@ final class ConsoleView extends StatefulWidget {
     this.onCloseLaunch,
     this.session,
     this.takesKeys = false,
+    this.onPut,
   });
 
   final ConsoleSession console;
@@ -96,6 +97,10 @@ final class ConsoleView extends StatefulWidget {
   /// them. Its autofocus alone takes them only where nothing else in the
   /// window ever had them.
   final bool takesKeys;
+
+  /// Called once words were put into the session's prompt for the owner to
+  /// finish: whatever is open over the session gives way to it (task 610).
+  final VoidCallback? onPut;
 
   @override
   State<ConsoleView> createState() => _ConsoleViewState();
@@ -419,24 +424,56 @@ final class _ConsoleViewState extends State<ConsoleView> {
 
   /// A task from the Tracker tab, pasted into the console and
   /// sent ([TrackerRows.onSend]), or with [send] false only put into its prompt
-  /// after the ones put there before, as the session's suggestions gather.
-  /// Always taken: the console types it once its agent is quiet, or says
-  /// it never did ([onDropped]).
+  /// after the ones put there before, as the session's suggestions gather:
+  /// into the Conversation's, when it is open over the console
+  /// ([ChosenWays.putWords]).
+  ///
+  /// Sent, it is always taken: the console types it once its agent is quiet,
+  /// or says it never did ([onDropped]). Only put in, it is not taken while
+  /// something sent before it has not gone, which it would replace, or go
+  /// with unfinished (the review of task 610's design); a session coming up
+  /// keeps them all in turn ([ConsoleSession.queues]).
   bool _sendTask(
     String text, {
     required bool send,
     void Function()? onDropped,
   }) {
+    final console = widget.console;
     final turn = pressTurn();
-    widget.console.type(
+    final holds = _holdsAt(turn, send: send);
+    if (!send) {
+      if (widget.session case final session?) {
+        switch (chosenWays.putWords(session.id, text)) {
+          case WordsPut.taken:
+            widget.onPut?.call();
+            return true;
+          case WordsPut.refused:
+            return false;
+          case WordsPut.noPrompt:
+        }
+      }
+      // Kept for a question, what was sent goes back once a draft stands in
+      // the line ([ConsoleSession.holdsUnsent]).
+      if (!console.queues &&
+          (console.sendWaits ||
+              console.holdsUnsent ||
+              (holds?.call() ?? false))) {
+        return false;
+      }
+    }
+    console.type(
       text,
       send: send,
       after: !send,
       onDropped: onDropped,
       turn: turn,
-      holds: _holdsAt(turn),
+      holds: holds,
     );
-    if (!send) _consoleFocus.requestFocus();
+    if (!send) {
+      console.ownerPut();
+      _consoleFocus.requestFocus();
+      widget.onPut?.call();
+    }
     return true;
   }
 

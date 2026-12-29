@@ -382,6 +382,7 @@ final class DaemonFixture: @unchecked Sendable {
             hostSample: { [host, clock] in try host.sample(at: clock.now()) },
             processProvider: processProvider,
             systemProcesses: systemProcesses,
+            processInvocations: argumentReader ?? DarwinEphemeralArgumentReader(),
             makeSessionTracker: { [sessionMetadata, sessionMetadataByPID, sessionMetadataNow, argumentClassifier, argumentReader, claudeJobs, signatures] _ in
                 SessionTracker(
                     recognizer: AgentRecognizer(

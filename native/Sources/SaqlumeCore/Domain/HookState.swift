@@ -70,6 +70,11 @@ enum HookRepairReason: String, CaseIterable, Codable, Equatable, Sendable {
     /// without saying so, and the owner is left with no ways to go on.
     case stopGuardMissing
 
+    /// The event handlers stand, and the guard before the owner's message
+    /// does not (`NoTaskGuard`, task 612), as in an installation of a build
+    /// before it: a session without a task is not told to offer one.
+    case taskGuardMissing
+
     /// Codex hooks are switched off in `config.toml` by an explicit `false`.
     /// A missing key is not this: Codex needs no key to run hooks, and the
     /// installer never writes one that was not already there.

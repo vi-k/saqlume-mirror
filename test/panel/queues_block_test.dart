@@ -97,8 +97,13 @@ void main() {
     double above = 0,
     double scale = 1,
     VoidCallback? onShowAll,
+    bool sessionShown = true,
+    VoidCallback? onAskOutside,
   }) async {
-    shown.show(project);
+    shown.show(
+      project,
+      send: sessionShown ? (_, {required send, onDropped}) => true : null,
+    );
     await withClock(
       Clock.fixed(now),
       () => tester.pumpWidget(
@@ -122,6 +127,7 @@ void main() {
                       shown: shown,
                       window: window,
                       onShowAll: onShowAll,
+                      onAskOutside: onAskOutside,
                       queues: queues,
                       proposals: proposals,
                       problems: problems,
@@ -208,6 +214,81 @@ void main() {
       await pump(tester, queues: [read(queueJson())], project: null);
       expect(find.text('Сессия не открыта'), findsOneWidget);
       expect(find.text('landing'), findsNothing);
+    });
+
+    /// The way to a queue of another program (task 610).
+    group('the row about queues of other programs', () {
+      final hint = find.byKey(const ValueKey('queues-outside-hint'));
+      void ask() => pressed.add('ask');
+
+      testWidgets('stands last, with queues and with none', (tester) async {
+        await pump(tester, queues: [read(queueJson())], onAskOutside: ask);
+        expect(
+          tester.getTopLeft(hint).dy,
+          greaterThan(tester.getTopLeft(find.text('landing')).dy),
+        );
+        await tester.tap(hint);
+        expect(pressed, ['ask']);
+
+        await pump(tester, onAskOutside: ask);
+        expect(find.text('Очередей у проекта нет'), findsOneWidget);
+        expect(find.text('Показать очередь другой программы…'), findsOneWidget);
+        await tester.tap(hint);
+        expect(pressed, ['ask', 'ask']);
+      });
+
+      testWidgets('without a session says to open one, and takes no press', (
+        tester,
+      ) async {
+        for (final project in ['/p/app', null]) {
+          await pump(
+            tester,
+            project: project,
+            sessionShown: false,
+            onAskOutside: ask,
+          );
+          expect(
+            find.text(
+              'Открой сессию, и она покажет здесь очередь другой программы',
+            ),
+            findsOneWidget,
+          );
+          await tester.tap(hint);
+          expect(pressed, isEmpty);
+        }
+        await mouseOn(tester, hint);
+        expect(find.byType(OutsideHintCard), findsNothing);
+      });
+
+      testWidgets('is not there when it is of no use', (tester) async {
+        await pump(tester);
+        expect(hint, findsNothing, reason: 'one is shown already');
+        await pump(tester, onAskOutside: ask, onShowAll: () {});
+        expect(hint, findsNothing, reason: 'another block is tall');
+        await pump(tester, queues: null, onAskOutside: ask);
+        expect(hint, findsNothing, reason: 'an old helper');
+      });
+
+      testWidgets('its card says what a press does, and goes with it', (
+        tester,
+      ) async {
+        final card = find.byType(OutsideHintCard);
+        await pump(tester, onAskOutside: ask);
+        final mouse = await mouseOn(tester, hint);
+        expect(card, findsOneWidget);
+        await pump(tester);
+        await tester.pump();
+        expect(card, findsNothing);
+
+        await mouse.moveTo(Offset.zero);
+        await pump(tester, onAskOutside: ask);
+        await mouse.moveTo(tester.getCenter(hint));
+        await tester.pump();
+        expect(card, findsOneWidget);
+        await pump(tester, sessionShown: false, onAskOutside: ask);
+        await tester.pump();
+        expect(card, findsNothing, reason: 'nothing to press');
+      });
     });
 
     testWidgets('who stands: a session, a terminal, someone else\'s', (

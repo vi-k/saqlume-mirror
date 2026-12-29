@@ -47,6 +47,7 @@ extension HelperRouteKind {
              // build cannot name is an intent it would honour misread.
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
              .seizeDeviceLease, .shutDownDevice, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
+             .checkNoTask,
              // Sends a turn back: a field this build cannot name is another question.
              .checkTurnEnd,
              // A field this build cannot name is a note lost or typed twice.
@@ -947,6 +948,17 @@ extension HelperRouteRequest {
             return .checkHeavyRun(HeavyRunCheck(
                 vendor: vendor, sessionID: try identifierValue(payload["session_id"]),
                 process: try trackerProcess(payload["process"])))
+        case .checkNoTask:
+            try requireKeys(
+                payload, kind: kind, required: ["vendor", "session_id", "cwd"], optional: ["process", "armed"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .checkNoTask(NoTaskCheck(
+                vendor: vendor, sessionID: try identifierValue(payload["session_id"]),
+                cwd: try projectPath(payload["cwd"]), process: try trackerProcess(payload["process"]),
+                // One over: a text cut at its length ends with an ellipsis.
+                armed: try payload["armed"].map { try characters($0, maximum: SessionSummary.longestAnswer + 1) }))
         case .checkTurnEnd:
             try requireKeys(
                 payload, kind: kind, required: ["vendor", "session_id", "at"], optional: ["tasks", "timers", "silent"])

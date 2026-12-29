@@ -1145,6 +1145,10 @@ final class ConsoleSession extends ChangeNotifier {
   bool get ownerTyped => _ownerTyped;
   var _ownerTyped = false;
 
+  /// Says the owner had words put into the line, to finish there: they are
+  /// their own, and the console stays with them as with typed ones.
+  void ownerPut() => _ownerTyped = true;
+
   void _keyed(String data) {
     if (!_pasting && _job != null && !isTerminalReport(data)) {
       _ownerTyped = true;
@@ -1772,6 +1776,10 @@ final class ConsoleSession extends ChangeNotifier {
   /// Whether a text given to [type] still waits for the viewer: a second
   /// one would take its place.
   bool get typingWaits => _typing != null || _entering;
+
+  /// Whether a text given to [type] to send has not gone yet: one put in
+  /// after it would take its place, or leave it without its Enter.
+  bool get sendWaits => _entering || (_typing != null && _sending);
 
   /// Whether a text given to [type] is not pasted yet. Its Enter may still
   /// wait once it is pasted ([typingWaits]), and its `onDropped` or

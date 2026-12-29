@@ -489,6 +489,8 @@ extension LiveHelperDaemon {
             return checkHeavyRun(check)
         case let .checkTurnEnd(check):
             return await checkTurnEnd(check)
+        case let .checkNoTask(check):
+            return await checkNoTask(check)
         case .readyToEnd:
             return try await readyToEnd(context: context)
         case let .askPicker(ask):

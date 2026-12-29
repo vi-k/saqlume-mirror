@@ -174,6 +174,7 @@ final class _ShellViewState extends State<ShellView> {
     super.initState();
     widget.terminal.shell.terminal.addListener(_followShell);
     widget.terminal.shell.controller.addListener(_ownChosen);
+    widget.terminal.takeKeys = _takeKeys;
     _startAfterFrame();
     if (widget.takesKeys) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -182,6 +183,8 @@ final class _ShellViewState extends State<ShellView> {
       });
     }
   }
+
+  void _takeKeys() => _focus.requestFocus();
 
   @override
   void didUpdateWidget(ShellView old) {
@@ -193,6 +196,8 @@ final class _ShellViewState extends State<ShellView> {
       widget.terminal.shell.terminal.addListener(_followShell);
       old.terminal.shell.controller.removeListener(_ownChosen);
       widget.terminal.shell.controller.addListener(_ownChosen);
+      if (old.terminal.takeKeys == _takeKeys) old.terminal.takeKeys = null;
+      widget.terminal.takeKeys = _takeKeys;
       _keys = _keysOf(widget.terminal.shell);
       _startAfterFrame();
     }
@@ -230,6 +235,7 @@ final class _ShellViewState extends State<ShellView> {
     }
     widget.terminal.shell.terminal.removeListener(_followShell);
     widget.terminal.shell.controller.removeListener(_ownChosen);
+    if (widget.terminal.takeKeys == _takeKeys) widget.terminal.takeKeys = null;
     _pageIs(null);
     if (_history != null) widget.terminal.shell.followInput(false);
     _input.dispose();

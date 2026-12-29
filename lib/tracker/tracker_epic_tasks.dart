@@ -1,15 +1,19 @@
+import 'package:clock/clock.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../app/app_scope.dart' show Same;
 import '../console/held_plates.dart';
 import '../console/held_view.dart';
 import '../console/held_view_button.dart';
 import '../console/session_words.dart' show HeldTask;
+import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
 import '../panel/blocks/agents_block.dart' show markCalling;
 import '../panel/blocks/section_colours.dart';
+import '../panel/blocks/tracker_routine_block.dart' show routineStateOf;
 import '../panel/compact_block.dart' show BlockFoldMark;
 import '../shared/app_buttons.dart' show HoverGround, PlainPress;
 import '../shared/path_names.dart';
@@ -119,6 +123,7 @@ class TrackerPlates {
       project,
       item,
       row: row,
+      values: WindowValues.of(context),
     );
     final goesOn = row == null && trackerMayGoOn(item);
     Widget mayGoOn({bool flush = false}) => TrackerPill(
@@ -556,6 +561,87 @@ class TrackerEpicTabs extends StatelessWidget {
   }
 }
 
+/// What the plates of a tab are built from, compared by `==`; none other than
+/// the theme, the words and the settings, which are read from the context.
+/// What a plate reads besides goes in here, or the tab does not notice it
+/// change. The lists and the archives of the book are never changed, a new one
+/// comes in their place.
+Object trackerPlatesShown(
+  BuildContext context,
+  TrackerBook book,
+  String project,
+  ProjectPageLayout page,
+  Map<int, String> steps,
+) => (
+  page: page,
+  plates: trackerListShown(context, book, project, page.view, steps),
+);
+
+/// What the plates of the tracker of [project] are built from in [view], but
+/// for the groups folded: see [trackerPlatesShown].
+Object trackerListShown(
+  BuildContext context,
+  TrackerBook book,
+  String project,
+  HeldView view,
+  Map<int, String> steps,
+) {
+  final list = book.list(project);
+  final now = clock.now().toLocal();
+  final values = WindowValues.of(context);
+  return (
+    book: book,
+    project: project,
+    list: list,
+    archive: book.archive(project),
+    archiveProblem: book.archiveProblem(project),
+    view: view,
+    // The steps, of the full view alone: the others show none.
+    steps: Same(view == HeldView.full ? steps : const <int, String>{}),
+    // Whether the session that heard of each item lives, as the list has
+    // them.
+    heard: Same([
+      for (final item in list?.items ?? const <TrackerItem>[])
+        trackerHeardLive(item, book.sessions),
+    ]),
+    // What the runs of the routines do: no list has it, the helper's summary
+    // does, the sessions and the clock (task 613).
+    runs: Same([
+      for (final item in list?.routines ?? const <TrackerItem>[])
+        if (book.routineLive(project, item.routineKey!) case final live?)
+          (item.routineKey, routineStateOf(book, live, now, values)),
+    ]),
+    // The days on the plates are told from today.
+    day: DateTime(now.year, now.month, now.day),
+  );
+}
+
+/// Keeps what a tab of plates built while what it shows is the same. The
+/// centre listens to the sessions and the book and hands the tab over at each
+/// word of theirs, several times a second while sessions work, and an epic
+/// keeps hundreds of plates (2026-12-29).
+///
+/// What is built outlives the widget it was built for: its presses go through
+/// [State.widget].
+mixin TrackerPlatesKept<W extends StatefulWidget> on State<W> {
+  Object? _shown;
+  Widget? _built;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _built = null;
+  }
+
+  /// What [build] built for the same [shown], or what it builds now.
+  Widget kept(Object shown, Widget Function() build) {
+    final built = _built;
+    if (built != null && shown == _shown) return built;
+    _shown = shown;
+    return _built = build();
+  }
+}
+
 /// The tab «Tasks» of the page of [epic] (task 539): its tasks as its
 /// section on the tab «In progress» of its project's page has them, over the
 /// whole room under the page's heading, on the ground of that section.
@@ -599,11 +685,26 @@ class TrackerEpicTasks extends StatefulWidget {
   State<TrackerEpicTasks> createState() => _TrackerEpicTasksState();
 }
 
-class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
+class _TrackerEpicTasksState extends State<TrackerEpicTasks>
+    with TrackerPlatesKept {
   final _stages = <String, GlobalKey>{};
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => kept((
+    plates: trackerPlatesShown(
+      context,
+      widget.book,
+      widget.project,
+      widget.page,
+      widget.steps,
+    ),
+    epic: widget.epic,
+    paint: widget.paint,
+    archived: widget.archived,
+    reading: widget.book.archiveReading(widget.project),
+  ), () => _build(context));
+
+  Widget _build(BuildContext context) {
     final book = widget.book;
     final list = book.list(widget.project);
     if (list == null) return const SizedBox.shrink();
@@ -613,9 +714,9 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks> {
       project: widget.project,
       list: list,
       view: widget.page.view,
-      folds: trackerPageFolds(widget.page, widget.onPage),
+      folds: trackerPageFolds(widget.page, (change) => widget.onPage(change)),
       onOpen: (item) => widget.onOpen(item.number),
-      onAddress: widget.onAddress,
+      onAddress: (address) => widget.onAddress(address),
       steps: widget.steps,
       stages: _stages,
     );

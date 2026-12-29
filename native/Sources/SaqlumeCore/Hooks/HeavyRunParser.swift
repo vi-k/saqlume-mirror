@@ -65,9 +65,15 @@ struct HeavyRun: Equatable, Sendable {
 /// them leaves it the whole suite. Of the conditions only whether a variable
 /// is empty is read.
 ///
+/// A function the line defines is read where it is called, the call's
+/// arguments in its body (``ShellFunctions``, task 609); one the line shows
+/// no call of, once where it is defined. Of arguments that differ by the way
+/// gone (`[ … ] && shift`) the longer list is read.
+///
 /// Gaps left on purpose: a run in a double-quoted `"$(…)"`, and a program
-/// named by a variable, are not seen; the arguments of a function or a
-/// script (`"$@"`, `$1`) are taken for files.
+/// named by a variable, are not seen; the arguments of a script, and of a
+/// function called where the line does not show (`"$@"`, `$1`), are taken for
+/// files.
 enum HeavyRunParser {
     /// What a session writes in a comment of its command to have it go at
     /// once: `# saqlume: light`.
@@ -75,6 +81,10 @@ enum HeavyRunParser {
 
     /// How many shells deep a line handed on is read.
     static let maxNesting = 4
+
+    /// How many bytes of functions' bodies are read for the calls of a line:
+    /// functions that call each other several times over would take for ever.
+    static let maxCalled = 200_000
 
     /// The runs of [command], started in [cwd], in order. [home] is read
     /// for `~`.
@@ -109,17 +119,59 @@ enum HeavyRunParser {
         private var state = State()
         /// What the point read stands in, the line itself first.
         private var frames: [Frame] = []
+        /// The functions defined so far, by name, and those called.
+        private var functions: [String: ShellFunctions.Definition] = [:]
+        private var called: Set<String> = []
+        /// The calls the point read is inside, the bytes read for them all,
+        /// and the settings of variables before them (`A=1 f x`).
+        private var calls = 0
+        private var bytesCalled = 0
+        private var lead = ""
+        /// What the variables a function made its own held before it; nil
+        /// outside of one.
+        private var locals: [String: [Value]?]?
 
         init(home: String?) { self.home = home }
 
         mutating func read(_ command: String, in start: String?, depth: Int) {
-            let outside = (state, frames)
+            let outside = (state, frames, functions, locals)
             frames = [Frame(.line)]
-            defer { (state, frames) = outside }
+            // A script has arguments of its own.
+            state.arguments = nil
+            locals = nil
+            defer { (state, frames, functions, locals) = outside }
             var directory = start
-            let events = cut(DeviceCommandParser.stripHeredocs(command)).events
-            for (index, event) in events.enumerated() {
-                switch event {
+            var defined: [Defined] = []
+            read(cut(DeviceCommandParser.stripHeredocs(command)).events, in: &directory, depth: depth, defined: &defined)
+            // One called where the line does not show, as by `trap`: the last
+            // first, for it may call those before it.
+            let outsideStepped = stepped
+            defer { stepped = stepped || outsideStepped }
+            while let one = defined.popLast() {
+                guard !called.contains(one.function.name) else { continue }
+                (state, stepped) = (one.state, one.stepped)
+                state.arguments = nil
+                frames = [Frame(.line)]
+                var directory = one.directory
+                read(one.function.body, in: &directory, depth: depth, defined: &defined)
+            }
+        }
+
+        /// A function where it is defined.
+        private struct Defined {
+            let function: ShellFunctions.Definition
+            let state: State
+            let directory: String?
+            let stepped: Bool
+        }
+
+        private mutating func read(
+            _ events: [Event], in directory: inout String?, depth: Int, defined: inout [Defined]
+        ) {
+            var index = -1
+            while index + 1 < events.count {
+                index += 1
+                switch events[index] {
                 case let .open(array):
                     if let array, !array.adds { state.values[array.name] = [Value(filled: false)] }
                     frames.append(Frame(.parenthesis(array: array?.name, directory: directory, dead: state.dead)))
@@ -134,7 +186,22 @@ enum HeavyRunParser {
                     frames[frames.count - 1].last = last
                 case let .link(link):
                     join(link)
-                case let .piece(text, source):
+                case let .piece(asWritten, sourceAsWritten):
+                    var isArray = false
+                    if case .parenthesis(array: .some, _, _) = frames.last?.kind { isArray = true }
+                    if !isArray, let function = ShellFunctions.definition(at: index, of: events) {
+                        follow(sourceAsWritten)
+                        functions[function.name] = function
+                        if !defined.contains(where: { $0.function.name == function.name && $0.function.body == function.body }) {
+                            defined.append(Defined(function: function, state: state, directory: directory, stepped: stepped))
+                        }
+                        var made = Outcome(ifSo: state, ifNot: state)
+                        made.ifNot.dead = true
+                        frames[frames.count - 1].last = made
+                        index = function.end
+                        continue
+                    }
+                    guard let (text, source) = placed(asWritten, sourceAsWritten) else { continue }
                     // The words of an array, which are no command.
                     if case let .parenthesis(array?, _, _) = frames.last?.kind {
                         let filled = state.filled
@@ -144,11 +211,86 @@ enum HeavyRunParser {
                         continue
                     }
                     follow(source)
+                    keepLocals(source)
                     // `NAME=(a b)`: the piece before its parenthesis.
                     if index + 1 < events.count, case .open(array: .some) = events[index + 1] { continue }
-                    step(text, source: source, directory: &directory, depth: depth)
+                    if !call(source, in: &directory, depth: depth, defined: &defined) {
+                        step(text, source: source, directory: &directory, depth: depth)
+                    }
                     frames[frames.count - 1].last = outcome(of: source)
                 }
+            }
+        }
+
+        // MARK: Functions
+
+        /// A piece with the arguments of the call it is read for put in; nil
+        /// when nothing is left of it.
+        private func placed(_ text: String, _ source: String) -> (text: String, source: String)? {
+            guard let arguments = state.arguments else { return (text, source) }
+            let put = ShellFunctions.placed(arguments, in: source)
+            if put == source { return (text, source) }
+            guard case let .piece(text, source)? = cut(put).events.last else { return nil }
+            return (text, source)
+        }
+
+        /// The words of the simple command [source] from its program on, as
+        /// written, when nothing but the shell's own words and settings of
+        /// variables, [lead], stands before it.
+        private func bare(_ source: String) -> (lead: String, words: ArraySlice<String>) {
+            var words = DeviceCommandParser.withoutRedirections(rawWords(source) ?? [])[...]
+            var lead = ""
+            while let word = words.first {
+                if DeviceCommandParser.assignmentSplit(word) != nil {
+                    lead += word + " "
+                } else if word != "time", word != "-p", !DeviceCommandParser.keywords.contains(word) {
+                    break
+                }
+                words = words.dropFirst()
+            }
+            return (lead, words)
+        }
+
+        /// Reads the body of the function [source] calls; false when it calls
+        /// none.
+        private mutating func call(
+            _ source: String, in directory: inout String?, depth: Int, defined: inout [Defined]
+        ) -> Bool {
+            guard !functions.isEmpty else { return false }
+            let command = bare(source)
+            guard let name = command.words.first, let function = functions[name] else { return false }
+            called.insert(name)
+            let bytes = function.body.reduce(0) { sum, event in
+                if case let .piece(_, source) = event { sum + source.utf8.count } else { sum }
+            }
+            guard calls < maxNesting, bytesCalled + bytes <= maxCalled else { return true }
+            let outside = (state.arguments, lead, locals)
+            bytesCalled += bytes
+            calls += 1
+            lead += command.lead
+            locals = [:]
+            let counted = state.counted
+            state.arguments = Array(command.words.dropFirst())
+            state.counted = true
+            frames.append(Frame(.function))
+            let inside = frames.count
+            read(function.body, in: &directory, depth: depth, defined: &defined)
+            while frames.count >= inside { leave() }
+            for (name, before) in locals ?? [:] { state.values[name] = before }
+            (state.arguments, lead, locals) = outside
+            state.counted = counted
+            calls -= 1
+            return true
+        }
+
+        /// Keeps what the variables [source] makes a function's own hold.
+        private mutating func keepLocals(_ source: String) {
+            guard locals != nil else { return }
+            let words = bare(source).words
+            guard let word = words.first, word != "export", settings.contains(word) else { return }
+            for word in words.dropFirst() where !word.hasPrefix("-") {
+                let name = String(word.prefix { $0 != "=" && $0 != "+" })
+                if locals?[name] == nil { locals?[name] = .some(state.values[name]) }
             }
         }
 
@@ -170,6 +312,11 @@ enum HeavyRunParser {
             var values: [String: [Value]] = [:]
             /// Whether the line does not come here (`exit`).
             var dead = false
+            /// The arguments of the function read, as written; nil where the
+            /// line does not show them.
+            var arguments: [String]?
+            /// Whether their number is the same whatever way was gone.
+            var counted = true
 
             /// The variables that name something whatever way was gone.
             var filled: Set<String> { Set(values.filter { $0.value.allSatisfy(\.filled) }.keys) }
@@ -179,6 +326,10 @@ enum HeavyRunParser {
                 if other.dead, !dead { return self }
                 if dead, !other.dead { return other }
                 var met = self
+                met.arguments = arguments.flatMap { mine in
+                    other.arguments.map { $0.count > mine.count ? $0 : mine }
+                }
+                met.counted = counted && other.counted && arguments?.count == other.arguments?.count
                 for name in Set(values.keys).union(other.values.keys) {
                     let unset = [Value(filled: false)]
                     let mine = values[name] ?? unset
@@ -201,7 +352,7 @@ enum HeavyRunParser {
         /// The line, or what stands in it as one command.
         private struct Frame {
             enum Kind {
-                case line, brace, branches
+                case line, brace, branches, function
                 case loop(until: Bool)
                 case parenthesis(array: String?, directory: String?, dead: Bool)
             }
@@ -279,7 +430,7 @@ enum HeavyRunParser {
                     // numbers (`for ((…))`) it may not.
                     let filled = state.filled
                     let list = words.drop { $0 != "in" }.dropFirst()
-                    let mayBeNone = words.last == "for"
+                    let mayBeNone = words.last == "for" || (list.isEmpty && words.last == "in")
                         || (!list.isEmpty && list.allSatisfy { hiddenWord($0, filled: filled) != nil })
                     var loop = Frame(.loop(until: false))
                     loop.around = state
@@ -328,10 +479,17 @@ enum HeavyRunParser {
                    let loop = frames.lastIndex(where: { if case .loop = $0.kind { true } else { false } }) {
                     frames[loop].out.append(state)
                 }
+                if name == "return", let function = frames.lastIndex(where: { if case .function = $0.kind { true } else { false } }) {
+                    frames[function].out.append(state)
+                }
                 state.dead = true
                 both.ifSo.dead = true
                 both.ifNot.dead = true
             case "[", "[[", "test":
+                if let so = compared(words.dropFirst()) {
+                    if so { both.ifNot.dead = true } else { both.ifSo.dead = true }
+                    break
+                }
                 guard let (variable, full) = asked(words.dropFirst(), joins: name == "[[") else { break }
                 let name = String(variable)
                 let values = state.values[name] ?? [Value(filled: false)]
@@ -355,6 +513,35 @@ enum HeavyRunParser {
             default: break
             }
             return both
+        }
+
+        /// What the words of a `[` that compare two numbers written out come
+        /// to: `$#` is one once the arguments of the call stand in its place.
+        /// Nil where the number of them is not sure, and for the condition of
+        /// a loop, asked again after its body.
+        private func compared(_ words: ArraySlice<String>) -> Bool? {
+            if case .loop = frames[frames.count - 1].kind, frames[frames.count - 1].asks { return nil }
+            guard state.counted else { return nil }
+            var words = words.filter { $0 != "]" && $0 != "]]" }
+            let not = words.first == "!"
+            if not { words.removeFirst() }
+            guard words.count == 3 else { return nil }
+            func number(_ word: String) -> Int? {
+                let isQuoted = word.count > 2 && word.first == "\"" && word.last == "\""
+                return Int(isQuoted ? String(word.dropFirst().dropLast()) : word)
+            }
+            guard let one = number(words[0]), let other = number(words[2]) else { return nil }
+            let so: Bool
+            switch words[1] {
+            case "-eq", "=", "==": so = one == other
+            case "-ne", "!=": so = one != other
+            case "-gt": so = one > other
+            case "-ge": so = one >= other
+            case "-lt": so = one < other
+            case "-le": so = one <= other
+            default: return nil
+            }
+            return so != not
         }
 
         /// The variable the words of a `[` ask of whether it holds something
@@ -428,7 +615,7 @@ enum HeavyRunParser {
                 set(ways.map { ($0, read($0).prefix) })
                 return
             }
-            if program == "export" {
+            if settings.contains(program) {
                 set(ways.map { way in
                     (way, Dictionary(read(way).words.dropFirst().compactMap { word in
                         DeviceCommandParser.assignmentSplit(word).map {
@@ -436,6 +623,15 @@ enum HeavyRunParser {
                         }
                     }, uniquingKeysWith: { $1 }))
                 })
+                return
+            }
+            if let arguments = state.arguments, program == "shift" {
+                let count = segment.words.count > 1 ? Int(segment.words[1]) : 1
+                state.arguments = count.map { Array(arguments.dropFirst(max($0, 0))) }
+                return
+            }
+            if state.arguments != nil, program == "set", segment.words.dropFirst().first == "--" {
+                state.arguments = Array(bare(source).words.dropFirst(2))
                 return
             }
             if program == "cd" {
@@ -476,7 +672,8 @@ enum HeavyRunParser {
             found.append(HeavyRun(
                 words: run.words, program: run.program, directory: here, listed: run.listed,
                 hidesFiles: run.hidesFiles || (run.listed && !runs.allSatisfy { $0?.listed == true }),
-                identifiable: run.identifiable && ways.count == 1, first: !stepped, written: written(source)))
+                identifiable: run.identifiable && ways.count == 1, first: !stepped,
+                written: written(source).map { HeavyRun.Written(lead: lead + $0.lead, command: $0.command) }))
         }
 
         /// The run [segment] is with the variables of [filled] naming
@@ -721,7 +918,7 @@ enum HeavyRunParser {
 
     /// Where the parenthesis [text] starts with closes, or the brace that
     /// was [opened] before it.
-    private static func closing(_ text: Substring, opened: Character = "(") -> Substring.Index? {
+    static func closing(_ text: Substring, opened: Character = "(") -> Substring.Index? {
         let closes: Character = opened == "(" ? ")" : "}"
         var depth = opened == "(" ? 0 : 1
         var quote: Character?
@@ -933,6 +1130,9 @@ enum HeavyRunParser {
         "trap", "tree", "true", "type", "typeset", "ulimit", "umask", "uname", "uniq", "unset", "unsetopt",
         "uptime", "wait", "wc", "which", "whoami", "yes",
     ]
+
+    /// The words that set the variables after them.
+    private static let settings: Set<String> = ["export", "local", "declare", "typeset", "readonly"]
 
     /// Commands taken to come out: what stands behind one and `&&` is done.
     private static let sure: Set<String> = [

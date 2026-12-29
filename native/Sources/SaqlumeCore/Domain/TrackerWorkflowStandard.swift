@@ -16,7 +16,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 43
+    static let version = 44
 
     /// The standard's `workflow.md`: its first thing, the task heading with
     /// the list of types and no stages, the epic and the release.
@@ -537,6 +537,25 @@ First check whether the version in the release title is already out: a tag,
 a CHANGELOG entry. If it is, do not publish it again; only close the
 release. Otherwise publish by the project's rules, then close the release
 with set_release.
+
+# Without a task
+If the owner asks for a change to the project, offer to run it as a task
+before your first edit. Look for one in the tracker (describe_tracker: open
+and deferred): found, offer to take it; not found, to add one. Ask and end
+the turn with no file changed; reading and looking into it is fine. Pass the
+answers in suggestions: "Add a task", for an open one "Take #N", for a
+deferred one "#N back into the plan", and "Do it without a task". This offer
+needs no judge.
+
+Do a trifle at once, unasked: a typo, a word of text, a comment. What changes
+behaviour or looks is no trifle, even one line; if it turns out to be more,
+stop and offer a task.
+
+Offer none for questions and talk. If the owner told you to add or take one,
+do not ask again. If they agree to add one: add_task and take_task; to take an
+open one: take_task; to put a deferred one back: set_task open with their words
+in quote, then take_task. Then go by its stages. If they decline, do it
+without a task and do not ask about this work again; about other work, ask.
 """#
 
     private static let russianIntro = #"""
@@ -959,5 +978,23 @@ move_task {task, release, add: true}. Задачу, правка которой 
 Сначала проверь, не вышла ли уже версия из заголовка выпуска: тег, запись
 в CHANGELOG. Если вышла, второй раз не публикуй — только закрой выпуск.
 Иначе опубликуй по правилам проекта и закрой выпуск через set_release.
+
+# Без задачи
+Если владелец просит изменить проект, до первой правки предложи ему вести это
+задачей. Поищи её в трекере (describe_tracker: открытые и отложенные): нашёл —
+предложи взять, не нашёл — завести. Спроси и кончи ход, файлов не меняя;
+читать и разбираться можно. В suggestions дай ответы: «Заведи задачу», для
+открытой «Возьми #N», для отложенной «#N верни в план», и «Делай без задачи».
+Судья для этого предложения не нужен.
+
+Пустяк делай сразу, не спрашивая: опечатку, слово в тексте, комментарий. Что
+меняет поведение или вид, не пустяк, даже одна строка; оказалось больше —
+остановись и предложи задачу.
+
+На вопросы и разговор задачу не предлагай. Владелец сам велел завести или
+взять — не переспрашивай. Согласился завести — add_task и take_task;
+взять открытую — take_task; вернуть отложенную — set_task open с его словами
+в quote, потом take_task. Дальше по этапам. Отказался — делай без задачи
+и об этой работе больше не спрашивай, о другой спроси.
 """#
 }

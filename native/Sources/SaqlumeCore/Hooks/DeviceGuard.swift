@@ -487,7 +487,7 @@ struct DeviceGuard: Sendable {
     }
 }
 
-private func nanoseconds(_ duration: Duration) -> Int {
+func nanoseconds(_ duration: Duration) -> Int {
     let (seconds, attoseconds) = duration.components
     return Int(seconds) * 1_000_000_000 + Int(attoseconds / 1_000_000_000)
 }

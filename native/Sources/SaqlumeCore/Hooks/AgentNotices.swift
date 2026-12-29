@@ -47,6 +47,15 @@ enum AgentNotices {
         write(language, boxes: socketURL.deletingLastPathComponent())
     }
 
+    /// Before the workflow's words to a session without a task
+    /// (`TrackerNoTask`, task 612).
+    static func noTask(in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en: "Saqlume: you hold no open task in the tracker."
+        case .ru: "Saqlume: у тебя нет открытой задачи в трекере."
+        }
+    }
+
     /// Beside the owner's message (`HookBridgeRunner.summaryReminder`).
     static func summaryReminder(in language: AppLanguage.Resolved) -> String {
         switch language {

@@ -38,6 +38,19 @@ typedef TakeWay = void Function(
   Object? list,
 });
 
+/// What became of words given to History's prompt to put in
+/// ([ChosenWays.putWords]).
+enum WordsPut {
+  taken,
+
+  /// They would become a part of a command, or the prompt is hidden under
+  /// the picker's card. Not for the console under the page either.
+  refused,
+
+  /// History shows no prompt: the console's own line takes them.
+  noPrompt,
+}
+
 /// How a console takes a prompt written in History's own field: sent as
 /// the owner's, `images` before its words (task 282), true once it is on
 /// its way; `onDropped` is called once if it never gets there after all,
@@ -163,6 +176,26 @@ final class ChosenWays extends ChangeNotifier {
     _takes.remove(session);
     _written.remove(session);
   }
+
+  final _puts = <String, WordsPut Function(String)>{};
+
+  /// Says History's prompt of [session] is over its console, and takes
+  /// words of the window's own by [put] ([putWords]).
+  void offerPut(String session, WordsPut Function(String text) put) =>
+      _puts[session] = put;
+
+  /// Lets go of [put] for [session], unless another offered since.
+  void withdrawPut(String session, WordsPut Function(String text) put) {
+    if (_puts[session] == put) _puts.remove(session);
+  }
+
+  /// Puts [text] into History's prompt of [session] after what is written
+  /// there, for the owner to finish: a task of the tracker, the request for a
+  /// queue of another program. No way of the session's, it is chosen of
+  /// none. The console under the page would take it where the owner does not
+  /// see it (task 610).
+  WordsPut putWords(String session, String text) =>
+      _puts[session]?.call(text) ?? WordsPut.noPrompt;
 
   /// The words History's prompt of [session] holds: empty with pictures
   /// alone, null with neither, or with no prompt to take the ways.

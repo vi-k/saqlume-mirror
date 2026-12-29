@@ -8,6 +8,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderParagraph;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
@@ -2946,6 +2947,9 @@ class _CompactPanelState extends State<CompactPanel>
           ),
           onStop: (queue, run, {required kill}) =>
               unawaited(_stopQueued(queue, run, kill: kill)),
+          onAskOutside: widget.controller.outsideQueuesShown
+              ? null
+              : _askOutside,
           onRemove: (queue) => unawaited(_removeQueue(queue)),
           onDismissProblem: widget.controller.dismissQueueProblem,
           armDelay: widget.controller.settings.consentArmDelay,
@@ -3363,6 +3367,7 @@ class _CompactPanelState extends State<CompactPanel>
             ),
         ],
         CompactBlockKind.queues => [
+          controller.outsideQueuesShown,
           controller.projectQueues,
           controller.queueProposals,
           controller.queueProblems,
@@ -3429,8 +3434,37 @@ class _CompactPanelState extends State<CompactPanel>
         widget.controller.changeSetting(HelperSetting.processRows, rows),
       ),
     ),
+    CompactBlockKind.outsideQueues => switch (widget.sources) {
+      final sources? => [
+        ListenableBuilder(
+          listenable: sources.shown,
+          builder: (context, _) => MenuItemButton(
+            key: const Key('outside-ask-more'),
+            style: panelMenuItemStyle(Theme.of(context)),
+            overflowAxis: inCardOverflow,
+            onPressed: acted(
+              const Act(OwnerAction.loadPress, what: ActOf.queueShow),
+              sources.shown.send == null ? null : _askOutside,
+            ),
+            child: Text(AppLocalizations.of(context)!.outsideHintMore),
+          ),
+        ),
+      ],
+      null => const [],
+    },
     _ => const [],
   };
+
+  /// Puts the request for a queue of another program into the prompt of the
+  /// session in the centre, for the owner to say which and send (task 610).
+  void _askOutside() {
+    final send = widget.sources?.shown.send;
+    if (send == null) return;
+    _closeCard();
+    void lost() => unawaited(SystemSound.play(SystemSoundType.alert));
+    final words = AppLocalizations.of(context)!;
+    if (!send(words.outsideHintPrompt, send: false, onDropped: lost)) lost();
+  }
 }
 
 /// The air above and below a row of charts inside the block.

@@ -231,7 +231,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
               task: task,
               state: _asked.containsKey(_idOf(task))
                   ? RoutineRowState.running
-                  : _stateOf(tracker, task, now, values),
+                  : routineStateOf(tracker, task, now, values),
             ),
       ]..sort((a, b) => a.task.key.compareTo(b.task.key));
       final paused = [
@@ -404,9 +404,7 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
       theme,
       theme.textTheme.bodySmall,
     )?.copyWith(color: trackerQuiet(theme, tint));
-    final pill = state == RoutineRowState.idle
-        ? ''
-        : words.trackerRoutinePill(state.name);
+    final pill = routinePillWords(words, state);
     final action = _action(words, task);
     final refused = _refused[_idOf(task)];
     final last = task.last;
@@ -464,19 +462,13 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                               children: [
                                 if (pill.isNotEmpty)
                                   Flexible(
-                                    child: TrackerPill(
+                                    child: routinePill(
+                                      theme,
+                                      words,
+                                      state,
                                       key: Key(
                                         'tracker-periodic-pill-${task.key}',
                                       ),
-                                      words: pill,
-                                      colour: routinePillColour(theme, state),
-                                      // Neither waits for the owner's press
-                                      // (task 152).
-                                      outlined:
-                                          state == RoutineRowState.paused ||
-                                          state == RoutineRowState.standing ||
-                                          state == RoutineRowState.awaitingAway,
-                                      onPlate: true,
                                     ),
                                   ),
                                 ?action,
@@ -732,9 +724,10 @@ String? _noRows(AppLocalizations words, String? project, TrackerBook? tracker) {
   return tracker.hasFolder(project) ? null : words.trackerWorkingNoTracker;
 }
 
-/// What the row of [task] says at [now], whether its session waits for the
-/// owner by [tracker]'s word of the sessions.
-RoutineRowState _stateOf(
+/// What the row of [task] says at [now], and with it its tab and its plate
+/// over a Conversation, whether its session waits for the owner by [tracker]'s
+/// word of the sessions.
+RoutineRowState routineStateOf(
   TrackerBook tracker,
   RoutineTaskSummary task,
   DateTime now, [
@@ -766,7 +759,8 @@ int routinesWaitingForOwner(
             task.project == main &&
             (task.commandChanged ||
                 task.editsOpen > 0 ||
-                _stateOf(tracker, task, now) == RoutineRowState.waitingForYou),
+                routineStateOf(tracker, task, now) ==
+                    RoutineRowState.waitingForYou),
       )
       .length;
 }
@@ -780,6 +774,33 @@ typedef _RoutineId = ({String project, String key});
 /// A run asked for: the routine's last run as it was, and when to stop
 /// waiting for the helper's word.
 typedef _RunAsked = ({String? last, Timer timer});
+
+/// The words of a periodic task's pill in [state], in capitals; empty for one
+/// that only waits for its time, which has no pill.
+String routinePillWords(AppLocalizations words, RoutineRowState state) =>
+    state == RoutineRowState.idle ? '' : words.trackerRoutinePill(state.name);
+
+/// The pill of a periodic task in [state], one in its row, its tab and on its
+/// plate over a Conversation (task 613); [flush] where a stage stands in a
+/// line ([TrackerPill.flush]).
+TrackerPill routinePill(
+  ThemeData theme,
+  AppLocalizations words,
+  RoutineRowState state, {
+  Key? key,
+  bool flush = false,
+}) => TrackerPill(
+  key: key,
+  words: routinePillWords(words, state),
+  colour: routinePillColour(theme, state),
+  // None of these waits for the owner's press (task 152).
+  outlined:
+      state == RoutineRowState.paused ||
+      state == RoutineRowState.standing ||
+      state == RoutineRowState.awaitingAway,
+  onPlate: true,
+  flush: flush,
+);
 
 /// The colour of a periodic task's pill: a run going as a session at
 /// work, waiting for the owner and the condition met as a session calling,

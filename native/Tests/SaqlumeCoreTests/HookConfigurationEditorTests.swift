@@ -1469,7 +1469,7 @@ final class HookConfigurationEditorTests: XCTestCase {
 
     /// One press writes the whole set: every event as before, the device
     /// guard beside the `PreToolUse` event handler rather than in its place,
-    /// and the stop guard beside the `Stop` one. A second press writes the
+    /// and the stop guard and the task guard beside those of their events. A second press writes the
     /// same bytes.
     func testInstallWritesGuardBesideEvents() throws {
         let editor = makeEditor()
@@ -1506,8 +1506,8 @@ final class HookConfigurationEditorTests: XCTestCase {
                 // Claude Code's picker is answered from the window; Codex's
                 // was never measured.
                 vendor == .claude
-                    ? ["PermissionRequest", "PreToolUse", "PreToolUse", "PreToolUse", "Stop"]
-                    : ["PreToolUse", "PreToolUse", "PreToolUse", "Stop"],
+                    ? ["PermissionRequest", "PreToolUse", "PreToolUse", "PreToolUse", "Stop", "UserPromptSubmit"]
+                    : ["PreToolUse", "PreToolUse", "PreToolUse", "Stop", "UserPromptSubmit"],
                 "\(vendor)"
             )
             if vendor == .claude {
@@ -1668,6 +1668,8 @@ final class HookConfigurationEditorTests: XCTestCase {
             ("PreToolUse", ClaudeHookAdapter.fileGuardMatcher, 1, [.fileGuardMissing]),
             ("Stop", nil, "5", [.stopGuardMissing]),
             ("Stop", nil, 2, []),
+            ("UserPromptSubmit", nil, 1, [.taskGuardMissing]),
+            ("UserPromptSubmit", nil, 5, []),
         ]
         for (event, matcher, timeout, reasons) in cases {
             var object = try XCTUnwrap(try JSONSerialization.jsonObject(with: installed) as? [String: Any])

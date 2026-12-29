@@ -328,6 +328,155 @@ final class HeavyRunParserTests: XCTestCase {
         XCTAssertEqual(runs("echo \"копия удалена, сборка в Корзине\"; cd /x; F=(test/a); flutter test $F").count, 1)
     }
 
+    // MARK: Functions of the line (task 609)
+
+    /// The words of the runs, those of each joined.
+    private func words(_ command: String) -> [String] { runs(command).map { $0.words.joined(separator: " ") } }
+
+    /// The line task 609 began with, and the runs its calls make.
+    func testARunByAFunctionIsTheRunItsCallMakes() {
+        let found = runs(#"""
+            J=/tmp/j
+            run(){ TZ=UTC flutter test "${@:2}" > $J/$1.log 2>&1; echo "$1: $(tail -1 $J/$1.log)"; }
+            run panel test/panel & run win test/window & wait
+            run app test/app test/core
+            """#)
+        XCTAssertEqual(found.map(\.words), [
+            ["flutter", "test", "test/panel"], ["flutter", "test", "test/window"], ["flutter", "test", "test/app", "test/core"],
+        ])
+        XCTAssertEqual(found.map(\.identifiable), [true, true, true])
+        XCTAssertEqual(found[1].written, HeavyRun.Written(lead: "TZ=UTC ", command: "flutter test test/window"))
+        XCTAssertEqual(found.map(\.words)[1], runs("TZ=UTC flutter test test/window")[0].words)
+    }
+
+    func testTheArgumentsOfACall() {
+        let cases = [
+            #"t(){ dart run "$@"; }; t a 'b c'"#: ["dart run a b c"],
+            "t(){ dart run $@; }; t a b": ["dart run a b"],
+            "t(){ dart run $*; }; t a b": ["dart run a b"],
+            #"t(){ dart run "${@}" z; }; t a b"#: ["dart run a b z"],
+            #"t(){ dart run "x/$1.dart" $2; }; t a b c"#: ["dart run x/a.dart b"],
+            #"t(){ dart run "x $1"; }; t "a b""#: ["dart run x a b"],
+            #"t(){ dart run "x $1"; }; t 'a $b'"#: ["dart run x a $b"],
+            "t(){ dart run ${@:2:1}; }; t a b c": ["dart run b"],
+            "t(){ dart run ${@:1}; }; t a b": ["dart run a b"],
+            "t(){ dart run ${=1}; }; t a": ["dart run a"],
+            "t(){ dart run ${1:-x} ${2:-y} ${3-z}; }; t a": ["dart run a y z"],
+            "t(){ dart run a ${1:+--fast}; }; t; t 1": ["dart run a", "dart run a --fast"],
+            "t(){ dart run a $#; }; t 1 2": ["dart run a 2"],
+            "t(){ shift; dart run $@; }; t a b": ["dart run b"],
+            "t(){ shift 2; dart run $@; }; t a b c": ["dart run c"],
+            "t(){ local n=$1 m; shift; dart run $n $@; }; t a b": ["dart run a b"],
+            #"t(){ set -- "$@" z; dart run "$@"; }; t a"#: ["dart run a z"],
+            "t(){ dart run $1 > $2.log 2>&1; }; t a b": ["dart run a"],
+            "t(){ dart run $1; }; t a > log; t b 2>&1 | tail": ["dart run a", "dart run b"],
+            "t(){ perl -e 'print $1' $1; }; t a": ["perl -e print $1 a"],
+            #"t(){ dart run "\$1"; }; t a"#: [#"dart run \$1"#],
+            "t(){ bash -c 'dart run $1' _ x; }; t a": ["dart run $1"],
+            // Each way of defining and of calling one.
+            "function t { dart run $1; }; t a": ["dart run a"],
+            "function t() { dart run $1; }; t a": ["dart run a"],
+            "t ()\n{\n  dart run $1\n}\nt a": ["dart run a"],
+            "t() (dart run $1); t a": ["dart run a"],
+            "if true; then t(){ dart run $1; }; t a; fi": ["dart run a"],
+            "t(){ dart run $1; } && t a || t b": ["dart run a", "dart run b"],
+            "t(){ dart run $1; }; if ! t a; then A=1 t b; fi; time t c": ["dart run a", "dart run b", "dart run c"],
+            "t(){ dart run $1; }; for x in a b; do t p/$x; done": ["dart run p/$x"],
+            "t(){ dart run $1; }; X=$(t a); echo $X": ["dart run a"],
+            "t(){ if [ -f a ]; then { dart run $1; }; fi; dart run b; }; t a": ["dart run a", "dart run b"],
+            "a(){ dart run $1 $2; }; b(){ a $1 x; }; b y": ["dart run y x"],
+            "t(){ dart run a; }; t(){ dart run b; }; t": ["dart run b"],
+            // Not a call: a word of another command, a program of that name.
+            "t(){ dart run $1; }; t a; echo t b; ls | xargs t c": ["dart run a", "t c"],
+            "flutter(){ fvm flutter $@; }; flutter build web": ["flutter build web"],
+            "flutter(){ command flutter $@; }; flutter build web": ["flutter build web"],
+        ]
+        for (command, expected) in cases { XCTAssertEqual(words(command), expected, command) }
+    }
+
+    func testAWholeSuiteThroughAFunctionIsListed() {
+        for command in [
+            "t(){ flutter test; }; t", #"t(){ flutter test "$@"; }; t"#, "t(){ flutter test $1; }; t", #"t(){ flutter test $1; }; t """#,
+            #"t(){ flutter test "$@"; }; t $(cat list)"#, #"t(){ flutter test "$@"; }; t $FILES"#,
+            #"t(){ flutter test "${@:2}" > $1.log; }; t all"#, #"t(){ shift; flutter test "$@"; }; t all"#,
+            #"t(){ F=("$@"); flutter test "${F[@]}"; }; t"#, "t(){ cd $1 && flutter test; }; t app",
+            #"t(){ F=(); for f in "$@"; do F+=(test/$f); done; flutter test "${F[@]}"; }; t"#,
+            #"t(){ "$@"; }; t flutter test"#, #"t(){ "$@" 2>&1 | tail -3; }; t swift test --package-path native"#,
+            "t(){ if [ -n \"$CI\" ]; then return; fi; flutter test; }; t",
+            // One the line shows no call of is read as it stands.
+            "t(){ flutter test; }; trap t EXIT", "t(){ flutter test; }; echo \"$(t)\"", "b(){ flutter test; }; a(){ b; }; trap a EXIT",
+        ] {
+            XCTAssertEqual(listed(command).count, 1, command)
+        }
+        XCTAssertEqual(runs("t(){ (cd $1 && flutter test); }; t app; t pkg").map(\.directory), ["/w/p/app", "/w/p/pkg"])
+        XCTAssertEqual(runs("t(){ cd $1; }; t app; flutter test").map(\.directory), ["/w/p/app"])
+        XCTAssertEqual(runs(#"t(){ flutter test "$@"; }; t $(cat list)"#).map(\.hidesFiles), [true])
+    }
+
+    func testAFunctionThatRunsNoWholeSuiteIsNotListed() {
+        for command in [
+            #"t(){ flutter test "$@"; }; t test/a"#, #"t(){ flutter test "$1"; }; t $F"#, #"t(){ local f=$1; flutter test $f; }; t test/a"#,
+            #"t(){ F=("$@"); flutter test "${F[@]}"; }; t test/a"#, #"t(){ flutter test $1; }; for f in test/*; do t $f; done"#,
+            #"t(){ for f in "$@"; do flutter test $f; done; }; t test/a"#, #"t(){ flutter test ${1:-test/a}; }; t"#,
+            #"F=test/a; t(){ local F=; echo $F; }; t; flutter test $F"#, #"t(){ [ "$1" = -q ] && shift; flutter test "$@"; }; t test/a"#,
+            #"t(){ set -- test/a "$@"; flutter test "$@"; }; t"#, #"t(){ return; }; t; flutter test test/a"#,
+            #"t(){ "$SAQLUME_RUN_BIN" --label "$1" -- flutter test; }; t x"#, #"t(){ flutter test $F; }; F=test/a; t"#,
+        ] {
+            XCTAssertEqual(listed(command), [], command)
+        }
+        for command in [
+            #"t(){ flutter test "$@" | tail; }; t test/a_test.dart"#, "t(){ flutter test --plain-name \"$1\"; }; t 'a b'",
+            "t(){ swift test --filter $1; }; t A", "t(){ \"$@\"; }; t flutter analyze", "t(){ sed -n \"$2p\" $1; }; t a 1,2",
+        ] {
+            XCTAssertEqual(runs(command), [], command)
+        }
+    }
+
+    /// The number of the arguments is known, so is what a condition on it
+    /// comes to.
+    func testAConditionOnTheNumberOfArguments() {
+        for shift in [
+            #"[ "$#" -gt 0 ] && shift"#, "[ $# -eq 0 ] || shift", "[[ $# -ge 1 ]] && shift", "test $# != 0 && shift",
+            "if [ $# -gt 0 ]; then shift; fi", "if [ ! $# -lt 1 ]; then shift; fi", "if [ $# = 0 ]; then echo no; else shift; fi",
+        ] {
+            XCTAssertEqual(listed("t(){ \(shift); flutter test \"$@\"; }; t win"), ["flutter test"], shift)
+            XCTAssertEqual(
+                runs("t(){ \(shift); flutter test \"$@\"; }; t win test/window").map(\.words), [["flutter", "test", "test/window"]], shift)
+        }
+        XCTAssertEqual(listed("t(){ [ $# -gt 1 ] && shift; flutter test $@; }; t test/a"), [])
+        // Not sure of the number: the first `shift` may not come.
+        XCTAssertEqual(
+            listed("t(){ [ $1 = $Q ] && shift; [ $# -eq 0 ] || exit; flutter test; }; t -q"), ["flutter test"])
+        XCTAssertEqual(
+            listed("t(){ [ $1 = $Q ] && shift; [ $# -gt 0 ] && exit; F=; flutter test $F; }; t -q"), ["flutter test"])
+        // A loop comes out of its condition in the end.
+        XCTAssertEqual(
+            listed("t(){ while [ $# -gt 0 ]; do F=$1; shift; done; flutter test; }; t a b"), ["flutter test"])
+    }
+
+    func testWhatGoesOnAfterACall() {
+        XCTAssertEqual(listed("t(){ return 1; }; t; flutter test"), ["flutter test"])
+        XCTAssertEqual(runs("t(){ cd app; flutter pub get; }; t; flutter test").map(\.first), [false])
+        XCTAssertEqual(runs("t(){ flutter test; }; t").map(\.first), [true])
+        XCTAssertEqual(runs("bash -c 't(){ dart run a; }; ls; dart run b'; dart run c").map(\.first), [false, true, false])
+        XCTAssertEqual(
+            runs("t(){ flutter test $1; }; A=1 t test/a").first?.written, HeavyRun.Written(lead: "A=1 ", command: "flutter test test/a"))
+        XCTAssertTrue(HeavyRunParser.isMarkedLight("t(){ flutter test; }; t # saqlume: light"))
+    }
+
+    /// A line whose functions call themselves and each other ends, and soon.
+    func testFunctionsThatNeverEnd() {
+        XCTAssertFalse(runs("t(){ dart run a; t; }; t").isEmpty)
+        let names = (0..<12).map { "f\($0)" }
+        let line = names.map { name in "\(name)(){ " + names.map { "\($0) x" }.joined(separator: "; ") + "; }; " }.joined()
+        let clock = ContinuousClock()
+        XCTAssertLessThan(clock.measure { _ = runs(line + "f0") }, .seconds(5))
+        let deep = String(repeating: "$(", count: 5_000) + String(repeating: ")", count: 5_000)
+        for command in ["t(){ dart run $1 \(deep); }; t a", "t(){ dart run a", "t()", "t(){", "function", "function t", "t() echo", "t(){ dart run $1 ${; }; t a", "}", "t(){ }; t"] {
+            _ = runs(command)
+        }
+    }
+
     func testAWrapperThatGoesToAFolder() {
         for command in [
             "env -C native flutter test", "env -Cnative flutter test", "env -iC native flutter test",

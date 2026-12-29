@@ -70,6 +70,7 @@ class QueuesBlock extends StatefulWidget {
     this.onCloseCard,
     this.sectionSides = EdgeInsets.zero,
     this.onShowAll,
+    this.onAskOutside,
   });
 
   /// Says whose project the centre shows ([ShownProject.queueProject]).
@@ -133,6 +134,11 @@ class QueuesBlock extends StatefulWidget {
   /// one calls this and opens it.
   final VoidCallback? onShowAll;
 
+  /// Asks the session in the centre to show a queue of another program: the
+  /// last row, given while none is shown (task 610). Without a session to
+  /// take the request the row says so instead of taking a press.
+  final VoidCallback? onAskOutside;
+
   /// Whether [key] is the key of a queue's card or of a row in one.
   static bool ownsKey(String? key) => key?.startsWith(queueKeyPrefix) ?? false;
 
@@ -175,7 +181,13 @@ class _QueuesBlockState extends State<QueuesBlock> {
       final kept = widget.window.layout.keptQueues.at(project);
       final shown = queuesInOrder(widget.queues, project, kept: kept.order);
       if (_pickerFor != widget.cardFor) _pickerFor = null;
-      _follow(shown, kept, Theme.of(context).brightness);
+      final hint = _outsideHint(context, words);
+      _follow(
+        shown,
+        kept,
+        Theme.of(context).brightness,
+        hint: hint?.onHover != null,
+      );
       final asked = [
         for (final proposal in widget.proposals)
           if (proposal.project == project) proposal,
@@ -214,7 +226,21 @@ class _QueuesBlockState extends State<QueuesBlock> {
           ? words.queuesNone
           : null;
       if (note != null) {
-        return CompactBlock.body(title: title, body: BlockNote(note));
+        return hint == null
+            ? CompactBlock.body(title: title, body: BlockNote(note))
+            : CompactBlock(
+                title: title,
+                empty: '',
+                rows: [
+                  CompactRow(
+                    label: note,
+                    small: true,
+                    wraps: true,
+                    inked: false,
+                  ),
+                  hint,
+                ],
+              );
       }
       return LayoutBuilder(
         builder: (context, box) => CompactBlock(
@@ -237,10 +263,46 @@ class _QueuesBlockState extends State<QueuesBlock> {
                   WindowMeasure.of(context),
                 ),
               ),
+            ?hint,
           ],
         ),
       );
     },
+  );
+
+  /// The way to a queue of another program, for one who has never seen their
+  /// block: it stands only once there is one (task 610). Not under a tall
+  /// block, which leaves the queues their headings alone.
+  CompactRow? _outsideHint(BuildContext context, AppLocalizations words) {
+    final ask = widget.onAskOutside;
+    if (ask == null || widget.onShowAll != null || widget.queues == null) {
+      return null;
+    }
+    final ready = widget.shown.send != null;
+    final colour = Theme.of(context).colorScheme.onSurfaceVariant;
+    return CompactRow(
+      key: const ValueKey('queues-outside-hint'),
+      mark: AgentMark(AgentSign.plus, size: 10, color: colour),
+      label: ready ? words.outsideHint : words.outsideHintNoSession,
+      small: true,
+      dimmed: true,
+      wraps: true,
+      startsGroup: true,
+      lit: widget.cardFor == _outsideHintKey,
+      onTap: ready
+          ? acted(const Act(OwnerAction.loadPress, what: ActOf.queueShow), ask)
+          : null,
+      onHover: ready ? _hoverHint : null,
+    );
+  }
+
+  static const _outsideHintKey = '${queueKeyPrefix}outside-hint';
+
+  void _hoverHint(bool inside, Rect row) => widget.onHover?.call(
+    inside ? _outsideHintKey : null,
+    row,
+    inside ? (_) => const OutsideHintCard() : null,
+    null,
   );
 
   /// Hands every queue of [shown] its newest desk, and looks whether the row
@@ -248,8 +310,9 @@ class _QueuesBlockState extends State<QueuesBlock> {
   void _follow(
     List<ProjectQueue> shown,
     ProjectQueues kept,
-    Brightness ground,
-  ) {
+    Brightness ground, {
+    required bool hint,
+  }) {
     final ids = {for (final queue in shown) queue.id};
     _desks.removeWhere((id, _) => !ids.contains(id));
     for (final queue in shown) {
@@ -286,6 +349,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
       }
     }
     _drawn = {
+      if (hint) _outsideHintKey,
       for (final queue in shown) ...[
         _cardKey(queue.id),
         if (!_foldedOf(queue, kept)) ..._desks[queue.id]!.keys,
@@ -850,5 +914,29 @@ class QueueHoverCard extends StatelessWidget {
       if (allowed.sessionName case final who?)
         Text(words.queueCardAsked(who), style: quiet),
     ]);
+  }
+}
+
+/// What a press on the row about queues of other programs does (task 610).
+class OutsideHintCard extends StatelessWidget {
+  const OutsideHintCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final plain = theme.textTheme.bodySmall;
+    return HoverCardSurface(
+      children: [
+        Text(words.outsideHintTitle, style: theme.textTheme.titleSmall),
+        const SizedBox(height: 4),
+        Text(words.outsideHintWhat, style: plain),
+        const SizedBox(height: 6),
+        Text(
+          words.outsideHintPress,
+          style: plain?.copyWith(color: cardQuietColour(theme)),
+        ),
+      ],
+    );
   }
 }

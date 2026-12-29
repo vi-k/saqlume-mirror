@@ -19,6 +19,9 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
     /// The project's other repositories it lists (`# Repositories`, task
     /// 469), as [sessions].
     let repositories: TrackerRepositories?
+    /// What it does to what a session without a task is told (`# Without a
+    /// task`, task 612), nil without the heading.
+    let noTask: TrackerNoTask?
 
     fileprivate let firstThing: String
     fileprivate let releases: TrackerReleases?
@@ -136,14 +139,27 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         var taskLook: TrackerTypeHeader?
         var sessions: TrackerSessionNaming?
         var repositories: TrackerRepositories?
+        var noTask: TrackerNoTask?
         var current: (kind: TrackerCycleKind, cycle: Cycle)?
         var skipping = false
+        var inNoTask = false
 
         for heading in scan.headings {
             if heading.level == 1 {
                 if let done = current { cycles[done.kind] = done.cycle }
                 current = nil
                 skipping = false
+                inNoTask = false
+                if TrackerNoTask.isHeading(heading) {
+                    skipping = true
+                    inNoTask = true
+                    if noTask == nil {
+                        noTask = TrackerNoTask.read(heading, warn: warn)
+                    } else {
+                        warn(heading.line, TrackerNoTask.describedTwice)
+                    }
+                    continue
+                }
                 if TrackerSessionNaming.isHeading(heading) {
                     skipping = true
                     if sessions == nil {
@@ -185,6 +201,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
             }
 
             guard !skipping, var open = current else {
+                if inNoTask { warn(heading.line, TrackerNoTask.unread(heading)) }
                 if !skipping { TrackerWorkflowReading.warnBeforeCycles(heading, warn: warn) }
                 continue
             }
@@ -258,7 +275,7 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         return .success(
             TrackerWorkflowOverlay(
                 warnings: warnings, offered: offered, taskLook: taskLook, sessions: sessions,
-                repositories: repositories, firstThing: TrackerWorkflowScan.joined(scan.preamble),
+                repositories: repositories, noTask: noTask, firstThing: TrackerWorkflowScan.joined(scan.preamble),
                 releases: releases, cycles: cycles))
     }
 
@@ -268,8 +285,8 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
     func warning(_ more: [TrackerWorkflowIssue]) -> TrackerWorkflowOverlay {
         TrackerWorkflowOverlay(
             warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook,
-            sessions: sessions, repositories: repositories, firstThing: firstThing, releases: releases,
-            cycles: cycles)
+            sessions: sessions, repositories: repositories, noTask: noTask, firstThing: firstThing,
+            releases: releases, cycles: cycles)
     }
 
     // MARK: - Composing
@@ -298,13 +315,19 @@ struct TrackerWorkflowOverlay: Equatable, Sendable {
         } else {
             mode = releases ?? .accumulate
         }
+        let told =
+            noTask.map { own in
+                own.over(
+                    base.noTask, append: Self.append,
+                    warn: { warnings.append(TrackerWorkflowIssue(line: $0, message: $1)) })
+            } ?? base.noTask
         return .success(
             TrackerWorkflow(
                 version: base.version,
                 firstThing: Self.append(base.firstThing, firstThing),
                 cycles: composed, releases: mode, warnings: warnings,
                 offered: offered ?? base.offered, taskLook: taskLook.map { $0.over(base.taskLook) } ?? base.taskLook,
-                sessions: sessions, repositories: repositories, epicFields: epicFields))
+                sessions: sessions, repositories: repositories, epicFields: epicFields, noTask: told))
     }
 
     /// The fields of an epic: this addition's over [base], by the rules of a

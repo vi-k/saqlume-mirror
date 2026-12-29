@@ -100,4 +100,16 @@ enum CodexHookAdapter {
     static func stopGuardEntry(command: String) -> [String: Any] {
         ["hooks": [["type": "command", "command": command, "timeout": 5]]]
     }
+
+    /// The event the guard of a session without a task stands on
+    /// (`NoTaskGuard`, task 612): the owner's message, which has no matcher.
+    /// A group beside the event's own handler, which stays asynchronous,
+    /// as its owner trusted it in `/hooks`.
+    static let taskGuardEvent = "UserPromptSubmit"
+
+    /// The task guard's group: the same line as the device guard's, and
+    /// synchronous, so the session begins with its words.
+    static func taskGuardEntry(command: String) -> [String: Any] {
+        ["hooks": [["type": "command", "command": command, "timeout": 5]]]
+    }
 }

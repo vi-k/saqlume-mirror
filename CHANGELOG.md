@@ -10,6 +10,15 @@ and this project uses
 
 ### Added
 
+- **A session with no task offers to add one first.** Ask a session to change a
+  project that has a tracker, and while it holds no open task it proposes,
+  before its first edit, to take the task there is for it or to add one, with
+  the answers as buttons. A typo or a word it corrects at once, and a question
+  it just answers. What such a session is told is a section of the workflow,
+  **Without a task**, which your own workflow or a project's can add to,
+  replace or drop. It works in saqlume's window and in any terminal, in Claude
+  Code and Codex. saqlume adds the hook for it by itself; Codex asks you to
+  review it once in `/hooks`.
 - **What loads the machine, in one block.** The new **Load** block on the
   **Queues** tab says how many cores and how much memory are taken, and by what
   of saqlume's: a row for each session with all it runs and the simulator or
@@ -18,6 +27,12 @@ and this project uses
   outside saqlume. From its cards you stop a session, a run or a program, ask
   for a device, take it or turn a simulator or an emulator off, and the heading
   holds the queue of heavy runs.
+- **Queues other programs keep.** A session can show in saqlume the queue of a
+  program of yours, a build server say: the new block **Queues elsewhere** on
+  the **Queues** tab says what runs there and what waits, by a command you
+  allow. Until you have one, the last row of the tab puts the request for it
+  into the prompt of the session you have open, for you to name the program and
+  send.
 - **An epic's tasks in progress fold too.** On an epic's **Tasks** tab, on a
   project's **In Progress** tab and at the top of a Conversation an epic's tasks
   at work stand under a row of their own, **In progress**, with their number, as
@@ -306,7 +321,9 @@ and this project uses
   Whole test suites and builds count as heavy until measured; after that
   saqlume goes by what it measured, for every worktree of the project. One test
   and an analyzer are never held, and a session sure that its run is light says
-  so with `# saqlume: light` at the end of the command.
+  so with `# saqlume: light` at the end of the command. A run that a shell
+  function of the command starts, `run() { flutter test "$@"; }; run test/app`,
+  counts as if it were written out.
 - **Queues of a project's own.** A project can have queues for what its
   sessions must do in turn, such as merging into `main`: a session proposes one
   with `set_queue`, and it is there once you allow it. Any command takes its
@@ -848,6 +865,10 @@ and this project uses
   them, and what you unfold is kept for the session. The button of the views is
   in the bar of tabs, as over **In progress**, no longer on the first epic's
   band.
+- **A routine's plate says what its run does.** Over the Conversation of the
+  session doing a routine's run, the routine's plate has the pill of its row in
+  the panel, **RUNNING**, **WAITING FOR YOU** or **RUN PAUSED** say, in all
+  three views. Until now it had its key and title alone.
 - **A click anywhere on a plate opens its task.** Over a session's
   Conversation a click anywhere on a task's plate or on the band of an epic or
   a release opens its tab, not one on the number and title alone, and so does
@@ -1336,12 +1357,20 @@ and this project uses
 
 ### Fixed
 
-- **In Progress no longer stutters.** The tab on a project's page and the tab
-  of an epic's tasks drew every plate at each step of a scroll, those off the
-  screen too, and In Progress built them all again at every word from the
-  sessions. With hundreds of tasks that took a tenth of a second at a time. Now
-  a scroll moves what is drawn already, and In Progress is built again only
-  when something on it changed.
+- **⌘-click on "To current session" puts the task where you see it.** With the
+  Conversation open the words went into the console's line under it; now they
+  stand in the Conversation's prompt, after what is written there. With a file
+  or a task open over the session, the session comes forward. And while
+  something you sent has not gone yet, or a command stands in the prompt, the
+  task is not put in, with a sound: it could take the place of what you sent,
+  or go with it.
+- **In Progress and an epic's tasks no longer stutter.** The tab on a
+  project's page, the tab of an epic's tasks and the tasks over a session's
+  Conversation drew every plate at each step of a scroll, those off the screen
+  too, and built them all again at every word from the sessions. With hundreds
+  of tasks that took a tenth of a second at a time. Now a scroll moves what is
+  drawn already, and the plates are built again only when something on them
+  changed.
 - **The view turns with a stage's card open.** The card closes; it could fail
   over the plate that went.
 - **No Take on a device that does not run.** The card of a stopped simulator or

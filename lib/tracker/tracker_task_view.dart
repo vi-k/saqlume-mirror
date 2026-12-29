@@ -38,7 +38,8 @@ import '../panel/block_colour.dart' show blockPaint;
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/section_colours.dart';
-import '../panel/blocks/tracker_routine_block.dart' show routinePillColour;
+import '../panel/blocks/tracker_routine_block.dart'
+    show routinePill, routinePillWords, routineStateOf;
 import '../panel/compact_block.dart'
     show headingBand, rowActionHeight, tintedOutline;
 import '../shared/app_buttons.dart' show PlainPress;
@@ -375,13 +376,16 @@ TrackerHeld? trackerTabHeld(
 /// What a plate draws of [item] of [project]. [row], for one closed and
 /// gone from the list, is its row of the archive (task 532): its stages are
 /// those it went by, whatever the project's workflow says now, and its task
-/// is read from the archive.
+/// is read from the archive. A routine has no status of a task: its state is
+/// its run's, as its row in the panel says it by the same summary of the
+/// helper's (task 613), what is overdue by [values].
 TrackerHeld trackerItemHeld(
   AppLocalizations words,
   TrackerBook book,
   String project,
   TrackerItem item, {
   TrackerArchiveRow? row,
+  WindowValues values = const WindowValues(),
 }) {
   final path = trackerTabPath(project, item.ref);
   final String state;
@@ -389,8 +393,17 @@ TrackerHeld trackerItemHeld(
   final status = item.status;
   final task = !item.isEpic && !item.isRelease;
   final list = book.list(project);
+  final run = switch (item.routineKey) {
+    final key? when item.isRoutine => switch (book.routineLive(project, key)) {
+      final live? => routineStateOf(book, live, clock.now(), values),
+      null => RoutineRowState.idle,
+    },
+    _ => null,
+  };
   if (!task) {
     state = trackerEpicPillText(words, item);
+  } else if (run != null) {
+    state = routinePillWords(words, run);
   } else if (status == null) {
     state = '';
   } else {
@@ -409,6 +422,20 @@ TrackerHeld trackerItemHeld(
   final progress = item.isEpic && list != null
       ? list.epicCount(item.number)
       : null;
+  Widget pill(Color tint, {bool flush = false}) => switch (run) {
+    null => TrackerHeldPill(
+      item: item,
+      accepted: accepted,
+      onPlate: true,
+      flush: flush,
+      tint: tint,
+    ),
+    RoutineRowState.idle => const SizedBox.shrink(),
+    final run => Builder(
+      builder: (context) =>
+          routinePill(Theme.of(context), words, run, flush: flush),
+    ),
+  };
   return (
     kind: item.isRelease
         ? HeldKind.release
@@ -424,20 +451,11 @@ TrackerHeld trackerItemHeld(
     fields: trackerItemFieldWords(words, list?.workflow, item),
     title: item.isRelease ? trackerReleaseName(words, item) : item.title,
     state: state.toLowerCase(),
-    pill: (tint) => TrackerHeldPill(
-      item: item,
-      accepted: accepted,
-      onPlate: true,
-      tint: tint,
-    ),
-    lineState: (tint) => TrackerHeldPill(
-      item: item,
-      accepted: accepted,
-      onPlate: true,
-      flush: true,
-      tint: tint,
-    ),
-    calling: task
+    pill: pill,
+    lineState: (tint) => pill(tint, flush: true),
+    calling: run != null
+        ? run == RoutineRowState.waitingForYou
+        : task
         ? status == TrackerStatus.review && !accepted ||
               item.limits?.over != null
         : trackerEpicWaits(item),
@@ -4528,23 +4546,14 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       case _:
         final summary = _routineSummary(task);
         if (summary == null) return null;
-        final state = RoutineRowState.of(
+        final state = routineStateOf(
+          widget.book,
           summary,
           clock.now(),
-          values: WindowValues.of(context),
-          waitsForOwner: (holder) =>
-              widget.book.sessions?.console(holder)?.askingOwner ?? false,
+          WindowValues.of(context),
         );
         if (state == RoutineRowState.idle) return null;
-        pill = TrackerPill(
-          words: words.trackerRoutinePill(state.name),
-          colour: routinePillColour(theme, state),
-          outlined:
-              state == RoutineRowState.paused ||
-              state == RoutineRowState.standing ||
-              state == RoutineRowState.awaitingAway,
-          onPlate: true,
-        );
+        pill = routinePill(theme, words, state);
     }
     return Padding(
       key: const ValueKey('tracker-heading-state'),

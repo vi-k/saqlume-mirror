@@ -433,6 +433,7 @@ String? hookRepairReasonLabel(
   HookRepairReason.statusLineMissing =>
     words.settingsHookReasonStatusLineMissing,
   HookRepairReason.stopGuardMissing => words.settingsHookReasonStopGuardMissing,
+  HookRepairReason.taskGuardMissing => words.settingsHookReasonTaskGuardMissing,
   HookRepairReason.trackerGuardMissing =>
     words.settingsHookReasonTrackerGuardMissing,
   HookRepairReason.unknown => null,

@@ -113,6 +113,7 @@ enum TrackerWorkflowMarkdown {
             if kind == .epic { sections += workflow.epicFields.map(fieldSection) }
             sections += cycleSections(cycle, language: language, sharing: sharing)
         }
+        if let noTask = TrackerNoTask.markdown(workflow.noTask, language) { sections.append(noTask) }
         if let sessions = workflow.sessions?.markdown(language) { sections.append(sessions) }
         if let repositories = workflow.repositories?.markdown(language) { sections.append(repositories) }
         return sections.joined(separator: "\n\n") + "\n"
@@ -371,6 +372,7 @@ enum TrackerWorkflowMarkdown {
                 sections.append("## \(stage.name) {id: \(stage.id)}")
             }
         }
+        sections.append(TrackerNoTask.title(language))
         return sections.joined(separator: "\n\n") + "\n"
     }
 
@@ -432,6 +434,10 @@ enum TrackerWorkflowMarkdown {
                 "     Текст для типа:     \(typed)",
                 pad + "под заголовком этапа, а под ним — текст",
                 pad + "для задач этого типа.",
+                "     Сессии без задачи:  # Без задачи",
+                pad + "под ним — что ей сказать ещё; с {replace} —",
+                pad + "вместо прежнего («заводи задачу сразу»),",
+                pad + "с {drop} — не говорить ничего.",
             ] + (forProject ? [
                 "     Имена сессий:       # Сессии {name: имя, field: ключ-поля}",
                 pad + "краткое имя проекта вместо папки и поля",
@@ -459,6 +465,10 @@ enum TrackerWorkflowMarkdown {
                 "     Text for a type:    \(typed)",
                 pad + "under a stage's heading, and under it the",
                 pad + "text for tasks of the type.",
+                "     With no task:       # Without a task",
+                pad + "and under it what else to tell such a session;",
+                pad + "with {replace}, instead of what it is told",
+                pad + "(\"add a task at once\"), with {drop}, nothing.",
             ] + (forProject ? [
                 "     Session names:      # Sessions {name: short, field: field-key}",
                 pad + "the project's short name for its folder's,",

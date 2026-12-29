@@ -62,7 +62,16 @@ extension TrackerWorkflow {
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
             offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories,
-            epicFields: epicFields)
+            epicFields: epicFields, noTask: noTask)
+    }
+
+    /// This workflow telling a session without a task [text].
+    func withNoTask(_ text: String?) -> TrackerWorkflow {
+        guard noTask != text else { return self }
+        return TrackerWorkflow(
+            version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
+            offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories,
+            epicFields: epicFields, noTask: text)
     }
 
     /// This workflow with [sessions] for the names of the project's sessions
@@ -72,7 +81,7 @@ extension TrackerWorkflow {
         return TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases, warnings: warnings,
             offered: offered, taskLook: taskLook, sessions: sessions, repositories: repositories,
-            epicFields: epicFields)
+            epicFields: epicFields, noTask: noTask)
     }
 }
 
@@ -299,7 +308,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         let standard = TrackerWorkflowStandard.workflow(language)
 
         let userRead = read(userFile.path).map { ($0.result, $0.extends) }
-        let user = place(.user, path: userFile.path, base: standard, read: userRead)
+        let user = place(.user, path: userFile.path, base: standard, standard: standard, read: userRead)
         let userApplies = user.workflow
 
         // The project's task types, level by level (task 424).
@@ -338,7 +347,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
                 base = base.withTaskCycle(feature)
             }
             projectRead = readProject(path)
-            projectPlace = place(.project, path: path, base: base, read: projectRead)
+            projectPlace = place(.project, path: path, base: base, standard: standard, read: projectRead)
         }
 
         var files: [TrackerWorkflowFile] = []
@@ -485,7 +494,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
     /// as it is, an addition composed over `base`.
     private func place(
         _ origin: TrackerWorkflowOrigin, path: String, base: TrackerWorkflow,
-        read: (result: Document, extends: Bool)?
+        standard: TrackerWorkflow, read: (result: Document, extends: Bool)?
     ) -> Placed {
         // Where a reviewer may write is the owner's to say (task 390).
         func own(_ workflow: TrackerWorkflow) -> TrackerWorkflow {
@@ -506,7 +515,9 @@ final class TrackerWorkflowSource: @unchecked Sendable {
                     warnings: [], extends: read.extends),
                 workflow: nil, outdated: false)
         case .success(.full(let full)):
-            let workflow = own(full)
+            // A full file that does not say, as a copy from before task 612,
+            // has the standard's.
+            let workflow = own(full).withNoTask(full.noTask ?? standard.noTask)
             return Placed(
                 file: TrackerWorkflowFile(
                     origin: origin, path: path, exists: true, version: workflow.version,

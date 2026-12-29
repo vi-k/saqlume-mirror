@@ -9,7 +9,8 @@ extension TrackerWorkflowStandard38 {
     /// answer to a gate's question takes the hand-over back by itself (version
     /// 41, task 436); the epic's Plan and Work and the task's Verify check
     /// tasks as a group, by one run (version 42, task 585); the sheet of a design
-    /// is a page with the mockup on it (version 43, task 605). All else as 38,
+    /// is a page with the mockup on it (version 43, task 605); a section for a
+    /// session without a task at the end (version 44, task 612). All else as 38,
     /// its version line too.
     static func asToday(_ language: AppLanguage.Resolved) -> String {
         let changes: [(old: String, new: String)] = switch language {
@@ -448,6 +449,53 @@ extension TrackerWorkflowStandard38 {
             XCTAssertEqual(text.components(separatedBy: change.old).count, 2, "\(language): 38 changed")
             text = text.replacingOccurrences(of: change.old, with: change.new)
         }
-        return text
+        return text + "\n\n" + noTask(language)
+    }
+
+    /// What a session without a task is told (version 44, task 612).
+    private static func noTask(_ language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            #"""
+            # Without a task
+            If the owner asks for a change to the project, offer to run it as a task
+            before your first edit. Look for one in the tracker (describe_tracker: open
+            and deferred): found, offer to take it; not found, to add one. Ask and end
+            the turn with no file changed; reading and looking into it is fine. Pass the
+            answers in suggestions: "Add a task", for an open one "Take #N", for a
+            deferred one "#N back into the plan", and "Do it without a task". This offer
+            needs no judge.
+
+            Do a trifle at once, unasked: a typo, a word of text, a comment. What changes
+            behaviour or looks is no trifle, even one line; if it turns out to be more,
+            stop and offer a task.
+
+            Offer none for questions and talk. If the owner told you to add or take one,
+            do not ask again. If they agree to add one: add_task and take_task; to take an
+            open one: take_task; to put a deferred one back: set_task open with their words
+            in quote, then take_task. Then go by its stages. If they decline, do it
+            without a task and do not ask about this work again; about other work, ask.
+            """#
+        case .ru:
+            #"""
+            # Без задачи
+            Если владелец просит изменить проект, до первой правки предложи ему вести это
+            задачей. Поищи её в трекере (describe_tracker: открытые и отложенные): нашёл —
+            предложи взять, не нашёл — завести. Спроси и кончи ход, файлов не меняя;
+            читать и разбираться можно. В suggestions дай ответы: «Заведи задачу», для
+            открытой «Возьми #N», для отложенной «#N верни в план», и «Делай без задачи».
+            Судья для этого предложения не нужен.
+
+            Пустяк делай сразу, не спрашивая: опечатку, слово в тексте, комментарий. Что
+            меняет поведение или вид, не пустяк, даже одна строка; оказалось больше —
+            остановись и предложи задачу.
+
+            На вопросы и разговор задачу не предлагай. Владелец сам велел завести или
+            взять — не переспрашивай. Согласился завести — add_task и take_task;
+            взять открытую — take_task; вернуть отложенную — set_task open с его словами
+            в quote, потом take_task. Дальше по этапам. Отказался — делай без задачи
+            и об этой работе больше не спрашивай, о другой спроси.
+            """#
+        }
     }
 }

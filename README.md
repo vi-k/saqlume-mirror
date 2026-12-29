@@ -722,6 +722,15 @@ the type, and the text of its `### … {type: <key>}` goes to it; both take the
 key of any type the project has. A type over one that is not there or does not
 apply, over itself in a circle, or more than eight types deep does not apply.
 
+**Sessions with no task.** A session that holds no open task of the project's
+tracker is told, beside each message of yours, to offer one before it changes
+anything: to take the task there is for it, or to add one. It does a trifle at
+once and answers a question as it is. What it is told is the section
+`# Without a task` of the workflow. Write under that heading in your addition
+or the project's to add to it, mark it `{replace}` to put your own words in its
+place, such as "add a task at once, without asking", or `{drop}` to have
+nothing said.
+
 **Session names.** A heading in the project's `.tracker/workflow.md` says what
 its sessions are called: `# Sessions {name: tez, field: tickets mr}`. `name` is
 a short name in place of the folder's: a session is `tez#12`, not
@@ -1491,24 +1500,26 @@ more than that the task is at work, a title too long for the line cut and the
 pointer on it showing the whole of it; and **In a line**, the tasks one after
 another on short plates, each its number, its important fields and its stage
 now, a done one its state in the stage's place, the pointer on the number
-showing the title. **In progress** and an epic's tab have the first two alone.
-A session starts in full while its tasks are of no epic, and compact with an
-epic; the view you turn to is kept for the session. A task the session let go
-of and another closed is not under **Done**. A file the Conversation names by
-its name alone is looked for in the folders of the tasks the session holds,
-then of those it let go of and those it closed; when several have it, a
-Command-click on it offers a menu of them. From the second answer on,
-`answers: 3` stands under them, and a click takes the Conversation to the first
-answer since your last message. The summary is there whenever the Conversation
-is shown, even before the session has said anything. At the end of a turn the
-agent may leave suggestions, messages you might send it next. Under the console
-they stand on the **Terminal** strip: a click sends one as it is, and a
-Command-click puts it into the console's prompt for you to finish. In the
-Conversation they stand under the agent's answer: a click sends one at once,
-after what you have written in the Conversation's prompt, and a Command-click
-puts it into that prompt. A draft the session left for you to finish (marked ✎
-in the Conversation) a click only puts in. A command (`/…` or `!…`) goes to the
-agent alone: while one is in the Conversation's prompt or on its way, the other
+showing the title. A routine whose run the session does has no stages: its
+plate has the pill of its row, **RUNNING** or **WAITING FOR YOU** say, in all
+three. **In progress** and an epic's tab have the first two alone. A session
+starts in full while its tasks are of no epic, and compact with an epic; the
+view you turn to is kept for the session. A task the session let go of and
+another closed is not under **Done**. A file the Conversation names by its name
+alone is looked for in the folders of the tasks the session holds, then of
+those it let go of and those it closed; when several have it, a Command-click
+on it offers a menu of them. From the second answer on, `answers: 3` stands
+under them, and a click takes the Conversation to the first answer since your
+last message. The summary is there whenever the Conversation is shown, even
+before the session has said anything. At the end of a turn the agent may leave
+suggestions, messages you might send it next. Under the console they stand on
+the **Terminal** strip: a click sends one as it is, and a Command-click puts it
+into the console's prompt for you to finish. In the Conversation they stand
+under the agent's answer: a click sends one at once, after what you have
+written in the Conversation's prompt, and a Command-click puts it into that
+prompt. A draft the session left for you to finish (marked ✎ in the
+Conversation) a click only puts in. A command (`/…` or `!…`) goes to the agent
+alone: while one is in the Conversation's prompt or on its way, the other
 suggestions there take no click, and while the prompt holds anything else, the
 commands take none. A session may suggest a command for you to run, written
 `! command`: a click runs it in the agent's console as if you had typed it
@@ -2538,6 +2549,12 @@ the block is on show: with another tab open, the panel folded or the window
 covered, nothing is run. The queue stays in the block when it is empty. The
 card of its heading shows the command and has the button that takes the queue
 off.
+
+While you have no such queue, the last row of the **Queues** tab, **Show
+another program's queue…**, writes the request for you: a click puts it into
+the prompt of the session you have open, and you add which program it is and
+send it. For one more queue, point at the heading of **Queues elsewhere** and
+choose **Show one more queue…**.
 
 The command prints one JSON object:
 

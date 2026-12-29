@@ -208,6 +208,9 @@ public struct HookBridgeRunner {
             permissionGuard: PermissionGuard(line: UnixSocketPickerGuardLine(
                 socketURL: socketURL, route: "ask_permission", waitsForHelper: false
             )),
+            noTaskGuard: NoTaskGuard(line: {
+                UnixSocketDeviceGuardLine(socketURL: socketURL, route: "check_no_task", patience: $0)
+            }),
             startedAt: startedAt,
             events: UnixSocketHookTransport(socketURL: socketURL)
         )
@@ -230,7 +233,8 @@ public struct HookBridgeRunner {
     /// The end of a turn is the stop guard's (`SummaryStopGuard`), a Bash
     /// call the device guard's, the picker's permission request the picker
     /// guard's (`PickerGuard`), any other permission request the permission
-    /// guard's (`PermissionGuard`): all stand on the same line, and each
+    /// guard's (`PermissionGuard`), the owner's message that of a session
+    /// without a task (`NoTaskGuard`): all stand on the same line, and each
     /// says nothing to the others' payloads. The question guards alone are
     /// not held to the deadline from [startedAt]: they wait for the owner.
     ///
@@ -243,6 +247,7 @@ public struct HookBridgeRunner {
         stopGuard: SummaryStopGuard = SummaryStopGuard(due: nil),
         pickerGuard: PickerGuard? = nil,
         permissionGuard: PermissionGuard? = nil,
+        noTaskGuard: NoTaskGuard? = nil,
         startedAt: DispatchTime,
         events: (any HookBridgeTransport)? = nil
     ) -> Data? {
@@ -257,6 +262,12 @@ public struct HookBridgeRunner {
                 return pickerGuard?.answer(vendor: invocation.vendor, input: input)
             }
             return permissionGuard?.answer(vendor: invocation.vendor, input: input)
+        }
+        // The owner's message is this one's alone.
+        if NoTaskGuard.isPrompt(input) {
+            return noTaskGuard?.answer(
+                vendor: invocation.vendor, input: input, process: { sessionProcess(invocation.vendor) },
+                startedAt: startedAt)
         }
         // Read before the guard thinks, as the sender reads its own moment
         // when it starts.
@@ -444,9 +455,14 @@ public struct HookBridgeRunner {
     /// [reminder], the project's [queues], and, when there are any the window
     /// did not type, the owner's [comments] on the session's changes (task 453).
     private static func beside(_ reminder: String, _ queues: String?, _ comments: String?) -> Data {
+        beside([reminder, queues, comments].compactMap { $0 })
+    }
+
+    /// [parts] as what stands beside the owner's message, a paragraph each.
+    static func beside(_ parts: [String]) -> Data {
         Data((
             #"{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"#
-                + DeviceGuard.jsonString([reminder, queues, comments].compactMap { $0 }.joined(separator: "\n\n"))
+                + DeviceGuard.jsonString(parts.joined(separator: "\n\n"))
                 + "}}\n"
         ).utf8)
     }

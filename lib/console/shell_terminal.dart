@@ -545,6 +545,9 @@ final class ShellTerminal {
   /// it went in: false where no composer is shown ([showsCodexComposer]).
   bool putTask(String text) => _paste(text) != null;
 
+  /// Gives its screen the keys, while a view shows it (`ShellView`).
+  void Function()? takeKeys;
+
   /// [text] pasted into codex's composer as [putTask] pastes it: what went
   /// in, null where no composer is shown.
   String? _paste(String text) {

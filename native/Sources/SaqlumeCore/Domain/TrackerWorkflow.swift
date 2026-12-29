@@ -233,12 +233,17 @@ struct TrackerWorkflow: Equatable, Sendable {
     /// The fields an epic has (task 492), the sections `### … {field: …}`
     /// under `# Epic` before its first stage, as built over its base's.
     let epicFields: [TrackerTypeField]
+    /// What a session that holds no task is told (`# Without a task`, task
+    /// 612): empty to tell it nothing, nil in a file that does not say, for
+    /// which `TrackerWorkflowSource` takes the standard's. No default in the
+    /// `init`: a copy of a workflow that forgot it would lose it silently.
+    let noTask: String?
 
     init(
         version: Int?, firstThing: String, cycles: [TrackerCycleKind: TrackerCycle],
         releases: TrackerReleases, warnings: [TrackerWorkflowIssue], offered: [TrackerTypeKey]? = nil,
         taskLook: TrackerTypeHeader? = nil, sessions: TrackerSessionNaming? = nil,
-        repositories: TrackerRepositories? = nil, epicFields: [TrackerTypeField] = []
+        repositories: TrackerRepositories? = nil, epicFields: [TrackerTypeField] = [], noTask: String?
     ) {
         self.version = version
         self.firstThing = firstThing
@@ -250,6 +255,7 @@ struct TrackerWorkflow: Equatable, Sendable {
         self.sessions = sessions
         self.repositories = repositories
         self.epicFields = epicFields
+        self.noTask = noTask
     }
 
     static let maximumBytes = 65_536
@@ -302,7 +308,7 @@ extension TrackerWorkflow {
         TrackerWorkflow(
             version: version, firstThing: firstThing, cycles: cycles, releases: releases,
             warnings: TrackerWorkflowIssue.byLine(warnings + more), offered: offered, taskLook: taskLook,
-            sessions: sessions, repositories: repositories, epicFields: epicFields)
+            sessions: sessions, repositories: repositories, epicFields: epicFields, noTask: noTask)
     }
 }
 
@@ -1327,8 +1333,10 @@ private struct Parser {
         var sessions: TrackerSessionNaming?
         var repositories: TrackerRepositories?
         var epicFields: [TrackerTypeField] = []
+        var noTask: TrackerNoTask?
         var draft: Draft?
         var skipping = false
+        var inNoTask = false
 
         func finish(_ draft: Draft) -> Result<Void, TrackerWorkflowIssue> {
             if let issue = TrackerCycle.problem(
@@ -1364,6 +1372,17 @@ private struct Parser {
                     draft = nil
                 }
                 skipping = false
+                inNoTask = false
+                if TrackerNoTask.isHeading(heading) {
+                    skipping = true
+                    inNoTask = true
+                    if noTask == nil {
+                        noTask = TrackerNoTask.read(heading, warn: { warn($0, $1) })
+                    } else {
+                        warn(heading.line, TrackerNoTask.describedTwice)
+                    }
+                    continue
+                }
                 if TrackerSessionNaming.isHeading(heading) {
                     skipping = true
                     if sessions == nil {
@@ -1411,6 +1430,7 @@ private struct Parser {
             }
 
             guard !skipping, var current = draft else {
+                if inNoTask { warn(heading.line, TrackerNoTask.unread(heading)) }
                 if !skipping { TrackerWorkflowReading.warnBeforeCycles(heading, warn: { warn($0, $1) }) }
                 continue
             }
@@ -1473,11 +1493,13 @@ private struct Parser {
         if cycles[.epic] == nil, !typeCycle {
             warn(1, "The file has no epic cycle; epics go without stages.")
         }
+        // Before the warnings are handed over: it may add one.
+        let told = noTask?.whole(warn: { warn($0, $1) }) ?? nil
         return .success(
             TrackerWorkflow(
                 version: version, firstThing: firstThing, cycles: cycles,
                 releases: cycles[.release] == nil ? .none : (releases ?? .accumulate),
                 warnings: warnings, offered: offered, taskLook: taskLook, sessions: sessions,
-                repositories: repositories, epicFields: epicFields))
+                repositories: repositories, epicFields: epicFields, noTask: told))
     }
 }

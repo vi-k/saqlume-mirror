@@ -180,7 +180,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
     // own: the feature's full, with its sign and colour, the bug's and the
     // tech debt's over the feature.
     func testTheStandardsWorkflowFileListsItsTypesAndEachHasAFile() throws {
-        XCTAssertEqual(TrackerWorkflowStandard.version, 43)
+        XCTAssertEqual(TrackerWorkflowStandard.version, 44)
         for language in AppLanguage.Resolved.allCases {
             let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
             XCTAssertNil(workflow.cycles[.task], "\(language)")
@@ -208,7 +208,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
 
     // A copy of the standard is one full file, the feature's of its level:
     // version 38's word for word but for its version, the list on its task
-    // heading and the texts of 40 to 43 (`TrackerWorkflowStandard38.asToday`).
+    // heading and the texts of 40 to 44 (`TrackerWorkflowStandard38.asToday`).
     // As the user's file it applies, is not old, and gives the types the
     // standard's cycles.
     func testACopyOfTheStandardIsTheFeaturesFullFile() throws {
@@ -217,7 +217,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
             let copy = try String(contentsOf: try source.materializeStandard(language), encoding: .utf8)
             let heading = language == .en ? "# Task" : "# Задача"
             let old = TrackerWorkflowStandard38.asToday(language)
-                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 43 -->")
+                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 44 -->")
                 .replacingOccurrences(of: "\n\(heading)\n", with: "\n\(heading) {types: feature bug debt}\n")
             XCTAssertEqual(copy, old, "\(language)")
 
@@ -471,6 +471,35 @@ final class TrackerWorkflowSourceTests: XCTestCase {
         XCTAssertNil(choice.outdated)
         let text = try XCTUnwrap(stageText(choice, "review"))
         XCTAssertTrue(text.hasSuffix("User words.\n\nProject words."), text)
+    }
+
+    /// What a session without a task is told (task 612), down the chain: a
+    /// full file that does not say, as a copy from before it, has the
+    /// standard's; an addition lies over what applies beneath it; and the
+    /// file of what applies says it whole.
+    func testWhatASessionWithoutATaskIsToldComesDownTheChain() throws {
+        let standard = try XCTUnwrap(try self.standard(.en).noTask)
+        let source = TrackerWorkflowSource(userFile: userFile)
+        func told() -> String? { source.choose(project: project, language: .en).workflow.noTask }
+        XCTAssertEqual(told(), standard)
+
+        try put(workflow("Only"), at: userFile)
+        XCTAssertEqual(told(), standard)
+        try put(workflow("Only") + "\n# Without a task\nMine.\n", at: userFile)
+        XCTAssertEqual(told(), "Mine.")
+        try put(Self.extendsMark + "\n# Without a task\nAnd in English.\n", at: projectFile)
+        XCTAssertEqual(told(), "Mine.\n\nAnd in English.")
+        let written = try String(
+            contentsOf: try source.materializeEffective(project: project, language: .en), encoding: .utf8)
+        XCTAssertEqual(
+            try TrackerWorkflow.parse(Self.workflowPart(written)).get().noTask, "Mine.\n\nAnd in English.")
+
+        try put(Self.extendsMark + "\n# Without a task {drop}\n", at: userFile)
+        XCTAssertEqual(told(), "And in English.")
+        try put(workflow("Only"), at: projectFile)
+        XCTAssertEqual(told(), standard, "a project's own order takes nothing from the user's file")
+        try put(workflow("Only") + "\n# Without a task {drop}\n", at: projectFile)
+        XCTAssertEqual(told(), "")
     }
 
     func testAProjectAdditionOverABrokenUserAdditionStandsOnTheStandard() throws {

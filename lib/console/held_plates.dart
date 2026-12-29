@@ -62,7 +62,9 @@ Widget heldOpening(VoidCallback open, Widget child) =>
 /// between them ([heldNamed]). On a band its [sign] stands before it, an
 /// epic's peak or a release's tag. A title that does not wrap is cut with an
 /// ellipsis; one cut with [tipped] says the number and the whole of it in a
-/// tooltip.
+/// tooltip. A routine's key, up to 40 letters, is cut too where it and the
+/// title do not fit the line, and whole in a tooltip then: it takes what the
+/// title leaves, or [_keyShare] of the line, whichever is more (task 613).
 Widget heldNumbered(
   HeldTask task, {
   required TextStyle style,
@@ -71,6 +73,61 @@ Widget heldNumbered(
   bool wraps = true,
   bool tipped = false,
   AgentSign? sign,
+}) {
+  Widget row({double? room}) => _numberedRow(
+    task,
+    style: style,
+    words: words,
+    text: text,
+    wraps: wraps,
+    tipped: tipped,
+    sign: sign,
+    keyRoom: room,
+  );
+  if (!task.routine) return row();
+  return LayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final key = cutLineWidth(
+        context,
+        TextSpan(text: task.ref),
+        style: style.copyWith(fontWeight: _numberWeight),
+      ).ceilToDouble();
+      final title = cutLineWidth(
+        context,
+        heldNamed(task),
+        style: style,
+      ).ceilToDouble();
+      final room = math.max(width * _keyShare, width - _numberGap - title);
+      return row(room: key > room ? room : null);
+    },
+  );
+}
+
+/// How much of a line a routine's key may take from a title that would fill
+/// the rest ([heldNumbered]).
+const _keyShare = 0.6;
+
+/// [number], the key of [task], on no more than [room], whole in a tooltip;
+/// as it is with none.
+Widget _keyCut(HeldTask task, double? room, Widget number) => room == null
+    ? number
+    : ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: room),
+        child: Tooltip(message: task.ref, child: number),
+      );
+
+/// The row of [heldNumbered]: the number on no more than [keyRoom], cut with
+/// an ellipsis and whole in a tooltip, or whole with none.
+Widget _numberedRow(
+  HeldTask task, {
+  required TextStyle style,
+  required Color words,
+  required Color text,
+  required bool wraps,
+  required bool tipped,
+  required AgentSign? sign,
+  required double? keyRoom,
 }) => Row(
   mainAxisSize: MainAxisSize.min,
   crossAxisAlignment: CrossAxisAlignment.start,
@@ -100,12 +157,17 @@ Widget heldNumbered(
       const SizedBox(width: 5),
     ],
     SelectionContainer.disabled(
-      child: Text(
-        task.ref,
-        key: ValueKey('held-${task.number}-number'),
-        maxLines: 1,
-        softWrap: false,
-        style: style.copyWith(color: words, fontWeight: _numberWeight),
+      child: _keyCut(
+        task,
+        keyRoom,
+        Text(
+          task.ref,
+          key: ValueKey('held-${task.number}-number'),
+          maxLines: 1,
+          softWrap: false,
+          overflow: keyRoom == null ? null : TextOverflow.ellipsis,
+          style: style.copyWith(color: words, fontWeight: _numberWeight),
+        ),
       ),
     ),
     const SizedBox(width: _numberGap),
@@ -955,10 +1017,10 @@ class _CompactLine extends StatelessWidget {
 /// stage now, solid, flush with the plate at the top, the bottom and the
 /// right, the corners the plate's: «в виде 3 у плашек задач между плашкой
 /// этапа и плашкой самой задачи убери паддинг» (the owner, 2026-12-09
-/// 20:50). A task with no stage now has its state there, as flush
-/// ([HeldTask.lineState]): «вид открытых задач (#263, #264) сделай как
-/// работающие, т.е. без отступа между контуром и состоянием» (the owner,
-/// 2026-12-11 13:32, task 261).
+/// 20:50). A task with no stage now has its state there, a routine its run's
+/// (task 613), as flush ([HeldTask.lineState]): «вид открытых задач (#263,
+/// #264) сделай как работающие, т.е. без отступа между контуром и состоянием»
+/// (the owner, 2026-12-11 13:32, task 261).
 ///
 /// The plate is drawn [depth] sections in, on what is drawn in [on]: none
 /// on the field's ground, in no line; an epic's section; a task's plate,
@@ -1038,7 +1100,7 @@ class HeldLinePlate extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             // A routine's key, up to 40 letters, gives way in a narrow
-            // window: nothing stands after it.
+            // window: its state after it says more.
             if (task.routine) Flexible(child: ref) else ref,
             if (fields != null) ...[
               const SizedBox(width: _numberGap),
@@ -1062,9 +1124,12 @@ class HeldLinePlate extends StatelessWidget {
       ),
     );
     final named = now == null ? number : tipped(number);
-    // The stage or the state beside the number: with no fields it is what
-    // gives way, with them on no more than [_besideRoom].
-    Widget beside(double room, Widget child) => fields == null
+    // Whether what stands before the stage or the state may be cut: the
+    // fields, or a routine's key.
+    final cuts = task.routine || fields != null;
+    // The stage or the state beside the number: beside a number alone it is
+    // what gives way, else on no more than [_besideRoom].
+    Widget beside(double room, Widget child) => !cuts
         ? Flexible(child: child)
         : ConstrainedBox(
             constraints: BoxConstraints(maxWidth: room),
@@ -1079,10 +1144,7 @@ class HeldLinePlate extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // What may be cut takes what the stage leaves.
-            if (task.routine || fields != null)
-              Flexible(child: named)
-            else
-              named,
+            if (cuts) Flexible(child: named) else named,
             // A stage named longer than the line is cut with an
             // ellipsis, its number whole: «название этапа из
             // workflow любой длины» (risk 3 of the design of task
@@ -1119,7 +1181,7 @@ class HeldLinePlate extends StatelessWidget {
                   ),
                 ),
               )
-            else if (!task.routine)
+            else if (task.state.isNotEmpty)
               beside(
                 room,
                 KeyedSubtree(
@@ -1136,7 +1198,7 @@ class HeldLinePlate extends StatelessWidget {
         task.open,
         read(
           framed(
-            fields == null
+            !cuts
                 ? drawn(double.infinity)
                 : LayoutBuilder(
                     builder: (context, constraints) => drawn(
@@ -1150,14 +1212,15 @@ class HeldLinePlate extends StatelessWidget {
     return now == null ? tipped(whole) : whole;
   }
 
-  /// The most of a line [width] wide the stage beside [fields] may take: what
-  /// the number and the fields leave free, or half the line, whichever is
-  /// more. The fields take the rest, and are cut only where the two do not
-  /// fit (the review of task 608, finding 1).
+  /// The most of a line [width] wide the stage or the state beside [fields] or
+  /// a routine's key may take: what the number and the fields leave free, or
+  /// half the line, whichever is more. The fields and the key take the rest,
+  /// and are cut only where the two do not fit (the review of task 608,
+  /// finding 1).
   double _besideRoom(
     BuildContext context,
     double width,
-    List<TrackerFieldWords> fields,
+    List<TrackerFieldWords>? fields,
   ) {
     final style = heldTitleStyle(Theme.of(context));
     final number = cutLineWidth(
@@ -1165,16 +1228,15 @@ class HeldLinePlate extends StatelessWidget {
       TextSpan(text: keyed.task.ref),
       style: style.copyWith(fontWeight: _numberWeight),
     );
-    final said = cutLineWidth(
-      context,
-      TextSpan(children: heldFields(fields, null)),
-      style: style,
-    );
-    final named =
-        _numberPadding.horizontal +
-        number.ceilToDouble() +
-        _numberGap +
-        said.ceilToDouble();
+    final said = fields == null
+        ? 0.0
+        : _numberGap +
+              cutLineWidth(
+                context,
+                TextSpan(children: heldFields(fields, null)),
+                style: style,
+              ).ceilToDouble();
+    final named = _numberPadding.horizontal + number.ceilToDouble() + said;
     return math.max(width / 2, width - named);
   }
 

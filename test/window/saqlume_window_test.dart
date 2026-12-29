@@ -64,6 +64,7 @@ import 'package:saqlume/project/git_presence.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/shared/charts/machine_lanes.dart' show thermalFairWords;
 import 'package:saqlume/shared/charts/metric_chart.dart';
+import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
     show
         TrackerMode,
@@ -72,6 +73,7 @@ import 'package:saqlume/tracker/tracker_model.dart'
         trackerPageKey,
         trackerTabPath;
 import 'package:saqlume/tracker/tracker_new_view.dart';
+import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_push.dart';
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerRoutineColour;
@@ -1067,6 +1069,92 @@ void main() {
         await tester.pump();
         await opened.consoles.conductor.releaseAll();
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+      // Task 613: the run's state is in no list of the tracker, which says
+      // nothing as it changes.
+      testWidgets("a routine's plate over the Conversation turns with its run "
+          'as the snapshot tells it', (tester) async {
+        helper.reply(
+          'tracker_list',
+          listOf(1)
+            ..['items'] = const <Object?>[]
+            ..['routines'] = [
+              {
+                'number': 0,
+                'key': 'mail',
+                'folder': 'routines/mail',
+                'is_routine': true,
+                'title': 'The mail',
+                'status': null,
+                'session': 'claude conv-1',
+                'routine': {'status': 'open', 'runner': 'agent'},
+              },
+            ],
+        );
+        Map<String, Object?> doing(
+          int second,
+          String state, {
+          bool running = true,
+        }) => snapshot(1, later(second))
+          ..['agents'] = [
+            agentSessionJson(
+              name: 'a',
+              vendor: 'claude',
+              state: state,
+              jobId: 'aaaa0001',
+              conversationId: 'conv-1',
+              cwd: project,
+            ),
+          ]
+          ..['routine_tasks'] = [
+            {
+              'project': project,
+              'key': 'mail',
+              'title': 'The mail',
+              'status': 'open',
+              'runner': 'agent',
+              if (running) ...{
+                'phase': 'agent',
+                'run': 'mail-1',
+                'session': 'claude conv-1',
+              },
+            },
+          ];
+        final opened = await openWindow(
+          tester,
+          helper,
+          world: FakeConsoleWorld()..leavesOnWrite = {'\x1a'},
+          layout: WindowLayout.initial.showing(
+            DashboardSection.overview,
+            job: 'aaaa0001',
+          ),
+          snapshot: doing(0, 'working'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('file-tab-history')));
+        await tester.pumpAndSettle();
+        List<String> said() => [
+          for (final pill in tester.widgetList<TrackerPill>(
+            find.descendant(
+              of: find.byType(TrackerBoard),
+              matching: find.byType(TrackerPill),
+            ),
+          ))
+            pill.words,
+        ];
+        expect(find.byType(TrackerBoard), findsOneWidget);
+        expect(said(), ['RUNNING']);
+        for (final (second, state, running, words) in [
+          (5, 'waitingPermission', true, ['WAITING FOR YOU']),
+          (10, 'working', true, ['RUNNING']),
+          (15, 'working', false, const <String>[]),
+        ]) {
+          helper.publish(doing(second, state, running: running));
+          await tester.pumpAndSettle();
+          expect(said(), words, reason: '$second s');
+        }
+        await opened.consoles.conductor.releaseAll();
+      });
 
       testWidgets("taken by a session, the task's page leaves Control-Tab's "
           'round: its place is the console', (tester) async {

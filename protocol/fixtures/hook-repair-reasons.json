@@ -12,6 +12,7 @@
     "questionGuardMissing",
     "statusLineMissing",
     "stopGuardMissing",
+    "taskGuardMissing",
     "trackerGuardMissing"
   ]
 }

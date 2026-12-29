@@ -1,9 +1,6 @@
-import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../console/held_plates.dart' show HeldMeasures;
-import '../console/held_view.dart';
 import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../window/project_page_layout.dart';
@@ -32,7 +29,7 @@ import 'tracker_stage_pills.dart';
 /// ([steps]). The centre listens to the sessions and the book and hands the
 /// tab over at each word of theirs, several times a second while sessions
 /// work; the plates are built again only when what stands on them changed
-/// ([_Shown]).
+/// ([TrackerPlatesKept]).
 class TrackerWorkingView extends StatefulWidget {
   const TrackerWorkingView({
     super.key,
@@ -69,96 +66,30 @@ class TrackerWorkingView extends StatefulWidget {
   State<TrackerWorkingView> createState() => _TrackerWorkingViewState();
 }
 
-/// What the plates of the tab are built from; none other than the theme, the
-/// words and the settings, which are read from the context. The lists and the
-/// archives of the book are never changed, a new one comes in their place.
-typedef _Shown = ({
-  TrackerBook book,
-  String project,
-  TrackerList? list,
-  TrackerArchiveRows? archive,
-  Object? archiveProblem,
-  ProjectPageLayout page,
-
-  /// The steps, of the full view alone: the others show none.
-  Map<int, String> steps,
-
-  /// Whether the session that heard of each item lives, as the list has them.
-  List<bool> heard,
-
-  /// The day it is: the days on the plates are told from it.
-  DateTime day,
-});
-
-class _TrackerWorkingViewState extends State<TrackerWorkingView> {
-  _Shown? _shown;
-  Widget? _built;
-
+class _TrackerWorkingViewState extends State<TrackerWorkingView>
+    with TrackerPlatesKept {
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _built = null;
-  }
+  Widget build(BuildContext context) => kept(
+    trackerPlatesShown(
+      context,
+      widget.book,
+      widget.project,
+      widget.page,
+      widget.steps,
+    ),
+    () => _build(context),
+  );
 
-  static bool _same(_Shown a, _Shown b) =>
-      identical(a.book, b.book) &&
-      a.project == b.project &&
-      identical(a.list, b.list) &&
-      identical(a.archive, b.archive) &&
-      a.archiveProblem == b.archiveProblem &&
-      a.page == b.page &&
-      mapEquals(a.steps, b.steps) &&
-      listEquals(a.heard, b.heard) &&
-      a.day == b.day;
-
-  @override
-  Widget build(BuildContext context) {
-    final book = widget.book;
-    final list = book.list(widget.project);
-    final now = clock.now().toLocal();
-    final shown = (
-      book: book,
-      project: widget.project,
-      list: list,
-      archive: book.archive(widget.project),
-      archiveProblem: book.archiveProblem(widget.project),
-      page: widget.page,
-      steps: widget.page.view == HeldView.full
-          ? widget.steps
-          : const <int, String>{},
-      heard: [
-        for (final item in list?.items ?? const <TrackerItem>[])
-          trackerHeardLive(item, book.sessions),
-      ],
-      day: DateTime(now.year, now.month, now.day),
-    );
-    final built = _built;
-    if (built != null && _same(_shown!, shown)) return built;
-    _shown = shown;
-    return _built = _build(context, shown);
-  }
-
-  // The presses go through [widget]: what is built outlives the widget it was
-  // built for.
   void _onPage(ProjectPageLayout Function(ProjectPageLayout page) change) =>
       widget.onPage(change);
 
-  Widget _build(BuildContext context, _Shown shown) {
-    final (
-      :book,
-      :project,
-      :list,
-      :page,
-      :steps,
-      archive: read,
-      heard: _,
-      day: _,
-      archiveProblem: _,
-    ) = shown;
+  Widget _build(BuildContext context) {
+    final TrackerWorkingView(:book, :project, :page, :steps) = widget;
+    final list = book.list(project);
     final kept = WindowValues.of(context).time(WindowNumber.closedShown);
     if (list == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
-    final archive = read?.rows ?? const <TrackerArchiveRow>[];
+    final archive = book.archive(project)?.rows ?? const <TrackerArchiveRow>[];
     final places = trackerWorkingPlaces(
       list,
       waitingOnly: false,
