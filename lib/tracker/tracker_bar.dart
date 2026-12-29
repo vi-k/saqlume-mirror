@@ -601,7 +601,7 @@ class TrackerModeToggle extends StatelessWidget {
           selected: on,
           label: tip,
           // Speech presses it as a pointer does: the press of what it holds
-          // goes with what this says, as `HeldViewButton`'s.
+          // goes with what this says, as `HeldViewTabs`'.
           onTap: press,
           excludeSemantics: true,
           child: PlainPress(

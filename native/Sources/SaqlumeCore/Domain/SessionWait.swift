@@ -276,6 +276,15 @@ struct SessionWaitState: Codable, Equatable, Sendable {
         self.word = word
     }
 
+    /// The session said it may be ended: it waits for nothing it named
+    /// before, and no `Stop` taken back brings that word again.
+    mutating func finished(at moment: Date) {
+        let at = ExactMoment(moment)
+        touchedAt = max(touchedAt, at)
+        if let word, word.saidAt <= at { self.word = nil }
+        if let wordBefore, wordBefore.saidAt <= at { self.wordBefore = nil }
+    }
+
     /// The guard sent back the turn the `Stop` of [moment] ended: it goes on.
     mutating func sentBack(at moment: Date) {
         let at = ExactMoment(moment)

@@ -1,17 +1,16 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/changes/picture_view.dart';
 import 'package:saqlume/console/console_link.dart' show linuxPagesInTabs;
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
-import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/core/model/conversation.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/core/model/window_values.dart';
@@ -983,15 +982,12 @@ void main() {
       expect(odd.toJson(), isNot(contains('tracker_epic_views')));
     });
 
-    // «режим "В строку" больше не нужен … по умолчанию режим "Компактно"»
-    // (task 539): a file of a build before.
-    // The line is back in a Conversation alone (task 608).
-    test('a view a project page has not and one not known are the compact '
-        'one', () {
+    // Till task 619 one `view` stood for «In progress» and the epics, and
+    // `full` alone was written.
+    test('a view of the builds before and one not known are none chosen', () {
       for (final view in ['line', 'odd', 'compact', null]) {
         final read = ProjectPageLayout.fromJson({'view': ?view});
-        expect(read.view, HeldView.compact, reason: '$view');
-        expect(read.toJson(), isNot(contains('view')), reason: '$view');
+        expect(read.isDefault, isTrue, reason: '$view');
         // In a Conversation «compact» and «line» are the owner's own turns.
         if (view == 'compact' || view == 'line') continue;
         final panes = SessionPanes.fromJson({'held_view': ?view});
@@ -999,15 +995,51 @@ void main() {
         expect(panes.isDefault, isTrue, reason: '$view');
       }
       expect(
-        ProjectPageLayout.fromJson(const {'view': 'full'}).view,
-        HeldView.full,
+        ProjectPageLayout.fromJson(const {
+          'working_view': 'odd',
+          'epic_view': 3,
+        }).isDefault,
+        isTrue,
       );
+    });
+
+    test('the one view of the builds before is chosen in both places, till '
+        'either is chosen anew', () {
+      final read = ProjectPageLayout.fromJson(const {'view': 'full'});
+      expect(read.workingView, HeldView.full);
+      expect(read.epicView, HeldView.full);
+      expect(read.toJson(), {'working_view': 'full', 'epic_view': 'full'});
+      final chosen = ProjectPageLayout.fromJson(const {
+        'view': 'full',
+        'working_view': 'line',
+      });
+      expect(chosen.workingView, HeldView.line);
+      expect(chosen.epicView, isNull);
+    });
+
+    test('a view chosen holds over the settings, and stays chosen where it is '
+        'the same', () {
+      final values = WindowValues.fromJson(const {
+        'tracker.view_in_progress': 'line',
+        'tracker.view_in_epic': 'full',
+      })!;
+      const start = ProjectPageLayout();
+      expect(start.workingViewIn(const WindowValues()), HeldView.compact);
+      expect(start.epicViewIn(const WindowValues()), HeldView.compact);
+      expect(start.workingViewIn(values), HeldView.line);
+      expect(start.epicViewIn(values), HeldView.full);
+      final chosen = start.copyWith(workingView: HeldView.compact);
+      expect(chosen.isDefault, isFalse);
+      expect(ProjectPageLayout.fromJson(chosen.toJson()), chosen);
+      expect(chosen.workingViewIn(values), HeldView.compact);
+      expect(chosen.epicViewIn(values), HeldView.full);
     });
 
     test('the page of each project is kept as it was left (task 532)', () {
       const working = ProjectPageLayout(
         tab: ProjectPageTab.working,
-        view: HeldView.full,
+        workingView: HeldView.full,
+        epicView: HeldView.line,
         doneFolded: true,
       );
       final left = layout()
@@ -1026,7 +1058,8 @@ void main() {
       expect(left.toJson()['project_pages'], {
         '/dev/a': {
           'tab': 'working',
-          'view': 'full',
+          'working_view': 'full',
+          'epic_view': 'line',
           'folded': {
             'working': [3],
             'pending': [3, 7],

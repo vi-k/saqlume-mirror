@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
 
-import '../console/held_view.dart';
 import '../console/offers_place.dart';
 import '../core/model/conversation.dart' show HistoryFilter;
+import '../core/model/held_view.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup;
 import '../tracker/tracker_model.dart'
     show TrackerNumber, TrackerRef, TrackerRoutineKey;

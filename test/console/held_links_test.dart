@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/held_plates.dart';
-import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_words.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/tracker/tracker_model.dart';
@@ -113,7 +113,7 @@ void main() {
     return found;
   }
 
-  for (final view in HeldView.ofProject) {
+  for (final view in const [HeldView.full, HeldView.compact]) {
     testWidgets('the words chosen across a link stay as the pointer passes '
         'over it, ${view.name}', (tester) async {
       await show(tester, [(field: _tickets, text: 'TT-3279')], view: view);

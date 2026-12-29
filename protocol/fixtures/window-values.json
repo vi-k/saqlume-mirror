@@ -189,6 +189,31 @@
     "from": 1,
     "to": 720
   },
+  "tracker.view_in_conversation": {
+    "default": "by_tasks",
+    "options": [
+      "by_tasks",
+      "full",
+      "compact",
+      "line"
+    ]
+  },
+  "tracker.view_in_epic": {
+    "default": "compact",
+    "options": [
+      "full",
+      "compact",
+      "line"
+    ]
+  },
+  "tracker.view_in_progress": {
+    "default": "compact",
+    "options": [
+      "full",
+      "compact",
+      "line"
+    ]
+  },
   "window.centre_least": {
     "default": 480,
     "from": 320,

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../console/held_plates.dart' show HeldMeasures;
+import '../core/model/held_view.dart';
 import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../window/project_page_layout.dart';
@@ -68,6 +69,8 @@ class TrackerWorkingView extends StatefulWidget {
 
 class _TrackerWorkingViewState extends State<TrackerWorkingView>
     with TrackerPlatesKept {
+  HeldView get _view => widget.page.workingViewIn(WindowValues.of(context));
+
   @override
   Widget build(BuildContext context) => kept(
     trackerPlatesShown(
@@ -75,6 +78,7 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView>
       widget.book,
       widget.project,
       widget.page,
+      _view,
       widget.steps,
     ),
     () => _build(context),
@@ -118,7 +122,7 @@ class _TrackerWorkingViewState extends State<TrackerWorkingView>
               onOpen: (item) => widget.onOpen(item.number),
             ),
           ],
-          view: page.view,
+          view: _view,
           doneKept: kept,
           doneFolded: page.doneFolded,
           onDoneFold: (folded) =>

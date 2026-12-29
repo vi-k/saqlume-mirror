@@ -19,6 +19,7 @@ import 'package:saqlume/panel/panel_host.dart';
 
 import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
+import '../support/rebuilds.dart';
 import '../support/snapshot_fixtures.dart';
 
 /// What the panel builds again when the controller notifies. The controller
@@ -30,17 +31,12 @@ import '../support/snapshot_fixtures.dart';
 /// rebuilt by a snapshot.
 void main() {
   late FakeHelper helper;
-  late Map<Type, int> builds;
+  late Rebuilds builds;
 
   setUp(() {
     helper = FakeHelper();
-    builds = {};
-    debugOnRebuildDirtyWidget = (element, _) {
-      final type = element.widget.runtimeType;
-      builds[type] = (builds[type] ?? 0) + 1;
-    };
+    builds = Rebuilds.watch();
   });
-  tearDown(() => debugOnRebuildDirtyWidget = null);
 
   const blocks = [
     CompactBlockKind.charts,
@@ -49,6 +45,11 @@ void main() {
     CompactBlockKind.processes,
     CompactBlockKind.devices,
   ];
+
+  // The clock goes on, as in life: a snapshot is heard later than the one
+  // before it, whatever it says. It stood still here once, and the panel was
+  // built whole for a month at every snapshot with this file green (#615).
+  var heard = 0;
 
   Future<AppController> open(WidgetTester tester) async {
     tester.view.physicalSize = const Size(280, 2000);
@@ -60,7 +61,8 @@ void main() {
     );
     final controller = AppController(
       client: client,
-      clock: () => DateTime.parse(fixedCapturedAt),
+      clock: () =>
+          DateTime.parse(fixedCapturedAt).add(Duration(milliseconds: heard++)),
       speaksToHost: false,
     );
     addTearDown(controller.dispose);
@@ -121,7 +123,7 @@ void main() {
         DevicesBlock,
         ProcessorBlock,
       ])
-        type: builds[type] ?? 0,
+        type: builds[type],
     };
   }
 
@@ -147,6 +149,18 @@ void main() {
       DevicesBlock: 0,
       ProcessorBlock: 0,
     });
+  });
+
+  /// Every widget under the panel, not the blocks named above: what is new
+  /// in the panel is watched here without a word.
+  testWidgets('a snapshot that says what the last one said builds nothing '
+      'at all', (tester) async {
+    await open(tester);
+    helper.publish(snapshot());
+    await tester.pumpAndSettle();
+
+    await buildsOf(tester, snapshot());
+    expect(builds.byType, isEmpty);
   });
 
   testWidgets('a session that changed its state builds the agents again and '
@@ -236,7 +250,7 @@ void main() {
 
     await buildsOf(tester, snapshot(state: 'waiting'));
     await buildsOf(tester, snapshot(cpuCores: 0.42));
-    expect(builds[IncidentHoverCard] ?? 0, 0);
+    expect(builds[IncidentHoverCard], 0);
     expect(find.byType(IncidentHoverCard), findsOneWidget);
   });
 
@@ -249,7 +263,7 @@ void main() {
     expect(find.byType(AgentHoverCard), findsOneWidget);
 
     await buildsOf(tester, snapshot());
-    expect(builds[AgentHoverCard] ?? 0, 0);
+    expect(builds[AgentHoverCard], 0);
 
     await buildsOf(tester, snapshot(cpuCores: 0.42));
     expect(builds[AgentHoverCard], greaterThan(0));

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../console/held_view.dart';
+import '../core/model/held_view.dart';
+import '../core/model/window_values.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup;
 
 /// The tabs of a project's page (task 532), in the bar's order: the project
@@ -27,7 +28,8 @@ enum ProjectPageTab {
 final class ProjectPageLayout {
   const ProjectPageLayout({
     this.tab = ProjectPageTab.project,
-    this.view = HeldView.compact,
+    this.workingView,
+    this.epicView,
     this.folded = const {},
     this.doneFolded = false,
   });
@@ -36,8 +38,19 @@ final class ProjectPageLayout {
   /// the first tab alone: with a tracker again, it is shown again.
   final ProjectPageTab tab;
 
-  /// How every task on «In progress» stands, turned by one button.
-  final HeldView view;
+  /// How every task on «In progress» stands and on an epic's page, as the
+  /// owner chose each by its tabs; null, not chosen, for as the settings have
+  /// it ([workingViewIn], [epicViewIn]). One choice stood for both till task
+  /// 619.
+  final HeldView? workingView;
+  final HeldView? epicView;
+
+  /// The view in force on «In progress».
+  HeldView workingViewIn(WindowValues values) =>
+      workingView ?? values.workingView;
+
+  /// The view in force on an epic's page.
+  HeldView epicViewIn(WindowValues values) => epicView ?? values.epicView;
 
   /// The numbers of the epics whose group is folded, by the group. The
   /// folded ones, not the shown ones the blocks keep
@@ -57,12 +70,14 @@ final class ProjectPageLayout {
 
   ProjectPageLayout copyWith({
     ProjectPageTab? tab,
-    HeldView? view,
+    HeldView? workingView,
+    HeldView? epicView,
     Map<TrackerEpicGroup, Set<int>>? folded,
     bool? doneFolded,
   }) => ProjectPageLayout(
     tab: tab ?? this.tab,
-    view: view ?? this.view,
+    workingView: workingView ?? this.workingView,
+    epicView: epicView ?? this.epicView,
     folded: folded ?? this.folded,
     doneFolded: doneFolded ?? this.doneFolded,
   );
@@ -90,7 +105,8 @@ final class ProjectPageLayout {
 
   Map<String, Object?> toJson() => {
     if (tab != ProjectPageTab.project) 'tab': tab.name,
-    if (view != HeldView.compact) 'view': view.name,
+    'working_view': ?workingView?.name,
+    'epic_view': ?epicView?.name,
     if (folded.isNotEmpty)
       'folded': {
         for (final group in TrackerEpicGroup.values)
@@ -100,13 +116,24 @@ final class ProjectPageLayout {
   };
 
   /// What was written; a word this build does not know is read as none.
+  ///
+  /// Before task 619 one `view` stood for both places, `full` the only one
+  /// written: it is the owner's choice in both till either is chosen anew.
   static ProjectPageLayout fromJson(Object? value) {
     if (value is! Map) return const ProjectPageLayout();
+    final views = HeldView.values.asNameMap();
+    final both =
+        value['view'] == HeldView.full.name &&
+            !value.containsKey('working_view') &&
+            !value.containsKey('epic_view')
+        ? HeldView.full
+        : null;
     return ProjectPageLayout(
       tab:
           ProjectPageTab.values.asNameMap()[value['tab']] ??
           ProjectPageTab.project,
-      view: HeldView.of(value['view']),
+      workingView: views[value['working_view']] ?? both,
+      epicView: views[value['epic_view']] ?? both,
       folded: Map.unmodifiable({
         if (value['folded'] case final Map stored)
           for (final group in TrackerEpicGroup.values)
@@ -123,7 +150,8 @@ final class ProjectPageLayout {
   bool operator ==(Object other) =>
       other is ProjectPageLayout &&
       other.tab == tab &&
-      other.view == view &&
+      other.workingView == workingView &&
+      other.epicView == epicView &&
       other.doneFolded == doneFolded &&
       other.folded.length == folded.length &&
       folded.entries.every(
@@ -133,7 +161,8 @@ final class ProjectPageLayout {
   @override
   int get hashCode => Object.hash(
     tab,
-    view,
+    workingView,
+    epicView,
     doneFolded,
     Object.hashAllUnordered([
       for (final MapEntry(:key, :value) in folded.entries)
@@ -143,6 +172,6 @@ final class ProjectPageLayout {
 
   @override
   String toString() =>
-      'ProjectPageLayout(tab: $tab, view: $view, folded: $folded, '
-      'doneFolded: $doneFolded)';
+      'ProjectPageLayout(tab: $tab, workingView: $workingView, '
+      'epicView: $epicView, folded: $folded, doneFolded: $doneFolded)';
 }

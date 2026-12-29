@@ -20,12 +20,12 @@ import 'package:saqlume/console/held_plates.dart'
         HeldMeasures,
         HeldTaskPlate,
         heldPlatePaint;
-import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_heading.dart';
 import 'package:saqlume/console/session_words.dart';
 import 'package:saqlume/console/words_selection.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/context_window.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/core/model/routine_task.dart' show RoutineKind;
 import 'package:saqlume/core/model/settings.dart' show SectionColourEntry;
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -1693,15 +1693,22 @@ void main() {
         ),
       );
 
-      testWidgets('four points round the header at the sides and over it, '
-          'none under it', (tester) async {
-        await show(tester, epicOfSix());
-        final field = tester.getRect(key('session-words'));
-        final header = tester.getRect(key('held-header'));
-        expect(header.left - field.left, 4);
-        expect(field.right - header.right, 4);
-        expect(header.top - field.top, 4);
-        expect(field.bottom, header.bottom);
+      // None under it till «под плашкой задачи/эпика не хватает воздуха»,
+      // then «сделай как сверху» (the owner, 2026-12-29).
+      testWidgets("four points round an epic's header and a task's plate, "
+          'under them too', (tester) async {
+        for (final (tasks, plate) in [
+          (epicOfSix(), 'held-header'),
+          (_Held([held(80, 'the header')]), 'held-80-plate'),
+        ]) {
+          await show(tester, tasks);
+          final field = tester.getRect(key('session-words'));
+          final header = tester.getRect(key(plate));
+          expect(header.left - field.left, 4, reason: plate);
+          expect(field.right - header.right, 4, reason: plate);
+          expect(header.top - field.top, 4, reason: plate);
+          expect(field.bottom - header.bottom, 4, reason: plate);
+        }
       });
 
       testWidgets("a plate's number and title at 13 points, the number "
@@ -1767,7 +1774,7 @@ void main() {
 
       testWidgets("an epic's band 26 points high in every view, its title in "
           'the middle of it', (tester) async {
-        for (final view in HeldView.ofProject) {
+        for (final view in const [HeldView.full, HeldView.compact]) {
           await show(tester, epicOfSix(), view: view);
           final band = tester.getRect(key('held-207-band'));
           expect(band.height, 26, reason: '$view');
@@ -1977,7 +1984,7 @@ void main() {
     // Task 567: as on «In progress», which draws them too.
     testWidgets("an epic's band and a release's have their pill at work and "
         'waiting, and their sign', (tester) async {
-      for (final view in HeldView.ofProject) {
+      for (final view in const [HeldView.full, HeldView.compact]) {
         await show(
           tester,
           _Held([
@@ -2291,7 +2298,7 @@ void main() {
       // its title, its number and its stages are worked out from it. One of
       // a block of its own colour keeps it, as above.
       for (final brightness in Brightness.values) {
-        for (final view in HeldView.ofProject) {
+        for (final view in const [HeldView.full, HeldView.compact]) {
           testWidgets('in an epic of its own colour a step on, in the '
               '${view.name} view, ${brightness.name}', (tester) async {
             await show(
@@ -2357,7 +2364,7 @@ void main() {
       // The frame stands inside the plate: a plate in its epic is as large
       // as one of no epic with the same words, and holds them where it did.
       testWidgets('as large as a solid plate, in every view', (tester) async {
-        for (final view in HeldView.ofProject) {
+        for (final view in const [HeldView.full, HeldView.compact]) {
           await show(tester, epicAndOne(), view: view, colours: colours);
           Rect plate(int n) => tester.getRect(key('held-$n-plate'));
           final inside = plate(80);
@@ -2548,7 +2555,7 @@ void main() {
     testWidgets('a task waiting for the owner calls by its stage now', (
       tester,
     ) async {
-      for (final view in HeldView.ofProject) {
+      for (final view in const [HeldView.full, HeldView.compact]) {
         await show(
           tester,
           _Held([
@@ -2656,7 +2663,7 @@ void main() {
       addTearDown(tester.view.reset);
       Future<void> press(Offset at) =>
           tester.tapAt(at, kind: PointerDeviceKind.mouse);
-      for (final view in HeldView.ofProject) {
+      for (final view in const [HeldView.full, HeldView.compact]) {
         await show(tester, epicOfSix(long: true), view: view);
         for (final n in [246, 237]) {
           opened.clear();
@@ -3023,7 +3030,7 @@ void main() {
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           for (final long in [false, true]) {
-            for (final view in HeldView.ofProject) {
+            for (final view in const [HeldView.full, HeldView.compact]) {
               await show(
                 tester,
                 epicOfSix(long: long),
@@ -3248,8 +3255,15 @@ final class _Held extends ChangeNotifier implements HeldTasks {
   HeldKeyed _keyed(HeldTask task) =>
       (task: task, stages: _stages[task.number] ??= GlobalKey());
 
+  /// Hears of the tasks itself, as the window's does.
   @override
-  Widget board(BuildContext context, {required EdgeInsets padding}) {
+  Widget board(BuildContext context, {required EdgeInsets padding}) =>
+      ListenableBuilder(
+        listenable: this,
+        builder: (context, _) => _board(context, padding),
+      );
+
+  Widget _board(BuildContext context, EdgeInsets padding) {
     final named = {
       for (final task in _tasks)
         if (task.kind != HeldKind.task) task.number,

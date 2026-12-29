@@ -60,10 +60,6 @@
     "PlainPress.onPressed: open",
     "HeldSection.onPressed: alone ? task.open : null"
   ],
-  "lib/console/held_view_button.dart": [
-    "Semantics.onTap: press",
-    "GestureDetector.onTap: press"
-  ],
   "lib/console/history_list.dart": [
     "InkWell.onTap: available ? () => _choose(index) : null"
   ],

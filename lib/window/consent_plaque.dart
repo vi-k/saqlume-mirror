@@ -557,6 +557,26 @@ final class ConsentLines {
   /// a program outside every session.
   final String? allowSession;
 
+  @override
+  bool operator ==(Object other) =>
+      other is ConsentLines && other._said == _said;
+
+  @override
+  int get hashCode => _said.hashCode;
+
+  Object get _said => (
+    title: title,
+    command: command,
+    reason: reason,
+    tooLong: tooLong,
+    waiting: waiting,
+    note: note,
+    allowSession: allowSession,
+    deny: deny,
+    allow: allow,
+    remembers: remembers,
+  );
+
   /// «Deny», or the button that puts away a plaque that asks nothing.
   final String deny;
 

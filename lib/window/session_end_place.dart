@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../app/app_controller.dart';
+import '../app/app_scope.dart';
 import '../console/chosen_ways.dart';
 import '../console/held_sends.dart';
 import '../console/session_end_card.dart';
@@ -35,7 +36,10 @@ class SessionEndPlace extends StatefulWidget {
 
   /// Null where the window asks nothing.
   final SessionEnder? ender;
-  final AgentSession? session;
+
+  /// The session as it stands now, its last hook's time with it, by which its
+  /// turn is over; null for none.
+  final AgentSession? Function() session;
 
   /// The console or the terminal of the session, where the owner's words may
   /// stand too.
@@ -55,6 +59,8 @@ typedef _Facts = ({
   bool listed,
   bool busy,
   HelperProtocolException? refusal,
+  String? id,
+  int? number,
 });
 
 class _SessionEndPlaceState extends State<SessionEndPlace>
@@ -100,7 +106,7 @@ class _SessionEndPlaceState extends State<SessionEndPlace>
   }
 
   _Facts _facts() {
-    final session = widget.session;
+    final session = widget.session();
     final ender = widget.ender;
     if (session == null || ender == null || !ender.of(session)) {
       return (
@@ -109,6 +115,8 @@ class _SessionEndPlaceState extends State<SessionEndPlace>
         listed: false,
         busy: false,
         refusal: null,
+        id: null,
+        number: null,
       );
     }
     return (
@@ -117,6 +125,8 @@ class _SessionEndPlaceState extends State<SessionEndPlace>
       listed: ender.listed(session),
       busy: _ending.contains(session.id),
       refusal: ender.refusal(session),
+      id: session.id,
+      number: session.ending?.finishedNumber,
     );
   }
 
@@ -158,15 +168,15 @@ class _SessionEndPlaceState extends State<SessionEndPlace>
 
   @override
   Widget build(BuildContext context) {
-    final facts = _built = _facts();
-    final session = widget.session;
+    final facts = _built = AppScope.select(context, (_) => _facts());
+    final session = widget.session();
     if (!facts.asks || session == null) return widget.builder(context, null);
     final words = AppLocalizations.of(context)!;
     final holding = widget.host.trackerHolding;
     return widget.builder(
       context,
       SessionEndAsk(
-        number: session.ending?.finishedNumber,
+        number: facts.number,
         codex: session.vendor == AgentVendor.codex,
         drafted: facts.drafted,
         listed: facts.listed,

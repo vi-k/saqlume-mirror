@@ -1,9 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/drawer_colour.dart';
-import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/session_heading.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/panel/block_arrangement.dart';

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../app/app_controller.dart';
+import '../app/app_scope.dart' show Same;
 import '../console/console_conductor.dart';
 import '../console/console_session.dart';
 import '../console/conversation_prompt.dart'
@@ -139,6 +140,29 @@ TrackerSessions windowTrackerSessions(
     missed: alert,
   );
 }
+
+/// What the trackers' pages may say of the sessions, compared by `==`: which
+/// live, which sleep, by what names, in which processes. A page names the
+/// sessions its feed does, and only it knows which: so all of them, without
+/// their states and readings, which it does not say.
+Object windowSessionsKnown(AppController controller) => Same([
+  controller.snapshot?.liveSessions,
+  controller.snapshot?.sleepingSessions,
+  for (final row in controller.agentRows)
+    (
+      id: row.id,
+      name: panelLabel(row),
+      job: row.jobId,
+      tty: row.tty,
+      pid: row.pid,
+      startedAt: row.startedAt,
+      conversation: row.knownConversationId,
+      thread: row.threadId,
+      before: row.previousThreadId,
+      unloaded: row.unloaded != null,
+      own: row.unloaded?.own,
+    ),
+]);
 
 void _noRow(String rowId) {}
 

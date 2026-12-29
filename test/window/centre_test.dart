@@ -27,13 +27,15 @@ import 'package:saqlume/console/drawer_line.dart'
     show DrawerLine, drawerLineColours;
 import 'package:saqlume/console/held_plates.dart' show HeldTaskPlate;
 import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
-import 'package:saqlume/console/held_view.dart';
+import 'package:saqlume/console/held_view_tabs.dart';
 import 'package:saqlume/console/offers_place.dart';
 import 'package:saqlume/console/sent_prompts.dart'
     show sentKeyOfJob, sentPrompts;
 import 'package:saqlume/console/session_words.dart' show SessionWordsField;
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/conversation.dart';
+import 'package:saqlume/core/model/held_view.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/dashboard/settings/settings_page.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -5060,10 +5062,13 @@ void main() {
         expect(centre.shownProject.project, project);
       });
 
-      // Task 539: how the tasks stand is the project's page's to keep, for
-      // its tab «In progress» too; the tab shown is the epic's own.
-      testWidgets("an epic's page shares the view of its tasks with its "
-          "project's, and keeps the tab it was left on", (tester) async {
+      // Task 539: the groups folded are the project's page's to keep, for its
+      // tab «In progress» too; the tab shown is the epic's own, and so is the
+      // view since task 619.
+      testWidgets("an epic's page shares the folds of its tasks with its "
+          "project's, not their view, and keeps the tab it was left on", (
+        tester,
+      ) async {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(10, 'Payments', epic: true),
           itemOf(13, 'Card', inEpic: 10, status: 'working'),
@@ -5075,9 +5080,9 @@ void main() {
         expect(key('held-13-plate'), findsOneWidget);
         expect(find.byType(TrackerFeed), findsNothing);
 
-        await tester.tap(key('tracker-epic-view'));
+        await tester.tap(key('held-view-full'));
         await tester.pumpAndSettle();
-        expect(window.layout.projectPageOf(project).view, HeldView.full);
+        expect(window.layout.projectPageOf(project).epicView, HeldView.full);
         expect(
           tester.widget<HeldTaskPlate>(find.byType(HeldTaskPlate).first).view,
           HeldView.full,
@@ -5098,8 +5103,28 @@ void main() {
         final page = tester
             .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
             .page;
-        expect(page.view, HeldView.full);
+        expect(page.workingView, isNull);
         expect(page.isFolded(TrackerEpicGroup.pending, 10), isTrue);
+        expect(
+          tester.widget<HeldTaskPlate>(find.byType(HeldTaskPlate).first).view,
+          HeldView.compact,
+        );
+        // The settings turn what the owner chose nothing for, at once.
+        window.takeSettings(
+          (layout) => layout.withValues(
+            WindowValues.fromJson({
+              'tracker.view_in_progress': 'line',
+              'tracker.view_in_epic': 'compact',
+            })!,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(HeldTaskPlate), findsNothing);
+        expect(key('held-13-line'), findsOneWidget);
+        expect(
+          tester.widget<HeldViewTabs>(key('project-working-view')).view,
+          HeldView.line,
+        );
 
         consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
@@ -5520,7 +5545,7 @@ void main() {
             tester.widget<TrackerBoard>(find.byType(TrackerBoard)).view;
         expect(window.layout.heldViewOf(job), isNull);
         expect(drawn(), HeldView.full);
-        final button = find.byKey(const ValueKey('held-view-button'));
+        final button = find.byKey(const ValueKey('held-view-tabs'));
         expect(
           find.descendant(of: find.byType(FileTabsBar), matching: button),
           findsOne,
@@ -5531,7 +5556,7 @@ void main() {
           HeldView.full,
           HeldView.compact,
         ]) {
-          await tester.tap(button);
+          await tester.tap(find.byKey(ValueKey('held-view-${view.name}')));
           await tester.pumpAndSettle();
           expect(window.layout.heldViewOf(job), view);
           expect(drawn(), view);
@@ -5551,7 +5576,8 @@ void main() {
       // «по умолчанию режим "Компактно"», «надо в Беседе, где задача, но нет
       // эпика» (the owner, 2026-12-26, task 539).
       testWidgets('with an epic among the items the view starts compact; with '
-          'no items there is no button', (tester) async {
+          'no items there are no tabs of the views; the setting holds over '
+          'both', (tester) async {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(10, 'Payments', epic: true),
           itemOf(13, 'Feed', status: 'working'),
@@ -5559,7 +5585,7 @@ void main() {
         await show(tester, controller, consoles, '975e0f1b');
         await _pressHistoryTab(tester);
         await tester.pumpAndSettle();
-        final button = find.byKey(const ValueKey('held-view-button'));
+        final button = find.byKey(const ValueKey('held-view-tabs'));
         expect(button, findsNothing);
         expect(find.byType(TrackerBoard), findsNothing);
         window.holdTrackerTabs({
@@ -5569,10 +5595,30 @@ void main() {
         });
         await tester.pumpAndSettle();
         expect(button, findsOne);
-        expect(
-          tester.widget<TrackerBoard>(find.byType(TrackerBoard)).view,
-          HeldView.compact,
+        HeldView drawn() =>
+            tester.widget<TrackerBoard>(find.byType(TrackerBoard)).view;
+        expect(drawn(), HeldView.compact);
+        for (final view in [HeldView.line, HeldView.full]) {
+          window.takeSettings(
+            (layout) => layout.withValues(
+              WindowValues.fromJson({
+                'tracker.view_in_conversation': view.name,
+              })!,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(drawn(), view);
+          expect(window.layout.heldViewOf(job), isNull);
+        }
+        // A press on the one lit makes it the owner's: the setting moves it
+        // no more.
+        await tester.tap(find.byKey(const ValueKey('held-view-full')));
+        window.takeSettings(
+          (layout) => layout.withValues(const WindowValues()),
         );
+        await tester.pumpAndSettle();
+        expect(window.layout.heldViewOf(job), HeldView.full);
+        expect(drawn(), HeldView.full);
       });
 
       // «в эпике лагает» (the owner, 2026-12-29): with the groups of an epic
@@ -5615,8 +5661,8 @@ void main() {
         await word();
         expect(
           tester.widget(find.byType(SessionWordsField)),
-          isNot(same(field)),
-          reason: 'the word reached the centre',
+          same(field),
+          reason: 'the word is of another session',
         );
         expect(board(), same(before));
 
@@ -6364,15 +6410,15 @@ void main() {
         expect(window.layout.projectPageOf(room).tab, ProjectPageTab.working);
 
         final view = find.byKey(const ValueKey('project-working-view'));
-        await tester.tap(view);
+        await tester.tap(find.byKey(const ValueKey('held-view-full')));
         await tester.pumpAndSettle();
-        expect(window.layout.projectPageOf(room).view, HeldView.full);
+        expect(window.layout.projectPageOf(room).workingView, HeldView.full);
+        expect(window.layout.projectPageOf(room).epicView, isNull);
         expect(
           tester
               .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
-              .page
-              .view,
-          window.layout.projectPageOf(room).view,
+              .page,
+          window.layout.projectPageOf(room),
         );
 
         // A file over the page: its tab is the one shown, the page's button
@@ -6396,8 +6442,8 @@ void main() {
       // folds of the tasks by the tracker's folder: kept by the copy's, its
       // tab «In progress» and the epic opened from it parted (the review of
       // the design of task 539, point 90 of the bar).
-      testWidgets("a working copy's page shares the view and the folds of its "
-          "tasks with the epic's", (tester) async {
+      testWidgets("a working copy's page shares the folds of its tasks with "
+          "the epic's", (tester) async {
         final items = [
           {...task(10), 'is_epic': true},
           {...task(13), 'epic': 10},
@@ -6439,7 +6485,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(working);
         await tester.pumpAndSettle();
-        await tester.tap(key('project-working-view'));
+        await tester.tap(key('held-view-full'));
         await tester.pumpAndSettle();
         final pending = key(
           'tracker-working-fold-${TrackerEpicGroup.pending.name}-10',
@@ -6453,10 +6499,10 @@ void main() {
         expect(find.byType(TrackerWorkingView), findsNothing);
         expect(
           tester.widget<HeldTaskPlate>(find.byType(HeldTaskPlate)).view,
-          HeldView.full,
+          HeldView.compact,
         );
         expect(key('held-14-plate'), findsNothing);
-        await tester.tap(key('tracker-epic-view'));
+        await tester.tap(key('held-view-line'));
         await tester.pumpAndSettle();
         await tester.tap(pending);
         await tester.pumpAndSettle();
@@ -6466,7 +6512,8 @@ void main() {
         final page = tester
             .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
             .page;
-        expect(page.view, HeldView.compact);
+        expect(page.workingView, HeldView.full);
+        expect(page.epicView, HeldView.line);
         expect(page.isFolded(TrackerEpicGroup.pending, 10), isFalse);
       });
 

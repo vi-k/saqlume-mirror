@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'held_view.dart';
 import 'shortcut.dart';
 
 /// The numbers the window lives by that the settings file may change
@@ -161,6 +162,19 @@ final class WindowValues {
   SessionOpening get sessionOpening =>
       SessionOpening.values.asNameMap()[_said[SessionOpening.key]] ??
       SessionOpening.byDefault;
+
+  /// The view the tasks start with at the top of a Conversation; null for the
+  /// one their board says by them ([HeldPlace.byTasks]).
+  HeldView? get conversationView => _viewIn(HeldPlace.conversation);
+
+  /// The view the tasks start with on «In progress» of a project's page.
+  HeldView get workingView => _viewIn(HeldPlace.inProgress)!;
+
+  /// The view the tasks start with on an epic's page.
+  HeldView get epicView => _viewIn(HeldPlace.epic)!;
+
+  HeldView? _viewIn(HeldPlace place) =>
+      HeldView.values.asNameMap()[_said[place.key]] ?? place.byDefault;
 
   /// The shortcut of [action]; null where the owner left it none.
   Shortcut? keys(WindowAction action) => switch (_said[action.key]) {

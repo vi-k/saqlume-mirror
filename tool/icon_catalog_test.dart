@@ -61,9 +61,6 @@ const materialGlyphs = <(String, IconData)>[
   ('Код', Icons.code),
   ('Текст', Icons.notes),
   ('Файл', Icons.insert_drive_file_outlined),
-  ('Компактно', Icons.format_list_bulleted),
-  ('В строку', Icons.apps),
-  ('Полностью', Icons.menu),
   ('Новая сессия', Icons.add),
   ('Короткое имя', Icons.edit_outlined),
   ('Тип по умолчанию', Icons.star_outline),
@@ -152,6 +149,9 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.tree ||
     AgentSign.plusMinus ||
     AgentSign.bars ||
+    AgentSign.heldFull ||
+    AgentSign.heldCompact ||
+    AgentSign.heldLine ||
     AgentSign.memory => [('', sectionHueColour(SectionHue.grey, b), null)],
     // In a section's colour on a project's row (task 41).
     AgentSign.github ||
@@ -545,7 +545,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 7240);
+    tester.view.physicalSize = const Size(2200, 7420);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

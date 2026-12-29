@@ -126,6 +126,7 @@ class _CentreAppState extends State<CentreApp> {
   Widget build(BuildContext context) => LocalizedApp(
     controller: widget.controller,
     initialTheme: widget.initialTheme,
+    values: _window.values,
     theme: dashboardLightTheme,
     darkTheme: dashboardDarkTheme,
     home: Scaffold(

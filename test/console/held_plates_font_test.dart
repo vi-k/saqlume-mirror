@@ -12,8 +12,8 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart';
 import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/held_plates.dart';
-import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/session_words.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/blocks/agent_marks.dart'

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
+import '../../app/app_scope.dart' show Same;
 import '../../app/formatting.dart';
 import '../../app/phrases.dart';
 import '../../core/model/incident.dart';
@@ -20,6 +21,33 @@ class AlertsPage extends StatefulWidget {
   const AlertsPage({super.key, required this.controller});
 
   final AppController controller;
+
+  /// How many of the incidents over the page shows.
+  static const _earlierMost = 50;
+
+  /// What the page draws of [controller], compared by `==`. The hour of the
+  /// snapshot is in it only while an incident is open, whose age is counted
+  /// from it; of those over, the words it gives.
+  static Object shownOf(BuildContext context, AppController controller) {
+    final words = AppLocalizations.of(context)!;
+    final snapshot = controller.snapshot;
+    final active = snapshot?.incidents ?? const <Incident>[];
+    return (
+      active: Same(active),
+      now: active.isEmpty ? null : snapshot?.capturedAt,
+      past: controller.pastIncidents,
+      periods: Same([
+        for (final incident in controller.pastIncidents.take(
+          _earlierMost + active.length,
+        ))
+          incidentPeriod(words, incident, snapshot?.capturedAt),
+      ]),
+      knowsPast: controller.knowsPastIncidents,
+      rules: Same(controller.rules),
+      asked: controller.incidentAsked,
+      asks: controller.pageAsks,
+    );
+  }
 
   @override
   State<AlertsPage> createState() => _AlertsPageState();
@@ -94,14 +122,17 @@ class _AlertsPageState extends State<AlertsPage> {
           const SizedBox(height: 16),
           Text(words.alertsEarlier, style: theme.textTheme.titleMedium),
           const SizedBox(height: 8),
-          for (final incident in earlier.take(50)) _row(incident),
+          for (final incident in earlier.take(AlertsPage._earlierMost))
+            _row(incident),
           // The cut stays — thirty days of incidents is a page nobody scrolls —
           // but it says so. Silently, «Earlier» read as «and that is all there
           // was», which is a different sentence about the same machine.
-          if (earlier.length > 50) ...[
+          if (earlier.length > AlertsPage._earlierMost) ...[
             const SizedBox(height: 8),
             Text(
-              words.alertsAndMore('${earlier.length - 50}'),
+              words.alertsAndMore(
+                '${earlier.length - AlertsPage._earlierMost}',
+              ),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

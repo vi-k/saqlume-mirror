@@ -23,6 +23,7 @@ import 'package:saqlume/console/permission_presses.dart';
 import 'package:saqlume/console/project_files.dart' show findInProjectNow;
 import 'package:saqlume/console/sent_prompts.dart' show sentKeyOf, sentPrompts;
 import 'package:saqlume/console/session_words.dart' show HeldTasks;
+import 'package:saqlume/console/words_selection.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
@@ -102,6 +103,7 @@ void main() {
     Future<bool?> Function(PermissionAsk ask, int option)? onAnswerPermission,
     void Function(String path)? onOpenFile,
     Widget? tabs,
+    WordsSelection? selection,
   }) async {
     tester.view
       ..physicalSize = Size(width, height)
@@ -138,7 +140,7 @@ void main() {
           // With [prompt], History's own prompt under the page, as History
           // has it: what is pressed on the page goes into it.
           child: prompt == null
-              ? view
+              ? WordsSelectionScope(selection: selection, child: view)
               : Column(
                   children: [
                     Expanded(child: view),
@@ -7876,6 +7878,89 @@ void main() {
       expect(tester.widget<ColoredBox>(rule).color, edge);
     });
 
+    // «в сводке потерялись ссылки на задачи» (the owner, 2026-12-29).
+    testWidgets("a task's number in it is a link, as on the page: a "
+        'Command-click opens the task and leaves the page', (tester) async {
+      final tasks = _Tasks({614: 'Шапка'});
+      await show(
+        tester,
+        trackerTasks: tasks,
+        said: [
+          said(task, 'Чиню #614 и #615', 0),
+          said(prompt, 'смотри\n#614', 1),
+          said(step, 'шаг #614', 2),
+          said(answer, 'сделал #614', 3),
+          ...answers('ответ', 4),
+        ],
+      );
+      // Under the four rows: the next answer is not in yet.
+      await scrollTo(tester, 4, 4.5 * cellOf(tester));
+
+      /// The row's words, and where its [words] stand on the screen.
+      (RenderParagraph, Offset) wordsAt(ConversationPin of, String words) {
+        final text = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: pin(of),
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is RichText &&
+                  widget.text.toPlainText().contains(words),
+            ),
+          ),
+        );
+        final at = text.text.toPlainText().indexOf(words);
+        final box = text
+            .getBoxesForSelection(
+              TextSelection(baseOffset: at + 1, extentOffset: at + 2),
+            )
+            .single
+            .toRect();
+        return (text, text.localToGlobal(box.center));
+      }
+
+      Color? inkOf(ConversationPin of, String words) {
+        final (text, _) = wordsAt(of, words);
+        Color? found;
+        text.text.visitChildren((span) {
+          if (span is TextSpan && (span.text ?? '').contains(words)) {
+            found = span.style?.color;
+          }
+          return found == null;
+        });
+        return found;
+      }
+
+      Future<void> commandClick(ConversationPin of, String words) async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.tapAt(
+          wordsAt(of, words).$2,
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await frames(tester);
+      }
+
+      final link = MdPaint(Brightness.light, claudeLinks: true).link.color;
+      final was = scrolled(tester).pixels;
+      for (final (index, of) in ConversationPin.values.indexed) {
+        expect(inkOf(of, '#614'), link, reason: '$of');
+        await commandClick(of, '#614');
+        expect(tasks.opened, List.filled(index + 1, 614), reason: '$of');
+      }
+      // One the tracker does not have is words.
+      expect(inkOf(ConversationPin.task, '#615'), isNot(link));
+      await commandClick(ConversationPin.task, '#615');
+      expect(tasks.opened, hasLength(4));
+      expect(scrolled(tester).pixels, was);
+
+      // Known at last, it is a link.
+      tasks.retitle(615, 'Центр');
+      await frames(tester);
+      expect(inkOf(ConversationPin.task, '#615'), link);
+      await commandClick(ConversationPin.task, '#615');
+      expect(tasks.opened.last, 615);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     // «многострочные промпты всегда одной строкой: соединяй их через / как в
     // предыдущем варианте и обрезай» (the owner, 2026-12-29).
     testWidgets('a prompt of many lines stands on one, cut short, and two '
@@ -8174,6 +8259,51 @@ void main() {
       expect(opener.opened, [Uri.parse('https://a.b/docs')]);
       expect(scrolled(tester).pixels, from);
       await mouse.removePointer();
+    });
+
+    testWidgets('words chosen in it stay as the agent says what it does not '
+        'hold, and go as its own words change', (tester) async {
+      final selection = WordsSelection(onChosen: () {});
+      Future<void> say(List<ConversationEntry> all) async {
+        await show(
+          tester,
+          said: all,
+          of: AgentSession.fromJson({
+            ...agentSessionJson(vendor: 'claude', state: 'activeInferred'),
+            'conversation': {'key': 'claude:chosen', 'length': all.length},
+          }),
+          selection: selection,
+        );
+        await frames(tester, 6);
+      }
+
+      await say(two);
+      // At a whole line, as the page stands again with what came.
+      await scrollTo(tester, 70, 3 * cellOf(tester));
+      final row = tester.getRect(pin(ConversationPin.task));
+      final mouse = await tester.startGesture(
+        row.centerLeft + Offset(2.2 * cellOf(tester) / 2, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      await mouse.moveTo(row.center);
+      await tester.pump();
+      await mouse.up();
+      await mouse.removePointer();
+      await frames(tester);
+      expect(selection.text, 'Чиню окно');
+
+      final was = header(tester);
+      final aside = said(ConversationEntryKind.aside, 'Читаю дальше…', 110);
+      await say([...two, aside]);
+      expect(framesOf(tester), hasLength(two.length + 1));
+      expect(header(tester), was);
+      expect(selection.text, 'Чиню окно');
+
+      // Other words in its rows.
+      await scrollTo(tester, 20, 3.5 * cellOf(tester));
+      expect(header(tester), isNot(was));
+      expect(selection.text, isEmpty);
     });
 
     testWidgets('the wheel and the trackpad over it scroll the page', (

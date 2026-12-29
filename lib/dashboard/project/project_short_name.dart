@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:scopo/scopo.dart' show ListenableSelector;
 
 import '../../app/action_log.dart';
 import '../../app/formatting.dart';
@@ -11,6 +12,7 @@ import '../../shared/path_names.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_directory.dart';
 import '../../tracker/tracker_model.dart';
+import '../../tracker/tracker_page_shown.dart';
 import '../../tracker/tracker_short_name.dart';
 import '../../tracker/tracker_workflow_view.dart';
 
@@ -42,9 +44,10 @@ class ProjectShortName extends StatelessWidget {
   final String home;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => ListenableSelector(
     listenable: tracker,
-    builder: (context, _) {
+    selector: (tracker) => projectTrackerShown(tracker, project),
+    builder: (context, _, _, _) {
       final list = tracker.hasFolder(project) ? tracker.list(project) : null;
       final workflow = list?.workflow;
       if (list == null || workflow?.sessionFields == null) {

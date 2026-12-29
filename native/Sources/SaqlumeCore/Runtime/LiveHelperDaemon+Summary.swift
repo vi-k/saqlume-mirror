@@ -152,6 +152,9 @@ extension LiveHelperDaemon {
                 ?? SessionSummary(
                     overall: nil, now: nil, at: moment, readyToEndAt: moment, ending: .offered(at: moment))
         }
+        // The window does not ask while the session waits, so a word of an
+        // earlier wait would keep the owner from being asked (task 621).
+        sessionSummaries.changeWait(vendor: vendor, sessionID: sessionID, at: moment) { $0.finished(at: moment) }
         summaryDueBox?.remove(vendor: vendor, sessionID: sessionID)
         feedDueBox?.remove(vendor: vendor, sessionID: sessionID)
         let rowID = await show(summary, of: holder)

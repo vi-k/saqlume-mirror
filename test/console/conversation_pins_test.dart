@@ -152,6 +152,29 @@ void main() {
       );
     });
 
+    test('a question with no short name, as all of codex are, is named by its '
+        'first line, a long one cut for its answer to be seen', () {
+      final at = DateTime.utc(2026, 12, 29, 10);
+      final said = [
+        for (final (question, text) in [
+          ('Сборка?\n- Да\n- Нет', 'Да'),
+          ('Показать правку в окне сейчас или подождать до вечера?', 'Сейчас'),
+        ]) ...[
+          ConversationEntry(
+            kind: ConversationEntryKind.question,
+            text: question,
+            at: at,
+          ),
+          ConversationEntry(kind: prompt, text: text, at: at),
+        ],
+      ];
+      expect(
+        conversationPicked(said, [1, 3]),
+        '\u001CСборка?:\u001D Да; '
+        '\u001CПоказать правку в окне сейчас или подожд…:\u001D Сейчас',
+      );
+    });
+
     test('an answer to a picker that begins as a command sticks', () {
       expect(last(talk([(prompt, '!pwd')]), answered: {0}), ['!pwd']);
     });
@@ -258,6 +281,7 @@ void main() {
     }) => ConversationPinWords(
       entries: said,
       sections: ConversationSections.of(said, answered: (_) => false),
+      numbers: null,
       picture: 'картинка',
       quiet: (_) => false,
       time: (_) => '10:00',

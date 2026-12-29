@@ -11,8 +11,8 @@ import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/held_plates.dart';
-import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
@@ -392,7 +392,7 @@ void main() {
   testAtNow('its plates move as the view turns and a group folds', (
     tester,
   ) async {
-    page = page.copyWith(view: HeldView.full);
+    page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
     await show(
       tester,
       items: [
@@ -412,7 +412,7 @@ void main() {
       HeldView.full,
       HeldView.compact,
     ]) {
-      page = page.copyWith(view: view);
+      page = page.copyWith(workingView: view, epicView: view);
       tester
           .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
           .onPage((page) => page);
@@ -434,7 +434,10 @@ void main() {
       tester,
     ) async {
       epicTab = epic;
-      page = page.copyWith(view: HeldView.compact);
+      page = page.copyWith(
+        workingView: HeldView.compact,
+        epicView: HeldView.compact,
+      );
       await show(
         tester,
         size: const Size(900, 600),
@@ -459,7 +462,7 @@ void main() {
           .number;
 
       await scroll(3000);
-      page = page.copyWith(view: HeldView.full);
+      page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
       again();
       await tester.pump();
       await scroll(600);
@@ -476,12 +479,114 @@ void main() {
       expect(first(), left);
     });
 
+    // «на большом кол-ве задач кнопки нажимаются с задержкой» (the owner,
+    // 2026-12-29, task 619): every plate of the board was built before the
+    // press showed at all.
+    for (final at in [0.0, 700.0]) {
+      testAtNow('$tab scrolled by $at turns the plates in sight at once, and '
+          'the rest after them with nothing moving', (tester) async {
+        epicTab = epic;
+        page = page.copyWith(
+          workingView: HeldView.compact,
+          epicView: HeldView.compact,
+        );
+        const size = Size(900, 600);
+        await show(
+          tester,
+          size: size,
+          items: [item(10, isEpic: true)],
+          archive: [for (var n = 0; n < 200; n++) row(300 + n, epic: 10)],
+        );
+        // Each plate by its task: its view and where it stands.
+        Map<int, (HeldView, Rect)> plates() => {
+          for (final element
+              in find
+                  .byWidgetPredicate(
+                    (each) => each is HeldTaskPlate || each is HeldLinePlate,
+                  )
+                  .evaluate())
+            switch (element.widget) {
+              HeldTaskPlate(:final keyed) ||
+              HeldLinePlate(:final keyed) => keyed.task.number,
+              _ => 0,
+            }: (
+              switch (element.widget) {
+                HeldTaskPlate(:final view) => view,
+                _ => HeldView.line,
+              },
+              switch (element.renderObject! as RenderBox) {
+                final box => box.localToGlobal(Offset.zero) & box.size,
+              },
+            ),
+        };
+        Map<int, (HeldView, Rect)> inSight() => {
+          for (final MapEntry(:key, :value) in plates().entries)
+            if (value.$2.overlaps(Offset.zero & size)) key: value,
+        };
+
+        for (final view in [
+          HeldView.full,
+          HeldView.compact,
+          HeldView.line,
+          HeldView.full,
+          HeldView.line,
+          HeldView.compact,
+        ]) {
+          final place = tester
+              .state<ScrollableState>(
+                find.descendant(
+                  of: find.byType(SingleChildScrollView),
+                  matching: find.byType(Scrollable),
+                ),
+              )
+              .position;
+          expect(place.maxScrollExtent, greaterThan(0));
+          place.jumpTo(at);
+          await tester.pump();
+          page = page.copyWith(workingView: view, epicView: view);
+          again();
+          await tester.pump();
+          final seen = inSight();
+          expect(seen, isNotEmpty);
+          // How many a row of the line holds is a guess at the top: those
+          // past it turn in the frames after.
+          final guessed = view == HeldView.line && at == 0;
+          final views = {for (final (view, _) in seen.values) view};
+          expect(
+            views,
+            guessed ? contains(view) : {view},
+            reason: 'to ${view.name}',
+          );
+          if (at == 0 || view != HeldView.line) {
+            expect(
+              plates().values.where((plate) => plate.$1 != view),
+              isNotEmpty,
+              reason: 'to ${view.name}, those far under wait',
+            );
+          }
+          for (var frame = 0; tester.binding.hasScheduledFrame; frame++) {
+            expect(frame, lessThan(30));
+            await tester.pump(const Duration(milliseconds: 16));
+            if (!guessed) {
+              expect(inSight(), seen, reason: 'to ${view.name}');
+            }
+          }
+          expect(plates(), hasLength(200));
+          expect(
+            {for (final (view, _) in plates().values) view},
+            {view},
+            reason: 'to ${view.name}, in the end',
+          );
+        }
+      });
+    }
+
     // Its second review: the compact view is the shorter.
     testAtNow('$tab turned at its foot shows its plates as it comes back', (
       tester,
     ) async {
       epicTab = epic;
-      page = page.copyWith(view: HeldView.full);
+      page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
       await show(
         tester,
         size: const Size(900, 600),
@@ -493,7 +598,10 @@ void main() {
           .position;
       position.jumpTo(position.maxScrollExtent);
       await tester.pump();
-      page = page.copyWith(view: HeldView.compact);
+      page = page.copyWith(
+        workingView: HeldView.compact,
+        epicView: HeldView.compact,
+      );
       again();
       await tester.pump();
       away = true;
@@ -509,7 +617,10 @@ void main() {
       tester,
     ) async {
       epicTab = epic;
-      page = page.copyWith(view: HeldView.compact);
+      page = page.copyWith(
+        workingView: HeldView.compact,
+        epicView: HeldView.compact,
+      );
       await show(tester, items: [item(10, isEpic: true), item(11, epic: 10)]);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
@@ -520,7 +631,7 @@ void main() {
         (HeldView.compact, HeldView.line),
         (HeldView.full, HeldView.line),
       ]) {
-        page = page.copyWith(view: from);
+        page = page.copyWith(workingView: from, epicView: from);
         again();
         await tester.pump();
         await mouse.moveTo(
@@ -540,7 +651,7 @@ void main() {
           findsOneWidget,
           reason: 'before ${view.name}',
         );
-        page = page.copyWith(view: view);
+        page = page.copyWith(workingView: view, epicView: view);
         again();
         await tester.pump();
         expect(
@@ -565,7 +676,10 @@ void main() {
       'with a step, a session, the view or the day changed, it does',
       (tester) async {
         epicTab = epic;
-        page = page.copyWith(view: HeldView.full);
+        page = page.copyWith(
+          workingView: HeldView.full,
+          epicView: HeldView.full,
+        );
         await show(
           tester,
           items: [
@@ -611,7 +725,12 @@ void main() {
           isTrue,
         );
         expect(
-          await builtAgain(() => page = page.copyWith(view: HeldView.compact)),
+          await builtAgain(
+            () => page = page.copyWith(
+              workingView: HeldView.compact,
+              epicView: HeldView.compact,
+            ),
+          ),
           isTrue,
         );
         // The compact view shows no step.
@@ -739,8 +858,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final view in HeldView.ofProject) {
-      page = page.copyWith(view: view);
+    for (final view in const [HeldView.full, HeldView.compact]) {
+      page = page.copyWith(workingView: view, epicView: view);
       await show(
         tester,
         items: items,
@@ -790,8 +909,8 @@ void main() {
   testAtNow('a release and an epic wear their signs before the number', (
     tester,
   ) async {
-    for (final view in HeldView.ofProject) {
-      page = page.copyWith(view: view);
+    for (final view in HeldView.values) {
+      page = page.copyWith(workingView: view, epicView: view);
       await show(
         tester,
         items: [
@@ -811,14 +930,17 @@ void main() {
   testAtNow('what the session does now stands in the full view alone', (
     tester,
   ) async {
-    page = page.copyWith(view: HeldView.full);
+    page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
     const steps = {10: 'Leading it', 11: 'Writing the test'};
     final items = [item(10, isEpic: true), item(11, epic: 10)];
     await show(tester, items: items, steps: steps);
     expect(find.text('Leading it'), findsOneWidget);
     expect(find.text('Writing the test'), findsOneWidget);
 
-    page = page.copyWith(view: HeldView.compact);
+    page = page.copyWith(
+      workingView: HeldView.compact,
+      epicView: HeldView.compact,
+    );
     await show(tester, items: items, steps: steps);
     expect(find.text('Leading it'), findsNothing);
     expect(find.text('Writing the test'), findsNothing);
@@ -847,8 +969,8 @@ void main() {
     String shown() =>
         tester.widget<TrackerStageCard>(find.byType(TrackerStageCard)).stage;
 
-    for (final view in HeldView.ofProject) {
-      page = page.copyWith(view: view);
+    for (final view in const [HeldView.full, HeldView.compact]) {
+      page = page.copyWith(workingView: view, epicView: view);
       await show(tester, items: items);
       final task = view == HeldView.full
           ? 'held-11-stage-build'
@@ -879,8 +1001,8 @@ void main() {
     final items = [
       item(7, status: 'open', stage: null, more: {'woke': '2026-12-26 11:00'}),
     ];
-    for (final view in HeldView.ofProject) {
-      page = page.copyWith(view: view);
+    for (final view in const [HeldView.full, HeldView.compact]) {
+      page = page.copyWith(workingView: view, epicView: view);
       await show(tester, items: items);
       expect(drawn(tester), [7], reason: view.name);
       expect(
@@ -905,8 +1027,8 @@ void main() {
       ),
       item(8),
     ];
-    for (final view in HeldView.ofProject) {
-      page = page.copyWith(view: view);
+    for (final view in const [HeldView.full, HeldView.compact]) {
+      page = page.copyWith(workingView: view, epicView: view);
       await show(tester, items: items);
       expect(
         find.byKey(const ValueKey('tracker-working-decide-7')),
@@ -938,7 +1060,7 @@ void main() {
 
   testAtNow('a task done stands with the stages it went by, an epic closed '
       'as a section, each with when it closed', (tester) async {
-    page = page.copyWith(view: HeldView.full);
+    page = page.copyWith(workingView: HeldView.full, epicView: HeldView.full);
     await show(
       tester,
       archive: [
@@ -1010,8 +1132,8 @@ void main() {
   });
 
   testAtNow('in the narrowest centre nothing overflows', (tester) async {
-    for (final view in HeldView.ofProject) {
-      page = page.copyWith(view: view);
+    for (final view in HeldView.values) {
+      page = page.copyWith(workingView: view, epicView: view);
       await show(
         tester,
         size: const Size(480.0, 3000),

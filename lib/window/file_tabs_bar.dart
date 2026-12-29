@@ -6,8 +6,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:scopo/scopo.dart' show ListenableSelector;
 
 import '../app/action_log.dart';
+import '../app/app_scope.dart' show Same;
 import '../console/console_link.dart'
     show
         consoleLinkIsImage,
@@ -26,6 +28,7 @@ import '../console/drawer_line.dart'
         DrawerMenuBuilder,
         drawerLineColours;
 import '../console/drawer_menu.dart' show drawerMenuOf, drawerPaint;
+import '../console/held_view_tabs.dart';
 import '../core/platform/platform_keys.dart';
 import '../highlight/code_tones.dart' show codeLanguageOfPath;
 import '../highlight/tla_symbols.dart' show codeHasSymbols;
@@ -132,10 +135,10 @@ class FileTabsBar extends StatelessWidget {
   /// over the page.
   final List<FileTabsPage> pages;
 
-  /// What the tab of the page shown has at the bar's right, where a file's
-  /// look stands: the button of the views of the tasks in progress (task
-  /// 532). Not under a file.
-  final Widget? pageAction;
+  /// What the tab shown has at the bar's right, where a file's look stands:
+  /// the tabs of the views of the tasks in progress, and of those over the
+  /// Conversation (tasks 532, 567, 619). Not under a file.
+  final HeldViewTabs? pageAction;
 
   /// The tab's path of the tracker's item whose [page] it is (task 125):
   /// its first tab wears the item's block's colour, names it in its
@@ -235,6 +238,11 @@ class FileTabsBar extends StatelessWidget {
   /// one is read there between the fades (task 577).
   static const least = 96.0;
 
+  /// The least a pinned tab's words are cut to for the tabs that scroll, in
+  /// points: the start of the word and its «…» (task 619). At any font size:
+  /// more of it would leave those none.
+  static const leastWords = 34.0;
+
   /// The width of the fade at an edge of the strip past which more tabs
   /// stand, in points (task 238, «Вид», 3); a tab shown is brought that far
   /// clear of it where the strip has the room.
@@ -304,9 +312,47 @@ class FileTabsBar extends StatelessWidget {
     // An item's tab follows its kind, title, stage and block as the tracker
     // lists them, or its archive.
     if (tracker == null) return _bar(context);
-    return ListenableBuilder(
+    return ListenableSelector(
       listenable: tracker,
-      builder: (context, _) => _bar(context),
+      selector: (tracker) => itemsShown(context, tabs, item, tracker),
+      builder: (context, _, _, _) => _bar(context),
+    );
+  }
+
+  /// What the tabs of the tracker's items among [tabs], and of [item], whose
+  /// page it is, say of them, compared by `==`: the number, the fields, the
+  /// tip, the kind they are gathered by and the colour of the block.
+  static Object itemsShown(
+    BuildContext context,
+    FileTabs tabs,
+    String? item,
+    TrackerBook? tracker,
+  ) {
+    final words = AppLocalizations.of(context)!;
+    return Same([
+      for (final MapEntry(key: group, value: paths) in partsOf(
+        tabs,
+        tracker,
+      ).entries)
+        for (final path in paths)
+          if (isTrackerTab(path)) (group, _said(context, words, tracker, path)),
+      if (item != null) _said(context, words, tracker, item),
+    ]);
+  }
+
+  static Object _said(
+    BuildContext context,
+    AppLocalizations words,
+    TrackerBook? tracker,
+    String path,
+  ) {
+    final paint = trackerItemPaint(context, tracker, path);
+    return (
+      number: trackerTabNumber(words, tracker, path),
+      fields: trackerTabFields(words, tracker, path),
+      tip: trackerTabTip(words, tracker, path),
+      hue: paint.hue,
+      step: paint.step,
     );
   }
 
@@ -413,10 +459,12 @@ class FileTabsBar extends StatelessWidget {
     );
     // The whole width, the tabs from its left edge: the owner's word of
     // 2026-11-10 «табы прижми влево».
-    Widget row(double? longest) {
+    Widget row(double? longest, {bool tight = false}) {
+      // An item's page is cut by its fields alone.
+      final own = item == null ? longest : null;
       // A page's tab cut says its whole name in a tooltip.
       Widget named(String label, Widget tab) =>
-          longest == null ? tab : Tooltip(message: label, child: tab);
+          own == null ? tab : Tooltip(message: label, child: tab);
       return Row(
         children: [
           if (item == null)
@@ -441,17 +489,21 @@ class FileTabsBar extends StatelessWidget {
               ),
             ),
           if (conversation)
-            _Tab(
-              key: const ValueKey('file-tab-history'),
-              label: words.viewHistory,
-              shown: shown == null && conversationShown,
-              colours: history,
-              conversation: true,
-              menu: conversationMenu,
-              onPressed: () {
-                act(const Act(OwnerAction.tabOpen, what: ActOf.conversation));
-                onConversation?.call();
-              },
+            named(
+              words.viewHistory,
+              _Tab(
+                key: const ValueKey('file-tab-history'),
+                label: words.viewHistory,
+                longest: own,
+                shown: shown == null && conversationShown,
+                colours: history,
+                conversation: true,
+                menu: conversationMenu,
+                onPressed: () {
+                  act(const Act(OwnerAction.tabOpen, what: ActOf.conversation));
+                  onConversation?.call();
+                },
+              ),
             ),
           Expanded(
             child: LayoutBuilder(
@@ -460,8 +512,8 @@ class FileTabsBar extends StatelessWidget {
           ),
           if (pageAction case final action? when shown == null)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: action,
+              padding: const EdgeInsets.only(left: FileTabsBar.apart),
+              child: action.drawn(tight: tight),
             ),
           // How the file shown is drawn, at the bar's right: its text, the
           // look a tab opens in, or its source, the design's «переключатель
@@ -494,18 +546,17 @@ class FileTabsBar extends StatelessWidget {
       width: double.infinity,
       alignment: Alignment.centerLeft,
       color: scheme.surfaceContainer,
-      child: pages.isEmpty && fields == null
-          ? row(null)
-          : LayoutBuilder(
-              builder: (context, box) {
-                final named = [for (final each in looks) each.label];
-                return row(
-                  fields == null
-                      ? _pagesCap(context, box.maxWidth, named)
-                      : _fieldsRoom(context, box.maxWidth, named),
-                );
-              },
-            ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final free = _freeOf(context, box.maxWidth, [
+            for (final each in looks) each.label,
+          ]);
+          final (:longest, :tight) = item == null
+              ? _pinned(context, free)
+              : _itemPinned(context, free, fields);
+          return row(longest, tight: tight);
+        },
+      ),
     );
     // The colours of the tab shown, the line's under the bar.
     final DrawerLineColours? shownColours = switch (shown) {
@@ -528,57 +579,89 @@ class FileTabsBar extends StatelessWidget {
     );
   }
 
-  /// The widest the names of the page's own tabs stand in a bar [width]
-  /// wide, in points; null where they stand whole. They are never fewer, so
-  /// in a narrow centre they are cut to leave the tabs that scroll their
-  /// [FileTabsBar.least] room, and the [looks] of the one shown the whole of
-  /// theirs.
-  double? _pagesCap(BuildContext context, double width, List<String> looks) {
-    final measure = _measurer(context);
-    TabWidth own(String label) => (cut: measure(label), kept: _Tab.padding * 2);
-    return tabsCap(_fixedRoom(context, width, looks), [
-      own(page ?? AppLocalizations.of(context)!.fileTabConsole),
-      for (final each in pages) own(each.label),
-    ]);
-  }
-
-  /// The room the important fields of the item whose page this is have on
-  /// its tab, the first of a bar [width] wide, in points, its number and its
-  /// close whole: like a page's own tabs it does not scroll, and leaves the
-  /// others theirs (task 599).
-  double _fieldsRoom(BuildContext context, double width, List<String> looks) {
+  /// How the tabs that do not scroll stand in [free] points of the bar, a
+  /// console's and its Conversation's, a page's own: the widest their names
+  /// are, null where they stand whole, and whether the tabs of the views are
+  /// tight. One rule for every page (task 619), each step where the one before
+  /// is not enough: the views give up the room round their signs; the names
+  /// are cut, down to [FileTabsBar.leastWords]; the tabs that scroll get less
+  /// than [FileTabsBar.least]. The bar never runs past its edge: with no room
+  /// even so, the names are cut further.
+  ({double? longest, bool tight}) _pinned(BuildContext context, double free) {
     final words = AppLocalizations.of(context)!;
     final measure = _measurer(context);
-    var room = _fixedRoom(context, width, looks);
-    if (conversation) room -= measure(words.viewHistory) + _Tab.padding * 2;
-    return math.max(
-      0,
-      room -
-          measure(trackerTabNumber(words, tracker, item!)) -
-          (onClosePage == null
-              ? _Tab.padding * 2
-              : _Tab.closedPadding(context)),
+    TabWidth own(String label, {bool closes = false}) => (
+      cut: measure(label),
+      kept: closes ? _Tab.closedPadding(context) : _Tab.padding * 2,
+    );
+    final pinned = [
+      own(page ?? words.fileTabConsole, closes: onClosePage != null),
+      for (final each in pages) own(each.label),
+      if (conversation) own(words.viewHistory),
+    ];
+    final strip = _stripLeast;
+    double? cap(double strip, {required bool tight}) =>
+        tabsCap(free - _viewsWidth(context, tight: tight) - strip, pinned);
+    if (cap(strip, tight: false) == null) return (longest: null, tight: false);
+    final tight = _viewsShown;
+    final cut = cap(strip, tight: tight);
+    if (cut == null || cut >= FileTabsBar.leastWords) {
+      return (longest: cut, tight: tight);
+    }
+    final most = cap(math.min(strip, FileTabsBar.apart), tight: tight);
+    return (
+      longest: math.min(FileTabsBar.leastWords, most ?? double.infinity),
+      tight: tight,
     );
   }
 
-  /// What a bar [width] wide leaves the tabs that do not scroll: without the
-  /// [looks], the page's button and the [FileTabsBar.least] of the strip.
-  double _fixedRoom(BuildContext context, double width, List<String> looks) {
+  /// [_pinned] of the bar over an item's page: its number and its close stand
+  /// whole, and what is cut is its important [fields]. Like a page's own tabs
+  /// it does not scroll, and leaves the others theirs (task 599).
+  ({double? longest, bool tight}) _itemPinned(
+    BuildContext context,
+    double free,
+    String? fields,
+  ) {
+    final words = AppLocalizations.of(context)!;
     final measure = _measurer(context);
-    var room = width;
-    if (looks.isNotEmpty) {
-      room -= FileTabsBar.apart;
-      for (final label in looks) {
-        room -= measure(label) + _Tab.padding * 2;
-      }
+    var room =
+        free -
+        _stripLeast -
+        measure(trackerTabNumber(words, tracker, item!)) -
+        (onClosePage == null ? _Tab.padding * 2 : _Tab.closedPadding(context));
+    if (conversation) room -= measure(words.viewHistory) + _Tab.padding * 2;
+    final whole = fields == null ? 0.0 : measure(' $fields');
+    final tight =
+        _viewsShown && room - _viewsWidth(context, tight: false) < whole;
+    if (fields == null) return (longest: null, tight: tight);
+    return (
+      longest: math.max(0, room - _viewsWidth(context, tight: tight)),
+      tight: tight,
+    );
+  }
+
+  /// Whether the tabs of the views stand in the bar: not under a file.
+  bool get _viewsShown => pageAction != null && tabs.shown == null;
+
+  /// How wide the tabs of the views are, with the room before them.
+  double _viewsWidth(BuildContext context, {required bool tight}) => _viewsShown
+      ? FileTabsBar.apart + HeldViewTabs.widthOf(context, tight: tight)
+      : 0;
+
+  /// The room kept for the tabs that scroll, one to be read among them.
+  double get _stripLeast =>
+      tabs.files.isEmpty ? 0 : FileTabsBar.apart + FileTabsBar.least;
+
+  /// What a bar [width] wide has without the [looks] of the file shown.
+  double _freeOf(BuildContext context, double width, List<String> looks) {
+    if (looks.isEmpty) return width;
+    final measure = _measurer(context);
+    var free = width - FileTabsBar.apart;
+    for (final label in looks) {
+      free -= measure(label) + _Tab.padding * 2;
     }
-    // The button of the page's tab, with the room round it.
-    if (pageAction != null && tabs.shown == null) {
-      room -= WindowMeasure.of(context)(BlockAction.size.width) + 16;
-    }
-    // The tabs that scroll, with room for one to be read among them.
-    if (tabs.files.isNotEmpty) room -= FileTabsBar.apart + FileTabsBar.least;
-    return room;
+    return free;
   }
 
   /// The colours of the tracker's item [path]'s tab: its block's

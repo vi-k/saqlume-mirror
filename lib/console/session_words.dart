@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:scopo/scopo.dart' show ListenableSelector;
 
 import '../app/formatting.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
@@ -72,15 +73,15 @@ final class SessionWordsField extends StatelessWidget {
   /// without it.
   final WordsSelection? selection;
 
-  /// Rebuilt as [held] changes: the tracker read anew, a task taken or let
-  /// go. Of one shape with tasks held or none: another would mount the
+  /// Rebuilt as the words of [held] change: a task taken or let go. Its board
+  /// hears of the rest itself ([HeldTasks.board]). Of one shape with tasks held or none: another would mount the
   /// field's selection anew, and the console's Command-C would copy the
   /// words chosen in the one gone ([WordsSelection]).
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => ListenableSelector(
     listenable: held ?? const _NoTasks(),
-    builder: (context, _) {
-      final board = held?.said ?? '';
+    selector: (_) => held?.said ?? '',
+    builder: (context, _, board, _) {
       final brightness = Theme.of(context).brightness;
       return ColoredBox(
         key: const ValueKey('session-words'),
@@ -92,13 +93,17 @@ final class SessionWordsField extends StatelessWidget {
           said: board,
           child: SizedBox(
             width: double.infinity,
-            // In the mock's room ([HeldMeasures.inset]) but none under it,
-            // where the Conversation's rule stands.
+            // In the mock's room ([HeldMeasures.inset]), as much under the
+            // plates as over them: «под плашкой задачи/эпика не хватает
+            // воздуха», and of six points, «отступ теперь большой. сделай
+            // как сверху» (the owner, 2026-12-29).
             child: board.isEmpty
                 ? const SizedBox.shrink()
                 : held?.board(
                     context,
-                    padding: HeldMeasures.inset.copyWith(bottom: 0),
+                    padding: HeldMeasures.inset.copyWith(
+                      bottom: HeldMeasures.inset.top,
+                    ),
                   ),
           ),
         ),
@@ -193,7 +198,8 @@ typedef ClosedTask = ({
 /// closed, for its summary to name first; told when they may have changed.
 abstract interface class HeldTasks implements Listenable {
   /// The board they stand on, the one of the tab «In progress»
-  /// (`TrackerBoard`, task 567), [padding] round it.
+  /// (`TrackerBoard`, task 567), [padding] round it. It builds itself again as
+  /// what stands on it changes: it is asked for only as [said] does.
   Widget board(BuildContext context, {required EdgeInsets padding});
 
   /// The words of the board that may be chosen, and its view, as one string:

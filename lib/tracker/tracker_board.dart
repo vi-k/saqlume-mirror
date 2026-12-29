@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../app/formatting.dart' show formatTimeNear;
 import '../console/held_plates.dart';
-import '../console/held_view.dart';
+import '../core/model/held_view.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
@@ -15,6 +15,7 @@ import 'tracker_done.dart';
 import 'tracker_epic_tasks.dart';
 import 'tracker_filter.dart';
 import 'tracker_model.dart';
+import 'tracker_plate_turns.dart';
 import 'tracker_row_entries.dart';
 
 /// What the board shows of the tracker of one project: [places], the epics
@@ -101,6 +102,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
   /// while it stands here, so that a turn of the view does not read it
   /// again.
   final _stages = <String, Map<String, GlobalKey>>{};
+  final _turns = TrackerPlateTurns();
 
   /// When what is done reads otherwise ([trackerDoneTurns]).
   DateTime? _turnsAt;
@@ -130,6 +132,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
     _stages.removeWhere(
       (project, _) => !parts.any((part) => part.project == project),
     );
+    _turns.begin();
     final drawn = [
       for (final part in parts)
         (
@@ -145,6 +148,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
             onAddress: widget.onAddress,
             steps: part.steps,
             stages: _stages[part.project] ??= {},
+            turns: _turns,
           ),
         ),
     ];
@@ -160,10 +164,13 @@ class _TrackerBoardState extends State<TrackerBoard> {
       ),
       now,
     );
-    final rows = [
+    final open = [
       if (parts.every((part) => part.places.isEmpty)) ?widget.none,
       ..._places(drawn),
-      ..._done(context, done, now, [
+    ];
+    final rows = [
+      ...open,
+      ..._done(context, done, now, isFirst: open.isEmpty, [
         for (final (part: _, :plates) in drawn)
           ?plates.archiveProblem(named: drawn.length > 1),
       ]),
@@ -182,9 +189,9 @@ class _TrackerBoardState extends State<TrackerBoard> {
     List<({TrackerBoardPart part, TrackerPlates plates})> drawn,
   ) {
     final rows = <Widget>[];
-    var tasks = <Widget>[];
+    var tasks = <TrackerPlate>[];
     void lay() {
-      rows.addAll(drawn.first.plates.laid(tasks));
+      rows.addAll(drawn.first.plates.laid(tasks, apart: _apart));
       tasks = [];
     }
 
@@ -209,6 +216,10 @@ class _TrackerBoardState extends State<TrackerBoard> {
     return byNumber != 0 ? byNumber : a.item.folder.compareTo(b.item.folder);
   }
 
+  /// How far apart the rows stand, and round an epic.
+  static const _apart = 6.0;
+  static const _apartEpic = 8.0;
+
   /// [rows] one under another, a little wider apart than an epic's tasks,
   /// and wider yet round an epic.
   Widget _spaced(List<Widget> rows) => Column(
@@ -219,8 +230,8 @@ class _TrackerBoardState extends State<TrackerBoard> {
         if (index > 0)
           SizedBox(
             height: row is HeldItemSection || rows[index - 1] is HeldItemSection
-                ? 8
-                : 6,
+                ? _apartEpic
+                : _apart,
           ),
         row,
       ],
@@ -250,8 +261,9 @@ class _TrackerBoardState extends State<TrackerBoard> {
     BuildContext context,
     List<({TrackerPlates plates, TrackerDone done})> done,
     DateTime now,
-    List<Widget> problems,
-  ) {
+    List<Widget> problems, {
+    required bool isFirst,
+  }) {
     final words = AppLocalizations.of(context)!;
     final hasRow = trackerDoneHasRow(widget.parts, kept: widget.doneKept);
     final folded = hasRow && widget.doneFolded;
@@ -278,13 +290,33 @@ class _TrackerBoardState extends State<TrackerBoard> {
       ...problems,
       if (!folded && done.isNotEmpty)
         ...done.first.plates.laid([
-          for (final (:plates, done: each) in done)
-            each.item.isEpic && widget.view != HeldView.line
-                ? _doneEpic(plates, each, now)
-                : plates.donePlate(each, at: _when(words, each, now)),
-        ]),
+          for (final (index, (:plates, done: each)) in done.indexed)
+            if (widget.view == HeldView.line)
+              plates.donePlate(each)
+            else
+              _wider(
+                each.item.isEpic
+                    ? _doneEpic(plates, each, now)
+                    : plates.donePlate(each, at: _when(words, each, now)),
+                index > 0
+                    ? each.item.isEpic || done[index - 1].done.item.isEpic
+                    : each.item.isEpic &&
+                          !(isFirst && !hasRow && problems.isEmpty),
+              ),
+        ], apart: _apart),
     ];
   }
+
+  /// [plate] with the more room over it an epic has round it, when [wider].
+  static TrackerPlate _wider(TrackerPlate plate, bool wider) => (
+    item: plate.item,
+    plate: wider
+        ? Padding(
+            padding: const EdgeInsets.only(top: _apartEpic - _apart),
+            child: plate.plate,
+          )
+        : plate.plate,
+  );
 
   static String? _when(
     AppLocalizations words,
@@ -296,22 +328,26 @@ class _TrackerBoardState extends State<TrackerBoard> {
   };
 
   /// An epic closed: its section with no task, which are in its tab.
-  Widget _doneEpic(TrackerPlates plates, TrackerDone done, DateTime now) {
+  TrackerPlate _doneEpic(TrackerPlates plates, TrackerDone done, DateTime now) {
     const block = CompactBlockKind.trackerArchive;
     final paint = blockPaint(context, block);
-    return HeldItemSection(
-      plates.held(done.item, block: block, row: done.row),
-      paint: paint,
-      view: widget.view,
-      stagesShown: false,
-      beside: [
-        if (_when(plates.words, done, now) case final at?)
-          plates.closedAt(
-            done,
-            at,
-            heldSectionColours(plates.theme, paint).words,
-          ),
-      ],
+    final keyed = plates.held(done.item, block: block, row: done.row);
+    return (
+      item: keyed.stages,
+      plate: HeldItemSection(
+        keyed,
+        paint: paint,
+        view: widget.view,
+        stagesShown: false,
+        beside: [
+          if (_when(plates.words, done, now) case final at?)
+            plates.closedAt(
+              done,
+              at,
+              heldSectionColours(plates.theme, paint).words,
+            ),
+        ],
+      ),
     );
   }
 }

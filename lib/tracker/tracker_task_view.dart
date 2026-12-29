@@ -4220,10 +4220,12 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                       paint: paint,
                       shown: _epicTab ?? TrackerEpicTab.tasks,
                       waits: _waitsHere(task),
-                      view: widget.tasksPage.view,
+                      view: widget.tasksPage.epicViewIn(
+                        WindowValues.of(context),
+                      ),
                       onTab: (tab) => _pressEpicTab(task, tab),
                       onView: (view) => widget.onTasksPage?.call(
-                        (page) => page.copyWith(view: view),
+                        (page) => page.copyWith(epicView: view),
                       ),
                     ),
                   ],

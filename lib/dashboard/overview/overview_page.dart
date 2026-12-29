@@ -29,6 +29,21 @@ class OverviewPage extends StatefulWidget {
 
   final AppController controller;
 
+  /// What the page draws of [controller], compared by `==`: the readings,
+  /// new at every snapshot, which is what the page is for, how old they are
+  /// in words, the charts, and the place it is opened at.
+  static Object shownOf(BuildContext context, AppController controller) => (
+    snapshot: controller.snapshot,
+    age: formatAge(
+      AppLocalizations.of(context)!,
+      controller.snapshotAge ?? Duration.zero,
+    ),
+    charts: controller.chartsDrawnFrom,
+    bands: controller.loadBands,
+    anchor: controller.anchor,
+    asks: controller.pageAsks,
+  );
+
   @override
   State<OverviewPage> createState() => _OverviewPageState();
 }

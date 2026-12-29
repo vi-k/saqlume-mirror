@@ -26,7 +26,7 @@ extension SettingCatalog {
         "routines": "how late a routine turns yellow and calls, what is kept of its runs",
         "runs": "what counts as a heavy run and as a busy computer, how long a stop may take",
         "sessions": "how long to wait for a session to go or start; the check of its language",
-        "tracker": "warnings of an unsaved tracker, how long closed tasks and drafts stay",
+        "tracker": "how tasks are first drawn, warnings of an unsaved tracker, how long closed tasks and drafts stay",
         "window": "least and greatest sizes of the window and its sides",
         "worktrees": "how long a quiet one counts as new",
     ]
@@ -63,12 +63,15 @@ extension SettingCatalog {
     }
 
     private static func choice(
-        _ key: String, brief: String, _ what: String, _ options: [String], byDefault: String
+        _ key: String, brief: String, _ what: String, _ options: [String], byDefault: String, folded: Bool = false
     ) -> SettingSpec {
         SettingSpec(
             key: key, brief: brief, what: what, unit: nil, applies: .atOnce, kind: { _ in .choice(options) },
-            byDefault: { _ in .text(byDefault) })
+            byDefault: { _ in .text(byDefault) }, folded: folded)
     }
+
+    /// How tasks may be drawn: the window's `HeldView`.
+    private static let taskViews = ["full", "compact", "line"]
 
     private static let consoles: [SettingSpec] = [
         value(
@@ -264,6 +267,25 @@ extension SettingCatalog {
                 + "last 30 days, or all.",
             unit: nil, applies: .toNewOnes("the next time they are opened"),
             kind: { _ in .choice(["7_days", "30_days", "all"]) }, byDefault: { _ in .text("30_days") }, folded: true),
+        choice(
+            "tracker.view_in_conversation", brief: "how the tasks over a Conversation are drawn at first",
+            "How the tasks at the top of a session's Conversation are drawn until the owner chooses a view there by "
+                + "its tabs: full, each with its stages under it; compact, each in one line; line, one after another "
+                + "in a line; or by_tasks, full where there is no epic nor release among them and compact with one. "
+                + "A Conversation whose view the owner chose keeps it.",
+            ["by_tasks"] + taskViews, byDefault: "by_tasks", folded: true),
+        choice(
+            "tracker.view_in_progress", brief: "how the tasks of In progress are drawn at first",
+            "How the tasks on the tab In progress of a project's page are drawn until the owner chooses a view there "
+                + "by its tabs: full, each with its stages under it; compact, each in one line; or line, one after "
+                + "another in a line. A project whose view the owner chose keeps it.",
+            taskViews, byDefault: "compact", folded: true),
+        choice(
+            "tracker.view_in_epic", brief: "how the tasks on an epic's page are drawn at first",
+            "How the tasks on an epic's page are drawn until the owner chooses a view there by its tabs: full, each "
+                + "with its stages under it; compact, each in one line; or line, one after another in a line. The "
+                + "epics of a project whose view the owner chose on one of them keep it.",
+            taskViews, byDefault: "compact", folded: true),
     ]
 
     private static let sessionsAndAgents: [SettingSpec] = [

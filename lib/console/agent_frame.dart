@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:scopo/scopo.dart' show ListenableSelector;
 import 'package:xterm2/xterm.dart';
 
 import '../app/action_log.dart';
@@ -718,9 +719,10 @@ final class _AgentFrameState extends State<AgentFrame> {
           // and the header stuck over it has a line of its own
           // ([ConversationPins]): «сводка пусть отделяется полосой от
           // шапки, где эпик и задача» (the owner, 2026-12-29).
-          ListenableBuilder(
+          ListenableSelector(
             listenable: Listenable.merge([slot.held]),
-            builder: (context, _) => (slot.held?.said ?? '').isEmpty
+            selector: (_) => (slot.held?.said ?? '').isEmpty,
+            builder: (context, _, none, _) => none
                 ? const SizedBox.shrink()
                 : SizedBox(
                     key: const ValueKey('history-summary-rule'),

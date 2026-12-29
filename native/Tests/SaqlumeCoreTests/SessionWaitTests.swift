@@ -50,6 +50,20 @@ final class SessionWaitTests: XCTestCase {
         XCTAssertNil(state.word)
     }
 
+    /// A session that may be ended waits for nothing it named before, not
+    /// even once the guard takes back a `Stop` heard late (task 621).
+    func testTheEndOfTheWorkTakesTheWordForGood() {
+        var state = waiting()
+        state.finished(at: at(25))
+        XCTAssertNil(state.word)
+        state.sentBack(at: at(20))
+        XCTAssertNil(state.word)
+
+        var later = waiting()
+        later.finished(at: at(5))
+        XCTAssertEqual(later.word?.what, "сборка", "said after it")
+    }
+
     /// The word passed to the helper before the message it answers is heard.
     func testTheOrderIsTheMomentsNotTheComing() {
         var state = SessionWaitState(touchedAt: at(0))

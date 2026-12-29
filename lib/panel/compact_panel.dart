@@ -1973,7 +1973,11 @@ class _CompactPanelState extends State<CompactPanel>
       unread: controller.registrationUnread,
       stale: controller.isStale,
       silence: controller.helperSilence,
-      heard: controller.helperLastHeard,
+      // For the strip of the silence alone: it is new in every snapshot, and
+      // selected always it built the whole side again for each (#615).
+      heard: controller.helperSilence == null
+          ? null
+          : controller.helperLastHeard,
       connected: controller.isConnected,
       // The block that stands only while there is something in it: see
       // [_shows].

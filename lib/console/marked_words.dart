@@ -8,7 +8,7 @@ import '../core/model/picker_questions.dart';
 import '../core/platform/platform_keys.dart';
 import '../markdown/md_doc.dart';
 import '../markdown/md_glyphs.dart' show MdPaint, codeToneColour;
-import '../markdown/md_grid_view.dart' show mdLinkPath;
+import '../markdown/md_grid_view.dart' show MdGridView, mdLinkPath;
 import '../markdown/md_inline.dart' show MdInk, mdRuns;
 import '../markdown/md_layout.dart';
 import '../shared/whole_commands.dart';
@@ -31,6 +31,8 @@ final class MarkedLinks extends StatefulWidget {
     required this.links,
     required this.folder,
     this.held,
+    this.ownsAddress,
+    this.onAddress,
     required this.builder,
   });
 
@@ -46,6 +48,14 @@ final class MarkedLinks extends StatefulWidget {
   /// [folder] alone, and the task's `requirements.md` did not open (task
   /// 226).
   final HeldTasks? held;
+
+  /// Whether a link's address is its owner's to open: a Command-click on it
+  /// calls [onAddress], as on History's page ([MdGridView.ownsAddress]). A
+  /// tracker's `#12`.
+  final bool Function(String address)? ownsAddress;
+
+  /// Opens an address [ownsAddress] took.
+  final ValueChanged<String>? onAddress;
 
   /// The text, the link [pointed] at underlined ([markedSpan]).
   final Widget Function(int? pointed) builder;
@@ -192,8 +202,22 @@ final class _MarkedLinksState extends State<MarkedLinks> {
     return (files: files, target: target, codes: codes);
   }
 
-  /// Opens what the unit under [global] names ([_namedAt]).
+  /// The address of the link under [global] that is its owner's to open
+  /// ([MarkedLinks.ownsAddress]); null on any other word.
+  String? _ownedAt(Offset global) {
+    final unit = _unitUnder(global);
+    final link = unit == null ? -1 : widget.text.linkOf[unit];
+    if (link < 0) return null;
+    final written = widget.text.targets[link];
+    return widget.ownsAddress?.call(written) ?? false ? written : null;
+  }
+
+  /// Opens what the unit under [global] names ([_ownedAt], [_namedAt]).
   void _open(Offset global) {
+    if (_ownedAt(global) case final address?) {
+      widget.onAddress?.call(address);
+      return;
+    }
     switch (_namedAt(global)) {
       case null:
         return;
@@ -210,6 +234,8 @@ final class _MarkedLinksState extends State<MarkedLinks> {
   /// them have. The field offered no menu of a file (task 310). True when
   /// the press is the menu's.
   bool _offer(Offset global) {
+    // No file: its menu is the selection's.
+    if (_ownedAt(global) != null) return false;
     final named = _namedAt(global);
     if (named == null) return false;
     final taken = named.files.offer(
@@ -421,7 +447,10 @@ typedef MarkedWords = ({
 /// в claude» (the owner, 2026-11-11). A line break stays a line break,
 /// where a file makes it a space: the owner's message keeps the lines he
 /// typed.
-MarkedWords markedWords(String source, int columns) {
+///
+/// The tasks' numbers and the routines' keys [numbers] knows are links, as
+/// on the Conversation's page.
+MarkedWords markedWords(String source, int columns, {MdNumberLinks? numbers}) {
   // A picker answer's questions in their own colour: «в истории и сводке
   // в строке после пикера сделай вопрос со стрелкой другим цветом» (the
   // owner, 2026-11-13). Each «question: answer», the pairs a quiet «; »
@@ -432,7 +461,7 @@ MarkedWords markedWords(String source, int columns) {
     unmarkQuestions(pickerColons(source.replaceAll(_lineBreak, '  \n'))),
     lineBreak: _pickerJoint,
   );
-  final doc = MdDoc.parse(said.text);
+  final doc = MdDoc.parse(said.text, numbers: numbers);
   final layout = MdLayout(doc, look: MdLook.text, columns: columns);
   bool asked(int source) => said.questions.any(
     (question) => source >= question.start && source < question.end,
@@ -458,7 +487,7 @@ MarkedWords markedWords(String source, int columns) {
   final linkOf = <int>[];
   final targets = <String>[];
   // A link by its node and its run there: its number in [targets].
-  final numbers = <(int, int), int>{};
+  final places = <(int, int), int>{};
   void add(String words, List<int> wordInks, [List<int>? wordLinks]) {
     if (text.isNotEmpty || inks.isNotEmpty) {
       text.write('\n');
@@ -476,7 +505,7 @@ MarkedWords markedWords(String source, int columns) {
     for (final (index, run) in mdRuns(doc, node).indexed) {
       final target = run.target;
       if (target == null || !run.sources.contains(source)) continue;
-      return numbers[(node, index)] ??= (targets..add(target)).length - 1;
+      return places[(node, index)] ??= (targets..add(target)).length - 1;
     }
     return -1;
   }

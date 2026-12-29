@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/core/model/shortcut.dart';
 import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/core/platform/places.dart';
@@ -34,6 +35,11 @@ void main() {
         'default': SessionOpening.byDefault.name,
         'options': [for (final opening in SessionOpening.values) opening.name],
       },
+      for (final place in HeldPlace.values)
+        place.key: {
+          'default': place.byDefault?.name ?? HeldPlace.byTasks,
+          'options': place.options,
+        },
     }, fixture('window-values.json'));
   });
 
@@ -68,6 +74,9 @@ void main() {
       'tracker.analytics_period': 'all',
       'window.density': 'tight',
       'sessions.open_on': 'conversation',
+      'tracker.view_in_conversation': 'line',
+      'tracker.view_in_progress': 'full',
+      'tracker.view_in_epic': 'line',
       'keys.new_session': 'shift+cmd+f3',
       'keys.terminal': '',
     })!;
@@ -77,6 +86,9 @@ void main() {
     expect(values.analyticsPeriod, AnalyticsPeriod.all);
     expect(values.density, WindowDensity.tight);
     expect(values.sessionOpening, SessionOpening.conversation);
+    expect(values.conversationView, HeldView.line);
+    expect(values.workingView, HeldView.full);
+    expect(values.epicView, HeldView.line);
     expect(
       values.keys(WindowAction.newSession),
       const Shortcut('f3', shift: true, command: true),
@@ -94,6 +106,9 @@ void main() {
       'tracker.analytics_period': 'a_year',
       'window.density': 'airy',
       'sessions.open_on': 1,
+      'tracker.view_in_conversation': 'grid',
+      'tracker.view_in_progress': 'by_tasks',
+      'tracker.view_in_epic': 2,
       'keys.new_session': 'cmd+home',
       'keys.new_terminal': 5,
       'keys.of_later': 'cmd+l',
@@ -105,6 +120,9 @@ void main() {
     expect(values.analyticsPeriod, AnalyticsPeriod.month);
     expect(values.density, WindowDensity.usual);
     expect(values.sessionOpening, SessionOpening.console);
+    expect(values.conversationView, isNull);
+    expect(values.workingView, HeldView.compact);
+    expect(values.epicView, HeldView.compact);
     for (final action in [WindowAction.newSession, WindowAction.newTerminal]) {
       expect(values.keys(action), action.byDefault);
     }

@@ -9,7 +9,10 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/drawer_menu.dart';
+import 'package:saqlume/console/held_view_tabs.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/held_view.dart';
+import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
@@ -19,6 +22,7 @@ import 'package:saqlume/panel/blocks/section_colours.dart'
     show SectionHue, SectionPaint, defaultSectionPaint;
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/palette_strip.dart';
+import 'package:saqlume/shared/window_measure.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_model.dart' show trackerChangesTabPath;
@@ -69,6 +73,9 @@ void main() {
     double textScale = 1,
     Listenable? reveals,
     bool? changes,
+    HeldView? view,
+    int fontSize = 13,
+    Locale locale = const Locale('en'),
   }) async {
     moved.clear();
     looks.clear();
@@ -81,7 +88,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        locale: const Locale('en'),
+        locale: locale,
         localizationsDelegates: localizationDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) => MediaQuery.withClampedTextScaling(
@@ -95,31 +102,37 @@ void main() {
             child: _Chosen(
               start: chosen,
               blocks: blocks,
-              child: FileTabsBar(
-                tabs: tabs,
-                page: page,
-                pages: pages,
-                item: item,
-                tracker: tracker,
-                fleeting: fleeting,
-                onShow: pressed.add,
-                onMove: (path, to) => moved.add((path, to)),
-                onClose: closed.add,
-                // As the centre gives it: an item's page or a project's.
-                onClosePage: item != null || pageCloses
-                    ? () => pagesClosed++
-                    : null,
-                onEdit: (_) {},
-                onReveal: (_) {},
-                onBrowse: browsed.add,
-                home: home,
-                onLook: looks.add,
-                changes: changes,
-                conversation: conversation,
-                conversationShown: conversationShown,
-                onConversation: () => pressed.add(_conversation),
-                conversationMenu: conversationMenu,
-                reveals: reveals,
+              child: WindowMeasured(
+                values: WindowValues.fromJson({'window.font_size': fontSize})!,
+                child: FileTabsBar(
+                  pageAction: view == null
+                      ? null
+                      : HeldViewTabs(view: view, onView: (_) {}),
+                  tabs: tabs,
+                  page: page,
+                  pages: pages,
+                  item: item,
+                  tracker: tracker,
+                  fleeting: fleeting,
+                  onShow: pressed.add,
+                  onMove: (path, to) => moved.add((path, to)),
+                  onClose: closed.add,
+                  // As the centre gives it: an item's page or a project's.
+                  onClosePage: item != null || pageCloses
+                      ? () => pagesClosed++
+                      : null,
+                  onEdit: (_) {},
+                  onReveal: (_) {},
+                  onBrowse: browsed.add,
+                  home: home,
+                  onLook: looks.add,
+                  changes: changes,
+                  conversation: conversation,
+                  conversationShown: conversationShown,
+                  onConversation: () => pressed.add(_conversation),
+                  conversationMenu: conversationMenu,
+                  reveals: reveals,
+                ),
               ),
             ),
           ),
@@ -128,6 +141,107 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  // Task 619, and the review of its design: the views took the room of the
+  // tabs of the tasks over a Conversation, and of the names of a project's.
+  group('with the views of the tasks', () {
+    final strip = find.byKey(const ValueKey('file-tabs-strip'));
+    final views = find.byType(HeldViewTabs);
+
+    for (final (locale, project, working, analytics) in [
+      (const Locale('en'), 'Project', 'In progress · 2 waiting', 'Analytics'),
+      (const Locale('ru'), 'Проект', 'В работе · ждут 2', 'Аналитика'),
+    ]) {
+      for (final fontSize in [13, 18]) {
+        for (final conversation in [true, false]) {
+          testWidgets('${conversation ? 'a Conversation' : '«In progress»'} '
+              'keeps its tabs in a narrow bar, $locale at $fontSize', (
+            tester,
+          ) async {
+            for (final width in [320.0, 480.0, 900.0]) {
+              await show(
+                tester,
+                FileTabs(files: files),
+                width: width,
+                view: HeldView.compact,
+                fontSize: fontSize,
+                locale: locale,
+                conversation: conversation,
+                conversationShown: conversation,
+                page: conversation ? null : project,
+                pages: conversation
+                    ? const []
+                    : [
+                        for (final label in [working, analytics])
+                          (
+                            key: ValueKey(label),
+                            label: label,
+                            shown: label == working,
+                            what: ActOf.page,
+                            onShow: () {},
+                          ),
+                      ],
+              );
+              final reason = '$width';
+              expect(tester.takeException(), isNull, reason: reason);
+              expect(tester.getRect(views).right, width, reason: reason);
+              final words = AppLocalizations.of(tester.element(bar))!;
+              for (final label
+                  in conversation
+                      ? [words.fileTabConsole, words.viewHistory]
+                      : [project, working, analytics]) {
+                expect(
+                  tester.getSize(find.text(label)).width,
+                  greaterThanOrEqualTo(FileTabsBar.leastWords),
+                  reason: '$label at $reason',
+                );
+              }
+              expect(
+                tester.getSize(strip).width,
+                width < 480
+                    ? greaterThan(FileTabsBar.leastWords)
+                    : greaterThanOrEqualTo(FileTabsBar.least),
+                reason: reason,
+              );
+            }
+          });
+        }
+      }
+    }
+
+    testWidgets('they give up their room before a name is cut, and go under '
+        'a file', (tester) async {
+      Future<(double, bool)> at(double width) async {
+        await show(
+          tester,
+          FileTabs(files: files),
+          width: width,
+          view: HeldView.full,
+          conversation: true,
+          conversationShown: true,
+        );
+        return (
+          tester.getSize(views).width,
+          find.byTooltip('Conversation').evaluate().isNotEmpty,
+        );
+      }
+
+      final (wide, _) = await at(900);
+      final seen = <(double, bool)>[];
+      for (var width = 900.0; width >= 200; width -= 5) {
+        final now = await at(width);
+        expect(tester.takeException(), isNull, reason: '$width');
+        if (seen.isEmpty || seen.last != now) seen.add(now);
+      }
+      expect(seen, [(wide, false), (wide - 30, false), (wide - 30, true)]);
+      await show(
+        tester,
+        FileTabs(files: files, shown: files.first),
+        view: HeldView.full,
+      );
+      expect(views, findsNothing);
+    });
+  });
 
   /// The colour of the line under the tabs.
   Color lineOf(WidgetTester tester) => tester

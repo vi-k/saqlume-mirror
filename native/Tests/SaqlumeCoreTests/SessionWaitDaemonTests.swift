@@ -261,6 +261,80 @@ final class SessionWaitDaemonTests: XCTestCase {
         await world.running.runtime.shutdown()
     }
 
+    /// The owner's acceptance came in the middle of the turn that had said it
+    /// waits for it, and the session wrapped up in that same turn: it waits
+    /// for nothing, or the window would not ask whether to end it (task 621).
+    func testASessionThatMayBeEndedWaitsForNothingItNamedBefore() async throws {
+        for whom in ["owner", "own"] {
+            var world = try await world()
+            defer { world.fixture.remove() }
+            // The review keeps a word of its own work standing.
+            await world.running.daemon.hold(reviews: whom == "own" ? ["claude \(Self.session)"] : [])
+            let row = try await world.row()
+            _ = try await world.running.daemon.handle(
+                .setSessionOwn(.session(row.id), own: true), context: .inProcess)
+            // The helper hears the turn's beginning only of a session it
+            // knows to have the field.
+            try await world.say(nil)
+            try await world.hook("UserPromptSubmit", prompt: "покажи")
+            try await world.say(whom, "твою приёмку")
+            try await world.hook("UserPromptSubmit", prompt: "Saqlume: the owner closed the task")
+            try await world.say(nil)
+            // A line said with no `waiting` takes nothing away (task 529).
+            let said = await world.running.daemon.sessionSummaries.wait(vendor: .claude, ids: [Self.session])
+            XCTAssertEqual(said?.word?.what, "твою приёмку", whom)
+            world.fixture.clock.advance(by: 1)
+            let answer = try await world.running.daemon.handle(.readyToEnd, context: Self.caller).payload
+            XCTAssertEqual(answer["asks_owner"], .bool(true), whom)
+            try await world.hook("Stop")
+            await world.cycle()
+            let done = try await world.row()
+            XCTAssertNil(done.waiting, whom)
+            XCTAssertNotNil(done.summary?.readyToEndAt, whom)
+            await world.running.runtime.shutdown()
+
+            world.running = try await world.fixture.start()
+            let book = await world.running.daemon.sessionSummaries
+            let kept = try XCTUnwrap(book.wait(vendor: .claude, ids: [Self.session]), whom)
+            XCTAssertNil(kept.word, whom)
+            XCTAssertTrue(kept.knows, whom)
+            await world.running.runtime.shutdown()
+        }
+    }
+
+    /// What it names after it said it may be ended stands.
+    func testAWaitNamedAfterTheSessionMayBeEndedStands() async throws {
+        let world = try await world()
+        defer { world.fixture.remove() }
+        let row = try await world.row()
+        _ = try await world.running.daemon.handle(.setSessionOwn(.session(row.id), own: true), context: .inProcess)
+        try await world.say("owner", "твою приёмку")
+        world.fixture.clock.advance(by: 1)
+        _ = try await world.running.daemon.handle(.readyToEnd, context: Self.caller)
+        try await world.say("owner", "какой вариант взять")
+        try await world.hook("Stop")
+        await world.cycle()
+        let waiting = try await world.row()
+        XCTAssertEqual(waiting.waiting?.what, "какой вариант взять")
+        await world.running.runtime.shutdown()
+    }
+
+    /// A session told that the owner is not asked goes on, and so does its
+    /// wait.
+    func testASessionThatIsNotEndedStillWaits() async throws {
+        let world = try await world()
+        defer { world.fixture.remove() }
+        try await world.say("owner", "твою приёмку")
+        world.fixture.clock.advance(by: 1)
+        let answer = try await world.running.daemon.handle(.readyToEnd, context: Self.caller).payload
+        XCTAssertEqual(answer["asks_owner"], .bool(false))
+        try await world.hook("Stop")
+        await world.cycle()
+        let waiting = try await world.row()
+        XCTAssertEqual(waiting.waiting?.what, "твою приёмку")
+        await world.running.runtime.shutdown()
+    }
+
     /// The guard's half: the `Stop` as the bridge reads it goes with the
     /// question, and one reason asks for both fields of one call.
     func testTheGuardSendsATurnBackForAWordOfItsWait() throws {

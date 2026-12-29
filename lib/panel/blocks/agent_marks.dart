@@ -621,6 +621,21 @@ enum AgentSign {
   /// Before the machine's memory in the status bar under the window.
   memory,
 
+  /// The views of the tasks, their tabs' signs (task 619): «проработай значки.
+  /// сейчас они похожи друг на друга» (the owner, 2026-12-29). Each draws what
+  /// it shows. This one, a card in outline, a title and two stages in it: each
+  /// task in full.
+  heldFull,
+
+  /// Three thick rows, a short piece at the right of each, its stage: a task
+  /// in a line. Of the set the owner picked, made thicker by «второй -
+  /// потолще».
+  heldCompact,
+
+  /// Solid chips of different lengths in two lines: the tasks one after
+  /// another. Thinned by «третий значок - потоньше плашки».
+  heldLine,
+
   /// Three solid bars of different heights on one line: how much of the
   /// machine is taken. Before the name of the Load block (task 606).
   bars,
@@ -1908,6 +1923,35 @@ class _SignPainter extends CustomPainter {
   static const _memoryPins = [80.0, 100.0, 120.0, 160.0, 180.0, 200.0];
   static const _memoryPin = 22.0;
 
+  /// The card of [AgentSign.heldFull] and the lines in it: the left end, the
+  /// height and the right end of each, and how thick it is.
+  static final _heldCard = RRect.fromLTRBR(
+    67,
+    56,
+    213,
+    186,
+    const Radius.circular(26),
+  );
+  static const _heldCardLines = [
+    (102.0, 97.0, 144.0, 16.0),
+    (102.0, 143.0, 130.0, 22.0),
+    (164.0, 143.0, 178.0, 22.0),
+  ];
+
+  /// The rows of [AgentSign.heldCompact]: where each stands.
+  static const _heldRows = [67.0, 121.0, 175.0];
+
+  /// The chips of [AgentSign.heldLine].
+  static final _heldChips = [
+    for (final (left, top, right) in [
+      (60.0, 73.0, 120.0),
+      (138.0, 73.0, 220.0),
+      (60.0, 133.0, 142.0),
+      (160.0, 133.0, 220.0),
+    ])
+      RRect.fromLTRBR(left, top, right, top + 36, const Radius.circular(18)),
+  ];
+
   /// The bars of [AgentSign.bars]: where each stands and how high it is.
   static final _bars = [
     for (final (left, top) in [(66.0, 110.0), (120.0, 48.0), (174.0, 82.0)])
@@ -2829,6 +2873,21 @@ class _SignPainter extends CustomPainter {
           canvas.drawRRect(chip, _fill..blendMode = BlendMode.clear);
         }
         canvas.restore();
+      case AgentSign.heldFull:
+        canvas.drawRRect(_heldCard, _stroke(16));
+        for (final (left, y, right, thick) in _heldCardLines) {
+          canvas.drawLine(Offset(left, y), Offset(right, y), _stroke(thick));
+        }
+      case AgentSign.heldCompact:
+        for (final y in _heldRows) {
+          canvas
+            ..drawLine(Offset(72, y), Offset(148, y), _stroke(25))
+            ..drawLine(Offset(196, y), Offset(208, y), _stroke(25));
+        }
+      case AgentSign.heldLine:
+        for (final chip in _heldChips) {
+          canvas.drawRRect(chip, _fill);
+        }
       case AgentSign.bars:
         for (final bar in _bars) {
           canvas.drawRRect(bar, _fill);

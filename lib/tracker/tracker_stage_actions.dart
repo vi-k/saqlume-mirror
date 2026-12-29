@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/app_scope.dart' show Same;
 import '../app/formatting.dart' show formatDuration;
 import '../console/console_font.dart';
 import '../console/drawer_colour.dart' show historyPaint;
@@ -176,6 +177,38 @@ final class TrackerStageActions {
   /// ([TrackerItem.openComments]): said beside its acceptance, which they do
   /// not hold.
   final int openComments;
+
+  /// All of it, compared by `==`: what a list of offers built with these
+  /// draws of them.
+  Object get drawn => (
+    number: number,
+    accept: accept,
+    acceptStage: acceptStage,
+    byWord: byWord,
+    byNumber: byNumber,
+    phrase: phrase,
+    acceptedLast: acceptedLast,
+    returnTo: Same(returnTo),
+    stage: stage,
+    since: since,
+    names: Same(names),
+    publishes: publishes,
+    heldBack: heldBack,
+    composition: Same(composition),
+    unfinished: Same(unfinished),
+    over: over,
+    stop: stop,
+    moreTimeOnly: moreTimeOnly,
+    round: round,
+    rounds: rounds,
+    worked: worked,
+    limit: limit,
+    asked: Same(asked),
+    skip: skip,
+    advice: advice,
+    adviceReason: adviceReason,
+    openComments: openComments,
+  );
 
   /// [openComments] in words; null when nothing is accepted, or none is open.
   String? openCommentsSaid(AppLocalizations words) =>

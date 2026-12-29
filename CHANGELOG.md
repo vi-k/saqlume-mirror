@@ -10,6 +10,13 @@ and this project uses
 
 ### Added
 
+- **The views of tasks are tabs.** **In full**, **Compact** and **In a line**
+  stand side by side with new signs, the one shown lit, where one button went
+  round them: over a Conversation, on a project's **In Progress** and on an
+  epic's page. **In a line** is on all three now, and an epic's page and **In
+  Progress** each keep a view of their own. A session sets for you which view
+  each of the three starts with: ask it. With hundreds of tasks a press shows
+  at once: those in sight turn first.
 - **A session with no task offers to add one first.** Ask a session to change a
   project that has a tracker, and while it holds no open task it proposes,
   before its first edit, to take the task there is for it or to add one, with
@@ -1109,13 +1116,13 @@ and this project uses
   epic's colour. Each stage is a pill of its own: passed with a green tick,
   skipped with a red cross, the stage now solid, those ahead in a contour. The
   pill of a task's state on its plate is solid in the state's colour, so **IN
-  PROGRESS** and **WAITS FOR YOU** read on any colour. A button at the right of
-  the first band goes round three views: **Compact**, with the stages as small
-  cells, **In a line**, each task a short plate with its number, its important
-  fields and its stage now, and **In full**. A session starts in full while its
-  tasks are of no epic, and compact with an epic; the view you turn to is kept
-  for it. The tasks the session closed stand in a contour of the Archive's
-  colour, those of an epic in its section.
+  PROGRESS** and **WAITS FOR YOU** read on any colour. Three views are there,
+  each a tab with a sign at the right of the bar of tabs: **In full**,
+  **Compact**, with the stages as small cells, and **In a line**, each task a
+  short plate with its number, its important fields and its stage now. A
+  session starts in full while its tasks are of no epic, and compact with an
+  epic; the view you turn to is kept for it. The tasks the session closed stand
+  in a contour of the Archive's colour, those of an epic in its section.
 - **No grey on a coloured plate of the tracker.** At the top of the
   Conversation, in a task's tab and in the Tracker tab, everything quiet on a
   plate in a block's colour leans to that colour: the pills **OPEN**,
@@ -1379,6 +1386,10 @@ and this project uses
   of tasks that took a tenth of a second at a time. Now a scroll moves what is
   drawn already, and the plates are built again only when something on them
   changed.
+- **The window works less while sessions do.** Every word from the sessions,
+  several a second while they work, drew the whole centre of the window and
+  the side panels again, whatever stood there. Now a word draws only the part
+  it is about.
 - **The view turns with a stage's card open.** The card closes; it could fail
   over the plate that went.
 - **No Take on a device that does not run.** The card of a stopped simulator or

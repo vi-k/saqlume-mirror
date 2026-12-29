@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../app/app_scope.dart' show Same;
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdLook;
 import '../markdown/md_glyphs.dart' show timeColour;
@@ -518,7 +519,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
   @override
   void initState() {
     super.initState();
-    widget.offers.addListener(_changed);
+    widget.offers.addListener(_told);
     _focus.addListener(_keysMoved);
     _typing.addListener(_keysMoved);
     _answeredSends();
@@ -603,8 +604,8 @@ class _ConversationOffersState extends State<ConversationOffers> {
         old.offers.session != widget.offers.session;
     if (anew || old.place != widget.place) _ahead = null;
     if (!identical(old.offers, widget.offers)) {
-      old.offers.removeListener(_changed);
-      widget.offers.addListener(_changed);
+      old.offers.removeListener(_told);
+      widget.offers.addListener(_told);
       if (old.offers != widget.offers) _changed(building: true, anew: anew);
     }
     if (old.focusNode != widget.focusNode) {
@@ -626,7 +627,7 @@ class _ConversationOffersState extends State<ConversationOffers> {
     if (widget.heldFor case final row? when _offerBacks[row] == _takenBack) {
       _offerBacks.remove(row);
     }
-    widget.offers.removeListener(_changed);
+    widget.offers.removeListener(_told);
     _focus.removeListener(_keysMoved);
     _ownFocus?.dispose();
     _typing.dispose();
@@ -646,6 +647,20 @@ class _ConversationOffersState extends State<ConversationOffers> {
     }
     setState(() {});
   }
+
+  /// The offers may have changed: their source speaks at every word of any
+  /// tracker and of the sessions. The same as drawn, nothing is to be done;
+  /// an answer still on its way is looked for in them all the same.
+  void _told() {
+    if (!mounted) return;
+    if (_offerSends.isEmpty && _drawn(_visible) == _drawn(_was)) return;
+    _changed();
+  }
+
+  /// What the tabs of [offers] draw of them, compared by `==`: two offers are
+  /// equal whose stages were named anew.
+  static Object _drawn(List<SessionOffer> offers) =>
+      Same([for (final offer in offers) (offer, offer.actions?.drawn)]);
 
   /// The offers changed: a refusal of one gone goes with it; the tab shown
   /// gone, the one right of it is shown, or the last, and the one gone is

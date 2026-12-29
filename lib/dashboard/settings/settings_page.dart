@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:scopo/scopo.dart' show ListenableSelector;
 
 import '../../app/action_log.dart';
 import '../../app/app_controller.dart';
 import '../../app/app_dialog.dart';
+import '../../app/app_scope.dart' show Same;
 import '../../app/dashboard_section.dart';
 import '../../app/formatting.dart';
 import '../../console/console_fonts.dart';
@@ -114,6 +116,52 @@ class SettingsPage extends StatelessWidget {
   static const bool updatesAreOffered = !kReleaseMode;
 
   AppController get _controller => controller;
+
+  /// What the page and its cards draw of [controller], compared by `==`. The
+  /// code of a chat being linked, which goes by the snapshot's hour, is heard
+  /// of by its card.
+  static Object shownOf(AppController controller) => (
+    settings: controller.settings,
+    helper: controller.helperRegistration,
+    loginItem: controller.loginItemRegistration,
+    busy: controller.isBusy,
+    registering: controller.isRegisteringHelper,
+    changingLoginItem: controller.isChangingLoginItem,
+    telegram: controller.telegram,
+    knowsRules: controller.knowsRules,
+    rules: Same(controller.rules),
+    knowsHooks: controller.knowsHooks,
+    hooks: Same([
+      for (final hook in [...controller.hooks, ...controller.hookFolders])
+        (
+          hook,
+          controller.isInstallingHook(hook.vendor, folder: hook.place.folder),
+          controller.isRemovingHook(hook.vendor, folder: hook.place.folder),
+        ),
+      // Those with a row before the helper names any.
+      for (final vendor in hookInstallingVendors)
+        (
+          controller.isInstallingHook(vendor, folder: null),
+          controller.isRemovingHook(vendor, folder: null),
+        ),
+    ]),
+    folders: Same({
+      for (final session in controller.snapshot?.agents ?? <AgentSession>[])
+        if (session.startedBy == AgentSessionOrigin.owner) ?session.cwd,
+    }),
+    sectionAsk: controller.sectionAsk,
+    sectionAsks: controller.sectionAsks,
+    asked: switch (controller.sectionAsk) {
+      final ask? =>
+        controller.snapshot?.agents
+            .where((session) => session.id == ask.session)
+            .firstOrNull
+            ?.unmeasured,
+      null => null,
+    },
+    anchor: controller.anchor,
+    asks: controller.pageAsks,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -1510,73 +1558,82 @@ class _TelegramCardState extends State<_TelegramCard> {
               : words.settingsNoBotToken,
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            OutlinedButton(
-              onPressed: acted(
-                const Act(OwnerAction.settingsPress, what: ActOf.telegramLink),
-                () async {
-                  final issuedAgainst = _controller.snapshot?.capturedAt;
-                  final binding = await _controller.beginBinding();
-                  if (binding != null && mounted) {
-                    setState(() {
-                      _binding = binding;
-                      _bindingIssuedAgainst = issuedAgainst;
-                    });
-                  }
-                },
-              ),
-              child: Text(words.settingsLinkChat),
-            ),
-            const SizedBox(width: 12),
-            // A pending code outranks the status line: the helper
-            // overwrites a binding without complaint, so a chat already
-            // linked is no reason to swallow a fresh code.
-            if (_pendingBinding(telegram) case final binding?) ...[
-              // Thirty-five characters of hex, and the sentence around them
-              // used to be a plain label: unselectable, so the only way into
-              // Telegram was to copy it off the screen by eye. The button
-              // carries the whole command, which is what gets pasted.
-              Expanded(
-                child: SelectableText(
-                  words.settingsBindCommand(
-                    binding.displayCode,
-                    formatClockTime(words, binding.expiresAt),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
+        // Of the snapshot's hour this row alone goes: heard of here, the
+        // page is not built again for it.
+        ListenableSelector(
+          listenable: _controller,
+          selector: (controller) => _pendingBinding(controller.telegram),
+          builder: (context, _, pending, _) => Row(
+            children: [
+              OutlinedButton(
                 onPressed: acted(
                   const Act(
-                    OwnerAction.copyPress,
-                    place: ActOf.settings,
-                    what: ActOf.command,
+                    OwnerAction.settingsPress,
+                    what: ActOf.telegramLink,
                   ),
                   () async {
-                    // Taken before the await rather than after it: the context
-                    // this came from may be gone by then.
-                    final messenger = ScaffoldMessenger.of(context);
-                    await Clipboard.setData(
-                      ClipboardData(text: '/bind ${binding.displayCode}'),
-                    );
-                    messenger.showSnackBar(
-                      SnackBar(content: Text(words.settingsCopiedPaste)),
-                    );
+                    final issuedAgainst = _controller.snapshot?.capturedAt;
+                    final binding = await _controller.beginBinding();
+                    if (binding != null && mounted) {
+                      setState(() {
+                        _binding = binding;
+                        _bindingIssuedAgainst = issuedAgainst;
+                      });
+                    }
                   },
                 ),
-                icon: const AgentMark(AgentSign.copy, size: 18),
-                label: Text(words.settingsCopyCommand),
+                child: Text(words.settingsLinkChat),
               ),
-            ] else
-              Expanded(
-                child: Text(
-                  telegram.chatLinked
-                      ? words.settingsChatLinked
-                      : words.settingsNoChatLinked,
+              const SizedBox(width: 12),
+              // A pending code outranks the status line: the helper
+              // overwrites a binding without complaint, so a chat already
+              // linked is no reason to swallow a fresh code.
+              if (pending case final binding?) ...[
+                // Thirty-five characters of hex, and the sentence around them
+                // used to be a plain label: unselectable, so the only way into
+                // Telegram was to copy it off the screen by eye. The button
+                // carries the whole command, which is what gets pasted.
+                Expanded(
+                  child: SelectableText(
+                    words.settingsBindCommand(
+                      binding.displayCode,
+                      formatClockTime(words, binding.expiresAt),
+                    ),
+                  ),
                 ),
-              ),
-          ],
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: acted(
+                    const Act(
+                      OwnerAction.copyPress,
+                      place: ActOf.settings,
+                      what: ActOf.command,
+                    ),
+                    () async {
+                      // Taken before the await rather than after it: the context
+                      // this came from may be gone by then.
+                      final messenger = ScaffoldMessenger.of(context);
+                      await Clipboard.setData(
+                        ClipboardData(text: '/bind ${binding.displayCode}'),
+                      );
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(words.settingsCopiedPaste)),
+                      );
+                    },
+                  ),
+                  icon: const AgentMark(AgentSign.copy, size: 18),
+                  label: Text(words.settingsCopyCommand),
+                ),
+              ] else
+                Expanded(
+                  child: Text(
+                    telegram.chatLinked
+                        ? words.settingsChatLinked
+                        : words.settingsNoChatLinked,
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     );

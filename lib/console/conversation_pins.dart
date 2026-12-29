@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/model/conversation.dart';
 import '../core/model/picker_questions.dart';
 import '../l10n/app_localizations.dart';
-import '../markdown/md_doc.dart' show MdFrame;
+import '../markdown/md_doc.dart' show MdFrame, MdNumberLinks;
 import '../markdown/md_glyphs.dart' show MdFrameInks, MdPaint, timeColour;
 import 'console_link.dart';
 import 'console_palette.dart';
@@ -239,7 +239,7 @@ typedef ConversationPinned = ({int row, double left});
 }
 
 /// The words of a picker's [answers] as one message, each after its
-/// question's short name, marked as the helper marks them
+/// question's name ([_nameOf]), marked as the helper marks them
 /// ([pickerQuestionStart]): «краткий вопрос: ответ», the pairs apart by
 /// «; » (the owner's task 209).
 String conversationPicked(
@@ -247,11 +247,25 @@ String conversationPicked(
   List<int> answers,
 ) => [
   for (final index in answers)
-    '${switch (index == 0 ? null : _name.firstMatch(entries[index - 1].text)) {
-      final name? when entries[index - 1].kind == ConversationEntryKind.question => '$pickerQuestionStart${name[1]}:$pickerQuestionEnd ',
+    '${switch (index == 0 ? null : entries[index - 1]) {
+      ConversationEntry(kind: ConversationEntryKind.question, :final text) => '$pickerQuestionStart${_nameOf(text)}:$pickerQuestionEnd ',
       _ => '',
     }}${entries[index].text}',
 ].join('; ');
+
+/// What a picker's [question] is named by: its short name, or with none, as
+/// all of codex's are, its own first line, a long one cut for the answer
+/// after it to be seen on the header's one line.
+String _nameOf(String question) {
+  if (_name.firstMatch(question)?[1] case final name?) return name;
+  final line = question.split('\n').first.trim().characters;
+  return line.length <= _nameMost
+      ? line.string
+      : '${line.take(_nameMost - 1).string.trimRight()}…';
+}
+
+/// As much of a question with no short name as names it.
+const _nameMost = 41;
 
 /// A picker question's short name in bold, its first line.
 final _name = RegExp(r'^\*\*(.+)\*\*(?=\n|$)');
@@ -264,6 +278,7 @@ final class ConversationPinWords {
   ConversationPinWords({
     required this.entries,
     required this.sections,
+    required this.numbers,
     required this.picture,
     required this.quiet,
     required this.time,
@@ -277,6 +292,10 @@ final class ConversationPinWords {
 
   final List<ConversationEntry> entries;
   final ConversationSections sections;
+
+  /// Which `#N` of its words is a link to its task, as on the page: «в сводке
+  /// потерялись ссылки на задачи» (the owner, 2026-12-29).
+  final MdNumberLinks? numbers;
 
   /// What a prompt of pictures alone says.
   final String picture;
@@ -326,6 +345,7 @@ final class ConversationPinWords {
       markedWords(
         unpasted(said.length > _enough ? said.substring(0, _enough) : said),
         markedWide,
+        numbers: numbers,
       ),
     );
   }();
@@ -370,6 +390,8 @@ final class ConversationPins extends StatelessWidget {
     required this.links,
     required this.folder,
     required this.held,
+    required this.ownsAddress,
+    required this.onAddress,
     required this.ground,
     required this.rule,
     required this.selection,
@@ -390,6 +412,11 @@ final class ConversationPins extends StatelessWidget {
   final ConsoleLinks links;
   final String? folder;
   final HeldTasks? held;
+
+  /// The links to the tasks and what opens them, the page's
+  /// ([MarkedLinks.ownsAddress]).
+  final bool Function(String address)? ownsAddress;
+  final ValueChanged<String> onAddress;
   final Color ground;
   final Color rule;
 
@@ -438,7 +465,12 @@ final class ConversationPins extends StatelessWidget {
     return ChosenWords(
       key: const ValueKey('conversation-pins'),
       selection: selection,
-      said: (stuck, words),
+      // Its words, not [words]: that is another with each entry the agent
+      // adds, and the words chosen went though the header said the same.
+      said: [
+        for (final row in stuck.rows)
+          '${words.pinOf(row).name} ${words.wordsOf(row).text}',
+      ].join('\n'),
       child: column,
     );
   }
@@ -508,6 +540,8 @@ final class ConversationPins extends StatelessWidget {
                     links: links,
                     folder: folder,
                     held: held,
+                    ownsAddress: ownsAddress,
+                    onAddress: onAddress,
                     builder: (pointed) => Text.rich(
                       markedSpan(said, style, paint, pointed: pointed),
                       maxLines: 1,

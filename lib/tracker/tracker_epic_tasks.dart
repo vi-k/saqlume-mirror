@@ -4,9 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import '../app/action_log.dart';
 import '../app/app_scope.dart' show Same;
 import '../console/held_plates.dart';
-import '../console/held_view.dart';
-import '../console/held_view_button.dart';
+import '../console/held_view_tabs.dart';
 import '../console/session_words.dart' show HeldTask;
+import '../core/model/held_view.dart';
 import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
@@ -26,6 +26,7 @@ import 'tracker_item_block.dart' show routineBlockOf;
 import 'tracker_model.dart';
 import 'tracker_offers.dart' show trackerRefusalReason;
 import 'tracker_pill.dart';
+import 'tracker_plate_turns.dart';
 import 'tracker_row_entries.dart';
 import 'tracker_row_parts.dart' show trackerQuiet;
 import 'tracker_sessions.dart' show trackerHeardLive;
@@ -52,6 +53,9 @@ TrackerPlateFolds trackerPageFolds(
       onPage((page) => page.withFolded(group, epic, folded: folded)),
 );
 
+/// A plate of an item, and the key of the item ([HeldKeyed.stages]).
+typedef TrackerPlate = ({GlobalKey item, Widget plate});
+
 /// The plates the tasks of the tracker of [project] stand on in the centre,
 /// drawn for one build: the tab «In progress» of a project's page (task
 /// 532) and the tab «Tasks» of an epic's (task 539) draw through it, so
@@ -71,6 +75,7 @@ class TrackerPlates {
     required this.onAddress,
     required this.steps,
     required this.stages,
+    required this.turns,
   }) : words = AppLocalizations.of(context)!,
        theme = Theme.of(context);
 
@@ -101,6 +106,9 @@ class TrackerPlates {
   /// own, kept while the item stands there, so that a turn of the view does
   /// not read it again.
   final Map<String, GlobalKey> stages;
+
+  /// How the plates turn from one view to another: the board's own.
+  final TrackerPlateTurns turns;
 
   /// The folders of the items drawn.
   final _drawn = <String>{};
@@ -204,36 +212,55 @@ class TrackerPlates {
           ],
         );
 
-  /// [all] as the view lays them: one under another, or in the line one after
-  /// another, as many to a row as it holds.
-  List<Widget> laid(List<Widget> all) => view != HeldView.line || all.isEmpty
-      ? all
+  /// [all] as the view lays them: one under another, [apart], or in the line
+  /// one after another, as many to a row as it holds. One [Wrap] in every
+  /// view, so that a plate of the view before stands among those turned
+  /// ([TrackerPlateTurns]).
+  List<Widget> laid(
+    List<TrackerPlate> all, {
+    double apart = HeldMeasures.gap,
+  }) => all.isEmpty
+      ? const []
       : [
           Wrap(
             spacing: HeldMeasures.gap,
-            runSpacing: HeldMeasures.gap,
-            children: all,
+            runSpacing: view == HeldView.line ? HeldMeasures.gap : apart,
+            children: [
+              for (final (:item, :plate) in all)
+                TrackerPlateTurn(
+                  key: ValueKey(item),
+                  turns: turns,
+                  order: turns.next(),
+                  view: view,
+                  child: view == HeldView.line
+                      ? plate
+                      : SizedBox(width: double.infinity, child: plate),
+                ),
+            ],
           ),
         ];
 
   /// A task on its plate, in its [epic]'s section or in none; one not begun
   /// ([brief]) in one line in the full view too. In the line its number and
   /// its stage now alone, and nothing of what stands beside its state.
-  Widget plate(
+  TrackerPlate plate(
     TrackerItem item, {
     required CompactBlockKind block,
     SectionPaint? epic,
     bool brief = false,
   }) {
     final keyed = held(item, block: block);
-    if (view == HeldView.line) return HeldLinePlate(keyed, on: epic);
-    final beside = _rowOf(this.beside(item));
-    return HeldTaskPlate(
-      keyed,
-      view: brief ? HeldView.compact : view,
-      epic: epic,
-      step: brief ? null : steps[item.number],
-      beside: beside,
+    return (
+      item: keyed.stages,
+      plate: view == HeldView.line
+          ? HeldLinePlate(keyed, on: epic)
+          : HeldTaskPlate(
+              keyed,
+              view: brief ? HeldView.compact : view,
+              epic: epic,
+              step: brief ? null : steps[item.number],
+              beside: _rowOf(beside(item)),
+            ),
     );
   }
 
@@ -242,24 +269,29 @@ class TrackerPlates {
   /// owner, 2026-12-26). [at], when it closed, before its state. In the line
   /// as any other there, an epic closed too: «плашки выполненных сделай такими
   /// же как остальные» (the owner, 2026-12-29, task 608).
-  Widget donePlate(TrackerDone done, {SectionPaint? epic, String? at}) {
+  TrackerPlate donePlate(TrackerDone done, {SectionPaint? epic, String? at}) {
     final keyed = held(
       done.item,
       block: CompactBlockKind.trackerArchive,
       row: done.row,
     );
-    if (view == HeldView.line) return HeldLinePlate(keyed, on: epic);
+    if (view == HeldView.line) {
+      return (item: keyed.stages, plate: HeldLinePlate(keyed, on: epic));
+    }
     final colour = blockPaint(
       context,
       CompactBlockKind.trackerArchive,
     ).colour(theme.brightness);
-    return HeldTaskPlate(
-      keyed,
-      view: view,
-      epic: epic,
-      beside: at == null
-          ? null
-          : closedAt(done, at, trackerQuiet(theme, colour)),
+    return (
+      item: keyed.stages,
+      plate: HeldTaskPlate(
+        keyed,
+        view: view,
+        epic: epic,
+        beside: at == null
+            ? null
+            : closedAt(done, at, trackerQuiet(theme, colour)),
+      ),
     );
   }
 
@@ -331,8 +363,8 @@ class TrackerPlates {
     List<TrackerRowEntry> entries,
     SectionPaint paint,
   ) {
-    final working = <Widget>[];
-    final pending = <Widget>[];
+    final working = <TrackerPlate>[];
+    final pending = <TrackerPlate>[];
     final done = <TrackerDone>[];
     for (final entry in entries) {
       switch (entry) {
@@ -375,7 +407,11 @@ class TrackerPlates {
     done.sort(TrackerDone.earliestFirst);
     final quiet = trackerQuiet(theme, heldSectionColours(theme, paint).colour);
     final n = epic.number;
-    List<Widget> group(TrackerEpicGroup group, String says, List<Widget> all) {
+    List<Widget> group(
+      TrackerEpicGroup group,
+      String says,
+      List<TrackerPlate> all,
+    ) {
       if (all.isEmpty) return const [];
       final folded = folds.isFolded(group, n);
       return [
@@ -469,11 +505,13 @@ class TrackerEpicTabs extends StatelessWidget {
             ),
           ),
           if (shown == TrackerEpicTab.tasks)
-            HeldViewButton(
+            HeldViewTabs(
               key: const ValueKey('tracker-epic-view'),
               view: view,
-              views: HeldView.ofProject,
-              colour: colours.words,
+              band: (
+                words: colours.words,
+                quiet: trackerQuiet(Theme.of(context), colours.colour),
+              ),
               onView: onView,
             ),
         ],
@@ -565,17 +603,17 @@ class TrackerEpicTabs extends StatelessWidget {
 /// the theme, the words and the settings, which are read from the context.
 /// What a plate reads besides goes in here, or the tab does not notice it
 /// change. The lists and the archives of the book are never changed, a new one
-/// comes in their place.
+/// comes in their place. [view] is the one in force on the tab, the
+/// setting's where [page] has none.
 Object trackerPlatesShown(
   BuildContext context,
   TrackerBook book,
   String project,
   ProjectPageLayout page,
+  HeldView view,
   Map<int, String> steps,
-) => (
-  page: page,
-  plates: trackerListShown(context, book, project, page.view, steps),
-);
+) =>
+    (page: page, plates: trackerListShown(context, book, project, view, steps));
 
 /// What the plates of the tracker of [project] are built from in [view], but
 /// for the groups folded: see [trackerPlatesShown].
@@ -688,6 +726,9 @@ class TrackerEpicTasks extends StatefulWidget {
 class _TrackerEpicTasksState extends State<TrackerEpicTasks>
     with TrackerPlatesKept {
   final _stages = <String, GlobalKey>{};
+  final _turns = TrackerPlateTurns();
+
+  HeldView get _view => widget.page.epicViewIn(WindowValues.of(context));
 
   @override
   Widget build(BuildContext context) => kept((
@@ -696,6 +737,7 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks>
       widget.book,
       widget.project,
       widget.page,
+      _view,
       widget.steps,
     ),
     epic: widget.epic,
@@ -713,12 +755,13 @@ class _TrackerEpicTasksState extends State<TrackerEpicTasks>
       book: book,
       project: widget.project,
       list: list,
-      view: widget.page.view,
+      view: _view,
       folds: trackerPageFolds(widget.page, (change) => widget.onPage(change)),
       onOpen: (item) => widget.onOpen(item.number),
       onAddress: (address) => widget.onAddress(address),
       steps: widget.steps,
       stages: _stages,
+      turns: _turns..begin(),
     );
     final epic = widget.epic;
     final snapshot = widget.archived;

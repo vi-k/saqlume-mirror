@@ -4,8 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:scopo/scopo.dart' show ListenableSelector;
 
 import '../app/action_log.dart';
+import '../app/app_scope.dart' show Same;
 import '../core/model/agent_session.dart';
 import '../core/model/pending_picker.dart' show PickerQuestion;
 import '../core/platform/platform_keys.dart';
@@ -1255,10 +1257,11 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
             ),
           ),
         if (widget.question case final question?)
-          ListenableBuilder(
+          ListenableSelector(
             listenable: question.changed,
-            builder: (context, _) {
-              final over = switch (question.over?.call()) {
+            selector: (_) => question.over?.call(),
+            builder: (context, _, state, _) {
+              final over = switch (state) {
                 final state? => consoleOverLine(words, state),
                 null => null,
               };
@@ -1294,22 +1297,33 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
             },
           ),
         if (widget.question case final question?)
-          ListenableBuilder(
+          ListenableSelector(
             listenable: question.changed,
-            builder: (context, _) {
+            selector: (_) => (
+              asks: question.asks(),
+              waits: question.waits(),
+              held: Same(question.held()),
+              wakes: question.wakes(),
+              takesBack: question.takesBack(),
+            ),
+            builder: (context, _, now, _) {
               // What the window still keeps once the question went, a
               // moment after it or while the session compacts, is said
               // too: seen, that it is not written again (codex review of
               // task 411, rounds 1 and 2).
-              final asks = question.asks();
-              final waits = question.waits();
-              final held = question.held();
+              final (
+                :asks,
+                :waits,
+                held: Same(value: held),
+                :wakes,
+                :takesBack,
+              ) = now;
               if (!asks && !waits && held.isEmpty) {
                 return const SizedBox.shrink();
               }
               final asked = asks ? question.questions : const <Never>[];
               final state = !asks
-                  ? question.wakes()
+                  ? wakes
                         ? words.conversationConsoleWakes
                         : words.conversationConsoleWaits
                   : waits
@@ -1318,9 +1332,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
                   ? words.conversationConsoleAsks
                   : words.conversationConsoleAnswerThere;
               final said = Text(
-                question.takesBack()
-                    ? words.conversationHeldUnder(state)
-                    : state,
+                takesBack ? words.conversationHeldUnder(state) : state,
                 key: const ValueKey('conversation-console-asks'),
                 style: type.copyWith(color: console.yellow),
                 strutStyle: grid.strut,

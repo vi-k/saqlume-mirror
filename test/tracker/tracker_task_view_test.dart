@@ -26,11 +26,11 @@ import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/held_plates.dart'
     show HeldSection, heldPlateGround;
 import 'package:saqlume/console/held_plates.dart' show HeldTaskPlate;
-import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/console/session_words.dart'
     show HeldKind, HeldTask, recommendedSign;
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
@@ -5647,15 +5647,17 @@ void main() {
   ) async {
     File('$folder/sheet.html').writeAsStringSync('<p>sheet</p>');
     final opened = <String>[];
-    final links = ConsoleLinks(
-      opener: _Opener([]),
-      home: '/nonexistent-home',
-      hostNames: const {},
-      note: (_) {},
-    )..tab = (path, {line, at}) {
-      opened.add(path);
-      return true;
-    };
+    final links =
+        ConsoleLinks(
+            opener: _Opener([]),
+            home: '/nonexistent-home',
+            hostNames: const {},
+            note: (_) {},
+          )
+          ..tab = (path, {line, at}) {
+            opened.add(path);
+            return true;
+          };
     await pumpTab(
       tester,
       answer: task(
@@ -11628,9 +11630,10 @@ void main() {
           epsilon: 8,
         ),
       );
-      await tester.tap(_key('tracker-epic-view'));
+      await tester.tap(_key('held-view-full'));
       await tester.pumpAndSettle();
-      expect(tab.page.value.view, HeldView.full);
+      expect(tab.page.value.epicView, HeldView.full);
+      expect(tab.page.value.workingView, isNull);
       expect(_key('held-20-stages'), findsOneWidget);
       await tester.tap(find.text('Pending · 1'));
       await tester.pumpAndSettle();

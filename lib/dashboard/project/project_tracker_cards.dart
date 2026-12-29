@@ -9,6 +9,7 @@ import '../../shared/section_page.dart';
 import '../../tracker/todo_file.dart';
 import '../../tracker/tracker_book.dart';
 import '../../tracker/tracker_model.dart';
+import '../../tracker/tracker_page_shown.dart';
 import '../../tracker/tracker_start_offer.dart';
 import '../../tracker/tracker_workflow_view.dart';
 import '../../window/window_controller.dart';
@@ -63,13 +64,20 @@ class _ProjectTrackerCardsState extends State<ProjectTrackerCards> {
     super.dispose();
   }
 
+  /// What the cards were built with.
+  Object? _shown;
+
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (projectTrackerShown(widget.tracker, widget.project) != _shown) {
+      setState(() {});
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final tracker = widget.tracker;
+    _shown = projectTrackerShown(tracker, widget.project);
     if (!tracker.hasFolder(widget.project)) {
       return tracker.canKeep(widget.project)
           ? _offer(context)

@@ -7,8 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/held_plates.dart';
-import 'package:saqlume/console/held_view.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
@@ -54,7 +54,7 @@ void main() {
     opened = [];
     pages = [];
     view = HeldView.compact;
-    views = HeldView.ofProject;
+    views = const [HeldView.full, HeldView.compact];
     groupsFolded = true;
     buildName = 'Build';
     doneFolded = false;
@@ -236,7 +236,10 @@ void main() {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   TextButton(
-                    onPressed: () => setState(() => view = view.after(views)),
+                    onPressed: () => setState(
+                      () => view =
+                          views[(views.indexOf(view) + 1) % views.length],
+                    ),
                     child: const Text('turn'),
                   ),
                   TrackerBoard(
@@ -337,7 +340,7 @@ void main() {
         .widget<Text>(find.byKey(ValueKey('held-$number')))
         .textSpan!
         .toPlainText();
-    for (final _ in HeldView.ofProject) {
+    for (final _ in const [HeldView.full, HeldView.compact]) {
       expect(said(1), 'TT-1 Item 1', reason: '$view');
       expect(said(2), 'TT-2 Item 2', reason: '$view');
       expect(said(3), 'TT-3 Item 3', reason: '$view');
@@ -373,7 +376,7 @@ void main() {
       await tester.pump();
     }
 
-    for (final _ in HeldView.ofProject) {
+    for (final _ in const [HeldView.full, HeldView.compact]) {
       for (final ticket in ['TT-1', 'TT-2,', 'TT-22', 'TT-3', 'TT-5']) {
         await press(ticket);
       }
@@ -567,7 +570,7 @@ void main() {
     };
     final before = states();
     expect(before, hasLength(greaterThanOrEqualTo(2)));
-    views = HeldView.ofSession;
+    views = HeldView.values;
     for (final next in [HeldView.line, HeldView.full, HeldView.compact]) {
       await tester.tap(find.text('turn'));
       await tester.pumpAndSettle();
@@ -628,7 +631,7 @@ void main() {
 
     setUp(() {
       view = HeldView.full;
-      views = HeldView.ofSession;
+      views = HeldView.values;
     });
 
     for (final (name, run, asks, said) in [
@@ -656,7 +659,7 @@ void main() {
           run: run,
           asks: asks,
         );
-        for (final _ in HeldView.ofSession) {
+        for (final _ in HeldView.values) {
           expect(pills(tester), [said], reason: '$view');
           expect(
             find.bySemanticsLabel(RegExp(said, caseSensitive: false)),
@@ -674,7 +677,7 @@ void main() {
         'says nothing', (tester) async {
       for (final run in [const <String, Object?>{}, null]) {
         await show(tester, items: {a: []}, routine: 'mail', run: run);
-        for (final _ in HeldView.ofSession) {
+        for (final _ in HeldView.values) {
           expect(pills(tester), isEmpty, reason: '$view');
           expect(key('held-0-line-state'), findsNothing);
           await tester.tap(find.text('turn'));
@@ -696,7 +699,7 @@ void main() {
           run: going,
           width: 320,
         );
-        for (final _ in HeldView.ofProject) {
+        for (final _ in const [HeldView.full, HeldView.compact]) {
           final number = find.text('@$routine');
           final paragraph = tester.renderObject<RenderParagraph>(
             find.descendant(of: number, matching: find.byType(RichText)),
@@ -758,7 +761,7 @@ void main() {
   group('in a line (task 608)', () {
     setUp(() {
       view = HeldView.line;
-      views = HeldView.ofSession;
+      views = HeldView.values;
     });
 
     Rect plate(WidgetTester tester, int number) =>

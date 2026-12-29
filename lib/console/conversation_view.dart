@@ -798,21 +798,40 @@ class _ConversationViewState extends State<ConversationView> {
   /// task 295). Its key is
   /// the tracker's, its numbers' and the page's: the same answer for the
   /// same key.
-  MdNumberLinks? _numbersOf(String page) => switch (widget.trackerTasks) {
-    final tasks? => switch (tasks.revision) {
-      final known? => MdNumberLinks(
-        (number) =>
-            tasks.titleOf(number) == null ? null : trackerTaskAddress(number),
-        routine: (key) =>
-            tasks.knowsRoutine(key) ? trackerRoutineAddress(key) : null,
-        names: tasks.names,
-        at: _numberedAt(_madeNumbered),
-        key: (tasks, known, page),
-      ),
-      null => null,
-    },
-    null => null,
-  };
+  MdNumberLinks? _numbersOf(String page) =>
+      _numberLinks(page, at: _numberedAt(_madeNumbered));
+
+  /// The links to the tasks the tracker knows, in the words of [page], those
+  /// [at] takes; null before the tracker is read.
+  MdNumberLinks? _numberLinks(Object? page, {bool Function(int source)? at}) =>
+      switch (widget.trackerTasks) {
+        final tasks? => switch (tasks.revision) {
+          final known? => MdNumberLinks(
+            (number) => tasks.titleOf(number) == null
+                ? null
+                : trackerTaskAddress(number),
+            routine: (key) =>
+                tasks.knowsRoutine(key) ? trackerRoutineAddress(key) : null,
+            names: tasks.names,
+            at: at,
+            key: (tasks, known, page),
+          ),
+          null => null,
+        },
+        null => null,
+      };
+
+  /// Whether [address] is a task's or a routine's, for [_openTask] to open;
+  /// null with no tracker.
+  bool Function(String address)? get _ownsAddress => widget.trackerTasks == null
+      ? null
+      : (address) => trackerItemOfAddress(address) != null;
+
+  void _openTask(String address) {
+    if (trackerItemOfAddress(address) case (:final item, :final project)?) {
+      widget.trackerTasks?.open(item, project: project);
+    }
+  }
 
   /// The ranges [conversationPage] said the numbers link in, the made
   /// page's.
@@ -2602,9 +2621,12 @@ class _ConversationViewState extends State<ConversationView> {
     // The page's day: at midnight both say «вчера» ([_pageDay]).
     final now = DateTime.now();
     final day = DateTime(now.year, now.month, now.day);
+    // No command is in the header, where a number is as typed.
+    final numbers = _numberLinks(null);
     final was = _pinWords;
     if (was != null &&
         identical(was.sections, _sections) &&
+        was.numbers == numbers &&
         was.width == width &&
         was.most == most &&
         was.day == day &&
@@ -2619,6 +2641,7 @@ class _ConversationViewState extends State<ConversationView> {
     _pinWords = ConversationPinWords(
       entries: _all,
       sections: _sections,
+      numbers: numbers,
       picture: words.trackerPicture,
       quiet: waiting.contains,
       time: (at) => formatTimeNear(words, at, now: now),
@@ -2676,6 +2699,8 @@ class _ConversationViewState extends State<ConversationView> {
               links: widget.links,
               folder: widget.session.cwd,
               held: widget.heldTasks,
+              ownsAddress: _ownsAddress,
+              onAddress: _openTask,
               ground: ground,
               rule: widget.edge ?? inks.said,
               selection: WordsSelectionScope.maybeOf(context),
@@ -3231,14 +3256,8 @@ class _ConversationViewState extends State<ConversationView> {
     // Read back from the last words: «поиска в беседе и задачах веди снизу
     // вверх. т.е. 1-я найденная в самом низу» (the owner, 2026-11-30).
     findsUp: true,
-    ownsAddress: widget.trackerTasks == null
-        ? null
-        : (address) => trackerItemOfAddress(address) != null,
-    onAddress: (address) {
-      if (trackerItemOfAddress(address) case (:final item, :final project)?) {
-        widget.trackerTasks?.open(item, project: project);
-      }
-    },
+    ownsAddress: _ownsAddress,
+    onAddress: _openTask,
     chosen: widget.chosen,
     onFinding: (finding) => _finding.value = finding,
     place: _placeOpened(page, _pageOf ?? const []),

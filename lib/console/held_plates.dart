@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/model/held_view.dart';
 import '../l10n/app_localizations.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
@@ -22,7 +23,6 @@ import '../tracker/tracker_row_parts.dart'
     show TrackerTypeSign, trackerGlyph, trackerQuiet;
 import '../tracker/tracker_stage_card.dart' show trackerStageWords;
 import '../tracker/tracker_stage_pills.dart';
-import 'held_view.dart';
 import 'session_words.dart';
 
 // The plates the tracker's items are drawn on, one code for the top of a
