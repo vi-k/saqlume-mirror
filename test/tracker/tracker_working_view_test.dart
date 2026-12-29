@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/action_log.dart';
@@ -20,6 +21,7 @@ import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerEpicGroup;
+import 'package:saqlume/tracker/tracker_sessions.dart';
 import 'package:saqlume/tracker/tracker_stage_card.dart';
 import 'package:saqlume/tracker/tracker_stage_pills.dart';
 import 'package:saqlume/tracker/tracker_working_view.dart';
@@ -51,6 +53,8 @@ void main() {
   late ProjectPageLayout page;
   late List<int> opened;
   late List<Map<String, Object?>> acts;
+  late TrackerBook shownBook;
+  Map<int, String>? stepsNow;
   final words = lookupAppLocalizations(const Locale('en'));
 
   setUp(() {
@@ -59,6 +63,7 @@ void main() {
     page = const ProjectPageLayout(tab: ProjectPageTab.working);
     opened = [];
     acts = [];
+    stepsNow = null;
     actionLog.writeTo(
       (line) => acts.add(jsonDecode(line) as Map<String, Object?>),
     );
@@ -171,6 +176,7 @@ void main() {
     addTearDown(controller.dispose);
     final book = TrackerBook(controller);
     addTearDown(book.dispose);
+    shownBook = book;
     await tester.runAsync(() async {
       await controller.start();
       await book.watch(project);
@@ -210,7 +216,7 @@ void main() {
                     onPage: (change) => setState(() => page = change(page)),
                     onOpen: opened.add,
                     onAddress: (_) {},
-                    steps: steps,
+                    steps: stepsNow ?? steps,
                   ),
                 ),
               ),
@@ -221,6 +227,17 @@ void main() {
     );
     await tester.runAsync(pumpEventQueue);
     await tester.pumpAndSettle();
+  }
+
+  /// Where what [found] finds stands, a section of a list ([HeldSection.lazy])
+  /// too, which is a sliver.
+  Rect rectOf(WidgetTester tester, Finder found) {
+    final drawn = tester.renderObject(found);
+    if (drawn is! RenderSliver) return tester.getRect(found);
+    return MatrixUtils.transformRect(
+      drawn.getTransformTo(null),
+      drawn.paintBounds,
+    );
   }
 
   /// The numbers of the plates and sections drawn, from the top.
@@ -236,7 +253,7 @@ void main() {
     for (final element in find.byType(HeldSection).evaluate()) {
       final section = element.widget as HeldSection;
       found.add((
-        tester.getRect(find.byWidget(section)),
+        rectOf(tester, find.byWidget(section)),
         int.parse('${section.sectionKey}'.replaceAll(RegExp('[^0-9]'), '')),
       ));
     }
@@ -307,6 +324,183 @@ void main() {
     );
     expect(find.text(words.projectPageDone(48, 1)), findsOneWidget);
     expect(find.text('Done in 48 hours · 1'), findsOneWidget);
+  });
+
+  // Every plate stood built, seen or not: each step of a scroll drew them
+  // all, and each word of the helper built them all again, 130 ms with the
+  // groups of three epics unfolded (2026-12-29).
+  testAtNow('the plates off the screen are not built: an epic of many tasks, '
+      'and what is done after it', (tester) async {
+    for (final view in [HeldView.full, HeldView.compact]) {
+      page = page.copyWith(view: view);
+      await show(
+        tester,
+        size: const Size(900, 600),
+        items: [
+          item(1),
+          item(10, isEpic: true),
+          for (var n = 0; n < 100; n++)
+            item(100 + n, epic: 10, status: 'open', stage: null),
+        ],
+        archive: [
+          for (var n = 0; n < 100; n++) row(300 + n, epic: 10),
+          for (var n = 0; n < 100; n++) row(500 + n),
+        ],
+      );
+      int built() => find
+          .byType(HeldTaskPlate, skipOffstage: false)
+          .evaluate()
+          .length;
+      expect(built(), inInclusiveRange(5, 60), reason: view.name);
+
+      final list = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.text('Old 350'),
+        400,
+        scrollable: list,
+        maxScrolls: 200,
+      );
+      expect(built(), lessThan(60), reason: view.name);
+      await tester.scrollUntilVisible(
+        find.text('Old 599'),
+        400,
+        scrollable: list,
+        maxScrolls: 200,
+      );
+      expect(built(), lessThan(60), reason: view.name);
+    }
+  });
+
+  testAtNow('the page is told as long as it is before its foot is built', (
+    tester,
+  ) async {
+    for (final view in [HeldView.full, HeldView.compact]) {
+      page = page.copyWith(view: view);
+      await show(
+        tester,
+        size: const Size(900, 600),
+        items: [
+          for (final epic in [10, 11]) item(epic, isEpic: true),
+          for (var n = 0; n < 40; n++)
+            item(100 + n, epic: 10 + n % 2, status: 'open', stage: null),
+        ],
+        archive: [
+          for (var n = 0; n < 120; n++)
+            row(300 + n, epic: n < 80 ? 10 + n % 2 : null),
+        ],
+      );
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final told = position.maxScrollExtent;
+      while (position.pixels < position.maxScrollExtent) {
+        position.jumpTo(
+          (position.pixels + 300).clamp(0, position.maxScrollExtent),
+        );
+        await tester.pump();
+      }
+      expect(find.text('Old 419'), findsOneWidget);
+      expect(
+        told / position.maxScrollExtent,
+        inInclusiveRange(0.9, 1.1),
+        reason: view.name,
+      );
+    }
+  });
+
+  testAtNow('its plates move as the view turns and a group folds', (
+    tester,
+  ) async {
+    page = page.copyWith(view: HeldView.full);
+    await show(
+      tester,
+      items: [
+        item(7),
+        item(10, isEpic: true),
+        for (final n in [11, 12]) item(n, epic: 10),
+        for (final n in [13, 14]) item(n, epic: 10, status: 'open'),
+      ],
+      archive: [
+        for (final n in [20, 21]) row(n, epic: 10),
+        for (final n in [30, 31]) row(n),
+      ],
+    );
+    for (final view in [
+      HeldView.compact,
+      HeldView.line,
+      HeldView.full,
+      HeldView.compact,
+    ]) {
+      page = page.copyWith(view: view);
+      tester
+          .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
+          .onPage((page) => page);
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: view.name);
+      for (var press = 0; press < 2; press++) {
+        await tester.tap(find.text(words.trackerPendingFold(2)));
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: '${view.name} folds');
+      }
+    }
+  });
+
+  // The centre hands the tab over at every word of the helper, several times
+  // a second while sessions work (2026-12-29).
+  testAtNow('handed over again with nothing changed on it, it builds no plate; '
+      'with a step, a session, the view or the day changed, it does', (tester) async {
+    page = page.copyWith(view: HeldView.full);
+    await show(
+      tester,
+      items: [
+        item(7),
+        item(10, isEpic: true),
+        item(11, epic: 10),
+        item(12, status: 'review', more: {'accepted': '2026-12-26 11:00'}),
+      ],
+      archive: [row(30)],
+      steps: const {7: 'Runs the tests'},
+    );
+    Future<bool> builtAgain([VoidCallback? change]) async {
+      final before = plate(tester, 7);
+      change?.call();
+      tester
+          .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
+          .onPage((page) => page);
+      await tester.pump();
+      return !identical(plate(tester, 7), before);
+    }
+
+    expect(await builtAgain(), isFalse);
+    expect(await builtAgain(() => stepsNow = {7: 'Runs the tests'}), isFalse);
+
+    expect(await builtAgain(() => stepsNow = {7: 'Writes it down'}), isTrue);
+    expect(find.text('Writes it down'), findsOneWidget);
+
+    TrackerSessions sessions({required bool live}) => TrackerSessions(
+      console: (_) => null,
+      live: (_) => live,
+      name: (_) => null,
+      start: (_) {},
+      missed: (_) {},
+    );
+    shownBook.sessions = sessions(live: true);
+    await builtAgain();
+    expect(
+      await builtAgain(() => shownBook.sessions = sessions(live: false)),
+      isTrue,
+    );
+    expect(
+      await builtAgain(() => page = page.copyWith(view: HeldView.compact)),
+      isTrue,
+    );
+    // The compact view shows no step.
+    expect(await builtAgain(() => stepsNow = {7: 'Commits'}), isFalse);
+    // The days on the plates are told from today.
+    expect(
+      await builtAgain(() => now = now.add(const Duration(days: 1))),
+      isTrue,
+    );
   });
 
   testAtNow('a group folds by a press, kept in the layout and told to the '
@@ -417,7 +611,7 @@ void main() {
       opened.clear();
       for (final n in [3, 12, 40, 10]) {
         await press(
-          tester.getRect(key('held-$n-section')).bottomCenter -
+          rectOf(tester, key('held-$n-section')).bottomCenter -
               const Offset(0, 2),
         );
       }
@@ -605,7 +799,7 @@ void main() {
         item(5),
       ],
     );
-    Rect at(String key) => tester.getRect(find.byKey(ValueKey(key)));
+    Rect at(String key) => rectOf(tester, find.byKey(ValueKey(key)));
     expect(at('held-2-plate').top - at('held-1-plate').bottom, 6);
     expect(at('held-3-section').top - at('held-2-plate').bottom, 8);
     expect(at('held-5-plate').top - at('held-3-section').bottom, 8);

@@ -50,6 +50,9 @@ bool trackerDoneHasRow(
 /// месте, он должен меняться в другом» (the owner, 2026-12-26, task 567).
 /// The two give what stands on it, how long what is done stays, and where the
 /// view and the folds are kept, and nothing of how it looks.
+///
+/// [lazy], it is a sliver of the page's list, which builds the plates that
+/// show; over the Conversation's prompt, a box.
 class TrackerBoard extends StatefulWidget {
   const TrackerBoard({
     super.key,
@@ -62,6 +65,7 @@ class TrackerBoard extends StatefulWidget {
     required this.onAddress,
     this.none,
     this.padding = EdgeInsets.zero,
+    this.lazy = false,
   });
 
   final TrackerBook book;
@@ -91,6 +95,9 @@ class TrackerBoard extends StatefulWidget {
 
   /// The room round what stands here; none with nothing.
   final EdgeInsets padding;
+
+  /// Whether it is a sliver, not a box.
+  final bool lazy;
 
   @override
   State<TrackerBoard> createState() => _TrackerBoardState();
@@ -171,6 +178,12 @@ class _TrackerBoardState extends State<TrackerBoard> {
     for (final (part: _, :plates) in drawn) {
       plates.settle();
     }
+    if (widget.lazy) {
+      return SliverPadding(
+        padding: rows.isEmpty ? EdgeInsets.zero : widget.padding,
+        sliver: SliverMainAxisGroup(slivers: _slivers(rows)),
+      );
+    }
     if (rows.isEmpty) return const SizedBox.shrink();
     return Padding(padding: widget.padding, child: _spaced(rows));
   }
@@ -209,19 +222,52 @@ class _TrackerBoardState extends State<TrackerBoard> {
     return byNumber != 0 ? byNumber : a.item.folder.compareTo(b.item.folder);
   }
 
-  /// [rows] one under another, a little wider apart than an epic's tasks,
-  /// and wider yet round an epic.
+  /// The room over the row [index] of [rows]: a little wider than between an
+  /// epic's tasks, and wider yet round an epic.
+  static double _over(List<Widget> rows, int index) => index == 0
+      ? 0
+      : rows[index] is HeldItemSection || rows[index - 1] is HeldItemSection
+      ? 8
+      : 6;
+
+  /// [rows] as slivers: an epic with its tasks one of its own, the rows
+  /// between two of them in one list.
+  static List<Widget> _slivers(List<Widget> rows) {
+    final slivers = <Widget>[];
+    var boxes = <Widget>[];
+    var over = <double>[];
+    void lay() {
+      if (boxes.isNotEmpty) slivers.add(heldRowsSliver(boxes, over: over));
+      boxes = [];
+      over = [];
+    }
+
+    for (final (index, row) in rows.indexed) {
+      final room = _over(rows, index);
+      if (row is HeldItemSection && row.isSliver) {
+        lay();
+        slivers.add(
+          SliverPadding(
+            padding: EdgeInsets.only(top: room),
+            sliver: row,
+          ),
+        );
+      } else {
+        boxes.add(row);
+        over.add(room);
+      }
+    }
+    lay();
+    return slivers;
+  }
+
+  /// [rows] one under another ([_over]).
   Widget _spaced(List<Widget> rows) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     mainAxisSize: MainAxisSize.min,
     children: [
       for (final (index, row) in rows.indexed) ...[
-        if (index > 0)
-          SizedBox(
-            height: row is HeldItemSection || rows[index - 1] is HeldItemSection
-                ? 8
-                : 6,
-          ),
+        if (index > 0) SizedBox(height: _over(rows, index)),
         row,
       ],
     ],
@@ -236,6 +282,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
       plates.held(item, block: block),
       paint: paint,
       view: widget.view,
+      lazy: widget.lazy,
       beside: plates.beside(item),
       step: item.isEpic ? plates.steps[item.number] : null,
       rows: item.isEpic
