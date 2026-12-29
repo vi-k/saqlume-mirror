@@ -37,6 +37,7 @@ import '../core/model/lid_display_state.dart';
 import '../core/model/limit_call.dart';
 import '../core/model/load_desk.dart';
 import '../core/model/load_pause.dart';
+import '../core/model/outside_queue.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/pending_picker.dart';
 import '../core/model/project_queue.dart';
@@ -66,6 +67,7 @@ import 'fallback_agents.dart';
 import 'formatting.dart';
 import 'helper_absence_said.dart';
 import 'load_desk_presses.dart';
+import 'outside_queues.dart';
 import 'phrases.dart';
 
 /// Everything the windows read, and the only thing that talks to the helper.
@@ -132,6 +134,7 @@ final class AppController extends ChangeNotifier {
     String? centreProject,
     FallbackAgents? fallback,
     RunBook? runs,
+    OutsideQueues? outside,
     CaptureBook? captures,
     PrivacyPromptBook? privacyPrompts,
     ClaudeMcpRegistration? claudeMcp,
@@ -166,6 +169,7 @@ final class AppController extends ChangeNotifier {
         : null,
     fallback,
     runs,
+    outside,
     captures,
     privacyPrompts,
     claudeMcp,
@@ -192,6 +196,7 @@ final class AppController extends ChangeNotifier {
     this._centreProject,
     this._fallback,
     this.runs,
+    this.outside,
     this.captures,
     this.privacyPrompts,
     this._claudeMcp,
@@ -203,6 +208,7 @@ final class AppController extends ChangeNotifier {
     _glanceAsked = glanceSpan;
     _values?.addListener(_valuesChanged);
     _fallback?.addListener(_notify);
+    outside?.addListener(_notify);
     // Only the window that reads the registration knows why no helper
     // answers; another one sharing the client would only say «lost».
     if (speaksToHost) _client.absence = _helperAbsence;
@@ -235,6 +241,10 @@ final class AppController extends ChangeNotifier {
   /// sessions are still there and what the owner's setting is: see
   /// [RunBook.sessionsLeft] and [RunBook.followPolicy].
   final RunBook? runs;
+
+  /// Asks the commands of the queues shown and not kept (task 604), and nothing
+  /// where the window runs none.
+  final OutsideQueues? outside;
 
   /// The pictures agents asked for under «ask», waiting for the owner on the
   /// same plaque as the runs, and nothing where the window takes none. Told
@@ -4207,6 +4217,34 @@ final class AppController extends ChangeNotifier {
   List<QueueProposal> get queueProposals =>
       _snapshot?.queueProposals ?? const [];
 
+  /// The queues shown and not kept, as the owner allowed them.
+  List<OutsideQueue> get outsideQueues => _snapshot?.outsideQueues ?? const [];
+
+  /// Whether the block of those queues has anything to show: one allowed, one
+  /// asked for, or what a press on either could not do.
+  bool get outsideQueuesShown =>
+      outsideQueues.isNotEmpty ||
+      queueProposals.any((asked) => asked.ofOutside) ||
+      _queueProblems.values.any((problem) => problem.project.isEmpty);
+
+  /// Has queue [name] shown no more.
+  Future<void> removeOutsideQueue(String name) async {
+    final id = queueId('', name);
+    if (!_queuesLeaving.add(id)) return;
+    _queueProblems.remove(id);
+    _notify();
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'remove_outside_queue',
+        payload: {'name': name},
+      );
+    } catch (error) {
+      _queueProblems[id] = (project: '', said: _describeQueue(error, name));
+    }
+    _queuesLeaving.remove(id);
+    _notify();
+  }
+
   Map<String, QueueProblem> get queueProblems =>
       Map.unmodifiable(_queueProblems);
 
@@ -5348,6 +5386,8 @@ final class AppController extends ChangeNotifier {
     _endLoadWaits();
     _fallback?.removeListener(_notify);
     _fallback?.dispose();
+    outside?.removeListener(_notify);
+    outside?.dispose();
     _values?.removeListener(_valuesChanged);
     final cancellations = [
       ?_stateSubscription?.cancel(),
@@ -5550,6 +5590,7 @@ final class AppController extends ChangeNotifier {
     // stand again.
     if (_leasePressesAnswered.isNotEmpty) _endLeaseWaits();
     _acceptLoadDesks(snapshot);
+    outside?.follow(snapshot.outsideQueues);
     _acceptRoutinePauses(snapshot.routineTasks);
     _heardFromHelper(snapshot);
     if (_sectionsAsked.isNotEmpty) {

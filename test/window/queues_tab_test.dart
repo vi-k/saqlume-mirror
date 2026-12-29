@@ -136,6 +136,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened.window.layout.blocksOf(PanelTab.queues), [
       CompactBlockKind.deviceQueues,
+      CompactBlockKind.outsideQueues,
       CompactBlockKind.processes,
       CompactBlockKind.loadDesk,
       CompactBlockKind.queues,

@@ -187,13 +187,19 @@ void main() {
     test('put down last in the Queues tab stands over the project\'s', () {
       const queues = CompactBlockKind.queues;
       const deviceQueues = CompactBlockKind.deviceQueues;
+      const outside = CompactBlockKind.outsideQueues;
       final away = bare(withGuests([_loadDesk]));
-      expect(away.blocksOf(PanelTab.queues), [_loadDesk, deviceQueues, queues]);
+      expect(away.blocksOf(PanelTab.queues), [
+        _loadDesk,
+        deviceQueues,
+        outside,
+        queues,
+      ]);
       final put = away.carriedToTab(_loadDesk, PanelTab.queues);
-      const last = [deviceQueues, _loadDesk, queues];
+      const last = [deviceQueues, outside, _loadDesk, queues];
       expect(put.blocksOf(PanelTab.queues), last);
       expect(bare(written(put)).blocksOf(PanelTab.queues), last);
-      expect(put.guestUnder, {_loadDesk: deviceQueues});
+      expect(put.guestUnder, {_loadDesk: outside});
     });
 
     test('put back where a fresh layout has it once its neighbour is gone', () {

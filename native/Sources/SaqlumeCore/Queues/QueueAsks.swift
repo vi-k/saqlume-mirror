@@ -147,13 +147,15 @@ struct QueueAsks: Equatable, Sendable {
         let open = all.filter { $0.declinedAt == nil }
         guard !open.isEmpty else { return nil }
         return open.map { ask in
-            QueueProposalShown(
+            let kept = !ask.isOfLandings && !ask.proposal.isOutside
+            return QueueProposalShown(
                 id: ask.id, kind: ask.kind, project: ask.proposal.project, name: ask.proposal.name,
-                places: ask.isOfLandings ? nil : ask.proposal.shape?.places,
-                purpose: ask.isOfLandings ? nil : ask.proposal.shape?.purpose,
-                placesWas: ask.isOfLandings ? nil : ask.was?.places,
-                purposeWas: ask.isOfLandings ? nil : ask.was?.purpose,
+                places: kept ? ask.proposal.shape?.places : nil,
+                purpose: kept ? ask.proposal.shape?.purpose : nil,
+                placesWas: kept ? ask.was?.places : nil,
+                purposeWas: kept ? ask.was?.purpose : nil,
                 landing: ask.proposal.shape?.landing, landingWas: ask.was?.landing,
+                outside: ask.proposal.shape?.outside, outsideWas: ask.was?.outside,
                 session: ask.session.row, sessionName: ask.session.name,
                 foreign: ask.session.own ? nil : true, at: ask.at)
         }

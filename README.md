@@ -2444,7 +2444,8 @@ row says until when each one waits and has the buttons of the phone's card in
 of them with the words “any of 2”, and the card names them. A device that is
 waited for but is not connected or not running has a section too, which says so
 in place of the holder. Any other device nobody holds is not there: take it for
-yourself in **Devices**.
+yourself in **Devices**. Under them comes **Queues elsewhere**, if you have
+allowed one to be shown (below).
 
 A command stands in a queue through the same wrapper as a heavy run:
 
@@ -2485,6 +2486,82 @@ that may wait for you, one that asks before it restarts something, says so with
 `--waits none` a command says that it waits for no other queue and ends by
 itself: while the helper does not answer, commands that hold a place in another
 queue can then wait behind it instead of being refused.
+
+### Queues kept elsewhere
+
+A program of yours may keep a queue saqlume knows nothing of: one that sends
+builds to another computer, say. If a command can print the state of that
+queue, saqlume shows it in the block **Queues elsewhere** of the **Queues**
+tab: what runs, what waits and in which order, and which session sent it.
+saqlume only looks: to stop or move a job, use the program itself.
+
+Ask a session for it: "show the queue of my build server, the command is
+`builds list --json`". Its request stands in the block with the whole command,
+and only your press on **Allow** counts, not an answer in words, because
+saqlume will run that command by itself. It runs in your home folder with the
+`PATH` your terminal has, about every ten seconds and only while the place of
+the block is on show: with another tab open, the panel folded or the window
+covered, nothing is run. The queue stays in the block when it is empty. The
+card of its heading shows the command and has the button that takes the queue
+off.
+
+The command prints one JSON object:
+
+```json
+{"saqlume_queue": 1,
+ "running": [{"id": "82", "title": "make test", "place": "mac2",
+              "sent": "2026-12-29T09:02:11Z", "folder": "~/app",
+              "session": {"agent": "claude", "id": "7f65f2e6-b31f-4487-9984-b45400ddb252", "name": "app-12"}}],
+ "waiting": [{"id": "83", "title": "make bench", "place": null}],
+ "places": [{"name": "mac", "busy": false}, {"name": "mac2", "busy": true}],
+ "more_waiting": false}
+```
+
+- `saqlume_queue`, `running` and `waiting` are required, and so are `id` and
+  `title` of a job. Leave out whatever else you do not know; a key saqlume does
+  not know is passed over.
+- `waiting` goes in the order the jobs will run. If jobs you cannot list may
+  stand before them, say `"more_waiting": true`, and they are shown without
+  numbers.
+- `place` is where a job runs or asks to run; `null` means that any place will
+  do. `places` tells which are taken, so that one taken by a job you cannot
+  name is seen too.
+- `sent` is the time the job was sent, with its time zone. `folder` is the
+  folder it was sent from.
+- `session` is the session that sent it: `claude` or `codex`, the id the agent
+  gives the session, and its name then. saqlume finds the session in the panel
+  by the id, and a press on the job opens it.
+
+Up to 200 jobs and 32 places are shown. The command has 20 seconds and 256 KiB
+for its answer. If it ends with code 75, the queue cannot be reached for now
+and this will pass: the block says since when there is no connection and keeps
+the last jobs, pale. Any other code but 0 is an error, and the block shows the
+last line of stderr. So end with 75 when there is no network, and with another
+code when a key is refused or a setting is wrong.
+
+A whole command for a queue that is a folder of files:
+
+```python
+#!/usr/bin/env python3
+# The queue of a folder: run/ holds the jobs that run, wait/ those that wait,
+# a file per job, its name the job's number and its first line the command.
+import datetime, json, pathlib, sys
+
+ROOT = pathlib.Path.home() / "jobs"
+
+def jobs(folder):
+    found = []
+    for file in sorted((ROOT / folder).iterdir(), key=lambda file: file.stat().st_mtime):
+        sent = datetime.datetime.fromtimestamp(file.stat().st_mtime).astimezone()
+        title = (file.read_text().splitlines() or [""])[0]
+        found.append({"id": file.name, "title": title or file.name, "sent": sent.isoformat()})
+    return found
+
+if not ROOT.exists():
+    print("the disk with the jobs is not connected", file=sys.stderr)
+    sys.exit(75)
+print(json.dumps({"saqlume_queue": 1, "running": jobs("run"), "waiting": jobs("wait")}))
+```
 
 ### Landing branches
 

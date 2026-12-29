@@ -332,6 +332,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/RunTimeReading.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SessionTracker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SettingsFolderReaders.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SystemProcessReader.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/OutsideQueue.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueAsks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueCircle.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueHall.swift
@@ -386,6 +387,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swi
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Picker.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PlaceWatch.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+PrivacyPrompts.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+OutsideQueues.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Queues.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Requests.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Sampling.swift

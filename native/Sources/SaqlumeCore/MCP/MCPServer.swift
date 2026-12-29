@@ -468,6 +468,12 @@ public actor MCPServer {
                     "The helper running now does not know how branches are landed. Ask the owner to restart "
                         + "Saqlume's helper, then call again.")
             }
+            if tool == "show_queue", refusal.code == "unknown_request" {
+                return failure(
+                    "queues_unsupported",
+                    "The helper running now shows no queues of other programs. Ask the owner to restart Saqlume's "
+                        + "helper, then call again.")
+            }
             if tool == "describe_load", refusal.code == "unknown_request" {
                 return failure("no_load_queue", "this saqlume has no queue of heavy runs")
             }

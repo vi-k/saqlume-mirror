@@ -52,6 +52,7 @@ void main() {
         'trackerRoutineArchive',
         'queues',
         'deviceQueues',
+        'outsideQueues',
       ]);
       expect(ids(arrangedChartRows(rows)), [
         'charts1',
@@ -99,6 +100,7 @@ void main() {
         'trackerRoutineArchive',
         'queues',
         'deviceQueues',
+        'outsideQueues',
       ]);
       expect(arrangedRows(rows), rows);
     },
@@ -171,6 +173,7 @@ void main() {
     const machineQueues = {
       CompactBlockKind.loadDesk,
       CompactBlockKind.deviceQueues,
+      CompactBlockKind.outsideQueues,
     };
     expect(
       CompactBlockKind.values.where(blockOfProject).toSet(),

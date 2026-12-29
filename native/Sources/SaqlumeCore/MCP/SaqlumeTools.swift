@@ -31,7 +31,7 @@ enum SaqlumeTools {
 
     /// The project's queues (task 543), like the tracker of the project the
     /// session stands in.
-    static let queueNames: [String] = ["describe_queues", "set_queue", "set_landing"]
+    static let queueNames: [String] = ["describe_queues", "set_queue", "set_landing", "show_queue"]
 
     /// The tracker's tools: one to read, twenty-seven to write; `review_brief`
     /// and `judge_brief` only beside a helper from before task 390
@@ -414,7 +414,8 @@ enum SaqlumeTools {
                 + "you your own commands there. Every working copy of the project shares them, and no other "
                 + "project does. A command stands in a queue as \(QueueWords.command("<name>")) and runs in its "
                 + "turn: run it as a long command, it may wait minutes; its exit code is the command's. The "
-                + "queue of heavy runs is \(HostWords.current.thisMachine)'s, not a project's: describe_load.",
+                + "queue of heavy runs is \(HostWords.current.thisMachine)'s, not a project's: describe_load. outside names the "
+                + "queues of other programs saqlume shows (show_queue): nothing stands in them through saqlume.",
             properties: [:]
         ),
         tool(
@@ -490,7 +491,38 @@ enum SaqlumeTools {
                 ]),
             ]
         ),
+        showQueueTool,
     ]
+
+    private static let showQueueTool = tool(
+        "show_queue",
+        "Has saqlume show the owner a queue it does not keep, such as a build server's: command is a line for sh "
+            + "that prints the queue's state as JSON, in the shape saqlume's README tells under «Queues kept "
+            + "elsewhere». The window runs it every few seconds, only while the owner sees the block. One for the "
+            + "whole computer, whatever the project. Only the owner's press in the Queues tab of saqlume's window "
+            + "allows it, no words do: the call is refused with queue_owner_press till then; tell them the command "
+            + "whole and where the proposal is. The same call after the press says it is allowed. Another command "
+            + "under the name changes it, remove: true shows it no more, by a press too. Run the command yourself "
+            + "first and see that it prints what is asked.",
+        properties: [
+            "name": .object([
+                "type": .string("string"), "pattern": .string("^[a-z][a-z0-9-]{0,39}$"),
+                "description": .string("What the owner calls the queue: cluster, ci."),
+            ]),
+            "command": .object([
+                "type": .string("string"), "maxLength": .number(Double(OutsideQueue.maximumCommand)),
+                "description": .string(
+                    "One line for sh, started in the home folder with the PATH of the owner's terminal. Exit code 0 "
+                        + "with the JSON; 75 when the queue cannot be reached now and that passes by itself; any other "
+                        + "is an error, shown with the last line of stderr. No secrets in it: the owner's screen "
+                        + "shows it. Not with remove."),
+            ]),
+            "remove": .object([
+                "type": .string("boolean"), "description": .string("true to show the queue no more."),
+            ]),
+        ],
+        required: ["name"]
+    )
 
     private static let settingTools: [JSONValue] = [
         tool(

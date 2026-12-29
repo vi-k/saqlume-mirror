@@ -14,6 +14,7 @@ import '../app/formatting.dart';
 import '../changes/line_comment_card.dart' show lineCommentWhere;
 import '../changes/line_comments.dart';
 import '../changes/task_changes.dart' show ChangesNear;
+import '../console/console_link.dart' show consoleLinkIsPage;
 import '../console/conversation_view.dart' show conversationLinesBroken;
 import '../l10n/app_localizations.dart';
 import '../markdown/md_ansi.dart';
@@ -1158,7 +1159,8 @@ enum TrackerNotePart { service, stage, shown }
 /// The part of the feed the helper's note [text] is of. A step of the work
 /// that decides nothing is [TrackerNotePart.service]; what the owner did, or
 /// a session on their words, is on show, and so is all that turns the work,
-/// a picture put into the folder, and a note this build does not know.
+/// a picture or a page put into the folder (the sheet of a design is a page,
+/// task 605), and a note this build does not know.
 ///
 /// `feed` of each sample in `protocol/fixtures/tracker-notes.json` says the
 /// same: a new note of the helper chooses its part there.
@@ -1166,7 +1168,7 @@ TrackerNotePart trackerNotePart(String text) {
   final said = text.trim();
   if (trackerNoteStage(said) != null) return TrackerNotePart.stage;
   if (trackerPutFile(said) case final put?) {
-    return trackerIsPicture(put.file)
+    return trackerIsPicture(put.file) || consoleLinkIsPage(put.file)
         ? TrackerNotePart.shown
         : TrackerNotePart.service;
   }

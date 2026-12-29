@@ -96,6 +96,7 @@
   {"note": "fieldSet", "on": "task", "text": "field day set by Оля: 2026-12-24", "feed": "shown"},
   {"note": "fieldSet", "on": "task", "text": "field channels removed by Оля", "feed": "shown"},
   {"note": "file", "on": "task", "text": "file 9.png by Оля", "feed": "shown"},
+  {"note": "file", "on": "task", "text": "file 9.html by Оля", "feed": "shown"},
   {"note": "file", "on": "task", "text": "file 9.md by Оля", "feed": "service"},
   {"note": "briefGiven", "on": "task", "text": "brief 3 of stage review given to Оля", "feed": "service"},
   {"note": "gateFiles", "on": "task", "text": "documents of stage review by Оля: 9.png", "feed": "service"},

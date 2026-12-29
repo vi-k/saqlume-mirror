@@ -100,6 +100,23 @@ extension LiveHelperDaemon {
         _ session: QueueAsk.Session, context: RequestContext
     ) async throws -> TrackerHeardWords {
         let (project, name) = (proposal.project, proposal.name)
+        let heard = try await heardSinceDeclined(proposal, by: agent, context: context)
+        if let said = QueuePermission.words(
+            quote, of: name == LandingRule.askName ? nil : name,
+            since: queueAsks.proposedAt(proposal, by: agent.holder, process: agent.process), among: heard)
+        { return said }
+        queueAsks.propose(proposal, was: was, by: session, at: dependencies.clock())
+        await publishIncidentSnapshot()
+        throw QueueRefusal.ownerWord(name, own: session.own)
+    }
+
+    /// The owner's words to the session, those before they last declined it
+    /// anything of this queue left out. Refused when they declined this very
+    /// thing and have not written since.
+    func heardSinceDeclined(
+        _ proposal: QueueProposal, by agent: TrackerAgent, context: RequestContext
+    ) async throws -> [TrackerHeardWords] {
+        let (project, name) = (proposal.project, proposal.name)
         var heard = heardPrompts(heardBy: agent.holder, process: agent.process)
         // The owner's words in the tracker, their press on an answer among
         // them; a project may have no tracker.
@@ -114,13 +131,7 @@ extension LiveHelperDaemon {
                 throw QueueRefusal.declined(name)
             }
         }
-        if let said = QueuePermission.words(
-            quote, of: name == LandingRule.askName ? nil : name,
-            since: queueAsks.proposedAt(proposal, by: agent.holder, process: agent.process), among: heard)
-        { return said }
-        queueAsks.propose(proposal, was: was, by: session, at: dependencies.clock())
-        await publishIncidentSnapshot()
-        throw QueueRefusal.ownerWord(name, own: session.own)
+        return heard
     }
 
     /// Allows the branches of the caller's project to be landed (task 545),
@@ -238,6 +249,9 @@ extension LiveHelperDaemon {
             payload["landing"] = .object(
                 Self.fields(rule.shape).merging(["allowed": Self.shown(rule.allowed)]) { $1 })
         }
+        // The names alone: the tool is every project's, and a command may hold
+        // an address or a key.
+        if !outsideQueues.isEmpty { payload["outside"] = .array(outsideQueues.map { .string($0.name) }) }
         return HelperRouteResponse(type: "queues", payload: payload)
     }
 
@@ -286,7 +300,10 @@ extension LiveHelperDaemon {
                 words: "", at: dependencies.clock(), session: ask.session.name, pressed: true,
                 own: ask.session.own ? true : nil)
             let changed: QueueHall.Changed
-            if ask.isOfLandings {
+            if ask.proposal.isOutside {
+                let queue = ask.proposal.shape?.outside.map { OutsideQueue(name: name, command: $0, allowed: allowed) }
+                changed = changeOutside(name, to: queue, was: .some(ask.was))
+            } else if ask.isOfLandings {
                 let rule = ask.proposal.shape?.landing.flatMap {
                     LandingRule(project: project, into: $0.into, by: $0.by, check: $0.check, allowed: allowed)
                 }
@@ -311,7 +328,7 @@ extension LiveHelperDaemon {
             tell(ask, Self.allowed(ask))
         } else {
             queueAsks.decline(id, at: dependencies.clock())
-            tell(ask, "the owner declined your proposal about \(QueueRefusal.subject(name)). Do not propose the same again until they "
+            tell(ask, "the owner declined your proposal about \(ask.subject). Do not propose the same again until they "
                 + "write to you.")
         }
         settleQueueAsks(hall)
@@ -321,6 +338,11 @@ extension LiveHelperDaemon {
 
     private static func allowed(_ ask: QueueAsk) -> String {
         let name = ask.proposal.name
+        if ask.proposal.isOutside {
+            return ask.proposal.shape == nil
+                ? "the owner allowed it: queue \(name) is shown no more."
+                : "the owner allowed it: queue \(name) is shown in the Queues tab of saqlume's window."
+        }
         guard let shape = ask.proposal.shape else {
             return ask.isOfLandings
                 ? "the owner allowed it: this project's branches are landed through saqlume no more."
@@ -342,12 +364,14 @@ extension LiveHelperDaemon {
     /// is to tell.
     func settleQueueAsks(_ hall: QueueHall) {
         func now(_ ask: QueueAsk) -> QueueProposal.Shape? {
-            hall.store.shape(project: ask.proposal.project, name: ask.proposal.name)
+            ask.proposal.isOutside
+                ? outsideQueue(ask.proposal.name)?.shape
+                : hall.store.shape(project: ask.proposal.project, name: ask.proposal.name)
         }
         for ask in queueAsks.drop({ now($0) != $0.was }) where ask.declinedAt == nil {
             tell(ask, now(ask) == ask.proposal.shape
-                ? "\(QueueRefusal.subject(ask.proposal.name)) is so already: nothing is left to ask."
-                : "\(QueueRefusal.subject(ask.proposal.name)) has changed since you proposed, and the proposal is dropped. See "
+                ? "\(ask.subject) is so already: nothing is left to ask."
+                : "\(ask.subject) has changed since you proposed, and the proposal is dropped. See "
                     + "describe_queues, and propose anew if it is still needed.")
         }
         sayAnswers()
@@ -380,7 +404,7 @@ extension LiveHelperDaemon {
 
     /// The caller as an ask of its keeps it. A session with no row yet is
     /// taken for one the window cannot type into.
-    private func queueAsker(_ agent: TrackerAgent, context: RequestContext) async -> QueueAsk.Session {
+    func queueAsker(_ agent: TrackerAgent, context: RequestContext) async -> QueueAsk.Session {
         let found = try? await standing(of: context)
         return QueueAsk.Session(
             row: found?.1.flatMap(Self.sessionID), name: agent.title, holder: agent.holder, process: agent.process,
@@ -454,6 +478,19 @@ enum QueueRefusal: Error, Equatable, Sendable {
     case proposalGone
     case busy(String)
     case failed(String, String)
+    /// Of the queues shown and not kept (task 604).
+    case badCommand
+    case notShown(String)
+    case tooManyShown
+    /// Only the owner's press allows it; `command` nil to show it no more.
+    case ownerPress(String, command: String?, own: Bool)
+}
+
+extension QueueAsk {
+    /// What it is about, in words.
+    var subject: String {
+        proposal.isOutside ? "showing queue \(proposal.name)" : QueueRefusal.subject(proposal.name)
+    }
 }
 
 extension QueueRefusal: HelperRouteFailure, DiagnosticallyNameable {
@@ -478,6 +515,10 @@ extension QueueRefusal: HelperRouteFailure, DiagnosticallyNameable {
         case .proposalGone: "queue_proposal_gone"
         case .busy: "queue_busy"
         case .failed: "queue_not_written"
+        case .badCommand: "queue_bad_command"
+        case .notShown: "queue_unknown"
+        case .tooManyShown: "queue_too_many"
+        case .ownerPress: "queue_owner_press"
         }
     }
 
@@ -539,6 +580,23 @@ extension QueueRefusal: HelperRouteFailure, DiagnosticallyNameable {
                 + "yet who does. Only an empty queue is changed or removed."
         case let .failed(name, reason):
             "Nothing changed for \(Self.subject(name)): \(reason)."
+        case .badCommand:
+            "command is one line for sh of at most \(OutsideQueue.maximumCommand) characters that prints the queue's "
+                + "state as JSON; put a longer one into a script."
+        case let .notShown(name):
+            "saqlume shows no queue \(name) of another program."
+        case .tooManyShown:
+            "saqlume shows \(OutsideQueue.most) such queues already, and no more: remove one first."
+        case let .ownerPress(name, command, own):
+            "Nothing changed: only the owner's press allows this, and no words do. The proposal stands in the block of "
+                + "queues kept elsewhere in the Queues tab of saqlume's window. Tell the owner where it is and "
+                + (command.map { "quote them the command whole, for saqlume will run it by itself while they look: \($0)" }
+                    ?? "that queue \(name) would be shown no more")
+                + ". "
+                + (own
+                    ? "The press comes to you by itself: end your turn or go on with other work, and do not ask again."
+                    : "The press does not wake this session: once the owner says they pressed, call show_queue again the "
+                        + "same, and it answers that it is so.")
         }
     }
 

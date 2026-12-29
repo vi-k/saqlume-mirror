@@ -18,6 +18,8 @@ import 'app/build_stamp.dart';
 import 'app/dashboard_section.dart';
 import 'app/error_log.dart';
 import 'app/fallback_agents.dart';
+import 'app/outside_queue_command.dart';
+import 'app/outside_queues.dart';
 import 'console/bottom_memory.dart';
 import 'console/bottom_terminal.dart';
 import 'console/claude_theme.dart';
@@ -255,6 +257,13 @@ Future<void> main() async {
   // Not in the test host, as the desk below: it is this same app on the
   // owner's machine, and opening the journal there would call the runs of
   // his own window lost.
+  //
+  // What a terminal of the owner's would give the command, with the PATH his
+  // login shell has: the one a bare `node` is found on. Asked now, once; a run
+  // allowed before the answer waits for it.
+  final agentsEnvironment = underTests
+      ? Future.value(consoleVariables)
+      : runEnvironment(console: consoleVariables, shell: claude.shell);
   final runs = underTests
       ? null
       : RunBook(
@@ -265,14 +274,19 @@ Future<void> main() async {
           consent: Consent(() => controller.settings.agentRunPolicy),
           spawn: spawnRun,
           values: () => window.layout.values,
-          // What a terminal of the owner's would give the command, with the
-          // PATH his login shell has: the one a bare `node` is found on.
-          // Asked now, once; a run allowed before the answer waits for it.
-          environment: runEnvironment(
-            console: consoleVariables,
-            shell: claude.shell,
-          ),
+          environment: agentsEnvironment,
           note: note,
+        );
+  // The queues of other programs the owner allowed to be shown (task 604):
+  // asked with what a terminal of theirs would give a command, in their home.
+  final outside = underTests
+      ? null
+      : OutsideQueues(
+          start: (command) => OutsideCommand.start(
+            command,
+            environment: agentsEnvironment,
+            folder: home,
+          ),
         );
   // The tracker of the centre's project saved to its repository from the
   // status bar (task 88): with the PATH and the ssh agent of the owner's
@@ -325,6 +339,7 @@ Future<void> main() async {
             ),
           ),
     runs: runs,
+    outside: outside,
     captures: captures,
     privacyPrompts: privacyPrompts,
     // Codex's hook is said to await /hooks only where Codex is: found as a

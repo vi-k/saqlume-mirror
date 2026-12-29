@@ -699,7 +699,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       _letGoBeforeDataGoes,
       // The Trash did not take the data after the window let go: the quit
       // keeps the drafts again, the folder being where it was (task 431).
-      kept: () => _dataGoes = false,
+      kept: () {
+        _dataGoes = false;
+        widget.controller.outside?.resume();
+      },
     );
     widget.controller.captures?.addListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.addListener(_tellConsentPlaque);
@@ -750,9 +753,17 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// Tells the tracker's saving the project of the console the centre
   /// shows, whose item the status bar shows.
   void _tellInSight() {
+    _tellOutside();
     widget.limits?.visible = _windowInSight.value;
     NativeControl.linux?.consentBanner.inSight = _windowInSight.value;
   }
+
+  /// The queues of other programs are asked about only while the owner can see
+  /// where their block stands (task 604).
+  void _tellOutside() => widget.controller.outside?.watch(
+    place: widget.window.layout.placeShown(CompactBlockKind.outsideQueues),
+    window: _windowInSight.value,
+  );
 
   void _showSaving() => widget.trackerSaving?.show(widget.shownProject.project);
 
@@ -3706,6 +3717,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tellSignMotion();
     _tellSignStyle();
     _tellChangesMenu();
+    _tellOutside();
     // The book holds the sends after a change for as long as the owner
     // chose (task 317).
     heldSends.delay = widget.window.layout.sendDelay;
@@ -3801,8 +3813,13 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     await (
       widget.consoles.letGoBeforeDataGoes(),
       _within(actionLog.stop()),
+      _stopOutside(),
     ).wait;
   }
+
+  /// The commands of the queues of other programs, with all they started: they
+  /// would go on after the app.
+  Future<void> _stopOutside() async => widget.controller.outside?.stop();
 
   /// The journal's last lines, written in milliseconds: waited for a second
   /// and no more, so that a disk that hangs holds up nothing else the quit
@@ -3856,7 +3873,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       SaqlumeWindow.letTheKeysGoForQuit();
       await Future<void>.value();
       await Future<void>.value();
-      final released = widget.consoles.releaseAll();
+      final released = (widget.consoles.releaseAll(), _stopOutside()).wait;
       conversationPromptDrafts.saveTo(prompts);
       await (
         released,

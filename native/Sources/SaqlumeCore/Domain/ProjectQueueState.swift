@@ -65,6 +65,10 @@ struct QueueProposalShown: Codable, Equatable, Sendable {
     /// and how they go now. They have no places nor purpose.
     var landing: LandingShape?
     var landingWas: LandingShape?
+    /// Of a queue shown and not kept (task 604), whose project is empty: its
+    /// command, and the one it has now.
+    var outside: String?
+    var outsideWas: String?
     /// The row of the session that asks, and its name.
     var session: String?
     var sessionName: String?

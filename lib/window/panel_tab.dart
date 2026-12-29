@@ -97,7 +97,8 @@ enum PanelTab {
     CompactBlockKind.trackerRoutineArchive => routines,
     CompactBlockKind.queues ||
     CompactBlockKind.loadDesk ||
-    CompactBlockKind.deviceQueues => queues,
+    CompactBlockKind.deviceQueues ||
+    CompactBlockKind.outsideQueues => queues,
     CompactBlockKind.files ||
     CompactBlockKind.openFiles ||
     CompactBlockKind.mainFiles => explorer,

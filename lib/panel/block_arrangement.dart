@@ -179,7 +179,8 @@ bool blockOfProject(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.processes ||
   CompactBlockKind.devices ||
   CompactBlockKind.loadDesk ||
-  CompactBlockKind.deviceQueues => false,
+  CompactBlockKind.deviceQueues ||
+  CompactBlockKind.outsideQueues => false,
 };
 
 /// The block that goes with [kind] wherever it is carried, the two always
@@ -224,6 +225,8 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.queues => AgentSign.queue,
   // The padlock a leased phone wears everywhere.
   CompactBlockKind.deviceQueues => AgentSign.padlockSolid,
+  // The projects' queues' sign: it stands on no heading beside it.
+  CompactBlockKind.outsideQueues => AgentSign.queue,
   _ => null,
 };
 
@@ -334,7 +337,11 @@ enum CompactBlockKind {
 
   /// The phones, emulators and simulators somebody holds, each with who waits
   /// for it, last in the Queues tab (task 547).
-  deviceQueues();
+  deviceQueues(),
+
+  /// The queues other programs keep and saqlume shows by a command of the
+  /// owner's (task 604), under the device queues.
+  outsideQueues();
 
   const CompactBlockKind([this.section]);
   final DashboardSection? section;
@@ -385,6 +392,7 @@ enum CompactBlockKind {
     CompactBlockKind.loadDesk => words.blockLoadDesk,
     CompactBlockKind.queues => words.blockQueues,
     CompactBlockKind.deviceQueues => words.blockDeviceQueues,
+    CompactBlockKind.outsideQueues => words.blockOutsideQueues,
     _ => words.compactChartsRow(chartRowNumber!),
   };
 }

@@ -186,6 +186,13 @@ final class SnapshotOutwardTests: XCTestCase {
             .showing(queues: [queue("mine", own: true), queue("foreign", own: nil)], proposals: [ask("mine"), ask("foreign")])
             .ownSessionsOnly()
         XCTAssertEqual(shown.queues?.map(\.allowed.sessionName), ["its name", nil])
+        let outside = [true, nil].map { own in
+            OutsideQueueShown(OutsideQueue(
+                name: "ci", command: "a", allowed: .init(words: "", at: Self.now, session: "its name", own: own)))
+        }
+        let named = try snapshot().showing(outsideQueues: outside).ownSessionsOnly().outsideQueues
+        XCTAssertEqual(named?.map(\.allowed.sessionName), ["its name", nil])
+        XCTAssertEqual(named?.map(\.command), ["a", "a"])
         XCTAssertEqual(shown.queues?.map(\.desk.holders.first?.sessionName), ["its name", nil])
         XCTAssertEqual(shown.queues?.map(\.desk.holders.first?.foreign), [nil, true])
         XCTAssertEqual(shown.queueProposals?.map(\.id), ["mine", "foreign"])

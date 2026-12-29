@@ -2593,6 +2593,7 @@ extension LiveHelperDaemon {
         .marking(reviewing: trackerState.reviewHolders, changes: sessionChanges.marks)
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
         .showing(queues: queuesShown, proposals: queueAsks.shown)
+        .showing(outsideQueues: outsideQueues.map(OutsideQueueShown.init))
         .showing(presence: lastPresence.map {
             SnapshotPresence(away: $0.away, why: $0.why, since: $0.since, hold: lastAwayGate?.hold)
         })

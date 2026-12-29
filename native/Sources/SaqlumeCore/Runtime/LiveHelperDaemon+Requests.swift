@@ -787,6 +787,10 @@ extension LiveHelperDaemon {
             return try await setQueue(asked, context: context)
         case let .setLanding(asked):
             return try await setLanding(asked, context: context)
+        case let .showQueue(asked):
+            return try await showQueue(asked, context: context)
+        case let .removeOutsideQueue(name):
+            return try await removeOutsideQueue(name, context: context)
         case .describeQueues:
             return try await describeQueues(context: context)
         case let .removeQueue(project, name):

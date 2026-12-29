@@ -81,7 +81,7 @@ extension HelperRouteKind {
              // A press that takes off a lock of the owner's.
              .answerSettingAsk,
              // And on a project's queue.
-             .removeQueue, .answerQueueProposal,
+             .removeQueue, .removeOutsideQueue, .answerQueueProposal,
              // The owner's presses on a review the app runs (task 390).
              .reviewStop, .reviewAgain,
              // The window's taking of a session's notes and giving them back:
@@ -110,7 +110,7 @@ extension HelperRouteKind {
              .setLoadHold, .setLoadOrder, .stopLoadRun, .pauseLoadRun, .routinePauseRun, .routineReturnAnswer,
              // An agent's read of the queue: a field it cannot name is a
              // question misread.
-             .describeLoad, .setQueue, .setLanding, .describeQueues, .describeSettings, .setSetting:
+             .describeLoad, .setQueue, .setLanding, .showQueue, .describeQueues, .describeSettings, .setSetting:
             false
         case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
              .describeHooks, .installHook, .removeHook, .settleHookFolder,
@@ -181,6 +181,8 @@ extension HelperRouteKind {
         case .describeLoad: true
         // And its project's queues (task 543).
         case .setQueue, .setLanding, .describeQueues: true
+        // And asks for another program's to be shown (task 604).
+        case .showQueue: true
         // And Saqlume's settings (task 558).
         case .describeSettings, .setSetting: true
         default: false
@@ -673,6 +675,15 @@ extension HelperRouteRequest {
         case .describeQueues:
             try requireEmpty(payload, kind: kind)
             return .describeQueues
+        case .showQueue:
+            try requireKeys(payload, kind: kind, required: ["name"], optional: ["command", "remove"])
+            return .showQueue(OutsideQueueRequest(
+                name: try string(payload["name"], maximum: 1_024),
+                command: try nullable(payload["command"]) { try string($0, maximum: 65_536) },
+                remove: try nullable(payload["remove"], flag) ?? false))
+        case .removeOutsideQueue:
+            try requireKeys(payload, kind: kind, required: ["name"])
+            return .removeOutsideQueue(name: try queueName(payload["name"]))
         case .removeQueue:
             try requireKeys(payload, kind: kind, required: ["project", "name"])
             return .removeQueue(project: try projectPath(payload["project"]), name: try queueName(payload["name"]))

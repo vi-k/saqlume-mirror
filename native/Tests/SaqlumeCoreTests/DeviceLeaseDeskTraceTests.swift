@@ -61,8 +61,8 @@ final class DeviceLeaseDeskTraceTests: XCTestCase {
             Self.waits + [
                 #"{"step": {"act": "restart"}}"#,
                 #"{"step": {"act": "take", "queue": true, "term": 10, "d": "d2", "as": "b1", "who": "b1", "mates": []}, "queue": {"d1": [["b1", 40]], "d2": [["b1", 40]]}}"#,
-                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 60]}}"#,
-                #"{"step": {"act": "notice"}, "lease": {"d1": ["a1", 30, false, 60], "d2": ["b1", 10, true, 60]}, "queue": {"d1": [["b1", 40]]}}"#,
+                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 90]}}"#,
+                #"{"step": {"act": "notice"}, "lease": {"d1": ["a1", 30, false, 90], "d2": ["b1", 10, true, 70]}, "queue": {"d1": [["b1", 40]]}}"#,
             ])
     }
 
@@ -76,7 +76,7 @@ final class DeviceLeaseDeskTraceTests: XCTestCase {
                 #"{"step": {"act": "clear", "who": "b1"}, "live": ["Owner", "a1", "b1", "b2", "c1"]}"#,
                 #"{"step": {"act": "rekey", "old": "b1", "new": "b2"}, "live": ["Owner", "a1", "b2", "c1"], "queue": {"d1": [["b2", 40]]}}"#,
                 #"{"step": {"act": "land", "queue": true, "term": 10, "d": "d2", "as": "b1", "resolved": "b2", "who": "b2", "mates": []}, "queue": {"d1": [["b2", 40]], "d2": [["b2", 40]]}}"#,
-                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 60]}}"#,
+                #"{"step": {"act": "drop", "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 90]}}"#,
                 #"{"step": {"act": "die", "who": "b2"}, "live": ["Owner", "a1", "c1"]}"#,
                 #"{"step": {"act": "notice"}}"#,
             ] + Array(repeating: #"{"step": {"act": "tick"}}"#, count: 5) + [
@@ -98,19 +98,19 @@ final class DeviceLeaseDeskTraceTests: XCTestCase {
             ])
     }
 
-    /// A lease extended without its write, and the time of both gone: the
-    /// model sees no lag any more, and no row was written. The cycle clears
-    /// it.
+    /// A lease extended without its write while `b1` waits, so that both have
+    /// one limit, and the time of both gone: the model sees no lag any more,
+    /// and no row was written. The cycle clears it.
     func testAnUnwrittenLeaseRunsOut() async throws {
-        try await replay([
-            Self.first,
-            #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 2, false, 60]}}"#,
-            #"{"step": {"act": "tick"}}"#,
-            #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 3, false, 60]}, "lag": {"d1": {"lease": ["a1", 2, false, 60], "queue": []}}}"#,
-            #"{"step": {"act": "tick"}}"#,
-            #"{"step": {"act": "tick"}, "lag": {}}"#,
-            #"{"step": {"act": "notice"}, "lease": {}}"#,
-        ])
+        try await replay(
+            Self.waits + [
+                #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 2, false, 90], "d2": ["c1", 30, false, 90]}}"#,
+                #"{"step": {"act": "tick"}}"#,
+                #"{"step": {"act": "take", "queue": false, "term": 2, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 3, false, 90], "d2": ["c1", 30, false, 90]}, "lag": {"d1": {"lease": ["a1", 2, false, 90], "queue": [["b1", 40]]}}}"#,
+                #"{"step": {"act": "tick"}}"#,
+                #"{"step": {"act": "tick"}, "lag": {}}"#,
+                #"{"step": {"act": "notice"}, "lease": {"d1": ["b1", 13, true, 73], "d2": ["c1", 30, false, 90]}, "queue": {}}"#,
+            ])
     }
 
     private static let first =
@@ -119,8 +119,8 @@ final class DeviceLeaseDeskTraceTests: XCTestCase {
     /// `b1` waits for `d1`, and both phones are held.
     private static let waits = [
         first,
-        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 30, false, 60]}}"#,
-        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 60], "d2": ["c1", 30, false, 60]}}"#,
+        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d1", "as": "a1", "who": "a1", "mates": []}, "lease": {"d1": ["a1", 30, false, 90]}}"#,
+        #"{"step": {"act": "take", "queue": false, "term": 30, "d": "d2", "as": "c1", "who": "c1", "mates": []}, "lease": {"d1": ["a1", 30, false, 90], "d2": ["c1", 30, false, 90]}}"#,
         #"{"step": {"act": "take", "queue": true, "term": 10, "d": "d1", "as": "b1", "who": "b1", "mates": []}, "queue": {"d1": [["b1", 40]]}}"#,
     ]
 

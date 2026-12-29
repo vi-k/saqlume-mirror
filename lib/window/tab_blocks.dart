@@ -65,6 +65,7 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   PanelTab.queues: [
     CompactBlockKind.loadDesk,
     CompactBlockKind.deviceQueues,
+    CompactBlockKind.outsideQueues,
     lastInTab,
   ],
 };

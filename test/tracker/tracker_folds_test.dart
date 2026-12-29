@@ -141,6 +141,23 @@ void main() {
     expect(folds.of, isEmpty);
   });
 
+  // Task 605: the sheet of a design is a page, and folded away among the
+  // notes of its stage the owner did not see it.
+  test('a page is on show, by any name a browser shows it under', () {
+    final folds = trackerFoldsOf(
+      task([
+        ('note', 'stage design by s'),
+        ('note', 'file design.md by s'),
+        ('note', 'file sheet.html by s'),
+        ('note', 'file old.HTM by s'),
+        ('note', 'file strict.xhtml by s'),
+        ('note', 'file html.md by s'),
+      ]),
+    );
+    expect(rowsOf(folds), [(0, 'design', 2)]);
+    expect(folds.of.keys, [1, 5]);
+  });
+
   test('an answered question stays, the note of its answer is told', () {
     final folds = trackerFoldsOf(
       task(

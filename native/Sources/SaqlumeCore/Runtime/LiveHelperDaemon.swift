@@ -793,6 +793,9 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     }
     /// Nil till it was read: what is written before would be lost.
     var queueAsksFile: QueueAsksFile?
+    /// The queues shown and not kept (task 604), as the owner allowed them.
+    var outsideQueues: [OutsideQueue] = []
+    var outsideQueuesFile: OutsideQueuesFile?
     /// What the last cycle measured of heavy runs, laid over the desk by
     /// every snapshot published (task 150): its own field, as every grant
     /// replaces `loadDeskShown` with the desk's bare state.

@@ -74,7 +74,7 @@ model_tier_configs ${words[@]+"${words[@]}"}
 # make TLC walk the same traces every time, so the file can be checked.
 TRACE_NUM=32
 TRACE_DEPTH=150
-TRACE_SEED=6
+TRACE_SEED=7
 
 # Walks the model into build/traces.jsonl and compares it with traces.jsonl.
 traces() {

@@ -893,7 +893,8 @@ and this project uses
 - **A task's feed folds its service entries.** A session taking the task,
   going on to a stage or putting a file no longer fills the feed: one row for
   each stage says how many such entries there are, and a press opens them at
-  their places. What you decided and what the sessions reported stay in sight.
+  their places. What you decided and what the sessions reported stay in sight,
+  and so do the pictures and the HTML pages they put there.
   A question you answered shows the question and your answer, and a round of
   review its count with how grave the defects are; a press opens the rest. It
   is so in the feeds written before too.
@@ -988,10 +989,15 @@ and this project uses
   standard workflow (version 17) a session gives its design to a fresh
   reviewer and the findings to a fresh judge by the project's bar, as at
   Review, and fixes the defects before the Design gate. What you get there
-  is a picture, not the design: what is yours to choose, with the judge's
+  is a sheet, not the design: what is yours to choose, with the judge's
   advice; what it decided without you; what cannot be undone later; and the
   steps before and after, failures included. In auto the session goes by the
-  judge's advice and names those choices at acceptance.
+  judge's advice and names those choices at acceptance. The sheet is an HTML
+  page (version 43), one file with its pictures inside: its words can be
+  selected and its tables read without zooming, and a ⌘-click on its name in
+  the task's feed opens it. A project that wants a picture says so in its own
+  workflow, and a full copy of an older standard asks for a picture until it is
+  updated.
 - **A redo asked for at Trial is done at Trial.** In the standard workflow
   (version 16) a session mends what the trial finds, and what you ask to redo,
   on the trial itself and shows it again; it goes back to Build only when the

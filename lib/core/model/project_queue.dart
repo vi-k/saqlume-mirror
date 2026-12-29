@@ -235,6 +235,8 @@ final class QueueProposal {
     this.purposeWas,
     this.landing,
     this.landingWas,
+    this.outside,
+    this.outsideWas,
     this.session,
     this.sessionName,
     this.foreign = false,
@@ -262,6 +264,14 @@ final class QueueProposal {
   /// Whether it is about how branches are landed, not about a queue.
   bool get ofLandings => name == '@';
 
+  /// Of a queue shown and not kept (task 604), which is no project's: the
+  /// command to be run for it, and the one run now.
+  final String? outside;
+  final String? outsideWas;
+
+  /// Whether it is about a queue of another program.
+  bool get ofOutside => project.isEmpty;
+
   /// The row of the session that asks, in the snapshot's agents.
   final String? session;
   final String? sessionName;
@@ -288,13 +298,17 @@ final class QueueProposal {
         purposeWas: optionalString(map, 'purpose_was'),
         landing: LandingRule.from(map['landing']),
         landingWas: LandingRule.from(map['landing_was']),
+        outside: optionalString(map, 'outside'),
+        outsideWas: optionalString(map, 'outside_was'),
         session: optionalString(map, 'session'),
         sessionName: optionalString(map, 'session_name'),
         foreign: map['foreign'] == true,
       );
       final whole =
           kind == QueueProposalKind.remove ||
-          (proposal.ofLandings
+          (proposal.ofOutside
+              ? proposal.outside != null
+              : proposal.ofLandings
               ? proposal.landing != null
               : proposal.places != null && proposal.purpose != null);
       return whole ? proposal : null;
@@ -319,6 +333,8 @@ final class QueueProposal {
       other.purposeWas == purposeWas &&
       other.landing == landing &&
       other.landingWas == landingWas &&
+      other.outside == outside &&
+      other.outsideWas == outsideWas &&
       other.session == session &&
       other.sessionName == sessionName &&
       other.foreign == foreign;
@@ -335,6 +351,8 @@ final class QueueProposal {
     purposeWas,
     landing,
     landingWas,
+    outside,
+    outsideWas,
     session,
     sessionName,
     foreign,

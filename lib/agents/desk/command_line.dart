@@ -40,6 +40,11 @@ final _plain = RegExp(r'^[A-Za-z0-9_@%+=:,./-]+$');
 /// typography, and the reason and the names are prose.
 String visibleText(String text) => _visible(text, spaces: false);
 
+/// A line the shell itself reads, as [commandLine] draws words: nothing hidden
+/// in it, the odd spaces told too, for to the shell they part no words. No
+/// quotes are added: the line is the shell's as it stands.
+String shellLine(String line) => _visible(line, spaces: true);
+
 String _visible(String text, {required bool spaces}) {
   final shown = StringBuffer();
   for (final rune in text.runes) {

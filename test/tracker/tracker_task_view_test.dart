@@ -5640,6 +5640,63 @@ void main() {
     expect(_key('tracker-file-img-1.png'), findsOneWidget);
   });
 
+  // Task 605: the sheet of a design is a page, and folded away with the notes
+  // of its stage the owner did not see it.
+  testWidgets('a page a session put is on show, a ⌘-click opens its tab', (
+    tester,
+  ) async {
+    File('$folder/sheet.html').writeAsStringSync('<p>sheet</p>');
+    final opened = <String>[];
+    final links = ConsoleLinks(
+      opener: _Opener([]),
+      home: '/nonexistent-home',
+      hostNames: const {},
+      note: (_) {},
+    )..tab = (path, {line, at}) {
+      opened.add(path);
+      return true;
+    };
+    await pumpTab(
+      tester,
+      answer: task(
+        entries: [
+          {
+            'at': '2026-11-19 15:30',
+            'author': 'note',
+            'text': 'stage design by app',
+          },
+          {
+            'at': '2026-11-19 15:31',
+            'author': 'note',
+            'text': 'file design.md by app',
+          },
+          {
+            'at': '2026-11-19 15:32',
+            'author': 'note',
+            'text': 'file sheet.html by app',
+          },
+        ],
+      )..['files'] = ['design.md', 'sheet.html'],
+      links: links,
+    );
+    const said = 'session app put the file ';
+    expect(feedText(tester), contains('$said[sheet.html](sheet.html)'));
+    expect(feedText(tester), isNot(contains('design.md')));
+
+    final words = wordsOf(tester, 2);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tapAt(
+      Offset(
+        words.left + (said.length + 2.5) * consoleCell().width,
+        words.top + pitchOf(tester) / 2,
+      ),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(opened, ['$folder/sheet.html']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   group('a file of the folder is deleted', () {
     Map<String, Object?> put() => task(
       entries: [

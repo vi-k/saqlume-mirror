@@ -82,8 +82,8 @@ ASSUME /\ MaxTerm >= 1 /\ Claim >= 1 /\ Grace >= 1 /\ GoneGrace >= 1
 \* метка напечаталась хоть раз: иначе ветка в этом мире недостижима,
 \* и свойство над ней держится даром. Метку носит каждая ветвь IF в правилах
 \* книги и шагах стола и следствие каждого свойства-импликации; арифметика
-\* (Min, Max, MinGone, RemoveAt, DecL, DecQ, DecN) и ветвь сбоя записи (WritesMayFail
-\* в прогонах выключен) меток не носят.
+\* (Min, Max, MinGone, RemoveAt, DecL, DecLease, DecQ, DecN) и ветвь сбоя
+\* записи (WritesMayFail в прогонах выключен) меток не носят.
 Seen(label, value) == value
 
 Range(s) == {s[i] : i \in DOMAIN s}
@@ -109,8 +109,9 @@ Holders == SessionHolders \cup {Owner}
 LongestPlace == MaxTerm + Claim
 
 \* spare: на сколько ещё сдвинется конец при очереди. В коде это предел
-\* furthest, момент; здесь — расстояние от конца до него, и в Tick оно
-\* не меняется. Без очереди предела нет (nil): он на Extra дальше конца.
+\* furthest, момент; здесь — расстояние от конца до него: Tick не трогает
+\* его, пока срок идёт, и убавляет, когда срок вышел (DecLease). Без очереди
+\* предела нет (nil): он на Extra дальше конца.
 Lease    == [holder : Holders, left : 0..MaxTerm, claim : BOOLEAN, spare : 0..(MaxTerm + Extra)]
 Waiter   == [holder : Holders, left : 0..LongestPlace]
 Handover == [to : {"owner", "queue"}, left : 0..MaxTerm]
@@ -548,6 +549,12 @@ Notice ==
 (* Мир вокруг стола.                                                       *)
 
 DecL(x) == IF x = None THEN None ELSE [x EXCEPT !.left = IF @ > 0 THEN @ - 1 ELSE 0]
+\* Аренда, чей срок вышел, а таймер опоздал: left стоит на 0, и к пределу
+\* время идёт в spare. Иначе предел, в коде момент, отодвигался бы сам
+\* (задача 603).
+DecLease(x) == IF x # None /\ x.left = 0
+               THEN [x EXCEPT !.spare = IF @ > 0 THEN @ - 1 ELSE 0]
+               ELSE DecL(x)
 DecQ(q) == [i \in DOMAIN q |-> [q[i] EXCEPT !.left = IF @ > 0 THEN @ - 1 ELSE 0]]
 DecN(n) == IF n = None THEN None ELSE IF n > 0 THEN n - 1 ELSE 0
 
@@ -560,8 +567,8 @@ Tick ==
     /\ ~TimerMayBeLate => ~TimerDue /\ ~NoticeDue
     /\ \/ \E d \in Devices : lease[d] # None /\ lease[d].left > 0
        \/ \E d \in Devices : \E i \in DOMAIN queue[d] : queue[d][i].left > 0
-    /\ lease' = [d \in Devices |-> DecL(lease[d])]
-    /\ store' = [d \in Devices |-> DecL(store[d])]
+    /\ lease' = [d \in Devices |-> DecLease(lease[d])]
+    /\ store' = [d \in Devices |-> DecLease(store[d])]
     /\ places' = [d \in Devices |-> IF Frozen(d) THEN places[d] ELSE DecQ(places[d])]
     /\ unfound' = [h \in SessionHolders |-> DecN(unfound[h])]
     /\ handover' = [d \in Devices |-> DecL(handover[d])]

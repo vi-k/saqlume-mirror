@@ -46,12 +46,14 @@ void main() {
     List<Object?>? queues,
     List<Object?>? proposals,
     Map<String, Object?>? loadDesk,
+    List<Object?>? outside,
   }) async {
     helper.publish(
       snapshotJson(
         queues: queues,
         queueProposals: proposals,
         loadDesk: loadDesk,
+        outsideQueues: outside,
       ),
     );
     await pumpEventQueue();
@@ -61,6 +63,7 @@ void main() {
     List<Object?>? queues,
     List<Object?>? proposals,
     Map<String, Object?>? loadDesk,
+    List<Object?>? outside,
   }) async {
     final controller = AppController(
       client: HelperClient(
@@ -76,7 +79,12 @@ void main() {
     addTearDown(controller.dispose);
     await controller.start();
     await pumpEventQueue();
-    await show(queues: queues, proposals: proposals, loadDesk: loadDesk);
+    await show(
+      queues: queues,
+      proposals: proposals,
+      loadDesk: loadDesk,
+      outside: outside,
+    );
     return controller;
   }
 
@@ -230,6 +238,65 @@ void main() {
       ));
       controller.dismissQueueProblem(queue.id);
       expect(controller.queueProblems, isEmpty);
+    });
+  });
+
+  group('a queue of another program', () {
+    test('is asked for by the name alone, once', () async {
+      helper
+        ..reply('remove_outside_queue', {'name': 'cluster'})
+        ..hold('remove_outside_queue');
+      final controller = await connected(outside: [outsideQueueJson()]);
+      expect(controller.outsideQueues.single.command, 'cluster list --json');
+      expect(controller.outsideQueuesShown, isTrue);
+      final id = queueId('', 'cluster');
+      final pressed = controller.removeOutsideQueue('cluster');
+      await controller.removeOutsideQueue('cluster');
+      expect(controller.queueLeaving(id), isTrue);
+      expect(helper.requests.last.payload, {'name': 'cluster'});
+      expect(
+        helper.requests.where((sent) => sent.type == 'remove_outside_queue'),
+        hasLength(1),
+      );
+      helper.letGo('remove_outside_queue');
+      await pressed;
+      expect(controller.queueLeaving(id), isFalse);
+      await show();
+      expect(controller.outsideQueuesShown, isFalse);
+    });
+
+    test('what a press could not do is told with the queue gone', () async {
+      helper.refuse(
+        'remove_outside_queue',
+        code: 'queue_unknown',
+        message: 'gone',
+      );
+      final controller = await connected();
+      await controller.removeOutsideQueue('cluster');
+      final id = queueId('', 'cluster');
+      expect(controller.queueProblems[id], (
+        project: '',
+        said: 'There is no queue cluster any more',
+      ));
+      expect(controller.outsideQueuesShown, isTrue);
+      controller.dismissQueueProblem(id);
+      expect(controller.outsideQueuesShown, isFalse);
+    });
+
+    test('one asked for shows the block', () async {
+      final controller = await connected(
+        proposals: [
+          queueProposalJson(
+            project: '',
+            name: 'cluster',
+            places: null,
+            purpose: null,
+            outside: 'cluster list --json',
+          ),
+        ],
+      );
+      expect(controller.queueProposals.single.ofOutside, isTrue);
+      expect(controller.outsideQueuesShown, isTrue);
     });
   });
 

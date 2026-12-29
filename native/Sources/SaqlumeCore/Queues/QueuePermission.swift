@@ -10,6 +10,9 @@ struct QueueProposal: Codable, Equatable, Sendable {
         /// How the branches are landed (task 545), of the name
         /// `LandingRule.askName`: the rest says nothing then.
         var landing: LandingShape?
+        /// The command of a queue shown and not kept (task 604), of no project:
+        /// the rest says nothing then.
+        var outside: String?
     }
 
     let project: String

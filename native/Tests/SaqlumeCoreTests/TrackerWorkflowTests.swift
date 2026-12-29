@@ -789,10 +789,14 @@ final class TrackerWorkflowTests: XCTestCase {
                 mockup: "mockup",
                 design: [
                     "a popup or a tooltip", "does not skip this stage",
-                    "a picture put into the task with put_file",
+                    // Task 605: the sheet is a page, and the mockup is on it.
+                    "its design carries a mockup, which stands on the sheet",
+                    "otherwise laid out on the page itself or as a drawing",
                 ],
                 trial: [
-                    "When the task has a mockup from Design,", "\"mockup | made\"",
+                    "When the task has a mockup from Design,",
+                    "put a sheet \"mockup | made\" into the task with put_file, as a picture",
+                    "Take the mockup from the sheet: a picture embedded in the page out of it",
                     "not in how the mockup was drawn", "A difference you can mend you mend before the showing",
                     "in interactive mode at this gate, in auto at acceptance", "\"before | after\"",
                     "the states the fix changes or touches", "taken from the old code",
@@ -802,10 +806,13 @@ final class TrackerWorkflowTests: XCTestCase {
                 mockup: "макет",
                 design: [
                     "всплывающее окно или подсказку", "этот этап не пропускает",
-                    "положенную в задачу через put_file",
+                    "её проектное решение несёт макет: он стоит на листе",
+                    "иначе вёрсткой на самой странице или рисунком",
                 ],
                 trial: [
-                    "Если у задачи есть макет с Проектирования,", "«макет | сделано»",
+                    "Если у задачи есть макет с Проектирования,",
+                    "положи через put_file картинкой лист «макет | сделано»",
+                    "Макет возьми с листа: картинку, вшитую в страницу, достань из неё",
                     "а не по способу рисования", "Расхождение, которое можно исправить, исправь до показа",
                     "в интерактивном режиме на этих воротах, в авто — на приёмке", "«было | стало»",
                     "по состояниям, которые правка меняет или задевает", "снимай со старого кода",
@@ -1380,7 +1387,7 @@ final class TrackerWorkflowTests: XCTestCase {
     // question of the bar; in auto the choices made for the owner are named
     // at acceptance (review of 2026-12-10, findings 1 and 2).
     func testTheDesignIsReviewedAndTheOwnerGetsASheet() throws {
-        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 17)
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 43)
         struct Words {
             let design: [String]
             let sheet: [String]
@@ -1402,8 +1409,14 @@ final class TrackerWorkflowTests: XCTestCase {
                     "Fix the defects before the gate",
                     "A second round only when the fixes changed the approach, with reason, how; a third on the owner's word, with quote",
                     "Proposing to skip the stage, do no review",
-                    "put a sheet for the owner into the task with put_file, as a picture",
-                    "It does not retell the design",
+                    // Task 605: a page, not a picture.
+                    "put a sheet for the owner into the task with put_file: an HTML page",
+                    "its pictures embedded as `data:` addresses, nothing from the net",
+                    "it reads in the light and the dark theme",
+                    "Put it as a file, by path: text takes 1 MB at most",
+                    "Make the sheet a picture only when the project's rules or the owner ask for one",
+                    "The feed shows a page as a link to it, and PNG, JPEG, GIF and WebP as pictures",
+                    "The sheet does not retell the design",
                     "print the steps in the console too: they do not go on the sheet",
                     "ask each with ask_owner too, the same options, the judge's verdict and its advice as recommend, then hand over",
                     "In auto still put the sheet into the task and follow the judge's advice",
@@ -1431,7 +1444,12 @@ final class TrackerWorkflowTests: XCTestCase {
                     "Дефекты исправь до ворот",
                     "Второй круг — только если правки сменили подход, с reason — чем; третий — по слову владельца, с quote",
                     "Предлагая пропустить этап, ревью не делай",
-                    "Владельцу на воротах положи лист — картинку через put_file",
+                    "Владельцу на воротах положи через put_file лист — страницу HTML",
+                    "картинки вшиты адресами `data:`, из сети ничего",
+                    "читается в светлой и тёмной теме",
+                    "Клади его файлом, через path: у text предел 1 МБ",
+                    "Картинкой лист делай, только если её просят правила проекта или владелец",
+                    "Запись о странице лента показывает ссылкой, PNG, JPEG, GIF и WebP — картинкой",
                     "не пересказывает проектное решение",
                     "шаги напечатай ещё и в консоли: на лист она не идёт",
                     "каждый задай ещё и через ask_owner, с теми же вариантами, вердиктом судьи и его советом в recommend, и сдай этап",

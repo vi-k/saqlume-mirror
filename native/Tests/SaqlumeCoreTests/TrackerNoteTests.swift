@@ -36,9 +36,9 @@ final class TrackerNoteTests: XCTestCase {
             case .option, .words, .onWord: .shown
             case .withdrawn, .lapsed: .service
             }
-        // A picture is what the owner looks at; any other file is a link
-        // that stands under the request too.
-        case let .file(name, _): name.hasSuffix(".png") ? .shown : .service
+        // A picture and a page are what the owner looks at; any other file is
+        // a link that stands under the request too.
+        case let .file(name, _): name.hasSuffix(".png") || name.hasSuffix(".html") ? .shown : .service
         case .movedInto, .movedOut, .movedBetween, .releaseTaskIn, .releaseTaskOut: .service
         case .nextRelease, .nextTakenOff, .nextStarted, .releaseGathered: .service
         case let .releaseChosen(_, by), let .releaseLeft(_, by): by == nil ? .shown : .service
@@ -186,7 +186,7 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.requestEdited(by: who, reason: "по словам владельца", from: "Было.", to: "Стало.")),
             Sample(.fieldSet(key: "day", by: who, value: "2026-12-24")),
             Sample(.fieldSet(key: "channels", by: who, value: nil)),
-            Sample(.file("9.png", by: who)), Sample(.file("9.md", by: who)),
+            Sample(.file("9.png", by: who)), Sample(.file("9.html", by: who)), Sample(.file("9.md", by: who)),
             Sample(.briefGiven(3, stage: "review", by: who)),
             Sample(.gateFiles(stage: "review", files: ["9.png"], by: who)),
             Sample(.resultWithoutBrief(stage: "review", by: who)),

@@ -339,6 +339,10 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// nothing waits.
     private(set) var queueProposals: [QueueProposalShown]?
 
+    /// The queues shown and not kept (task 604): the window runs their
+    /// commands. Nil from a helper that predates them.
+    private(set) var outsideQueues: [OutsideQueueShown]?
+
     /// Whether the owner is at the Mac and why the gate of runs for while
     /// he is away is shut (task 152). Set where the snapshot is published,
     /// only while an open task waits for the owner to be away; nil else,
@@ -473,6 +477,13 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with the queues shown and not kept.
+    func showing(outsideQueues: [OutsideQueueShown]?) -> Snapshot {
+        var shown = self
+        shown.outsideQueues = outsideQueues
+        return shown
+    }
+
     /// The same snapshot showing the owner's presence; nil shows none.
     func showing(presence: SnapshotPresence?) -> Snapshot {
         var shown = self
@@ -543,6 +554,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         case loadDesk
         case queues
         case queueProposals
+        case outsideQueues
         case presence
     }
 
@@ -615,6 +627,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         loadDesk = try container.decodeIfPresent(LoadDeskState.self, forKey: .loadDesk)
         queues = try? container.decodeIfPresent([ProjectQueueState].self, forKey: .queues)
         queueProposals = try? container.decodeIfPresent([QueueProposalShown].self, forKey: .queueProposals)
+        outsideQueues = try? container.decodeIfPresent([OutsideQueueShown].self, forKey: .outsideQueues)
         presence = try? container.decodeIfPresent(SnapshotPresence.self, forKey: .presence)
     }
 }

@@ -631,6 +631,14 @@ final class WindowLayout {
   PanelTab? tabOf(CompactBlockKind kind) =>
       _tabIn(_shown.tabs, kind) ?? _tabIn(tabs, kind);
 
+  /// Whether the place where [kind] stands is on show: its tab is the one
+  /// open and the right side is not folded, or it stands on the left, which
+  /// folds never. The block itself may be folded.
+  bool placeShown(CompactBlockKind kind) => switch (tabOf(kind)) {
+    final tab? => !rightShut && memoryHere.tab == tab,
+    null => _shown.left.contains(kind),
+  };
+
   static PanelTab? _tabIn(
     Map<PanelTab, List<CompactBlockKind>> tabs,
     CompactBlockKind kind,

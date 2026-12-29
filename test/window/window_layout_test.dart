@@ -41,7 +41,8 @@ const devices = CompactBlockKind.devices;
 const loadDesk = CompactBlockKind.loadDesk;
 const queues = CompactBlockKind.queues;
 const deviceQueues = CompactBlockKind.deviceQueues;
-const queueBlocks = [loadDesk, deviceQueues, queues];
+const outside = CompactBlockKind.outsideQueues;
+const queueBlocks = [loadDesk, deviceQueues, outside, queues];
 const agents = CompactBlockKind.agents;
 const backlog = CompactBlockKind.trackerBacklog;
 const trackerWorking = CompactBlockKind.trackerWorking;
@@ -154,6 +155,7 @@ void main() {
         trackerArchive,
         loadDesk,
         deviceQueues,
+        outside,
       });
       expect(WindowLayout.movable, isNot(contains(queues)));
     });
@@ -3421,7 +3423,11 @@ void main() {
         );
         expect(source.tabOf(loadDesk), PanelTab.source);
         for (final layout in [left, source]) {
-          expect(layout.blocksOf(PanelTab.queues), [deviceQueues, queues]);
+          expect(layout.blocksOf(PanelTab.queues), [
+            deviceQueues,
+            outside,
+            queues,
+          ]);
         }
       });
 
@@ -3477,7 +3483,7 @@ void main() {
                 PanelTab.queues: [deviceQueues, queues, loadDesk],
               },
             ),
-            [deviceQueues, loadDesk, queues],
+            [deviceQueues, loadDesk, outside, queues],
           ),
           'with a block of another tab under them': (
             read(
@@ -3485,7 +3491,7 @@ void main() {
                 PanelTab.queues: [queues, loadDesk, deviceQueues, git],
               },
             ),
-            [loadDesk, deviceQueues, git, queues],
+            [loadDesk, deviceQueues, outside, git, queues],
           ),
           'on the left': (
             read(
@@ -3529,6 +3535,7 @@ void main() {
         expect(last.blocksOf(PanelTab.queues), [
           loadDesk,
           deviceQueues,
+          outside,
           git,
           queues,
         ]);

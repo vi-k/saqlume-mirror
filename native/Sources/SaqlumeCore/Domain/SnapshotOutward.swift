@@ -60,6 +60,7 @@ extension Snapshot {
         "queues": "as loadDesk, a foreign session's command marked so; the session a queue was allowed for is named "
             + "only if it was the owner's",
         "queueProposals": "a foreign session's stays, without the session's id or name",
+        "outsideQueues": "kept: the owner's own commands; the session one was allowed for is named only if it was the owner's",
         "presence": "kept: the owner's own presence",
     ]
 
@@ -133,6 +134,7 @@ extension Snapshot {
             .showing(settingAsks: settingAsks, more: settingAsksMore)
             .showing(loadDesk: loadDesk.map(own.shown))
             .showing(queues: queues?.map(own.shown), proposals: queueProposals?.map(own.shown))
+            .showing(outsideQueues: outsideQueues?.map(own.shown))
             .showing(presence: presence)
     }
 }
@@ -204,6 +206,13 @@ struct OwnSessionIdentities: Sendable {
         for (index, waiter) in queue.desk.waiting.enumerated() where waiter.session.map(contains) == false {
             shown.desk.waiting[index].foreign = true
         }
+        return shown
+    }
+
+    func shown(_ queue: OutsideQueueShown) -> OutsideQueueShown {
+        guard queue.allowed.own != true else { return queue }
+        var shown = queue
+        shown.allowed.sessionName = nil
         return shown
     }
 

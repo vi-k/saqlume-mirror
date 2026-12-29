@@ -168,6 +168,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case setQueue = "set_queue"
     case setLanding = "set_landing"
     case describeQueues = "describe_queues"
+    case showQueue = "show_queue"
+    case removeOutsideQueue = "remove_outside_queue"
     case removeQueue = "remove_queue"
     case answerQueueProposal = "answer_queue_proposal"
     case describeSettings = "describe_settings"
@@ -253,6 +255,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .describeLoad,
              // And of its project's queues; a change locks their files too.
              .setQueue, .setLanding, .describeQueues, .removeQueue, .answerQueueProposal,
+             .showQueue, .removeOutsideQueue,
              // And of the settings, whose file it writes.
              .describeSettings, .setSetting:
             true
@@ -1100,6 +1103,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The owner's presses in the window (task 544): an empty queue goes, and
     /// what a session asked of one is allowed or declined.
     case removeQueue(project: String, name: String)
+    /// A session asks for a queue saqlume does not keep to be shown (task
+    /// 604), and the owner takes one off by a press.
+    case showQueue(OutsideQueueRequest)
+    case removeOutsideQueue(name: String)
     case answerQueueProposal(id: String, allow: Bool)
     /// A session reads Saqlume's settings, and changes one on the owner's
     /// words (task 558).
@@ -1269,6 +1276,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .setLanding: .setLanding
         case .describeQueues: .describeQueues
         case .removeQueue: .removeQueue
+        case .showQueue: .showQueue
+        case .removeOutsideQueue: .removeOutsideQueue
         case .answerQueueProposal: .answerQueueProposal
         case .describeSettings: .describeSettings
         case .setSetting: .setSetting

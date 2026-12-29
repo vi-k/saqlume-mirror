@@ -8,8 +8,9 @@ extension TrackerWorkflowStandard38 {
     /// first do what the accepted documents named for their acceptance, and an
     /// answer to a gate's question takes the hand-over back by itself (version
     /// 41, task 436); the epic's Plan and Work and the task's Verify check
-    /// tasks as a group, by one run (version 42, task 585). All else as 38, its
-    /// version line too.
+    /// tasks as a group, by one run (version 42, task 585); the sheet of a design
+    /// is a page with the mockup on it (version 43, task 605). All else as 38,
+    /// its version line too.
     static func asToday(_ language: AppLanguage.Resolved) -> String {
         let changes: [(old: String, new: String)] = switch language {
         case .en: [
@@ -166,6 +167,69 @@ extension TrackerWorkflowStandard38 {
                 is in the way. Whatever you offer the owner with offer_task a fresh judge
                 judges first, and the offer carries the judge's verdict and recommendation.
                 """#),
+            (
+                #"""
+                At the gate put a sheet for the owner into the task with put_file, as a
+                picture. It does not retell the design but shows what to choose and where a
+                mistake may be, top to bottom:
+                """#,
+                #"""
+                At the gate put a sheet for the owner into the task with put_file: an HTML
+                page. It is one `.html` file: its styles inside, its pictures embedded as
+                `data:` addresses, nothing from the net; it reads in the light and the dark
+                theme. Put it as a file, by path: text takes 1 MB at most. Make the sheet a
+                picture only when the project's rules or the owner ask for one. The sheet does
+                not retell the design but shows what to choose and where a mistake may be, top
+                to bottom:
+                """#),
+            (
+                #"""
+                Draw the sheet with what the project has: a stand, HTML shot by a browser,
+                Graphviz, Mermaid. The feed shows PNG, JPEG, GIF and WebP as pictures. When
+                the project's rules or the owner ask for text graphics, print the steps in
+                the console too: they do not go on the sheet. In auto still put the sheet
+                into the task and follow the judge's advice; ask with ask_owner only a
+                choice you can neither make yourself nor undo. A third round of review, in
+                auto too, only on the owner's word.
+                """#,
+                #"""
+                Lay out words, tables and simple diagrams on the page itself; draw its
+                pictures with what the project has: a stand, a test, Graphviz, Mermaid. The
+                feed shows a page as a link to it, and PNG, JPEG, GIF and WebP as pictures.
+                When the project's rules or the owner ask for text graphics, print the steps
+                in the console too: they do not go on the sheet. In auto still put the sheet
+                into the task and follow the judge's advice; ask with ask_owner only a choice
+                you can neither make yourself nor undo. A third round of review, in auto too,
+                only on the owner's word.
+                """#),
+            (
+                #"""
+                this stage, and its design carries a mockup: a picture put into the task with
+                put_file. Draw it as close to the real thing as the project allows: with the
+                project's own components when it can draw them into a picture (a stand, a
+                test), otherwise in HTML or as a drawing. The mockup shows, each with a
+                """#,
+                #"""
+                this stage, and its design carries a mockup, which stands on the sheet. Draw
+                it as close to the real thing as the project allows: with the project's own
+                components when it can draw them into a picture (a stand, a test), otherwise
+                laid out on the page itself or as a drawing. The mockup shows, each with a
+                """#),
+            (
+                #"""
+                way the mockup was drawn when the project can, and put a sheet
+                "mockup | made" into the task with put_file. Name each difference in
+                substance (what is there, where, its text, how it behaves), not in how the
+                mockup was drawn, or say there are none.
+                """#,
+                #"""
+                way the mockup was drawn when the project can, and put a sheet
+                "mockup | made" into the task with put_file, as a picture. Take the mockup
+                from the sheet: a picture embedded in the page out of it, what is laid out on
+                the page shot by a browser. Name each difference in substance (what is there,
+                where, its text, how it behaves), not in how the mockup was drawn, or say
+                there are none.
+                """#),
         ]
         case .ru: [
             (
@@ -315,6 +379,67 @@ extension TrackerWorkflowStandard38 {
                 Веди задачи по плану; каждая проходит свои этапы. Полную проверку группы
                 гоняешь ты, один раз, когда её задачи дошли до «Проверки». Держи ленту эпика
                 в курсе
+                """#),
+            (
+                #"""
+                Владельцу на воротах положи лист — картинку через put_file. Он
+                не пересказывает проектное решение, а показывает, что выбрать и где может
+                быть ошибка, сверху вниз:
+                """#,
+                #"""
+                Владельцу на воротах положи через put_file лист — страницу HTML. Это один файл
+                `.html`: стили внутри, картинки вшиты адресами `data:`, из сети ничего;
+                читается в светлой и тёмной теме. Клади его файлом, через path: у text предел
+                1 МБ. Картинкой лист делай, только если её просят правила проекта или
+                владелец. Лист не пересказывает проектное решение, а показывает, что выбрать
+                и где может быть ошибка, сверху вниз:
+                """#),
+            (
+                #"""
+                Рисуй лист тем, что есть у проекта: стенд, HTML, снятый браузером,
+                Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG, GIF и WebP. Если
+                правила проекта или владелец просят псевдографику, шаги напечатай ещё
+                и в консоли: на лист она не идёт. В авто лист всё равно положи в задачу
+                и иди по совету судьи; через ask_owner спроси только выбор, который
+                не можешь ни сделать сам, ни отменить. Третий круг ревью и в авто — только
+                по слову владельца.
+                """#,
+                #"""
+                Слова, таблицы и простые схемы верстай на самой странице, картинки для неё
+                рисуй тем, что есть у проекта: стенд, тест, Graphviz, Mermaid. Запись
+                о странице лента показывает ссылкой, PNG, JPEG, GIF и WebP — картинкой. Если
+                правила проекта или владелец просят псевдографику, шаги напечатай ещё
+                и в консоли: на лист она не идёт. В авто лист всё равно положи в задачу и иди
+                по совету судьи; через ask_owner спроси только выбор, который не можешь
+                ни сделать сам, ни отменить. Третий круг ревью и в авто — только по слову
+                владельца.
+                """#),
+            (
+                #"""
+                этап не пропускает, и её проектное решение несёт макет: картинку, положенную
+                в задачу через put_file. Рисуй макет как можно ближе к настоящему: компонентами
+                самого проекта, если он умеет рисовать их в картинку (стенд, тест), иначе HTML
+                или рисунком. На макете
+                """#,
+                #"""
+                этап не пропускает, и её проектное решение несёт макет: он стоит на листе.
+                Рисуй макет как можно ближе к настоящему: компонентами самого проекта, если он
+                умеет рисовать их в картинку (стенд, тест), иначе вёрсткой на самой странице
+                или рисунком. На макете
+                """#),
+            (
+                #"""
+                рисовал макет, если проект так умеет, и положи через put_file лист
+                «макет | сделано». Назови каждое расхождение по сути (что есть, где стоит,
+                какой текст, как ведёт себя), а не по способу рисования, или скажи, что
+                их нет.
+                """#,
+                #"""
+                рисовал макет, если проект так умеет, и положи через put_file картинкой лист
+                «макет | сделано». Макет возьми с листа: картинку, вшитую в страницу, достань
+                из неё, свёрстанное на странице сними браузером. Назови каждое
+                расхождение по сути (что есть, где стоит, какой текст, как ведёт себя), а не
+                по способу рисования, или скажи, что их нет.
                 """#),
         ]
         }

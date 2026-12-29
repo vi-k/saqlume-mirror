@@ -6,6 +6,7 @@ import 'host_sample.dart';
 import 'incident.dart';
 import 'limit_call.dart';
 import 'load_desk.dart';
+import 'outside_queue.dart';
 import 'project_queue.dart';
 import 'protocol_values.dart';
 import 'rate_limits.dart';
@@ -370,6 +371,7 @@ class Snapshot {
     this.loadDesk,
     this.queues,
     this.queueProposals = const [],
+    this.outsideQueues = const [],
     this.presence,
   });
 
@@ -560,6 +562,9 @@ class Snapshot {
   /// What sessions ask the owner about queues, the oldest first.
   final List<QueueProposal> queueProposals;
 
+  /// The queues shown and not kept, as the owner allowed them (task 604).
+  final List<OutsideQueue> outsideQueues;
+
   /// Whether the owner is at the Mac and why runs for while he is away do
   /// not go (task 152); none while no task waits for that, and from a
   /// helper that predates it.
@@ -641,6 +646,7 @@ class Snapshot {
       loadDesk: loadDesk,
       queues: queues,
       queueProposals: queueProposals,
+      outsideQueues: outsideQueues,
       presence: presence,
     );
   }
@@ -843,6 +849,10 @@ class Snapshot {
     queueProposals: List.unmodifiable([
       if (json['queue_proposals'] case final List<Object?> proposals)
         for (final proposal in proposals) ?QueueProposal.tryFromJson(proposal),
+    ]),
+    outsideQueues: List.unmodifiable([
+      if (json['outside_queues'] case final List<Object?> queues)
+        for (final queue in queues) ?OutsideQueue.tryFromJson(queue),
     ]),
     presence: OwnerPresence.tryFromJson(json['presence']),
   );

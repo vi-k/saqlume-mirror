@@ -16,7 +16,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 42
+    static let version = 43
 
     /// The standard's `workflow.md`: its first thing, the task heading with
     /// the list of types and no stages, the epic and the release.
@@ -177,9 +177,13 @@ the stage, do no review. Handing the gate over, name the design's documents
 in files of set_task review; in auto, in files of set_stage stepping
 forward.
 
-At the gate put a sheet for the owner into the task with put_file, as a
-picture. It does not retell the design but shows what to choose and where a
-mistake may be, top to bottom:
+At the gate put a sheet for the owner into the task with put_file: an HTML
+page. It is one `.html` file: its styles inside, its pictures embedded as
+`data:` addresses, nothing from the net; it reads in the light and the dark
+theme. Put it as a file, by path: text takes 1 MB at most. Make the sheet a
+picture only when the project's rules or the owner ask for one. The sheet does
+not retell the design but shows what to choose and where a mistake may be, top
+to bottom:
 - "Your choice": only where the choice is the owner's: it changes what the
   user or the owner gets, it cannot be undone later, or the requirements
   left it to them. The options under letters, the judge's advice and a line
@@ -198,20 +202,21 @@ mistake may be, top to bottom:
   column for each. In a task with a mockup, only what is behind the screen,
   when the screen hangs on data or time.
 
-Draw the sheet with what the project has: a stand, HTML shot by a browser,
-Graphviz, Mermaid. The feed shows PNG, JPEG, GIF and WebP as pictures. When
-the project's rules or the owner ask for text graphics, print the steps in
-the console too: they do not go on the sheet. In auto still put the sheet
-into the task and follow the judge's advice; ask with ask_owner only a
-choice you can neither make yourself nor undo. A third round of review, in
-auto too, only on the owner's word.
+Lay out words, tables and simple diagrams on the page itself; draw its
+pictures with what the project has: a stand, a test, Graphviz, Mermaid. The
+feed shows a page as a link to it, and PNG, JPEG, GIF and WebP as pictures.
+When the project's rules or the owner ask for text graphics, print the steps
+in the console too: they do not go on the sheet. In auto still put the sheet
+into the task and follow the judge's advice; ask with ask_owner only a choice
+you can neither make yourself nor undo. A third round of review, in auto too,
+only on the owner's word.
 
 A task that changes what a user sees (a screen, a window, its layout, a text,
 an icon, a popup or a tooltip, what happens under the pointer) does not skip
-this stage, and its design carries a mockup: a picture put into the task with
-put_file. Draw it as close to the real thing as the project allows: with the
-project's own components when it can draw them into a picture (a stand, a
-test), otherwise in HTML or as a drawing. The mockup shows, each with a
+this stage, and its design carries a mockup, which stands on the sheet. Draw
+it as close to the real thing as the project allows: with the project's own
+components when it can draw them into a picture (a stand, a test), otherwise
+laid out on the page itself or as a drawing. The mockup shows, each with a
 caption, every state the task changes or touches, of those the project has:
 empty and full, a long text, a narrow and a wide window, hover and popups, an
 error, the light and the dark theme, each language of the interface. What
@@ -279,9 +284,11 @@ work.
 When the task has a mockup from Design, hold the work against it before you
 show it to the owner: take the same states from the finished work, the same
 way the mockup was drawn when the project can, and put a sheet
-"mockup | made" into the task with put_file. Name each difference in
-substance (what is there, where, its text, how it behaves), not in how the
-mockup was drawn, or say there are none. A difference you can mend you mend
+"mockup | made" into the task with put_file, as a picture. Take the mockup
+from the sheet: a picture embedded in the page out of it, what is laid out on
+the page shot by a browser. Name each difference in substance (what is there,
+where, its text, how it behaves), not in how the mockup was drawn, or say
+there are none. A difference you can mend you mend
 before the showing. One that cannot be helped, or that you
 hold for the better, stays on the sheet with the reason, and the owner
 decides it by an ask_owner question: in interactive mode at this gate, in
@@ -605,9 +612,12 @@ ask_owner. Если в запросе уже всё сказано
 этап, ревью не делай. Сдавая ворота, назови документы решения в files
 у set_task review, а в авто — в files у шага вперёд set_stage.
 
-Владельцу на воротах положи лист — картинку через put_file. Он
-не пересказывает проектное решение, а показывает, что выбрать и где может
-быть ошибка, сверху вниз:
+Владельцу на воротах положи через put_file лист — страницу HTML. Это один файл
+`.html`: стили внутри, картинки вшиты адресами `data:`, из сети ничего;
+читается в светлой и тёмной теме. Клади его файлом, через path: у text предел
+1 МБ. Картинкой лист делай, только если её просят правила проекта или
+владелец. Лист не пересказывает проектное решение, а показывает, что выбрать
+и где может быть ошибка, сверху вниз:
 - «Тебе выбрать» — только где выбор владельца: он меняет то, что получают
   пользователь или владелец, его потом не отменить, или его оставили
   владельцу требования. Варианты под буквами, совет судьи и строка почему;
@@ -625,19 +635,20 @@ ask_owner. Если в запросе уже всё сказано
   на вариант. В задаче с макетом — только то, что за экраном, когда экран
   зависит от данных или времени.
 
-Рисуй лист тем, что есть у проекта: стенд, HTML, снятый браузером,
-Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG, GIF и WebP. Если
+Слова, таблицы и простые схемы верстай на самой странице, картинки для неё
+рисуй тем, что есть у проекта: стенд, тест, Graphviz, Mermaid. Запись
+о странице лента показывает ссылкой, PNG, JPEG, GIF и WebP — картинкой. Если
 правила проекта или владелец просят псевдографику, шаги напечатай ещё
-и в консоли: на лист она не идёт. В авто лист всё равно положи в задачу
-и иди по совету судьи; через ask_owner спроси только выбор, который
-не можешь ни сделать сам, ни отменить. Третий круг ревью и в авто — только
-по слову владельца.
+и в консоли: на лист она не идёт. В авто лист всё равно положи в задачу и иди
+по совету судьи; через ask_owner спроси только выбор, который не можешь
+ни сделать сам, ни отменить. Третий круг ревью и в авто — только по слову
+владельца.
 
 Задача, которая меняет то, что видит пользователь (экран, окно, раскладку,
 текст, значок, всплывающее окно или подсказку, поведение под указателем), этот
-этап не пропускает, и её проектное решение несёт макет: картинку, положенную
-в задачу через put_file. Рисуй макет как можно ближе к настоящему: компонентами
-самого проекта, если он умеет рисовать их в картинку (стенд, тест), иначе HTML
+этап не пропускает, и её проектное решение несёт макет: он стоит на листе.
+Рисуй макет как можно ближе к настоящему: компонентами самого проекта, если он
+умеет рисовать их в картинку (стенд, тест), иначе вёрсткой на самой странице
 или рисунком. На макете с подписью каждое состояние, которое задача меняет или
 задевает, из тех, что у проекта есть: пусто и полно, длинный текст, узкое
 и широкое окно, наведение и всплывающее, ошибка, светлая и тёмная тема, каждый
@@ -705,10 +716,11 @@ Graphviz, Mermaid. Лента показывает картинкой PNG, JPEG,
 
 Если у задачи есть макет с Проектирования, до показа владельцу сверь с ним
 сделанное: сними те же состояния с готовой работы, тем же способом, каким
-рисовал макет, если проект так умеет, и положи через put_file лист
-«макет | сделано». Назови каждое расхождение по сути (что есть, где стоит,
-какой текст, как ведёт себя), а не по способу рисования, или скажи, что
-их нет. Расхождение, которое можно исправить, исправь до показа. Неустранимое или то, что ты считаешь лучше макета, остаётся
+рисовал макет, если проект так умеет, и положи через put_file картинкой лист
+«макет | сделано». Макет возьми с листа: картинку, вшитую в страницу, достань
+из неё, свёрстанное на странице сними браузером. Назови каждое
+расхождение по сути (что есть, где стоит, какой текст, как ведёт себя), а не
+по способу рисования, или скажи, что их нет. Расхождение, которое можно исправить, исправь до показа. Неустранимое или то, что ты считаешь лучше макета, остаётся
 на листе с причиной, и решает его владелец ответом на вопрос ask_owner:
 в интерактивном режиме на этих воротах, в авто — на приёмке. Баг, исправление которого меняет то, что
 видит пользователь, показывай листом «было | стало» по состояниям, которые

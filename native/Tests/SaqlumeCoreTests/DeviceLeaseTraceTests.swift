@@ -148,7 +148,11 @@ struct LeaseTraceModel {
                     holder: LeaseTraceText.holder(held[0] as? String ?? ""), until: end(held[1]),
                     apps: [], takenAt: start)
                 lease.claim = held[2] as? Bool == true
-                lease.furthest = lease.until.addingTimeInterval(Double(held[3] as? Int ?? 0) * step)
+                // The model tells no limit and one `queuedExtension` past the
+                // end alike; the code holds none until one is set, and a claim
+                // is asked back only with one.
+                let limit = end(held[3])
+                lease.furthest = limit == lease.queuedLimit ? nil : limit
                 record.lease = lease
             }
             record.queue = row.queue.map {
@@ -174,12 +178,13 @@ struct LeaseTraceModel {
     /// The model's SQLite as one line, as `LeaseTraceText.store` tells the
     /// code's.
     var store: String {
-        stored.keys.sorted().map { phone in
+        let left: (Any) -> Int = { max(0, ($0 as? Int ?? 0) - ticks) }
+        return stored.keys.sorted().map { phone in
             let row = stored[phone]!
             var told = phone
             if let lease = row.lease {
                 let claim = lease[2] as? Bool == true ? " claim" : ""
-                told += " \(lease[0]) \(max(0, (lease[1] as? Int ?? 0) - ticks))+\(lease[3])\(claim)"
+                told += " \(lease[0]) \(left(lease[1])) limit \(left(lease[3]))\(claim)"
             }
             if !row.queue.isEmpty { told += " queue " + row.queue.map { "\($0[0])" }.joined(separator: ", ") }
             return told
@@ -195,7 +200,7 @@ struct LeaseTraceModel {
         for phone in leases.keys.sorted() {
             let lease = leases[phone]!
             let claim = lease[2] as? Bool == true ? " claim" : ""
-            parts.append("lease \(phone) \(lease[0]) \(left(lease[1]))+\(lease[3])\(claim)")
+            parts.append("lease \(phone) \(lease[0]) \(left(lease[1])) limit \(left(lease[3]))\(claim)")
         }
         let queues = expected["queue"] as? [String: [[Any]]] ?? [:]
         for phone in queues.keys.sorted() {
@@ -274,7 +279,7 @@ enum LeaseTraceText {
         for phone in book.leases.keys.sorted() {
             let lease = book.leases[phone]!
             let claim = lease.claim ? " claim" : ""
-            parts.append("lease \(phone) \(name(lease.holder)) \(steps(lease.until, now))+\(spare(lease, step: step))\(claim)")
+            parts.append("lease \(phone) \(name(lease.holder)) \(steps(lease.until, now)) limit \(steps(lease.queuedLimit, now))\(claim)")
         }
         for phone in book.queues.keys.sorted() {
             let from = book.leases[phone].map { dueAt($0, in: book, isLive: isLive) }
@@ -296,13 +301,6 @@ enum LeaseTraceText {
             parts.append("gone \(name(holder)) \(steps(end, now))")
         }
         return parts.joined(separator: "; ")
-    }
-
-    /// How far past its end `lease` can go while others wait, in steps: the
-    /// model's `spare`.
-    static func spare(_ lease: DeviceLease, step: TimeInterval) -> String {
-        let left = lease.queuedLimit.timeIntervalSince(lease.until) / step
-        return left == left.rounded() ? "\(Int(left))" : "\(left)?"
     }
 
     /// When `book` has `lease`'s phone come due for its queue.
@@ -333,9 +331,12 @@ enum LeaseTraceText {
         records.sorted { $0.device < $1.device }.map { record in
             var told = record.device
             if let lease = record.lease {
-                let left = lease.until.timeIntervalSince(now) / step
-                let steps = left == left.rounded() ? "\(max(0, Int(left)))" : "\(left)?"
-                told += " \(name(lease.holder)) \(steps)+\(spare(lease, step: step))\(lease.claim ? " claim" : "")"
+                let steps: (Date) -> String = { end in
+                    let left = end.timeIntervalSince(now) / step
+                    return left == left.rounded() ? "\(max(0, Int(left)))" : "\(left)?"
+                }
+                told += " \(name(lease.holder)) \(steps(lease.until)) limit \(steps(lease.queuedLimit))"
+                told += lease.claim ? " claim" : ""
             }
             if !record.queue.isEmpty {
                 told += " queue " + record.queue.map { name($0.holder) }.joined(separator: ", ")

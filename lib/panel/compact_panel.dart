@@ -68,6 +68,7 @@ import 'blocks/incidents_block.dart';
 import 'blocks/load_desk_block.dart';
 import 'blocks/machine_block.dart';
 import 'blocks/open_files_block.dart';
+import 'blocks/outside_queues_block.dart';
 import 'blocks/queues_block.dart';
 import 'blocks/tracker_backlog_block.dart';
 import 'blocks/tracker_releases_block.dart';
@@ -1744,6 +1745,14 @@ class _CompactPanelState extends State<CompactPanel>
     await widget.controller.removeQueue(queue);
   }
 
+  /// Has a queue of another program shown no more once the owner says so.
+  Future<void> _removeOutside(String name) async {
+    _closeCard();
+    final agreed = await askQueueRemove(context, name: name, outside: true);
+    if (!agreed || !mounted) return;
+    await widget.controller.removeOutsideQueue(name);
+  }
+
   /// The side's blocks under a scope of the controller, each built again
   /// only when what it is built from changes ([_dependsOn]).
   ///
@@ -1764,6 +1773,7 @@ class _CompactPanelState extends State<CompactPanel>
       // The block that stands only while there is something in it: see
       // [_shows].
       devices: controller.deviceQueuesShown,
+      outside: controller.outsideQueuesShown,
       // Whether a tall block has their room to take: see [_offersTall].
       queues: _projectHasQueues(),
     ),
@@ -1914,6 +1924,7 @@ class _CompactPanelState extends State<CompactPanel>
   bool _shows(CompactBlockKind kind) => switch (kind) {
     CompactBlockKind.mainFiles => _mainBeside,
     CompactBlockKind.deviceQueues => widget.controller.deviceQueuesShown,
+    CompactBlockKind.outsideQueues => widget.controller.outsideQueuesShown,
     _ => true,
   };
 
@@ -1921,7 +1932,8 @@ class _CompactPanelState extends State<CompactPanel>
   /// all, while it has nothing to show ([_shows]). The main checkout's files
   /// draw nothing themselves instead: they are asked for as they stand there.
   static bool _comesAndGoes(CompactBlockKind kind) =>
-      kind == CompactBlockKind.deviceQueues;
+      kind == CompactBlockKind.deviceQueues ||
+      kind == CompactBlockKind.outsideQueues;
 
   /// Whether [section] is the card of a row or of the heading of a block left
   /// out now ([_comesAndGoes]).
@@ -1932,7 +1944,12 @@ class _CompactPanelState extends State<CompactPanel>
             _comesAndGoes(kind) &&
             !_shows(kind) &&
             (section == '$blockCardPrefix${kind.name}' ||
-                DeviceQueuesBlock.ownsKey(section)),
+                switch (kind) {
+                  CompactBlockKind.outsideQueues => OutsideQueuesBlock.ownsKey(
+                    section,
+                  ),
+                  _ => DeviceQueuesBlock.ownsKey(section),
+                }),
       );
 
   /// Closes the card of a block that has just gone from the side, and the one
@@ -2679,6 +2696,28 @@ class _CompactPanelState extends State<CompactPanel>
         onCardChanged: _refreshCard,
         onCloseCard: _closeCard,
       ),
+      CompactBlockKind.outsideQueues => OutsideQueuesBlock(
+        queues: widget.controller.outsideQueues,
+        stateOf: (name) => widget.controller.outside?.of(name),
+        proposals: widget.controller.queueProposals,
+        problems: widget.controller.queueProblems,
+        agents: widget.controller.snapshot?.agents ?? const [],
+        sessionOf: _sessionRow,
+        link: _sessionLink,
+        home: Platform.environment['HOME'] ?? '',
+        answered: widget.controller.queueProposalAnswered,
+        leaving: widget.controller.queueLeaving,
+        onAnswer: (proposal, {required allow}) => unawaited(
+          widget.controller.answerQueueProposal(proposal, allow: allow),
+        ),
+        onRemove: (name) => unawaited(_removeOutside(name)),
+        onDismissProblem: widget.controller.dismissQueueProblem,
+        armDelay: widget.controller.settings.consentArmDelay,
+        onHover: _hoverSection,
+        cardFor: _hoveredSection,
+        onCardChanged: _refreshCard,
+        onCloseCard: _closeCard,
+      ),
       CompactBlockKind.queues => switch (widget.sources) {
         final sources? => QueuesBlock(
           shown: sources.shown,
@@ -3076,6 +3115,22 @@ class _CompactPanelState extends State<CompactPanel>
             if (holder case SessionHolder(rowId: final id?))
               if (_sessionRow(id) case final row?)
                 (panelLabel(row), row.vendor, row.project),
+        ],
+        CompactBlockKind.outsideQueues => [
+          controller.outsideQueues,
+          for (final queue in controller.outsideQueues) ...[
+            controller.outside?.of(queue.name),
+            controller.queueLeaving(queueId('', queue.name)),
+          ],
+          controller.queueProposals,
+          controller.queueProblems,
+          settings.consentArmDelay,
+          for (final proposal in controller.queueProposals)
+            controller.queueProposalAnswered(proposal.id),
+          // The name, the sign and the project of whichever row sent a job.
+          ...sessions(),
+          for (final row in snapshot?.agents ?? const <AgentSession>[])
+            (row.id, row.knownConversationId, row.threadId, row.project),
         ],
         CompactBlockKind.queues => [
           controller.projectQueues,

@@ -126,9 +126,16 @@ def absolute(trace):
 
 
 def compact(variables, end):
+    def leased(kind, d, lease):
+        """The lease with the tick its limit is at, as the book holds it: the
+        model keeps how far past the lease's end it is (`spare`)."""
+        until = end((kind, d, lease["holder"]), lease["left"])
+        limit = end((kind, d, lease["holder"], "limit"), lease["left"] + lease["spare"])
+        return [lease["holder"], until, lease["claim"], limit]
+
     step = {k: v for k, v in variables["step"].items() if k != "k"}
     state = {"step": step, "live": variables["live"]}
-    leases = {d: [l["holder"], end(("lease", d, l["holder"]), l["left"]), l["claim"], l["spare"]]
+    leases = {d: leased("lease", d, l)
               for d, l in variables["lease"].items() if l != "None"}
     queues = {d: [[w["holder"], end(("queue", d, w["holder"]), w["left"])] for w in q]
               for d, q in variables["queue"].items() if q}
@@ -136,7 +143,7 @@ def compact(variables, end):
                  for d, h in variables["handover"].items() if h != "None"}
     gone = {h: end(("gone", h), n) for h, n in variables["gone"].items() if n != "None"}
     lag = {d: {"lease": None if s == "None" else
-               [s["holder"], end(("store", d, s["holder"]), s["left"]), s["claim"], s["spare"]],
+               leased("store", d, s),
                "queue": [[w["holder"], end(("places", d, w["holder"]), w["left"])]
                          for w in variables["places"][d]]}
            for d, s in variables["store"].items()

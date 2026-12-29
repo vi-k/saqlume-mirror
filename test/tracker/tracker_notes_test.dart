@@ -54,7 +54,7 @@ void main() {
   // Names the window says in either language, a file's name, an exit code as
   // it came, and the system's own word quoted (task 421).
   final names = RegExp(
-    r'saqlume|9\.(?:png|md)|macOS|Mac|Codex|Claude Code|helper|\((?:exit|signal) \d+\)'
+    r'saqlume|9\.(?:png|html|md)|macOS|Mac|Codex|Claude Code|helper|\((?:exit|signal) \d+\)'
     r'|«Operation not permitted»'
     // The key of a field, as the project's type file names it (task 425).
     r'|«(?:day|channels)»'

@@ -7,6 +7,7 @@ import 'package:saqlume/agents/desk/capture_book.dart';
 import 'package:saqlume/agents/desk/privacy_prompt.dart';
 import 'package:saqlume/agents/desk/run_book.dart';
 import 'package:saqlume/app/app_controller.dart';
+import 'package:saqlume/app/outside_queues.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/launch/launch_controller.dart';
@@ -48,7 +49,8 @@ typedef WindowCase = ({
 ///
 /// [runs] is the book of an agent's commands behind the controller: none,
 /// as in the test host, unless a case is about them; [captures] the same for
-/// the pictures agents ask for.
+/// the pictures agents ask for. [outside] asks the commands of the queues of
+/// other programs, none unless a case is about them.
 ///
 /// [centreOnly] folds the right side: for the cases whose subject is a page
 /// of the centre, which would otherwise meet a second memory chart there and
@@ -82,6 +84,7 @@ Future<WindowCase> openWindow(
   LaunchController? launches,
   FolderChooser? chooseFolder,
   RunBook? runs,
+  OutsideQueues? outside,
   CaptureBook? captures,
   PrivacyPromptBook? privacyPrompts,
   bool signsFollowView = false,
@@ -115,6 +118,7 @@ Future<WindowCase> openWindow(
     centreJob: shape.centreJob,
     centreItem: shape.centreItem,
     runs: runs,
+    outside: outside,
     captures: captures,
     privacyPrompts: privacyPrompts,
   );

@@ -56,6 +56,7 @@ extension LiveHelperDaemon {
             { await wiring.routine?.busy($0) },
             runs: { [weak self] in await self?.showLoadDesk($0) },
             show: { [weak self] in await self?.showQueues($0) })
+        readOutsideQueues(from: foundation.paths.baseDirectory)
         readQueueAsks(from: foundation.paths.baseDirectory)
         loadDeskWiring.set(
             hall: hall,

@@ -305,6 +305,7 @@ Map<String, Object?> snapshotJson({
   Map<String, Object?>? loadDesk,
   List<Object?>? queues,
   List<Object?>? queueProposals,
+  List<Object?>? outsideQueues,
 }) => {
   'captured_at': capturedAt,
   'host': host ?? hostSampleJson(capturedAt: capturedAt),
@@ -335,6 +336,17 @@ Map<String, Object?> snapshotJson({
   'load_desk': ?loadDesk,
   'queues': ?queues,
   'queue_proposals': ?queueProposals,
+  'outside_queues': ?outsideQueues,
+};
+
+/// A queue of another program the owner allowed to be shown (task 604).
+Map<String, Object?> outsideQueueJson({
+  String name = 'cluster',
+  String command = 'cluster list --json',
+}) => {
+  'name': name,
+  'command': command,
+  'allowed': {'at': fixedCapturedAt, 'session_name': 'sq#604'},
 };
 
 /// A project's queue (task 544), with [holders] and [waiting] as the desk of
@@ -392,6 +404,8 @@ Map<String, Object?> queueProposalJson({
   String? purposeWas,
   Map<String, Object?>? landing,
   Map<String, Object?>? landingWas,
+  String? outside,
+  String? outsideWas,
   String? session,
   String? sessionName = 'app-12',
   bool foreign = false,
@@ -406,6 +420,8 @@ Map<String, Object?> queueProposalJson({
   'purpose_was': ?purposeWas,
   'landing': ?landing,
   'landing_was': ?landingWas,
+  'outside': ?outside,
+  'outside_was': ?outsideWas,
   'session': ?session,
   'session_name': ?sessionName,
   if (foreign) 'foreign': true,
