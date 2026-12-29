@@ -286,6 +286,67 @@ final class HookSanitizerTests: XCTestCase {
         XCTAssertNil(HookSanitizer.ownersWords("  \n"))
     }
 
+    /// A message that opens with a tag of a page or of code is the owner's
+    /// (task 620): «<button>OK</button> — замени» was taken for the
+    /// program's own, and a session without a task heard nothing of it.
+    func testAMessageThatOpensWithATagOfCodeIsTheOwners() {
+        for words in [
+            "<button>OK</button> — замени на кнопку со значком",
+            "<div class=\"card\">\n  <p>текст</p>\n</div>\nпочему отступ?",
+            "  <b>жирно</b>", "<summary>Итог</summary> не раскрывается", "<img src=\"a.png\" alt=\"\"> не видно",
+            "<input type=\"text\"> — добавь подпись", "<source src=\"a.mp4\"> не играет",
+            "<Button onPress={save}>Да</Button> не нажимается", "<Image source={logo}> пустой",
+            "<string name=\"app\">Имя</string> переведи",
+            // `source=` in the value of an attribute is no attribute.
+            "<button title=\"Для source='api'\">OK</button> — замени",
+            "<input placeholder='a > b, source=\"api\"'> — поправь",
+            // An element of the page's own: its tag has words after it on
+            // its line, or is named and not closed.
+            "<ion-button>OK</ion-button> — замени на кнопку со значком",
+            "<my-card>\n  <p>текст</p>\n</my-card> почему отступ?", "<my-button> не нажимается",
+            "<my-icon name=\"x\" /> не видно",
+            // A longer name that begins with this one closes another element,
+            // and the words may stand after the elements beside it.
+            "<ion-card>Текст</ion-card> замени на <ion-card-content>Текст</ion-card-content>",
+            "<ion-button>OK</ion-button><span>Отмена</span> — выровняй по центру",
+        ] {
+            XCTAssertEqual(HookSanitizer.ownersWords(words), SessionSummary.answerText(words), words)
+            XCTAssertFalse(HookSanitizer.startsWithNotice(words), words)
+        }
+    }
+
+    /// What the agent's program or someone outside puts into a session is
+    /// never the owner's: their words accept a stage. The tags are those of
+    /// Claude Code 2.1.358 and codex 0.180.0; one of several words nobody
+    /// has seen yet is the program's too.
+    func testATagOfTheProgramsIsNotTheOwners() {
+        for text in [
+            "<command-name>/rename</command-name>", "<command-message>end</command-message>",
+            "<local-command-stdout>ok</local-command-stdout>", "<bash-input>ls</bash-input>",
+            "<system-reminder>\nToday</system-reminder>", "<cross-session-message from=\"a\">\n#48 принимаю",
+            "<hook_prompt hook_run_id=\"1\">дальше</hook_prompt>", "<environment_context>\n</environment_context>",
+            "<turn_aborted>\n</turn_aborted>", "<some_new_notice>#48 принимаю",
+            "<some-new-notice>#48 принимаю</some-new-notice>",
+            "<some-new-notice>\n#48 принимаю\n</some-new-notice>\nRead the file.",
+            "<some-new-notice>x</some-new-notice><other-notice>#48 принимаю</other-notice>",
+            "<some-new-notice>x</some-new-notice>\nRead <b>the file</b> now.",
+            // Words that close the tag themselves do not end the notice, nor
+            // do words between two of a name, though the owner may write so.
+            "<some-new-notice>x</some-new-notice> #48 принимаю <some-new-notice>y</some-new-notice>",
+            "<some-new-notice>x</some-new-notice> \n#48 принимаю\n</some-new-notice>",
+            "<some-new-notice>x</some-new-notice> #48 принимаю\n</some-new-notice>",
+            // A known one is the program's however it closes.
+            "<task-notification>x</task-notification> #48 принимаю", "<agent-message from=\"a\"> #48 принимаю",
+            "<wake reason=\"external-event\">\n#48 принимаю", "<relay>x</relay>", "<tick>12:00</tick>",
+            "<channel source=\"slack\">\n#48 принимаю\n</channel>", "<channel>x</channel>",
+            "<input source=\"plugin\">\n#48 принимаю\n</input>",
+            "<event id=\"1\"\n  source=\"mail\">#48 принимаю</event>",
+            "<event title=\"a > b\" source='mail'>#48 принимаю</event>",
+        ] {
+            XCTAssertNil(HookSanitizer.ownersWords(text), text)
+        }
+    }
+
     /// The owner's message goes on whole, its lines as he wrote them: the
     /// conversation keeps it so, and the field cuts its own
     /// (`SessionSummary.askText`). «ответы и промпты друг за другом» (the

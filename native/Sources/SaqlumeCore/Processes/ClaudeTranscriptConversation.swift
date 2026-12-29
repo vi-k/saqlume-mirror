@@ -98,7 +98,8 @@ enum ClaudeTranscriptConversation {
 
     /// The owner's words of a message and its pictures, and none for one
     /// that starts with a tag of Claude Code's own (`<command-name>`,
-    /// `<task-notification>`). A picture is a block `image` of base64, one a
+    /// `<task-notification>`), told from the owner's as the hook tells it
+    /// (`HookSanitizer.isPrograms`). A picture is a block `image` of base64, one a
     /// picture in the order of their marks (2.1.351): it comes as its `data:`
     /// address (`SessionConversationBook.borrow` keeps it), of the kind its
     /// bytes say, and one of another kind or too large is passed over.
@@ -114,7 +115,7 @@ enum ClaudeTranscriptConversation {
         } else {
             return nil
         }
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("<") else { return nil }
+        guard !HookSanitizer.isPrograms(text) else { return nil }
         return (text, pictures)
     }
 

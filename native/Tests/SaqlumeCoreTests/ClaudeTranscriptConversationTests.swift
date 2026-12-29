@@ -170,6 +170,24 @@ final class ClaudeTranscriptConversationTests: XCTestCase {
         XCTAssertEqual(got.map(\.1), ["сделай", "Беру скилл.", "Сделал.", "Фоновая задача кончилась."])
     }
 
+    /// The owner's message that opens with a tag of a page, with a text they
+    /// pasted or with a bare «<» is in the conversation read from the file,
+    /// as the hook has it (task 620); a channel's message is not.
+    func testTheOwnersMessageMayOpenWithATag() {
+        let pasted = "<pasted_content id=\"1\">\nжурнал\n</pasted_content id=\"1\">\nпочини"
+        let got = entries([
+            user("<button>OK</button> — замени"),
+            assistant([text("Заменил.")]),
+            user(pasted),
+            assistant([text("Починил.")]),
+            user("<3 спасибо"),
+            user("<channel source=\"slack\">\nчужое\n</channel>"),
+            user("<bash-input>ls</bash-input>"),
+        ])
+        XCTAssertEqual(got.map(\.1), ["<button>OK</button> — замени", "Заменил.", pasted, "Починил.", "<3 спасибо"])
+        XCTAssertEqual(got.map(\.0), [.prompt, .answer, .prompt, .answer, .prompt])
+    }
+
     /// `set_summary` gives the task and «Сейчас» where it was called, a line
     /// unless it says the same again, and its ways to go on under each
     /// answer until the owner's next message, as the book has them.

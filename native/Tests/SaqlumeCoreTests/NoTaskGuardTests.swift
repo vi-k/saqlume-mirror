@@ -46,6 +46,20 @@ final class NoTaskGuardTests: XCTestCase {
         }
     }
 
+    /// A message that opens with a tag of a page is asked about as any other
+    /// of the owner's (task 620); the program's own notice is not.
+    func testAMessageThatOpensWithATagOfAPageIsAskedAbout() throws {
+        for vendor in [AgentVendor.claude, .codex] {
+            let line = StubDeviceGuardLine(answer: Self.words)
+            let prompt = "<button>OK</button> — замени на кнопку со значком"
+            XCTAssertNotNil(answer(try input(prompt), line, vendor: vendor), "\(vendor)")
+            XCTAssertEqual(line.requests.first?["armed"], .string(prompt), "\(vendor)")
+            let quiet = StubDeviceGuardLine(answer: Self.words)
+            XCTAssertNil(answer(try input("<task-notification>x</task-notification>"), quiet, vendor: vendor))
+            XCTAssertTrue(quiet.requests.isEmpty, "\(vendor)")
+        }
+    }
+
     /// The longest message is asked about too: its words are cut as the
     /// timer's are kept, and the helper counts them as the cut does. Counted
     /// in scalars, a long message with two emoji of two scalars each was

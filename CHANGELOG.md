@@ -1373,6 +1373,15 @@ and this project uses
 
 ### Fixed
 
+- **A message that opens with an HTML tag is yours.**
+  `<button>OK</button> — make it an icon` was taken for a notice of the agent's
+  own program: a session with no task was not told to offer you one, and
+  nothing else that goes by your words saw the message. Now the agents' own
+  tags are told from yours. An element of your own with a hyphen,
+  `<my-button>`, is yours too when it is not closed, or when your words follow
+  on the line where the last one closes; any other such message still looks
+  like a notice. An old conversation read back from Claude Code's file goes by
+  the same, and shows a message you began with a pasted text again.
 - **⌘-click on "To current session" puts the task where you see it.** With the
   Conversation open the words went into the console's line under it; now they
   stand in the Conversation's prompt, after what is written there. With a file

@@ -362,10 +362,92 @@ enum HookSanitizer {
     /// too, `<pasted_content id="…">` ([pastedTag]): «#48 принимаю» pasted
     /// so went into no feed (task 58's review). So is an answer to codex's
     /// question whose tag is broken: read whole, it is [repliedAnswers].
+    /// And so is one that opens with a tag of a page or of code,
+    /// «<button>OK</button> — замени» ([isPrograms], task 620).
     static func ownersWords(_ text: String?) -> String? {
-        guard let text, !opensWithNoticeMark(text) else { return nil }
-        if let tag = openingTag(text), tag != pastedTag, tag != CodexQuestionReply.tag { return nil }
+        guard let text, !isPrograms(text) else { return nil }
         return SessionSummary.answerText(text)
+    }
+
+    /// Whether [text] is the agent's program's own by how it opens: with one
+    /// of [noticeMarks], or with a tag that is not the owner's. A tag is the
+    /// program's when it is one of [programsTags], names where its text came
+    /// from ([namesSource]), or has a name of several words, as nearly all of
+    /// Claude Code's and codex's have: with `_` always, with `-` unless it is
+    /// an element of the owner's page ([isPagesElement]). One of the last
+    /// that may be either is held for the program's: the owner's words
+    /// accept a stage, and another's must not be taken for them.
+    static func isPrograms(_ text: String) -> Bool {
+        if opensWithNoticeMark(text) { return true }
+        guard let tag = openingTag(text), tag != pastedTag, tag != CodexQuestionReply.tag else { return false }
+        if programsTags.contains(String(tag)) || tag.contains("_") || namesSource(text, after: tag) { return true }
+        return tag.contains("-") && !isPagesElement(text, tag)
+    }
+
+    /// The tags Claude Code opens a text of its own or of someone outside
+    /// with (2.1.358), however it closes them: those of one word, none of
+    /// them an element of HTML, and those with `-`, which a page's own
+    /// element has too. One with `_` needs no place here.
+    static let programsTags: Set<String> = noticeTags.union([
+        "channel", "wake", "relay", "tick",
+        "command-name", "command-message", "command-args",
+        "local-command-caveat", "local-command-stdout", "local-command-stderr",
+        "bash-input", "bash-stdout", "bash-stderr",
+        "system-reminder", "system-note", "cross-session-message", "user-prompt-submit-hook",
+        "user-memory-input", "remote-review", "fork-boilerplate", "artifact-content-authored-by-others",
+    ])
+
+    /// Whether [tag], unknown and with `-` in its name, opens an element of
+    /// the owner's page, `<ion-button>OK</ion-button> — замени`: it is not
+    /// closed, or words follow on the line that closes it. A program closes
+    /// what it wraps and says nothing more on that line: so did all 14 677
+    /// such texts of Claude Code on the owner's Mac (2026-12-29). The words
+    /// may stand after the elements beside it, `<a-b>x</a-b><i>y</i> — …`.
+    /// The last closing tag of the name counts: a text inside a notice
+    /// cannot end it early.
+    private static func isPagesElement(_ text: String, _ tag: Substring) -> Bool {
+        guard let end = lastClosing(tag, in: text) else { return true }
+        let line = text[end...].drop { $0 != ">" }.dropFirst().prefix { !$0.isNewline }
+        let after = line.drop { $0.isWhitespace }
+        if after.first != "<" { return !after.isEmpty }
+        return after.lastIndex(of: ">").map { !after[$0...].dropFirst().allSatisfy(\.isWhitespace) } ?? true
+    }
+
+    /// Where the name ends in the last tag of [text] that closes [tag]
+    /// itself, not one whose longer name begins with it: `</ion-card>`, not
+    /// `</ion-card-content>`.
+    private static func lastClosing(_ tag: Substring, in text: String) -> String.Index? {
+        var end = text.endIndex
+        while let found = text.range(of: "</\(tag)", options: .backwards, range: text.startIndex..<end) {
+            let next = text[found.upperBound...].first
+            if next == nil || next == ">" || next?.isWhitespace == true { return found.upperBound }
+            end = found.lowerBound
+        }
+        return nil
+    }
+
+    /// Whether the opening [tag] of [text] has an attribute `source="…"`,
+    /// as Claude Code marks what came from outside, a plugin's
+    /// `<input source="…">` too. No element of HTML has one; a component of
+    /// code, `<Image source={logo}>`, opens with a capital or no quote. The
+    /// attributes are read without their values: `title="Для source='a'"`
+    /// has none.
+    private static func namesSource(_ text: String, after tag: Substring) -> Bool {
+        guard tag.first?.isLowercase == true else { return false }
+        var names = ""
+        var quote: Character?
+        for character in text[tag.endIndex...] {
+            if let open = quote {
+                guard character == open else { continue }
+                quote = nil
+            } else if character == ">" {
+                break
+            } else if character == "\"" || character == "'" {
+                quote = character
+            }
+            names.append(character)
+        }
+        return names.range(of: #"\ssource\s*=\s*["']"#, options: .regularExpression) != nil
     }
 
     /// The tag Claude Code puts round a text the owner pasted.
