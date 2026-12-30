@@ -1748,7 +1748,7 @@ final class _Flow {
 
   /// [runs] joined, every unit inked [ink] too; tabs as spaces, to the
   /// next stop of four in [code]. Without [links], a link's words lose its
-  /// ink ([MdFrame.links]).
+  /// ink, a task's number's not ([MdFrame.links]).
   factory _Flow.of(
     List<MdRun> runs, {
     int ink = 0,
@@ -1758,9 +1758,9 @@ final class _Flow {
     final text = StringBuffer();
     final sources = <int>[];
     final inks = <int>[];
-    final keep = links ? ~0 : ~MdInk.link;
     var column = 0;
     for (final run in runs) {
+      final keep = links || run.number ? ~0 : ~MdInk.link;
       for (var i = 0; i < run.text.length; i++) {
         final unit = run.text[i];
         if (unit == '\t') {

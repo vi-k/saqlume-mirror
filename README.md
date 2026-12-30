@@ -1540,9 +1540,10 @@ it, the window offers its own, **★ continue** and **try again**, under the
 error in the Conversation and on the **Terminal** strip, and they work the same
 way. A turn Claude Code cut itself, on a refused permission or for a reason of
 its own, leaves the same red entry where it broke off, which says why in the
-window's language. An address or a path in a suggestion opens nothing: the
-click is the suggestion's. A session that keeps working is reminded to update
-its step.
+window's language. In the Conversation a Command-click on a task's number in a
+suggestion opens the task, except in a command run with `!`. An address or a
+path in a suggestion opens nothing: the click is the suggestion's. A session
+that keeps working is reminded to update its step.
 
 To start a new Claude Code session, press **+** in the heading of the
 **Agents** block on the left, or ⌘N (**File → New Session…**), and pick a

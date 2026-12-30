@@ -114,6 +114,7 @@ final class MdNumberLinks {
     this.target, {
     required this.key,
     this.at,
+    this.together,
     this.routine,
     this.names = const [],
   });
@@ -134,7 +135,14 @@ final class MdNumberLinks {
   /// 159). All of them when null.
   final bool Function(int source)? at;
 
-  /// Another value whenever [target] or [at] may answer otherwise.
+  /// Whether a project's name at [name] and the number at [number] are of
+  /// one piece of the text, and the name may be the number's: not of two
+  /// suggestions, a line each of one paragraph (the review of task 622).
+  /// Always when null.
+  final bool Function(int name, int number)? together;
+
+  /// Another value whenever [target], [at] or [together] may answer
+  /// otherwise.
   final Object? key;
 
   @override
@@ -324,8 +332,8 @@ final class MdDoc {
   /// a file or an answer.
   final List<MdFrame> frames;
 
-  /// Whether the unit at [source] may be a link: not in a frame drawn
-  /// without them ([MdFrame.links]).
+  /// Whether the unit at [source] may be any link: not in a frame drawn
+  /// without them ([MdFrame.links]), where only a number of [numbers] is.
   bool linksAt(int source) {
     var low = 0, high = frames.length - 1;
     MdFrame? frame;
@@ -495,7 +503,9 @@ final class MdFrame {
   /// Whether its addresses and paths are links. History's ways to go on
   /// are not: a press on one is the way's, and a link or a path in its
   /// words is drawn as words and opens nothing, «в подсказках не открывать
-  /// ссылки и файлы» (the owner's task 66, 2026-12-02).
+  /// ссылки и файлы» (the owner's task 66, 2026-12-02). A number that
+  /// [MdNumberLinks] takes is a link all the same: «в подсказки надо
+  /// вернуть ссылки на задачи» (the owner's task 622, 2026-12-29).
   final bool links;
 
   /// How many columns further in than a line of its words the lines it

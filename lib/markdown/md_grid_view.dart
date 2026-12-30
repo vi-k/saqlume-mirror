@@ -2899,7 +2899,8 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// ([anchor]), or what [ConsoleLinks.open] is given, a link's relative
   /// path made whole from the file's folder, or as written on a page of no
   /// file. [inCell], only a path that
-  /// names something. Nothing in a frame without links ([MdFrame.links]).
+  /// names something. In a frame without links ([MdFrame.links]), a task's
+  /// number alone.
   ({String text, bool anchor, bool own})? _linkAt(
     Offset global, {
     bool inCell = false,
@@ -2907,7 +2908,10 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     final (line, unit) = _unitAt(global) ?? (null, -1);
     if (line == null || line.sources[unit] < 0) return null;
     final source = line.sources[unit];
-    if (!_doc.linksAt(source)) return null;
+    if (!_doc.linksAt(source)) {
+      final number = _numberAt(line.node, source);
+      return number == null ? null : _linkTo(number);
+    }
     // The source look draws a link's marks too, `[`, `](`, the address and
     // `)`, without the link's ink: every one of them opens it.
     if (_targetAt(line.node, source) case final target?) return _linkTo(target);
@@ -2926,6 +2930,22 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       }
     }
     return (text: text, anchor: false, own: false);
+  }
+
+  /// The address of the task's number or the routine's key [MdNumberLinks]
+  /// made a link at [source], in [node]; null off one.
+  String? _numberAt(int node, int source) => _runsAt(node, source)
+      .where((run) => run.number && run.sources.contains(source))
+      .firstOrNull
+      ?.target;
+
+  /// Whether a Command-click at [global], a point on the screen, opens a
+  /// task or a routine by its number: the page's holder then leaves the
+  /// click to the grid.
+  bool numberAt(Offset global) {
+    final (line, unit) = _unitAt(global) ?? (null, -1);
+    if (line == null || line.sources[unit] < 0) return false;
+    return _numberAt(line.node, line.sources[unit]) != null;
   }
 
   /// The link whose address is [target], as [_linkAt] gives it.

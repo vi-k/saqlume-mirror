@@ -220,6 +220,7 @@ final class MdRun {
     this.target,
     this.picture,
     this.standIn = false,
+    this.number = false,
     this.wraps = const [],
   });
 
@@ -237,6 +238,10 @@ final class MdRun {
   /// Whether it is not the image's caption but its file's name, for one
   /// with no caption ([mdInlineRuns]): the search does not look in it.
   final bool standIn;
+
+  /// Whether it is a link [MdNumberLinks] made, a task's number or a
+  /// routine's key: one in a frame without links too ([MdFrame.links]).
+  final bool number;
   final List<MdRange> wraps;
 
   @override
@@ -916,7 +921,14 @@ final class _Inline {
         text,
         match,
         numbers,
-        (index) => index >= from && taken(index),
+        (index) =>
+            index >= from &&
+            taken(index) &&
+            (numbers.together?.call(
+                  run.sources[index],
+                  run.sources[match.start],
+                ) ??
+                true),
       );
       if (link == null) continue;
       final (start, target) = link;
@@ -933,6 +945,7 @@ final class _Inline {
         List.unmodifiable(run.sources.sublist(start, match.end)),
         ink: run.ink | MdInk.link,
         target: target,
+        number: true,
         wraps: run.wraps,
       );
       from = match.end;

@@ -4696,6 +4696,321 @@ void main() {
       expect(opener.opened, isEmpty);
     });
 
+    /// The middle of [part] in the page's line that holds [words], on the
+    /// screen.
+    Offset onWords(WidgetTester tester, String words, String part) {
+      final render = mdGridUnder(tester, find.byType(MdGridView));
+      final layout = render.mdLayout!;
+      final lines = [for (var i = 0; i < layout.lineCount; i++) layout.line(i)];
+      final line = lines.singleWhere((line) => line.text.contains(words));
+      final unit =
+          line.text.indexOf(words) + words.indexOf(part) + part.length ~/ 2;
+      return render.localToGlobal(
+        Offset(
+          render.left + (line.columns[unit] + 0.5) * render.cellSize.width,
+          (lines.indexOf(line) + 0.5) * render.cellSize.height -
+              scrolled(tester).pixels,
+        ),
+      );
+    }
+
+    Future<void> commandTap(WidgetTester tester, Offset at) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    // «в подсказки надо вернуть ссылки на задачи» (the owner's task 622,
+    // 2026-12-29): task 66 took them away with the addresses and paths.
+    testWidgets("a Command-click on a task's number in a way opens the task, "
+        'on its other words takes the way', (tester) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
+      String? written;
+      chosenWays.offer(session.id, take, written: () => written);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      opener.opened.clear();
+      beeps = 0;
+      final tasks = _Tasks({3: 'Heading', 5: 'Other'})
+        ..routines.add('whats-new')
+        ..names = [
+          MdLinkName(
+            'tez',
+            own: false,
+            target: (number) => trackerTaskAddress(number, project: '/w/tez'),
+          ),
+        ];
+      await show(
+        tester,
+        said: [
+          entry(ConversationEntryKind.answer, 'готово', 0),
+          entry(ConversationEntryKind.suggestions, 'прошлая #5 тут', 1),
+          entry(ConversationEntryKind.prompt, 'дальше', 2),
+          entry(ConversationEntryKind.answer, 'сделал', 3),
+          entry(
+            ConversationEntryKind.suggestions,
+            'возьми #3 сейчас\nглянь tez#41 потом\nпусти @whats-new снова\n'
+            'нет #77 тут',
+            4,
+          ),
+        ],
+        trackerTasks: tasks,
+        height: 600,
+      );
+
+      await commandTap(tester, onWords(tester, 'возьми #3 сейчас', '#3'));
+      await commandTap(tester, onWords(tester, 'глянь tez#41 потом', 'tez#41'));
+      await commandTap(
+        tester,
+        onWords(tester, 'пусти @whats-new снова', '@whats-new'),
+      );
+      expect(tasks.opened, [3]);
+      expect(tasks.elsewhere, [('/w/tez', const TrackerNumber(41))]);
+      expect(tasks.openedRoutines, ['whats-new']);
+      // A spent way's too.
+      await commandTap(tester, onWords(tester, 'прошлая #5 тут', '#5'));
+      expect(tasks.opened, [3, 5]);
+      expect(taken, isEmpty, reason: 'the ways are let be');
+
+      // The other words, and a number the tracker does not know, are the
+      // way's.
+      await commandTap(tester, onWords(tester, 'возьми #3 сейчас', 'возьми'));
+      await commandTap(tester, onWords(tester, 'нет #77 тут', '#77'));
+      await commandTap(tester, onWords(tester, 'прошлая #5 тут', 'прошлая'));
+      expect(taken, [
+        ('возьми #3 сейчас\n', false),
+        ('нет #77 тут\n', false),
+        ('прошлая #5 тут\n', false),
+      ]);
+
+      // A plain click on the number sends the way, a spent one's nothing.
+      taken.clear();
+      await tester.tapAt(
+        onWords(tester, 'возьми #3 сейчас', '#3'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.tapAt(
+        onWords(tester, 'прошлая #5 тут', '#5'),
+        kind: PointerDeviceKind.mouse,
+      );
+      expect(taken, [('возьми #3 сейчас', true)]);
+
+      // A way blocked by a command written takes no click, its number does.
+      taken.clear();
+      written = '/clear';
+      chosenWays.writtenChanged();
+      await tester.pump();
+      await tester.pump();
+      await commandTap(tester, onWords(tester, 'возьми #3 сейчас', '#3'));
+      await commandTap(tester, onWords(tester, 'возьми #3 сейчас', 'возьми'));
+      expect(taken, isEmpty);
+      expect(tasks.opened, [3, 5, 3]);
+      expect(opener.opened, isEmpty);
+      expect(beeps, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // The review of task 622: the grid remembers Command from the press, the
+    // ways read it again as the button went up, and the way was sent.
+    testWidgets('Command let go before the button counts as held', (
+      tester,
+    ) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final tasks = _Tasks({3: 'Heading'});
+      await show(
+        tester,
+        said: [
+          entry(ConversationEntryKind.answer, 'готово', 0),
+          entry(ConversationEntryKind.suggestions, 'возьми #3 сейчас', 1),
+        ],
+        trackerTasks: tasks,
+      );
+      Future<void> press(String part, {required bool before}) async {
+        final at = onWords(tester, 'возьми #3 сейчас', part);
+        const meta = LogicalKeyboardKey.metaLeft;
+        if (before) await tester.sendKeyDownEvent(meta);
+        final mouse = await tester.startGesture(
+          at,
+          kind: PointerDeviceKind.mouse,
+        );
+        await (before
+            ? tester.sendKeyUpEvent(meta)
+            : tester.sendKeyDownEvent(meta));
+        await tester.pump();
+        await mouse.up();
+        if (!before) await tester.sendKeyUpEvent(meta);
+        await mouse.removePointer();
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await press('#3', before: true);
+      expect(tasks.opened, [3]);
+      expect(taken, isEmpty);
+      await press('возьми', before: true);
+      expect(taken, [('возьми #3 сейчас\n', false)]);
+      // Command pressed after the button is no Command-click.
+      taken.clear();
+      await press('#3', before: false);
+      expect(taken, [('возьми #3 сейчас', true)]);
+      expect(tasks.opened, [3]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('on Linux a Ctrl-click opens the number of a way and takes '
+        'the way on its other words', (tester) async {
+      final taken = <(String, bool)>[];
+      void take(String text, {required bool send, Object? list}) =>
+          taken.add((text, send));
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      final tasks = _Tasks({3: 'Heading'});
+      await show(
+        tester,
+        said: [
+          entry(ConversationEntryKind.answer, 'готово', 0),
+          entry(ConversationEntryKind.suggestions, 'возьми #3 сейчас', 1),
+        ],
+        trackerTasks: tasks,
+      );
+      for (final (key, part) in [
+        (LogicalKeyboardKey.controlLeft, '#3'),
+        (LogicalKeyboardKey.controlLeft, 'возьми'),
+        (LogicalKeyboardKey.metaLeft, 'возьми'),
+      ]) {
+        await tester.sendKeyDownEvent(key);
+        await tester.tapAt(
+          onWords(tester, 'возьми #3 сейчас', part),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.sendKeyUpEvent(key);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(tasks.opened, [3]);
+      expect(taken, [('возьми #3 сейчас\n', false)]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    // The review of task 622: `tez` and the `#41` below it made one link to
+    // tez's task, and a number in a file's name was a task's.
+    testWidgets("a number links neither with the way above it nor in a "
+        "path", (tester) async {
+      final tasks = _Tasks({41: 'Own', 42: 'Next'})
+        ..names = [
+          MdLinkName(
+            'tez',
+            own: false,
+            target: (number) => trackerTaskAddress(number, project: '/w/tez'),
+          ),
+        ];
+      await show(
+        tester,
+        said: [
+          entry(ConversationEntryKind.answer, 'готово', 0),
+          entry(
+            ConversationEntryKind.suggestions,
+            'проверь tez\n#41 возьми\nоткрой docs/report-#41.md\n'
+            'открой #41/README.md\nсравни tez #41 и #41/42\nзакрой #42.',
+            1,
+          ),
+        ],
+        trackerTasks: tasks,
+        height: 600,
+      );
+      final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      String linked(String words) {
+        final line = [for (var i = 0; i < layout.lineCount; i++) layout.line(i)]
+            .singleWhere((line) => line.text.contains(words));
+        return [
+          for (var unit = 0; unit < line.text.length; unit++)
+            line.inks[unit] & MdInk.link != 0 ? line.text[unit] : ' ',
+        ].join().trim();
+      }
+
+      expect(linked('проверь tez'), '');
+      expect(linked('#41 возьми'), '#41');
+      expect(linked('docs/report'), '');
+      expect(linked('README'), '');
+      expect(linked('сравни'), 'tez #41   #41');
+      expect(linked('закрой'), '#42');
+      await commandTap(tester, onWords(tester, '#41 возьми', '#41'));
+      expect(tasks.opened, [41]);
+      expect(tasks.elsewhere, isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets("with Command over a task's number in a way the link is "
+        'pointed, not the way lit', (tester) async {
+      void take(String text, {required bool send, Object? list}) {}
+      chosenWays.offer(session.id, take);
+      addTearDown(() => chosenWays.withdraw(session.id, take));
+      await show(
+        tester,
+        said: [
+          entry(ConversationEntryKind.answer, 'готово', 0),
+          entry(ConversationEntryKind.suggestions, 'возьми #3 сейчас', 1),
+        ],
+        trackerTasks: _Tasks({3: 'Heading'}),
+      );
+      final render = mdGridUnder(tester, find.byType(MdGridView));
+      final lit = find.byKey(const ValueKey('conversation-way-lit'));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(onWords(tester, 'возьми #3 сейчас', '#3'));
+      await tester.pump();
+      expect(lit, paints..rect(), reason: 'a plain click takes the way');
+
+      // Command pressed and let go under the still pointer.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(lit, isNot(paints..rect()));
+      expect(render.pointed, isNotNull);
+      expect(
+        RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+        SystemMouseCursors.click,
+      );
+      await mouse.moveTo(onWords(tester, 'возьми #3 сейчас', 'возьми'));
+      await tester.pump();
+      expect(lit, paints..rect());
+      expect(render.pointed, isNull);
+      await mouse.moveTo(onWords(tester, 'возьми #3 сейчас', '#3'));
+      await tester.pump();
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pump();
+      expect(lit, paints..rect());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets("a way's numbers are drawn as links, its address and path as "
+        'words, and a command run with ! as typed', (tester) async {
+      await show(
+        tester,
+        said: [
+          entry(ConversationEntryKind.answer, 'готово', 0),
+          entry(
+            ConversationEntryKind.suggestions,
+            'возьми #3 и https://c.d и docs/b.md\n! echo #3\n/rename sq #3',
+            1,
+          ),
+        ],
+        trackerTasks: _Tasks({3: 'Heading'}),
+      );
+      final layout = mdGridUnder(tester, find.byType(MdGridView)).mdLayout!;
+      final linked = [
+        for (var i = 0; i < layout.lineCount; i++)
+          if (layout.line(i) case final line)
+            [
+              for (var unit = 0; unit < line.text.length; unit++)
+                if (line.inks[unit] & MdInk.link != 0) line.text[unit],
+            ].join(),
+      ];
+      expect(linked.where((words) => words.isNotEmpty), ['#3', '#3']);
+      final command = [
+        for (var i = 0; i < layout.lineCount; i++) layout.line(i).text,
+      ].indexWhere((text) => text.contains('echo'));
+      expect(linked[command], isEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     // Ways can read as a table, and a Command-click in a table takes its
     // cell: on a way, it takes the way alone, on its address or not.
     testWidgets('a Command-click on a way drawn as a table takes no cell', (

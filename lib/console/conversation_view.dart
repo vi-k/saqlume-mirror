@@ -794,33 +794,38 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// Which `#N` of [page] its Markdown makes a link, while the tracker is
   /// read: a number the tracker knows, to its task's tab, in the agent's
-  /// words, its tasks and its steps, and in the owner's prompts but for
-  /// a command, `!echo '#12'` ([conversationPage]'s `numbered`, the owner's
-  /// task 295). Its key is
+  /// words, its tasks and its steps, and in the owner's prompts and the
+  /// ways to go on but for a command, `!echo '#12'` ([conversationPage]'s
+  /// `numbered`, the owner's tasks 295 and 622). Its key is
   /// the tracker's, its numbers' and the page's: the same answer for the
   /// same key.
   MdNumberLinks? _numbersOf(String page) =>
-      _numberLinks(page, at: _numberedAt(_madeNumbered));
+      _numberLinks(page, within: _numberedRange(_madeNumbered));
 
   /// The links to the tasks the tracker knows, in the words of [page], those
-  /// [at] takes; null before the tracker is read.
-  MdNumberLinks? _numberLinks(Object? page, {bool Function(int source)? at}) =>
-      switch (widget.trackerTasks) {
-        final tasks? => switch (tasks.revision) {
-          final known? => MdNumberLinks(
-            (number) => tasks.titleOf(number) == null
-                ? null
-                : trackerTaskAddress(number),
-            routine: (key) =>
-                tasks.knowsRoutine(key) ? trackerRoutineAddress(key) : null,
-            names: tasks.names,
-            at: at,
-            key: (tasks, known, page),
-          ),
-          null => null,
-        },
-        null => null,
-      };
+  /// [within] gives a range, a project's name its number's alone; null
+  /// before the tracker is read.
+  MdNumberLinks? _numberLinks(
+    Object? page, {
+    (int, int)? Function(int source)? within,
+  }) => switch (widget.trackerTasks) {
+    final tasks? => switch (tasks.revision) {
+      final known? => MdNumberLinks(
+        (number) =>
+            tasks.titleOf(number) == null ? null : trackerTaskAddress(number),
+        routine: (key) =>
+            tasks.knowsRoutine(key) ? trackerRoutineAddress(key) : null,
+        names: tasks.names,
+        at: within == null ? null : (source) => within(source) != null,
+        together: within == null
+            ? null
+            : (name, number) => within(name) == within(number),
+        key: (tasks, known, page),
+      ),
+      null => null,
+    },
+    null => null,
+  };
 
   /// Whether [address] is a task's or a routine's, for [_openTask] to open;
   /// null with no tracker.
@@ -838,20 +843,22 @@ class _ConversationViewState extends State<ConversationView> {
   /// page's.
   List<(int, int)> _madeNumbered = const [];
 
-  static bool Function(int source) _numberedAt(List<(int, int)> ranges) =>
-      (source) {
-        var low = 0;
-        var high = ranges.length;
-        while (low < high) {
-          final middle = (low + high) >> 1;
-          if (ranges[middle].$2 <= source) {
-            low = middle + 1;
-          } else {
-            high = middle;
-          }
-        }
-        return low < ranges.length && ranges[low].$1 <= source;
-      };
+  /// The one of [ranges] that holds an offset of the page.
+  static (int, int)? Function(int source) _numberedRange(
+    List<(int, int)> ranges,
+  ) => (source) {
+    var low = 0;
+    var high = ranges.length;
+    while (low < high) {
+      final middle = (low + high) >> 1;
+      if (ranges[middle].$2 <= source) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low < ranges.length && ranges[low].$1 <= source ? ranges[low] : null;
+  };
 
   void _tasksChanged() {
     if (mounted && widget.trackerTasks?.revision != _gridTasks) {
@@ -1727,14 +1734,26 @@ class _ConversationViewState extends State<ConversationView> {
     return _wordsLit(over.global, way.from, way.to);
   }
 
-  static bool get _metaHeld => primaryHeld();
+  /// Whether Command counts as held: as it was when the press that has not
+  /// let go yet went down, for the grid took it so too. Let go a moment
+  /// before the button, it sent the way whose number was pressed (the
+  /// review of task 622).
+  bool get _metaHeld => _pressMeta ?? primaryHeld();
+
+  /// Whether Command was held when the press on the page went down; null
+  /// with none.
+  bool? _pressMeta;
 
   /// The way a press at [global] takes, as the keys held now say: a spent
   /// one too with Command held. Over a link or a path in its words too:
-  /// they are no links there ([MdFrame.links]). Null for a way blocked by
+  /// they are no links there ([MdFrame.links]). Null with Command over a
+  /// task's number, which the click opens: «в подсказки надо вернуть ссылки
+  /// на задачи» (the owner's task 622, 2026-12-29). Null for a way blocked by
   /// what is written or on its way, with Command too ([waysBlocked]).
   ({String way, int entry, int from, int to})? _wayUnder(Offset global) {
-    final under = _wayAt(global, spent: _metaHeld);
+    final meta = _metaHeld;
+    if (meta && (_grid.currentState?.numberAt(global) ?? false)) return null;
+    final under = _wayAt(global, spent: meta);
     return under == null || waysBlocked(widget.session.id).blocks(under.way)
         ? null
         : under;
@@ -1899,6 +1918,7 @@ class _ConversationViewState extends State<ConversationView> {
   void _wayDown(PointerDownEvent event) {
     // A press says where the pointer is as a hover does: one that came
     // with no move before it is lit or put out here.
+    _pressMeta = primaryHeld();
     _overWayAt(event.position, event.localPosition);
     _wayPressed = true;
     final keys = HardwareKeyboard.instance;
@@ -1906,7 +1926,8 @@ class _ConversationViewState extends State<ConversationView> {
         event.kind == PointerDeviceKind.mouse &&
         event.buttons == kPrimaryMouseButton &&
         !keys.isShiftPressed &&
-        !keys.isControlPressed &&
+        // Control on Linux is Command's: a Ctrl-click takes a way.
+        !otherHeld(keys) &&
         !keys.isAltPressed;
     _wayFrom = plain ? event.position : null;
   }
@@ -1922,6 +1943,7 @@ class _ConversationViewState extends State<ConversationView> {
   void _wayLetGo() {
     _wayFrom = null;
     _wayPressed = false;
+    _pressMeta = null;
     _readUnderAgain();
   }
 
@@ -1931,17 +1953,18 @@ class _ConversationViewState extends State<ConversationView> {
   /// the click with Command, into the prompt.
   void _wayUp(PointerUpEvent event) {
     final from = _wayFrom;
+    final meta = _metaHeld;
+    final under = from == null ? null : _wayUnder(from);
     _wayLetGo();
     if (from == null || _farFrom(from, event.position)) return;
     if (_answerAt(from) case final answer?) {
       _answer(answer.option);
       return;
     }
-    final under = _wayUnder(from);
     final shown = _pageOf;
     // The question of permission is answered in the console: a press on
     // it goes there, one with Command opens what it names as anywhere.
-    if (under == null && !_metaHeld && _askAt(from)) {
+    if (under == null && !meta && _askAt(from)) {
       widget.onConsole?.call();
       return;
     }
@@ -1949,7 +1972,7 @@ class _ConversationViewState extends State<ConversationView> {
     final way = under.way;
     final ways = shown[under.entry];
     final draft = _signsOf(ways).drafts.contains(way);
-    final send = !draft && !primaryHeld();
+    final send = !draft && !meta;
     chosenWays.press(
       widget.session.id,
       send ? way : '$way\n',
@@ -3228,7 +3251,7 @@ class _ConversationViewState extends State<ConversationView> {
     pageKey: widget.session.conversation?.key,
     swaps: _swaps,
     // A way to go on under a Command-click goes into the prompt, and the
-    // grid lets it be.
+    // grid lets it be; a task's number in it is the grid's ([_wayUnder]).
     commandTaken: (global) =>
         chosenWays.takes(widget.session.id) && _wayUnder(global) != null,
     maxHeight: place.maxHeight,
@@ -4323,6 +4346,16 @@ class ConversationToEnd extends StatelessWidget {
           );
           text.write(written);
           final range = (start: at, end: at + written.length);
+          // A task's number links in a way too (the owner's task 622), not
+          // in a command run with `!`, as in the owner's prompt.
+          if (!way.trimLeft().startsWith('!')) {
+            var from = at;
+            for (final path in _numberInPath.allMatches(written)) {
+              numbered?.add((from, at + path.start));
+              from = at + path.end;
+            }
+            numbered?.add((from, range.end));
+          }
           if (blocked.contains(way.trim())) {
             off.add(range);
           } else if (!spent) {
@@ -4335,9 +4368,10 @@ class ConversationToEnd extends StatelessWidget {
             start: start,
             mark: '›',
             ink: spent ? MdInk.quiet : 0,
-            // A press on a way is the way's, a link in its words or not:
-            // «в подсказках не открывать ссылки и файлы» (the owner's task
-            // 66, 2026-12-02). Before, a Command-click on a link opened it.
+            // A press on a way is the way's, an address or a path in its
+            // words or not: «в подсказках не открывать ссылки и файлы» (the
+            // owner's task 66, 2026-12-02). Before, a Command-click on one
+            // opened it. A task's number stays a link ([MdFrame.links]).
             links: false,
             // A long way's lines wrap under its words, past its sign or
             // the two cells of one with none, as a long answer to a
@@ -4360,7 +4394,7 @@ class ConversationToEnd extends StatelessWidget {
         );
     }
     // A task's number links in the agent's words, its tasks and steps; in
-    // the owner's prompts, where they are written above.
+    // the owner's prompts and the ways, where they are written above.
     if (entry.kind
         case ConversationEntryKind.answer ||
             ConversationEntryKind.interim ||
@@ -5016,6 +5050,16 @@ String wayWritten(
   if (signs.isEmpty) return signed ? '$_wayIndent$way' : way;
   return [...signs, way].join(' ');
 }
+
+/// A number inside a path or a file's name, `docs/report-#41.md`,
+/// `#41/README.md`: words in a way to go on, as the path is, and no task's
+/// (the review of task 622). `#41/42` and `#41/tez#42` are no path.
+final _numberInPath = RegExp(
+  r'''(?<=/[^\s`'"()<>\[\]{}|*,;#]*)#[1-9][0-9]*'''
+  r'|#[1-9][0-9]*(?=[\p{L}\p{N}_\-]*(?:\.[A-Za-z0-9]|'
+  r'/[\p{L}_.][\p{L}\p{N}_.\-/]*(?![\p{L}\p{N}_.\-/#])))',
+  unicode: true,
+);
 
 /// Two no-break spaces: a sign and the space after it.
 const _wayIndent = '\u00A0\u00A0';

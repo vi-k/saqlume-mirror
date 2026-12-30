@@ -10,6 +10,11 @@ and this project uses
 
 ### Added
 
+- **A task's number in a suggestion is a link.** In the Conversation a
+  Command-click on `#12`, `tez#41` or a routine's `@key` in one of a session's
+  suggestions opens the task or the routine, in the earlier suggestions too.
+  On its other words the click puts the suggestion into the prompt, and a plain
+  click anywhere on it sends it, as before.
 - **The views of tasks are tabs.** **In full**, **Compact** and **In a line**
   stand side by side with new signs, the one shown lit, where one button went
   round them: over a Conversation, on a project's **In Progress** and on an
@@ -1373,6 +1378,8 @@ and this project uses
 
 ### Fixed
 
+- **On Linux a Ctrl-click on a suggestion puts it into the prompt.** In the
+  Conversation it did nothing, though the suggestion lit up under the pointer.
 - **A message that opens with an HTML tag is yours.**
   `<button>OK</button> — make it an icon` was taken for a notice of the agent's
   own program: a session with no task was not told to offer you one, and
