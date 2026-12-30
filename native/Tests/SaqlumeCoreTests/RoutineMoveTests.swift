@@ -8,7 +8,7 @@ import XCTest
 /// the key, in one commit; cut short, done again to the same end.
 final class RoutineMoveTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-12-13T10:00:00Z")!
@@ -43,11 +43,11 @@ final class RoutineMoveTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String? {
-        try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)
+        try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)
     }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -140,8 +140,8 @@ final class RoutineMoveTests: XCTestCase {
         let index = await desk.index()
         XCTAssertNotNil(index.routine(.of("mail")))
         XCTAssertNotNil(index.routine(.of("pochta")))
-        XCTAssertTrue(fm.fileExists(atPath: tracker + "/routines/pochta/routine.md"), "periodic.md renamed")
-        XCTAssertFalse(fm.fileExists(atPath: tracker + "/routines/pochta/periodic.md"))
+        XCTAssertTrue(fm.fileExists(atPath: tracker.parentPath + "/routines/pochta/routine.md"), "periodic.md renamed")
+        XCTAssertFalse(fm.fileExists(atPath: tracker.parentPath + "/routines/pochta/periodic.md"))
         for gone in ["84-mail", "93-pochta", "84-old"] {
             XCTAssertNil(try? fm.attributesOfItem(atPath: tracker + "/" + gone), gone)
         }
@@ -151,7 +151,7 @@ final class RoutineMoveTests: XCTestCase {
         XCTAssertNil(task.value("periodic"))
         XCTAssertEqual(index.item(1)?.routineOrigin, .of("mail"))
         let closed = try XCTUnwrap(index.routineArchive?.row(.of("stub")))
-        XCTAssertEqual(closed.path, "315-stub")
+        XCTAssertEqual(closed.folder, "315-stub")
         XCTAssertEqual(closed.status, .done)
         XCTAssertEqual(index.archive?.rows.map(\.number), [2], "the routine's row out of the tasks' archive")
         XCTAssertEqual(index.archive?.row(2)?.routine, .of("mail"))
@@ -244,7 +244,7 @@ final class RoutineMoveTests: XCTestCase {
         stop.lock.withLock { stop.calls.append((0, .of("stop"))) }
         while reader.isExecuting { usleep(1000) }
         XCTAssertEqual(missed.lock.withLock { missed.calls.count }, 0)
-        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: tracker + "/84-mail"), "routines/mail")
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: tracker + "/84-mail"), "../routines/mail")
     }
 
     /// A command going was told the folder's old path: the folder and a link
@@ -256,7 +256,7 @@ final class RoutineMoveTests: XCTestCase {
         })
 
         let link = tracker + "/84-mail"
-        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link), "routines/mail")
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link), "../routines/mail")
         XCTAssertTrue(fm.fileExists(atPath: link + "/routine.md"), "the old path reads the folder")
         let index = await desk.index()
         XCTAssertNotNil(index.routine(.of("mail")), "no alias makes it a task")
@@ -275,13 +275,13 @@ final class RoutineMoveTests: XCTestCase {
     func testADanglingLinkOfASwapCutShortGoes() async throws {
         let desk = try await formerTracker(before: { _ in
             self.write("84-mail/routine.md", self.routine("Почта", run: true))
-            try? self.fm.createDirectory(atPath: self.tracker + "/routines", withIntermediateDirectories: true)
+            try? self.fm.createDirectory(atPath: self.tracker.parentPath + "/routines", withIntermediateDirectories: true)
             try? self.fm.createSymbolicLink(
-                atPath: self.tracker + "/routines/mail", withDestinationPath: "routines/mail")
+                atPath: self.tracker.parentPath + "/routines/mail", withDestinationPath: "../routines/mail")
         })
 
         var info = stat()
-        XCTAssertEqual(lstat(tracker + "/routines/mail", &info), 0)
+        XCTAssertEqual(lstat(tracker.parentPath + "/routines/mail", &info), 0)
         XCTAssertEqual(info.st_mode & S_IFMT, S_IFDIR, "the folder, not the link")
         let index = await desk.index()
         XCTAssertNotNil(index.routine(.of("mail")))

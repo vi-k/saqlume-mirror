@@ -76,12 +76,12 @@ final class RoutineTerminalRouteTests: XCTestCase {
 
     private var header: TrackerDocument {
         TrackerFormat.parse(
-            (try? String(contentsOfFile: project + "/.tracker/routines/serve/routine.md", encoding: .utf8)) ?? "")
+            (try? String(contentsOfFile: project + "/.saqlume/routines/serve/routine.md", encoding: .utf8)) ?? "")
     }
 
     private var runs: [RoutineRunLine] {
         RoutineFormat.runs(
-            in: (try? String(contentsOfFile: project + "/.tracker/routines/serve/runs.jsonl", encoding: .utf8)) ?? "")
+            in: (try? String(contentsOfFile: project + "/.saqlume/routines/serve/runs.jsonl", encoding: .utf8)) ?? "")
     }
 
     private func connect() async throws -> Int32 {

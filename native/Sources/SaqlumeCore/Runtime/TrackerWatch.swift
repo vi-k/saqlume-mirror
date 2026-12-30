@@ -3,16 +3,21 @@ import CoreServices
 #endif
 import Foundation
 
-/// Tells the owner of a project when something under its `.tracker/` folder
+/// Tells the owner of a project when something under its `.saqlume/` folder
 /// changed on disk, so an edit made outside the helper is read again.
 ///
-/// It watches the project folder, not `.tracker/` itself, so the folder
-/// appearing or going away is heard too; events outside `.tracker/` are
-/// dropped, and so are those inside the tracker's own `.git/`: the desk's
+/// It watches the project folder, not `.saqlume/` itself, so the folder
+/// appearing or going away is heard too; events outside `.saqlume/` are
+/// dropped, and so are those inside the folder's own `.git/`: the desk's
 /// commits would otherwise wake a rescan of their own, and a change git
 /// makes to the folders is heard there. `.git` itself appearing or going
 /// is heard. It reports only "something changed": the temporary files the desk
-/// writes are not filtered, the consumer rescans anyway.
+/// writes are not filtered, the consumer rescans anyway. A change outside
+/// `tracker/` and `routines/`, of a file of the owner's or of `queues.json`,
+/// is told by `onForeign` in place of `onChange`: no reading of the tracker
+/// sees it, and the history is to take it all the same (task 616). The
+/// project's own `.git` appearing and its `.gitignore` changing are told by
+/// `onGit`.
 ///
 /// `start` and `stop` return at once and do their work on the watcher's own
 /// queue: FSEvents blocks the caller while `fseventsd` is busy. `onChange`
@@ -22,7 +27,7 @@ import Foundation
 /// Under load macOS loses folder events and says nothing: at a load of 7
 /// to 15, with `fseventsd` taking a core and 5 GB, 5 writes of 60 were never
 /// told and others came two minutes late (task 210). So the watch also keeps
-/// the kind, times and size of every path under `.tracker/` the scan reads,
+/// the kind, times and size of every path under `.saqlume/` but the hidden ones,
 /// `.git` itself but not what is in it, looks at them again every `every` at
 /// the most, waiting a hundred times as long as its last look took
 /// (`backstopDelay`), and calls `onChange` when they changed. An event of
@@ -45,6 +50,8 @@ public final class TrackerWatch: @unchecked Sendable {
     private let latency: TimeInterval
     private let events: Bool
     private let every: TimeInterval?
+    private let onForeign: (@Sendable () -> Void)?
+    private let onGit: (@Sendable () -> Void)?
     private let onChange: @Sendable () -> Void
     private let queue = DispatchQueue(label: "saqlume.tracker-watch")
     private let lock = NSLock()
@@ -58,6 +65,8 @@ public final class TrackerWatch: @unchecked Sendable {
     /// What the last look and the events since found; nil before the first
     /// look and without the backstop.
     private var facts: [String: Facts]?
+    /// As `facts`, of `gitPaths`.
+    private var gitFacts: [Facts?] = []
     /// The paths the look told of, with what it found of each, nil for one
     /// gone, and when: an event of that very change is told already, for
     /// `toldFor`.
@@ -74,6 +83,8 @@ public final class TrackerWatch: @unchecked Sendable {
         events: Bool = true,
         every: TimeInterval? = TrackerWatch.backstopEvery,
         toldFor: TimeInterval = 300,
+        onForeign: (@Sendable () -> Void)? = nil,
+        onGit: (@Sendable () -> Void)? = nil,
         onChange: @escaping @Sendable () -> Void
     ) {
         self.folder = folder
@@ -81,6 +92,8 @@ public final class TrackerWatch: @unchecked Sendable {
         self.events = events
         self.every = every
         self.toldFor = toldFor
+        self.onForeign = onForeign
+        self.onGit = onGit
         self.onChange = onChange
     }
 
@@ -100,13 +113,14 @@ public final class TrackerWatch: @unchecked Sendable {
                 let took = Date()
                 let found = Self.look(root)
                 facts = found
+                gitFacts = Self.lookAtGit(root)
                 schedule(every: every, took: Date().timeIntervalSince(took))
                 let changed = Self.changed(found, in: root, since: since)
                 if !changed.isEmpty {
                     // Told, so that their late events call nothing more.
                     let at = Date()
                     for path in changed { told[path] = (found[path], at) }
-                    onChange()
+                    tell(changed)
                 }
             }
             guard events else { return }
@@ -180,12 +194,15 @@ public final class TrackerWatch: @unchecked Sendable {
     private var isStopped: Bool { lock.withLock { stopped } }
 
     private func handle(_ paths: [String]) {
-        guard !isStopped, Self.heard(paths, in: root) else { return }
-        guard let kept = facts else { return onChange() }
-        let tracker = root + "/.tracker"
-        let mine = paths.filter {
-            ($0 == tracker || $0.hasPrefix(tracker + "/")) && !$0.hasPrefix(tracker + "/.git/")
+        guard !isStopped else { return }
+        if let onGit, paths.contains(where: { Self.gitPaths(root).contains($0) }) {
+            gitFacts = Self.lookAtGit(root)
+            onGit()
         }
+        guard Self.heard(paths, in: root) else { return }
+        let home = SaqlumeFolder.home(root)
+        let mine = paths.filter { Self.isInside($0, home: home) }
+        guard let kept = facts else { return tell(mine) }
         var now = kept
         var changed = Set(mine)
         if mine.contains(where: { kept[$0]?.kind == S_IFDIR || Self.facts(of: $0)?.kind == S_IFDIR }) {
@@ -195,10 +212,10 @@ public final class TrackerWatch: @unchecked Sendable {
             for (path, found) in now where kept[path] != found { changed.insert(path) }
             for path in kept.keys where now[path] == nil { changed.insert(path) }
         } else {
-            for path in mine { now[path] = Self.kept(path, tracker: tracker) }
+            for path in mine { now[path] = Self.kept(path, home: home) }
         }
         facts = now
-        var news = false
+        var news: [String] = []
         for path in changed {
             // Every event of a change told is not news, a second one too;
             // one of a change after it is.
@@ -206,9 +223,24 @@ public final class TrackerWatch: @unchecked Sendable {
                 if was.facts == now[path] { continue }
                 told[path] = nil
             }
-            news = true
+            news.append(path)
         }
-        if news { onChange() }
+        if !news.isEmpty { tell(news) }
+    }
+
+    /// Tells of the changed [paths].
+    private func tell(_ paths: [String]) {
+        let home = SaqlumeFolder.home(root)
+        if let onForeign, paths.contains(where: { Self.isForeign($0, home: home) }) { return onForeign() }
+        onChange()
+    }
+
+    /// Whether [path], in the folder [home], is neither the tracker's nor
+    /// the routines': a file of the owner's, or `queues.json`.
+    static func isForeign(_ path: String, home: String) -> Bool {
+        guard path.hasPrefix(home + "/") else { return false }
+        let first = path.dropFirst(home.count + 1).split(separator: "/", maxSplits: 1).first.map(String.init)
+        return ![SaqlumeFolder.trackerName, RoutineScan.folderName, ".git"].contains(first)
     }
 
     private func schedule(every: TimeInterval, took: TimeInterval) {
@@ -219,15 +251,22 @@ public final class TrackerWatch: @unchecked Sendable {
             [weak self] in
             guard let self, !isStopped else { return }
             let started = Date()
+            let git = Self.lookAtGit(root)
+            if git != gitFacts {
+                gitFacts = git
+                onGit?()
+            }
             let now = Self.look(root)
             let stale = Date(timeIntervalSinceNow: -toldFor)
             told = told.filter { $0.value.at >= stale }
             if let kept = facts, now != kept {
                 let at = Date()
-                for (path, was) in kept where now[path] != was { told[path] = (now[path], at) }
-                for (path, found) in now where kept[path] == nil { told[path] = (found, at) }
+                var changed: [String] = []
+                for (path, was) in kept where now[path] != was { changed.append(path) }
+                for path in now.keys where kept[path] == nil { changed.append(path) }
+                for path in changed { told[path] = (now[path], at) }
                 facts = now
-                onChange()
+                tell(changed)
             }
             schedule(every: every, took: Date().timeIntervalSince(started))
         }
@@ -280,19 +319,26 @@ public final class TrackerWatch: @unchecked Sendable {
         #endif
     }
 
-    /// The facts of `.tracker` under the project `root` and of every path
-    /// under it the scan reads, by path; empty when there is none.
+    /// What of the project's git says whether it takes `.saqlume`.
+    private static func gitPaths(_ root: String) -> [String] { [root + "/.git", root + "/.gitignore"] }
+
+    private static func lookAtGit(_ root: String) -> [Facts?] { gitPaths(root).map(facts(of:)) }
+
+    /// The facts of `.saqlume` under the project `root` and of every path
+    /// under it but the hidden ones, by path; empty when there is none.
     static func look(_ root: String) -> [String: Facts] {
         var found: [String: Facts] = [:]
-        walk(root + "/.tracker", tracker: root + "/.tracker", into: &found)
+        let home = SaqlumeFolder.home(root)
+        walk(home, home: home, into: &found)
         return found
     }
 
     /// The paths of `found`, the first look at the project `root`, that
     /// changed since `since`: a file by its change time, a folder by its
-    /// own, which its entries coming and going set. With no tracker found,
-    /// the tracker when the project folder changed since: it may have gone
-    /// after the owner read it (codex review of task 210, round 3).
+    /// own, which its entries coming and going set: the tracker gone since
+    /// changed `.saqlume`. With no `.saqlume` found, it when the project
+    /// folder changed since: it may have gone after the owner read it (codex
+    /// review of task 210, round 3).
     static func changed(_ found: [String: Facts], in root: String, since: Date) -> [String] {
         let after = since.timeIntervalSince1970
         func ctime(_ path: String) -> timespec? {
@@ -303,32 +349,32 @@ public final class TrackerWatch: @unchecked Sendable {
             guard let time else { return false }
             return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9 >= after
         }
-        guard !found.isEmpty else { return isAfter(ctime(root)) ? [root + "/.tracker"] : [] }
+        guard !found.isEmpty else { return isAfter(ctime(root)) ? [SaqlumeFolder.home(root)] : [] }
         return found.compactMap { path, facts in
             isAfter(facts.changed ?? ctime(path)) ? path : nil
         }
     }
 
-    /// What the look keeps of `path`, a path in the tracker: nil when the
-    /// scan does not read it, or nothing is there.
-    static func kept(_ path: String, tracker: String) -> Facts? {
+    /// What the look keeps of `path`, a path in the folder `home`: nil when
+    /// it leaves it out, or nothing is there.
+    static func kept(_ path: String, home: String) -> Facts? {
         var found: [String: Facts] = [:]
-        if reads(path, tracker: tracker) {
+        if reads(path, home: home) {
             var info = stat()
             if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR { return facts(of: path) }
-            walk(path, tracker: tracker, into: &found)
+            walk(path, home: home, into: &found)
         }
         return found[path]
     }
 
-    /// Puts the facts of `top`, a path the scan reads, and of every path
-    /// under it the scan reads into `found`.
-    private static func walk(_ top: String, tracker: String, into found: inout [String: Facts]) {
+    /// Puts the facts of `top`, a path the look keeps, and of every such path
+    /// under it into `found`.
+    private static func walk(_ top: String, home: String, into found: inout [String: Facts]) {
         guard let facts = facts(of: top) else { return }
         let atomic = TrackerHistory.isAtomicWriteName((top as NSString).lastPathComponent)
         if facts.kind != S_IFDIR, atomic { return }
         found[top] = facts
-        let git = tracker + "/.git"
+        let git = home + "/.git"
         guard facts.kind == S_IFDIR, top != git,
             let walk = FileManager.default.enumerator(atPath: top)
         else { return }
@@ -344,7 +390,7 @@ public final class TrackerWatch: @unchecked Sendable {
                 // `.git` itself counts, as an event of it does; what is in it
                 // does not.
                 if folder { walk.skipDescendants() }
-            } else if name.hasPrefix("."), path != tracker + "/" + TrackerScan.lastNumberFile {
+            } else if name.hasPrefix("."), path != home + "/" + numberFile {
                 if folder { walk.skipDescendants() }
                 continue
             }
@@ -353,18 +399,21 @@ public final class TrackerWatch: @unchecked Sendable {
         }
     }
 
-    /// Whether the scan reads `path`, a path in the tracker, as far as its
-    /// names tell: not under a hidden name, which the desk's temporary files
-    /// and the Finder's take, but for `.git` itself and the tracker's
+    /// Whether the look keeps `path`, a path in the folder `home`, as far as
+    /// its names tell: not under a hidden name, which the desk's temporary
+    /// files and the Finder's take, but for `.git` itself and the tracker's
     /// `.last-number`. An atomic write's file is left out by `walk`, which
     /// knows whether it is a folder.
-    static func reads(_ path: String, tracker: String) -> Bool {
-        guard path != tracker else { return true }
-        guard path.hasPrefix(tracker + "/") else { return false }
-        let relative = path.dropFirst(tracker.count + 1)
-        if relative == ".git" || relative == TrackerScan.lastNumberFile { return true }
+    static func reads(_ path: String, home: String) -> Bool {
+        guard path != home else { return true }
+        guard path.hasPrefix(home + "/") else { return false }
+        let relative = path.dropFirst(home.count + 1)
+        if relative == ".git" || relative == numberFile { return true }
         return !relative.split(separator: "/").contains { $0.hasPrefix(".") }
     }
+
+    /// The tracker's `.last-number`, from `.saqlume`.
+    private static let numberFile = SaqlumeFolder.trackerName + "/" + TrackerScan.lastNumberFile
 
     private static func facts(of path: String) -> Facts? {
         var info = stat()
@@ -376,11 +425,14 @@ public final class TrackerWatch: @unchecked Sendable {
     }
 
     /// Whether events at [paths], real paths under the project [root], tell
-    /// of a change of the tracker: `.tracker` itself or a path inside it, but
+    /// of a change of `.saqlume`: the folder itself or a path inside it, but
     /// not inside its own `.git/`.
     static func heard(_ paths: [String], in root: String) -> Bool {
-        let tracker = root + "/.tracker"
-        let git = tracker + "/.git/"
-        return paths.contains { $0 == tracker || ($0.hasPrefix(tracker + "/") && !$0.hasPrefix(git)) }
+        let home = SaqlumeFolder.home(root)
+        return paths.contains { isInside($0, home: home) }
+    }
+
+    private static func isInside(_ path: String, home: String) -> Bool {
+        path == home || (path.hasPrefix(home + "/") && !path.hasPrefix(home + "/.git/"))
     }
 }

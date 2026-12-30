@@ -676,6 +676,10 @@ extension LiveHelperDaemon {
             return try await limitCallsAnnounced(ids, context: context)
         case let .settingsProblemsAnnounced(id):
             return try await settingsProblemsAnnounced(id, context: context)
+        case let .answerUpdateChecks(on):
+            return try await answerUpdateChecks(on, context: context)
+        case let .dismissRelease(version):
+            return try await dismissRelease(version, context: context)
         case let .routineAnnounced(project, routine, ids, through):
             return try await routineAnnounced(
                 project: project, routine: routine, ids: ids, through: through, context: context)
@@ -827,8 +831,7 @@ extension LiveHelperDaemon {
             }
             return try response(type: "rule_catalogue", value: RuleCatalogue(rules: rules))
         case .checkForUpdates:
-            let releaseChecks = try requireFoundation().releaseChecks
-            return try response(type: "release_status", value: try await releaseChecks.check())
+            return try await checkForUpdates(context: context)
         case let .acknowledgeSession(sessionID, since):
             // Not a refusal when nothing was waiting: the owner may have clicked in
             // the second the agent answered. The answer says whether anything moved.

@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph, RendererBinding;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/formatting.dart';
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/chosen_ways.dart';
 import 'package:saqlume/console/console_link.dart';
@@ -45,6 +47,8 @@ import 'package:saqlume/markdown/md_inline.dart'
     show MdInk, MdRange, mdPlain, mdRuns;
 import 'package:saqlume/markdown/md_layout.dart' show MdLayout;
 import 'package:saqlume/markdown/md_map.dart';
+import 'package:saqlume/panel/blocks/agents_block.dart' show agentStateColour;
+import 'package:saqlume/shared/whole_commands.dart' show withoutJoiners;
 import 'package:saqlume/tracker/tracker_book.dart' show trackerToldMark;
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_numbers.dart';
@@ -554,20 +558,20 @@ void main() {
       addTearDown(() => Directory(root).deleteSync(recursive: true));
       final main = '$root/app';
       final worktree = '$main/.claude/worktrees/w';
-      final task = '$main/.tracker/207-epic/160-task';
+      final task = '$main/.saqlume/tracker/207-epic/160-task';
       for (final folder in [
         '$main/.git/worktrees/w',
         '$main/docs',
         worktree,
         task,
-        '$main/.tracker/1-other',
+        '$main/.saqlume/tracker/1-other',
       ]) {
         Directory(folder).createSync(recursive: true);
       }
       File('$worktree/.git')
           .writeAsStringSync('gitdir: $main/.git/worktrees/w\n');
       File('$task/requirements.md').writeAsStringSync('# Mine\n');
-      File('$main/.tracker/1-other/requirements.md')
+      File('$main/.saqlume/tracker/1-other/requirements.md')
           .writeAsStringSync('# Not\n');
       File('$main/docs/design.md').writeAsStringSync('# Design\n');
       return (main: main, worktree: worktree, task: task);
@@ -738,7 +742,8 @@ void main() {
       tester,
     ) async {
       final (:main, :worktree, :task) = tree();
-      File('$main/.tracker/207-epic/neighbor.md').writeAsStringSync('# N\n');
+      File('$main/.saqlume/tracker/207-epic/neighbor.md')
+          .writeAsStringSync('# N\n');
       var beeps = 0;
       expect(
         await cmdClick(
@@ -799,7 +804,7 @@ void main() {
       ({String worktree, String task, String other, List<MdTaskFolder> held})
       twoTasks({bool inBoth = true}) {
         final (:main, :worktree, :task) = tree();
-        final other = '$main/.tracker/207-epic/161-task';
+        final other = '$main/.saqlume/tracker/207-epic/161-task';
         Directory(other).createSync(recursive: true);
         if (inBoth) File('$task/review-1.md').writeAsStringSync('# 160\n');
         File('$other/review-1.md').writeAsStringSync('# 161\n');
@@ -2007,6 +2012,356 @@ void main() {
       ),
       findsOne,
     );
+  });
+
+  // «можем Ждёт из карточки перенести и в Беседу? рядом с состоянием?» (the
+  // owner's task 636, 2026-12-30).
+  group('what the session waits for', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    final agentState = find.byKey(const ValueKey('conversation-agent-state'));
+    final said = find.descendant(
+      of: agentState,
+      matching: find.byType(RichText),
+    );
+    const long =
+        'полная проверка main, минут сорок: её ждут ещё три ветки, и моя '
+        'среди них последняя, а за ней вливание, показ и отчёт о том, что '
+        'упало у соседей и почему';
+
+    AgentSession waiting(
+      Map<String, Object?>? wait, {
+      String state = 'waitingInput',
+      String? turnFailure,
+    }) => AgentSession.fromJson({
+      ...agentSessionJson(state: state, turnFailure: turnFailure),
+      'conversation': {'key': 'claude:abc', 'length': 60},
+      'waiting': ?switch (wait) {
+        final wait? => {'since': '2026-12-30T10:00:00.000Z', ...wait},
+        null => null,
+      },
+    });
+
+    /// The words at the page's end, without what keeps a command whole.
+    String words(WidgetTester tester) =>
+        withoutJoiners(tester.widget<RichText>(said).text.toPlainText());
+
+    Color? colourOf(WidgetTester tester, String words) {
+      Color? found;
+      TextStyle style = const TextStyle();
+      void visit(InlineSpan span, TextStyle over) {
+        if (span is! TextSpan) return;
+        final own = over.merge(span.style);
+        if (span.text?.contains(words) ?? false) found = own.color;
+        for (final child in span.children ?? const <InlineSpan>[]) {
+          visit(child, own);
+        }
+      }
+
+      visit(tester.widget<RichText>(said).text, style);
+      return found;
+    }
+
+    int linesOf(WidgetTester tester) {
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      return (tester.getSize(said).height / cell.height).round();
+    }
+
+    testWidgets('stands after the state, quiet, with its limit', (
+      tester,
+    ) async {
+      await withClock(Clock.fixed(DateTime.utc(2026, 12, 30, 12)), () async {
+        await show(
+          tester,
+          of: waiting({
+            'for': 'own',
+            'what': 'проверка main',
+            'until': '2026-12-30T14:20:00.000Z',
+          }),
+          width: 900,
+        );
+        final until = formatClockTime(ru, DateTime.utc(2026, 12, 30, 14, 20));
+        expect(
+          words(tester),
+          'ждёт своё · проверка main. Позову после $until.',
+        );
+        expect(linesOf(tester), 1);
+        final own = waiting({'for': 'own', 'what': 'x'});
+        expect(
+          colourOf(tester, 'ждёт своё'),
+          agentStateColour(agentSessionShownState(own), Brightness.light),
+        );
+        expect(
+          colourOf(tester, 'проверка main'),
+          consoleTheme(Brightness.light).foreground.withValues(alpha: 0.6),
+        );
+
+        // Past the limit, of the day before: the day as well, as the card.
+        await show(
+          tester,
+          of: waiting({
+            'for': 'own',
+            'what': 'проверка main',
+            'until': '2026-12-28T14:20:00.000Z',
+            'overdue': true,
+          }),
+          width: 900,
+        );
+        final day = formatDayAndTime(ru, DateTime.utc(2026, 12, 28, 14, 20));
+        expect(words(tester), 'ждёт своё · проверка main. Срок вышел $day.');
+      });
+    });
+
+    testWidgets('is said of the owner too, after the failure of the turn, '
+        'and only when the session says it', (tester) async {
+      await show(tester, of: waiting({'for': 'owner', 'what': 'твоё слово'}));
+      expect(words(tester), '${ru.agentStateWaitingInput} · твоё слово');
+
+      final failed = waiting({
+        'for': 'owner',
+        'what': 'твоё слово',
+      }, turnFailure: 'rate_limit');
+      await show(tester, of: failed);
+      expect(
+        words(tester),
+        '${agentSessionStateLabel(ru, failed)} · твоё слово',
+      );
+      expect(words(tester).split(' · '), hasLength(3));
+
+      // At work again, the word carried and nothing said: the state alone.
+      for (final wait in [
+        null,
+        {'for': 'own', 'carried': true},
+      ]) {
+        await show(tester, of: waiting(wait, state: 'working'));
+        expect(words(tester), ru.agentStateWorking);
+      }
+    });
+
+    testWidgets('goes on under the state, whole, over the room at the end', (
+      tester,
+    ) async {
+      await show(tester, of: waiting({'for': 'own', 'what': long}));
+      final grid = mdGridUnder(tester, find.byType(MdGridView));
+      final cell = grid.cellSize;
+      final page = tester.getRect(find.byType(MdGridView));
+      final lines = linesOf(tester);
+      expect(lines, greaterThan(2));
+      expect(words(tester), 'ждёт своё · $long');
+      final paragraph = tester.renderObject<RenderParagraph>(said);
+      expect(paragraph.didExceedMaxLines, isFalse);
+      // In the page's lines and columns, five blank lines under it.
+      final at = tester.getRect(said);
+      expect(at.top, closeTo(page.bottom - (5 + lines) * cell.height, 0.5));
+      expect(at.bottom, closeTo(page.bottom - 5 * cell.height, 0.5));
+      expect(at.left - page.left, closeTo(4 * cell.width, 0.5));
+      expect(at.right, lessThanOrEqualTo(page.right + 0.5));
+      expect(tester.getRect(agentState).height, closeTo(at.height, 0.5));
+    });
+
+    testWidgets('come, grown or gone, it leaves a page at its end there, and '
+        'one scrolled up where it is', (tester) async {
+      final alone = waiting(null);
+      final short = waiting({'for': 'own', 'what': 'проверка'});
+      final tall = waiting({'for': 'own', 'what': long});
+      await show(tester, of: alone);
+      final position = scrolled(tester);
+      var end = position.maxScrollExtent;
+      for (final (of, moves) in [
+        (tall, greaterThan(end)),
+        (short, equals(end)),
+        (tall, greaterThan(end)),
+        (alone, equals(end)),
+      ]) {
+        await show(tester, of: of);
+        await tester.pump();
+        expect(position.maxScrollExtent, moves);
+        expect(position.pixels, position.maxScrollExtent);
+        expect(jump, findsNothing);
+      }
+
+      end = position.maxScrollExtent;
+      final up = end - 200;
+      position.jumpTo(up);
+      await tester.pump();
+      for (final of in [tall, short, alone]) {
+        await show(tester, of: of);
+        await tester.pump();
+        expect(position.pixels, up);
+      }
+    });
+
+    testWidgets('is read to its last line on a page lower than it', (
+      tester,
+    ) async {
+      final tall = waiting({'for': 'own', 'what': long});
+      await show(tester, of: tall, height: 60, width: 300);
+      final cell = mdGridUnder(tester, find.byType(MdGridView)).cellSize;
+      final page = tester.getRect(find.byType(MdGridView));
+      expect(linesOf(tester) * cell.height, greaterThan(page.height));
+      final position = scrolled(tester);
+      expect(position.pixels, position.maxScrollExtent);
+      expect(tester.getRect(said).bottom, closeTo(page.bottom, 0.5));
+      expect(jump, findsNothing);
+    });
+
+    // The review of task 636: on a low page its end went under the bottom.
+    // On one of any height the page stood a few points over its end, and
+    // the next answer came under the bottom.
+    for (final height in [300.0, 60.0]) {
+      for (final (name, wide) in [('numbers', 600.0), ('width', 700.0)]) {
+        testWidgets('a page $height high at its end is there with other '
+            '$name, and goes on with the next answer', (tester) async {
+          final tasks = _Tasks({});
+          final wait = {'for': 'own', 'what': long};
+          await show(
+            tester,
+            of: waiting(wait),
+            trackerTasks: tasks,
+            height: height,
+          );
+          final position = scrolled(tester);
+          expect(position.pixels, position.maxScrollExtent);
+
+          if (name == 'numbers') {
+            tasks.retitle(80, 'Задача');
+            await tester.pump();
+          } else {
+            await show(
+              tester,
+              of: waiting(wait),
+              trackerTasks: tasks,
+              height: height,
+              width: wide,
+            );
+          }
+          await tester.pump();
+          await tester.pump();
+          final end = position.maxScrollExtent;
+          expect(position.pixels, end);
+          expect(jump, findsNothing);
+
+          await show(
+            tester,
+            said: [
+              ...entries,
+              ConversationEntry(
+                kind: ConversationEntryKind.answer,
+                text: 'ещё ответ',
+                at: DateTime.utc(2026, 11, 12, 11),
+              ),
+            ],
+            of: AgentSession.fromJson({
+              ...agentSessionJson(state: 'waitingInput'),
+              'conversation': {'key': 'claude:abc', 'length': 61},
+              'waiting': {'since': '2026-12-30T10:00:00.000Z', ...wait},
+            }),
+            trackerTasks: tasks,
+            height: height,
+            width: wide,
+          );
+          await tester.pump();
+          expect(position.maxScrollExtent, greaterThan(end));
+          expect(position.pixels, position.maxScrollExtent);
+        });
+      }
+    }
+
+    // The second review of task 636: with the find bar closed the page stood
+    // the bar's height over its end where the words fit and the blank lines
+    // under them do not, and the words grown went under the bottom.
+    for (final height in [100.0, 140.0, 180.0, 300.0]) {
+      testWidgets('a page $height high at its end is there with the find bar '
+          'come and gone', (tester) async {
+        await show(
+          tester,
+          of: waiting({'for': 'own', 'what': long}),
+          height: height,
+        );
+        final position = scrolled(tester);
+        final end = position.maxScrollExtent;
+        expect(position.pixels, end);
+        final grid = tester.state<MdGridViewState>(find.byType(MdGridView));
+        grid.openFind();
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const ValueKey('markdown-find')), findsOne);
+        expect(position.pixels, position.maxScrollExtent);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const ValueKey('markdown-find')), findsNothing);
+        expect(position.maxScrollExtent, end);
+        expect(position.pixels, end);
+
+        await show(
+          tester,
+          of: waiting({'for': 'own', 'what': '$long $long'}),
+          height: height,
+        );
+        await tester.pump();
+        expect(position.maxScrollExtent, greaterThan(end));
+        expect(position.pixels, position.maxScrollExtent);
+      });
+    }
+
+    testWidgets('is cut at the find bar on a page lower than it', (
+      tester,
+    ) async {
+      await show(tester, of: waiting({'for': 'own', 'what': long}), height: 80);
+      final position = scrolled(tester);
+      tester.state<MdGridViewState>(find.byType(MdGridView)).openFind();
+      await tester.pump();
+      await tester.pump();
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      final bar = tester.getRect(find.byKey(const ValueKey('markdown-find')));
+      expect(tester.getRect(said).top, lessThan(bar.bottom));
+
+      // What is left of the words by every clip over them.
+      var seen = tester.getRect(said);
+      var child = tester.renderObject(said);
+      for (var over = child.parent; over != null; over = over.parent) {
+        final clip = over.describeApproximatePaintClip(child);
+        if (clip != null) {
+          final onPage = MatrixUtils.transformRect(
+            over.getTransformTo(null),
+            clip,
+          );
+          seen = seen.intersect(onPage);
+        }
+        child = over;
+      }
+      expect(seen.top, greaterThanOrEqualTo(bar.bottom - 0.5));
+      expect(seen.bottom, greaterThan(bar.bottom));
+    });
+  });
+
+  // Seen as the window started, on the trial of task 636: the tracker's list
+  // came after the conversation, `#80` became a link, the same lines were
+  // drawn anew, and the state was gone till the session's next change.
+  testWidgets('the agent\'s state stays as the numbers on the page become '
+      'links', (tester) async {
+    final agentState = find.byKey(const ValueKey('conversation-agent-state'));
+    final tasks = _Tasks({});
+    await show(
+      tester,
+      said: [
+        ConversationEntry(
+          kind: ConversationEntryKind.answer,
+          text: 'сделано #80',
+          at: DateTime.utc(2026, 11, 12, 10),
+        ),
+      ],
+      of: ofTasks,
+      trackerTasks: tasks,
+    );
+    final before = tester.getRect(agentState);
+    tasks.retitle(80, 'Задача');
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(agentState, findsOne);
+    expect(tester.getRect(agentState), before);
   });
 
   // «состояние наложилось на подсказки» (the owner, 2026-11-30, task 31):

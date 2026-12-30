@@ -227,7 +227,9 @@ final class QueueRunClient {
         let first: QueueDescription
         switch described() {
         case let .success(found): first = found
-        case let .failure(refusal): return .refused(refusal.reason)
+        case let .failure(refusal):
+            if refusal.isUnallowed { tellUnallowed() }
+            return .refused(refusal.reason)
         }
         /// The place this process says it is inside, where its own look at
         /// the processes did not tell: the helper is asked.
@@ -465,7 +467,22 @@ final class QueueRunClient {
 
     // MARK: - Parts
 
-    private struct Refusal: Error { let reason: String }
+    private struct Refusal: Error {
+        let reason: String
+        /// The owner is to be asked, of a project the helper may not know.
+        var isUnallowed = false
+    }
+
+    /// Asks the helper for a place it will not give: so it hears that this
+    /// project's queue waits for the owner. No answer changes the refusal.
+    private func tellUnallowed() {
+        guard connect() == nil, let id = line?.send(QueuePlaceWire.take, request()) else { return }
+        let by = loadRunNow() + settings.answerPatience
+        while loadRunNow() < by, let current = line, !current.closed {
+            for case .signal in events.wait(by - loadRunNow()) { return }
+            for case let .answer(answered, _, _) in current.drain() where answered == id { return }
+        }
+    }
 
     /// What this command writes in its place's file of what it waits for.
     private var noted: QueuePlaceRecord.Landing? {
@@ -524,10 +541,19 @@ final class QueueRunClient {
         return look()
     }
 
-    /// The queue as its file says now.
+    static func unallowed(_ what: String, _ project: String) -> String {
+        "\(what) of \(project) waits for the owner's permission: \(SaqlumeFolder.name)/\(QueueFile.name) is not what "
+            + "they allowed. They are asked in the Queues tab of saqlume's window"
+    }
+
+    /// The queue as the project says and the owner allowed now.
     private func described() -> Result<QueueDescription, Refusal> {
-        switch settings.store.read(project: project, name: name) {
+        switch settings.store.settled({ $0.read(project: project, name: name) }) {
         case let .queue(found): return .success(found)
+        case .unallowed:
+            return .failure(Refusal(reason: LandingBranch.branch(of: name) == nil
+                ? QueueRunClient.unallowed("the description of queue \(name)", project)
+                : LandingRun.unallowed(project), isUnallowed: true))
         case .unreadable:
             return .failure(Refusal(reason: "the queue \(name) of \(project) cannot be read"))
         case .none where LandingBranch.branch(of: name) != nil:

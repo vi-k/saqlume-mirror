@@ -1085,11 +1085,12 @@ final class BookTrackerHolding implements TrackerHolding {
   /// The owner's home, which the helper writes `~` in a row's folder.
   final String _home;
 
-  /// The project [row] works in, from the root, when it keeps a tracker:
+  /// The project [row] works in, from the root, when it has a tracker or
+  /// a routine:
   /// its main checkout's, the helper's `~` read as the home.
   String? _projectOf(AgentSession row) {
     final folder = absoluteFolder(row.project ?? row.cwd, home: _home);
-    if (folder == null || !book.canKeep(folder) || !book.hasFolder(folder)) {
+    if (folder == null || !book.canKeep(folder) || !book.hasHome(folder)) {
       return null;
     }
     return folder;

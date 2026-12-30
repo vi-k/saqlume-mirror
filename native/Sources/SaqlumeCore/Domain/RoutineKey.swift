@@ -1,7 +1,7 @@
 import Foundation
 
 /// The key of a routine: its address in place of a number, written `@whats-new`
-/// in a feed and naming its folder `.tracker/routines/<key>/`. It is made once
+/// in a feed and naming its folder `.saqlume/routines/<key>/`. It is made once
 /// and never changes. The window holds its key field to the same rules; both
 /// sides read them from `protocol/fixtures/routine-keys.json`.
 struct RoutineKey: Hashable, Comparable, Sendable, CustomStringConvertible {

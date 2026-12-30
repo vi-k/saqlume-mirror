@@ -591,10 +591,10 @@ final class SessionEndingTests: XCTestCase {
     /// or out of one.
     private static func lay(_ lines: String, _ project: String, _ running: RunningDaemon) async throws {
         let folder = try XCTUnwrap(
-            try FileManager.default.subpathsOfDirectory(atPath: project + "/.tracker").first {
+            try FileManager.default.subpathsOfDirectory(atPath: project + "/.saqlume/tracker").first {
                 ($0 as NSString).lastPathComponent.hasPrefix("1-")
             })
-        let path = project + "/.tracker/" + folder + "/task.md"
+        let path = project + "/.saqlume/tracker/" + folder + "/task.md"
         let kept = try String(contentsOfFile: path, encoding: .utf8).components(separatedBy: "\n")
         var header = true
         let text = kept.enumerated().compactMap { at, line -> String? in

@@ -144,12 +144,12 @@ final class TrackerRepositoriesTests: XCTestCase {
         XCTAssertNil(choice().repositories)
         XCTAssertEqual(choice().files.first { $0.origin == .user }?.warnings.count, 1)
 
-        try write(mark + "# Repositories\n- ../api {main: develop}\n", to: root + "/.tracker/workflow.md")
+        try write(mark + "# Repositories\n- ../api {main: develop}\n", to: root + "/.saqlume/tracker/workflow.md")
         XCTAssertEqual(choice().origin, .project)
         XCTAssertEqual(choice().repositories?.rows.map(\.path), ["../api"])
         XCTAssertEqual(choice().files.first { $0.origin == .project }?.warnings, [])
 
-        try write(mark + "# Sessions {name: tez}\n", to: root + "/.tracker/workflow.md")
+        try write(mark + "# Sessions {name: tez}\n", to: root + "/.saqlume/tracker/workflow.md")
         XCTAssertNil(choice().repositories)
     }
 }

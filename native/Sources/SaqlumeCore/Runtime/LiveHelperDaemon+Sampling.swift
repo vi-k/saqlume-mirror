@@ -96,6 +96,7 @@ extension LiveHelperDaemon {
         await noticeTrackerWorkflowChange()
         await noticeSettings()
         noticeTrackerDirectoryChange()
+        noticeQueueFiles()
         await tickTrackerStageClocks()
         await gateAwayRuns()
         await tickRoutineTasks()
@@ -2581,7 +2582,7 @@ extension LiveHelperDaemon {
         .marking(
             reviewing: trackerState.reviewHolders, unheard: trackerState.reviewUnheard, changes: sessionChanges.marks)
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
-        .showing(queues: queuesShown, proposals: queueAsks.shown)
+        .showing(queues: queuesShown, proposals: queueProposalsShown)
         .showing(outsideQueues: outsideQueues.map(OutsideQueueShown.init))
         .showing(presence: lastPresence.map {
             SnapshotPresence(away: $0.away, why: $0.why, since: $0.since, hold: lastAwayGate?.hold)
@@ -2589,6 +2590,7 @@ extension LiveHelperDaemon {
         .showing(codexRateLimits: codexRateLimitBook.entry)
         .showing(limitCalls: limitCallBook.calls)
         .showing(settingsProblems: settingsProblemsShown)
+        .showing(updates: updatesShown)
         .showing(windowSettings: windowSettingsShown)
         .showing(helperValues: helperValuesShown)
         .showing(windowValues: windowValuesShown)

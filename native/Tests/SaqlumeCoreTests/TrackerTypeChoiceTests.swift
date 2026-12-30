@@ -26,10 +26,10 @@ final class TrackerTypeChoiceTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    private var projectFile: URL { project.appendingPathComponent(".tracker/workflow.md") }
+    private var projectFile: URL { project.appendingPathComponent(".saqlume/tracker/workflow.md") }
 
     private func projectType(_ name: String) -> URL {
-        project.appendingPathComponent(".tracker/types").appendingPathComponent(name)
+        project.appendingPathComponent(".saqlume/tracker/types").appendingPathComponent(name)
     }
 
     private func userType(_ name: String) -> URL {

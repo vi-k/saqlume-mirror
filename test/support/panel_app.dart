@@ -11,7 +11,6 @@ import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart' show SignStyleScope;
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/panel/panel_host.dart';
-import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -95,7 +94,6 @@ class _PanelAppState extends State<PanelApp> {
   }
 
   late final _shownProject = widget.shownProject ?? ShownProject();
-  late final _ignore = GitIgnoreOffers.off();
   late final _window = WindowController(memory: ListMemory());
 
   @override
@@ -103,7 +101,6 @@ class _PanelAppState extends State<PanelApp> {
     _consoles.dispose();
     _window.dispose();
     if (widget.shownProject == null) _shownProject.dispose();
-    _ignore.dispose();
     super.dispose();
   }
 
@@ -141,7 +138,7 @@ class _PanelAppState extends State<PanelApp> {
               (final tracker, _) => (
                 shown: _shownProject,
                 window: _window,
-                ignore: _ignore,
+                untrack: (_) async => false,
                 links: null,
                 git: null,
                 repository: null,

@@ -17,7 +17,7 @@ import XCTest
 final class TrackerSnapshotFidelityTests: XCTestCase {
     private var project = ""
     private var cache: String { project + "-cache" }
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-11-30T10:00:00Z")!
@@ -97,7 +97,7 @@ final class TrackerSnapshotFidelityTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
         process.arguments =
-            ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)", "--no-optional-locks"]
+            ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))", "--no-optional-locks"]
             + ["-c", "user.name=Test", "-c", "user.email=test@localhost"] + arguments
         process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
@@ -198,7 +198,7 @@ final class TrackerSnapshotFidelityTests: XCTestCase {
         let closed = try await desk.apply(.setStatus(number: 1, status: .done))
 
         let row = try XCTUnwrap(closed.archive?.row(1))
-        XCTAssertEqual(git(["cat-file", "blob", "\(row.commit):1-mini-map/notes.txt"]).output, raw)
+        XCTAssertEqual(git(["cat-file", "blob", "\(row.commit):tracker/1-mini-map/notes.txt"]).output, raw)
         let folder = try await TrackerSnapshots(cache: cache).folder(project: project, row: row)
         XCTAssertEqual(bytes(folder + "/notes.txt"), raw)
 

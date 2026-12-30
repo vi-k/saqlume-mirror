@@ -26,7 +26,7 @@ final class RoutineManualTrackerTests: XCTestCase {
 
     var doc: TrackerDocument {
         TrackerFormat.parse(
-            (try? String(contentsOfFile: project + "/.tracker/routines/serve/routine.md", encoding: .utf8)) ?? "")
+            (try? String(contentsOfFile: project + "/.saqlume/routines/serve/routine.md", encoding: .utf8)) ?? "")
     }
 
     func settings(_ rule: String, when: String? = nil) -> RoutineSettings {
@@ -194,7 +194,7 @@ extension RoutineManualTrackerTests {
     /// the background and asks for the Allow.
     func testAnUnknownPlaceIsLeftAndIsNoTerminal() async throws {
         let desk = try await makeDesk(placed("terminal"))
-        let path = project + "/.tracker/routines/serve/routine.md"
+        let path = project + "/.saqlume/routines/serve/routine.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(of: "place: terminal", with: "place: window")
             .write(toFile: path, atomically: true, encoding: .utf8)

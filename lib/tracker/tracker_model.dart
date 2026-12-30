@@ -284,7 +284,7 @@ enum TrackerStatus {
 
 /// The key of a task's type (task 76): the three standard ones, a feature,
 /// a bug and tech debt, or one of a project's own, whose file is
-/// `.tracker/types/<key>.md` (task 424). A task may have none.
+/// `.saqlume/tracker/types/<key>.md` (task 424). A task may have none.
 ///
 /// A string, as the helper's `TrackerTypeKey` is: two keys are one type
 /// when their words are, and a set or a map of them needs nothing more.
@@ -343,7 +343,7 @@ enum TrackerMode {
 
 /// Whether the tracker can keep its history: every change is a commit in a
 /// git of the tracker's own, which needs git on the Mac ([missing] when
-/// there is none) and a `.tracker` folder the project's git does not track
+/// there is none) and a `.saqlume` folder the project's git does not track
 /// ([inProjectGit]). Absent or unknown on the wire reads as [ok].
 enum TrackerGitState {
   ok,
@@ -711,7 +711,7 @@ final class TrackerItem {
 
   final int number;
 
-  /// Relative to `.tracker/`: `14-name` or `3-epic/14-name`.
+  /// Relative to `.saqlume/tracker/`: `14-name` or `3-epic/14-name`.
   final String folder;
   final bool isEpic;
 
@@ -1015,6 +1015,7 @@ final class TrackerList {
     required this.aliases,
     required this.notes,
     this.git = TrackerGitState.ok,
+    this.isSeenByGit = false,
     this.archiveVersion,
     this.archiveWritable = false,
     this.archivedCounts = const {},
@@ -1041,6 +1042,7 @@ final class TrackerList {
     notes: json['notes'] as String?,
     sessionBase: json['session_base'] as String?,
     git: TrackerGitState.fromWire(json['git']),
+    isSeenByGit: json['seen_by_git'] as bool? ?? false,
     archiveVersion: _archiveOf(json)['version'] as String?,
     archiveWritable: _archiveOf(json)['writable'] as bool? ?? false,
     archivedCounts: Map.unmodifiable({
@@ -1091,19 +1093,24 @@ final class TrackerList {
 
   final String project;
 
-  /// Whether the project has a `.tracker/` folder.
+  /// Whether the project has a tracker, `.saqlume/tracker/`. Its routines are
+  /// listed without one too.
   final bool exists;
 
   /// Restarts at zero with the helper, so it is compared for difference.
   final int revision;
   final List<TrackerItem> items;
 
-  /// Old folder path to new one, both relative to `.tracker/`.
+  /// Old folder path to new one, both relative to `.saqlume/tracker/`.
   final Map<String, String> aliases;
   final String? notes;
 
   /// Whether git lets the tracker be changed.
   final TrackerGitState git;
+
+  /// Whether the project's git sees `.saqlume` though the helper named it in
+  /// `info/exclude`, and a `git add -A` there would take it.
+  final bool isSeenByGit;
 
   /// The version of the archive's index (the git hash of its blob), which
   /// the window reads by pages (`tracker_archive`); null while the helper
@@ -1136,6 +1143,26 @@ final class TrackerList {
 
   /// The closed routines, from their own archive, by key.
   final List<TrackerRoutineArchiveRow> routineArchive;
+
+  /// Whether the project has a routine, live or closed.
+  bool get hasRoutines => routines.isNotEmpty || routineArchive.isNotEmpty;
+
+  /// The list once the tracker is deleted: the routines are not in it, and
+  /// stay (task 616).
+  TrackerList withoutTracker() => TrackerList(
+    project: project,
+    exists: false,
+    revision: revision,
+    items: const [],
+    aliases: const {},
+    notes: null,
+    git: git,
+    isSeenByGit: isSeenByGit,
+    workflow: workflow,
+    routines: routines,
+    routineArchive: routineArchive,
+    sessionBase: sessionBase,
+  );
 
   /// The live routine of [key], null for none.
   TrackerItem? routine(String key) {
@@ -2102,7 +2129,7 @@ final class TrackerRoutineArchiveRow {
   );
 }
 
-/// as the helper reads `.tracker/archive.jsonl`.
+/// as the helper reads `.saqlume/tracker/archive.jsonl`.
 final class TrackerArchiveRow {
   const TrackerArchiveRow({
     required this.number,
@@ -2228,7 +2255,7 @@ final class TrackerArchiveRow {
   /// The number of the epic a task belonged to.
   final int? epic;
 
-  /// Where its folder was, relative to `.tracker/`.
+  /// Where its folder was, relative to `.saqlume/tracker/`.
   final String path;
 
   /// The stamps of its header as written, null where it had none.
@@ -2652,7 +2679,7 @@ sealed class TrackerChange {
   Map<String, Object?> toJson();
 }
 
-/// Makes the `.tracker/` folder.
+/// Makes the `.saqlume/tracker/` folder.
 final class TrackerCreate extends TrackerChange {
   const TrackerCreate();
 

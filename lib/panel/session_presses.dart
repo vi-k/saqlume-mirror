@@ -184,9 +184,9 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
 
   /// «Удалить» on a row of a job, with its process or without. The card goes
   /// first, as for a stop. The row goes as the owner confirms, and comes back
-  /// when Claude Code did not delete the job. Its console in the centre
-  /// leaves the page of the session's project there (task 342). [asked], the
-  /// owner has said yes under its Conversation: nothing is asked again.
+  /// when Claude Code did not delete the job. The centre on its console goes
+  /// back to what it showed before (task 637). [asked], the owner has said
+  /// yes under its Conversation: nothing is asked again.
   Future<void> removeSession(AgentSession session, {bool asked = false}) async {
     if (_notInCentre(session)) return;
     closeSessionCard();
@@ -276,10 +276,9 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
   ///
   /// From the stop until codex has answered, the window leaves the terminal
   /// alone ([AppController.holdCodexWindow]): the host closes it once the
-  /// conversation is gone, and a centre that still showed it shows the page
-  /// of the session's project, as a job's console leaves it (task 342). One
-  /// with no conversation is only stopped, and the centre goes as for a
-  /// stop.
+  /// conversation is gone, and a centre that still showed it goes back, as
+  /// from a job's console (task 637). One with no conversation goes the same
+  /// way once it is stopped.
   Future<void> _removeCodexWindow(
     AgentSession session, {
     required bool asked,
@@ -287,9 +286,12 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
     final thread = session.threadId;
     final controller = sessionsController;
     final seen = _SeenSession(controller, session);
+    final host = sessionsHost;
+    final tty = session.tty;
     if (thread == null) {
+      if (tty != null) controller.holdCodexWindow(tty);
       try {
-        return await runStopFlow(
+        final stopped = await runStopFlow(
           context,
           controller,
           session.id,
@@ -298,13 +300,16 @@ mixin SessionPresses<T extends StatefulWidget> on State<T> {
           // and one it left meanwhile is not stopped.
           held: _heldOf(seen, by: () => [seen.now]),
         );
+        if (stopped && tty != null) {
+          host.closeCodexWindow(tty, project: projectOf(session));
+        }
       } finally {
+        if (tty != null) controller.letCodexWindowGo(tty);
         seen.dispose();
       }
+      return;
     }
     if (!_removing.add(thread)) return seen.dispose();
-    final host = sessionsHost;
-    final tty = session.tty;
     var removed = false;
     try {
       removed = await runRemoveFlow(

@@ -9,7 +9,7 @@ import XCTest
 /// `docs/records/2026-12-12-awaiting-decision-design.md`.
 final class TrackerQuestionsTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let agent = TrackerAgent(holder: "claude A", author: "session app")
@@ -53,7 +53,7 @@ final class TrackerQuestionsTests: XCTestCase {
         return desk
     }
 
-    private func path(_ relative: String) -> String { tracker + "/" + relative }
+    private func path(_ relative: String) -> String { place(relative, in: tracker) }
 
     private func doc(_ file: String) -> TrackerDocument {
         TrackerFormat.parse((try? String(contentsOfFile: path(file), encoding: .utf8)) ?? "")
@@ -90,7 +90,7 @@ final class TrackerQuestionsTests: XCTestCase {
     /// The `offers` of archived task [number], as its archive keeps them.
     private func archivedOffers(_ index: TrackerIndex, _ number: Int) throws -> String? {
         let row = try XCTUnwrap(index.archive?.row(number))
-        let data = try XCTUnwrap(TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/task.md"))
+        let data = try XCTUnwrap(TrackerHistory.show(tracker, revision: row.commit, path: row.folder + "/task.md"))
         return TrackerFormat.parse(String(decoding: data, as: UTF8.self)).value("offers")
     }
 
@@ -576,7 +576,7 @@ final class TrackerQuestionsTests: XCTestCase {
             let index = try await desk.apply(.setStatus(number: 1, status: status, workflow: workflow))
             XCTAssertNil(index.item(1), "\(status)")
             XCTAssertEqual(try archivedOffers(index, 1), "1=lapsed,2=lapsed")
-            try fm.removeItem(atPath: tracker)
+            try fm.removeItem(atPath: tracker.parentPath)
         }
     }
 

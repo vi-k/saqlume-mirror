@@ -911,17 +911,19 @@ final class NativeControlChannel {
         ) as? [URL] ?? []
       result(urls.map(\.path))
     case "trashTracker":
-      // A tracker made by mistake, deleted by the owner: its `.tracker`
-      // folder goes to the Trash, from where it can be put back (the owner's
+      // A tracker made by mistake, deleted by the owner: its folder in
+      // `.saqlume` goes to the Trash, from where it can be put back (the owner's
       // word of 2026-11-20: «надо добавить возможность удалить трекер, если
-      // он ошибочно создан»). Nothing but a folder of that name is moved.
+      // он ошибочно создан»). Nothing but a folder of that name
+      // there is moved.
       guard let folder = call.arguments(named: "folder") as String? else {
         return result(Self.badArguments)
       }
       let url = URL(fileURLWithPath: folder)
       var isDirectory: ObjCBool = false
       guard
-        url.lastPathComponent == ".tracker",
+        url.lastPathComponent == "tracker",
+        url.deletingLastPathComponent().lastPathComponent == ".saqlume",
         FileManager.default.fileExists(atPath: folder, isDirectory: &isDirectory),
         isDirectory.boolValue
       else {

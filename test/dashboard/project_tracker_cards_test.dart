@@ -116,7 +116,9 @@ void main() {
     TodoImportFinder? find,
     String? page,
   }) async {
-    if (tracked) Directory('$project/.tracker').createSync();
+    if (tracked) {
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
+    }
     final helper = FakeHelper()
       ..reply('tracker_list', answer ?? list())
       ..reply('tracker_change', answer ?? list())
@@ -240,7 +242,7 @@ void main() {
       expect(_shortName, findsNothing);
       expect(_create, findsNothing);
 
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       await tester.tap(_start);
       await turns(tester);
       expect(changes(helper), ['create']);
@@ -325,7 +327,7 @@ void main() {
       expect(pressable(tester, _start), isTrue);
 
       helper.stopRefusing('tracker_change');
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       await tester.tap(_start);
       await turns(tester);
       expect(find.textContaining('could not be started'), findsNothing);
@@ -346,7 +348,7 @@ void main() {
           message: 'The disk is full.',
         ),
       );
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       await tester.tap(_start);
       await settleIo(tester, () => changes(helper).length == 2);
       await turns(tester);
@@ -1023,7 +1025,7 @@ void main() {
   // `docs/records/2026-11-30-tracker-stages-design.md`, on the project's page
   // since task 533.
   group('the project workflow', () {
-    String own() => '$project/.tracker/workflow.md';
+    String own() => '$project/.saqlume/tracker/workflow.md';
     const user = '/Users/owner/Library/Application Support/Saqlume/workflow.md';
     const standard =
         '/Users/owner/Library/Application Support/Saqlume/workflow-standard.md';
@@ -1334,7 +1336,9 @@ void main() {
             base: 'standard',
             path: own(),
           ),
-          'show_effective' => files(path: '$project/.tracker/effective.md'),
+          'show_effective' => files(
+            path: '$project/.saqlume/tracker/effective.md',
+          ),
           _ => files(),
         },
       );
@@ -1345,7 +1349,9 @@ void main() {
 
       await tester.tap(find.text('View what applies'));
       await tester.pumpAndSettle();
-      expect(opener.asked, [Uri.file('$project/.tracker/effective.md')]);
+      expect(opener.asked, [
+        Uri.file('$project/.saqlume/tracker/effective.md'),
+      ]);
 
       await tester.tap(find.text('Make an addition'));
       await tester.pumpAndSettle();

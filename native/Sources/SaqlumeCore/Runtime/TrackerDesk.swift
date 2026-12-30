@@ -125,9 +125,9 @@ enum TrackerFileSource: Equatable, Sendable {
     case text(String)
 }
 
-/// A file of `.tracker/` a change of the files of types writes (step 8 of
+/// A file of `.saqlume/tracker/` a change of the files of types writes (step 8 of
 /// `docs/records/2026-12-21-types-in-own-files-plan.md`): its path relative
-/// to `.tracker/`, the bytes it had when the change was made of it (nil:
+/// to `.saqlume/tracker/`, the bytes it had when the change was made of it (nil:
 /// none were there), and its new bytes.
 struct TrackerFileWrite: Equatable, Sendable {
     let file: String
@@ -135,7 +135,7 @@ struct TrackerFileWrite: Equatable, Sendable {
     let bytes: Data
 }
 
-/// A file of `.tracker/` a change of the files of types deletes, with the
+/// A file of `.saqlume/tracker/` a change of the files of types deletes, with the
 /// bytes it had when the change was made of it.
 struct TrackerFileRemoval: Equatable, Sendable {
     let file: String
@@ -155,7 +155,7 @@ struct TrackerTypeUse: Sendable {
 
 /// One change the owner's window or a session asks of a project's tracker.
 enum TrackerChange: Equatable, Sendable {
-    /// The `.tracker/` folder with an empty `notes.md`.
+    /// The `.saqlume/tracker/` folder with an empty `notes.md`.
     case create
     /// `after` nil puts the task last in its list. `slug` names its folder
     /// after its number, as `renameFolder` would; nil, or one with nothing
@@ -580,30 +580,30 @@ enum TrackerChange: Equatable, Sendable {
     case putFile(
         number: Int, by: TrackerAgent, name: String, source: TrackerFileSource, fromAnotherProject: Bool = false)
     /// The owner's «Make a copy for the project»: `text`, the workflow that
-    /// applies now, as `.tracker/workflow.md`, never over a file or a link
+    /// applies now, as `.saqlume/tracker/workflow.md`, never over a file or a link
     /// there (`workflowExists`). `extends` says `text` is a new addition for
     /// the project to write its own paragraphs in. `icon`, the icon of its
-    /// own the copy's task heading names, goes into `.tracker/types/` in the
+    /// own the copy's task heading names, goes into `.saqlume/tracker/types/` in the
     /// same commit while its place is free (task 424); else the copy goes
     /// without it. `was` is the file there when it is of the project's setup
     /// alone (`TrackerWorkflowSetup`, task 533), which `text` carries: it is
     /// written over while it is still these bytes, else `workflowChanged`.
     case copyWorkflow(text: String, extends: Bool = false, icon: TrackerFileWrite? = nil, was: Data? = nil)
     /// The owner's «Replace with the standard»: `text` over
-    /// `.tracker/workflow.md`; a link in its place is refused. With `was`,
+    /// `.saqlume/tracker/workflow.md`; a link in its place is refused. With `was`,
     /// whose setup `text` carries, only over these very bytes.
     case replaceWorkflow(text: String, was: Data? = nil)
-    /// The owner's «Back to the shared one»: `.tracker/workflow.md` deleted.
+    /// The owner's «Back to the shared one»: `.saqlume/tracker/workflow.md` deleted.
     case forgetWorkflow
     /// The owner's «Back to the shared one» for a file with a setup: `text`
     /// of the setup alone over the very bytes `was`.
     case keepSetup(was: Data, text: String)
     /// The project's short name set in the window, nil taken away (task
-    /// 533): `.tracker/workflow.md` written as `text`, deleted when nil,
+    /// 533): `.saqlume/tracker/workflow.md` written as `text`, deleted when nil,
     /// while it is still `was` byte for byte (nil: there is none).
     case shortName(String?, was: Data?, text: String?)
     /// The owner's press on a stage's notes (task 103): the workflow file
-    /// `file`, relative to `.tracker/` — `workflow.md` or a type's
+    /// `file`, relative to `.saqlume/tracker/` — `workflow.md` or a type's
     /// `types/<key>.md` (task 424) — written as `text` while it is still
     /// `was` byte for byte (nil: there is none), else `workflowChanged`; a
     /// link in its place is refused. `was` holds the bytes the text was
@@ -704,6 +704,18 @@ extension TrackerChange {
     var decidesAnOffer: Bool {
         switch self {
         case .decideOffer, .agentDecideOffer: true
+        default: false
+        }
+    }
+
+    /// Whether the change goes without a tracker (task 616): one of a
+    /// routine, one of who holds what, and the tracker's own making.
+    var needsNoTracker: Bool {
+        switch self {
+        case .create, .addRoutine, .agentAddRoutine, .routineFeed, .removeRoutine, .reopenRoutine,
+            .forgetRoutine, .routine, .agentProposeEdit, .decideEdit, .agentSetEdit, .rekeyHolder,
+            .rekeyHolders, .releaseHolder:
+            true
         default: false
         }
     }
@@ -1185,13 +1197,13 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case notAFile
     /// There is no file at the path to copy.
     case noSuchFile
-    /// The file to copy is outside the project, or inside its `.tracker/`.
+    /// The file to copy is outside the project, or inside its `.saqlume/`.
     case outsideProject
     /// The item is closed and kept in the archive, not in a folder.
     case archived(Int)
     /// The epic still has this many tasks not done or dropped.
     case epicNotFinished(Int, Int)
-    /// The project's own git tracks `.tracker`, so its history is not started.
+    /// The project's own git tracks `.saqlume`, so its history is not started.
     case inProjectGit
     /// `archive.jsonl` cannot be read, and no version of it in the history can.
     case archiveBroken
@@ -1238,7 +1250,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// The path a session names as another project is relative, no
     /// folder, the home folder or the root of the disk (task 93).
     case notAProject
-    /// The other project a session names has no `.tracker/`; `noTracker`
+    /// The other project a session names has no `.saqlume/tracker/`; `noTracker`
     /// speaks of the session's own (task 93).
     case noTrackerThere
     /// The item of another project is not a task the caller added there:
@@ -1246,7 +1258,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case notYours(Int)
     /// The owner's press is about a wait or a stage that is no longer there.
     case stageStale(Int)
-    /// The project has a `.tracker/workflow.md` already: a copy is not
+    /// The project has a `.saqlume/tracker/workflow.md` already: a copy is not
     /// written over it.
     case workflowExists
     /// A link stands where a workflow file goes (its name): it is not
@@ -1595,9 +1607,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     var routeFailureMessage: String {
         switch self {
         case .noTracker:
-            return "This project has no tracker: its .tracker folder is missing."
+            return "This project has no tracker: its .saqlume/tracker folder is missing."
         case .alreadyExists:
-            return "This project already has a .tracker folder."
+            return "This project already has a .saqlume/tracker folder."
         case let .noSuchItem(number):
             return "The tracker has no task or epic \(number)."
         case let .isAnEpic(number):
@@ -1689,8 +1701,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "Change its type with set_type, or bring the type's file back."
         case let .typeUnknown(number, nil, why):
             return "Task \(number) has no type, and the project has no type that applies: \(Self.clause(why)). "
-                + "Fix the list types of the task heading in .tracker/workflow.md or the type's file in "
-                + ".tracker/types."
+                + "Fix the list types of the task heading in .saqlume/tracker/workflow.md or the type's file in "
+                + ".saqlume/tracker/types."
         case let .badField(number, key, declared, true):
             return "Epic \(number ?? 0) has no field \(key): "
                 + (declared.isEmpty
@@ -1716,7 +1728,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "Nothing was written."
         case let .noType(why):
             return "No type of the project's applies, so no task is added: \(Self.clause(why)). Fix the list types "
-                + "of the task heading in .tracker/workflow.md or the type's file in .tracker/types."
+                + "of the task heading in .saqlume/tracker/workflow.md or the type's file in .saqlume/tracker/types."
         case let .typeExists(key):
             return "The project has a type \(key) already, and its key is made of the name. Give the new type "
                 + "another name, or open the type's file."
@@ -1735,7 +1747,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .busy(number):
             return "saqlume is writing into the folder of item \(number). Try again in a moment."
         case let .duplicate(number):
-            return "Two folders in .tracker carry the number \(number), and saqlume will not choose "
+            return "Two folders in .saqlume/tracker carry the number \(number), and saqlume will not choose "
                 + "between them. Rename one of them by hand to a free number, then try again."
         case .notAnImage:
             return "Only png, jpg, jpeg, gif, heic and tiff files can go into a comment as images."
@@ -1932,11 +1944,11 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .briefFolder(folder, among):
             return "\(folder) is no working copy of this project's repository: name the folder of the copy the work "
                 + "is committed in, by its absolute path. A project of several repositories lists the others in its "
-                + ".tracker/workflow.md, a line each under the heading # Repositories: - <path> {main: <branch>}. "
+                + ".saqlume/tracker/workflow.md, a line each under the heading # Repositories: - <path> {main: <branch>}. "
                 + "If the copy is of one it should list, ask the owner to add it."
                 + (among.isEmpty ? "" : " The copy may be of one that does not do now: " + among.joined(separator: "; "))
         case let .repositoryBroken(folder, line, problem):
-            return "The copy is of \(folder), which the project lists in its .tracker/workflow.md, line \(line), and "
+            return "The copy is of \(folder), which the project lists in its .saqlume/tracker/workflow.md, line \(line), and "
                 + "that line does not do: \(problem) Ask the owner to mend it, then make this call again."
         case let .copyUnnamed(number, _, _, gone?):
             return "The working copy task #\(number) was done in, \(gone), is gone. Call take_task "
@@ -1970,7 +1982,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             return "No such file: check that the path is the file's absolute path, then try again."
         case .outsideProject:
             return "Only a file inside your session's own project folder (the worktrees inside it and .git/wip included) "
-                + "can be put into a task, and none from .tracker. Copy it into the project first, "
+                + "can be put into a task, and none from .saqlume. Copy it into the project first, "
                 + "or pass its contents as text."
         case let .archived(number):
             return "Item \(number) is closed and kept in the tracker's archive. "
@@ -1979,18 +1991,18 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             return "Epic \(number) still has \(open) task\(open == 1 ? "" : "s") not done or dropped. "
                 + "Close them first, then close the epic."
         case .inProjectGit:
-            return "The project's own git tracks the .tracker folder, so the tracker cannot keep its "
+            return "The project's own git tracks the .saqlume folder, so the tracker cannot keep its "
                 + "own history. Untrack it in the project's git first."
         case .archiveBroken:
             return "The tracker's archive.jsonl cannot be read, and no version of it in the tracker's "
                 + "history can either. Closing, reopening, forgetting and removing an epic wait "
                 + "until it is fixed."
         case .numberUnknown:
-            return "saqlume cannot tell the next free number: .tracker/.last-number is missing, "
+            return "saqlume cannot tell the next free number: .saqlume/tracker/.last-number is missing, "
                 + "broken or below a number already in use, and the tracker's history does not "
-                + "settle it. Write the highest number used so far into .tracker/.last-number."
+                + "settle it. Write the highest number used so far into .saqlume/tracker/.last-number."
         case let .placeTaken(path):
-            return "Something is already at .tracker/\(path), so the item cannot go back there. "
+            return "Something is already at .saqlume/tracker/\(path), so the item cannot go back there. "
                 + "Move it away, then try again."
         case let .gitFailed(error):
             return "git refused to change the tracker's history: \(error)"
@@ -2060,8 +2072,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             return "`project` is not a project's folder: give the whole path of another project's folder, "
                 + "or, in a git project, of a folder inside it; not the home folder or the root of the disk."
         case .noTrackerThere:
-            return "That project has no tracker: its .tracker folder is missing. Outside git a project is "
-                + "the folder named itself, so name the one that holds .tracker. Otherwise its owner "
+            return "That project has no tracker: its .saqlume/tracker folder is missing. Outside git a project is "
+                + "the folder named itself, so name the one that holds .saqlume/tracker. Otherwise its owner "
                 + "starts a tracker in Saqlume's window."
         case let .notYours(number):
             return "Item \(number) of that project is not a task this session added there: from another project "
@@ -2070,7 +2082,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             return "Item \(number) changed since it was shown: it no longer waits there, or the stage "
                 + "is not where it was. Look at it again."
         case .workflowExists:
-            return "This project has its own workflow already: .tracker/workflow.md. Open it, "
+            return "This project has its own workflow already: .saqlume/tracker/workflow.md. Open it, "
                 + "or go back to the shared workflow first."
         case let .workflowIsALink(name):
             return "A link stands where \(name) goes, and saqlume does not write through it. "
@@ -2225,7 +2237,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     }
 }
 
-/// The one writer of a project's `.tracker/` folder.
+/// The one writer of a project's `.saqlume/tracker/` folder.
 ///
 /// Every change runs on the actor, so two never interleave. A file is read
 /// again right before it is changed, so an edit made outside meanwhile is kept,
@@ -2246,15 +2258,15 @@ actor TrackerDesk {
 
     /// Points where a test can step into a change. Production leaves them nil.
     struct Hooks: Sendable {
-        /// Before a file is written; the folder is relative to `.tracker/`
+        /// Before a file is written; the folder is relative to `.saqlume/tracker/`
         /// and counts as being written into.
         var beforeCommit: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// After a folder was renamed, before the link at its old place (the
-        /// old folder, relative to `.tracker/`) is made.
+        /// old folder, relative to `.saqlume/tracker/`) is made.
         var afterMove: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// After the commit that snapshots a closed item, before the desk
         /// asks whether it holds the whole folder (the lead's, relative to
-        /// `.tracker/`).
+        /// `.saqlume/tracker/`).
         var beforeSnapshotCheck: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// Before a closed item and what goes with it are taken into the
         /// archive, before anything is asked (the lead's folder).
@@ -2263,7 +2275,7 @@ actor TrackerDesk {
         /// and taken away.
         var afterSnapshot: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// After the index was written, before a folder is taken away (the
-        /// folder, relative to `.tracker/`).
+        /// folder, relative to `.saqlume/tracker/`).
         var beforeTakingAway: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// After a folder was moved aside to go, before it is compared with
         /// its snapshot (the folder's own place).
@@ -2274,7 +2286,7 @@ actor TrackerDesk {
         /// After a file of a folder going into the archive was moved into
         /// its trash and found as the snapshot holds it, before its name
         /// there is unlinked (the file at its own place, relative to
-        /// `.tracker/`).
+        /// `.saqlume/tracker/`).
         var beforeUnlinkingTaken: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// Whether a file written as its folder went into the archive is
         /// kept by a copy rather than a clone, as on a volume without
@@ -2288,10 +2300,10 @@ actor TrackerDesk {
         var afterReadingPiece: (@Sendable (Int32) -> Void)? = nil
         /// After a refused change's new file was taken aside and found the
         /// desk's own, before it is unlinked (the file, relative to
-        /// `.tracker/`).
+        /// `.saqlume/tracker/`).
         var beforeUnlinkingMade: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// After a refused change's new file was taken aside, before it is
-        /// read (the file, relative to `.tracker/`).
+        /// read (the file, relative to `.saqlume/tracker/`).
         var afterTakingAside: (@Sendable (isolated TrackerDesk, String) -> Void)? = nil
         /// Stands in for `renamex_np` with `RENAME_EXCL` (absolute paths;
         /// sets `errno` as it does).
@@ -2332,8 +2344,11 @@ actor TrackerDesk {
     }
 
     let project: String
-    /// The `.tracker/` folder.
+    /// The tracker's folder, `.saqlume/tracker`.
     let root: String
+    /// The folder `.saqlume` its history is of: the tracker, the routines
+    /// and whatever else lies there (task 616).
+    let history: HistoryRoot
     let clock: @Sendable () -> Date
     /// The zone a time written without its offset is read in: the
     /// machine's when the desk was made, as feeds from before task 163 were
@@ -2360,6 +2375,18 @@ actor TrackerDesk {
     /// disk alone: the next preparation commits it (`prepare`). Nil when
     /// nothing is owed.
     var unsaved: String?
+    /// Whether the project's git leaves `.saqlume` out (`ProjectExclude`), as
+    /// last asked; nil when it could not be told.
+    var excluded: ProjectExclude.Answer? {
+        didSet { current.isSeenByGit = excluded == .seen }
+    }
+    /// Whether this desk asked it for a folder already there.
+    var exclusionAsked = false
+    /// Whether `prepareHome` went through once, or a tracker's preparation.
+    var homePrepared = false
+    /// What the change under way made of `.saqlume`: taken back when it is
+    /// refused.
+    var madeHome: MadeHome?
     /// The hand-overs of `/clear` made while the project was not there, a
     /// disk away, a cycle's moves at a time in their order: written by the
     /// first preparation that finds the tracker (`settleOwedHandOvers`),
@@ -2395,9 +2422,9 @@ actor TrackerDesk {
     /// Grows on every write and on every scan that changed the index.
     private(set) var revision = 0
     /// The helper stopped (`stop`): the desk writes into the folder no more.
-    private var stopped = false
+    private(set) var stopped = false
     private var changeContinuation: AsyncStream<Void>.Continuation?
-    /// Writes under way, by folder relative to `.tracker/`. While every write
+    /// Writes under way, by folder relative to `.saqlume/tracker/`. While every write
     /// runs synchronously on the actor, no other change can see a count above
     /// zero, so `busy` is unreachable in production today: the gate is there for
     /// writes that will suspend (a large `put_file`), and the tests reach it
@@ -2495,7 +2522,7 @@ actor TrackerDesk {
     /// one or the last again; nil after any other change.
     var lastBrief: TrackerBriefIssued?
     /// The folders the change under way made for new items, relative to
-    /// `.tracker/`, each with the item's file `makeItem` wrote into it:
+    /// `.saqlume/tracker/`, each with the item's file `makeItem` wrote into it:
     /// taken back when git refuses its commit.
     private var madeFolders: [(folder: String, file: String)] = []
     /// What the desk last wrote into each file of `madeFolders`: one that
@@ -2574,14 +2601,15 @@ actor TrackerDesk {
         self.language = language
         self.names = names
         self.tuned = tuned
-        self.root = (project as NSString).appendingPathComponent(TrackerScan.folderName)
+        self.root = SaqlumeFolder.tracker(project)
+        self.history = SaqlumeFolder.history(project)
         self.clock = clock
         self.zone = zone
         self.currentZone = currentZone ?? { zone }
         var first = TrackerScan.scan(project: project)
         // Read as every scan of the desk reads it (`plainScan`): the first
         // rescan finds no change in it, and moves no revision (task 426).
-        if first.exists { first.routineArchive = Self.readRoutineArchive(root: root) }
+        if first.hasHome { first.routineArchive = Self.readRoutineArchive(project: project) }
         self.current = first
         // The number found when the desk is made counts from the start: a
         // first preparation with nothing to do scans nothing.
@@ -2617,7 +2645,10 @@ actor TrackerDesk {
 
     /// Reads the folder again and readies the tracker (`prepare`); a changed
     /// index is a new revision. Nothing once the desk stopped (`stop`).
-    func rescan() {
+    /// [foreign] when a file of `.saqlume` no scan reads changed — the
+    /// owner's own, or `queues.json`: the history takes it though the index
+    /// is as it was.
+    func rescan(foreign: Bool = false) {
         guard !stopped else { return }
         let before = current
         current = scanned()
@@ -2625,13 +2656,21 @@ actor TrackerDesk {
         // First, so that a file lost outside comes back from `HEAD` before
         // its loss is committed.
         let ready = prepareLogged()
-        guard current != before else { return }
+        guard foreign || current != before else { return }
         // An edit made outside goes into the history: here, on the actor,
         // so no change of the desk's gets in.
-        if outside, ready, current.exists, current.git == .ok {
+        if outside || foreign, ready, current.git == .ok, historyGoesOn {
             commitHistory("Changed outside saqlume")
         }
+        guard current != before else { return }
         announce()
+    }
+
+    /// Whether a change made outside goes into the history: with a tracker
+    /// always, without one once the history began. A `.saqlume` the owner
+    /// made is theirs until Saqlume writes into it.
+    private var historyGoesOn: Bool {
+        current.exists || (current.hasHome && exists(history.path + "/.git"))
     }
 
     /// The folder as the scan reads it, with what the desk found of git and
@@ -2649,9 +2688,10 @@ actor TrackerDesk {
     private func plainScan() -> TrackerIndex {
         var fresh = TrackerScan.scan(project: project)
         fresh.git = current.git
+        fresh.isSeenByGit = current.isSeenByGit
         fresh.archive = current.archive
         fresh.archiveWritable = current.archiveWritable
-        if fresh.exists { fresh.routineArchive = Self.readRoutineArchive(root: root) }
+        if fresh.hasHome { fresh.routineArchive = Self.readRoutineArchive(project: project) }
         return fresh
     }
 
@@ -2717,6 +2757,7 @@ actor TrackerDesk {
         lastMade = nil
         lastWrote = false
         lastBrief = nil
+        madeHome = nil
         madeFolders = []
         madeTexts = [:]
         fileUndo = []
@@ -2765,6 +2806,7 @@ actor TrackerDesk {
                 // its number, skipped; the rescan commits it.
                 _ = takeBackMadeFolders()
             }
+            takeBackHome()
             // Part of the change may have reached the disk.
             rescan()
             lastEvents = []
@@ -2785,6 +2827,14 @@ actor TrackerDesk {
                     let whole = putBack(fileUndo)
                     current = scanned()
                     if !whole { unsaved = message }
+                    throw error
+                }
+                // The first routine of a project goes with the folder made
+                // for it, and nothing of it is owed.
+                if takeBackHome() {
+                    current = scanned()
+                    unsaved = nil
+                    lastEvents = []
                     throw error
                 }
                 // New items git refused to keep are taken back, so that a
@@ -2846,7 +2896,7 @@ actor TrackerDesk {
             madeTexts = [:]
         }
         guard !changeCommitted else { return nil }
-        for (_, file) in madeFolders where TrackerHistory.holds(root, path: file) == true {
+        for (_, file) in madeFolders where TrackerHistory.holds(history, path: Self.inHistory(file)) == true {
             return nil
         }
         var every = true
@@ -2854,7 +2904,7 @@ actor TrackerDesk {
         // Deepest first: an epic's tasks before the epic.
         for (folder, file) in madeFolders.reversed() {
             if stayed.contains(where: { $0.hasPrefix(folder + "/") })
-                || TrackerHistory.holds(root, path: file) == true
+                || TrackerHistory.holds(history, path: Self.inHistory(file)) == true
             {
                 stayed.append(folder)
                 every = false
@@ -3113,8 +3163,10 @@ actor TrackerDesk {
     /// `.last-number` never goes down (`holdLastNumber`).
     @discardableResult
     func historyCommit(_ message: String) throws -> String {
+        // A git begun in the project since is to leave the folder out.
+        if excluded != .excluded { keepOutOfProjectGit() }
         try holdLastNumber()
-        let made = try TrackerHistory.commit(root, message: message)
+        let made = try TrackerHistory.commit(history, message: message)
         // A commit before the change made anything holds none of it (an
         // edit outside the scan commits; round 10).
         if !madeFolders.isEmpty { changeCommitted = true }
@@ -3125,7 +3177,7 @@ actor TrackerDesk {
     /// commit held as `historyCommit` holds every other.
     func startTrackerHistory() throws {
         try holdLastNumber()
-        try TrackerHistory.start(root)
+        try TrackerHistory.start(history)
     }
 
     /// Before a commit: a `.last-number` gone, not a number, or below the
@@ -3135,7 +3187,10 @@ actor TrackerDesk {
     /// later would find it (codex review 2026-12-01, round 5). The write
     /// failing refuses the commit: its change stays on the disk, owed.
     private func holdLastNumber() throws {
-        let head = TrackerHistory.show(root, revision: "HEAD", path: TrackerScan.lastNumberFile)
+        // No tracker, no number: the history goes on for the routines.
+        guard SaqlumeFolder.isFolder(root) else { return }
+        let head = TrackerHistory.show(
+            history, revision: "HEAD", path: Self.inHistory(TrackerScan.lastNumberFile))
             .flatMap { TrackerScan.parseLastNumber(String(decoding: $0, as: UTF8.self)) }
         guard let top = [head, numberSeen].compactMap({ $0 }).max() else { return }
         if let disk = TrackerScan.readLastNumber(root), disk >= top { return }
@@ -3197,7 +3252,7 @@ actor TrackerDesk {
         return change.summary
     }
 
-    private func announce() {
+    func announce() {
         revision += 1
         changeContinuation?.yield()
     }
@@ -3206,7 +3261,7 @@ actor TrackerDesk {
 
     /// Makes the change; false when there was nothing to write.
     private func perform(_ change: TrackerChange) throws -> Bool {
-        if change != .create, !current.exists { throw TrackerRefusal.noTracker }
+        if !current.exists, routineFocus == nil, !change.needsNoTracker { throw TrackerRefusal.noTracker }
         switch change {
         case .create:
             try create()
@@ -3557,10 +3612,10 @@ actor TrackerDesk {
         }
     }
 
-    /// The project's own workflow, relative to `.tracker/`.
+    /// The project's own workflow, relative to `.saqlume/tracker/`.
     static let workflowFile = "workflow.md"
 
-    /// [text] over [file], relative to `.tracker/`, while it is still [was]
+    /// [text] over [file], relative to `.saqlume/tracker/`, while it is still [was]
     /// byte for byte, nil: there is none; a nil [text] deletes it. Else
     /// `workflowChanged`; a link in its place is refused.
     private func writeWorkflowFile(_ file: String, was: Data?, text: String?) throws {
@@ -3600,7 +3655,7 @@ actor TrackerDesk {
     /// meanwhile is put back and refuses it (`replace(expecting:)`).
     /// Answers what it did, for `putBack`.
     private func writeTypeFiles(_ writes: [TrackerFileWrite], _ removals: [TrackerFileRemoval]) throws -> [FileDone] {
-        // The folder of types a link would lead the writes out of `.tracker/`.
+        // The folder of types a link would lead the writes out of `.saqlume/tracker/`.
         try TrackerWorkflowFiles.refuseALink(at: absolute(TrackerScan.typesFolder))
         for write in writes {
             let path = absolute(write.file)
@@ -3750,32 +3805,112 @@ actor TrackerDesk {
     }
 
     /// The folder with an empty `notes.md`, `.last-number` at zero and an
-    /// empty archive index, in a history of its own from the first commit.
-    /// Without git no folder is made; a failure after it takes the folder
-    /// away whole.
+    /// empty archive index, committed into the history of `.saqlume`, which
+    /// begins here unless a routine or a queue began it. A tracker that was
+    /// there before leaves the history first: the new one counts from one.
+    /// Without git no folder is made; a failure after it takes away what
+    /// was made.
     private func create() throws {
         if exists(root) { throw TrackerRefusal.alreadyExists }
         guard TrackerHistory.git() != nil else { throw TrackerRefusal.noGit }
+        let home = try makeHome()
         do {
-            try FileManager.default.createDirectory(
-                atPath: root, withIntermediateDirectories: false)
-        } catch {
-            throw TrackerRefusal.writeFailed("could not create the .tracker folder")
-        }
-        do {
+            numberSeen = nil
+            let began = TrackerHistory.hasCommits(history)
+            if began { try historyCommit(Self.leftUncommitted) }
+            guard mkdir(root, 0o755) == 0 else {
+                throw TrackerRefusal.writeFailed("could not create the .saqlume/tracker folder")
+            }
             try commit("", file: "notes.md", folder: "")
             try commit("0\n", file: TrackerScan.lastNumberFile, folder: "")
             try commit("", file: TrackerArchive.fileName, folder: "")
-            try startTrackerHistory()
+            if began { try historyCommit("Start the tracker") } else { try startTrackerHistory() }
         } catch {
-            do {
-                try FileManager.default.removeItem(atPath: root)
-            } catch let removal {
-                Self.log.error(
-                    "A tracker that failed to start was not taken away: \(String(describing: removal), privacy: .public)"
-                )
-            }
+            takeAway(root)
+            takeBack(home)
             throw error
+        }
+    }
+
+    /// Leaves `.saqlume`, which is there already, out of the project's git.
+    /// A failure is logged and tried again before the next commit: the
+    /// tracker does not stop for it.
+    func keepOutOfProjectGit() {
+        exclusionAsked = true
+        do {
+            excluded = try ProjectExclude.ensure(project)
+        } catch {
+            Self.log.error(
+                "The .saqlume folder could not be left out of the project's git: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// A `.git` appeared in the project, or its `.gitignore` is another
+    /// (`TrackerWatch`): it may take the folder back, or let it go.
+    func projectGitChanged() {
+        guard !stopped, historyGoesOn else { return }
+        let was = current.isSeenByGit
+        keepOutOfProjectGit()
+        if current.isSeenByGit != was { announce() }
+    }
+
+    /// What `makeHome` made of `.saqlume`.
+    struct MadeHome {
+        let folder: Bool
+        let git: Bool
+        /// Whether there was no `routines/` in it.
+        let routines: Bool
+    }
+
+    /// `.saqlume` for the first thing written into it: made when the project
+    /// has none. One the owner made is taken as it is; a link or a file by
+    /// that name is refused.
+    func makeHome() throws -> MadeHome {
+        // First: the project's own `git add -A` never finds the folder.
+        excluded = try ProjectExclude.ensure(project)
+        let folder = mkdir(history.path, 0o755) == 0
+        guard folder || SaqlumeFolder.isFolder(history.path) else {
+            throw TrackerRefusal.writeFailed("could not create the .saqlume folder")
+        }
+        return MadeHome(
+            folder: folder, git: folder || !exists(history.path + "/.git"),
+            routines: !exists(absolute(RoutineScan.folderName)))
+    }
+
+    /// Takes back what a failed first writing made of `.saqlume`, and
+    /// nothing of what was there.
+    func takeBack(_ made: MadeHome) {
+        if made.folder {
+            takeAway(history.path)
+        } else if made.git {
+            takeAway(history.path + "/.git")
+        }
+    }
+
+    /// Takes back what the refused change made of `.saqlume` for a routine or
+    /// the queues (`madeHome`), the routine's folder with it; whether it had
+    /// made any.
+    @discardableResult
+    func takeBackHome() -> Bool {
+        guard let made = madeHome, made.folder || made.git else { return false }
+        madeHome = nil
+        homePrepared = false
+        for (folder, _) in madeFolders { takeAway(absolute(folder)) }
+        madeFolders = []
+        madeTexts = [:]
+        if made.routines { rmdir(absolute(RoutineScan.folderName)) }
+        takeBack(made)
+        return true
+    }
+
+    private func takeAway(_ path: String) {
+        guard exists(path) else { return }
+        do {
+            try FileManager.default.removeItem(atPath: path)
+        } catch {
+            Self.log.error(
+                "\(path, privacy: .public), of a start that failed, was not taken away: \(String(describing: error), privacy: .public)"
+            )
         }
     }
 
@@ -9174,7 +9309,8 @@ actor TrackerDesk {
                     || move.process.map { item.sessionProcess == $0 || item.heardProcess == $0 } == true)
         }
         if live { return true }
-        let path = (project as NSString).appendingPathComponent(TrackerScan.folderName + "/" + TrackerArchive.fileName)
+        guard index.exists else { return false }
+        let path = SaqlumeFolder.path(of: TrackerArchive.fileName, in: project)
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               let data = FileManager.default.contents(atPath: path),
@@ -9625,14 +9761,14 @@ actor TrackerDesk {
         }
     }
 
-    /// Takes `folder` (relative to `.tracker/`, at the real path `real`)
+    /// Takes `folder` (relative to `.saqlume/tracker/`, at the real path `real`)
     /// away with `removing`, and the links its old names left outside it: a
     /// name that led into it goes with it; one that led through it, by
     /// whatever chain of links, to a folder still there leads there straight.
     /// Where each name leads is read while the folder is there: none of them
     /// changes unless the folder goes.
     func dropAliases(of folder: String, real: String, removing: () throws -> Void) throws {
-        guard let realRoot = realPath(root) else {
+        guard let realHome = realPath(history.path) else {
             throw TrackerRefusal.writeFailed("could not remove \(folder)")
         }
         func inside(_ path: String, _ base: String) -> Bool { path == base || path.hasPrefix(base + "/") }
@@ -9653,10 +9789,11 @@ actor TrackerDesk {
             if inside(target, real) {
                 // A name of what went, goes with it.
                 unlink(path)
-            } else if realPath(path) == nil, inside(target, realRoot), target != realRoot {
+            } else if realPath(path) == nil, inside(target, realHome), target != realHome,
+                let goal = SaqlumeFolder.short(HistoryPath(text: String(target.dropFirst(realHome.count + 1))))
+            {
                 // A name that led through the folder, by whatever chain of
                 // links, now leads straight to where it led.
-                let goal = String(target.dropFirst(realRoot.count + 1))
                 unlink(path)
                 symlink(Self.relativeLink(from: alias, to: goal), path)
             }
@@ -9787,7 +9924,7 @@ actor TrackerDesk {
     }
 
     /// A new task, epic or release folder with its file; the folder relative
-    /// to `.tracker/`. `.last-number` takes `number` first, in the commit of
+    /// to `.saqlume/tracker/`. `.last-number` takes `number` first, in the commit of
     /// the change: a folder that then fails to come leaves a number unused,
     /// never one given twice. A release has no order and, with an empty
     /// title, no `title` until its version is set; `next` makes it the next.
@@ -9847,7 +9984,7 @@ actor TrackerDesk {
 
     /// A new routine's folder `routines/<key>` with its `routine.md`
     /// (task 426): no number, no order and no stage mark. The folder
-    /// relative to `.tracker/`.
+    /// relative to `.saqlume/tracker/`.
     func makeRoutineFolder(
         key: RoutineKey, title: String, body: String?, firstNote: TrackerNote, fields: [(String, String?)]
     ) throws -> String {
@@ -9976,7 +10113,7 @@ actor TrackerDesk {
 
     // MARK: Moving folders
 
-    /// Renames or moves an item's folder to `target` (relative to `.tracker/`)
+    /// Renames or moves an item's folder to `target` (relative to `.saqlume/tracker/`)
     /// and leaves a relative link at the old place. Refused while the folder or
     /// one below it is being written into; never replaces anything at
     /// `target` but a link that already leads to this folder (the trace of an
@@ -10035,9 +10172,9 @@ actor TrackerDesk {
     }
 
     /// The path of `target` as seen from the folder that holds `old`.
-    private static func relativeLink(from old: String, to target: String) -> String {
-        let base = old.split(separator: "/").dropLast().map(String.init)
-        let goal = target.split(separator: "/").map(String.init)
+    static func relativeLink(from old: String, to target: String) -> String {
+        let base = inHistory(old).text.split(separator: "/").dropLast().map(String.init)
+        let goal = inHistory(target).text.split(separator: "/").map(String.init)
         var common = 0
         while common < base.count, common < goal.count, base[common] == goal[common] {
             common += 1
@@ -10060,7 +10197,7 @@ actor TrackerDesk {
         return try body()
     }
 
-    /// Writes `text` to `file` (relative to `.tracker/`) through a temporary
+    /// Writes `text` to `file` (relative to `.saqlume/tracker/`) through a temporary
     /// file in the same folder and `rename(2)`; the file's mode is kept.
     func commit(_ text: String, file: String, folder: String) throws {
         let text = Self.answeringByWord(text)
@@ -10113,7 +10250,7 @@ actor TrackerDesk {
     }
 
     /// A file of the tracker as it is now. A link is refused, as the scan
-    /// does not read one either: its target may lie outside `.tracker/`, and
+    /// does not read one either: its target may lie outside `.saqlume/tracker/`, and
     /// a write would put what is there into the folder.
     func read(_ file: String) throws -> String {
         var info = stat()
@@ -10178,8 +10315,11 @@ actor TrackerDesk {
     // MARK: Paths
 
     func absolute(_ relative: String) -> String {
-        relative.isEmpty ? root : root + "/" + relative
+        SaqlumeFolder.path(of: relative, in: project)
     }
+
+    /// Where the short path [short] lies in the history.
+    static func inHistory(_ short: String) -> HistoryPath { SaqlumeFolder.inHistory(short) }
 
     private static func parent(of folder: String) -> String {
         guard let slash = folder.lastIndex(of: "/") else { return "" }

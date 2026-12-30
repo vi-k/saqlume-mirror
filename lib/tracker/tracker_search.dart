@@ -45,9 +45,10 @@ typedef TrackerFoundPlace = ({int start, int end});
 /// helper's rule (`TrackerSearch`), held to it by one table of cases,
 /// `protocol/fixtures/tracker-field-search.json` (task 492).
 ///
-/// Nothing typed finds all. `#12` finds the number alone; `12` the number,
-/// and what has 12 as a whole number in a field of text; other words find
-/// the title or the words of a field that hold them, in any case.
+/// Nothing typed finds all. `#12` finds the number, and what has `#12` in a
+/// field whose link writes its numbers so (task 638); `12` the number, and
+/// what has 12 as a whole number in a field of text; other words find the
+/// title or the words of a field that hold them, in any case.
 final class TrackerSearch {
   factory TrackerSearch(String query) {
     final text = query.trim();
@@ -55,15 +56,25 @@ final class TrackerSearch {
     final digits = hash ? text.substring(1) : text;
     final number = _number.hasMatch(digits) ? int.tryParse(digits) : null;
     if (number == null) return TrackerSearch._(text.toLowerCase(), null, null);
-    final whole = !hash && !text.startsWith(RegExp('[+-]'));
+    final whole = !digits.startsWith(RegExp('[+-]'));
     return TrackerSearch._(
       '',
       number,
-      whole ? RegExp('(?<![0-9]|[0-9][.:/-])$text(?![0-9]|[.:/-][0-9])') : null,
+      !whole
+          ? null
+          : hash
+          ? RegExp('(?<![\\p{L}\\p{N}])$text(?![\\p{L}\\p{N}])', unicode: true)
+          : RegExp('(?<![0-9]|[0-9][.:/-])$text(?![0-9]|[.:/-][0-9])'),
+      hash: hash,
     );
   }
 
-  const TrackerSearch._(this._needle, this._asked, this._inText);
+  const TrackerSearch._(
+    this._needle,
+    this._asked,
+    this._inText, {
+    this._hash = false,
+  });
 
   /// The words typed in small letters; none for a number.
   final String _needle;
@@ -71,8 +82,17 @@ final class TrackerSearch {
 
   /// The number typed as it stands whole in a text: no digit beside it, nor
   /// one past a single `.`, `:`, `-` or `/`, so that 12 is not in
-  /// `2026-12-28`, `12:30` or `1.12`. None for `#12`, which no field has.
+  /// `2026-12-28`, `12:30` or `1.12`. `#12` stands apart from letters too.
   final RegExp? _inText;
+
+  /// Whether the number was typed as `#12`.
+  final bool _hash;
+
+  /// Whether the number typed is looked for in [field]: `12` in any of text,
+  /// `#12` where a link writes its numbers so, elsewhere it is a task's.
+  bool _looksIn(TrackerTypeFieldDecl field) =>
+      field.kind == TrackerFieldKind.text &&
+      (!_hash || field.links.any((link) => link.pattern == '#{n}'));
 
   /// Whether it finds the item of [number] and [title] with [values], the
   /// lines of its header, of the fields [declared]: a value of a field not
@@ -89,8 +109,11 @@ final class TrackerSearch {
       if (inText == null || values.isEmpty || declared == null) return false;
       return declared().any(
         (field) =>
-            field.kind == TrackerFieldKind.text &&
-            (values[field.key]?.contains(inText) ?? false),
+            _looksIn(field) &&
+            _words(
+              field,
+              values[field.key],
+            ).any((word) => word.contains(inText)),
       );
     }
     if (title.toLowerCase().contains(_needle)) return true;
@@ -120,9 +143,7 @@ final class TrackerSearch {
   }) {
     if (_asked != null) {
       final inText = _inText;
-      if (inText == null || field.kind != TrackerFieldKind.text) {
-        return const [];
-      }
+      if (inText == null || !_looksIn(field)) return const [];
       return [
         for (final match in inText.allMatches(shown))
           (start: match.start, end: match.end),
@@ -140,12 +161,14 @@ final class TrackerSearch {
             (start: match.start, end: match.end),
         ];
 
-  /// The words of [value] of [field]: as written, and the names of the
-  /// options it chose, which the window shows in place of their keys.
+  /// The words of [value] of [field]: as written, and what the window shows
+  /// in its place, the numbers of its addresses (task 638) and the names of
+  /// the options it chose.
   static Iterable<String> _words(TrackerTypeFieldDecl field, String? value) {
     if (value == null) return const [];
     return [
       value,
+      if (field.links.isNotEmpty) trackerFieldNumbered(field, value),
       if (trackerFieldReading(field, value) case TrackerFieldChosen(
         :final keys,
       ))

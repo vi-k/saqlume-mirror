@@ -8,7 +8,7 @@ import XCTest
 /// `.last-number` alone.
 final class TrackerPrepareTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-11-30T10:00:00Z")!
@@ -39,11 +39,11 @@ final class TrackerPrepareTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String? {
-        try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)
+        try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)
     }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -59,7 +59,7 @@ final class TrackerPrepareTests: XCTestCase {
     private func git(_ arguments: [String], in folder: String? = nil) -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
-        let own = folder == nil ? ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)"] : []
+        let own = folder == nil ? ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))"] : []
         process.arguments =
             own + ["-c", "user.name=Test", "-c", "user.email=test@localhost"] + arguments
         process.currentDirectoryURL = URL(fileURLWithPath: folder ?? tracker)
@@ -169,7 +169,7 @@ final class TrackerPrepareTests: XCTestCase {
         XCTAssertEqual(index.archive, TrackerArchive(rows: []))
         // The number is in the first commit, before anything else.
         XCTAssertEqual(lines(["log", "--format=%s"]), ["Start the tracker's history"])
-        XCTAssertEqual(git(["show", "HEAD:.last-number"]).output, "9")
+        XCTAssertEqual(git(["show", "HEAD:tracker/.last-number"]).output, "9")
         XCTAssertEqual(git(["status", "--porcelain"]).output, "")
 
         let added = try await addTask(desk, "Next")
@@ -222,7 +222,7 @@ final class TrackerPrepareTests: XCTestCase {
 
         XCTAssertEqual(index.lastNumber, 5)
         XCTAssertEqual(read(".last-number"), "5\n")
-        XCTAssertEqual(git(["show", "HEAD:.last-number"]).output, "5")
+        XCTAssertEqual(git(["show", "HEAD:tracker/.last-number"]).output, "5")
         XCTAssertEqual(git(["status", "--porcelain"]).output, "")
         let added = try await addTask(desk, "Next")
         XCTAssertNotNil(added.item(6))
@@ -267,7 +267,7 @@ final class TrackerPrepareTests: XCTestCase {
         XCTAssertEqual(index.lastNumber, 9)
         XCTAssertEqual(index.nextNumber(), 10)
         XCTAssertEqual(read(".last-number"), "9\n")
-        XCTAssertEqual(git(["show", "HEAD:.last-number"]).output, "9")
+        XCTAssertEqual(git(["show", "HEAD:tracker/.last-number"]).output, "9")
         XCTAssertEqual(lines(["log", "-1", "--format=%s"]), ["Start the archive index"])
         XCTAssertEqual(git(["status", "--porcelain"]).output, "")
         let added = try await addTask(desk, "Next")
@@ -311,7 +311,7 @@ final class TrackerPrepareTests: XCTestCase {
         XCTAssertEqual(git(["init", "-q"], in: project).status, 0)
         write("notes.md", "")
         write("1-a/task.md", task("A"))
-        XCTAssertEqual(git(["add", ".tracker"], in: project).status, 0)
+        XCTAssertEqual(git(["add", ".saqlume/tracker"], in: project).status, 0)
         let desk = makeDesk()
 
         let index = await desk.listing().index
@@ -320,12 +320,12 @@ final class TrackerPrepareTests: XCTestCase {
         XCTAssertEqual(index.git, .inProjectGit)
         XCTAssertEqual(index.items.map(\.number), [1])
         XCTAssertEqual(refused, .inProjectGit)
-        XCTAssertFalse(fm.fileExists(atPath: tracker + "/.git"))
+        XCTAssertFalse(fm.fileExists(atPath: tracker.parentPath + "/.git"))
         XCTAssertNil(read(".last-number"))
         XCTAssertNil(read("archive.jsonl"))
     }
 
-    /// A project git that does not track `.tracker` leaves it alone.
+    /// A project git that does not track `.saqlume/tracker` leaves it alone.
     func testUntrackedInProjectGitIsStarted() async throws {
         XCTAssertEqual(git(["init", "-q"], in: project).status, 0)
         write("notes.md", "")
@@ -337,13 +337,13 @@ final class TrackerPrepareTests: XCTestCase {
     }
 
     /// A project's `git add -A` takes the tracker's own repository as a
-    /// gitlink: no file of `.tracker` is tracked, and a desk started anew,
+    /// gitlink: no file of `.saqlume` is tracked, and a desk started anew,
     /// as after the helper's restart, goes on working.
     func testAGitlinkInTheProjectsGitIsNotTracking() async throws {
         _ = try await makeDesk().apply(.create)
         XCTAssertEqual(git(["init", "-q"], in: project).status, 0)
         XCTAssertEqual(git(["add", "-A"], in: project).status, 0)
-        XCTAssertTrue(git(["ls-files", "-s", "--", ".tracker"], in: project).output.hasPrefix("160000 "))
+        XCTAssertTrue(git(["ls-files", "-s", "--", ".saqlume"], in: project).output.hasPrefix("160000 "))
         let desk = makeDesk()
 
         let index = await desk.listing().index
@@ -354,18 +354,18 @@ final class TrackerPrepareTests: XCTestCase {
         XCTAssertEqual(lines(["log", "-1", "--format=%s"]), ["Add task: First"])
     }
 
-    /// Untracking `.tracker` in the project's git is seen at the next
+    /// Untracking `.saqlume/tracker` in the project's git is seen at the next
     /// reading, without a restart.
     func testUntrackingTheTrackerIsSeenAtOnce() async throws {
         XCTAssertEqual(git(["init", "-q"], in: project).status, 0)
         write("notes.md", "")
         write("1-a/task.md", task("A"))
-        XCTAssertEqual(git(["add", ".tracker"], in: project).status, 0)
+        XCTAssertEqual(git(["add", ".saqlume/tracker"], in: project).status, 0)
         let desk = makeDesk()
         let before = await desk.listing().index
         XCTAssertEqual(before.git, .inProjectGit)
 
-        XCTAssertEqual(git(["rm", "-r", "-q", "--cached", ".tracker"], in: project).status, 0)
+        XCTAssertEqual(git(["rm", "-r", "-q", "--cached", ".saqlume/tracker"], in: project).status, 0)
         let after = await desk.listing().index
 
         XCTAssertEqual(after.git, .ok)
@@ -381,7 +381,7 @@ final class TrackerPrepareTests: XCTestCase {
         let desk = makeDesk()
         _ = try await desk.apply(.create)
         _ = try await addTask(desk, "First")
-        try fm.removeItem(atPath: tracker + "/.git")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git")
 
         let index = await desk.listing().index
 
@@ -499,7 +499,7 @@ final class TrackerPrepareTests: XCTestCase {
         let desk = makeDesk()
         _ = try await desk.apply(.create)
         func committed() -> [String] {
-            lines(["show", "--name-only", "--format=", "HEAD"])
+            lines(["show", "--name-only", "--relative", "--format=", "HEAD"])
         }
 
         _ = try await addTask(desk, "Task")
@@ -533,7 +533,7 @@ final class TrackerPrepareTests: XCTestCase {
         let desk = makeDesk()
         _ = try await desk.apply(.create)
         // A lock git leaves behind stops every commit.
-        fm.createFile(atPath: tracker + "/.git/index.lock", contents: Data())
+        fm.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: Data())
 
         let refused = await refusal { try await self.addTask(desk, "First") }
 
@@ -542,7 +542,7 @@ final class TrackerPrepareTests: XCTestCase {
         // The task git refused is taken back; its number stays given out,
         // skipped, and the next commit holds the second task alone.
         XCTAssertNil(read("1-first/task.md"))
-        try fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         let index = try await addTask(desk, "Second")
         XCTAssertNil(index.item(1))
         XCTAssertNotNil(index.item(2))
@@ -560,7 +560,7 @@ final class TrackerPrepareTests: XCTestCase {
     /// file with it; the number `HEAD` kept before that still counts.
     func testANumberOnlyHeadKeepsIsNotGivenAgain() async throws {
         for disk in [nil, "not a number\n", "1\n"] {
-            try? fm.removeItem(atPath: tracker)
+            try? fm.removeItem(atPath: tracker.parentPath)
             write("notes.md", "")
             write("1-one/task.md", task("One"))
             write("2-two/task.md", task("Two"))
@@ -583,7 +583,7 @@ final class TrackerPrepareTests: XCTestCase {
             let name = String(describing: disk)
             XCTAssertEqual(index.lastNumber, 2, name)
             XCTAssertEqual(read(".last-number"), "2\n", name)
-            XCTAssertEqual(git(["show", "HEAD:.last-number"]).output, "2", name)
+            XCTAssertEqual(git(["show", "HEAD:tracker/.last-number"]).output, "2", name)
             XCTAssertEqual(git(["status", "--porcelain"]).output, "", name)
             let added = try await addTask(desk, "Different")
             XCTAssertNil(added.item(2), name)

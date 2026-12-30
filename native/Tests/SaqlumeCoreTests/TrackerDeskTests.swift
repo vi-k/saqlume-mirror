@@ -34,7 +34,7 @@ private final class HookBox: @unchecked Sendable {
 
 final class TrackerDeskTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let start = ISO8601DateFormatter().date(from: "2026-11-19T10:40:00Z")!
@@ -76,19 +76,19 @@ final class TrackerDeskTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String {
-        (try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)) ?? "<missing>"
+        (try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)) ?? "<missing>"
     }
 
     /// A file of an archived item, as the commit its row names holds it.
     private func archived(_ index: TrackerIndex, _ number: Int, _ file: String) -> String {
         guard let row = index.archive?.row(number),
-            let data = TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/" + file)
+            let data = TrackerHistory.show(tracker, revision: row.commit, path: row.folder + "/" + file)
         else { return "<missing>" }
         return String(decoding: data, as: UTF8.self)
     }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -103,16 +103,16 @@ final class TrackerDeskTests: XCTestCase {
     }
 
     private func link(_ relative: String) -> String? {
-        try? fm.destinationOfSymbolicLink(atPath: tracker + "/" + relative)
+        try? fm.destinationOfSymbolicLink(atPath: place(relative, in: tracker))
     }
 
     private func isDirectory(_ relative: String) -> Bool {
-        (try? fm.attributesOfItem(atPath: tracker + "/" + relative))?[.type] as? FileAttributeType
+        (try? fm.attributesOfItem(atPath: place(relative, in: tracker)))?[.type] as? FileAttributeType
             == .typeDirectory
     }
 
     private func names(_ relative: String) -> [String] {
-        ((try? fm.contentsOfDirectory(atPath: tracker + "/" + relative)) ?? []).sorted()
+        ((try? fm.contentsOfDirectory(atPath: place(relative, in: tracker))) ?? []).sorted()
     }
 
     private func refusal(
@@ -155,7 +155,7 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertTrue(index.exists)
         XCTAssertEqual(index.notes, tracker + "/notes.md")
         XCTAssertEqual(read("notes.md"), "")
-        XCTAssertEqual(names(""), [".git", ".last-number", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "archive.jsonl", "notes.md"])
         let again = await refusal { try await desk.apply(.create) }
         XCTAssertEqual(again, .alreadyExists)
     }
@@ -1208,7 +1208,7 @@ final class TrackerDeskTests: XCTestCase {
         }
         XCTAssertEqual(read("7-a/task.md"), "---\ntitle: A\n---\n")
         XCTAssertEqual(read("7-b/task.md"), "---\ntitle: B\n---\n")
-        XCTAssertEqual(names(""), [".git", ".last-number", "7-a", "7-b", "8-epik", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "7-a", "7-b", "8-epik", "archive.jsonl", "notes.md"])
         XCTAssertEqual(TrackerRefusal.duplicate(7).routeFailureCode, "tracker_duplicate")
     }
 
@@ -1408,7 +1408,7 @@ final class TrackerDeskTests: XCTestCase {
         _ = try await desk.apply(.renameFolder(number: 14, slug: "!!!"))
         let after = await desk.revision
         XCTAssertEqual(after, before)
-        XCTAssertEqual(names(""), [".git", ".last-number", "13-x", "14-history-feed", "14-lenta-istorii", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "13-x", "14-history-feed", "14-lenta-istorii", "archive.jsonl", "notes.md"])
         let nothing = await refusal { try await desk.apply(.renameFolder(number: 3, slug: "a")) }
         XCTAssertEqual(nothing, .noSuchItem(3))
     }
@@ -1556,7 +1556,7 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(box.count, 4)
         XCTAssertEqual(box.refusals, [.busy(2), .busy(2), .busy(2), .busy(1)])
         XCTAssertTrue(read("1-epik/2-zadacha/task.md").hasSuffix("· owner\nпишу\n"))
-        XCTAssertEqual(names(""), [".git", ".last-number", "1-epik", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "1-epik", "archive.jsonl", "notes.md"])
 
         // Once the write is over, the rename goes through.
         await desk.setHooks(TrackerDesk.Hooks())
@@ -1610,7 +1610,7 @@ final class TrackerDeskTests: XCTestCase {
         let index = try await desk.apply(.remove(number: 1, withTasks: false))
 
         XCTAssertEqual(index.items.map(\.number), [2])
-        XCTAssertEqual(names(""), [".git", ".last-number", "2-b", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "2-b", "archive.jsonl", "notes.md"])
     }
 
     /// A number the tracker gave out is not given again: its history and
@@ -1638,7 +1638,7 @@ final class TrackerDeskTests: XCTestCase {
         let index = try await desk.apply(.remove(number: 2, withTasks: false))
 
         XCTAssertNil(link("2-a"))
-        XCTAssertEqual(names(""), [".git", ".last-number", "1-epik", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "1-epik", "archive.jsonl", "notes.md"])
         XCTAssertEqual(names("1-epik"), ["epic.md"])
         XCTAssertEqual(index.aliases, [:])
         XCTAssertEqual(index.items.map(\.number), [1])
@@ -1655,7 +1655,7 @@ final class TrackerDeskTests: XCTestCase {
 
         XCTAssertEqual(index.items, [])
         XCTAssertEqual(index.aliases, [:])
-        XCTAssertEqual(names(""), [".git", ".last-number", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "archive.jsonl", "notes.md"])
         XCTAssertEqual(read(".last-number"), "3\n")
     }
 
@@ -1675,7 +1675,7 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(index.item(4)?.folder, "4-b")
         XCTAssertNil(index.item(2))
         XCTAssertEqual(index.aliases, [:])
-        XCTAssertEqual(names(""), [".git", ".last-number", "1-loose", "3-a", "4-b", "5-drugoy", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "1-loose", "3-a", "4-b", "5-drugoy", "archive.jsonl", "notes.md"])
     }
 
     /// An old name whose link runs through the epic's folder still finds its
@@ -1694,7 +1694,7 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(link("2-a"), "2-b")
         XCTAssertEqual(index.aliases, ["2-a": "2-b"])
         XCTAssertEqual(index.item(2)?.folder, "2-b")
-        XCTAssertEqual(names(""), [".git", ".last-number", "2-a", "2-b", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "2-a", "2-b", "archive.jsonl", "notes.md"])
     }
 
     /// An old name that leads to the task through another old name, of the
@@ -1714,7 +1714,7 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(link("2-old"), "2-a")
         XCTAssertNil(link("1-old"))
         XCTAssertEqual(index.aliases, ["2-old": "2-a"])
-        XCTAssertEqual(names(""), [".git", ".last-number", "2-a", "2-old", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "2-a", "2-old", "archive.jsonl", "notes.md"])
     }
 
     /// The first item of the top level: its tasks go first.
@@ -1761,7 +1761,7 @@ final class TrackerDeskTests: XCTestCase {
         write("7-b/task.md", "---\ntitle: B\n---\n")
         let twin = await refusal { try await desk.apply(.remove(number: 7, withTasks: false)) }
         XCTAssertEqual(twin, .duplicate(7))
-        XCTAssertEqual(names(""), [".git", ".last-number", "1-epik", "7-a", "7-b", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "1-epik", "7-a", "7-b", "archive.jsonl", "notes.md"])
     }
 
     /// A name a task would take at the top that something else holds: no task
@@ -1778,7 +1778,7 @@ final class TrackerDeskTests: XCTestCase {
         guard case .writeFailed = refused else { return XCTFail("\(String(describing: refused))") }
         XCTAssertNil(link("1-epik/2-a"), "the first task did not move")
         XCTAssertTrue(isDirectory("1-epik/2-a"))
-        XCTAssertEqual(names(""), [".git", ".last-number", "1-epik", "3-b", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "1-epik", "3-b", "archive.jsonl", "notes.md"])
         XCTAssertEqual(names("1-epik"), ["2-a", "3-b", "epic.md"])
     }
 
@@ -1795,7 +1795,7 @@ final class TrackerDeskTests: XCTestCase {
 
         XCTAssertEqual(refused, .headerBroken(3))
         XCTAssertNil(link("1-epik/2-a"), "the first task did not move")
-        XCTAssertEqual(names(""), [".git", ".last-number", "1-epik", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "1-epik", "archive.jsonl", "notes.md"])
         XCTAssertEqual(names("1-epik"), ["2-a", "3-b", "epic.md"])
     }
 
@@ -1911,7 +1911,7 @@ final class TrackerDeskTests: XCTestCase {
         let mode = try fm.attributesOfItem(atPath: path)[.posixPermissions] as? Int
         XCTAssertEqual(mode, 0o600)
         XCTAssertEqual(names("1-zadacha"), ["task.md"])
-        XCTAssertEqual(names(""), [".git", ".last-number", "1-zadacha", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "1-zadacha", "archive.jsonl", "notes.md"])
     }
 
     // MARK: A session's changes
@@ -3194,7 +3194,7 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertEqual(doc.entries.count, 1)
         XCTAssertEqual(doc.entries[0].author, "note")
         XCTAssertEqual(doc.entries[0].text, "added by app\n")
-        XCTAssertEqual(names(""), [".git", ".last-number", "1-pervaya", "2-refunds", "archive.jsonl", "notes.md"])
+        XCTAssertEqual(names(""), [".last-number", "1-pervaya", "2-refunds", "archive.jsonl", "notes.md"])
     }
 
     func testPutFileCopiesAndListsIt() async throws {
@@ -3577,7 +3577,7 @@ final class TrackerDeskTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
         process.arguments =
-            ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)", "--no-optional-locks"]
+            ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))", "--no-optional-locks"]
             + ["log", "-\(count)", "--format=%s"]
         process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
@@ -4002,8 +4002,8 @@ extension TrackerDeskTests {
                 true, refused?.routeFailureMessage ?? "")
             XCTAssertEqual(
                 refused?.routeFailureMessage.hasSuffix(
-                    "Fix the list types of the task heading in .tracker/workflow.md or the type's file in "
-                        + ".tracker/types."),
+                    "Fix the list types of the task heading in .saqlume/tracker/workflow.md or the type's file in "
+                        + ".saqlume/tracker/types."),
                 true)
             XCTAssertEqual(trackerState(), before, "\(change)")
         }

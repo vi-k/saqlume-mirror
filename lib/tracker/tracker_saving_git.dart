@@ -1,9 +1,10 @@
-/// What git says of a tracker's history and its remote, for saving it there:
+/// What git says of the history of a project's `.saqlume`, the tracker's among
+/// all there, and its remote, for saving it there:
 /// task 88, «Что окно знает о репозитории» of
 /// `docs/records/2026-12-15-tracker-saving-design.md`.
 ///
-/// Every call names the history outright, `--git-dir=<project>/.tracker/.git`,
-/// and runs in `.tracker`: a history gone missing must not let git climb to
+/// Every call names the history outright, `--git-dir=<project>/.saqlume/.git`,
+/// and runs in `.saqlume`: a history gone missing must not let git climb to
 /// the project's own repository and read, or later push, that one.
 library;
 
@@ -11,6 +12,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../project/saqlume_folder.dart';
 import '../project/worktree_facts.dart' show GitRunner;
 import 'tracker_saving_note.dart';
 
@@ -47,7 +49,7 @@ final class TrackerRemote {
 @immutable
 final class TrackerSavingFacts {
   const TrackerSavingFacts({
-    required this.tracker,
+    required this.folder,
     required this.gitDirectory,
     required this.branch,
     required this.head,
@@ -56,8 +58,8 @@ final class TrackerSavingFacts {
     required this.push,
   });
 
-  /// The tracker's folder, `<project>/.tracker`.
-  final String tracker;
+  /// The history's folder, `<project>/.saqlume`.
+  final String folder;
 
   /// The history's git directory, as git names it.
   final String gitDirectory;
@@ -82,20 +84,20 @@ final class TrackerSavingFacts {
   File get note => File('$gitDirectory/info/saqlume-saved.json');
 }
 
-/// The git directory option of [tracker]'s history.
-String trackerGitDirOption(String tracker) => '--git-dir=$tracker/.git';
+/// The git directory option of the history of [folder].
+String trackerGitDirOption(String folder) => '--git-dir=$folder/.git';
 
-/// What git says of [project]'s tracker; null when the tracker has no
+/// What git says of [project]'s `.saqlume`; null when it has no
 /// history, no branch, no commit or no remote to push to — no button then.
 Future<TrackerSavingFacts?> readTrackerSavingFacts(
   GitRunner git,
   String project,
 ) async {
-  final tracker = '$project/.tracker';
-  final gitDir = trackerGitDirOption(tracker);
+  final folder = saqlumeFolderOf(project);
+  final gitDir = trackerGitDirOption(folder);
   Future<String?> ask(List<String> arguments) async {
     try {
-      final result = await git([gitDir, ...arguments], folder: tracker);
+      final result = await git([gitDir, ...arguments], folder: folder);
       if (result.exitCode != 0) return null;
       return '${result.stdout}';
     } on ProcessException {
@@ -153,7 +155,7 @@ Future<TrackerSavingFacts?> readTrackerSavingFacts(
     '--',
   ]);
   return TrackerSavingFacts(
-    tracker: tracker,
+    folder: folder,
     gitDirectory: directory,
     branch: branch,
     head: head,
@@ -163,23 +165,23 @@ Future<TrackerSavingFacts?> readTrackerSavingFacts(
   );
 }
 
-/// When the first commit of [tracker]'s history after [commit] was made: the
+/// When the first commit of [folder]'s history after [commit] was made: the
 /// oldest of those `HEAD` has and [commit] has not; null when there is none,
 /// or [commit] is not in the history.
 Future<DateTime?> firstCommitAfter(
   GitRunner git,
-  String tracker,
+  String folder,
   String commit,
 ) async {
   try {
     final result = await git([
-      trackerGitDirOption(tracker),
+      trackerGitDirOption(folder),
       'log',
       '--reverse',
       '--format=%ct',
       '$commit..HEAD',
       '--',
-    ], folder: tracker);
+    ], folder: folder);
     if (result.exitCode != 0) return null;
     final first = '${result.stdout}'.split('\n').first.trim();
     final seconds = int.tryParse(first);

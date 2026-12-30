@@ -12,11 +12,11 @@ struct TrackerGitRun: Sendable {
     let error: String
 }
 
-/// The history of a tracker in a git repository of its own, inside its
-/// `.tracker/` folder: every change of the tracker is committed there, the
+/// The history of a tracker in a git repository of its own, inside the
+/// project's `.saqlume/` folder: every change of the tracker is committed there, the
 /// project's own git untouched (the owner's word of 2026-11-20: «при
 /// создании где-то предлагать сразу для трекера сделать свой git», and «git
-/// внутри .tracker»).
+/// внутри .tracker»). Since task 616 it is of the whole `.saqlume/`.
 ///
 /// Git runs one way, through `run`: none of the process's `GIT_*`
 /// variables, the repository named outright, and none of the user's hooks,
@@ -155,15 +155,15 @@ enum TrackerHistory {
     /// of it is ever half there or out of order, and the owner's
     /// `info/exclude`, which comes before it, is never touched (codex review
     /// 2026-12-06, round 5, findings 6 and 7).
-    static func excludesFile(_ root: String) -> String {
+    static func excludesFile(_ root: HistoryRoot) -> String {
         gitFolder(root) + "/info/saqlume-exclude"
     }
 
     /// The history's git folder: `.git`, or the folder a `.git` file names
     /// (`gitdir: <path>`, relative to `root` or not), which git reads as
     /// well (round 6, finding 5).
-    static func gitFolder(_ root: String) -> String {
-        let dotGit = root + "/.git"
+    static func gitFolder(_ root: HistoryRoot) -> String {
+        let dotGit = root.path + "/.git"
         var isFolder: ObjCBool = false
         guard
             FileManager.default.fileExists(atPath: dotGit, isDirectory: &isFolder), !isFolder.boolValue,
@@ -176,7 +176,7 @@ enum TrackerHistory {
             named = named.dropLast()
         }
         guard !named.isEmpty else { return dotGit }
-        return named.hasPrefix("/") ? String(named) : root + "/" + named
+        return named.hasPrefix("/") ? String(named) : root.path + "/" + named
     }
 
     /// Whether [name] has the shape of an atomic write's file, in any case
@@ -280,24 +280,24 @@ enum TrackerHistory {
 
     /// Runs git on the repository of the tracker folder `root`, after the
     /// runs asked for before it. Without a git the status is -1.
-    static func run(_ arguments: [String], root: String) -> TrackerGitRun {
+    static func run(_ arguments: [String], root: HistoryRoot) -> TrackerGitRun {
         queue.sync { runNow(arguments, root: root) }
     }
 
     /// How many runs of git each tracker folder had; internal for the
     /// tests, which count runs where time would depend on how busy the Mac
     /// is.
-    static let runs = OSAllocatedUnfairLock<[String: Int]>(initialState: [:])
+    static let runs = OSAllocatedUnfairLock<[HistoryRoot: Int]>(initialState: [:])
 
     /// `run` for the one already on `queue`.
     private static func runNow(
-        _ arguments: [String], root: String, index: String? = nil, input: String = "/dev/null"
+        _ arguments: [String], root: HistoryRoot, index: String? = nil, input: String = "/dev/null"
     ) -> TrackerGitRun {
         runs.withLock { $0[root, default: 0] += 1 }
         guard let git = git() else { return TrackerGitRun(status: -1, output: Data(), error: "no git") }
         var environment = historyEnvironment()
         if let index { environment["GIT_INDEX_FILE"] = index }
-        return launch(git, fixed(root) + arguments, folder: root, environment: environment, input: input)
+        return launch(git, fixed(root) + arguments, folder: root.path, environment: environment, input: input)
     }
 
     /// What every run on a tracker's repository begins with: the repository
@@ -305,9 +305,9 @@ enum TrackerHistory {
     /// excludes, line-ending conversions or attributes, so that a file is
     /// committed byte for byte as it lies (codex review 2026-12-01, finding
     /// 10). The excludes are the history's own (`excludesFile`).
-    private static func fixed(_ root: String) -> [String] {
+    private static func fixed(_ root: HistoryRoot) -> [String] {
         [
-            "--git-dir=\(root)/.git", "--work-tree=\(root)", "--no-optional-locks",
+            "--git-dir=\(root.path)/.git", "--work-tree=\(root.path)", "--no-optional-locks",
             "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
             "-c", "core.excludesFile=\(excludesFile(root))",
             "-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", "core.attributesFile=/dev/null",
@@ -321,7 +321,7 @@ enum TrackerHistory {
         return environment
     }
 
-    /// Whether the project's own git tracks files in its `.tracker`: plain
+    /// Whether the project's own git tracks files in its `.saqlume`: plain
     /// git in the project's folder, with the environment of the tracker's
     /// runs and no repository named. A gitlink (mode 160000), which a
     /// project's `git add -A` makes of the tracker's own repository, tracks
@@ -330,7 +330,7 @@ enum TrackerHistory {
         guard let git = git() else { return false }
         let run = queue.sync {
             launch(
-                git, ["--no-optional-locks", "ls-files", "-s", "--", TrackerScan.folderName],
+                git, ["--no-optional-locks", "ls-files", "-s", "--", SaqlumeFolder.name],
                 folder: project, environment: cleanEnvironment())
         }
         guard run.status == 0 else { return false }
@@ -463,7 +463,7 @@ enum TrackerHistory {
     /// Starts the history of `root`: a repository there, its own excludes
     /// written (`excludesFile`), and a first commit of everything in it. A history with a
     /// commit already is not started again.
-    static func start(_ root: String) throws {
+    static func start(_ root: HistoryRoot) throws {
         guard git() != nil else { throw TrackerRefusal.noGit }
         try queue.sync {
             let started = runNow(["init", "-q"], root: root)
@@ -479,7 +479,7 @@ enum TrackerHistory {
 
     /// As `untrackFinderFilesNow`, on the queue: the desk asks it at its
     /// first preparation of a history started already.
-    static func untrackFinderFiles(_ root: String) {
+    static func untrackFinderFiles(_ root: HistoryRoot) {
         guard git() != nil else { return }
         queue.sync { untrackFinderFilesNow(root) }
     }
@@ -504,7 +504,7 @@ enum TrackerHistory {
     /// of then, the next commit does (`dropStagedFinderFiles`). A
     /// repository of its own by that name
     /// (mode 160000) is no Finder's file and stays (finding 1).
-    private static func untrackFinderFilesNow(_ root: String) {
+    private static func untrackFinderFilesNow(_ root: HistoryRoot) {
         if let head = headNow(root) {
             let listed = runNow(["ls-tree", "-r", "-z", "--full-tree", head], root: root)
             guard listed.status == 0 else { return }
@@ -524,7 +524,7 @@ enum TrackerHistory {
     /// back from the excludes (`!*.md` for `._notes.md`, `!.*` for
     /// `.DS_Store`; review of task 175, round 1, finding 2). Cheap when
     /// there are none: one `ls-files`.
-    private static func dropStagedFinderFiles(_ root: String) {
+    private static func dropStagedFinderFiles(_ root: HistoryRoot) {
         let indexed = runNow(
             ["ls-files", "-s", "-z", "--", ":(glob,icase)**/" + excluded, ":(glob)**/" + appleDoubleFiles],
             root: root)
@@ -558,9 +558,9 @@ enum TrackerHistory {
     /// meets the limit of a command line (finding 3). A path gone from the
     /// disk, or that two names on a volume telling case both match, is
     /// left to `add -A`.
-    static func respell(_ root: String, folders: [String]) throws {
+    static func respell(_ root: HistoryRoot, folders: [HistoryPath]) throws {
         func folded(_ text: String) -> String { text.folding(options: .caseInsensitive, locale: nil) }
-        let prefixes = folders.map { folded($0) + "/" }
+        let prefixes = folders.map { folded($0.text) + "/" }
         try queue.sync {
             let listed = runNow(["ls-files", "-s", "-z"], root: root)
             guard listed.status == 0 else { throw refusal(listed, "ls-files") }
@@ -569,7 +569,7 @@ enum TrackerHistory {
             var listing: [String: (names: Set<String>, folded: [String: [String]])] = [:]
             func names(in folder: String) -> (names: Set<String>, folded: [String: [String]]) {
                 if let known = listing[folder] { return known }
-                let found = (try? FileManager.default.contentsOfDirectory(atPath: root + "/" + folder)) ?? []
+                let found = (try? FileManager.default.contentsOfDirectory(atPath: root.path + "/" + folder)) ?? []
                 let entry = (Set(found), Dictionary(grouping: found, by: folded))
                 listing[folder] = entry
                 return entry
@@ -600,7 +600,7 @@ enum TrackerHistory {
                 records.append(Data("\(fields[0]) \(fields[1])\t\(disk)\u{0}".utf8))
             }
             guard !records.isEmpty else { return }
-            let input = "\(root)/.git/saqlume-respell-\(String(UInt64.random(in: .min ... .max), radix: 36))"
+            let input = "\(root.path)/.git/saqlume-respell-\(String(UInt64.random(in: .min ... .max), radix: 36))"
             guard FileManager.default.createFile(atPath: input, contents: records) else {
                 throw TrackerRefusal.writeFailed("could not write the respelled names")
             }
@@ -612,7 +612,7 @@ enum TrackerHistory {
 
     /// Whether the history has no commit yet: `HEAD` names a branch that
     /// is not there. A run that fails says no.
-    private static func isUnbornNow(_ root: String) -> Bool {
+    private static func isUnbornNow(_ root: HistoryRoot) -> Bool {
         let named = runNow(["symbolic-ref", "-q", "HEAD"], root: root)
         let branch = text(named)
         guard named.status == 0, !branch.isEmpty else { return false }
@@ -625,7 +625,7 @@ enum TrackerHistory {
     /// finding 4). `-f`: once `HEAD` lets go of a file, the index's entry
     /// is staged, and the Finder, which writes the file all the time,
     /// leaves it other than the disk's (round 12, finding 1).
-    private static func dropFromIndex(_ paths: [String], root: String) {
+    private static func dropFromIndex(_ paths: [String], root: HistoryRoot) {
         for path in paths {
             _ = runNow(["rm", "--cached", "-f", "-q", "--ignore-unmatch", "--", ":(literal)" + path], root: root)
         }
@@ -645,7 +645,7 @@ enum TrackerHistory {
 
     /// Commits `head` without `paths` and moves `HEAD` there if it is
     /// still `head`; whether it moved.
-    private static func commitWithout(_ paths: [String], head: String, root: String) -> Bool {
+    private static func commitWithout(_ paths: [String], head: String, root: HistoryRoot) -> Bool {
         let index = gitFolder(root) + "/saqlume-untrack-index"
         // A lock a killed run left would refuse every run after it (round
         // 12, finding 2): the index is the desk's own, made on the queue.
@@ -668,7 +668,7 @@ enum TrackerHistory {
     /// Writes the history's own excludes file (`excludesFile`) as
     /// `excludes` says, whole, when it says anything else. One that cannot
     /// be written refuses: a commit would take what it leaves out.
-    private static func excludeFiles(_ root: String) throws {
+    private static func excludeFiles(_ root: HistoryRoot) throws {
         let path = excludesFile(root)
         let wanted = Data(excludes.utf8)
         guard FileManager.default.contents(atPath: path) != wanted else { return }
@@ -685,7 +685,7 @@ enum TrackerHistory {
     /// asked for before it, and returns the commit `HEAD` is then. Nothing
     /// changed: no commit, and the hash of `HEAD`.
     @discardableResult
-    static func commit(_ root: String, message: String) throws -> String {
+    static func commit(_ root: HistoryRoot, message: String) throws -> String {
         guard git() != nil else { throw TrackerRefusal.noGit }
         return try queue.sync { try commitNow(root, message: message) }
     }
@@ -695,7 +695,7 @@ enum TrackerHistory {
     /// holds a Finder's file): the tracker commits on every change, and each
     /// run costs a process (eight runs a commit had made git most of a
     /// tracker case's time, 2026-12-04).
-    private static func commitNow(_ root: String, message: String) throws -> String {
+    private static func commitNow(_ root: HistoryRoot, message: String) throws -> String {
         // A history started before the file came, or one changed since.
         try excludeFiles(root)
         let added = runNow(["add", "-A"], root: root)
@@ -711,7 +711,7 @@ enum TrackerHistory {
 
     /// Commits what is staged with `message`; `empty`, the first commit,
     /// made even of an empty folder. Answers `HEAD` then.
-    private static func commitStaged(_ root: String, message: String, empty: Bool) throws -> String {
+    private static func commitStaged(_ root: HistoryRoot, message: String, empty: Bool) throws -> String {
         var arguments: [String] = []
         // The user's name and email when git has both; a git with no name
         // refuses to commit, and the history is the app's then.
@@ -730,7 +730,7 @@ enum TrackerHistory {
     /// Whether git has a name and an email that are not blank, each its last
     /// value as `git config <key>` would say it, asked in one run: entries
     /// `key\nvalue\0`, and a key with no value at all without `\nvalue`.
-    private static func hasAuthor(_ root: String) -> Bool {
+    private static func hasAuthor(_ root: HistoryRoot) -> Bool {
         let asked = runNow(["config", "-z", "--get-regexp", "^user\\.(name|email)$"], root: root)
         guard asked.status == 0 else { return false }
         var last: [String: String] = [:]
@@ -757,15 +757,15 @@ enum TrackerHistory {
     /// its name is never removed for it (finding 9). For files only the
     /// helper writes, as the archive index: a folder the owner may have
     /// written into comes back through `restoreMissing`.
-    static func restore(_ root: String, paths: [String]) throws {
+    static func restore(_ root: HistoryRoot, paths: [HistoryPath]) throws {
         guard git() != nil else { throw TrackerRefusal.noGit }
         try queue.sync {
             // Each file of `HEAD` under each path; a path `HEAD` has not
             // lists nothing.
             var kept: [TreeEntry] = []
-            var present: Set<String> = []
+            var present: Set<HistoryPath> = []
             for path in paths {
-                let listed = runNow(["--literal-pathspecs", "ls-tree", "-r", "-z", "HEAD", "--", path], root: root)
+                let listed = runNow(["--literal-pathspecs", "ls-tree", "-r", "-z", "HEAD", "--", path.text], root: root)
                 guard listed.status == 0 else { throw refusal(listed, "ls-tree") }
                 let failed = TrackerRefusal.writeFailed("could not bring back \(path)")
                 for record in listed.output.split(separator: 0) {
@@ -783,7 +783,7 @@ enum TrackerHistory {
                 let failed = TrackerRefusal.writeFailed("could not bring back \(kept.map(\.path))")
                 guard let staging = makeStaging(root) else { throw failed }
                 defer { try? FileManager.default.removeItem(atPath: staging) }
-                let top = open(root, O_SEARCH | O_NOFOLLOW | O_CLOEXEC)
+                let top = open(root.path, O_SEARCH | O_NOFOLLOW | O_CLOEXEC)
                 guard top >= 0 else { throw failed }
                 defer { close(top) }
                 var folders = HeldFolders(top)
@@ -799,7 +799,7 @@ enum TrackerHistory {
                 }
             }
             for path in paths where !present.contains(path) {
-                let full = (root as NSString).appendingPathComponent(path)
+                let full = (root.path as NSString).appendingPathComponent(path.text)
                 guard (try? FileManager.default.attributesOfItem(atPath: full)) != nil else { continue }
                 do {
                     try FileManager.default.removeItem(atPath: full)
@@ -864,11 +864,11 @@ enum TrackerHistory {
     /// path, rather than passing it over: the rollback takes the row with
     /// it, and the file would be in no snapshot (round 5, finding 3).
     static func restoreMissing(
-        _ root: String, folder: String, into destination: String? = nil, only: Set<String>? = nil,
+        _ root: HistoryRoot, folder: HistoryPath, into destination: String? = nil, only: Set<String>? = nil,
         revision: String = "HEAD", modes: [String: mode_t] = [:], rescuing: Bool = false, guarded: Bool = false
     ) throws {
         guard git() != nil else { throw TrackerRefusal.noGit }
-        let base = destination ?? (root as NSString).appendingPathComponent(folder)
+        let base = destination ?? (root.path as NSString).appendingPathComponent(folder.text)
         let failed = TrackerRefusal.writeFailed("could not bring back \(folder)")
         let taken = TrackerRefusal.writeFailed("could not bring back \(folder): its place is taken")
         let entries = try listed(root, folder: folder, only: only, revision: revision)
@@ -891,7 +891,7 @@ enum TrackerHistory {
 
     /// `restoreMissing` into the folder open at `top`, wherever it is now.
     static func restoreMissing(
-        _ root: String, folder: String, into top: Int32, only: Set<String>? = nil, modes: [String: mode_t] = [:],
+        _ root: HistoryRoot, folder: HistoryPath, into top: Int32, only: Set<String>? = nil, modes: [String: mode_t] = [:],
         rescuing: Bool = false
     ) throws {
         guard git() != nil else { throw TrackerRefusal.noGit }
@@ -909,12 +909,12 @@ enum TrackerHistory {
     /// The files `revision` has under `folder`, relative to it, those in
     /// `only` when it is given.
     private static func listed(
-        _ root: String, folder: String, only: Set<String>?, revision: String = "HEAD"
+        _ root: HistoryRoot, folder: HistoryPath, only: Set<String>?, revision: String = "HEAD"
     ) throws -> [TreeEntry] {
         let failed = TrackerRefusal.writeFailed("could not bring back \(folder)")
         return try queue.sync {
             let listed = runNow(
-                ["--literal-pathspecs", "ls-tree", "-r", "-z", revision, "--", folder], root: root)
+                ["--literal-pathspecs", "ls-tree", "-r", "-z", revision, "--", folder.text], root: root)
             guard listed.status == 0 else { throw refusal(listed, "ls-tree") }
             var entries: [TreeEntry] = []
             for record in listed.output.split(separator: 0) {
@@ -922,8 +922,8 @@ enum TrackerHistory {
                 guard let tab = line.firstIndex(of: "\t") else { throw failed }
                 let fields = line[..<tab].split(separator: " ")
                 let path = String(line[line.index(after: tab)...])
-                guard fields.count == 3, path.hasPrefix(folder + "/") else { throw failed }
-                let inner = String(path.dropFirst(folder.count + 1))
+                guard fields.count == 3, path.hasPrefix(folder.text + "/") else { throw failed }
+                let inner = String(path.dropFirst(folder.text.count + 1))
                 guard isSafe(inner), only?.contains(inner) ?? true else { continue }
                 entries.append(TreeEntry(mode: String(fields[0]), hash: String(fields[2]), path: inner))
             }
@@ -933,7 +933,7 @@ enum TrackerHistory {
 
     /// Puts each of `entries` that the folder open at `top` has not into it.
     private static func fill(
-        _ root: String, folder: String, _ entries: [TreeEntry], into top: Int32, modes: [String: mode_t],
+        _ root: HistoryRoot, folder: HistoryPath, _ entries: [TreeEntry], into top: Int32, modes: [String: mode_t],
         rescuing: Bool = false, guarded: Bool = false
     ) throws {
         let failed = TrackerRefusal.writeFailed("could not bring back \(folder)")
@@ -1088,12 +1088,12 @@ enum TrackerHistory {
     /// 3, finding 13). Never in the tracker, where a like name may be the
     /// owner's (round 2 and 3, finding 3). One a stop left holds only
     /// copies of `HEAD`.
-    static func makeStaging(_ root: String) -> String? {
+    static func makeStaging(_ root: HistoryRoot) -> String? {
         let gitPath = gitFolder(root)
         var tracker = stat()
         var history = stat()
         var places: [String] = []
-        if lstat(root, &tracker) == 0, stat(gitPath, &history) == 0, tracker.st_dev == history.st_dev {
+        if lstat(root.path, &tracker) == 0, stat(gitPath, &history) == 0, tracker.st_dev == history.st_dev {
             places.append(gitPath)
         }
         places.append(temporaryFolder)
@@ -1113,7 +1113,7 @@ enum TrackerHistory {
     /// tracker, those an hour old, as no rollback lays out that long. Only
     /// `stagingHome` is read, never anyone else's names (round 4,
     /// findings 5 and 16).
-    static func stagingLeftovers(_ root: String) -> [String] {
+    static func stagingLeftovers(_ root: HistoryRoot) -> [String] {
         let hourAgo = Date().addingTimeInterval(-3600)
         var found: [String] = []
         for (place, aged) in [(gitFolder(root), false), (temporaryFolder, true)] {
@@ -1279,47 +1279,47 @@ enum TrackerHistory {
     // MARK: Reading
 
     /// The commit `HEAD` is, or nil before the first commit.
-    static func head(_ root: String) -> String? {
+    static func head(_ root: HistoryRoot) -> String? {
         queue.sync { headNow(root) }
     }
 
-    private static func headNow(_ root: String) -> String? {
+    private static func headNow(_ root: HistoryRoot) -> String? {
         let asked = runNow(["rev-parse", "--verify", "-q", "HEAD"], root: root)
         let hash = text(asked)
         return asked.status == 0 && !hash.isEmpty ? hash : nil
     }
 
     /// Whether the history has a commit at all.
-    static func hasCommits(_ root: String) -> Bool {
+    static func hasCommits(_ root: HistoryRoot) -> Bool {
         head(root) != nil
     }
 
     /// Whether `hash` names a commit of the history.
-    static func hasCommit(_ root: String, _ hash: String) -> Bool {
+    static func hasCommit(_ root: HistoryRoot, _ hash: String) -> Bool {
         run(["cat-file", "-e", "\(hash)^{commit}"], root: root).status == 0
     }
 
     /// Whether `path`, relative to `root`, is as `HEAD` has it: nothing
     /// changed, untracked or ignored in it but the Finder's files.
-    static func isClean(_ root: String, path: String) throws -> Bool {
+    static func isClean(_ root: HistoryRoot, path: HistoryPath) throws -> Bool {
         let asked = run(
-            ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", path],
+            ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", path.text],
             root: root)
         guard asked.status == 0 else { throw refusal(asked, "status") }
         let entries = asked.output.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
-        return entries.allSatisfy { isFinderFile(root + "/" + statusPath($0)) }
+        return entries.allSatisfy { isFinderFile(root.path + "/" + statusPath($0)) }
     }
 
     /// Whether git ignores a file under `path` (relative to `root`), the
     /// Finder's files aside: `isClean` counts it, and no commit takes
     /// it. False when git cannot say.
-    static func holdsIgnored(_ root: String, path: String) -> Bool {
+    static func holdsIgnored(_ root: HistoryRoot, path: HistoryPath) -> Bool {
         let asked = run(
-            ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", path],
+            ["status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all", "--", path.text],
             root: root)
         guard asked.status == 0 else { return false }
         return asked.output.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
-            .contains { $0.hasPrefix("!! ") && !isFinderFile(root + "/" + statusPath($0)) }
+            .contains { $0.hasPrefix("!! ") && !isFinderFile(root.path + "/" + statusPath($0)) }
     }
 
     /// The path of an entry of `status --porcelain -z`: after its two
@@ -1334,13 +1334,13 @@ enum TrackerHistory {
     /// Whether `HEAD` holds `path`, relative to `root`; nil when git
     /// cannot say, a history without a commit among them (the desk starts
     /// its history before it makes an item).
-    static func holds(_ root: String, path: String) -> Bool? {
-        let asked = run(["ls-tree", "--name-only", "HEAD", "--", path], root: root)
+    static func holds(_ root: HistoryRoot, path: HistoryPath) -> Bool? {
+        let asked = run(["ls-tree", "--name-only", "HEAD", "--", path.text], root: root)
         guard asked.status == 0 else { return nil }
         return !asked.output.isEmpty
     }
 
-    static func show(_ root: String, revision: String, path: String) -> Data? {
+    static func show(_ root: HistoryRoot, revision: String, path: HistoryPath) -> Data? {
         let asked = run(["show", "\(revision):\(path)"], root: root)
         return asked.status == 0 ? asked.output : nil
     }
@@ -1358,7 +1358,7 @@ enum TrackerHistory {
 
     /// The file `path`, relative to `root`, as it was in `revision`, or
     /// whether the revision lacks it or git failed: `shownAll` of the one.
-    static func shown(_ root: String, revision: String, path: String) -> Shown {
+    static func shown(_ root: HistoryRoot, revision: String, path: HistoryPath) -> Shown {
         shownAll(root, revision: revision, paths: [path])[path] ?? .failed
     }
 
@@ -1376,9 +1376,9 @@ enum TrackerHistory {
     /// `refs/replace` puts in their place: a snapshot read once is the
     /// same snapshot (round 4, finding 5). A path is read without its
     /// empty and `.` parts, as `git show` read it (round 5, finding 5).
-    static func shownAll(_ root: String, revision: String, paths: [String]) -> [String: Shown] {
-        var found: [String: Shown] = [:]
-        let tidy = Dictionary(paths.map { ($0, tidied($0)) }, uniquingKeysWith: { first, _ in first })
+    static func shownAll(_ root: HistoryRoot, revision: String, paths: [HistoryPath]) -> [HistoryPath: Shown] {
+        var found: [HistoryPath: Shown] = [:]
+        let tidy = Dictionary(paths.map { ($0, tidied($0.text)) }, uniquingKeysWith: { first, _ in first })
         let wanted = Array(Set(tidy.values)).sorted()
         // By the tidied path: the blob of a regular file, or what was found.
         var entries: [String: String?] = [:]
@@ -1429,7 +1429,7 @@ enum TrackerHistory {
     /// not one a path, on every reading (review of task 165, round 6,
     /// finding 1).
     private static func settle(
-        _ root: String, _ revision: String, _ paths: [String], entries: inout [String: String?],
+        _ root: HistoryRoot, _ revision: String, _ paths: [String], entries: inout [String: String?],
         known: inout [String: Shown]
     ) {
         guard paths.count > 1, folderIsWhole(root, revision, commonFolder(paths)) else {
@@ -1465,7 +1465,7 @@ enum TrackerHistory {
     /// Whether the trees down to `folder` of `revision`, the folder's own
     /// among them, are in the history; a folder the commit lacks is no
     /// break.
-    private static func folderIsWhole(_ root: String, _ revision: String, _ folder: String) -> Bool {
+    private static func folderIsWhole(_ root: HistoryRoot, _ revision: String, _ folder: String) -> Bool {
         run(
             ["--no-replace-objects", "--literal-pathspecs", "ls-tree", "-z", revision, "--"]
                 + (folder.isEmpty ? [] : [folder + "/"]), root: root
@@ -1479,7 +1479,7 @@ enum TrackerHistory {
 
     /// The entries `ls-tree` lists of `paths` in `revision`; nil when it
     /// failed.
-    private static func listing(_ root: String, _ revision: String, _ paths: [String]) -> [String: String?]? {
+    private static func listing(_ root: HistoryRoot, _ revision: String, _ paths: [String]) -> [String: String?]? {
         let listed = run(
             ["--no-replace-objects", "--literal-pathspecs", "ls-tree", "-z", "--full-name", revision, "--"] + paths,
             root: root)
@@ -1505,18 +1505,18 @@ enum TrackerHistory {
 
     /// The bytes of [hashes] as the history keeps them (task 388: a document
     /// as the owner accepted it), as `blobContents` reads them.
-    static func blobs(_ root: String, _ hashes: [String]) -> [String: Data]? { blobContents(root, hashes) }
+    static func blobs(_ root: HistoryRoot, _ hashes: [String]) -> [String: Data]? { blobContents(root, hashes) }
 
     /// The bytes of `blobs`, by blob, read by one `cat-file --batch`; a
     /// blob the history lacks is left out. Nil when git could not be run
     /// or answered otherwise than asked.
-    private static func blobContents(_ root: String, _ blobs: [String]) -> [String: Data]? {
+    private static func blobContents(_ root: HistoryRoot, _ blobs: [String]) -> [String: Data]? {
         guard !blobs.isEmpty else { return [:] }
         guard let git = git() else { return nil }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: git)
         process.arguments = fixed(root) + ["--no-replace-objects", "cat-file", "--batch"]
-        process.currentDirectoryURL = URL(fileURLWithPath: root)
+        process.currentDirectoryURL = URL(fileURLWithPath: root.path)
         process.environment = historyEnvironment()
         let input = Pipe()
         let output = Pipe()
@@ -1573,7 +1573,7 @@ enum TrackerHistory {
     /// history leaves it out now, and laid out it would be a file of the
     /// task's (task 175). A commit, or a commit without the folder, that
     /// the history does not have is `snapshotLost`.
-    static func unpack(_ row: TrackerArchiveRow, root: String, into: String) throws {
+    static func unpack(_ row: TrackerArchiveRow, root: HistoryRoot, into: String) throws {
         try unpack(
             commit: row.commit, path: row.path, lost: TrackerRefusal.snapshotLost(row.number), root: root,
             into: into)
@@ -1582,9 +1582,9 @@ enum TrackerHistory {
     /// The folder [path] of commit [commit], unpacked into [into] at the
     /// same path; [lost] when the commit or the folder is not there. A
     /// routine's row (task 426) as a task's.
-    static func unpack(commit: String, path: String, lost: Error, root: String, into: String) throws {
+    static func unpack(commit: String, path: HistoryPath, lost: Error, root: HistoryRoot, into: String) throws {
         guard git() != nil else { throw TrackerRefusal.noGit }
-        let row = (commit: commit, path: path)
+        let row = (commit: commit, path: path.text)
         let failed = TrackerRefusal.writeFailed("could not unpack the snapshot of \(row.path)")
         let top = "\(row.commit):\(row.path)"
         try queue.sync {
@@ -1686,14 +1686,14 @@ enum TrackerHistory {
     /// bytes, piece by piece, to the closure given. Git answers each ask
     /// before the next is written, so neither side waits on a full pipe.
     private static func withBlobs(
-        root: String, _ failed: TrackerRefusal,
+        root: HistoryRoot, _ failed: TrackerRefusal,
         _ body: ((String, (UnsafeRawBufferPointer) throws -> Void) throws -> Void) throws -> Void
     ) throws {
         guard let git = git() else { throw TrackerRefusal.noGit }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: git)
         process.arguments = fixed(root) + ["cat-file", "--batch"]
-        process.currentDirectoryURL = URL(fileURLWithPath: root)
+        process.currentDirectoryURL = URL(fileURLWithPath: root.path)
         process.environment = historyEnvironment()
         let input = Pipe()
         let output = Pipe()
@@ -1792,8 +1792,8 @@ enum TrackerHistory {
     }
 
     /// The commits that changed `path`, relative to `root`, newest first.
-    static func fileLog(_ root: String, path: String) -> [String] {
-        let asked = run(["log", "--format=%H", "--", path], root: root)
+    static func fileLog(_ root: HistoryRoot, path: HistoryPath) -> [String] {
+        let asked = run(["log", "--format=%H", "--", path.text], root: root)
         guard asked.status == 0 else { return [] }
         return text(asked).split(separator: "\n").map(String.init)
     }

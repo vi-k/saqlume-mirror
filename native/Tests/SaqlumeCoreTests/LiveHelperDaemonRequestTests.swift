@@ -1626,36 +1626,7 @@ final class LiveHelperDaemonRequestTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    // MARK: - Updates, uninstall
-
-    /// The check is off until the owner turns it on, and turning it on reaches no
-    /// network here: the test bundle carries no feed, so the answer says so.
-    func testUpdateCheckStaysOffUntilTheOwnerEnablesItAndThenReportsNoFeed() async throws {
-        let fixture = try DaemonFixture(settings: Self.quiet)
-        defer { fixture.remove() }
-        let running = try await fixture.start()
-
-        let disabled = try await running.daemon.handle(.checkForUpdates)
-        XCTAssertEqual(disabled.type, "release_status")
-        XCTAssertEqual(
-            try ProtocolCodec.decodeDomain(ReleaseStatus.self, from: disabled.payload).state,
-            .disabled
-        )
-
-        _ = try await running.daemon.handle(.updateSettings(Settings(
-            sleepMode: .off,
-            monitoringEnabled: false,
-            telegramEnabled: false,
-            updateChecksEnabled: true
-        )), context: .inProcess)
-
-        let enabled = try await running.daemon.handle(.checkForUpdates)
-        XCTAssertEqual(
-            try ProtocolCodec.decodeDomain(ReleaseStatus.self, from: enabled.payload).state,
-            .unavailable
-        )
-        await running.runtime.shutdown()
-    }
+    // MARK: - Uninstall
 
     /// Registering the service belongs to the app, not to the daemon, and the plan
     /// says so rather than leaving the app to assume it.

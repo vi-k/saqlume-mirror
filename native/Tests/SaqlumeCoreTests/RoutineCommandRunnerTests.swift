@@ -90,7 +90,7 @@ final class RoutineCommandRunnerTests: XCTestCase {
     /// The command a routine was given before task 393 names the folder by
     /// `SAQLUME_PERIODIC_FOLDER`, and runs as before.
     func testTheScriptsCommandRunsTheScriptInTheTasksFolder() throws {
-        let task = folder + "/project/.tracker/84-mail"
+        let task = folder + "/project/.saqlume/tracker/84-mail"
         try FileManager.default.createDirectory(atPath: task, withIntermediateDirectories: true)
         try "echo \"script in $SAQLUME_ROUTINE_FOLDER\"\n".write(
             toFile: task + "/run.sh", atomically: false, encoding: .utf8)

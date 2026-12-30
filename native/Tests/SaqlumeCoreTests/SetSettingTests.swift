@@ -108,6 +108,31 @@ final class SetSettingTests: XCTestCase {
         _ = try await set(3, quote: "всё-таки три")
     }
 
+    /// The window's question about updates, answered «no» over an off setting,
+    /// changes nothing, and is the person's choice all the same (task 520): a
+    /// session neither answers it for them nor undoes it on older words.
+    func testANoToTheQuestionAboutUpdatesOutweighsEarlierWords() async throws {
+        func check(_ on: Bool, _ quote: String?) async throws -> HelperRouteResponse {
+            try await self.ask(SettingChangeRequest(key: "updates.check", value: .bool(on), quote: quote))
+        }
+        func answered() async -> Bool { await running.daemon.updateMemory.answered }
+        try await hear("проверяй обновления")
+        let same = try await check(false, nil)
+        XCTAssertEqual(same.payload["changed"], .bool(false))
+        var said = await answered()
+        XCTAssertFalse(said, "a session said it, on nobody's words")
+
+        fixture.clock.advance(by: 5)
+        _ = try await running.daemon.handle(.answerUpdateChecks(on: false), context: caller(Self.window))
+        said = await answered()
+        XCTAssertTrue(said)
+        try await refused("setting_owner_word") { try await check(true, "проверяй обновления") }
+        try await hear("нет, всё-таки проверяй")
+        _ = try await check(true, "всё-таки проверяй")
+        let on = await running.daemon.shared.settings().updateChecksEnabled
+        XCTAssertTrue(on)
+    }
+
     func testAnotherSessionsWordsAreNotThisOnes() async throws {
         try await own(4_343)
         try await hear("пусть идут три")

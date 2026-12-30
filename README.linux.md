@@ -42,11 +42,16 @@ any distribution with Plasma 6, but nothing else has been tried yet.
 
 No administrator rights are needed: everything goes into your home folder.
 
-1. Unpack the archive into `~/Applications`, or another folder of your own:
+1. Download `Saqlume-linux-x86_64.tar.gz` from the
+   [latest release](https://github.com/vi-k/saqlume-mirror/releases/latest).
+   Every release has an archive of this name: if you still have an earlier one,
+   delete it first, or the command below may unpack the old saqlume.
+2. In the folder you downloaded it to, unpack the archive into
+   `~/Applications`, or another folder of your own:
 
    ```bash
    mkdir -p ~/Applications
-   tar -xzf Saqlume-0.5.0-linux-x86_64.tar.gz -C ~/Applications
+   tar -xzf Saqlume-linux-x86_64.tar.gz -C ~/Applications
    ```
 
    Do not unpack it into `~/.local/share`, or into `$XDG_DATA_HOME` if you set
@@ -54,10 +59,10 @@ No administrator rights are needed: everything goes into your home folder.
    `~/.local/share/saqlume` (`$XDG_DATA_HOME/saqlume` then), and the folder
    from the archive is called `saqlume` too: deleting it later would delete
    your data.
-2. Run `~/Applications/saqlume/saqlume` once, from Dolphin or a terminal.
+3. Run `~/Applications/saqlume/saqlume` once, from Dolphin or a terminal.
    saqlume installs its helper as a user service, `saqlume-helper.service`, and
    puts itself into the applications menu, under Development.
-3. From then on, start it from the menu or with KRunner.
+4. From then on, start it from the menu or with KRunner.
 
 The monitoring is done by the helper, not by the window: closing the window
 does not stop it. To have the window open when you log in, turn on **Settings →
@@ -72,9 +77,11 @@ only when you press **Register helper**.
 ## Updating
 
 1. Close saqlume's window.
-2. Delete the old `~/Applications/saqlume` folder and unpack the new archive in
+2. Delete the archive you installed from, if it is still among your downloads,
+   and download the new one: they have the same name.
+3. Delete the old `~/Applications/saqlume` folder and unpack the new archive in
    its place, as when installing.
-3. Start saqlume. It installs its new helper over the old one, unless you took
+4. Start saqlume. It installs its new helper over the old one, unless you took
    the helper off: then **Register helper** does it.
 
 Unpacking the new release into another folder works too: once you start it from

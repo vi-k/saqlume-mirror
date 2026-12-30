@@ -99,10 +99,11 @@ void main() {
     List<Map<String, Object?>> routineArchive = const [],
     bool on = true,
     bool connect = true,
+    bool exists = true,
   }) async {
     final list = {
       'project': project,
-      'exists': true,
+      'exists': exists,
       'revision': 1,
       'archive': {
         'version': 'v1',
@@ -199,7 +200,7 @@ void main() {
     double width = 300,
     List<Map<String, Object?>> routineArchive = const [],
   }) async {
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final tracker = await trackerOf(
       tester,
       const [],
@@ -858,6 +859,34 @@ void main() {
       await tester.tap(key('tracker-periodic-terminal-r2'));
       expect(shownTerminals, ['$project r2']);
     });
+  });
+
+  // «сценарии разреши без трекера» (the owner, 2026-12-30, task 616).
+  blockTest('the routines of a project with no tracker stand as with one, and '
+      'none say so', (tester) async {
+    Directory('$project/.saqlume/routines/r2').createSync(recursive: true);
+    final tracker = await trackerOf(
+      tester,
+      const [],
+      exists: false,
+      routineArchive: const [
+        {'key': 'stub', 'title': 'Stub', 'status': 'done'},
+      ],
+    );
+    await tester.runAsync(() => tracker.watch(project));
+    shownProject.show(project);
+    final tasks = [routine(2, 'Mail', commandChanged: true)];
+    await pumpBlock(tester, tracker: tracker, tasks: tasks);
+    await tester.pumpAndSettle();
+    expect(key('tracker-periodic-r2'), findsOneWidget);
+    expect(routinesWaitingForOwner(tracker, tasks, project), 1);
+
+    final bare = '$project/bare';
+    Directory('$bare/.git').createSync(recursive: true);
+    shownProject.show(bare);
+    await tester.pumpAndSettle();
+    expect(find.text(words.trackerRoutineNone), findsOneWidget);
+    expect(find.text(words.trackerWorkingNoTracker), findsNothing);
   });
 
   // Task 522: «для закрытых отдельный блок - Архив».

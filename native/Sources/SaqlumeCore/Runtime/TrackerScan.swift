@@ -1,23 +1,24 @@
 import Foundation
 
-/// Reads a project's `.tracker/` folder into a `TrackerIndex`. Folders that are
+/// Reads a project's `.saqlume/tracker/` folder into a `TrackerIndex`. Folders that are
 /// not tasks or epics, and stray files, are ignored; symbolic links are
 /// aliases left by a rename, never tasks.
 enum TrackerScan {
-    static let folderName = ".tracker"
     /// The highest number given out: the next task or epic gets the one
     /// after it, and nothing else gives a number.
     static let lastNumberFile = ".last-number"
     /// The file of a release's folder; the folder holds no tasks.
     static let releaseFile = "release.md"
 
-    /// Whether the project has a `.tracker` folder, without reading it.
-    static func exists(project: String, fileManager: FileManager = .default) -> Bool {
-        var isDirectory: ObjCBool = false
-        return fileManager.fileExists(
-            atPath: (project as NSString).appendingPathComponent(folderName), isDirectory: &isDirectory)
-            && isDirectory.boolValue
+    /// Whether the project has a tracker, `.saqlume/tracker`, without reading
+    /// it. Both are folders of its own: a link by either name is none.
+    static func exists(project: String) -> Bool {
+        SaqlumeFolder.isThere(project) && SaqlumeFolder.isFolder(SaqlumeFolder.tracker(project))
     }
+
+    /// Whether the project has a `.saqlume`, with a tracker or without:
+    /// where its routines are looked for (task 616).
+    static func hasHome(project: String) -> Bool { SaqlumeFolder.isThere(project) }
 
     /// Whether the project's folder is there at all: one on a disk taken
     /// away is not, and its tracker is away with it, not removed (the third
@@ -31,7 +32,7 @@ enum TrackerScan {
     /// or not: one whose file cannot be read now is not removed.
     static func holds(_ number: Int, project: String, fileManager: FileManager = .default) -> Bool {
         var state = State()
-        let root = (project as NSString).appendingPathComponent(folderName)
+        let root = SaqlumeFolder.tracker(project)
         for entry in children(of: root, relative: "", fileManager: fileManager, state: &state) {
             if entry.name.number == number { return true }
             let inner = children(of: entry.path, relative: entry.relative, fileManager: fileManager, state: &state)
@@ -44,11 +45,11 @@ enum TrackerScan {
     /// `epic.md`, no release's file, no `task.md`, and `routine.md` or its
     /// name before task 393, `periodic.md` — in the order the scan of items
     /// tells them apart. Their numbers, ascending, with the folders relative
-    /// to `.tracker/`.
+    /// to `.saqlume/tracker/`.
     static func formerRoutineFolders(
         project: String, fileManager: FileManager = .default
     ) -> [(number: Int, folder: String)] {
-        let root = (project as NSString).appendingPathComponent(folderName)
+        let root = SaqlumeFolder.tracker(project)
         var state = State()
         var found: [(number: Int, folder: String)] = []
         for entry in children(of: root, relative: "", fileManager: fileManager, state: &state) {
@@ -64,13 +65,14 @@ enum TrackerScan {
     }
 
     static func scan(project: String, fileManager: FileManager = .default) -> TrackerIndex {
-        let root = (project as NSString).appendingPathComponent(folderName)
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: root, isDirectory: &isDirectory), isDirectory.boolValue
-        else {
-            return TrackerIndex(
+        let root = SaqlumeFolder.tracker(project)
+        guard exists(project: project) else {
+            var index = TrackerIndex(
                 project: project, exists: false, items: [], aliases: [:], highestNumber: 0,
                 lastNumber: nil, notes: nil)
+            index.hasBareHome = hasHome(project: project)
+            if index.hasBareHome { index.routines = RoutineScan.scan(project: project, fileManager: fileManager) }
+            return index
         }
 
         let notesPath = (root as NSString).appendingPathComponent("notes.md")
@@ -273,7 +275,7 @@ enum TrackerScan {
         }
     }
 
-    /// The link's target as a path relative to `.tracker/`; an absolute target
+    /// The link's target as a path relative to `.saqlume/tracker/`; an absolute target
     /// is kept as it is.
     private static func aliasTarget(_ target: String, relative: String) -> String {
         var text = target
@@ -306,10 +308,10 @@ enum TrackerScan {
     /// The item of a routine's folder `routines/<key>` (task 426): the
     /// carrier of its feed, files and header, with no number — its `number`
     /// is 0 and its `routineKey` the key. Nil when it has no `routine.md`.
-    static func routineItem(key: RoutineKey, root: String, fileManager: FileManager = .default) -> TrackerItem? {
+    static func routineItem(key: RoutineKey, project: String, fileManager: FileManager = .default) -> TrackerItem? {
         let relative = RoutineScan.folder(of: key)
         return makeRow(
-            path: (root as NSString).appendingPathComponent(relative), relative: relative, number: 0,
+            path: SaqlumeFolder.path(of: relative, in: project), relative: relative, number: 0,
             fallbackTitle: key.value, file: RoutineFormat.file, isEpic: false, routine: key, epic: nil,
             fileManager: fileManager)?.item
     }
@@ -322,7 +324,7 @@ enum TrackerScan {
         let isRoutine = routineKey != nil
         let filePath = (folderPath as NSString).appendingPathComponent(file)
         guard fileManager.fileExists(atPath: filePath) else { return nil }
-        // A link is not read: its target may lie outside `.tracker/`, and the
+        // A link is not read: its target may lie outside `.saqlume/tracker/`, and the
         // title would show what is there.
         var info = stat()
         let isRegular = lstat(filePath, &info) == 0 && info.st_mode & S_IFMT == S_IFREG

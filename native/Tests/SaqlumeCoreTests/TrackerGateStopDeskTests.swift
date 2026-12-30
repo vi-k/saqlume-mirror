@@ -10,7 +10,7 @@ import XCTest
 /// stage ahead. The cases follow tasks 86, 208, 41 and 253 step by step.
 final class TrackerGateStopDeskTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let start = ISO8601DateFormatter().date(from: "2026-11-19T10:40:00Z")!

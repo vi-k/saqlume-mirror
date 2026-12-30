@@ -40,7 +40,7 @@ final class NewSessionLike extends NewSessionStart {
 
 /// Whether [folder], from the root, is a project's own folder, as what
 /// [exists] finds in it says: the root of a version control checkout, a
-/// git worktree's among them, a task tracker's (`.tracker`), or a
+/// git worktree's among them, Saqlume's own (`.saqlume`), or a
 /// language's build file. Never the root or [home], nor a folder above it:
 /// they hold projects. `AGENTS.md` and `CLAUDE.md` say nothing: they are
 /// put in a folder of projects too, for all of them.
@@ -60,7 +60,7 @@ const _projectMarks = [
   '.hg',
   '.jj',
   '.svn',
-  '.tracker',
+  '.saqlume',
   'pubspec.yaml',
   'package.json',
   'Cargo.toml',

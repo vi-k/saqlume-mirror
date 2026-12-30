@@ -79,6 +79,8 @@ extension HelperRouteKind {
              // The owner's presses on a periodic task: a field this build
              // cannot name is a run started or an end announced misread.
              .routineRun, .routineAnnounced, .limitCallsAnnounced, .settingsProblemsAnnounced,
+             // And on updates.
+             .answerUpdateChecks, .dismissRelease,
              // A press that takes off a lock of the owner's.
              .answerSettingAsk,
              // And on a project's queue.
@@ -1118,6 +1120,13 @@ extension HelperRouteRequest {
         case .settingsProblemsAnnounced:
             try requireKeys(payload, kind: kind, required: ["id"])
             return .settingsProblemsAnnounced(try string(payload["id"], maximum: 128))
+        case .answerUpdateChecks:
+            try requireKeys(payload, kind: kind, required: ["on"])
+            guard case let .bool(on)? = payload["on"] else { throw HelperRouteValidationError.invalidPayload }
+            return .answerUpdateChecks(on: on)
+        case .dismissRelease:
+            try requireKeys(payload, kind: kind, required: ["version"])
+            return .dismissRelease(version: try string(payload["version"], maximum: 128))
         case .routineAnnounced:
             try requireKeys(payload, kind: kind, required: ["project", "routine", "ids"], optional: ["through"])
             let through: String?

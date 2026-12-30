@@ -11,11 +11,13 @@
 	     Measured 2026-09-08 on the owner's own Mac, from the archive meant for
 	     a colleague.
 
-	     This comes back out the day there is a Developer ID: signed with one
-	     identity, the frameworks match the process and validation passes on its
-	     own. Until then it is the price of handing over an unsigned build, and
-	     it protects nothing that an ad-hoc signature was protecting anyway. -->
+	     This file is for a build without a Developer ID. A release is signed
+	     with one identity, its frameworks match the process, and it takes
+	     DeveloperID.entitlements instead (scripts/release_mac.sh). -->
 	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<!-- As in DeveloperID.entitlements. -->
+	<key>com.apple.security.automation.apple-events</key>
 	<true/>
 </dict>
 </plist>

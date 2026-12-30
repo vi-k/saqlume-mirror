@@ -36,7 +36,7 @@ final class TrackerWatchEventsTests: XCTestCase {
     private let heardWithin: TimeInterval = 30
 
     func testHearsAFileWrittenInside() throws {
-        try fm.createDirectory(atPath: project + "/.tracker", withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: project + "/.saqlume/tracker", withIntermediateDirectories: true)
         let heard = expectation(description: "change")
         heard.assertForOverFulfill = false
         // Events from before `start` must not satisfy the test: only the
@@ -47,7 +47,7 @@ final class TrackerWatchEventsTests: XCTestCase {
         defer { watch.stop() }
         watch.waitUntilStarted()
         armed.withLock { $0 = true }
-        try "x".write(toFile: project + "/.tracker/a.md", atomically: false, encoding: .utf8)
+        try "x".write(toFile: project + "/.saqlume/tracker/a.md", atomically: false, encoding: .utf8)
         wait(for: [heard], timeout: heardWithin)
     }
 
@@ -58,7 +58,7 @@ final class TrackerWatchEventsTests: XCTestCase {
         watch.start()
         defer { watch.stop() }
         watch.waitUntilStarted()
-        try fm.createDirectory(atPath: project + "/.tracker", withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: project + "/.saqlume/tracker", withIntermediateDirectories: true)
         wait(for: [heard], timeout: heardWithin)
     }
 }

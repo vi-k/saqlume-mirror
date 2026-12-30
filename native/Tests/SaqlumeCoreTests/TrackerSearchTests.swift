@@ -15,14 +15,21 @@ final class TrackerSearchTests: XCTestCase {
         let finds: Bool
     }
 
+    private struct Shown: Decodable {
+        let key: String
+        let value: String
+        let shown: String
+    }
+
     private struct Fixture: Decodable {
         let comment: String
         let typeFile: String
         let fields: JSONValue
         let cases: [Case]
+        let shown: [Shown]
 
         enum CodingKeys: String, CodingKey {
-            case comment, fields, cases
+            case comment, fields, cases, shown
             case typeFile = "type_file"
         }
     }
@@ -51,6 +58,18 @@ final class TrackerSearchTests: XCTestCase {
             XCTAssertEqual(
                 TrackerSearch(one.query).finds(number: one.number, title: one.title, values: one.values) { fields },
                 one.finds, "\(one)")
+        }
+    }
+
+    /// An address one of a field's links makes is its number (task 638), as
+    /// the window shows it.
+    func testAnAddressOfALinkIsItsNumber() throws {
+        let fixture = try fixture()
+        let fields = try declared(fixture)
+        XCTAssertFalse(fixture.shown.isEmpty)
+        for one in fixture.shown {
+            let field = try XCTUnwrap(fields.first { $0.key == one.key })
+            XCTAssertEqual(field.numbered(one.value), one.shown, one.value)
         }
     }
 

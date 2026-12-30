@@ -59,7 +59,7 @@ private final class Calls: @unchecked Sendable {
 /// next preparation. The number is always in one place.
 final class TrackerArchivingTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-11-30T10:00:00Z")!
@@ -122,11 +122,11 @@ final class TrackerArchivingTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String? {
-        try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)
+        try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)
     }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -142,11 +142,11 @@ final class TrackerArchivingTests: XCTestCase {
 
     private func exists(_ relative: String) -> Bool {
         var info = stat()
-        return lstat(tracker + "/" + relative, &info) == 0
+        return lstat(place(relative, in: tracker), &info) == 0
     }
 
     private func link(_ relative: String) -> String? {
-        try? fm.destinationOfSymbolicLink(atPath: tracker + "/" + relative)
+        try? fm.destinationOfSymbolicLink(atPath: place(relative, in: tracker))
     }
 
     /// Git run by the test itself on the tracker's repository, with none of
@@ -156,7 +156,7 @@ final class TrackerArchivingTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
         process.arguments =
-            ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)", "--no-optional-locks"]
+            ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))", "--no-optional-locks"]
             + ["-c", "user.name=Test", "-c", "user.email=test@localhost"] + arguments
         process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
@@ -181,7 +181,7 @@ final class TrackerArchivingTests: XCTestCase {
     }
 
     private func show(_ commit: String, _ path: String) -> String? {
-        let shown = git(["show", "\(commit):\(path)"])
+        let shown = git(["show", "\(commit):\(SaqlumeFolder.inHistory(path))"])
         return shown.status == 0 ? shown.output : nil
     }
 
@@ -220,7 +220,7 @@ final class TrackerArchivingTests: XCTestCase {
     // MARK: Cases
 
     /// Task 88: a tracker saved to its repository comes back as a clone of
-    /// its history in place of `.tracker` — the README's recovery. The next
+    /// its history in place of `.saqlume/tracker` — the README's recovery. The next
     /// number goes on after the highest one, though that one is archived,
     /// and a closed task opens again from its snapshot.
     func testAClonedHistoryGoesOnWhereTheTrackerLeftOff() async throws {
@@ -240,7 +240,7 @@ final class TrackerArchivingTests: XCTestCase {
         try fm.createDirectory(atPath: copy, withIntermediateDirectories: true)
         let clone = Process()
         clone.executableURL = URL(fileURLWithPath: try XCTUnwrap(TrackerHistory.git()))
-        clone.arguments = ["clone", "--quiet", tracker, copy + "/.tracker"]
+        clone.arguments = ["clone", "--quiet", history(tracker).path, copy + "/.saqlume"]
         clone.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         try clone.run()
         clone.waitUntilExit()
@@ -279,7 +279,7 @@ final class TrackerArchivingTests: XCTestCase {
         XCTAssertEqual(row.status, .done)
         XCTAssertEqual(row.title, "Mini map")
         XCTAssertNil(row.epic)
-        XCTAssertEqual(row.path, "1-mini-map")
+        XCTAssertEqual(row.folder, "1-mini-map")
         XCTAssertEqual(row.created, "2026-11-30T15:00:00+05:00")
         XCTAssertEqual(row.closed, "2026-11-30T15:00:00+05:00")
         // The row's commit holds the folder closed, with no holder left.
@@ -395,7 +395,7 @@ final class TrackerArchivingTests: XCTestCase {
         let old = archive.rows.map { row in
             TrackerArchiveRow(
                 number: row.number, kind: row.kind, status: row.status, title: row.title, epic: row.epic,
-                release: row.release, path: paths[row.number] ?? row.path, created: row.created,
+                release: row.release, path: paths[row.number].map(SaqlumeFolder.inHistory) ?? row.path, created: row.created,
                 closed: row.closed, commit: row.commit)
         }
         write("archive.jsonl", String(decoding: TrackerArchive(rows: old).rendered(), as: UTF8.self))
@@ -445,7 +445,7 @@ final class TrackerArchivingTests: XCTestCase {
         XCTAssertNil(row.stage)
         XCTAssertEqual(row.entered, [])
         XCTAssertEqual(row.skipped, [])
-        XCTAssertEqual(row.path, "1-elsewhere")
+        XCTAssertEqual(row.folder, "1-elsewhere")
         XCTAssertEqual(index.archive?.row(2)?.cycle, Self.stages(.epic))
         XCTAssertEqual(commitCount(), commits + 1)
 
@@ -527,7 +527,7 @@ final class TrackerArchivingTests: XCTestCase {
         XCTAssertNil(epic.epic)
         XCTAssertEqual(task.status, .done)
         XCTAssertEqual(task.epic, 1)
-        XCTAssertEqual(task.path, "1-tracker/2-review-me")
+        XCTAssertEqual(task.folder, "1-tracker/2-review-me")
         XCTAssertEqual(task.closed, epic.closed)
         XCTAssertEqual(task.commit, epic.commit)
         let snapshot = try XCTUnwrap(show(task.commit, "1-tracker/2-review-me/task.md"))
@@ -656,7 +656,7 @@ final class TrackerArchivingTests: XCTestCase {
         await desk.setHooks(
             .init(
                 beforeArchiveCommit: { _, _ in
-                    FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+                    FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
                 },
                 leavesCutShort: { _, _ in true }))
 
@@ -670,7 +670,7 @@ final class TrackerArchivingTests: XCTestCase {
         XCTAssertFalse(exists("1-mini-map"))
         XCTAssertEqual(subjects(1), ["Close task 1: Mini map"])
         assertNumberInExactlyOnePlace([1])
-        try fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
 
         let index = await makeDesk().listing().index
 
@@ -696,7 +696,7 @@ final class TrackerArchivingTests: XCTestCase {
         let tracker = self.tracker
         await desk.setHooks(
             .init(beforeArchiveCommit: { _, _ in
-                FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+                FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
             }))
 
         let refused = await refusal { try await desk.apply(.setStatus(number: 1, status: .done)) }
@@ -707,7 +707,7 @@ final class TrackerArchivingTests: XCTestCase {
         XCTAssertEqual(rows(), [])
         XCTAssertTrue(read("1-mini-map/task.md")?.contains("status: done\n") == true)
         assertNumberInExactlyOnePlace([1])
-        try fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
     }
 
     /// A crash as above, then someone else's row in the index and a file
@@ -721,11 +721,11 @@ final class TrackerArchivingTests: XCTestCase {
         await desk.setHooks(
             .init(
                 beforeArchiveCommit: { _, _ in
-                    FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+                    FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
                 },
                 leavesCutShort: { _, _ in true }))
         _ = await refusal { try await desk.apply(.setStatus(number: 1, status: .done)) }
-        try fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         let foreign =
             "{\"number\":99,\"kind\":\"task\",\"status\":\"done\",\"title\":\"Foreign\",\"epic\":null,"
             + "\"path\":\"99-foreign\",\"created\":null,\"closed\":null,"
@@ -760,7 +760,7 @@ final class TrackerArchivingTests: XCTestCase {
             let text = try XCTUnwrap(read(folder + "/task.md"))
             write(folder + "/task.md", text.replacingOccurrences(of: "status: open\n", with: "status: done\n"))
         }
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         let once = Once()
         let stopped = Once()
         await desk.setHooks(
@@ -814,11 +814,11 @@ final class TrackerArchivingTests: XCTestCase {
         await desk.setHooks(
             .init(
                 beforeArchiveCommit: { _, _ in
-                    FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+                    FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
                 },
                 leavesCutShort: { _, _ in true }))
         _ = await refusal { try await desk.apply(.setStatus(number: 1, status: .done)) }
-        try fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         try fm.removeItem(atPath: tracker + "/2-live/notes.txt")
         let edited = try XCTUnwrap(read("2-live/task.md")) + "Edited while the helper was down.\n"
         write("2-live/task.md", edited)
@@ -979,7 +979,7 @@ final class TrackerArchivingTests: XCTestCase {
 
         XCTAssertNil(index.item(2))
         let row = try XCTUnwrap(index.archive?.row(2))
-        XCTAssertEqual(row.path, "1-epic/2-finished")
+        XCTAssertEqual(row.folder, "1-epic/2-finished")
         let snapshot = try XCTUnwrap(show(row.commit, "1-epic/2-finished/task.md"))
         XCTAssertTrue(snapshot.contains("done by A"), snapshot)
         XCTAssertFalse(snapshot.contains("session:"), snapshot)
@@ -1840,11 +1840,11 @@ extension TrackerArchivingTests {
     /// commits it, in this helper and in a new one.
     func testAForgetGitRefusedIsCommittedLater() async throws {
         for restart in [false, true] {
-            try? fm.removeItem(atPath: tracker)
+            try? fm.removeItem(atPath: tracker.parentPath)
             let desk = try await createdDesk()
             try await addTask(desk, "One")
             _ = try await desk.apply(.setStatus(number: 1, status: .done))
-            let lock = tracker + "/.git/index.lock"
+            let lock = tracker.parentPath + "/.git/index.lock"
             fm.createFile(atPath: lock, contents: Data())
 
             let refused = await refusal { try await desk.apply(.forget(number: 1, withTasks: false)) }
@@ -1869,7 +1869,7 @@ extension TrackerArchivingTests {
         let desk = try await createdDesk()
         try await addTask(desk, "One")
         _ = try await desk.apply(.setStatus(number: 1, status: .done))
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         fm.createFile(atPath: lock, contents: Data())
 
         let refused = await refusal { try await desk.apply(.reopen(number: 1)) }
@@ -1905,7 +1905,7 @@ extension TrackerArchivingTests {
         }
     }
 
-    /// Every name an archiving left in `.tracker`: folders aside, their
+    /// Every name an archiving left in `.saqlume/tracker`: folders aside, their
     /// `.place` files and the folders their files go through.
     private func asideNames() -> [String] {
         ((try? fm.contentsOfDirectory(atPath: tracker)) ?? []).filter { $0.hasPrefix(".archiving-") }.sorted()
@@ -1913,7 +1913,7 @@ extension TrackerArchivingTests {
 
     private func inode(_ relative: String) -> UInt64 {
         var info = stat()
-        return lstat(tracker + "/" + relative, &info) == 0 ? UInt64(info.st_ino) : 0
+        return lstat(place(relative, in: tracker), &info) == 0 ? UInt64(info.st_ino) : 0
     }
 
     /// A folder whose `.gitattributes` makes its blobs unlike its bytes
@@ -2074,7 +2074,7 @@ extension TrackerArchivingTests {
         try await addTask(desk, "A")
         try await addTask(desk, "B")
         try await addTask(desk, "C")
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         fm.createFile(atPath: lock, contents: Data())
         let refused = await refusal { try await desk.apply(.setStatus(number: 1, status: .done, workflow: Self.noReleases)) }
         guard case .gitFailed = refused else {
@@ -2104,7 +2104,7 @@ extension TrackerArchivingTests {
         try await addTask(desk, "A")
         try await addTask(desk, "B")
         try await addTask(desk, "C")
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         fm.createFile(atPath: lock, contents: Data())
         let refused = await refusal { try await desk.apply(.setStatus(number: 1, status: .done, workflow: Self.noReleases)) }
         guard case .gitFailed = refused else {
@@ -2159,12 +2159,12 @@ extension TrackerArchivingTests {
     /// out once.
     func testANumberLostBeforeAReadingIsNotGivenAgainAfterARestart() async throws {
         for lost in [nil, "abc\n", ""] as [String?] {
-            try? fm.removeItem(atPath: tracker)
+            try? fm.removeItem(atPath: tracker.parentPath)
             let desk = try await createdDesk()
             try await addTask(desk, "A")
             try await addTask(desk, "B")
             try await addTask(desk, "C")
-            let lock = tracker + "/.git/index.lock"
+            let lock = tracker.parentPath + "/.git/index.lock"
             fm.createFile(atPath: lock, contents: Data())
             let refused = await refusal { try await desk.apply(.setStatus(number: 1, status: .done, workflow: Self.noReleases)) }
             guard case .gitFailed = refused else {
@@ -2452,7 +2452,7 @@ extension TrackerArchivingTests {
         try fm.removeItem(atPath: tracker + "/half")
         XCTAssertEqual(git(["read-tree", closed.commit]).status, 0)
         for file in ["1-one/task.md.sb-0123abcd-AbC123", "1-one/assets/img.png.sb-0123abcd-AbC123"] {
-            XCTAssertEqual(git(["update-index", "--add", "--cacheinfo", "100644,\(blob),\(file)"]).status, 0)
+            XCTAssertEqual(git(["update-index", "--add", "--cacheinfo", "100644,\(blob),tracker/\(file)"]).status, 0)
         }
         let tree = git(["write-tree"]).output
         let older = git(["commit-tree", tree, "-p", closed.commit, "-m", "An older snapshot"]).output
@@ -3704,11 +3704,11 @@ extension TrackerArchivingTests {
         await desk.setHooks(
             .init(
                 beforeArchiveCommit: { _, _ in
-                    FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+                    FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
                 },
                 leavesCutShort: { _, _ in true }))
         _ = await refusal { try await desk.apply(.setStatus(number: 1, status: .done)) }
-        try fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         write(".archiving-personal.md", "mine\n")
 
         _ = await makeDesk().listing()
@@ -3728,7 +3728,7 @@ extension TrackerArchivingTests {
     /// Cuts the closing of `number` short after its folders went, the index
     /// written and not committed.
     private func cutShort(_ desk: TrackerDesk, _ number: Int) async throws {
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         await desk.setHooks(
             .init(
                 beforeArchiveCommit: { _, _ in
@@ -4736,7 +4736,7 @@ extension TrackerArchivingTests {
         try fm.removeItem(atPath: tracker + "/double")
         XCTAssertEqual(git(["read-tree", closed.commit]).status, 0)
         for file in ["1-one/._task.md", "1-one/assets/._img.png"] {
-            XCTAssertEqual(git(["update-index", "--add", "--cacheinfo", "100644,\(blob),\(file)"]).status, 0)
+            XCTAssertEqual(git(["update-index", "--add", "--cacheinfo", "100644,\(blob),tracker/\(file)"]).status, 0)
         }
         let tree = git(["write-tree"]).output
         let older = git(["commit-tree", tree, "-p", closed.commit, "-m", "An older snapshot"]).output

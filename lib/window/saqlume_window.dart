@@ -77,25 +77,31 @@ import '../panel/blocks/agents_block.dart'
         showsInCentre;
 import '../panel/blocks/git_block.dart' show gitFolderOf, mainFilesBeside;
 import '../panel/blocks/queues_block.dart' show commandsWaitingIn;
+import '../panel/blocks/saqlume_git_note.dart';
 import '../panel/blocks/session_sections.dart';
 import '../panel/blocks/tracker_routine_block.dart'
     show routinesWaitingForOwner;
 import '../panel/compact_block.dart' show panelSidePadding, quietedFurther;
 import '../panel/compact_panel.dart';
-import '../panel/git_ignore_line.dart';
 import '../panel/panel_host.dart';
-import '../project/git_ignore_offers.dart';
 import '../project/git_presence.dart';
 import '../project/git_watch.dart';
+import '../project/saqlume_folder.dart';
 import '../project/watched_file.dart';
 import '../shared/dialogs/show_session_dialog.dart';
 import '../shared/open_menus.dart';
 import '../shared/path_names.dart';
+import '../shared/row_parts.dart' show BlockNote;
 import '../shared/side_divider.dart';
 import '../shared/window_measure.dart' show measuredTheme;
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
-    show isChangesTab, isTrackerTab, trackerChangesTabOf, trackerTabOf;
+    show
+        TrackerGitState,
+        isChangesTab,
+        isTrackerTab,
+        trackerChangesTabOf,
+        trackerTabOf;
 import '../tracker/tracker_offers.dart'
     show TrackerImportRefused, trackerRefusalSaid;
 import '../tracker/tracker_remove.dart';
@@ -118,6 +124,7 @@ import 'old_versions_strip.dart';
 import 'panel_tab.dart';
 import 'quit_plaque.dart';
 import 'recent_stops.dart';
+import 'routines_tab_offer.dart';
 import 'run_session_teller.dart';
 import 'session_ender.dart';
 import 'session_opening.dart';
@@ -153,7 +160,7 @@ class SaqlumeWindow extends StatefulWidget {
     required this.bottoms,
     required this.shownProject,
     required this.watchedFiles,
-    required this.gitIgnore,
+    required this.untrack,
     required this.launches,
     required this.chooseFolder,
     this.watchGit,
@@ -189,7 +196,7 @@ class SaqlumeWindow extends StatefulWidget {
   /// The task files the consoles show, written at Cmd-Q.
   final ShownProject shownProject;
   final WatchedFiles watchedFiles;
-  final GitIgnoreOffers gitIgnore;
+  final SaqlumeFolderUntracker untrack;
 
   /// What a new session is launched with and remembered by, and how it
   /// asks for a folder.
@@ -259,6 +266,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _rowLeaves,
     _ender.of,
     (folder) => widget.window.showFileTab(projectPageKey(folder), null),
+    (project) => _showBefore(leaving: _centrePlace, project: project),
   );
 
   /// Follows the checkout of the console the centre shows, for the number on
@@ -444,6 +452,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// [TrackerBook.watch], once each.
   final _trackersWatched = <String>{};
 
+  /// The projects shown while they had no `.saqlume`.
+  final _seenHomeless = <String>{};
+
   /// Keeps the tracker of the project shown current. After the frame if one
   /// is being built, as [_followPlace] does.
   void _watchTracker() {
@@ -455,11 +466,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       return;
     }
     final project = widget.shownProject.project;
-    if (project != null &&
-        _tracker.hasFolder(project) &&
-        _trackersWatched.add(project)) {
-      unawaited(_tracker.watch(project));
+    if (project == null) return;
+    if (!_tracker.hasHome(project)) {
+      _seenHomeless.add(project);
+      return;
     }
+    // Its saving followed a folder that was not there, and heard nothing.
+    if (_seenHomeless.remove(project)) {
+      unawaited(widget.trackerSaving?.refresh(project));
+    }
+    if (_trackersWatched.add(project)) unawaited(_tracker.watch(project));
   }
 
   /// Control-Tab's order of what the centre has shown: see [RecentStops].
@@ -671,6 +687,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       ..addListener(_tellTrackerMenu)
       // A tracker made or removed: its tab holds blocks, or none.
       ..addListener(_followPlace)
+      // A session made the first routine of the project shown.
+      ..addListener(_watchTracker)
       ..addListener(_announceStageStops)
       ..addListener(_keepStops)
       ..addListener(_ender.follow);
@@ -774,6 +792,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tracker
       ..removeListener(_tellTrackerMenu)
       ..removeListener(_followPlace)
+      ..removeListener(_watchTracker)
       ..removeListener(_announceStageStops)
       ..removeListener(_keepStops)
       ..removeListener(_ender.follow);
@@ -920,7 +939,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // On a tracker's tab of a row that has left, the centre goes with the
     // tab to its place (task 234): the viewer of a job «Удалить» deletes
     // may end before Claude Code says it did. One «Удалить» is deleting
-    // leaves the page of its project, as the answer would (task 342).
+    // leaves the page of its project with nothing before it, as the answer
+    // would (task 637).
     if (widget.consoles.takeShownLeft() &&
         widget.controller.centreHoldsConsole) {
       final job = widget.controller.centreJob;
@@ -934,21 +954,24 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           widget.controller.centreConsole.job,
           job,
         ].nonNulls.map(_host.removingIn).nonNulls.firstOrNull;
-        if (removing != null) {
-          _host.showProject(removing);
-        } else {
-          _showBefore(leaving: job == null ? null : ConsoleStop(job));
-        }
+        _showBefore(
+          leaving: job == null ? null : ConsoleStop(job),
+          project: removing,
+        );
       }
     }
     _letCodexGo();
     _watchCodex();
     _tellCodexIn();
     // The terminal in the centre closed, by its «×» or its shell's `exit`:
-    // the centre goes back to what it showed before it.
+    // the centre goes back to what it showed before it, and by the stack
+    // when that was a session deleted since (the review of task 637).
     if (widget.controller.centreTerminal case final id?
         when widget.consoles.terminal(id) == null) {
-      if (widget.controller.terminalClosed(id) case final job?) {
+      final over = widget.controller.terminalOver;
+      if (over != null && _host.hasRemoved(over)) {
+        _showBefore(leaving: TerminalStop(id));
+      } else if (widget.controller.terminalClosed(id) case final job?) {
         widget.consoles.open(job);
       }
     }
@@ -1031,7 +1054,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       place,
       blocks: _blocksPlaceOf(place),
       missing: {
-        if (project == null || !_tracker.hasFolder(place)) TabNeed.tracker,
+        if (project == null || !_tracker.hasFolder(place)) ...[
+          TabNeed.tracker,
+          if (project == null || !_tracker.hasRoutines(place)) TabNeed.routines,
+        ],
         if (!_repository.found) TabNeed.repository,
       },
       changes: _shownChanges(),
@@ -1725,23 +1751,66 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// The session in the centre ended, [leaving] its stop: the centre shows
   /// the latest stop of Control-Tab's of another place that is still open,
-  /// «Overview» when there is none. «при закрытии сессии открывай окно из
-  /// стека, а не Обзор, как сейчас» (the owner, task 166, 2026-12-07).
-  void _showBefore({CentreStop? leaving}) {
-    _restopUnturned();
-    final open = _openStops;
-    final before = _recent.order
-        .where(
-          (stop) =>
-              (leaving == null || !stop.samePlace(leaving)) &&
-              open.contains(stop),
-        )
-        .firstOrNull;
-    if (before == null) {
-      widget.controller.openSection(DashboardSection.overview);
-    } else {
+  /// the page of [project] when there is none, «Overview» with no project.
+  /// «при закрытии сессии открывай окно из стека, а не Обзор, как сейчас»
+  /// (the owner, task 166, 2026-12-07); of a session deleted too, «и при
+  /// закрытии сессии тоже хочу возвращаться назад по стеку Ctrl-Tab» (task
+  /// 637). A tab the session left behind ([_leftBehind]) is no other place.
+  void _showBefore({CentreStop? leaving, String? project}) {
+    final behind = {..._leftBehind};
+    _leftBehind.clear();
+    final before = _stopBefore(
+      _openStops,
+      but: (stop) =>
+          leaving != null && stop.samePlace(leaving) || behind.contains(stop),
+    );
+    if (before != null) {
       _showStop(before);
+    } else if (project != null) {
+      _host.showProject(project);
+    } else {
+      widget.controller.openSection(DashboardSection.overview);
     }
+  }
+
+  /// The latest stop of Control-Tab's among [open], [but] those it names and
+  /// a session deleted: its console stands while the terminal under it runs
+  /// a command, and Control-Tab alone leads to it.
+  CentreStop? _stopBefore(
+    List<CentreStop> open, {
+    required bool Function(CentreStop stop) but,
+  }) {
+    _restopUnturned();
+    return _recent.order
+        .where((stop) => !but(stop) && !_deleted(stop) && open.contains(stop))
+        .firstOrNull;
+  }
+
+  /// Whether [stop] is of a session «Удалить» took.
+  bool _deleted(CentreStop stop) =>
+      stop is ConsoleStop && _host.hasRemoved(stop.job);
+
+  /// The stops of the tabs [_rowLeaves] took from a session gone to their
+  /// places, never shown there: they keep its turn in Control-Tab's order
+  /// (task 234), and the centre leaving that session does not go back to
+  /// them ([_showBefore]).
+  final _leftBehind = <CentreStop>{};
+
+  /// Where the centre goes from the item's tab [path] of the row [key] as
+  /// the owner closes it: the stop shown before it, on any tab of any place
+  /// (task 637: «я хочу вернуть обратно, откуда открыл»). A session the
+  /// owner does not watch too, which Control-Tab passes by: the tab may have
+  /// been opened from it. Null when the centre shows another tab, or has
+  /// shown nothing else that is still there.
+  CentreWayBack? _wayBack(String key, String path) {
+    final here = _centreStop;
+    if (here == null || here.tab != path || _tabsKeyOf(here.place) != key) {
+      return null;
+    }
+    final before = _stopBefore(_standingStops, but: (stop) => stop == here);
+    return before == null
+        ? null
+        : (here: before.samePlace(here), show: () => _showStop(before));
   }
 
   /// The window's watch over the keys, before whoever has them: Control let
@@ -3071,13 +3140,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
-  /// Over the blocks of [tab], the Tracker or the Routines, that not every
-  /// task of the file came over into the tracker just made, when the Backlog
-  /// does not say it there: it is on another tab, or stands folded, and a
-  /// folded block has no lines (the review of task 588's design). Under the
-  /// button that made the tracker the words would be gone with it
-  /// ([TrackerTabOffer]).
-  Widget _importRefused(PanelTab tab) => ListenableBuilder(
+  /// What is said over the blocks of [tab], one of those of `.saqlume`.
+  Widget _saidOver(PanelTab tab) => ListenableBuilder(
     listenable: Listenable.merge([
       _tracker,
       _git,
@@ -3086,73 +3150,72 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     ]),
     builder: (context, _) {
       final project = widget.shownProject.project;
-      final layout = widget.window.layout;
-      final refused =
-          project == null || layout.missing.contains(TabNeed.tracker)
-          ? null
-          : _tracker.problem(project);
-      if (refused is! TrackerImportRefused || _backlogOpen(layout, tab)) {
-        return const SizedBox.shrink();
-      }
-      final theme = Theme.of(context);
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(
-          panelSidePadding,
-          10,
-          panelSidePadding,
-          0,
-        ),
-        child: Text(
-          trackerRefusalSaid(AppLocalizations.of(context), refused),
-          key: const Key('tracker-tab-import-refused'),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.error,
-          ),
-        ),
+      if (project == null) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final note in [
+            if (tab != PanelTab.queues) ?_importRefused(context, project, tab),
+            ?_saqlumeInGit(context, project, tab),
+          ])
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                panelSidePadding,
+                10,
+                panelSidePadding,
+                0,
+              ),
+              child: note,
+            ),
+        ],
       );
     },
   );
 
-  /// Over the blocks of [tab], the Tracker or the Routines, the offer to put
-  /// the project's `.tracker` in `.gitignore`, when the Backlog does not make
-  /// it there ([_backlogOpen]): a project new to the window has the Backlog
-  /// as the fold of the builds before left it, and folded it hid the offer
-  /// (task 631).
-  Widget _ignoreOffer(PanelTab tab) => ListenableBuilder(
-    listenable: Listenable.merge([widget.gitIgnore, _git, widget.shownProject]),
-    // The answer alone is selected of the controller, and asked at its every
-    // word: that asks git again too, once its answer is old.
-    builder: (context, _) => AppScope.over(
-      widget.controller,
-      builder: (context) => AppSelector(
-        select: (_) => _ignoreOffered(tab),
-        builder: (context, folder) => folder == null
-            ? const SizedBox.shrink()
-            : Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  panelSidePadding,
-                  10,
-                  panelSidePadding,
-                  0,
-                ),
-                child: GitIgnoreLine(ignore: widget.gitIgnore, path: folder),
-              ),
-      ),
-    ),
-  );
-
-  /// The `.tracker` folder [_ignoreOffer] speaks of over [tab]; null for no
-  /// offer there.
-  String? _ignoreOffered(PanelTab tab) {
-    final project = widget.shownProject.project;
+  /// On the Tracker or the Routines, that not every task of the file came
+  /// over into the tracker just made, when the Backlog does not say it there:
+  /// it is on another tab, or stands folded, and a folded block has no lines
+  /// (the review of task 588's design). Under the button that made the tracker
+  /// the words would be gone with it ([TrackerTabOffer]).
+  Widget? _importRefused(BuildContext context, String project, PanelTab tab) {
     final layout = widget.window.layout;
-    if (project == null ||
-        layout.missing.contains(TabNeed.tracker) ||
-        _backlogOpen(layout, tab)) {
+    final refused = layout.missing.contains(TabNeed.tracker)
+        ? null
+        : _tracker.problem(project);
+    if (refused is! TrackerImportRefused || _backlogOpen(layout, tab)) {
       return null;
     }
-    final folder = '${projectOf(project)}/.tracker';
-    return widget.gitIgnore.offers(folder) ? folder : null;
+    final theme = Theme.of(context);
+    return Text(
+      trackerRefusalSaid(AppLocalizations.of(context), refused),
+      key: const Key('tracker-tab-import-refused'),
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: theme.colorScheme.error,
+      ),
+    );
+  }
+
+  /// That the git of [project] holds its `.saqlume`, with the button that
+  /// takes it out, or sees it and would take it. The first the Backlog says in
+  /// place of its rows, where it is.
+  Widget? _saqlumeInGit(BuildContext context, String project, PanelTab tab) {
+    final list = _tracker.list(project);
+    if (list == null) return null;
+    if (list.git == TrackerGitState.inProjectGit) {
+      final layout = widget.window.layout;
+      return !layout.missing.contains(TabNeed.tracker) &&
+              _backlogOpen(layout, tab)
+          ? null
+          : SaqlumeUntrackNote(
+              project: project,
+              tracker: _tracker,
+              untrack: widget.untrack,
+            );
+    }
+    return list.isSeenByGit
+        ? BlockNote(AppLocalizations.of(context)!.saqlumeSeenByGit)
+        : null;
   }
 
   /// Whether the Backlog shows its rows on [tab], as the panel draws it
@@ -3234,6 +3297,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// changes, takes the centre nowhere. Says whether the centre went with a
   /// tab.
   bool _rowLeaves(String key) {
+    _leftBehind.clear();
     final controller = widget.controller;
     final layout = widget.window.layout;
     final tabs = layout.fileTabs[key];
@@ -3270,6 +3334,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       if (there == null) continue;
       if (there is! ConsoleStop && there is! TerminalStop) {
         _pagesShown.add(there.place);
+      }
+      if (path != shown && !_recent.order.contains(there)) {
+        _leftBehind.add(there);
       }
       if (_stopAt(key, path) case final from?) _recent.moved(from, there);
     }
@@ -4471,10 +4538,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (memory.tab == PanelTab.health) ?_oldVersions(),
-                      if (memory.tab.need == TabNeed.tracker) ...[
-                        _importRefused(memory.tab),
-                        _ignoreOffer(memory.tab),
-                      ],
+                      if (memory.tab
+                          case PanelTab.tracker ||
+                              PanelTab.routines ||
+                              PanelTab.queues)
+                        _saidOver(memory.tab),
                       Expanded(
                         child: switch (memory.tab) {
                           PanelTab.changes => _changesList(),
@@ -4485,6 +4553,13 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                               controller: widget.controller,
                               tracker: _tracker,
                               repository: _repository,
+                            ),
+                          PanelTab.routines
+                              when !layout.takesBlocks(PanelTab.routines) =>
+                            RoutinesTabOffer(
+                              shown: widget.shownProject,
+                              tracker: _tracker,
+                              links: widget.links,
                             ),
                           final tab when !layout.takesBlocks(tab) =>
                             TrackerTabOffer(
@@ -4630,6 +4705,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           quitAsking: _quitAsking,
           onQuitGo: _goToQuitPlace,
           ender: _ender,
+          wayBack: _wayBack,
         ),
       ),
     );
@@ -4737,7 +4813,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       sources: (
         shown: widget.shownProject,
         window: widget.window,
-        ignore: widget.gitIgnore,
+        untrack: widget.untrack,
         links: widget.links,
         git: _git,
         repository: _repository,

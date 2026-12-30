@@ -17,7 +17,7 @@ import 'package:saqlume/panel/blocks/agent_marks.dart';
 import 'package:saqlume/panel/blocks/tracker_backlog_block.dart';
 import 'package:saqlume/panel/blocks/tracker_shelf_block.dart';
 import 'package:saqlume/panel/blocks/tracker_working_block.dart';
-import 'package:saqlume/project/git_ignore_offers.dart';
+import 'package:saqlume/project/saqlume_folder.dart';
 import 'package:saqlume/tracker/todo_file.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart';
@@ -58,7 +58,7 @@ void main() {
   late String name;
   late String file;
   late ShownProject shown;
-  late GitIgnoreOffers ignore;
+  late SaqlumeFolderUntracker untrack;
   late WindowController window;
 
   setUp(() {
@@ -69,13 +69,12 @@ void main() {
     shown = ShownProject();
     addTearDown(shown.dispose);
     // No git by default: a real one would answer on the real clock.
-    ignore = GitIgnoreOffers.off();
+    untrack = (_) async => false;
     window = WindowController(memory: ListMemory());
   });
 
   tearDown(() {
     window.dispose();
-    ignore.dispose();
     root.deleteSync(recursive: true);
   });
 
@@ -110,7 +109,7 @@ void main() {
         ? TrackerBacklogBlock(
             shown: shown,
             window: window,
-            ignore: ignore,
+            untrack: (project) => untrack(project),
             links: links,
             tracker: tracker,
             findImport: find,
@@ -293,10 +292,10 @@ void main() {
     'tags': ?tags,
   };
 
-  blockTest('a project with .tracker shows its rows, one without it the '
+  blockTest('a project with a tracker shows its rows, one without it the '
       'offer', (tester) async {
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final other = '$project/other';
     Directory('$other/.git').createSync(recursive: true);
     final (_, tracker, _) = await trackerOf(
@@ -331,7 +330,7 @@ void main() {
   blockTest("the backlog's ⋯ over a tracker has no Finder, workflow or "
       'delete', (tester) async {
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final (_, tracker, _) = await trackerOf(
       tester,
       project,
@@ -357,7 +356,7 @@ void main() {
 
   blockTest('tracker without helper says it needs the helper', (tester) async {
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final (controller, tracker, _) = await trackerOf(
       tester,
       project,
@@ -381,7 +380,7 @@ void main() {
     tester,
   ) async {
     final worktree = worktreeOf(project);
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final (_, tracker, helper) = await trackerOf(
       tester,
       project,
@@ -402,7 +401,7 @@ void main() {
         if (request.type.startsWith('tracker_')) request.payload['project'],
     };
     expect(asked, {project});
-    expect(Directory('$worktree/.tracker').existsSync(), isFalse);
+    expect(Directory('$worktree/.saqlume').existsSync(), isFalse);
   });
 
   /// The kinds of the changes the helper was asked for, in order.
@@ -437,7 +436,7 @@ void main() {
     ValueNotifier<bool>? fold,
   }) async {
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final (_, tracker, helper) = await trackerOf(
       tester,
       project,
@@ -641,7 +640,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(_en.trackerWorkingNoTracker), findsOneWidget);
 
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       await pumpBlock(tester, shelf: TrackerShelf.deferred);
       expect(find.text(_en.trackerNeedsHelper), findsOneWidget);
     });
@@ -742,12 +741,11 @@ void main() {
 
   blockTest("tracker in the project's git offers to untrack", (tester) async {
     final ran = <(List<String>, String)>[];
-    ignore.dispose();
-    ignore = GitIgnoreOffers(
+    untrack = (project) => untrackSaqlumeFolder(
+      project,
       findGit: () => 'git',
       runner: (_) => (arguments, {required folder}) async {
         ran.add((arguments, folder));
-        // Tracked by the project: git offers nothing to ignore.
         return ProcessResult(0, 0, '', '');
       },
     );
@@ -760,12 +758,12 @@ void main() {
     expect(find.text(words.trackerInProjectGit), findsOneWidget);
     expect(
       words.trackerInProjectGit,
-      "The .tracker folder is tracked by the project's git, and the tracker "
-      "keeps its own history. Untrack it in the project's git.",
+      "The .saqlume folder is tracked by the project's git, and it keeps its "
+      "own history. Untrack it in the project's git.",
     );
     expect(
       _ru.trackerInProjectGit,
-      'Папка .tracker лежит в git проекта, а трекер ведёт свою историю. '
+      'Папка .saqlume лежит в git проекта, а у неё своя история. '
       'Сними её с учёта в git проекта.',
     );
     expect(words.trackerUntrack, 'Untrack');
@@ -781,43 +779,39 @@ void main() {
     await settleIo(tester, () => listed() > before);
     await tester.pumpAndSettle();
 
-    final untrack = ['rm', '-r', '--cached', '-q', '.tracker'];
+    final asked = ['rm', '-r', '--cached', '-q', '.saqlume'];
     expect(
-      ran.where((run) => listEquals(run.$1, untrack) && run.$2 == project),
+      ran.where((run) => listEquals(run.$1, asked) && run.$2 == project),
       hasLength(1),
     );
-    const ignored = 'build/\n.tracker/\n';
+    // The project's own file is left as it is.
+    const ignored = 'build/\n';
     expect(File('$project/.gitignore').readAsStringSync(), ignored);
 
-    // Pressed again, the line is not written twice.
     await tester.tap(find.byKey(const Key('tracker-untrack')));
     await settleIo(
       tester,
-      () => ran.where((run) => listEquals(run.$1, untrack)).length == 2,
+      () => ran.where((run) => listEquals(run.$1, asked)).length == 2,
     );
     await tester.pumpAndSettle();
     expect(File('$project/.gitignore').readAsStringSync(), ignored);
   });
 
-  blockTest('untrack writes no second line and runs git once at a time', (
-    tester,
-  ) async {
+  blockTest('untrack runs git once at a time', (tester) async {
     final ran = <List<String>>[];
     final answer = Completer<ProcessResult>();
-    ignore.dispose();
-    ignore = GitIgnoreOffers(
+    untrack = (project) => untrackSaqlumeFolder(
+      project,
       findGit: () => 'git',
       runner: (_) => (arguments, {required folder}) {
         ran.add(arguments);
         return answer.future;
       },
     );
-    const ignored = 'build/\n.tracker/\n';
-    File('$project/.gitignore').writeAsStringSync(ignored);
     final helper = await trackerShown(tester, [
       task(1, 'Hidden'),
     ], git: 'in_project_git');
-    final untrack = ['rm', '-r', '--cached', '-q', '.tracker'];
+    final asked = ['rm', '-r', '--cached', '-q', '.saqlume'];
     int listed() => helper.requests
         .where((request) => request.type == 'tracker_list')
         .length;
@@ -828,7 +822,7 @@ void main() {
     await tester.tap(find.byKey(const Key('tracker-untrack')));
     await tester.pump();
     expect(
-      ran.where((run) => listEquals(run, untrack)),
+      ran.where((run) => listEquals(run, asked)),
       hasLength(1),
       reason: 'the second press waits for the first',
     );
@@ -837,12 +831,11 @@ void main() {
     // Untracked, the list is read again.
     await settleIo(tester, () => listed() > before);
     await tester.pumpAndSettle();
-    expect(File('$project/.gitignore').readAsStringSync(), ignored);
   });
 
   blockTest('untrack refused by git says so', (tester) async {
-    ignore.dispose();
-    ignore = GitIgnoreOffers(
+    untrack = (project) => untrackSaqlumeFolder(
+      project,
       findGit: () => 'git',
       runner: (_) =>
           (arguments, {required folder}) async =>
@@ -861,13 +854,11 @@ void main() {
     expect(find.text(words.trackerUntrackFailed), findsOneWidget);
     expect(
       words.trackerUntrackFailed,
-      'The .tracker folder was not untracked: git refused, or .gitignore '
-      'could not be written.',
+      'The .saqlume folder was not untracked: git refused.',
     );
     expect(
       _ru.trackerUntrackFailed,
-      'Папка .tracker не снята с учёта: git отказал или .gitignore не '
-      'записался.',
+      'Папка .saqlume не снята с учёта: git отказал.',
     );
     expect(File('$project/.gitignore').readAsStringSync(), 'build/\n');
   });
@@ -1256,45 +1247,9 @@ void main() {
     }
   });
 
-  blockTest('an unignored tracker offers .gitignore', (tester) async {
-    Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
-    var said = '?? .tracker/\n';
-    ignore.dispose();
-    ignore = GitIgnoreOffers(
-      findGit: () => 'git',
-      runner: (_) =>
-          (arguments, {required folder}) async => ProcessResult(
-            0,
-            0,
-            arguments.first == 'rev-parse' ? '$project\n\n' : said,
-            '',
-          ),
-    );
-    final (_, tracker, _) = await trackerOf(
-      tester,
-      project,
-      items: [task(1, 'A task')],
-    );
-    shown.show(project);
-    await pumpBlock(tester, tracker: tracker);
-    await tester.pumpAndSettle();
-    final offer = find.text('.tracker is neither in git nor in .gitignore');
-    expect(offer, findsOneWidget);
-    expect(find.text('A task'), findsOneWidget);
-
-    said = '!! .tracker/\n';
-    await tester.tap(find.byKey(const Key('git-ignore-add')));
-    await settleIo(tester, () => offer.evaluate().isEmpty);
-    await tester.pump();
-
-    expect(File('$project/.gitignore').readAsStringSync(), '/.tracker\n');
-    expect(offer, findsNothing);
-  });
-
   blockTest("a task's words open its tab beside the console", (tester) async {
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final (_, tracker, _) = await trackerOf(
       tester,
       project,
@@ -1335,7 +1290,7 @@ void main() {
     tester,
   ) async {
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final (_, tracker, _) = await trackerOf(
       tester,
       project,
@@ -1679,7 +1634,12 @@ void main() {
           'post',
           name: 'Post',
           fields: [
-            trackerFieldJson('day', 'date', name: 'День выхода', important: true),
+            trackerFieldJson(
+              'day',
+              'date',
+              name: 'День выхода',
+              important: true,
+            ),
             trackerFieldJson('time', 'text', name: 'Час'),
             trackerFieldJson('linkedin-day', 'date', name: 'День LinkedIn'),
           ],

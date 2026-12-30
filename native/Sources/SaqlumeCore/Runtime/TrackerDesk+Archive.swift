@@ -72,7 +72,7 @@ struct ArchivingStuck: Equatable {
 
 extension TrackerDesk {
     /// Readies the tracker, each step repeatable: git is there and the
-    /// project's own git does not track `.tracker` (1); the history is
+    /// project's own git does not track `.saqlume` (1); the history is
     /// started (2); `.last-number` is known (3); `archive.jsonl` is read (4);
     /// closed folders go into the archive (5, `finishArchiving`); a
     /// routine's `periodic.md` is renamed `routine.md` before that.
@@ -80,7 +80,7 @@ extension TrackerDesk {
     /// and again when the scan lost `.last-number` or the index file changed;
     /// step 5 also whenever the scan finds a closed folder, and the rest
     /// whenever a number is both live and in the index, or a commit is owed.
-    /// Without git, or with `.tracker` in the project's git, nothing is
+    /// Without git, or with `.saqlume` in the project's git, nothing is
     /// written: the tracker is read, and changes are refused (`apply`).
     /// What a change git refused left on disk, and on a helper's first
     /// preparation whatever is not committed, is committed last.
@@ -94,13 +94,16 @@ extension TrackerDesk {
             current.archiveWritable = true
             numberSeen = nil
         }
-        guard current.exists, current.git == .ok else { return }
+        if !current.hasHome { homePrepared = false }
+        guard current.hasHome, current.git == .ok else { return }
+        guard current.exists else { return try prepareHome() }
+        if !exclusionAsked || excluded == .seen { keepOutOfProjectGit() }
         // A reading prepares without a scan, and what it commits takes the
         // file as it is: one lowered since the last scan goes back up first.
         if keepNumberSeen(TrackerScan.readLastNumber(root)) { current = scanned() }
         // A file that could not go back before tries again, and is read.
         if retryLeftAside() { current = scanned() }
-        let ready = prepared && current.lastNumber != nil && exists(absolute(".git")) && archiveIsAsSeen()
+        let ready = prepared && current.lastNumber != nil && exists(history.path + "/.git") && archiveIsAsSeen()
         if ready, unsaved == nil, pendingSets().isEmpty, !hasTwins(), owedHandOvers.isEmpty,
             !hasFormerRoutines(), !hasRoutinesToArchive()
         { return }
@@ -111,7 +114,7 @@ extension TrackerDesk {
         let kept =
             ready
             ? nil
-            : TrackerHistory.show(root, revision: "HEAD", path: TrackerScan.lastNumberFile)
+            : TrackerHistory.show(history, revision: "HEAD", path: Self.inHistory(TrackerScan.lastNumberFile))
                 .flatMap { TrackerScan.parseLastNumber(String(decoding: $0, as: UTF8.self)) }
         // Before anything commits: a reopen's unpacked snapshot is no one's;
         // a folder an archiving moved aside is someone's, and comes back.
@@ -151,6 +154,29 @@ extension TrackerDesk {
         commitUnsaved()
         // A `/clear` made while the project was not there, before anything
         // reads or changes the tracker back (`owe(handOvers:)`).
+        try settleOwedHandOvers()
+        homePrepared = true
+    }
+
+    /// Readies a `.saqlume` without a tracker for its routines (task 616),
+    /// as `prepare` does with one: what a reopen cut short left goes, closed
+    /// routines go into their archive, and what is not committed is. A
+    /// folder with no history and no routine in it is the owner's own, and
+    /// nothing is written into it.
+    private func prepareHome() throws {
+        let began = exists(history.path + "/.git")
+        guard began || !current.routines.live.isEmpty else { return }
+        if !exclusionAsked || excluded == .seen { keepOutOfProjectGit() }
+        if homePrepared, began, unsaved == nil, owedHandOvers.isEmpty, !hasRoutinesToArchive() { return }
+        removeReopenLeftovers()
+        if !TrackerHistory.hasCommits(history) {
+            try startTrackerHistory()
+            current = scanned()
+        }
+        if !homePrepared { unsaved = unsaved ?? Self.leftUncommitted }
+        homePrepared = true
+        finishRoutineArchiving()
+        commitUnsaved()
         try settleOwedHandOvers()
     }
 
@@ -208,8 +234,8 @@ extension TrackerDesk {
         // Asked once per desk, until the tracker is ready; a tracker the
         // project's git took is asked again on every reading, so that
         // untracking it is seen without a restart.
-        let ask = !prepared || current.git == .inProjectGit
-        if ask, current.exists, TrackerHistory.isTrackedByProject(project) {
+        let ask = !(current.exists ? prepared : homePrepared) || current.git == .inProjectGit
+        if ask, current.hasHome, TrackerHistory.isTrackedByProject(project) {
             return .inProjectGit
         }
         return .ok
@@ -219,9 +245,9 @@ extension TrackerDesk {
     /// index first, so the first commit holds them (the number is the
     /// highest the scan sees: folders, links and the file).
     private func startHistory() throws {
-        guard !TrackerHistory.hasCommits(root) else {
+        guard !TrackerHistory.hasCommits(history) else {
             // The Finder's files an older build committed leave it.
-            TrackerHistory.untrackFinderFiles(root)
+            TrackerHistory.untrackFinderFiles(history)
             return
         }
         if current.lastNumber != current.highestNumber {
@@ -296,7 +322,7 @@ extension TrackerDesk {
             return
         }
         let name = TrackerArchive.fileName
-        let log = TrackerHistory.fileLog(root, path: name)
+        let log = TrackerHistory.fileLog(history, path: Self.inHistory(name))
         if bytes == nil, log.isEmpty {
             // An old tracker's first preparation, its history begun by the
             // previous version: that wrote `.last-number` only when it
@@ -308,7 +334,7 @@ extension TrackerDesk {
             return
         }
         for revision in ["HEAD"] + log {
-            guard let data = TrackerHistory.show(root, revision: revision, path: name),
+            guard let data = TrackerHistory.show(history, revision: revision, path: Self.inHistory(name)),
                 let found = TrackerArchive.parse(data)
             else { continue }
             try writeArchive(found, message: "Restore the archive index")
@@ -489,7 +515,7 @@ extension TrackerDesk {
         // A name changed only in case, which git does not see on a volume
         // blind to case, goes into the snapshot by its new spelling (offers
         // 16 and 17 of task 174).
-        try TrackerHistory.respell(root, folders: folders)
+        try TrackerHistory.respell(history, folders: folders.map(Self.inHistory))
         var snapshot = ""
         var taken: [TrackerItem] = []
         do {
@@ -545,7 +571,8 @@ extension TrackerDesk {
         // would only touch the folder and the index for nothing.
         var held: [String: TrackerFolderContent] = [:]
         for item in outermost {
-            let content = try TrackerFolderContent.inCommit(root: root, commit: snapshot, folder: item.folder)
+            let content = try TrackerFolderContent.inCommit(
+                root: history, commit: snapshot, folder: Self.inHistory(item.folder))
             if let nested = content.repositories.first {
                 stick(
                     item.folder,
@@ -626,7 +653,7 @@ extension TrackerDesk {
             for item in outermost where !stopped {
                 do {
                     try TrackerHistory.restoreMissing(
-                        root, folder: item.folder, only: archivingTaken[item.folder], modes: modes(in: item.folder),
+                        history, folder: Self.inHistory(item.folder), only: archivingTaken[item.folder], modes: modes(in: item.folder),
                         rescuing: true)
                 } catch let restoring {
                     restored = false
@@ -651,7 +678,7 @@ extension TrackerDesk {
             // 6; offers 16 and 17 of task 174).
             if restored {
                 do {
-                    try TrackerHistory.restore(root, paths: [TrackerArchive.fileName])
+                    try TrackerHistory.restore(history, paths: [Self.inHistory(TrackerArchive.fileName)])
                 } catch let restoring {
                     restored = false
                     Self.log.error(
@@ -675,7 +702,7 @@ extension TrackerDesk {
         return TrackerArchived(items: taken, rows: rows)
     }
 
-    /// The hidden name, in `.tracker`, a folder going into the archive is
+    /// The hidden name, in `.saqlume/tracker`, a folder going into the archive is
     /// moved aside to: `.archiving-<number>-<random>`, short and never one
     /// already there, so that nothing left by an earlier archiving stands
     /// in its way. A dot name, which the scan does not read. Beside it,
@@ -795,7 +822,7 @@ extension TrackerDesk {
         let modes = modes(in: folder)
         do {
             try TrackerHistory.restoreMissing(
-                root, folder: folder, into: absolute(asideName), only: lastTaken, modes: modes, rescuing: true)
+                history, folder: Self.inHistory(folder), into: absolute(asideName), only: lastTaken, modes: modes, rescuing: true)
         } catch {
             Self.log.error(
                 "\(asideName, privacy: .public) did not get back what went of it: \(String(describing: error), privacy: .public)"
@@ -849,7 +876,7 @@ extension TrackerDesk {
         }
         do {
             try TrackerHistory.restoreMissing(
-                root, folder: fields[1], into: absolute(aside), only: only, revision: fields[0], modes: modes,
+                history, folder: Self.inHistory(fields[1]), into: absolute(aside), only: only, revision: fields[0], modes: modes,
                 rescuing: true)
             unlink(absolute(name))
         } catch {
@@ -1124,7 +1151,7 @@ extension TrackerDesk {
         for (path, mode) in walk.taken.modes where path.hasPrefix(inner) { modes[String(path.dropFirst(inner.count))] = mode }
         do {
             try TrackerHistory.restoreMissing(
-                root, folder: folder, into: directory, only: Set(taken.map { String($0.dropFirst(inner.count)) }),
+                history, folder: Self.inHistory(folder), into: directory, only: Set(taken.map { String($0.dropFirst(inner.count)) }),
                 modes: modes)
         } catch {
             Self.log.error(
@@ -1517,13 +1544,13 @@ extension TrackerDesk {
                 && !folders.contains { folder.hasPrefix($0 + "/") }
         }
         guard let outer else { return Self.incomplete(dirty) }
-        if TrackerHistory.holdsIgnored(root, path: dirty) {
+        if TrackerHistory.holdsIgnored(history, path: Self.inHistory(dirty)) {
             stick(outer, why: nil, seen: seen[outer])
         } else {
             // Git failing to say is a refusal, not a hold (round 8,
             // finding 3).
             let clean: Bool
-            do { clean = try TrackerHistory.isClean(root, path: dirty) } catch { return error }
+            do { clean = try TrackerHistory.isClean(history, path: Self.inHistory(dirty)) } catch { return error }
             // Not whole after two commits and as it was seen: git cannot
             // take something in it (a repository of its own with a changed
             // file). Tried again once it changes, not on every read (round
@@ -1548,7 +1575,7 @@ extension TrackerDesk {
 
     /// The first of `folders` that is not as `HEAD` has it.
     private func firstUnclean(_ folders: [String]) throws -> String? {
-        for folder in folders where !(try TrackerHistory.isClean(root, path: folder)) {
+        for folder in folders where !(try TrackerHistory.isClean(history, path: Self.inHistory(folder))) {
             return folder
         }
         return nil
@@ -1572,7 +1599,7 @@ extension TrackerDesk {
             number: item.number, kind: kind,
             status: ownCycle ? .closed : dropped ? .dropped : .done,
             title: item.title, epic: ownCycle ? nil : item.epic,
-            release: ownCycle ? nil : item.release, path: item.folder,
+            release: ownCycle ? nil : item.release, path: Self.inHistory(item.folder),
             created: item.created, closed: item.closed, commit: commit)
         row.type = ownCycle ? nil : item.type
         if !ownCycle { row.alsoIn = item.alsoIn ?? [] }
@@ -1678,7 +1705,7 @@ extension TrackerDesk {
             // before task 393 need not be.
             case .routine: RoutineFormat.file
             }
-        guard let data = TrackerHistory.show(root, revision: row.commit, path: row.path + "/" + file) else {
+        guard let data = TrackerHistory.show(history, revision: row.commit, path: row.path.appending(file)) else {
             return nil
         }
         return TrackerFormat.parse(String(decoding: data, as: UTF8.self))
@@ -1704,7 +1731,7 @@ extension TrackerDesk {
     // MARK: Reopen and forget
 
     /// The folder a reopen unpacks item `number`'s snapshot into, inside
-    /// `.tracker`: a dot name, which the scan does not read.
+    /// `.saqlume/tracker`: a dot name, which the scan does not read.
     static func reopenTemporary(_ number: Int) -> String { reopenPrefix + String(number) }
 
     private static let reopenPrefix = ".reopen-"
@@ -1728,9 +1755,9 @@ extension TrackerDesk {
         if current.item(number) != nil {
             throw TrackerRefusal.writeFailed("item \(number) is in the list already")
         }
-        guard TrackerHistory.hasCommit(root, row.commit) else { throw TrackerRefusal.snapshotLost(number) }
+        guard TrackerHistory.hasCommit(history, row.commit) else { throw TrackerRefusal.snapshotLost(number) }
         let epic = row.epic.flatMap { current.item($0) }.flatMap { $0.isEpic && !$0.duplicate ? $0 : nil }
-        let name = Self.name(of: row.path)
+        let name = Self.name(of: row.folder)
         // A folder the scan would not read as this item would lose its number.
         guard TrackerFolderName(name)?.number == number else {
             throw TrackerRefusal.writeFailed("the archive keeps item \(number) at \(row.path), not a folder of it")
@@ -1742,7 +1769,7 @@ extension TrackerDesk {
         removeTemporary(temp)
         defer { removeTemporary(temp) }
         try unpack(row, into: temp)
-        let folder = temp + "/" + row.path
+        let folder = temp + "/" + row.path.text
         if row.kind == .epic { try dropTaskFolders(in: folder) }
         dropAtomicWriteFiles(in: folder)
         let place = try placement(in: siblings(epic: epic?.number), after: nil, atEnd: true)
@@ -1794,7 +1821,7 @@ extension TrackerDesk {
         } catch {
             throw TrackerRefusal.writeFailed("could not create \(temp)")
         }
-        try TrackerHistory.unpack(row, root: root, into: path)
+        try TrackerHistory.unpack(row, root: history, into: path)
     }
 
     /// An epic comes back alone: the folders of its tasks, and the links
@@ -1900,10 +1927,14 @@ extension TrackerDesk {
     private func removeReopenLeftovers() {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
         for name in names where name.hasPrefix(Self.reopenPrefix) { removeTemporary(name) }
+        let routines = (try? FileManager.default.contentsOfDirectory(atPath: absolute(RoutineScan.folderName))) ?? []
+        for name in routines where name.hasPrefix(Self.reopenPrefix) {
+            removeTemporary(RoutineScan.folderName + "/" + name)
+        }
         // A rollback's files laid out from `HEAD`, left by a stop: copies,
         // in the history's own folder for them (round 2, 3 and 4, finding
         // 3 and 5).
-        for path in TrackerHistory.stagingLeftovers(root) {
+        for path in TrackerHistory.stagingLeftovers(history) {
             do {
                 try FileManager.default.removeItem(atPath: path)
             } catch {
@@ -1935,7 +1966,7 @@ extension TrackerDesk {
             if removedFolders.contains(where: { item.folder.hasPrefix($0 + "/") }) { continue }
             let part: Bool
             do {
-                let held = try TrackerFolderContent.inCommit(root: root, commit: row.commit, folder: row.path)
+                let held = try TrackerFolderContent.inCommit(root: history, commit: row.commit, folder: row.path)
                 // A folder that cannot be read says nothing: the reopen is
                 // not finished on its account.
                 guard
@@ -2033,22 +2064,26 @@ extension TrackerDesk {
     private func settleArchiving() throws {
         unlink(absolute(Self.indexTemporary))
         let asked = TrackerHistory.run(
-            ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"], root: root)
+            ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"], root: history)
         guard asked.status == 0 else { return }
         let changes = asked.output.split(separator: 0).compactMap { entry -> Change? in
             let line = String(decoding: entry, as: UTF8.self)
             guard line.count > 3 else { return nil }
-            return Change(code: String(line.prefix(2)), path: String(line.dropFirst(3)))
+            // What is none of the tracker's or the routines' says nothing
+            // of a closing: `queues.json`, a file of the owner's.
+            return SaqlumeFolder.short(HistoryPath(text: String(line.dropFirst(3)))).map {
+                Change(code: String(line.prefix(2)), path: $0)
+            }
         }
         guard changes.contains(where: { $0.path == TrackerArchive.fileName }),
-            let head = TrackerHistory.head(root)
+            let head = TrackerHistory.head(history)
         else { return }
         let tree = headTree()
         let before: TrackerArchive?
         if tree[TrackerArchive.fileName] == nil {
             before = TrackerArchive(rows: [])
         } else {
-            before = TrackerHistory.show(root, revision: "HEAD", path: TrackerArchive.fileName)
+            before = TrackerHistory.show(history, revision: "HEAD", path: Self.inHistory(TrackerArchive.fileName))
                 .flatMap(TrackerArchive.parse)
         }
         // `HEAD`'s own index broken is `readArchive`'s to mend.
@@ -2078,8 +2113,8 @@ extension TrackerDesk {
         // the folders with files gone to stand for them.
         let taken: Set<String>
         if after != nil {
-            guard added.contains(where: { $0.commit == head && isItemFolder($0.path) }) else { return }
-            taken = Set(added.map(\.path).filter(isItemFolder))
+            guard added.contains(where: { $0.commit == head && isItemFolder($0.folder) }) else { return }
+            taken = Set(added.map(\.folder).filter(isItemFolder))
         } else {
             taken = Set(changes.filter(\.deleted).compactMap { itemFolder(of: $0.path) })
             guard !taken.isEmpty else { return }
@@ -2089,13 +2124,13 @@ extension TrackerDesk {
             after != nil && !added.isEmpty
             && before.rows.allSatisfy { after?.row($0.number) == $0 }
             && added.allSatisfy { row in
-                row.commit == head && isItemFolder(row.path) && !Self.isFolder(absolute(row.path))
-                    && TrackerFolderName(String(row.path.split(separator: "/").last ?? ""))?.number
+                row.commit == head && isItemFolder(row.folder) && !Self.isFolder(absolute(row.folder))
+                    && TrackerFolderName(String(row.folder.split(separator: "/").last ?? ""))?.number
                         == row.number
             }
             && changes.allSatisfy { change in
                 change.path == TrackerArchive.fileName
-                    || added.contains { inside(change.path, $0.path) }
+                    || added.contains { inside(change.path, $0.folder) }
                     // A link at an old name, gone or led straight.
                     || tree[change.path] == "120000"
                     // A folder the desk kept aside, its place taken by a
@@ -2139,7 +2174,8 @@ extension TrackerDesk {
             // The folders first: one that cannot come back throws with the
             // index untouched, its number still in its rows.
             for folder in outermost.sorted() {
-                try TrackerHistory.restoreMissing(root, folder: folder, rescuing: true, guarded: true)
+                try TrackerHistory.restoreMissing(
+                    history, folder: Self.inHistory(folder), rescuing: true, guarded: true)
             }
             // A task back that the scan does not read keeps its row until it
             // does (round 4, finding 2), in an epic too (round 5, finding 1).
@@ -2152,7 +2188,7 @@ extension TrackerDesk {
                 current = scanned()
                 return
             }
-            try TrackerHistory.restore(root, paths: [TrackerArchive.fileName])
+            try TrackerHistory.restore(history, paths: [Self.inHistory(TrackerArchive.fileName)])
         }
         current = scanned()
     }
@@ -2182,16 +2218,20 @@ extension TrackerDesk {
         return false
     }
 
-    /// The mode of every file of `HEAD`, by path.
+    /// The mode of every file of the tracker's and the routines' in `HEAD`,
+    /// by the path the desk calls it.
     private func headTree() -> [String: String] {
-        let listed = TrackerHistory.run(["ls-tree", "-r", "-z", "HEAD"], root: root)
+        let listed = TrackerHistory.run(["ls-tree", "-r", "-z", "HEAD"], root: history)
         guard listed.status == 0 else { return [:] }
         var tree: [String: String] = [:]
         for entry in listed.output.split(separator: 0) {
             let line = String(decoding: entry, as: UTF8.self)
             guard let tab = line.firstIndex(of: "\t") else { continue }
             let mode = line[..<tab].split(separator: " ").first.map(String.init) ?? ""
-            tree[String(line[line.index(after: tab)...])] = mode
+            guard let path = SaqlumeFolder.short(HistoryPath(text: String(line[line.index(after: tab)...]))) else {
+                continue
+            }
+            tree[path] = mode
         }
         return tree
     }

@@ -332,11 +332,11 @@ void main() {
       );
       expect(before.closed[0].row?.number, 4);
       expect(before.closed[1].row, isNull);
-      expect(before.closed[1].folder, '/p/.tracker/9-item');
+      expect(before.closed[1].folder, '/p/.saqlume/tracker/9-item');
       // Let go of and closed by another: its folder, not a closed one.
       expect(
         [for (final task in before.letGo) (task.number, task.folder)],
-        [(10, '/p/.tracker/10-item')],
+        [(10, '/p/.saqlume/tracker/10-item')],
       );
     });
 
@@ -414,7 +414,7 @@ void main() {
             (task.number, task.folder, task.row?.number),
         ],
         [
-          (12, '/p/.tracker/12-item', null),
+          (12, '/p/.saqlume/tracker/12-item', null),
           (4, null, 4),
           (3, null, 3),
           (7, null, 7),

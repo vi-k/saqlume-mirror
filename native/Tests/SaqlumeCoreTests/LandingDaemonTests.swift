@@ -63,6 +63,38 @@ final class LandingDaemonTests: QueueDaemonCase {
         try await refused("queue_unknown") { try await self.end() }
     }
 
+    /// The rule edited in the project's file is set back by the owner's word
+    /// alone: the edit may be theirs.
+    func testAnEditOfTheFileIsNotSetBackWithoutTheOwner() async throws {
+        try await allow()
+        let mine = LandingShape(into: "epic", by: .merge, check: nil)
+        try QueueFile.make(.landing(mine), in: key)
+        try await refused("queue_owner_word") { try await self.landing() }
+        XCTAssertEqual(store.said(project: key, name: LandingRule.askName)?.landing, mine)
+        let all = await proposals()
+        let asked = try XCTUnwrap(all.first { $0.sessionName != nil })
+        XCTAssertEqual(asked.landingWas, mine)
+        _ = try await press(.answerQueueProposal(id: asked.id, allow: true))
+        guard case let .rule(rule) = store.landing(of: key) else { return XCTFail("not back") }
+        XCTAssertEqual(rule.shape, LandingShape(into: "main", by: .rebase, check: "make"))
+        let left = await proposals()
+        XCTAssertEqual(left, [])
+    }
+
+    /// An answer in words is of the rule as the ask showed it.
+    func testWordsWriteNothingOverALaterEditOfTheRule() async throws {
+        try await allow()
+        try await refused("queue_owner_word") { try await self.landing(check: "make all") }
+        try await hear("да")
+        let mine = LandingShape(into: "epic", by: .merge, check: nil)
+        try QueueFile.make(.landing(mine), in: key)
+        try await refused("queue_owner_word") { try await self.landing(check: "make all", quote: "да") }
+        XCTAssertEqual(store.said(project: key, name: LandingRule.askName)?.landing, mine)
+        try await hear("да")
+        _ = try await landing(check: "make all", quote: "да")
+        XCTAssertEqual(store.said(project: key, name: LandingRule.askName)?.landing?.check, "make all")
+    }
+
     func testADeclinedAskAllowsNothing() async throws {
         try await refused("queue_owner_word") { try await self.landing() }
         fixture.clock.advance(by: 5)

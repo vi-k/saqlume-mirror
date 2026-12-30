@@ -3169,6 +3169,50 @@ void main() {
       expect(opened, hasLength(1));
     });
 
+    // Task 638: the number is for the eye alone. The edit opens with the
+    // value as written, and one that changes nothing sends nothing.
+    testWidgets('an address shows as its number and is edited as written', (
+      tester,
+    ) async {
+      const address = 'https://jira.example/browse/TT-3365';
+      final opened = <Uri>[];
+      final epic = {
+        ..._item(isEpic: true),
+        'fields': {'tickets': address},
+      };
+      await pumpTab(
+        tester,
+        list: _list(items: [epic], workflow: workflow),
+        answer: {...task(), 'item': epic},
+        links: pages(opened),
+      );
+      expect(shown(tester, 'tickets'), 'TT-3365');
+      await tester.tapOnText(find.textRange.ofSubstring('TT-3365'));
+      await tester.pumpAndSettle();
+      expect(opened, [Uri.parse(address)]);
+
+      await tester.tap(_key('tracker-task-field-tickets-pencil'));
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'tracker-task-field-tickets-words'), address);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(fieldChanges(), isEmpty);
+
+      await tester.tap(_key('tracker-task-field-tickets-pencil'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        _key('tracker-task-field-tickets-words'),
+        'TT-3367',
+      );
+      await answered(
+        tester,
+        () => tester.testTextInput.receiveAction(TextInputAction.done),
+      );
+      expect(fieldChanges(), [
+        setFields({'tickets': 'TT-3367'}, {'tickets': address}),
+      ]);
+    });
+
     // An archived task has no card: its tab gives a value with links whole,
     // over several lines, or the last would open nowhere (task 492).
     testWidgets('a tab that only shows gives the links whole', (tester) async {
@@ -7042,9 +7086,9 @@ void main() {
     addTearDown(window.dispose);
     const key = 'job:x';
     window
-      ..openFileTab(key, '$_project/.tracker/14-old/plan.md')
-      ..openFileTab(key, '$_project/.tracker/14-older/plan.md')
-      ..openFileTab(key, '$_project/.tracker/14-old/img-1.png');
+      ..openFileTab(key, '$_project/.saqlume/tracker/14-old/plan.md')
+      ..openFileTab(key, '$_project/.saqlume/tracker/14-older/plan.md')
+      ..openFileTab(key, '$_project/.saqlume/tracker/14-old/img-1.png');
     final tab = await pumpTab(tester);
     final follower = TrackerTabsFollower(book: tab.book, window: window);
     addTearDown(follower.dispose);
@@ -7060,11 +7104,11 @@ void main() {
 
     final tabs = window.layout.fileTabs[key]!;
     expect(tabs.files, [
-      '$_project/.tracker/14-new/plan.md',
-      '$_project/.tracker/14-older/plan.md',
-      '$_project/.tracker/14-new/img-1.png',
+      '$_project/.saqlume/tracker/14-new/plan.md',
+      '$_project/.saqlume/tracker/14-older/plan.md',
+      '$_project/.saqlume/tracker/14-new/img-1.png',
     ]);
-    expect(tabs.shown, '$_project/.tracker/14-new/img-1.png');
+    expect(tabs.shown, '$_project/.saqlume/tracker/14-new/img-1.png');
   });
 
   testWidgets("a deleted item's tabs close, a let-out task's files follow it", (
@@ -7106,24 +7150,24 @@ void main() {
     window
       ..openFileTab(key, '$_project/TODO.md')
       ..openFileTab(key, trackerTabPath(_project, TrackerNumber(13)))
-      ..openFileTab(key, '$_project/.tracker/13-feed/plan.md')
-      ..openFileTab(key, '$_project/.tracker/1-epic/plan.md')
-      ..openFileTab(key, '$_project/.tracker/1-epic/14-out/plan.md')
-      ..openFileTab(key, '$_project/.tracker/1-epic/15-gone/plan.md');
+      ..openFileTab(key, '$_project/.saqlume/tracker/13-feed/plan.md')
+      ..openFileTab(key, '$_project/.saqlume/tracker/1-epic/plan.md')
+      ..openFileTab(key, '$_project/.saqlume/tracker/1-epic/14-out/plan.md')
+      ..openFileTab(key, '$_project/.saqlume/tracker/1-epic/15-gone/plan.md');
 
     // 13 deleted, and 15 out of an epic that stays.
     await listed(7, [epic, task(14, '1-epic/14-out')]);
     expect(window.layout.fileTabs[key]!.files, [
       '$_project/TODO.md',
-      '$_project/.tracker/1-epic/plan.md',
-      '$_project/.tracker/1-epic/14-out/plan.md',
+      '$_project/.saqlume/tracker/1-epic/plan.md',
+      '$_project/.saqlume/tracker/1-epic/14-out/plan.md',
     ]);
 
     // The epic deleted alone: 14 out of it, with no link left where it was.
     await listed(8, [task(14, '14-out')]);
     expect(window.layout.fileTabs[key]!.files, [
       '$_project/TODO.md',
-      '$_project/.tracker/14-out/plan.md',
+      '$_project/.saqlume/tracker/14-out/plan.md',
     ]);
   });
 
@@ -7134,8 +7178,8 @@ void main() {
     expect(trackerTabLabel(en, tab.book, path), '#13 The feed with pictures');
     expect(trackerTabLabel(en, null, path), '#13');
     expect(trackerTabFiles(tab.book, path), (
-      folder: '$_project/.tracker/13-feed',
-      file: '$_project/.tracker/13-feed/task.md',
+      folder: '$_project/.saqlume/tracker/13-feed',
+      file: '$_project/.saqlume/tracker/13-feed/task.md',
     ));
   });
 
@@ -7297,7 +7341,7 @@ void main() {
     addTearDown(follower.dispose);
     window
       ..openFileTab(key, path)
-      ..openFileTab(key, '$_project/.tracker/13-feed/plan.md');
+      ..openFileTab(key, '$_project/.saqlume/tracker/13-feed/plan.md');
 
     await listAgain(tester, 2, items: const [], archive: 'v2');
 

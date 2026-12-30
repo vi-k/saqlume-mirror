@@ -6,8 +6,11 @@ import '../panel/block_arrangement.dart';
 /// What the project must have for a tab of the right panel to hold blocks
 /// ([PanelTab.need]).
 enum TabNeed {
-  /// A tracker: the `.tracker` folder.
+  /// A tracker: the `.saqlume/tracker` folder.
   tracker,
+
+  /// A routine, live or closed, or a tracker (task 616).
+  routines,
 
   /// A git repository, over the project's folder or the session's.
   repository,
@@ -71,7 +74,8 @@ enum PanelTab {
   /// blocks and takes none (tasks 588, 591 and 593). Null for a tab that
   /// needs nothing.
   TabNeed? get need => switch (this) {
-    tracker || routines => TabNeed.tracker,
+    tracker => TabNeed.tracker,
+    routines => TabNeed.routines,
     source => TabNeed.repository,
     health || explorer || queues || changes => null,
   };

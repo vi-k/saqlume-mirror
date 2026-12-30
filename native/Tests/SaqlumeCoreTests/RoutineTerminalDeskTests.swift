@@ -16,7 +16,7 @@ final class RoutineTerminalDeskTests: XCTestCase {
     private var folder = ""
     private var project = ""
     private var root: String { folder + "/routine-runs" }
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let key = RoutineKey.of("serve")
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private var clock: RoutineDeskTests.Clock!
@@ -100,9 +100,9 @@ final class RoutineTerminalDeskTests: XCTestCase {
                 "command: \(command)", "place: terminal", "limit: 10m", "runs: 0", "---", "Поднять сервер.", "",
             ].joined(separator: "\n")
             try FileManager.default.createDirectory(
-                atPath: tracker + "/routines/serve", withIntermediateDirectories: true)
-            try header.write(toFile: tracker + "/routines/serve/routine.md", atomically: false, encoding: .utf8)
-            try "".write(toFile: tracker + "/routines/serve/runs.jsonl", atomically: false, encoding: .utf8)
+                atPath: tracker.parentPath + "/routines/serve", withIntermediateDirectories: true)
+            try header.write(toFile: tracker.parentPath + "/routines/serve/routine.md", atomically: false, encoding: .utf8)
+            try "".write(toFile: tracker.parentPath + "/routines/serve/runs.jsonl", atomically: false, encoding: .utf8)
             await made.rescan()
             await made.ready()
             trackerDesk = made
@@ -125,8 +125,8 @@ final class RoutineTerminalDeskTests: XCTestCase {
         XCTAssertTrue(began)
     }
 
-    private func header() -> TrackerDocument { TrackerFormat.parse(text(tracker + "/routines/serve/routine.md")) }
-    private func runs() -> [RoutineRunLine] { RoutineFormat.runs(in: text(tracker + "/routines/serve/runs.jsonl")) }
+    private func header() -> TrackerDocument { TrackerFormat.parse(text(tracker.parentPath + "/routines/serve/routine.md")) }
+    private func runs() -> [RoutineRunLine] { RoutineFormat.runs(in: text(tracker.parentPath + "/routines/serve/runs.jsonl")) }
     private var run: RoutineRunFolder {
         RoutineRunFolder(
             path: RoutineCommandRunner.folder(in: root, project: project, owner: key.value) + "/.work-serve-1")
@@ -175,7 +175,7 @@ final class RoutineTerminalDeskTests: XCTestCase {
         XCTAssertEqual(line?.report, "готово")
         XCTAssertEqual(line?.place, RoutineRunLine.terminalPlace)
         XCTAssertNil(line?.log)
-        XCTAssertTrue(text(tracker + "/routines/serve/state.json").contains(#""n":1"#))
+        XCTAssertTrue(text(tracker.parentPath + "/routines/serve/state.json").contains(#""n":1"#))
         let cleared = await waitFor { !FileManager.default.fileExists(atPath: self.run.path) }
         XCTAssertTrue(cleared)
         XCTAssertEqual(window.ended, [])

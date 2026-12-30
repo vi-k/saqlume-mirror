@@ -109,10 +109,10 @@ final class ProjectGitTests: XCTestCase {
 
     func testTheTrackersFolderDoesNotCount() throws {
         let project = project()
-        write("task\n", ".tracker/1-task/task.md", in: project)
+        write("task\n", ".saqlume/tracker/1-task/task.md", in: project)
         XCTAssertEqual(try ProjectGit.uncommitted(project).paths, [])
         // Its own repository inside does not count either.
-        git(["init", "-q"], in: "\(project)/.tracker")
+        git(["init", "-q"], in: "\(project)/.saqlume/tracker")
         XCTAssertEqual(try ProjectGit.uncommitted(project).paths, [])
     }
 

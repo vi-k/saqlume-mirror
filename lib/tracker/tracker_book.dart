@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import '../app/action_log.dart';
@@ -13,6 +14,7 @@ import '../core/model/agent_session.dart' show agentVendorFromJson;
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
+import '../project/saqlume_folder.dart';
 import 'routine_rule_choice.dart';
 import 'tracker_acts.dart';
 import 'tracker_analytics.dart';
@@ -144,6 +146,10 @@ final class TrackerBook extends ChangeNotifier {
   /// project's tracker folder was there when last looked at.
   final Map<String, String> _keys = {};
   final Map<String, bool> _folders = {};
+
+  /// What the disk said of `.saqlume` of a project ([hasHome],
+  /// [hasRoutines]), and the revision the snapshot named then.
+  final Map<String, ({bool home, bool routines, int? at})> _homes = {};
 
   /// The refusals [noteRefusal] keeps, by project.
   final Map<String, Object> _refusals = {};
@@ -424,11 +430,42 @@ final class TrackerBook extends ChangeNotifier {
   /// Whether the project has a tracker folder. The first call reads the disk,
   /// not the helper, so a block knows its mode before the helper answers; the
   /// answer is then kept, because blocks ask from `build`. It is read again
-  /// by [watch], after a [change], with every list the helper answers and
-  /// when the snapshot's revision for the project changes.
+  /// by [watch], after a [change], with every list the helper answers,
+  /// when the snapshot's revision for the project changes and, while there is
+  /// none, now and then ([_foldersCame]).
   bool hasFolder(String project) {
     final key = _keyOf(project);
     return _folders[key] ??= _folderExists(key);
+  }
+
+  /// Whether the project has the folder its tracker, routines and queues lie
+  /// in: its list is worth reading, with no tracker too (task 616). Read of
+  /// the disk as [hasFolder] is, and again, while there is none, when the
+  /// snapshot first names a revision of the project, a session having made
+  /// its first routine, and now and then ([_foldersCame]).
+  bool hasHome(String project) => _homeOf(_keyOf(project)).home;
+
+  /// Whether the project has a routine, live or closed: by its list, and by
+  /// the disk before that is read.
+  bool hasRoutines(String project) {
+    final key = _keyOf(project);
+    return switch (_lists[key]) {
+      final list? => list.hasRoutines,
+      null => _homeOf(key).routines,
+    };
+  }
+
+  ({bool home, bool routines, int? at}) _homeOf(String key) =>
+      _homes[key] ??= _readHome(key);
+
+  ({bool home, bool routines, int? at}) _readHome(String key) {
+    final folder = saqlumeFolderOf(key);
+    final home = Directory(folder).existsSync();
+    return (
+      home: home,
+      routines: home && Directory('$folder/routines').existsSync(),
+      at: _controller.snapshot?.trackers[key],
+    );
   }
 
   /// Whether a tracker may be kept for [project]: in a git project, its
@@ -1194,7 +1231,7 @@ final class TrackerBook extends ChangeNotifier {
       shelf.keyOf(_keyOf(project));
 
   static bool _folderExists(String key) =>
-      Directory('$key/.tracker').existsSync();
+      Directory(trackerFolderOf(key)).existsSync();
 
   /// Starts keeping [project]'s list current: reads it now, and again when
   /// the snapshot's revision for it differs from the one read.
@@ -1202,6 +1239,7 @@ final class TrackerBook extends ChangeNotifier {
     final key = _keyOf(project);
     _watched.add(key);
     _folders[key] = _folderExists(key);
+    _homes[key] = _readHome(key);
     return _read(key);
   }
 
@@ -1232,18 +1270,19 @@ final class TrackerBook extends ChangeNotifier {
   /// or being read.
   bool watches(String project) => _watched.contains(_keyOf(project));
 
-  /// Deletes [project]'s tracker made by mistake: its `.tracker` folder goes
-  /// to the Trash by [trash], the host's by default, and the block shows
-  /// the project as it was before.
+  /// Deletes [project]'s tracker made by mistake, its routines, queues and
+  /// history left where they are: its folder goes to the Trash by [trash], the
+  /// host's by default, and the block shows the project as it was before.
   Future<void> remove(
     String project, {
     Future<void> Function(String folder)? trash,
   }) async {
     final key = _keyOf(project);
-    final folder = '$key/.tracker';
+    final folder = trackerFolderOf(key);
     await (trash ?? const NativeControl().trashTracker)(folder);
     _folders[key] = false;
-    _lists.remove(key);
+    // The routines stay on the screen.
+    if (_lists[key] case final list?) _lists[key] = list.withoutTracker();
     _forgetArchive(key);
     _problems.remove(key);
     _refusals.remove(key);
@@ -2882,6 +2921,7 @@ final class TrackerBook extends ChangeNotifier {
     if (list.exists) _forgetAnswers(key, list);
     // A folder just made is there, whatever the list says of it.
     _folders[key] = list.exists || created;
+    _homes[key] = _readHome(key);
     _followArchive(key, list.archiveVersion);
     // A review nobody is left to run is said out loud (task 390).
     if (list.exists) _controller.announceStuckReviews(list.project, list.items);
@@ -3064,7 +3104,7 @@ final class TrackerBook extends ChangeNotifier {
     final runs = _runsOf(_controller.routineTasks);
     final moved = !listEquals(runs, _runs);
     _runs = runs;
-    if (changed || marked || moved) _notify();
+    if (changed || marked || moved || _foldersCame()) _notify();
     if (_controller.snapshot?.movedRoutines case final routines?
         when routines.isNotEmpty) {
       _moveRoutines(routines);
@@ -3108,6 +3148,43 @@ final class TrackerBook extends ChangeNotifier {
         unawaited(_read(key));
       }
     }
+  }
+
+  /// How often the disk is asked again about a project with no folder.
+  static const _foldersAskedEvery = Duration(seconds: 5);
+
+  /// When [_foldersCame] last asked the disk of every such project.
+  DateTime? _foldersAsked;
+
+  /// Reads the disk again for the projects with no `.saqlume` or no tracker;
+  /// whether one has it now. Those with no `.saqlume` whose revision the
+  /// snapshot names anew are read at once, the others every
+  /// [_foldersAskedEvery]: of a folder put there by hand, a clone moved in
+  /// place, nobody tells, as the helper watches only what the window asked
+  /// of (task 616). A project whose list was read is the helper's to tell.
+  bool _foldersCame() {
+    final revisions = _controller.snapshot?.trackers;
+    final now = clock.now();
+    final asked = _foldersAsked;
+    final due =
+        asked == null || now.difference(asked).abs() >= _foldersAskedEvery;
+    if (due) _foldersAsked = now;
+    var came = false;
+    for (final MapEntry(:key, value: known) in _homes.entries.toList()) {
+      if (known.home) continue;
+      final named = revisions != null && revisions[key] != known.at;
+      if (!named && !(due && _lists[key] == null)) continue;
+      came = (_homes[key] = _readHome(key)).home || came;
+    }
+    if (!due) return came;
+    for (final MapEntry(:key, value: there) in _folders.entries.toList()) {
+      if (there || _lists[key] != null || !_folderExists(key)) continue;
+      _folders[key] = true;
+      // The routines may have come with it.
+      if (_homes.containsKey(key)) _homes[key] = _readHome(key);
+      came = true;
+    }
+    return came;
   }
 
   /// What the runs of periodic tasks did when last heard of: the part

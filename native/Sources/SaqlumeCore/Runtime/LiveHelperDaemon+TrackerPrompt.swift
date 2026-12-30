@@ -431,7 +431,7 @@ extension LiveHelperDaemon {
               let folder = shape.folder(of: session.rootIdentity, among: processes)
         else { return nil }
         let project = Self.trackerProject(of: folder).flatMap { project in
-            trackerState.desks[project] != nil || TrackerScan.scan(project: project).exists ? project : nil
+            trackerState.desks[project] != nil || TrackerScan.hasHome(project: project) ? project : nil
         }
         if trackerState.sessionProjects.count >= Self.sessionProjectsKept {
             trackerState.sessionProjects.removeAll()

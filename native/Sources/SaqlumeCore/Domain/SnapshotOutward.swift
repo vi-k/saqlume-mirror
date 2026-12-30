@@ -51,6 +51,7 @@ extension Snapshot {
         "codexRateLimits": "kept",
         "limitCalls": "kept: they name logins, never a session",
         "settingsProblems": "kept: the owner's own file",
+        "updates": "kept: saqlume's own version and release",
         "windowSettings": "kept: the owner's own window",
         "helperValues": "kept: numbers of the owner's settings",
         "windowValues": "kept: the owner's own window",
@@ -130,6 +131,7 @@ extension Snapshot {
             .showing(codexRateLimits: codexRateLimits)
             .showing(limitCalls: limitCalls)
             .showing(settingsProblems: settingsProblems)
+            .showing(updates: updates)
             .showing(windowSettings: windowSettings)
             .showing(helperValues: helperValues)
             .showing(windowValues: windowValues)

@@ -14,7 +14,7 @@ import Foundation
 // tracker each.
 
 extension LiveHelperDaemon {
-    /// «New type…»: the project's `.tracker/types/<key>.md`, [key] the slug
+    /// «New type…»: the project's `.saqlume/tracker/types/<key>.md`, [key] the slug
     /// of [name] as a task's folder takes it, from nothing (a stage, a
     /// gate) or over [base], an applying type of the project; the key last
     /// in the list of the project's `workflow.md`, made as an addition with
@@ -287,7 +287,7 @@ extension LiveHelperDaemon {
     }
 
     /// «Sign and colour…» of the type [key]: the tags `sign` and `colour` of
-    /// the `#` heading of the project's `.tracker/types/<key>.md`, the rest
+    /// the `#` heading of the project's `.saqlume/tracker/types/<key>.md`, the rest
     /// of it as it is; a nil one taken away, so that an addition takes its
     /// base's and a full file the default. A type the project has no file
     /// of, the standard's or the owner's, gets one, an addition over it of
@@ -473,10 +473,10 @@ extension LiveHelperDaemon {
     }
 
     private static func trackerRoot(_ main: String) -> String {
-        main + "/" + TrackerScan.folderName
+        SaqlumeFolder.tracker(main)
     }
 
-    /// A type's file relative to `.tracker/`.
+    /// A type's file relative to `.saqlume/tracker/`.
     private static func typeFile(_ key: TrackerTypeKey) -> String {
         TrackerScan.typesFolder + "/\(key).md"
     }

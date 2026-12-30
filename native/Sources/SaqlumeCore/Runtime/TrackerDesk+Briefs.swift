@@ -106,7 +106,7 @@ extension TrackerDesk {
     func recordGateFiles(of stage: String, in doc: inout TrackerDocument, item: TrackerItem, byOwner: Bool) {
         let named = doc.gateFiles
         guard !named.isEmpty else { return }
-        let length = TrackerHistory.head(root)?.count ?? 40
+        let length = TrackerHistory.head(history)?.count ?? 40
         let files = named.compactMap { name -> TrackerAcceptedFile? in
             guard let data = FileManager.default.contents(atPath: absolute(item.folder + "/" + name)) else {
                 return nil
@@ -249,13 +249,13 @@ extension TrackerDesk {
                     let owner = place == "epic" ? epic : item
                     return owner.flatMap { FileManager.default.contents(atPath: absolute($0.folder + "/" + name)) }
                 },
-                blob: { [root] hash in TrackerHistory.blobs(root, [hash])?[hash] },
+                blob: { [history] hash in TrackerHistory.blobs(history, [hash])?[hash] },
                 current: { [self] name in FileManager.default.contents(atPath: absolute(item.folder + "/" + name)) },
                 stageName: { cycle.stage($0)?.name ?? $0 },
                 zone: zone))
     }
 
-    /// The package's folder of brief [n] of [item], relative to `.tracker/`.
+    /// The package's folder of brief [n] of [item], relative to `.saqlume/tracker/`.
     func briefFolder(_ item: TrackerItem, _ n: Int) -> String { item.folder + "/briefs/\(n)" }
 
     /// The files of brief [n] of [item] as they lie, by path in the package;
@@ -299,7 +299,7 @@ extension TrackerDesk {
         return out
     }
 
-    /// Writes [package] as the folder [folder], relative to `.tracker/`:
+    /// Writes [package] as the folder [folder], relative to `.saqlume/tracker/`:
     /// whole into a folder beside it, then moved into place, so a package
     /// is never half there. One already there is never written over.
     func writePackage(_ package: TrackerBriefPackage, into folder: String) throws {
@@ -509,7 +509,7 @@ extension TrackerDesk {
 }
 
 /// A brief the tracker gave (task 388): its number, its fingerprint
-/// and its package's folder relative to `.tracker/`.
+/// and its package's folder relative to `.saqlume/tracker/`.
 struct TrackerBriefIssued: Equatable, Sendable {
     let number: Int
     let id: String

@@ -88,7 +88,7 @@ struct TrackerState {
     var archivedLost: Set<String> = []
     /// How the stage figures read an archived file, `TrackerHistory.shown`
     /// when nil; a test counts the readings with it.
-    var archivedShow: (@Sendable (_ root: String, _ revision: String, _ path: String) -> TrackerHistory.Shown)?
+    var archivedShow: (@Sendable (_ root: HistoryRoot, _ revision: String, _ path: HistoryPath) -> TrackerHistory.Shown)?
     /// Called each time the analytics sort an epic's words out by task
     /// (`epicWords`), archived or live; a test counts the sortings with it
     /// (task 298).
@@ -150,7 +150,7 @@ struct TrackerState {
     let directory = TrackerDirectory()
     /// The look at the directory under way (`noticeTrackerDirectoryChange`).
     var directoryLook: Task<Void, Never>?
-    /// The file each watched tracker's `.tracker/workflow.md` leads to and
+    /// The file each watched tracker's `.saqlume/tracker/workflow.md` leads to and
     /// its folder of types, by project, as the last look saw them
     /// (`noticeProjectWorkflowChanges`); a desk absent before its first look.
     var projectWorkflowStamps: [String: TrackerProjectWorkflowStamp] = [:]
@@ -247,7 +247,7 @@ struct TrackerWorkflowStamp: Equatable, Sendable {
 }
 
 /// What of a project's workflow its tracker's watch may not hear: the file
-/// `.tracker/workflow.md` leads to, and its folder of types (task 424).
+/// `.saqlume/tracker/workflow.md` leads to, and its folder of types (task 424).
 struct TrackerProjectWorkflowStamp: Equatable, Sendable {
     let workflowFile: [Int64]?
     let typesFiles: [String: [Int64]]?
@@ -348,7 +348,7 @@ extension LiveHelperDaemon {
         Self.addLineComments(of: view, to: &payload)
         payload.merge(Self.windowStageFields(of: view, by: workflow, zone: desk.zone)) { $1 }
         // The stays on its stages for the card of a stage (task 322).
-        let root = desk.root
+        let root = desk.history
         let zone = desk.zone
         let names = trackerMentions(in: index.project)()
         payload.merge(
@@ -425,7 +425,7 @@ extension LiveHelperDaemon {
         guard try await passesOwnersLocks(context) else { throw TrackerRouteRefusal.ownerOnly }
         let desk = try await trackerDesk(for: project)
         let index = await desk.listing().index
-        guard index.exists else { throw TrackerRefusal.noTracker }
+        guard index.hasHome else { throw TrackerRefusal.noTracker }
         guard let archive = index.routineArchive else { throw TrackerRefusal.archiveBroken }
         guard let row = archive.row(key) else { throw TrackerRefusal.notRoutine(key) }
         let folder: String
@@ -621,7 +621,7 @@ extension LiveHelperDaemon {
         let workflow = trackerWorkflow(project: index.project)
         payload.merge(Self.windowStageFields(of: view, by: workflow, went: row.cycle, zone: desk.zone)) { $1 }
         // The stays on its stages, by the order it went (task 322).
-        let root = desk.root
+        let root = desk.history
         let zone = desk.zone
         let names = trackerMentions(in: index.project)()
         let went = row.cycle
@@ -709,7 +709,7 @@ extension LiveHelperDaemon {
             "title": .string(row.title),
             "epic": row.epic.map { .number(Double($0)) } ?? .null,
             "release": row.release.map { .number(Double($0)) } ?? .null,
-            "path": .string(row.path),
+            "path": .string(row.folder),
             "created": row.created.map(JSONValue.string) ?? .null,
             "closed": row.closed.map(JSONValue.string) ?? .null,
             "commit": .string(row.commit),
@@ -750,7 +750,7 @@ extension LiveHelperDaemon {
 
     /// An agent reads the tracker of the project its session stands in,
     /// through the project's one desk, which readies it first as it does for
-    /// the window. A project without a `.tracker` folder gets no desk. No
+    /// the window. A project without a `.saqlume/tracker` folder gets no desk. No
     /// watch is started: a watch is the window's. The list is of what is
     /// open; a closed item is read from the archive, which `archive`
     /// searches. A Codex thread no window shows is refused, as its writes
@@ -768,13 +768,16 @@ extension LiveHelperDaemon {
         if place?.ofThreadServer == true { throw TrackerAgentRefusal.threadFolderUnknown }
         let project = place.flatMap { Self.trackerProject(of: $0.path) }
         guard let project else { return Self.noTrackerAnswer(project: nil) }
-        if trackerState.desks[project] == nil, !TrackerScan.exists(project: project) {
+        if trackerState.desks[project] == nil, !TrackerScan.hasHome(project: project) {
             return Self.noTrackerAnswer(project: project)
         }
         let desk = try sessionTrackerDesk(project: project)
         await desk.rescan()
         let index = await desk.index()
-        guard index.exists else { return Self.noTrackerAnswer(project: project) }
+        // Without a tracker the routines are read all the same (task 616).
+        guard index.exists || (index.hasHome && (routine != nil || routineArchive != nil)) else {
+            return Self.noTrackerAnswer(project: project, routines: index)
+        }
         // Every answer says where the free notes are; the window's
         // `tracker_task` does not, and stays as it was.
         let notes = index.notes.map(JSONValue.string) ?? .null
@@ -956,7 +959,7 @@ extension LiveHelperDaemon {
     static let trackerArchiveSearchRows = 50
 
     /// The archive index a session searches. Without one, why: git is
-    /// missing or tracks `.tracker`, as a change is refused, or the index
+    /// missing or tracks `.saqlume`, as a change is refused, or the index
     /// is broken.
     private static func sessionArchive(of index: TrackerIndex) throws -> TrackerArchive {
         if let archive = index.archive { return archive }
@@ -1493,12 +1496,22 @@ extension LiveHelperDaemon {
         return (folder, place == .threadServer)
     }
 
-    private static func noTrackerAnswer(project: String?) -> HelperRouteResponse {
-        HelperRouteResponse(type: "tracker_overview", payload: [
+    /// The answer where there is no tracker, with the project's routines when
+    /// it has some, live or closed: they need none (task 616).
+    private static func noTrackerAnswer(project: String?, routines index: TrackerIndex? = nil) -> HelperRouteResponse {
+        var payload: [String: JSONValue] = [
             "project": project.map(JSONValue.string) ?? .null,
             "exists": .bool(false),
             "notes": .null,
-        ])
+        ]
+        if let index {
+            let closed = index.routineArchive?.rows.count ?? 0
+            if !index.routines.live.isEmpty || closed > 0 {
+                payload["routines"] = .array(index.routines.sorted.map(routineRow))
+                payload["routines_closed"] = .number(Double(closed))
+            }
+        }
+        return HelperRouteResponse(type: "tracker_overview", payload: payload)
     }
 
     /// One line of the list an agent reads, with the mode the item works in
@@ -1890,7 +1903,7 @@ extension LiveHelperDaemon {
     }
 
     /// Sets [TrackerState.archivedShow]; for tests.
-    func setArchivedShow(_ show: (@Sendable (String, String, String) -> TrackerHistory.Shown)?) {
+    func setArchivedShow(_ show: (@Sendable (HistoryRoot, String, HistoryPath) -> TrackerHistory.Shown)?) {
         trackerState.archivedShow = show
     }
 
@@ -3199,7 +3212,9 @@ extension LiveHelperDaemon {
         let watch = TrackerWatch(
             folder: project,
             events: dependencies.trackerWatchEvents,
-            every: dependencies.trackerWatchEvery
+            every: dependencies.trackerWatchEvery,
+            onForeign: { Task { await desk.rescan(foreign: true) } },
+            onGit: { Task { await desk.projectGitChanged() } }
         ) {
             Task { await desk.rescan() }
         }
@@ -3376,6 +3391,7 @@ extension LiveHelperDaemon {
             "notes": index.notes.map(JSONValue.string) ?? .null,
             // Whether the tracker can be changed: every change is a commit.
             "git": .string(index.git.rawValue),
+            "seen_by_git": .bool(index.isSeenByGit),
             "archive": archiveSummary(index),
             // The routines apart from the items (task 426): the live ones
             // as items are, their archive whole — the window's block folds
@@ -3530,7 +3546,7 @@ extension LiveHelperDaemon {
         return .object(summary)
     }
 
-    /// The project's own file of [type]: its `.tracker/types/<key>.md`,
+    /// The project's own file of [type]: its `.saqlume/tracker/types/<key>.md`,
     /// broken or not, though not a link. Nil for a type of none, and for the
     /// feature of the project's task heading: its `workflow.md` is the order
     /// of the whole project, which the window opens on its own (the owner,
@@ -3673,9 +3689,9 @@ struct TrackerTaskView: Sendable {
     /// The item `number` of `index` as its folder holds it now.
     /// Live routine [key] as [index] has it (task 426).
     static func read(index: TrackerIndex, routine key: RoutineKey) throws -> TrackerTaskView {
-        guard index.exists else { throw TrackerRefusal.noTracker }
+        guard index.hasHome else { throw TrackerRefusal.noTracker }
         guard let item = index.routine(key) else { throw TrackerRefusal.notRoutine(key) }
-        let folder = index.project + "/" + TrackerScan.folderName + "/" + item.folder
+        let folder = SaqlumeFolder.path(of: item.folder, in: index.project)
         let (doc, files) = try contents(of: folder, file: item.file, number: 0)
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
     }
@@ -3699,7 +3715,7 @@ struct TrackerTaskView: Sendable {
     static func read(index: TrackerIndex, number: Int) throws -> TrackerTaskView {
         guard index.exists else { throw TrackerRefusal.noTracker }
         guard let item = index.item(number) else { throw TrackerRefusal.noSuchItem(number) }
-        let folder = index.project + "/" + TrackerScan.folderName + "/" + item.folder
+        let folder = SaqlumeFolder.path(of: item.folder, in: index.project)
         let (doc, files) = try contents(of: folder, file: item.file, number: number)
         return TrackerTaskView(item: item, folder: folder, doc: doc, files: files)
     }
@@ -3716,7 +3732,7 @@ struct TrackerTaskView: Sendable {
         var routine = isRoutine ? TrackerItemRoutine(doc) : nil
         if isRoutine, let closed = RoutineStatus(rawValue: row.status.rawValue) { routine?.status = closed }
         var item = TrackerItem(
-            number: row.number, folder: row.path, isEpic: isEpic, isRelease: isRelease,
+            number: row.number, folder: row.folder, isEpic: isEpic, isRelease: isRelease,
             isRoutine: isRoutine, routine: routine, epic: row.epic,
             title: row.title,
             status: row.kind == .task ? TrackerStatus(rawValue: row.status.rawValue) : nil,
@@ -3745,7 +3761,7 @@ struct TrackerTaskView: Sendable {
         of folder: String, file name: String, number: Int
     ) throws -> (TrackerDocument, [String]) {
         // A link is not read, whatever it points to: the file could be
-        // outside `.tracker/`, and its content would go to the agent.
+        // outside `.saqlume/tracker/`, and its content would go to the agent.
         var info = stat()
         let isRegular = lstat(folder + "/" + name, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
         let text = isRegular

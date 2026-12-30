@@ -92,7 +92,7 @@ final class TrackerPush {
       process = await spawn(
         git,
         [
-          trackerGitDirOption(facts.tracker),
+          trackerGitDirOption(facts.folder),
           '-c',
           'core.hooksPath=/dev/null',
           'push',
@@ -103,7 +103,7 @@ final class TrackerPush {
           name,
           '${facts.head}:refs/heads/${facts.remote.branch}',
         ],
-        workingDirectory: facts.tracker,
+        workingDirectory: facts.folder,
         environment: {
           ...environment,
           'GIT_CONFIG_COUNT': '${settings.length}',

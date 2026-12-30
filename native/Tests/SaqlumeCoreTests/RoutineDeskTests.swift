@@ -14,7 +14,7 @@ import XCTest
 /// written through a real `TrackerDesk`.
 final class RoutineDeskTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let start = ISO8601DateFormatter().date(from: "2026-12-13T10:00:00Z")!
@@ -190,20 +190,20 @@ final class RoutineDeskTests: XCTestCase {
     private func stamp(_ date: Date) -> String { RoutineFormat.stamp(date, zone: zone) }
 
     /// Routine `@mail` in a tracker, its header lines [lines] after the
-    /// title; its print saved unless [printed] is false; [hooks], the
-    /// tracker's.
+    /// title; its print saved unless [printed] is false; in a `.saqlume` with
+    /// no tracker unless [tracked]; [hooks], the tracker's.
     private func makeTask(
-        _ lines: [String], printed: Bool = true, hooks: TrackerDesk.Hooks? = nil
+        _ lines: [String], printed: Bool = true, tracked: Bool = true, hooks: TrackerDesk.Hooks? = nil
     ) async throws -> RoutineDesk {
         let clock = self.clock!
         let made = TrackerDesk(project: project, clock: { clock.wall }, zone: zone)
         if let hooks { await made.setHooks(hooks) }
-        _ = try await made.apply(.create)
+        if tracked { _ = try await made.apply(.create) }
         let header = (["---", "title: Почта", "order: 4096"] + lines + ["---", "Проверить почту.", ""])
             .joined(separator: "\n")
-        try fm.createDirectory(atPath: tracker + "/routines/mail", withIntermediateDirectories: true)
-        try header.write(toFile: tracker + "/routines/mail/routine.md", atomically: false, encoding: .utf8)
-        try "".write(toFile: tracker + "/routines/mail/runs.jsonl", atomically: false, encoding: .utf8)
+        try fm.createDirectory(atPath: tracker.parentPath + "/routines/mail", withIntermediateDirectories: true)
+        try header.write(toFile: tracker.parentPath + "/routines/mail/routine.md", atomically: false, encoding: .utf8)
+        try "".write(toFile: tracker.parentPath + "/routines/mail/runs.jsonl", atomically: false, encoding: .utf8)
         await made.rescan()
         await made.ready()
         trackerDesk = made
@@ -223,11 +223,11 @@ final class RoutineDeskTests: XCTestCase {
     }
 
     private func header() -> TrackerDocument {
-        TrackerFormat.parse((try? String(contentsOfFile: tracker + "/routines/mail/routine.md", encoding: .utf8)) ?? "")
+        TrackerFormat.parse((try? String(contentsOfFile: tracker.parentPath + "/routines/mail/routine.md", encoding: .utf8)) ?? "")
     }
 
     private func runs() -> [RoutineRunLine] {
-        RoutineFormat.runs(in: (try? String(contentsOfFile: tracker + "/routines/mail/runs.jsonl", encoding: .utf8)) ?? "")
+        RoutineFormat.runs(in: (try? String(contentsOfFile: tracker.parentPath + "/routines/mail/runs.jsonl", encoding: .utf8)) ?? "")
     }
 
     /// File [name] of the task as its closing left it: the archive takes the
@@ -278,7 +278,17 @@ final class RoutineDeskTests: XCTestCase {
     }
 
     func testADueCommandRunsAndEndsInOneCommit() async throws {
-        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
+        try await runADueCommand(tracked: true)
+    }
+
+    /// The same where the project has routines and no tracker (task 616).
+    func testADueCommandRunsWithoutATracker() async throws {
+        try await runADueCommand(tracked: false)
+        XCTAssertFalse(fm.fileExists(atPath: tracker))
+    }
+
+    private func runADueCommand(tracked: Bool) async throws {
+        let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)), tracked: tracked)
         let ticked = await desk.tick(RoutineTickFacts(windowOpen: false))
         XCTAssertTrue(ticked)
         XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
@@ -306,7 +316,7 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertEqual(runs().first?.report, "2 письма")
         XCTAssertEqual(runs().first?.log, "mail-1")
         XCTAssertEqual(doc.entries.last?.text, "run mail-1 found: 2 письма\n")
-        XCTAssertEqual(try? String(contentsOfFile: tracker + "/routines/mail/state.json", encoding: .utf8), #"{"n":2}"#)
+        XCTAssertEqual(try? String(contentsOfFile: tracker.parentPath + "/routines/mail/state.json", encoding: .utf8), #"{"n":2}"#)
         XCTAssertEqual(commits(), before + 1, "the end is one commit of the tracker")
     }
 
@@ -328,7 +338,7 @@ final class RoutineDeskTests: XCTestCase {
         await eventually { self.commits() > before }
         XCTAssertEqual(header().routineRunReport?.report, "2 письма")
         XCTAssertEqual(
-            try? String(contentsOfFile: tracker + "/routines/mail/state.json", encoding: .utf8), #"{"seen":2}"#,
+            try? String(contentsOfFile: tracker.parentPath + "/routines/mail/state.json", encoding: .utf8), #"{"seen":2}"#,
             "what the command saw is not found again")
     }
 
@@ -343,7 +353,7 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertNil(header().routineRun)
         XCTAssertEqual(runs().map(\.outcome), [.found])
         XCTAssertEqual(runs().first?.report, "2 письма")
-        XCTAssertEqual(try? String(contentsOfFile: tracker + "/routines/mail/state.json", encoding: .utf8), #"{"n":2}"#)
+        XCTAssertEqual(try? String(contentsOfFile: tracker.parentPath + "/routines/mail/state.json", encoding: .utf8), #"{"n":2}"#)
     }
 
     /// A session that fails after its command handed the run over keeps
@@ -653,14 +663,14 @@ final class RoutineDeskTests: XCTestCase {
     /// command goes on, and so does one this helper started itself.
     func testACommandGoesOnWhileItsTrackerIsAway() async throws {
         let (desk, key) = try await leftRun(found: .going(Self.leftStart, memory()))
-        try fm.moveItem(atPath: tracker, toPath: project + "/away")
+        try fm.moveItem(atPath: tracker.parentPath, toPath: project + "/away")
         await desk.adopt()
         await desk.refresh(project: project)
         var going = await desk.goingRuns
         XCTAssertEqual(going, [key])
         await desk.adopt()
         XCTAssertTrue(commands.killed.isEmpty)
-        try fm.moveItem(atPath: project + "/away", toPath: tracker)
+        try fm.moveItem(atPath: project + "/away", toPath: tracker.parentPath)
         await desk.adopt()
         going = await desk.goingRuns
         XCTAssertEqual(going, [key])
@@ -672,14 +682,14 @@ final class RoutineDeskTests: XCTestCase {
     func testAnEndWaitsForItsTracker() async throws {
         let (desk, _) = try await leftRun(found: .going(Self.leftStart, memory()))
         await desk.adopt()
-        try fm.moveItem(atPath: tracker, toPath: project + "/away")
+        try fm.moveItem(atPath: tracker.parentPath, toPath: project + "/away")
         let result = RoutineCommandResult(outcome: .found, report: "2 письма", log: "mail-4")
         commands.end("mail-4", result)
         for _ in 0..<200 where await !desk.goingRuns.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
         commands.found = ["mail-4": .ended(result, memory())]
         await desk.adopt()
         XCTAssertEqual(commands.forgotten, [])
-        try fm.moveItem(atPath: project + "/away", toPath: tracker)
+        try fm.moveItem(atPath: project + "/away", toPath: tracker.parentPath)
         await desk.adopt()
         XCTAssertEqual(runs().map(\.outcome), [.found])
         XCTAssertEqual(commands.forgotten, ["mail-4"])
@@ -857,7 +867,7 @@ final class RoutineDeskTests: XCTestCase {
     /// not read, keep it waiting quietly (review round 2).
     func testSettingsSavedWithTheScriptUnreadKeepItWaitingQuietly() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)), printed: false)
-        try "echo hi\n".write(toFile: tracker + "/routines/mail/run.sh", atomically: false, encoding: .utf8)
+        try "echo hi\n".write(toFile: tracker.parentPath + "/routines/mail/run.sh", atomically: false, encoding: .utf8)
         await desk.awaitAllow(project: project, routineKey: .of("mail"))
         let settings = RoutineSettings(rule: "every 30m", runner: .command, command: "tool/mail.sh")
         await desk.saved(project: project, routineKey: .of("mail"), settings: settings)
@@ -1363,7 +1373,7 @@ final class RoutineDeskTests: XCTestCase {
                 outcome: index == 7 ? .found : .failed, report: "r\(index)", why: "exit 1")
             history = RoutineFormat.appending(line, to: history)
         }
-        try history.write(toFile: tracker + "/routines/mail/runs.jsonl", atomically: false, encoding: .utf8)
+        try history.write(toFile: tracker.parentPath + "/routines/mail/runs.jsonl", atomically: false, encoding: .utf8)
         await desk.refresh(project: project)
         let summary = await desk.summary
         XCTAssertEqual(summary.count, 1)
@@ -1640,7 +1650,7 @@ extension RoutineDeskTests {
         XCTAssertEqual(words[key]?.reasons, [.ownerBack])
         let said = await desk.summary.first?.onReturn
         XCTAssertEqual(said, "pause")
-        let path = tracker + "/routines/mail/routine.md"
+        let path = tracker.parentPath + "/routines/mail/routine.md"
         try String(contentsOfFile: path, encoding: .utf8)
             .replacingOccurrences(of: "on_return: pause", with: "on_return: lower")
             .write(toFile: path, atomically: true, encoding: .utf8)

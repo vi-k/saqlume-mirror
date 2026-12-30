@@ -14,7 +14,7 @@ import XCTest
 /// while its turn goes, the window's words once it is over, and either once.
 final class PlaceWatchDaemonTests: XCTestCase {
     private static let now = Date(timeIntervalSince1970: 2_000_000_000)
-    private static let project = "/private/project"
+    private static let project = testTemporaryRoot + "/place-watch-" + UUID().uuidString.prefix(8).lowercased()
     private static let conversation = "019b0000-0000-7000-8000-000000000552"
 
     private static let agent = process(

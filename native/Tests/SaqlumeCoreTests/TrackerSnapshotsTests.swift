@@ -20,7 +20,7 @@ import XCTest
 final class TrackerSnapshotsTests: XCTestCase {
     private var project = ""
     private var cache = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-11-30T10:00:00Z")!
@@ -78,7 +78,7 @@ final class TrackerSnapshotsTests: XCTestCase {
     }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -115,7 +115,7 @@ final class TrackerSnapshotsTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
         process.arguments =
-            ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)", "--no-optional-locks"]
+            ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))", "--no-optional-locks"]
             + ["-c", "user.name=Test", "-c", "user.email=test@localhost"] + arguments
         process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
@@ -130,7 +130,7 @@ final class TrackerSnapshotsTests: XCTestCase {
 
     private func row(_ number: Int, path: String, commit: String) -> TrackerArchiveRow {
         TrackerArchiveRow(
-            number: number, kind: .task, status: .done, title: "Old", epic: nil, path: path,
+            number: number, kind: .task, status: .done, title: "Old", epic: nil, path: SaqlumeFolder.inHistory(path),
             created: nil, closed: nil, commit: commit)
     }
 
@@ -151,7 +151,7 @@ final class TrackerSnapshotsTests: XCTestCase {
 
         let folder = try await snapshots.folder(project: project, row: row)
 
-        XCTAssertEqual(folder, projectCache + "/1-\(row.commit)/1-mini-map")
+        XCTAssertEqual(folder, projectCache + "/1-\(row.commit)/tracker/1-mini-map")
         let text = try String(contentsOfFile: folder + "/task.md", encoding: .utf8)
         XCTAssertTrue(text.contains("status: done\n"), text)
         XCTAssertTrue(text.contains("closed by the owner"), text)
@@ -281,7 +281,7 @@ final class TrackerSnapshotsTests: XCTestCase {
 
     func testLinkInSnapshotIsRefused() async throws {
         let row = try await closedTask(link: "/etc")
-        XCTAssertEqual(git(["show", "\(row.commit):1-mini-map/link"]), "/etc")
+        XCTAssertEqual(git(["show", "\(row.commit):tracker/1-mini-map/link"]), "/etc")
 
         let refused = await refusal {
             try await TrackerSnapshots(cache: cache).folder(project: project, row: row)
@@ -305,7 +305,7 @@ final class TrackerSnapshotsTests: XCTestCase {
         let folder = try await TrackerSnapshots(cache: cache)
             .folder(project: project, row: row(7, path: "7-old*", commit: head))
 
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: projectCache + "/7-\(head)"), ["7-old*"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: projectCache + "/7-\(head)/tracker"), ["7-old*"])
         XCTAssertTrue(
             try String(contentsOfFile: folder + "/task.md", encoding: .utf8).contains("Star"))
     }
@@ -339,8 +339,8 @@ final class TrackerSnapshotsTests: XCTestCase {
         let big = row(8, path: "8-big", commit: git(["rev-parse", "HEAD"]))
         let into = cache + "/into"
         // The big file is written first; the place of the next is taken.
-        try fm.createDirectory(atPath: into + "/8-big", withIntermediateDirectories: true)
-        fm.createFile(atPath: into + "/8-big/task.md", contents: Data())
+        try fm.createDirectory(atPath: into + "/tracker/8-big", withIntermediateDirectories: true)
+        fm.createFile(atPath: into + "/tracker/8-big/task.md", contents: Data())
         let root = tracker
 
         let done = expectation(description: "unpack returned")

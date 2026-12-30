@@ -1192,11 +1192,11 @@
   "@projectPageTracker": {
     "description": "Title of the card on the page of a project with its tracker (task 533): buttons for a new task, epic and scenario and the order of work, or the button that starts a tracker."
   },
-  "projectPageTrackerNone": "The project's tasks, epics and scenarios. They live in the .tracker folder, and git keeps their history.",
+  "projectPageTrackerNone": "The project's tasks and epics. They live in the .saqlume/tracker folder, and git keeps their history. Sessions will offer to run changes as tasks.",
   "@projectPageTrackerNone": {
     "description": "The sentence under projectPageTracker in a project with no tracker and no task file; trackerStart is the button."
   },
-  "projectPageTrackerFrom": "The project's tasks, epics and scenarios. The open tasks of {file} move into the tracker; the file itself does not change.",
+  "projectPageTrackerFrom": "The project's tasks and epics. The open tasks of {file} move into the tracker; the file itself does not change. Sessions will offer to run changes as tasks.",
   "@projectPageTrackerFrom": {
     "description": "The sentence under projectPageTracker in a project with no tracker and a task file, by its name; trackerMove is the button.",
     "placeholders": {"file": {"type": "String"}}
@@ -2122,8 +2122,8 @@
   "settingsChatLinked": "Chat linked.",
   "settingsNoChatLinked": "No chat linked.",
   "settingsUpdatesTitle": "Updates",
-  "settingsUpdatesDescription": "Checking asks GitHub for the latest release. It is off until you turn it on, and saqlume installs nothing by itself.",
-  "settingsCheckForUpdates": "Check for updates",
+  "settingsUpdatesDescription": "Once a day saqlume asks GitHub whether there is a new version. You download and install it yourself.",
+  "settingsCheckForUpdates": "Check once a day",
   "settingsCheckNow": "Check now",
   "settingsDiagnosticsTitle": "Diagnostics",
   "settingsDiagnosticsDescription": "An export contains logs and settings with paths and identifiers removed. saqlume shows exactly what it would write before it writes anything.",
@@ -2170,27 +2170,27 @@
   "@settingsRemoveLeftClaudeServer": {"description": "After removal Claude Code still lists the saqlume MCP server.", "placeholders": {"command": {"type": "String"}}},
   "settingsRemoveLeftHooks": "saqlume could not read or change the settings in {folders}, and its hooks may still be there. Take the entries with saqlume-hook out by hand.",
   "@settingsRemoveLeftHooks": {"description": "After removal: settings folders of their own (CLAUDE_CONFIG_DIR, CODEX_HOME) whose files could not be read or changed. saqlume-hook is the program the entries name.", "placeholders": {"folders": {"type": "String"}}},
-  "releaseChecksOff": "Update checks are off.",
   "releaseNoFeed": "This build has no release feed to check.",
-  "releaseCurrent": "saqlume {version} is the latest release.",
-  "@releaseCurrent": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "releaseNewer": "saqlume {latest} is available. This is {current}.",
-  "@releaseNewer": {
-    "placeholders": {
-      "latest": {
-        "type": "String"
-      },
-      "current": {
-        "type": "String"
-      }
-    }
-  },
+  "releaseCurrent": "You have the latest version, {version}. Checked: {time}.",
+  "@releaseCurrent": {"description": "The Updates card: what the last look for a new release found, and when: a time, or a day and a time.", "placeholders": {"version": {"type": "String"}, "time": {"type": "String"}}},
+  "releaseNewer": "Version {latest} is out, you have {current}. Checked: {time}.",
+  "@releaseNewer": {"description": "The Updates card: what the last look for a new release found, and when: a time, or a day and a time.", "placeholders": {"latest": {"type": "String"}, "current": {"type": "String"}, "time": {"type": "String"}}},
+  "releaseUnchecked": "You have version {version}.",
+  "@releaseUnchecked": {"description": "The Updates card before GitHub was ever asked: the version that runs.", "placeholders": {"version": {"type": "String"}}},
+  "releaseNoneOut": "GitHub has no releases of saqlume yet.",
+  "@releaseNoneOut": {"description": "The Updates card after a press on Check now, while no release of saqlume is out."},
+  "releaseUnreachable": "GitHub could not be reached. Check your connection and try again.",
+  "@releaseUnreachable": {"description": "The Updates card after a press on Check now with no way to GitHub."},
+  "releaseFailed": "GitHub answered with an error. Try again later.",
+  "@releaseFailed": {"description": "The Updates card after a press on Check now that GitHub refused, or answered with something else."},
+  "releaseOpenPage": "Open the release page",
+  "@releaseOpenPage": {"description": "The button that opens the page of a new release in the browser: in the notice over the consoles and in the Updates card."},
+  "noticeUpdatesAsk": "Check once a day whether there is a new version of saqlume? GitHub learns only the number of your version and your network address.",
+  "@noticeUpdatesAsk": {"description": "A notice over the consoles, asked once: whether saqlume is to look for new releases of itself."},
+  "noticeUpdatesYes": "Check",
+  "noticeUpdatesNo": "Not needed",
+  "noticeRelease": "saqlume {latest} is out, you have {current}.",
+  "@noticeRelease": {"description": "A notice over the consoles: a new release is out.", "placeholders": {"latest": {"type": "String"}, "current": {"type": "String"}}},
   "uninstallTitle": "Remove saqlume from this Mac?",
   "uninstallTitleLinux": "Remove saqlume from this computer?",
   "@uninstallTitleLinux": {
@@ -2576,32 +2576,6 @@
       }
     }
   },
-  "gitIgnoreOffer": "{file} is neither in git nor in .gitignore",
-  "@gitIgnoreOffer": {
-    "description": "Line above the tasks of the Backlog block while git neither tracks the .tracker folder nor ignores it; Add to .gitignore and Don't offer stand under it.",
-    "placeholders": {
-      "file": {
-        "type": "String"
-      }
-    }
-  },
-  "gitIgnoreAdd": "Add to .gitignore",
-  "@gitIgnoreAdd": {
-    "description": "Button of the line about a .tracker folder git neither tracks nor ignores, and item of the Backlog block's ⋯ meanwhile: adds the folder to the .gitignore at the top of its repository."
-  },
-  "gitIgnoreDismiss": "Don't offer",
-  "@gitIgnoreDismiss": {
-    "description": "Button of the line about a .tracker folder git neither tracks nor ignores: the line goes until the app is opened again."
-  },
-  "gitIgnoreFailed": ".gitignore could not be written for {file}",
-  "@gitIgnoreFailed": {
-    "description": "The line about a .tracker folder git neither tracks nor ignores, after Add to .gitignore could not write the file.",
-    "placeholders": {
-      "file": {
-        "type": "String"
-      }
-    }
-  },
   "blockNoConsole": "No session is open",
   "@blockNoConsole": {
     "description": "The one line of a block of a project (Backlog, In progress, Git, Files and others) while the centre shows no session, neither an agent's console nor a codex in a terminal, but a page or a plain terminal: such a block shows only the project of the session open in the centre."
@@ -2616,15 +2590,15 @@
   },
   "trackerNeedsHelper": "The task tracker needs the helper",
   "@trackerNeedsHelper": {
-    "description": "The one line of the Backlog block for a project with a task tracker (.tracker folder) while the helper is not connected: the window reads and changes the tracker only through it."
+    "description": "The one line of the Backlog block for a project with a task tracker (.saqlume/tracker folder) while the helper is not connected: the window reads and changes the tracker only through it."
   },
   "trackerStart": "Start a tracker",
   "@trackerStart": {
-    "description": "Button of the offer to keep a tracker, in the Backlog block and on the project's page, for a project with no task file: makes the project's task tracker, the .tracker folder, empty. .tracker is a folder name and stays as it is."
+    "description": "Button of the offer to keep a tracker, in the Backlog block and on the project's page, for a project with no task file: makes the project's task tracker, the .saqlume/tracker folder, empty. .saqlume/tracker is a folder name and stays as it is."
   },
   "trackerMove": "Move to a tracker",
   "@trackerMove": {
-    "description": "Button of the offer to keep a tracker, in the Backlog block and on the project's page, for a project with a task file: makes the project's task tracker, the .tracker folder, and copies the file's open tasks into it, its sections as epics. The file itself stays as it is."
+    "description": "Button of the offer to keep a tracker, in the Backlog block and on the project's page, for a project with a task file: makes the project's task tracker, the .saqlume/tracker folder, and copies the file's open tasks into it, its sections as epics. The file itself stays as it is."
   },
   "trackerStartFailed": "The tracker could not be started: {why}",
   "@trackerStartFailed": {
@@ -2946,6 +2920,22 @@
   "trackerRoutineBlockCount": "{kind, select, manual{By Hand} once{One-Time} periodic{Periodic} archive{Archive} manualAway{Routines by Hand} onceAway{One-Time Routines} periodicAway{Periodic Routines} archiveAway{Routine Archive} other{?}} · {count}",
   "@trackerRoutineBlockCount": {"description": "trackerRoutineBlock with how many routines the block has.", "placeholders": {"kind": {"type": "String"}, "count": {"type": "int"}}},
   "trackerRoutineNone": "No routines",
+  "routinesTabSays": "A scenario runs a command or an agent session, on a schedule or when you press it. It needs no tracker.",
+  "@routinesTabSays": {
+    "description": "In the middle of the Routines tab of a project with no scenario, under trackerRoutineNone and over a button that makes one."
+  },
+  "routinesNotAtHome": "No scenario can be made here: this is the home folder",
+  "@routinesNotAtHome": {
+    "description": "In the Routines tab, under trackerRoutineNone, when the project is the home folder."
+  },
+  "routinesNotAtRoot": "No scenario can be made here: this is the root of the disk",
+  "@routinesNotAtRoot": {
+    "description": "In the Routines tab, under trackerRoutineNone, when the project is the root of the disk."
+  },
+  "routinesNeedHelper": "Scenarios need the helper",
+  "@routinesNeedHelper": {
+    "description": "In place of the scenarios, and under the button of the Routines tab, while the helper is not connected."
+  },
   "@trackerRoutineNone": {"description": "A block of the Routines tab in a project with no routine of its kind."},
   "trackerRoutineArchiveNone": "No closed routines",
   "@trackerRoutineArchiveNone": {"description": "The archive in the Routines tab of a project with no closed routine (task 522)."},
@@ -3284,17 +3274,21 @@
   "@trackerGitMissingLinux": {
     "description": "Linux: trackerGitMissing: git comes from the system's packages, not from Apple's tools or Homebrew (task 421)."
   },
-  "trackerInProjectGit": "The .tracker folder is tracked by the project's git, and the tracker keeps its own history. Untrack it in the project's git.",
+  "trackerInProjectGit": "The .saqlume folder is tracked by the project's git, and it keeps its own history. Untrack it in the project's git.",
   "@trackerInProjectGit": {
-    "description": "Instead of the tracker block's rows when the project's git tracks the .tracker folder, over the trackerUntrack button."
+    "description": "Instead of the tracker block's rows when the project's git tracks the .saqlume folder, over the trackerUntrack button. Over the Tracker, Routines and Queues tabs too where that block is not."
+  },
+  "saqlumeSeenByGit": "The project's git sees the .saqlume folder and would take it into the project. Add the line /.saqlume/ at the end of .gitignore. If git has the folder already, take it out: git rm --cached .saqlume.",
+  "@saqlumeSeenByGit": {
+    "description": "Over the Tracker, Routines and Queues tabs while the project's git does not ignore the .saqlume folder though saqlume named it in .git/info/exclude. The commands and paths stay as they are."
   },
   "trackerUntrack": "Untrack",
   "@trackerUntrack": {
-    "description": "Button under trackerInProjectGit: takes the .tracker folder off the project's git (git rm -r --cached) and puts .tracker/ in the project's .gitignore."
+    "description": "Button under trackerInProjectGit: takes the .saqlume folder off the project's git (git rm -r --cached)."
   },
-  "trackerUntrackFailed": "The .tracker folder was not untracked: git refused, or .gitignore could not be written.",
+  "trackerUntrackFailed": "The .saqlume folder was not untracked: git refused.",
   "@trackerUntrackFailed": {
-    "description": "Line over the tracker block when trackerUntrack did not go through."
+    "description": "Line under the trackerUntrack button when trackerUntrack did not go through."
   },
   "trackerEpicCantClose": "{count, plural, =1{Can't close: 1 task in progress} other{Can't close: {count} tasks in progress}}",
   "@trackerEpicCantClose": {
@@ -3497,7 +3491,7 @@
   "@trackerTypeNoneName": {
     "description": "The word for no type in «Type: … ▾» of a task and a bar of the measures of the closed tasks of no type (task 424)."
   },
-  "trackerNewNoType": "No type of task applies, so no task is added: fix the list types of the task heading in .tracker/workflow.md or the type's file in .tracker/types.",
+  "trackerNewNoType": "No type of task applies, so no task is added: fix the list types of the task heading in .saqlume/tracker/workflow.md or the type's file in .saqlume/tracker/types.",
   "@trackerNewNoType": {
     "description": "In place of «Create» on a new task's tab when its project offers no type of task (task 424): which files to mend. «types» and the paths are as the files write them."
   },
@@ -3870,7 +3864,7 @@
   },
   "trackerRemove": "Delete tracker…",
   "@trackerRemove": {
-    "description": "Item of the app's Tools menu while the window shows no project with a tracker, unavailable then (menuRemoveTrackerOf names the project otherwise); the title of a failure's dialog too. It asks, then moves the project's .tracker folder to the Trash, for a tracker made by mistake."
+    "description": "Item of the app's Tools menu while the window shows no project with a tracker, unavailable then (menuRemoveTrackerOf names the project otherwise); the title of a failure's dialog too. It asks, then moves the project's .saqlume/tracker folder to the Trash, for a tracker made by mistake."
   },
   "trackerRemoveTitle": "Delete the tracker of {project}?",
   "@trackerRemoveTitle": {
@@ -3879,7 +3873,7 @@
       "project": {"type": "String", "example": "saqlume"}
     }
   },
-  "trackerRemoveBody": "Its .tracker folder, every task and comment in it, goes to the Trash. It can be put back from there.",
+  "trackerRemoveBody": "The .saqlume/tracker folder, every task and comment in it, goes to the Trash. It can be put back from there. The scenarios, the queues, your files and the history so far stay in .saqlume.",
   "@trackerRemoveBody": {
     "description": "Text of the dialog trackerRemove opens."
   },
@@ -3889,9 +3883,9 @@
   },
   "trackerRemoveFailed": "The tracker was not deleted: {reason}",
   "@trackerRemoveFailed": {
-    "description": "Line over the Backlog block when the .tracker folder could not be moved to the Trash.",
+    "description": "Line over the Backlog block when the .saqlume/tracker folder could not be moved to the Trash.",
     "placeholders": {
-      "reason": {"type": "String", "example": "No tracker folder at /x/.tracker."}
+      "reason": {"type": "String", "example": "No tracker folder at /x/.saqlume/tracker."}
     }
   },
   "menuBarAbout": "About saqlume",
@@ -6979,7 +6973,7 @@
   },
   "menuRemoveTrackerOf": "Delete the Tracker of {project}…",
   "@menuRemoveTrackerOf": {
-    "description": "Item of the app's Tools menu while the window shows a project with a tracker: asks, then moves the project's .tracker folder to the Trash. Without such a project the item reads trackerRemove and is unavailable.",
+    "description": "Item of the app's Tools menu while the window shows a project with a tracker: asks, then moves the project's .saqlume/tracker folder to the Trash. Without such a project the item reads trackerRemove and is unavailable.",
     "placeholders": {
       "project": {"type": "String", "example": "saqlume"}
     }
@@ -9502,7 +9496,7 @@
     "description": "The words of the dialog of open offers over their list: the owner decides each with its buttons, and the task or epic then closes, unless he chose “Fix it here” for one: then the task stays open for its holder to fix it.",
     "context": "tracker"
   },
-  "trackerRefused": "{code, select, tracker_missing{The project has no .tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type, one of the project's list.} tracker_type_unknown{The task's type goes by no stages here: the project has no such type, or its file does not apply. Change the type or bring the type's file back.} tracker_last_type{This is the last type a new task can get. Make another one first.} tracker_type_in_use{Tasks of this type appeared while the window was open. Choose which type they should get.} tracker_type_exists{The project has this type already: a type's key is made of its name. Give the new type another name.} tracker_bad_type_name{That name does not do for a type: its key is made of Latin letters, Cyrillic, digits and dashes, up to 40 characters, and not none. Change the name.} tracker_bad_icon{The icon file does not do, and nothing was copied: pick an SVG, or a PNG with transparency, of up to 256 KB.} tracker_no_type{No type of the project's applies, so no task can be added. Fix the list types in .tracker/workflow.md or the type's file in .tracker/types.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .tracker folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .tracker) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .tracker folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .tracker folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_ambiguous{The task is in more than one release, and which one it leaves was not said. Look at the task again and choose the release in its menu.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_routine{This is not a routine.} tracker_deferred{The task is deferred. Put it back in the plan first.} tracker_line_comments_unread{The comments on these changes do not read: their file line-comments.json is broken or written by a later saqlume. Nothing was sent.} tracker_no_comment{This comment is no longer there. Look at the changes again.} tracker_too_many_comments{Too many comments to send at once. Send some of them first, then the rest.} tracker_packet_kept{This entry holds comments the session was sent: it is neither changed nor deleted.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
+  "trackerRefused": "{code, select, tracker_missing{The project has no .saqlume/tracker folder. Put it back or start the tracker anew.} tracker_exists{The project has a tracker already: its .saqlume/tracker folder is there. No second one is needed.} tracker_no_such_item{The tracker has no such number any more: the task, epic or release may have been deleted. Look at the list again.} tracker_header_broken{The header of the task's file does not read, so saqlume leaves the file alone. Fix the lines between the --- marks at its top; comments go through as it is.} tracker_not_an_epic{This is not an epic. Choose an epic.} tracker_bad_status{That status does not go here. Put a deferred task back in the plan or close it, lift the wait of a waiting one, close an epic or open it again.} tracker_bad_type{A task keeps a type, one of the project's list.} tracker_type_unknown{The task's type goes by no stages here: the project has no such type, or its file does not apply. Change the type or bring the type's file back.} tracker_last_type{This is the last type a new task can get. Make another one first.} tracker_type_in_use{Tasks of this type appeared while the window was open. Choose which type they should get.} tracker_type_exists{The project has this type already: a type's key is made of its name. Give the new type another name.} tracker_bad_type_name{That name does not do for a type: its key is made of Latin letters, Cyrillic, digits and dashes, up to 40 characters, and not none. Change the name.} tracker_bad_icon{The icon file does not do, and nothing was copied: pick an SVG, or a PNG with transparency, of up to 256 KB.} tracker_no_type{No type of the project's applies, so no task can be added. Fix the list types in .saqlume/tracker/workflow.md or the type's file in .saqlume/tracker/types.} tracker_busy{saqlume is writing into this task's folder now. Try again in a few seconds.} tracker_duplicate{Two folders in .saqlume/tracker carry the same number, and saqlume does not choose between them. Give one of them a free number by hand and try again.} tracker_not_an_image{Only png, jpg, jpeg, gif, heic and tiff pictures go into a comment.} tracker_image_too_large{The picture is larger than 20 MB. Make it smaller and paste it again.} tracker_write_failed{Nothing could be written to the disk. Check that the folder can be written to and that the disk has room, and try again.} tracker_no_git{git is not installed, and the tracker keeps its history in it. Install the Xcode Command Line Tools (xcode-select --install) or git from Homebrew.} tracker_entry_changed{The feed has changed meanwhile, and the entry is not where it was. Look at the feed again and repeat.} tracker_file_shown{This file is a picture of the request or of a comment. Take it out of there first.} tracker_not_a_file{The file is not there, or it is a folder or a link. A regular file goes into a task.} tracker_file_too_large{The file is too large: the limit is 20 MB, and 1 MB for a text.} tracker_bad_file_name{That file name does not do: up to 100 Latin letters, digits, dots, dashes and underscores, a letter or a digit first. The names task.md, epic.md, release.md, notes.md and img-… are taken. Rename the file and try again.} tracker_closed{The task, epic or release is closed already. Reopen a closed task or epic first, and choose another release in the place of a closed one.} tracker_bad_wait{The task cannot wait on that. Name tasks of this tracker that are not closed, other than the task itself.} tracker_wait_cycle{That task waits on this one already, directly or through others, and neither would ever open. Name another.} tracker_archived{The task is closed and kept in the archive. Reopen it, then change it.} tracker_epic_not_finished{The epic still has tasks that are not closed. Close or drop them first.} tracker_in_project_git{The .saqlume folder is in the project's own git, so the tracker cannot keep its history. Take it out of the project's git (git rm -r --cached .saqlume) and try again.} tracker_archive_broken{The tracker's archive, the file archive.jsonl, does not read, and its history has no whole copy. Until it is fixed no task can be closed, reopened or deleted.} tracker_number_unknown{The next free number is not known: the file .saqlume/tracker/.last-number is missing or broken. Write the highest number in use into it and try again.} tracker_place_taken{The task's folder has nowhere to go back to: something is in its place in .saqlume/tracker. Move that away and try again.} tracker_git_failed{git did not write the tracker's history. Try again; if it fails again, see to git in the .saqlume folder.} tracker_snapshot_lost{The tracker's history no longer has a copy of this task: it can be neither read nor brought back.} tracker_answer_too_large{The archived task is too long for the window to show. Its files are still in the history of the .saqlume folder.} tracker_stage_stale{Things have changed since, and the press did not go through. Look again and repeat it if you still need to.} tracker_no_such_stage{The workflow has no such stage any more. Look at the task again.} tracker_not_a_project{This is not a project's folder. Choose one, not the home folder or the root of the disk.} tracker_workflow_broken{The project's workflow file does not apply. Fix it first.} tracker_workflow_changed{The workflow file has changed. Look at it again and repeat.} tracker_stage_notes_full{The stage has as many rules as it can. Remove or merge old ones.} tracker_bad_note{A rule is one short line with no <!-- or -->.} tracker_releases_off{Releases are off in this workflow. Switch them on there first.} tracker_release_ambiguous{The task is in more than one release, and which one it leaves was not said. Look at the task again and choose the release in its menu.} tracker_release_unfinished{The release still has tasks that are not done. Finish them or move them to another release.} tracker_release_has_tasks{The release has tasks, and only an empty one can be deleted. Take them out or move them to another release first.} tracker_offer_decided{This finding is decided already: the decision is in the feed.} tracker_not_routine{This is not a routine.} tracker_deferred{The task is deferred. Put it back in the plan first.} tracker_line_comments_unread{The comments on these changes do not read: their file line-comments.json is broken or written by a later saqlume. Nothing was sent.} tracker_no_comment{This comment is no longer there. Look at the changes again.} tracker_too_many_comments{Too many comments to send at once. Send some of them first, then the rest.} tracker_packet_kept{This entry holds comments the session was sent: it is neither changed nor deleted.} owner_only{The helper did not know this window, and the change did not go through. Restart saqlume and try again.} invalid_response{The window could not read the helper's answer. Restart saqlume: the window and the helper may be of different versions.} other{The helper did not take this change. Look at the task again and repeat.}}",
   "@trackerRefused": {
     "description": "What the window says when the helper refused a change of the tracker the owner pressed: what did not come out and what to do (task 361). {code} is the refusal's code; those only a session gets are not here.",
     "placeholders": {
@@ -9515,15 +9509,15 @@
   },
   "trackerRefusedWith": "{said} Details: {detail}",
   "@trackerRefusedWith": {
-    "description": "A refusal of trackerRefused ({said}) with what it is about: the tasks (#14, #15), a path in .tracker, or the words of git, which are English (task 361).",
+    "description": "A refusal of trackerRefused ({said}) with what it is about: the tasks (#14, #15), a path in .saqlume/tracker, or the words of git, which are English (task 361).",
     "placeholders": {
       "said": {"type": "String"},
       "detail": {"type": "String"}
     }
   },
-  "trackerRefusedExists": ".tracker already has {name}. Choose another name, or move away what is there, and try again.",
+  "trackerRefusedExists": ".saqlume/tracker already has {name}. Choose another name, or move away what is there, and try again.",
   "@trackerRefusedExists": {
-    "description": "Said when a folder of the tracker could not be moved or renamed, for {name}, a path in .tracker, is there already (task 361).",
+    "description": "Said when a folder of the tracker could not be moved or renamed, for {name}, a path in .saqlume/tracker, is there already (task 361).",
     "placeholders": {
       "name": {"type": "String"}
     }
@@ -10747,7 +10741,7 @@
   },
   "trackerNoteOldNameTaken": "the folder moved from {from} to {to}. Something already took the old name, so it has no link to the new folder",
   "@trackerNoteOldNameTaken": {
-    "description": "A service entry of a tracker item's feed (note Moved from <folder> to <folder>. Something already took the old name, … in the file, task 361): the folder of the task moved from {from} to {to}, paths in .tracker, and the link saqlume leaves at the old place could not be made.",
+    "description": "A service entry of a tracker item's feed (note Moved from <folder> to <folder>. Something already took the old name, … in the file, task 361): the folder of the task moved from {from} to {to}, paths in .saqlume/tracker, and the link saqlume leaves at the old place could not be made.",
     "placeholders": {
       "from": {"type": "String"},
       "to": {"type": "String"}
@@ -10908,7 +10902,7 @@
   },
   "trackerWorkflowExtend": "Make an addition",
   "@trackerWorkflowExtend": {
-    "description": "Button of the project workflow dialog: puts an addition template into the project's .tracker/workflow.md and opens it."
+    "description": "Button of the project workflow dialog: puts an addition template into the project's .saqlume/tracker/workflow.md and opens it."
   },
   "trackerWorkflowViewEffective": "View what applies",
   "@trackerWorkflowViewEffective": {
@@ -11007,7 +11001,7 @@
   },
   "trackerWorkflowOpen": "Open",
   "@trackerWorkflowOpen": {
-    "description": "Button of the project workflow dialog: opens the project's .tracker/workflow.md."
+    "description": "Button of the project workflow dialog: opens the project's .saqlume/tracker/workflow.md."
   },
   "trackerWorkflowForget": "Back to the shared one…",
   "@trackerWorkflowForget": {
@@ -11015,15 +11009,15 @@
   },
   "trackerWorkflowForgetTitle": "Go back to the shared workflow?",
   "@trackerWorkflowForgetTitle": {
-    "description": "Title of the question before the project's .tracker/workflow.md is deleted."
+    "description": "Title of the question before the project's .saqlume/tracker/workflow.md is deleted."
   },
   "trackerWorkflowForgetBody": "The project's workflow.md is deleted, and the project goes by your workflow or the standard. The tracker's history keeps the copy.",
   "@trackerWorkflowForgetBody": {
-    "description": "Body of the question before the project's .tracker/workflow.md is deleted."
+    "description": "Body of the question before the project's .saqlume/tracker/workflow.md is deleted."
   },
   "trackerWorkflowForgetConfirm": "Go back",
   "@trackerWorkflowForgetConfirm": {
-    "description": "Confirming button of the question before the project's .tracker/workflow.md is deleted."
+    "description": "Confirming button of the question before the project's .saqlume/tracker/workflow.md is deleted."
   },
   "trackerWorkflowClose": "Close",
   "@trackerWorkflowClose": {
@@ -11125,7 +11119,7 @@
   },
   "trackerWorkflowWhyExists": "this project has its own workflow already.",
   "@trackerWorkflowWhyExists": {
-    "description": "Reason in trackerWorkflowRefused: a copy for the project was asked, and the project has a .tracker/workflow.md already. Starts lower case: it follows a colon."
+    "description": "Reason in trackerWorkflowRefused: a copy for the project was asked, and the project has a .saqlume/tracker/workflow.md already. Starts lower case: it follows a colon."
   },
   "trackerWorkflowWhyExistsUser": "you already have your own workflow.",
   "@trackerWorkflowWhyExistsUser": {
@@ -11133,7 +11127,7 @@
   },
   "trackerWorkflowWhyNoTracker": "this project has no tracker to keep a workflow in.",
   "@trackerWorkflowWhyNoTracker": {
-    "description": "Reason in trackerWorkflowRefused: the project has no .tracker folder. Starts lower case: it follows a colon."
+    "description": "Reason in trackerWorkflowRefused: the project has no .saqlume/tracker folder. Starts lower case: it follows a colon."
   },
   "trackerWorkflowWhyALink": "a link stands in the file's place, and saqlume does not write through it.",
   "@trackerWorkflowWhyALink": {
@@ -12375,6 +12369,8 @@
   "@queueAskWas": {"description": "Under what a session proposes: what the queue was for before.", "placeholders": {"purpose": {"type": "String"}}},
   "queueAskUnknown": "a session",
   "@queueAskUnknown": {"description": "In place of the name of the session that proposes something about a queue, when the helper does not say it."},
+  "queueAskFile": "changed in .saqlume/queues.json",
+  "@queueAskFile": {"description": "In place of the name of the session that proposes something about a queue, when no session does: the project's file of queues was changed, and the owner has not allowed that yet."},
   "blockOutsideQueues": "Queues elsewhere",
   "@blockOutsideQueues": {"description": "The heading of the block of the queues other programs keep, which saqlume shows (task 604)."},
   "outsideRunning": "{count} running",
@@ -12788,7 +12784,7 @@
     "description": "A quiet line on an edit's tab under the Conversation's prompt: the edit changes what a run executes, so only the task's tab, where the owner reads it whole, accepts it.",
     "context": "conversation"
   },
-  "statusBarTrackerSaving": "Tracker Saving",
+  "statusBarTrackerSaving": ".saqlume Saving",
   "@statusBarTrackerSaving": {
     "description": "Menu item of the window's status bar: the saving of the centre's project's tracker to its repository (task 88)."
   },
@@ -12824,7 +12820,7 @@
   "@trackerSavingOther": {
     "description": "Status bar item, red: the last save failed for another reason."
   },
-  "trackerSavingCardSaved": "The tracker is saved to its repository: {time}",
+  "trackerSavingCardSaved": "The .saqlume folder is saved to its repository: {time}",
   "@trackerSavingCardSaved": {
     "description": "Card of the tracker's saving in the status bar: everything is saved, and when.",
     "placeholders": {"time": {"type": "String"}}
@@ -12839,7 +12835,7 @@
     "description": "Card of the tracker's saving, amber: changes have waited for longer than a setting says, a day at first.",
     "placeholders": {"duration": {"type": "String", "example": "1 d"}, "time": {"type": "String"}}
   },
-  "trackerSavingCardNever": "The tracker has not been saved to its repository yet",
+  "trackerSavingCardNever": "The .saqlume folder has not been saved to its repository yet",
   "@trackerSavingCardNever": {
     "description": "Card of the tracker's saving: no save is known."
   },

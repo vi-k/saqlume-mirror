@@ -5687,10 +5687,20 @@ void main() {
         [
           _item(1, isEpic: true, fields: {'tickets': 'TT-3365'}),
           _item(2, epic: 1, fields: {'mr': '!2409, api!3362'}),
+          // Task 638: an address a link of the field makes is its number.
+          _item(
+            3,
+            epic: 1,
+            fields: {'mr': 'https://git.example/app/2522 https://t.me/x/1'},
+          ),
         ],
         workflow: linked,
         onAddress: pages.add,
       );
+      expect(said(tester, 'tracker-fields-3'), '!2522 https://t.me/x/1');
+      await tester.tapOnText(find.textRange.ofSubstring('!2522'));
+      expect(pages, [Uri.parse('https://git.example/app/2522')]);
+      pages.clear();
       expect(said(tester, 'tracker-fields-1'), 'TT-3365');
       expect(said(tester, 'tracker-fields-2'), '!2409, api!3362');
       await tester.tapOnText(find.textRange.ofSubstring('api!3362'));

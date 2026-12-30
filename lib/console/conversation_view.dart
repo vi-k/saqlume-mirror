@@ -42,8 +42,10 @@ import '../markdown/md_map.dart';
 import '../panel/blocks/agents_block.dart'
     show agentStateColour, callingWords, isCalling, sessionMark;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
+import '../panel/hover_card.dart' show sessionWaitWords;
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/entry_pictures.dart';
+import '../shared/whole_commands.dart' show wholeCommands;
 import '../tracker/tracker_feed.dart'
     show TrackerActionWord, TrackerPictureSizes;
 import '../tracker/tracker_model.dart' show TrackerRef;
@@ -989,6 +991,29 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// Counts the page's scrolls, for its map to follow them.
   final _moved = ValueNotifier(0);
+
+  /// Where the page's text ended as the agent's state was placed last.
+  ({double top, double bottom, Size cell})? _stateUnder;
+
+  /// Whether [_placeState] is asked for the end of this frame.
+  var _stateAsked = false;
+
+  /// Asks for the agent's state to be placed again after this frame, if the
+  /// text ends elsewhere than it was placed by. The state is built with the
+  /// page, before the grid is laid out: a page drawn anew has no layout
+  /// then, and one of as many lines as before moves nothing that would tell.
+  /// The tracker's list come after the conversation, whose `#80` became a
+  /// link, left no state on the page till the session's next change.
+  void _placeState() {
+    if (_stateAsked) return;
+    _stateAsked = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _stateAsked = false;
+      if (mounted && _grid.currentState?.textBottom != _stateUnder) {
+        _moved.value++;
+      }
+    });
+  }
 
   /// How the prompts' pictures are laid out (task 405): [_pictureFit] the
   /// columns of the page and the lines a picture stands in at most, as last
@@ -2969,64 +2994,84 @@ class _ConversationViewState extends State<ConversationView> {
   }
 
   Widget _page(({String text, List<MdFrame> frames}) page) => LayoutBuilder(
-    builder: (context, place) => _fitPictures(
-      context,
-      place,
-      Align(
-        alignment: Alignment.bottomCenter,
-        child: _pressed(
-          Stack(
-            children: [
-              ValueListenableBuilder(
-                valueListenable: _covered,
-                builder: (context, covered, _) => _gridOf(page, place, covered),
-              ),
-              Positioned.fill(
-                child: ListenableBuilder(
-                  listenable: Listenable.merge([_moved, _lostLaid, _finding]),
-                  builder: (context, _) => _picturesOver(page),
-                ),
-              ),
-              Positioned.fill(
-                child: ListenableBuilder(
-                  listenable: Listenable.merge([_moved, _lostLaid, _finding]),
-                  builder: (context, _) => _lostTips(page),
-                ),
-              ),
-              // The agent's state in the page, a blank line under its last
-              // entry, as its row on the panel says it: «верни состояние
-              // агента в беседу» (the owner, 2026-11-27). It stood there from
-              // «состояние пусть будет прям в истории. но добавь пустую
-              // строку перед ним» till «убери состояние и истории» (both
-              // 2026-11-26).
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ListenableBuilder(
-                    listenable: _moved,
-                    builder: (context, _) {
-                      final end = _grid.currentState?.textBottom;
-                      if (end == null) return const SizedBox.shrink();
-                      return Stack(
-                        children: [
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            top: end.bottom + end.cell.height,
-                            height: end.cell.height,
-                            child: _AgentState(
-                              session: widget.session,
-                              cell: end.cell,
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ],
+    builder: (context, place) {
+      final state = _AgentStateWords.of(
+        context,
+        widget.session,
+        width: place.maxWidth,
+      );
+      _placeState();
+      return _fitPictures(context, place, _pageOver(page, place, state));
+    },
+  );
+
+  /// [page] laid out in [place], with the agent's [state] under its text.
+  Widget _pageOver(
+    ({String text, List<MdFrame> frames}) page,
+    BoxConstraints place,
+    _AgentStateWords state,
+  ) => Align(
+    alignment: Alignment.bottomCenter,
+    child: _pressed(
+      Stack(
+        children: [
+          ValueListenableBuilder(
+            valueListenable: _covered,
+            builder: (context, covered, _) =>
+                _gridOf(page, place, covered, state),
           ),
-        ),
+          Positioned.fill(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_moved, _lostLaid, _finding]),
+              builder: (context, _) => _picturesOver(page),
+            ),
+          ),
+          Positioned.fill(
+            child: ListenableBuilder(
+              listenable: Listenable.merge([_moved, _lostLaid, _finding]),
+              builder: (context, _) => _lostTips(page),
+            ),
+          ),
+          // The agent's state in the page, a blank line under its last
+          // entry, as its row on the panel says it: «верни состояние
+          // агента в беседу» (the owner, 2026-11-27). It stood there from
+          // «состояние пусть будет прям в истории. но добавь пустую
+          // строку перед ним» till «убери состояние и истории» (both
+          // 2026-11-26).
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ListenableBuilder(
+                listenable: _moved,
+                builder: (context, _) {
+                  // Where it stood, for the frame the page has no layout.
+                  final end = _stateUnder =
+                      _grid.currentState?.textBottom ?? _stateUnder;
+                  if (end == null) return const SizedBox.shrink();
+                  // Cut at the find bar, as the page's own lines are: on a
+                  // low page the words go up past it.
+                  return Padding(
+                    padding: EdgeInsets.only(top: end.top),
+                    child: Stack(
+                      children: [
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: end.bottom - end.top + end.cell.height,
+                          height: state.lines * end.cell.height,
+                          child: _AgentState(
+                            session: widget.session,
+                            words: state,
+                            cell: end.cell,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
       ),
     ),
   );
@@ -3272,6 +3317,7 @@ class _ConversationViewState extends State<ConversationView> {
     ({String text, List<MdFrame> frames}) page,
     BoxConstraints place,
     _Cover covered,
+    _AgentStateWords state,
   ) => MdGridView(
     key: _grid,
     text: page.text,
@@ -3306,7 +3352,7 @@ class _ConversationViewState extends State<ConversationView> {
     // A blank line over the first entry: «наверху сделай оступ в одну
     // строку - и в беседе, и в задаче» (the owner, 2026-11-29).
     startLines: 1,
-    endLines: _AgentState.lines,
+    endLines: 1 + state.lines + _AgentState.room,
     endRoom: _AgentState.room,
     // A match found under the tabs or the header is brought out of them.
     covered: covered.corner,
@@ -3719,21 +3765,140 @@ Color historyTaskWords(Brightness brightness, Color words) =>
 Color historyStepWords(Brightness brightness, Color words) =>
     Color.lerp(words, consoleTheme(brightness).background, 0.545)!;
 
+/// The words of [_AgentState], and how many lines of the page they take:
+/// the grid keeps that many under its text, and is told before it is laid
+/// out.
+///
+/// The state in its colour, and after it, quiet, what the session says it
+/// waits for and till when, in the words of its card: «можем Ждёт из
+/// карточки перенести и в Беседу? рядом с состоянием?» (the owner's task
+/// 636, 2026-12-30). Those are the session's own, up to 300 characters, and
+/// go on to as many lines as they need under the state's first letter; the
+/// state alone is one line, cut where the page is too narrow.
+final class _AgentStateWords {
+  const _AgentStateWords._({
+    required this.said,
+    required this.strut,
+    required this.width,
+    required this.lines,
+  });
+
+  factory _AgentStateWords.of(
+    BuildContext context,
+    AgentSession session, {
+    required double width,
+  }) {
+    final words = AppLocalizations.of(context)!;
+    final brightness = Theme.of(context).brightness;
+    final scaler = MediaQuery.textScalerOf(context);
+    // Each letter in its cell of the page, as the grid draws them: no
+    // spacing but the type's own, where the text took Material's 0.25
+    // from the theme: «в состоянии буквы должны быть в своих ячейках.
+    // сейчас строка шире, чем должна быть» (the owner, 2026-11-27).
+    final quiet = ConsoleFont.of(context)
+        .toTextStyle(
+          color: consoleTheme(brightness).foreground.withValues(alpha: 0.6),
+        )
+        .copyWith(letterSpacing: 0);
+    final waits = sessionWaitWords(words, session, now: clock.now());
+    final said = TextSpan(
+      children: [
+        TextSpan(
+          text: agentSessionStateLabel(words, session),
+          style: TextStyle(
+            color: agentStateColour(
+              agentSessionShownState(session),
+              brightness,
+            ),
+          ),
+        ),
+        if (waits != null) TextSpan(text: ' · ${wholeCommands(waits)}'),
+      ],
+    );
+    final cell = MdGlyphs.cellFor(
+      MdPaint.of(context, claudeLinks: true),
+      scaler,
+    );
+    // To the edge the page's own text ends at, and a hair over it: a line
+    // that fills its cells is not to wrap for a rounding.
+    final columns = (width / cell.width).floor() - _AgentState.indent;
+    final room = math.max(columns, 1) * cell.width + 0.01;
+    final styled = TextSpan(style: quiet, children: [said]);
+    if (waits == null) {
+      return _AgentStateWords._(
+        said: styled,
+        strut: null,
+        width: room,
+        lines: 1,
+      );
+    }
+    // Measured in the style [Text] draws them in, the theme's under theirs.
+    final style = DefaultTextStyle.of(context).style.merge(quiet);
+    // Every line as tall as the page's: a letter of another font, an emoji,
+    // would make its own taller.
+    final strut = StrutStyle.fromTextStyle(style, forceStrutHeight: true);
+    final painter = TextPainter(
+      text: TextSpan(style: style, children: [said]),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      strutStyle: strut,
+    )..layout(maxWidth: room);
+    final lines = painter.computeLineMetrics().length;
+    painter.dispose();
+    return _AgentStateWords._(
+      said: styled,
+      strut: strut,
+      width: room,
+      lines: lines,
+    );
+  }
+
+  final TextSpan said;
+
+  /// What keeps their lines the page's height when they say what the session
+  /// waits for; null when they do not, and are one line.
+  final StrutStyle? strut;
+
+  /// The room they wrap in.
+  final double width;
+
+  final int lines;
+
+  Widget get text => switch (strut) {
+    final strut? => SizedBox(
+      width: width,
+      child: Text.rich(said, strutStyle: strut),
+    ),
+    null => Text.rich(
+      said,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+    ),
+  };
+}
+
 /// The agent's state at the end of History's page, as its row on the panel
-/// says it: the row's sign in the column of the entries' marks, and the
-/// state's words in its colour where an entry's words start, as the
-/// session's status line has them.
+/// says it: the row's sign in the column of the entries' marks, and its
+/// [words] where an entry's words start, as the session's status line has
+/// them.
 class _AgentState extends StatelessWidget {
-  const _AgentState({required this.session, required this.cell});
+  const _AgentState({
+    required this.session,
+    required this.words,
+    required this.cell,
+  });
 
   final AgentSession session;
+
+  final _AgentStateWords words;
 
   /// The page's cell: the line's height, and a mark's column.
   final Size cell;
 
-  /// The lines it takes under the page's text: a blank one, its own, and
-  /// the [room] the page ends in.
-  static const lines = 2 + room;
+  /// The columns before its words: two characters in, «сделай у состояние
+  /// отступ в два символа» (the owner, 2026-11-26), and the sign's two.
+  static const indent = 4;
 
   /// The blank lines under it the page ends in: «вместо 7 строк сделай 5
   /// строк» (the owner, 2026-11-27), after «после состояния агента
@@ -3746,34 +3911,29 @@ class _AgentState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final words = AppLocalizations.of(context)!;
     final brightness = Theme.of(context).brightness;
-    final console = consoleTheme(brightness);
-    // Each letter in its cell of the page, as the grid draws them: no
-    // spacing but the type's own, where the text took Material's 0.25
-    // from the theme: «в состоянии буквы должны быть в своих ячейках.
-    // сейчас строка шире, чем должна быть» (the owner, 2026-11-27).
-    final quiet = ConsoleFont.of(context)
-        .toTextStyle(color: console.foreground.withValues(alpha: 0.6))
-        .copyWith(letterSpacing: 0);
+    final still = consoleTheme(brightness).foreground.withValues(alpha: 0.6);
     final muted = SessionSectionsScope.mutedOf(context);
     final mark = sessionMark(
       session,
       brightness == Brightness.dark ? saqlumeDarkTheme : saqlumeTheme,
       isMuted: muted.contains(session.id),
       unseen: isCalling(session, muted: muted),
-      still: quiet.color,
-      mutedAccent: quiet.color,
+      still: still,
+      mutedAccent: still,
     );
     final side = math.min(_markSize, cell.height);
     return Row(
       key: const ValueKey('conversation-agent-state'),
+      crossAxisAlignment: words.strut == null
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.start,
       children: [
-        // Two characters in: «сделай у состояние отступ в два символа» (the
-        // owner, 2026-11-26).
         SizedBox(width: 2 * cell.width),
         SizedBox(
           width: 2 * cell.width,
+          // Beside the first line of the words.
+          height: cell.height,
           child: mark == null
               ? null
               : Align(
@@ -3784,20 +3944,7 @@ class _AgentState extends StatelessWidget {
                   ),
                 ),
         ),
-        Flexible(
-          child: Text(
-            agentSessionStateLabel(words, session),
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: quiet.copyWith(
-              color: agentStateColour(
-                agentSessionShownState(session),
-                brightness,
-              ),
-            ),
-          ),
-        ),
+        Flexible(child: words.text),
       ],
     );
   }

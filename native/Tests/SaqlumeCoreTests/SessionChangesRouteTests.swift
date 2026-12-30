@@ -34,7 +34,7 @@ final class SessionChangesRouteTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipIf(TrackerHistory.git() == nil, "no git on this machine")
         repo = try ChangeRepo()
-        repo.write(".tracker/\n.claude/\n", ".gitignore")
+        repo.write(".saqlume/tracker/\n.claude/\n", ".gitignore")
         repo.write(ChangeRepo.lines(), "a")
         repo.commit("the first")
         fixture = try DaemonFixture(

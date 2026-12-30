@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:saqlume/core/model/release_status.dart';
 import 'package:saqlume/core/model/stop.dart';
 
 void main() {
@@ -183,51 +182,6 @@ void main() {
       expect(result, isA<StopRefused>());
       expect((result as StopRefused).reason, StopResultReason.expired);
       expect(result.remaining, isNotEmpty);
-    });
-  });
-
-  group('an update check', () {
-    test('names the version it found', () {
-      final status = ReleaseStatus.fromJson({
-        'state': 'newer',
-        'current_version': '1.0.0',
-        'latest_version': '1.1.0',
-        'release_url': 'https://github.com/vi-k/saqlume/releases/1.1.0',
-      });
-
-      expect(
-        status,
-        isA<ReleaseNewer>()
-            .having((newer) => newer.latestVersion, 'latest', '1.1.0')
-            .having((newer) => newer.currentVersion, 'current', '1.0.0'),
-      );
-    });
-
-    test('with nothing to check says only that', () {
-      expect(
-        ReleaseStatus.fromJson(const {'state': 'disabled'}),
-        isA<ReleaseChecksOff>(),
-      );
-      expect(
-        ReleaseStatus.fromJson(const {'state': 'unavailable'}),
-        isA<ReleaseFeedMissing>(),
-      );
-    });
-
-    /// «saqlume  is the latest release» — with the version missing — is what the
-    /// old shape printed, because every field was optional in every state.
-    test('that claims a version without naming it is refused', () {
-      expect(
-        () => ReleaseStatus.fromJson(const {'state': 'current'}),
-        throwsFormatException,
-      );
-      expect(
-        () => ReleaseStatus.fromJson(const {
-          'state': 'newer',
-          'latest_version': '1.1.0',
-        }),
-        throwsFormatException,
-      );
     });
   });
 }

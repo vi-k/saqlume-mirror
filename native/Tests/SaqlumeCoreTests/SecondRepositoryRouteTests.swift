@@ -37,7 +37,7 @@ final class SecondRepositoryRouteTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipIf(TrackerHistory.git() == nil, "no git on this machine")
         app = try ChangeRepo()
-        app.write(".tracker/\n", ".gitignore")
+        app.write(".saqlume/tracker/\n", ".gitignore")
         app.write(ChangeRepo.lines(), "a")
         app.commit("the app")
         api = try ChangeRepo()
@@ -83,7 +83,7 @@ final class SecondRepositoryRouteTests: XCTestCase {
 
             """
         try (stages + (rows.map { "\n# Repositories\n\n\($0)\n" } ?? ""))
-            .write(toFile: app.project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            .write(toFile: app.project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
     }
 
     private func processes(at folder: String, second: String? = nil) -> [ProcessSnapshot] {
@@ -482,9 +482,9 @@ final class SecondRepositoryRouteTests: XCTestCase {
         let issued = try await header("briefs")
         XCTAssertEqual(issued, "1=review:\(head)")
         let folder = try XCTUnwrap(
-            FileManager.default.contentsOfDirectory(atPath: app.project + "/.tracker").first { $0.hasPrefix("1-") })
+            FileManager.default.contentsOfDirectory(atPath: app.project + "/.saqlume/tracker").first { $0.hasPrefix("1-") })
         let brief = try String(
-            contentsOfFile: "\(app.project)/.tracker/\(folder)/briefs/1/brief.md", encoding: .utf8)
+            contentsOfFile: "\(app.project)/.saqlume/tracker/\(folder)/briefs/1/brief.md", encoding: .utf8)
         XCTAssertTrue(brief.contains("`git diff \(tip) \(head)`"), brief)
         XCTAssertTrue(brief.contains("`\(app.project)`"), brief)
 

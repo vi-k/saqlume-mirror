@@ -8,7 +8,7 @@ import XCTest
 /// `docs/records/2026-12-17-judge-brief-design.md`.
 final class TrackerJudgeBriefDeskTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-12-17T10:40:00Z")!

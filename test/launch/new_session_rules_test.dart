@@ -504,7 +504,7 @@ void main() {
 
     test('is said by a checkout, a tracker or a build file in it', () {
       expect(project('$home/work/p', {'$home/work/p/.git'}), isTrue);
-      expect(project('$home/work/p', {'$home/work/p/.tracker'}), isTrue);
+      expect(project('$home/work/p', {'$home/work/p/.saqlume'}), isTrue);
       expect(project('$home/work/p', {'$home/work/p/pubspec.yaml'}), isTrue);
       expect(project('$home/work/p', {'$home/work/p/package.json'}), isTrue);
       expect(project('/opt/p', {'/opt/p/Cargo.toml'}), isTrue);

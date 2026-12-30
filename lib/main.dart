@@ -52,7 +52,7 @@ import 'l10n/app_localizations.dart';
 import 'launch/claude_trust.dart';
 import 'launch/launch_controller.dart';
 import 'launch/limits_poller.dart';
-import 'project/git_ignore_offers.dart';
+import 'project/saqlume_folder.dart';
 import 'project/watched_file.dart';
 import 'project/worktree_facts.dart' show findGit, gitRunner;
 import 'tracker/tracker_push.dart';
@@ -568,7 +568,7 @@ Future<void> main() async {
         // For the app's life.
         shownProject: ShownProject(),
         watchedFiles: WatchedFiles(),
-        gitIgnore: GitIgnoreOffers(),
+        untrack: untrackSaqlumeFolder,
         launches: launches,
         chooseFolder: native.chooseFolder,
         trackerSaving: trackerSaving,

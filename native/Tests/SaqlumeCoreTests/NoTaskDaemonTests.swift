@@ -69,7 +69,7 @@ final class NoTaskDaemonTests: XCTestCase {
     /// it is not.
     func testATaskWaitingForTheOwnerIsOpenWork() async throws {
         try await withWorld { world in
-            let tracker = world.project + "/.tracker/"
+            let tracker = world.project + "/.saqlume/tracker/"
             let folder = try XCTUnwrap(
                 try FileManager.default.subpathsOfDirectory(atPath: tracker).first {
                     ($0 as NSString).lastPathComponent.hasPrefix("1-")
@@ -178,7 +178,7 @@ final class NoTaskDaemonTests: XCTestCase {
 
     func testTheSessionOfARoutinesRunIsToldNothing() async throws {
         try await withWorld { world in
-            let folder = world.project + "/.tracker/routines/mail"
+            let folder = world.project + "/.saqlume/routines/mail"
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             func put(_ session: String) async throws {
                 try """
@@ -242,12 +242,12 @@ final class NoTaskDaemonTests: XCTestCase {
                 preferredLanguages: ["en-US"])
             defer { fixture.remove() }
             let running = try await fixture.start()
-            if !FileManager.default.fileExists(atPath: project + "/.tracker") {
+            if !FileManager.default.fileExists(atPath: project + "/.saqlume/tracker") {
                 _ = try await running.daemon.handle(
                     try Stand.change(project, ["kind": .string("create")]), context: Stand.windowCaller)
             }
             try (TrackerWorkflowDocument.extendsMark + "\n" + section + "\n")
-                .write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+                .write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
             let words = try await World(project: project, fixture: fixture, running: running).words()
             XCTAssertEqual(words, expected)
             await running.runtime.shutdown()

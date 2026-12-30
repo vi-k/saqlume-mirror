@@ -20,7 +20,7 @@ private final class ReleasesTestClock: @unchecked Sendable {
 /// (`docs/records/2026-11-30-tracker-stages-design.md`, «Выпуск»).
 final class TrackerReleasesTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let start = ISO8601DateFormatter().date(from: "2026-11-19T10:40:00Z")!
@@ -72,13 +72,13 @@ final class TrackerReleasesTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String {
-        (try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)) ?? "<missing>"
+        (try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)) ?? "<missing>"
     }
 
     private func doc(_ relative: String) -> TrackerDocument { TrackerFormat.parse(read(relative)) }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -114,7 +114,7 @@ final class TrackerReleasesTests: XCTestCase {
     /// A file of an archived item, as the commit its row names holds it.
     private func archived(_ index: TrackerIndex, _ number: Int, _ file: String = "task.md") -> TrackerDocument {
         guard let row = index.archive?.row(number),
-            let data = TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/" + file)
+            let data = TrackerHistory.show(tracker, revision: row.commit, path: row.folder + "/" + file)
         else { return TrackerFormat.parse("<missing>") }
         return TrackerFormat.parse(String(decoding: data, as: UTF8.self))
     }
@@ -139,7 +139,8 @@ final class TrackerReleasesTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
         process.arguments =
-            ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)", "--no-optional-locks"] + arguments
+            ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))", "--no-optional-locks"] + arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         let output = Pipe()
         process.standardOutput = output
@@ -263,7 +264,7 @@ final class TrackerReleasesTests: XCTestCase {
     }
 
     private func exists(_ relative: String) -> Bool {
-        fm.fileExists(atPath: tracker + "/" + relative)
+        fm.fileExists(atPath: place(relative, in: tracker))
     }
 
     // MARK: Accumulation
@@ -310,7 +311,7 @@ final class TrackerReleasesTests: XCTestCase {
         let made = await desk.index()
         let folder = try XCTUnwrap(made.item(1)?.folder)
         write(folder + "/task.md.sb-0123abcd-AbC123", "half\n")
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         await desk.setHooks(
             .init(beforeSticking: { _, _ in
                 FileManager.default.createFile(atPath: lock, contents: nil)
@@ -335,7 +336,7 @@ final class TrackerReleasesTests: XCTestCase {
         let made = await desk.index()
         let folder = try XCTUnwrap(made.item(1)?.folder)
         write(folder + "/task.md.sb-0123abcd-AbC123", "half\n")
-        let objects = tracker + "/.git/objects"
+        let objects = tracker.parentPath + "/.git/objects"
         await desk.setHooks(.init(beforeSticking: { _, _ in chmod(objects, 0o000) }))
 
         _ = await refusal { try await desk.apply(self.done(1)) }
@@ -662,7 +663,7 @@ final class TrackerReleasesTests: XCTestCase {
 
         XCTAssertEqual(index.archive?.row(1)?.release, 3)
         XCTAssertEqual(rows().first { $0.number == 1 }?.release, 3)
-        XCTAssertEqual(git(["show", "HEAD:archive.jsonl"]) + "\n", read("archive.jsonl"))
+        XCTAssertEqual(git(["show", "HEAD:tracker/archive.jsonl"]) + "\n", read("archive.jsonl"))
         XCTAssertEqual(git(["status", "--porcelain"]), "")
 
         _ = try await desk.apply(.newRelease(title: "c"))
@@ -1561,7 +1562,7 @@ final class TrackerReleasesTests: XCTestCase {
         XCTAssertEqual(row.title, "release")
         XCTAssertNil(row.epic)
         XCTAssertNil(row.release)
-        XCTAssertEqual(row.path, "4-release")
+        XCTAssertEqual(row.folder, "4-release")
         XCTAssertNotNil(row.closed)
         XCTAssertEqual(rows().first { $0.number == 4 }?.kind, .release)
         let shipped = archived(index, 4, "release.md")
@@ -1598,7 +1599,7 @@ final class TrackerReleasesTests: XCTestCase {
         var index = await desk.index()
         let one = try XCTUnwrap(index.archive?.row(1)?.commit)
         let two = try XCTUnwrap(index.archive?.row(2)?.commit)
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         await desk.setHooks(
             .init(beforeArchiving: { _, folder in
                 if folder == "3-release" { FileManager.default.createFile(atPath: lock, contents: nil) }
@@ -1640,7 +1641,7 @@ final class TrackerReleasesTests: XCTestCase {
     func testAClosedReleaseIsNoClosedSet() async throws {
         let desk = try await createdDesk()
         _ = try await desk.apply(.newRelease(title: "a"))
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         await desk.setHooks(
             .init(beforeArchiving: { _, _ in FileManager.default.createFile(atPath: lock, contents: nil) }))
         closeByHand("1-a/release.md")
@@ -1752,7 +1753,7 @@ final class TrackerReleasesTests: XCTestCase {
         XCTAssertEqual(snapshot(), before)
 
         // Closed, and its archiving held back: still live, and kept.
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         await desk.setHooks(
             .init(beforeArchiving: { _, _ in FileManager.default.createFile(atPath: lock, contents: nil) }))
         closeByHand("5-d/release.md")
@@ -1822,7 +1823,7 @@ final class TrackerReleasesTests: XCTestCase {
         XCTAssertEqual(snapshot(), before)
 
         // Closed, its archiving held back: still live, and frozen.
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         await desk.setHooks(
             .init(beforeArchiving: { _, _ in FileManager.default.createFile(atPath: lock, contents: nil) }))
         closeByHand("2-release/release.md")

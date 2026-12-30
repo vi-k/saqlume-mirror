@@ -170,7 +170,7 @@ final class ProjectRepositories: Sendable {
     /// copy refused as a stranger's may be of one of them.
     private func unseen() -> [String] {
         if let unread {
-            return ["the project's .tracker/workflow.md is not in effect, line \(unread.line): \(unread.message)"]
+            return ["the project's .saqlume/tracker/workflow.md is not in effect, line \(unread.line): \(unread.message)"]
         }
         return rows.compactMap { row in row.problem.map { "line \(row.line): \($0)" } }
     }

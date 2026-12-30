@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds Saqlume for Linux and puts it into a tar.gz the owner can hand to
-# someone (task 114): the Linux companion to package_app.sh.
+# someone (task 114): the Linux companion to release_mac.sh.
 #
 # One command from a clean tree: it builds the static helper and the window,
 # checks what came out and packs it. The helper is built anew every time:
@@ -8,10 +8,11 @@
 # a helper left from an earlier build would ship beside a newer window.
 #
 # Usage: scripts/package_linux.sh [--bundle <bundle>] [<output.tar.gz>]
-#   Output (default build/Saqlume-<version>-linux-x86_64.tar.gz): one folder,
-#   saqlume/, with the bundle and the four READMEs. The folder carries no
-#   version: a new release unpacked in the same place keeps the path the
-#   helper's service, the autostart and the menu entry point to.
+#   Output (default build/Saqlume-linux-x86_64.tar.gz): one folder, saqlume/,
+#   with the bundle and the four READMEs. Neither name carries a version: a
+#   new release unpacked in the same place keeps the path the helper's
+#   service, the autostart and the menu entry point to, and the site's
+#   download link goes to the latest release's file by its name.
 #   --bundle <bundle>  check and pack a bundle already built, with no build.
 #   SAQLUME_STATIC_CACHE  passed to build-linux-static.sh, where its
 #                     downloads are kept.
@@ -51,9 +52,9 @@ readelf() { LC_ALL=C command readelf "$@"; }
 
 VERSION="$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' "${ROOT}/pubspec.yaml")"
 [[ -n "${VERSION}" ]] || die "no version in pubspec.yaml"
-NAME="Saqlume-${VERSION}-linux-x86_64.tar.gz"
+NAME="Saqlume-linux-x86_64.tar.gz"
 OUTPUT="${OUTPUT:-${ROOT}/build/${NAME}}"
-[[ "$(basename "${OUTPUT}")" == "${NAME}" ]] || die "the archive is named ${NAME}, by pubspec.yaml's version: not $(basename "${OUTPUT}")"
+[[ "$(basename "${OUTPUT}")" == "${NAME}" ]] || die "the archive is named ${NAME}, the name the download links ask for: not $(basename "${OUTPUT}")"
 
 if [[ -z "${BUNDLE}" ]]; then
   step "building the helper"
@@ -118,7 +119,7 @@ done
 printf '  newest asked: GLIBC_%s\n' "${newest:-none}"
 
 step "one version everywhere"
-# The window's, the helper's, the archive's name and the READMEs' must agree.
+# The window's, the helper's and the READMEs' must agree with pubspec.yaml's.
 # A helper of another version would be installed again at every start of the
 # receiver's window, which sees another release and has only this one to
 # install.

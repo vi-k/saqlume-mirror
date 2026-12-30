@@ -12,9 +12,9 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/launch/launch_controller.dart';
 import 'package:saqlume/launch/limits_poller.dart';
-import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/project/git_presence.dart';
 import 'package:saqlume/project/git_watch.dart';
+import 'package:saqlume/project/saqlume_folder.dart';
 import 'package:saqlume/project/watched_file.dart';
 import 'package:saqlume/tracker/tracker_saving.dart';
 import 'package:saqlume/window/agent_versions.dart';
@@ -67,8 +67,8 @@ typedef WindowCase = ({
 /// that finds no git and watches no folder unless the case answers for it
 /// ([fakeGitWatch]).
 ///
-/// [gitIgnore] is what git says of the project's `.tracker`: nothing unless
-/// the case hands one in, which goes with the window.
+/// [untrack] takes `.saqlume` off the project's git: it does not, unless the
+/// case hands one in.
 ///
 /// The case's `shownProject` is what the console in the centre told the
 /// panel ([ShownProject]).
@@ -98,7 +98,7 @@ Future<WindowCase> openWindow(
   GitPresence Function()? watchRepository,
   AgentVersions? agentVersions,
   TrackerSaving? trackerSaving,
-  GitIgnoreOffers? gitIgnore,
+  SaqlumeFolderUntracker? untrack,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -133,8 +133,6 @@ Future<WindowCase> openWindow(
   addTearDown(shownProject.dispose);
   final watchedFiles = WatchedFiles();
   addTearDown(watchedFiles.dispose);
-  final ignore = gitIgnore ?? GitIgnoreOffers.off();
-  addTearDown(ignore.dispose);
   await tester.pumpWidget(
     SaqlumeApp(
       controller: controller,
@@ -144,7 +142,7 @@ Future<WindowCase> openWindow(
       bottoms: consoles.bottoms,
       shownProject: shownProject,
       watchedFiles: watchedFiles,
-      gitIgnore: ignore,
+      untrack: untrack ?? (_) async => false,
       watchGit: watchGit ?? () => fakeGitWatch(),
       watchRepository: watchRepository ?? FoundRepository.new,
       launches: launching,

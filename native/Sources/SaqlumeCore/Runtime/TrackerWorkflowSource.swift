@@ -155,7 +155,7 @@ struct TrackerWorkflowChoice: Equatable, Sendable {
 }
 
 /// Chooses the workflow that applies, anew on every call: the project's
-/// `.tracker/workflow.md`, else the user's file, else the standard in the
+/// `.saqlume/tracker/workflow.md`, else the user's file, else the standard in the
 /// language asked for. A file that does not parse is passed over and says why.
 /// A file that is an addition is composed over the workflow below it on every
 /// call, so an edit of the base reaches it without the addition's file
@@ -240,7 +240,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
     }
 
     /// `choose` as it would be with the project's file at [path] — its
-    /// `.tracker/workflow.md` or one of its `.tracker/types/` — reading
+    /// `.saqlume/tracker/workflow.md` or one of its `.saqlume/tracker/types/` — reading
     /// [text], there or not: whether a change the desk is about to write
     /// still applies (step 6 of
     /// `docs/records/2026-12-21-types-in-own-files-plan.md`). Nothing of it
@@ -270,7 +270,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         }
     }
 
-    /// `choose` as it would be with no `.tracker/workflow.md` in [project],
+    /// `choose` as it would be with no `.saqlume/tracker/workflow.md` in [project],
     /// its files of types as they are: what applies under a file of the
     /// project's setup alone (`TrackerWorkflowSetup`, task 533).
     func chooseWithoutOwnFile(project: URL, language: AppLanguage.Resolved) -> TrackerWorkflowChoice {
@@ -327,7 +327,7 @@ final class TrackerWorkflowSource: @unchecked Sendable {
         var projectRead: (result: Document, extends: Bool)?
         var projectTypes: (types: [TrackerTypeSource], strays: [TrackerWorkflowFile])?
         if let project {
-            let tracker = project.appendingPathComponent(".tracker")
+            let tracker = URL(fileURLWithPath: SaqlumeFolder.tracker(project.path))
             let path = tracker.appendingPathComponent("workflow.md").path
             projectTypes = readTypes(
                 in: tracker.appendingPathComponent("types").path, origin: .project, replacing: replacing,

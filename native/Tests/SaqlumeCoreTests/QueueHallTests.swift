@@ -7,7 +7,7 @@ import XCTest
 /// queues (task 548): what it does for all of them, and what for one kind.
 final class QueueHallTests: XCTestCase {
     private static let now = Date(timeIntervalSince1970: 2_000_000_000)
-    private static let project = "/private/project"
+    private static let project = testTemporaryRoot + "/queue-hall-" + UUID().uuidString.prefix(8).lowercased()
     private static let landing = QueueKey.project(root: project, name: "landing")
 
     private var root: URL!
@@ -30,13 +30,14 @@ final class QueueHallTests: XCTestCase {
             clock: { clock.now() }, settled: true)
         hall = QueueHall(
             store: store, placesRoot: root.appendingPathComponent("places").path, runs: runs,
-            clock: { clock.now() })
+            clock: { clock.now() }, describe: QueueFile.bare)
         told = Told()
     }
 
     override func tearDown() async throws {
         await hall.stop()
         try? FileManager.default.removeItem(at: root)
+        try? FileManager.default.removeItem(atPath: Self.project)
     }
 
     private var runPlaces: URL { root.appendingPathComponent("check-slots") }
@@ -63,6 +64,60 @@ final class QueueHallTests: XCTestCase {
         XCTAssertEqual(Set(left.keys), [.runs])
         let none = await hall.projects
         XCTAssertTrue(none.isEmpty)
+    }
+
+    // MARK: - What the project says
+
+    private func said() -> QueueFile.Contents? {
+        guard case let .contents(said) = QueueFile.read(Self.project) else { return nil }
+        return said
+    }
+
+    private func queue(_ places: Int, project: String = QueueHallTests.project) throws -> QueueDescription {
+        try XCTUnwrap(QueueDescription(
+            project: project, name: "landing", places: places, purpose: "for the case",
+            allowed: .init(words: "yes", at: Self.now, session: nil)))
+    }
+
+    /// The description is written first, and goes back when the permission is
+    /// not written; when it is not written itself, nothing is.
+    func testAQueueHalfWrittenIsLeftAsItWas() async throws {
+        try await ready()
+        let store = QueueStore(data: root)
+        let was = try queue(1), wanted = try queue(3)
+        let folder = store.folder(project: Self.project, name: "landing").path
+        chmod(folder, 0o500)
+        let unallowed = await hall.change(project: Self.project, name: "landing", to: wanted)
+        chmod(folder, 0o700)
+        guard case .failed = unallowed else { return XCTFail("\(unallowed)") }
+        XCTAssertEqual(said()?.queue("landing")?.places, 1)
+        XCTAssertEqual(store.read(project: Self.project, name: "landing"), .queue(was))
+
+        chmod(SaqlumeFolder.home(Self.project), 0o500)
+        let undescribed = await hall.change(project: Self.project, name: "landing", to: wanted)
+        chmod(SaqlumeFolder.home(Self.project), 0o700)
+        guard case .failed = undescribed else { return XCTFail("\(undescribed)") }
+        XCTAssertEqual(store.permission(project: Self.project, name: "landing"), was)
+
+        let changed = await hall.change(project: Self.project, name: "landing", to: wanted)
+        XCTAssertEqual(changed, .done)
+        XCTAssertEqual(said()?.queue("landing")?.places, 3)
+        XCTAssertEqual(store.read(project: Self.project, name: "landing"), .queue(wanted))
+    }
+
+    /// A queue the project says another thing of is shown as it was allowed;
+    /// one it says nothing of is not, while nobody stands there; and it is
+    /// back with the description.
+    func testAQueueIsShownWhileTheProjectSaysSomethingOfIt() async throws {
+        try QueueFile.make(.queue(name: "landing", QueueFile.Queue(name: "landing", places: 5, purpose: "wider")), in: Self.project)
+        let changed = await hall.ownQueues().map(\.queue.places)
+        XCTAssertEqual(changed, [1])
+        try QueueFile.make(.queue(name: "landing", nil), in: Self.project)
+        let gone = await hall.ownQueues()
+        XCTAssertTrue(gone.isEmpty)
+        try QueueFile.make(.queue(name: "landing", QueueFile.Queue(name: "landing", places: 1, purpose: "for the case")), in: Self.project)
+        let back = await hall.ownQueues(of: Self.project).map(\.queue.name)
+        XCTAssertEqual(back, ["landing"])
     }
 
     // MARK: - What is told

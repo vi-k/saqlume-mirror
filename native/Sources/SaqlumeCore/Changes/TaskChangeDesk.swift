@@ -1212,7 +1212,7 @@ struct TaskChangeDesk: Sendable {
                 }
             }
         }
-        return out.filter { !$0.path.hasPrefix(TrackerScan.folderName + "/") }
+        return out.filter { !$0.path.hasPrefix(SaqlumeFolder.name + "/") }
     }
 
     private static func say(_ text: String) { TrackerDesk.log.error("Changes of a task: \(text, privacy: .public)") }

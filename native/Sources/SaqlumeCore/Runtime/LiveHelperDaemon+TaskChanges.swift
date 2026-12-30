@@ -219,7 +219,7 @@ extension LiveHelperDaemon {
             if let named { trackerState.changes.named[project, default: [:]][step.number] = named }
             let said = trackerState.changes.named[project] ?? [:]
             let kept = said[step.number]
-            let past = Self.past(of: view, item: item, index: after, root: desk.root, zone: desk.zone)
+            let past = Self.past(of: view, item: item, index: after, root: desk.history, zone: desk.zone)
 
             let (moment, copy, old) = await Task.detached { () -> (ChangeMoment, TaskChangeDesk.Copy, OldTask?) in
                 let changes = Self.changeDesk(base: base, project: project, repositories: repositories)
@@ -321,11 +321,11 @@ extension LiveHelperDaemon {
     /// Reads what the tracker has of the past of a task, when asked: git has
     /// to look for its documents.
     private nonisolated static func past(
-        of view: TrackerTaskView?, item: TrackerItem?, index: TrackerIndex, root: String, zone: TimeZone
+        of view: TrackerTaskView?, item: TrackerItem?, index: TrackerIndex, root: HistoryRoot, zone: TimeZone
     ) -> @Sendable () -> OldTask? {
         guard let view else { return { nil } }
         let row = index.item(view.item.number) == nil ? index.archive?.row(view.item.number) : nil
-        let path = row?.path ?? item?.folder ?? view.item.folder
+        let path = row?.path ?? SaqlumeFolder.inHistory(item?.folder ?? view.item.folder)
         let briefs = view.doc?.briefs ?? []
         return {
             OldTask.read(
@@ -496,7 +496,7 @@ extension LiveHelperDaemon {
         }
         let view = await changedTask(number, desk: desk, index: index)
         let item = index.item(number)
-        let past = Self.past(of: view, item: item, index: index, root: desk.root, zone: desk.zone)
+        let past = Self.past(of: view, item: item, index: index, root: desk.history, zone: desk.zone)
         let repositories = repositories(of: index.project)
         let isAtWork = item.map { [.working, .review, .returned, .waiting].contains($0.status) } ?? false
         let holder = item?.session.flatMap(Self.trackerHolder)

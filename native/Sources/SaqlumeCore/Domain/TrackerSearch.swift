@@ -5,14 +5,16 @@ import Foundation
 /// (`TrackerIndex.deferredTasks`); the window's is `trackerFound`, held to
 /// the same cases (`protocol/fixtures/tracker-field-search.json`, task 492).
 ///
-/// Nothing typed finds all. `#12` finds the number alone; `12` the number,
-/// and what has 12 as a whole number in a field of text; other words find
-/// the title or the words of a field that hold them, in any case.
+/// Nothing typed finds all. `#12` finds the number, and what has `#12` in a
+/// field whose link writes its numbers so (task 638); `12` the number, and
+/// what has 12 as a whole number in a field of text; other words find the
+/// title or the words of a field that hold them, in any case.
 struct TrackerSearch: Sendable {
     private enum Asked: Sendable {
         case all
         /// [digits] nil for a number no field is searched by.
-        case number(Int, digits: String?)
+        /// [hash] for one typed as `#12`.
+        case number(Int, digits: String?, hash: Bool = false)
         case words(String)
     }
 
@@ -23,7 +25,8 @@ struct TrackerSearch: Sendable {
         if text.isEmpty {
             asked = .all
         } else if text.hasPrefix("#"), let number = Int(text.dropFirst()) {
-            asked = .number(number, digits: nil)
+            let digits = text.dropFirst()
+            asked = .number(number, digits: digits.utf8.allSatisfy(Self.isDigit) ? String(digits) : nil, hash: true)
         } else if let number = Int(text) {
             asked = .number(number, digits: text.utf8.allSatisfy(Self.isDigit) ? text : nil)
         } else {
@@ -37,11 +40,16 @@ struct TrackerSearch: Sendable {
     func finds(number: Int, title: String, values: [String: String], declared: () -> [TrackerTypeField]) -> Bool {
         switch asked {
         case .all: return true
-        case .number(let asked, let digits):
+        case .number(let asked, let digits, let hash):
             if number == asked { return true }
             guard let digits, !values.isEmpty else { return false }
             return declared().contains { field in
-                field.kind == .text && values[field.key].map { Self.hasNumber(digits, in: $0) } == true
+                guard field.kind == .text, let value = values[field.key] else { return false }
+                // Elsewhere `#12` is a task's number.
+                if hash, !field.links.contains(where: { $0.pattern == "#{n}" }) { return false }
+                return Self.words(of: value, field).contains {
+                    hash ? Self.hasHashed(digits, in: $0) : Self.hasNumber(digits, in: $0)
+                }
             }
         case .words(let needle):
             if title.lowercased().contains(needle) { return true }
@@ -53,10 +61,11 @@ struct TrackerSearch: Sendable {
         }
     }
 
-    /// The words of [value] of [field]: as written, and the names of the
-    /// options it chose, which the window shows in place of their keys.
+    /// The words of [value] of [field]: as written, and what the window shows
+    /// in its place, the numbers of its addresses (task 638) and the names of
+    /// the options it chose.
     private static func words(of value: String, _ field: TrackerTypeField) -> [String] {
-        guard !field.options.isEmpty else { return [value] }
+        guard !field.options.isEmpty else { return field.links.isEmpty ? [value] : [value, field.numbered(value)] }
         let chosen: Set<String>
         switch field.reading(value) {
         case .value(.string(let key)): chosen = [key]
@@ -83,6 +92,11 @@ struct TrackerSearch: Sendable {
             let end = at + wanted.count
             return text[at..<end].elementsEqual(wanted) && !joined(at - 1, at - 2) && !joined(end, end + 1)
         }
+    }
+
+    /// Whether `#` and [digits] stand in [text] apart from letters and digits.
+    private static func hasHashed(_ digits: String, in text: String) -> Bool {
+        text.range(of: "(?<![\\p{L}\\p{N}])#\(digits)(?![\\p{L}\\p{N}])", options: .regularExpression) != nil
     }
 
     private static func isDigit(_ byte: UInt8) -> Bool { (48...57).contains(byte) }

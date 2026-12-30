@@ -326,6 +326,15 @@ final class ProtocolCodecTests: XCTestCase {
         XCTAssertEqual(problems.line, 4)
         XCTAssertEqual(problems.allowed, .init(.integer(1...14)))
         XCTAssertTrue(problems.announced)
+        // A release found and its line put away (task 520).
+        XCTAssertEqual(decodedSnapshot.updates, UpdatesShown(
+            ask: false, currentVersion: "0.6.0", checkedAt: Date(timeIntervalSince1970: 1_787_184_000),
+            newer: .init(
+                version: "0.6.1", url: URL(string: "https://github.com/vi-k/saqlume-mirror/releases/tag/v0.6.1")!,
+                dismissed: true)))
+        XCTAssertEqual(
+            try ProtocolCodec.encodeDomain(XCTUnwrap(decodedSnapshot.updates)).keys.sorted(),
+            ["ask", "checked_at", "current_version", "newer"])
         // What waits for the owner's press (task 560).
         let asks = try XCTUnwrap(decodedSnapshot.settingAsks)
         XCTAssertEqual(asks.map(\.by), ["file", "session"])

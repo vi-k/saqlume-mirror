@@ -1110,17 +1110,17 @@ extension LiveHelperDaemon {
             now: now)
     }
 
-    /// The tracker's project of [folder], when that project has a tracker or
-    /// a desk: a job's grey row's, whose move has no process to look in.
+    /// The tracker's project of [folder], when that project has a `.saqlume`
+    /// or a desk: a job's grey row's, whose move has no process to look in.
     func trackerProjectOfTheFolder(_ folder: String) -> String? {
         guard let project = Self.trackerProject(of: folder),
-              trackerState.desks[project] != nil || TrackerScan.scan(project: project).exists
+              trackerState.desks[project] != nil || TrackerScan.hasHome(project: project)
         else { return nil }
         return project
     }
 
     /// The project of the folder the session that moved is in, when that
-    /// project has a tracker or a desk: the moves are handed on there even
+    /// project has a `.saqlume` or a desk: the moves are handed on there even
     /// when the helper has had no desk for it yet.
     private func trackerProjectOfTheMove(
         _ move: ClaudeRowConversations.Move, vendor: AgentVendor,
@@ -1131,35 +1131,35 @@ extension LiveHelperDaemon {
                 ?? Self.tracked(vendor, move.to, sessions: sessions, shape: shape),
               let folder = shape.folder(of: session.rootIdentity, among: processes),
               let project = Self.trackerProject(of: folder),
-              trackerState.desks[project] != nil || TrackerScan.scan(project: project).exists
+              trackerState.desks[project] != nil || TrackerScan.hasHome(project: project)
         else { return nil }
         return project
     }
 
-    /// What the old sessions held in the trackers, tasks and epics alike,
-    /// goes to the new ones, a cycle's moves at once
-    /// (`TrackerChange.rekeyHolders`, task 179): a lead keeps its epic
-    /// through `/clear`, and a Codex window's through `/new`; and what it
-    /// held and let go of, or held when it closed, live or in the archive,
-    /// names the new one too (task 182). In the trackers of the projects the
-    /// moving sessions' folders are in ([own]), and in every other one the
-    /// helper has had a desk for, in this run or one before
-    /// (`TrackerState.projects`): a session holds or closes tasks of
+    /// What the old sessions held in the trackers, tasks and epics alike, goes
+    /// to the new ones, a cycle's moves at once (`TrackerChange.rekeyHolders`,
+    /// task 179): a lead keeps its epic through `/clear`, and a Codex window's
+    /// through `/new`; and what it held and let go of, or held when it closed,
+    /// live or in the archive, names the new one too (task 182). In the
+    /// trackers of the projects the moving sessions' folders are in ([own]),
+    /// and in every other one the helper has had a desk for, in this run or one
+    /// before (`TrackerState.projects`): a session holds or closes tasks of
     /// another project too, and its Conversation reads all the window's
     /// trackers (the first review of task 182, finding 3). A project a
-    /// restarted helper has not opened yet gets its desk here and the old
-    /// ids go on in it at once, as in the open ones: a desk that took the
-    /// hand-over only when first opened would take it again after the next
-    /// restart, from the old conversation `/resume`d since (the second
-    /// review, finding 2). A project without a tracker has nothing to hand
-    /// over, and none is made for it; a known one whose tracker is gone is
-    /// forgotten. One whose folder is not there, a disk away, is not: the
-    /// moves are owed to it, and written once it is back, before anything
-    /// reads or changes its tracker (`TrackerDesk.owe(handOvers:)`; the
-    /// third review, finding 2). A known one with no desk gets one only
-    /// when its tracker names an old id, read without a write: a desk's
-    /// first preparation commits what it finds uncommitted, and stays in
-    /// the cycle's rounds (the third review, finding 3).
+    /// restarted helper has not opened yet gets its desk here and the old ids
+    /// go on in it at once, as in the open ones: a desk that took the hand-over
+    /// only when first opened would take it again after the next restart, from
+    /// the old conversation `/resume`d since (the second review, finding 2). A
+    /// project without a `.saqlume` has nothing to hand over, and none is made
+    /// for it; a known one whose `.saqlume` is gone is forgotten, not one with
+    /// routines and no tracker (task 616). One whose folder is not there, a
+    /// disk away, is not: the moves are owed to it, and written once it is
+    /// back, before anything reads or changes its tracker
+    /// (`TrackerDesk.owe(handOvers:)`; the third review, finding 2). A known
+    /// one with no desk gets one only when its tracker names an old id, read
+    /// without a write: a desk's first preparation commits what it finds
+    /// uncommitted, and stays in the cycle's rounds (the third review, finding
+    /// 3).
     private func handTheTrackerToTheNewSessions(_ moves: [TrackerRekey], own: Set<String>) async {
         guard !moves.isEmpty else { return }
         let projects = Set(trackerState.desks.keys).union(trackerState.projects).union(own)
@@ -1174,7 +1174,7 @@ extension LiveHelperDaemon {
                 continue
             }
             if open == nil, !own.contains(project) {
-                guard TrackerScan.exists(project: project) else {
+                guard TrackerScan.hasHome(project: project) else {
                     trackerState.projects.remove(project)
                     trackerState.owedHandOvers.removeValue(forKey: project)
                     continue

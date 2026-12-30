@@ -58,7 +58,7 @@ extension LiveHelperDaemon {
         let desk = try await trackerDesk(for: project)
         let index = await desk.listing().index
         guard index.exists else { throw TrackerRefusal.noTracker }
-        let root = desk.root
+        let root = desk.history
         // The zone a time written without its offset is read in (task 163).
         let zone = desk.zone
         let archive = index.archive?.rows ?? []
@@ -70,10 +70,10 @@ extension LiveHelperDaemon {
         // The files of one commit at once (codex review of task 165, round
         // 5, finding 2); a test's reading of one file at a time stops at a
         // commit the history lacks, as `shownAll` does.
-        let showAll: @Sendable (String, String, [String]) -> [String: TrackerHistory.Shown] =
+        let showAll: @Sendable (HistoryRoot, String, [HistoryPath]) -> [HistoryPath: TrackerHistory.Shown] =
             if let one = trackerState.archivedShow {
                 { root, commit, paths in
-                    var found: [String: TrackerHistory.Shown] = [:]
+                    var found: [HistoryPath: TrackerHistory.Shown] = [:]
                     for path in paths where found[path] == nil {
                         found[path] = one(root, commit, path)
                         if found[path] == .failed, !TrackerHistory.hasCommit(root, commit) {
@@ -94,8 +94,10 @@ extension LiveHelperDaemon {
         }
         // The project's reading of a key: another project's may miss what
         // this one has (codex review of task 165, finding 3).
-        func place(_ key: String) -> String { root + "\n" + key }
-        func file(_ row: TrackerArchiveRow) -> String { row.path + (row.kind == .epic ? "/epic.md" : "/task.md") }
+        func place(_ key: String) -> String { root.path + "\n" + key }
+        func file(_ row: TrackerArchiveRow) -> HistoryPath {
+            row.path.appending(row.kind == .epic ? "epic.md" : "task.md")
+        }
         // The archived files to read: the tasks' and the epics', whose
         // words their tasks hold and whose offers count.
         let epicRows = archive.filter { $0.kind == .epic && liveEpics[$0.number] == nil }
@@ -463,7 +465,7 @@ extension LiveHelperDaemon {
     /// snapshot, and of a task its number, which picks the entries kept of
     /// it (codex review of task 165, round 5, finding 6).
     static func archivedFeedKey(_ row: TrackerArchiveRow) -> String {
-        row.commit + ":" + row.path + (row.kind == .epic ? "" : "#\(row.number)")
+        row.commit + ":" + row.path.text + (row.kind == .epic ? "" : "#\(row.number)")
     }
 
     /// The returns to [stage] the live tasks' feeds have in the minute of
@@ -474,7 +476,7 @@ extension LiveHelperDaemon {
     /// read from the archive's commit in [root]: the analytics count its
     /// returns too (review of task 163, finding 4).
     static func returnsSeen(
-        to stage: String, at: String, index: TrackerIndex, root: String, cycle: TrackerCycle, zone: TimeZone,
+        to stage: String, at: String, index: TrackerIndex, root: HistoryRoot, cycle: TrackerCycle, zone: TimeZone,
         by names: TrackerMentions
     ) -> Set<TrackerWorkflowNotes.Key> {
         var seen: Set<TrackerWorkflowNotes.Key> = []
@@ -495,7 +497,7 @@ extension LiveHelperDaemon {
             // Read as the figures read it, the history's own objects (codex
             // review of task 165, round 5, finding 4).
             guard let closed = row.closed.flatMap(TrackerDesk.parseStamp), closed >= moment,
-                case let .file(data) = TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md")
+                case let .file(data) = TrackerHistory.shown(root, revision: row.commit, path: row.path.appending("task.md"))
             else { continue }
             let feed = TrackerFormat.parse(String(decoding: data, as: UTF8.self))
             look(
@@ -553,7 +555,7 @@ extension LiveHelperDaemon {
 
     /// The file of live [item] in [index], parsed; nil when it cannot be read.
     static func liveFeed(of item: TrackerItem, in index: TrackerIndex) -> TrackerDocument? {
-        let file = index.project + "/" + TrackerScan.folderName + "/" + item.folder + "/"
+        let file = SaqlumeFolder.path(of: item.folder, in: index.project) + "/"
             + item.file
         guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return nil }
         return TrackerFormat.parse(text)

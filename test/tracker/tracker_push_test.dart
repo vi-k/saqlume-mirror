@@ -92,7 +92,7 @@ void main() {
       head == null
           ? facts
           : TrackerSavingFacts(
-              tracker: facts.tracker,
+              folder: facts.folder,
               gitDirectory: facts.gitDirectory,
               branch: facts.branch,
               head: head,
@@ -110,7 +110,7 @@ void main() {
     home = Directory.systemTemp.createTempSync('tracker-push');
     final root = home.resolveSymbolicLinksSync();
     project = '$root/project';
-    tracker = '$project/.tracker';
+    tracker = '$project/.saqlume';
     Directory(tracker).createSync(recursive: true);
     Directory('$root/home').createSync();
     // A home of the test's own: the user's settings are not read.
@@ -320,7 +320,7 @@ void main() {
 
   group('a process of its own', () {
     TrackerSavingFacts facts() => TrackerSavingFacts(
-      tracker: tracker,
+      folder: tracker,
       gitDirectory: '$tracker/.git',
       branch: 'main',
       head: 'f' * 40,

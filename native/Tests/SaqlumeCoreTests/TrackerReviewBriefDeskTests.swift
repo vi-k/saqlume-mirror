@@ -8,7 +8,7 @@ import XCTest
 /// `docs/records/2026-12-16-review-brief-design.md`.
 final class TrackerReviewBriefDeskTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-12-16T10:40:00Z")!
@@ -99,7 +99,7 @@ final class TrackerReviewBriefDeskTests: XCTestCase {
     private func working(_ stage: String, entered: String, more: [(String, String)] = []) async throws
         -> TrackerDesk
     {
-        try? fm.removeItem(atPath: tracker)
+        try? fm.removeItem(atPath: tracker.parentPath)
         let now = self.now
         let desk = TrackerDesk(project: project, clock: { now }, zone: zone, isLive: { _ in true })
         _ = try await desk.apply(.create)

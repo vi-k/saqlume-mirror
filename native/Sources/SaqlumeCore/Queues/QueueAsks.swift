@@ -26,6 +26,9 @@ struct QueueAsk: Codable, Equatable, Sendable {
     /// What the queue was when it was asked; nil when there was none. The
     /// owner's press is about this very queue.
     let was: QueueProposal.Shape?
+    /// What the project's file said of it when it was asked; nil when it said
+    /// nothing. The press writes over this very thing, and no later edit.
+    var says: QueueProposal.Shape? = nil
     var session: Session
     let at: Date
     /// When the owner declined it. It is not shown then, and is kept for the
@@ -83,13 +86,24 @@ struct QueueAsks: Equatable, Sendable {
             .contains { $0.declinedAt != nil && $0.proposal == proposal }
     }
 
+    /// Takes away the session's ask of this very thing when the queue is
+    /// another than the one it was asked of: the owner did not see this one.
+    mutating func dropStale(
+        _ proposal: QueueProposal, was: QueueProposal.Shape?, says: QueueProposal.Shape?, by session: QueueAsk.Session
+    ) {
+        drop {
+            $0.declinedAt == nil && $0.proposal == proposal && ($0.was != was || $0.says != says)
+                && $0.session.isOf(session.holder, process: session.process)
+        }
+    }
+
     /// Puts it to the owner. The same again keeps its time, for the owner may
     /// have answered; another thing about the queue takes its place.
-    mutating func propose(_ proposal: QueueProposal, was: QueueProposal.Shape?, by session: QueueAsk.Session, at now: Date) {
+    mutating func propose(_ proposal: QueueProposal, was: QueueProposal.Shape?, says: QueueProposal.Shape? = nil, by session: QueueAsk.Session, at now: Date) {
         guard proposedAt(proposal, by: session.holder, process: session.process) == nil else { return }
         drop { $0.declinedAt == nil && Self.isSame($0, proposal.project, proposal.name, session) }
         all.append(QueueAsk(
-            id: UUID().uuidString.lowercased(), proposal: proposal, was: was, session: session, at: now))
+            id: UUID().uuidString.lowercased(), proposal: proposal, was: was, says: says, session: session, at: now))
         all = Array(all.suffix(Self.most))
     }
 
@@ -148,13 +162,16 @@ struct QueueAsks: Equatable, Sendable {
         guard !open.isEmpty else { return nil }
         return open.map { ask in
             let kept = !ask.isOfLandings && !ask.proposal.isOutside
+            // The owner sees what goes: what the file says, where it is not
+            // what they allowed.
+            let was = ask.was == nil ? nil : ask.says ?? ask.was
             return QueueProposalShown(
                 id: ask.id, kind: ask.kind, project: ask.proposal.project, name: ask.proposal.name,
                 places: kept ? ask.proposal.shape?.places : nil,
                 purpose: kept ? ask.proposal.shape?.purpose : nil,
-                placesWas: kept ? ask.was?.places : nil,
-                purposeWas: kept ? ask.was?.purpose : nil,
-                landing: ask.proposal.shape?.landing, landingWas: ask.was?.landing,
+                placesWas: kept ? was?.places : nil,
+                purposeWas: kept ? was?.purpose : nil,
+                landing: ask.proposal.shape?.landing, landingWas: was?.landing,
                 outside: ask.proposal.shape?.outside, outsideWas: ask.was?.outside,
                 session: ask.session.row, sessionName: ask.session.name,
                 foreign: ask.session.own ? nil : true, at: ask.at)

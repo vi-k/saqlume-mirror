@@ -10,7 +10,7 @@ import XCTest
 /// and the console alone).
 final class TrackerUndeferTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let agent = TrackerAgent(holder: "claude A", author: "session app")

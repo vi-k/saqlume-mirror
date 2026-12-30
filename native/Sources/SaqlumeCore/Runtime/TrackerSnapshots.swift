@@ -67,14 +67,14 @@ actor TrackerSnapshots {
     struct Snapshot: Sendable {
         let name: String
         let commit: String
-        let path: String
+        let path: HistoryPath
         let epic: Bool
         let lost: TrackerRefusal
     }
 
     private func folder(project: String, _ row: Snapshot) async throws -> String {
         let place = Self.place(cache: cache, project: project, name: row.name, commit: row.commit)
-        let folder = place + "/" + row.path
+        let folder = place + "/" + row.path.text
         if let unpacking = running[place] {
             try await unpacking.value
             return folder
@@ -127,7 +127,7 @@ actor TrackerSnapshots {
     }
 
     private static func extract(project: String, row: Snapshot, place: String) throws {
-        let root = project + "/" + TrackerScan.folderName
+        let root = SaqlumeFolder.history(project)
         guard TrackerHistory.hasCommit(root, row.commit) else { throw row.lost }
         let parent = place.parentPath
         let temp =
@@ -142,7 +142,7 @@ actor TrackerSnapshots {
         }
         do {
             try TrackerHistory.unpack(commit: row.commit, path: row.path, lost: row.lost, root: root, into: temp)
-            try seal(temp, path: row.path, epic: row.epic)
+            try seal(temp, path: row.path.text, epic: row.epic)
             guard rename(temp, place) == 0 else {
                 // Another helper put it there first: theirs is as good.
                 guard isFolder(place) else {
@@ -192,7 +192,7 @@ actor TrackerSnapshots {
                 case S_IFREG:
                     chmod(full, 0o400)
                 case S_IFLNK:
-                    guard epic, isOldName(inner, in: path), unlink(full) == 0 else {
+                    guard epic, isOldName(Self.short(inner), in: Self.short(path)), unlink(full) == 0 else {
                         throw TrackerRefusal.writeFailed("the snapshot of \(path) holds a link at \(inner)")
                     }
                 default:
@@ -200,6 +200,12 @@ actor TrackerSnapshots {
                 }
             }
         }
+    }
+
+    /// The path in a snapshot as the desk calls it, or the path itself in a
+    /// snapshot of before task 616.
+    private static func short(_ path: String) -> String {
+        SaqlumeFolder.short(HistoryPath(text: path)) ?? path
     }
 
     /// Whether the link at `inner` is one the tracker keeps for an old

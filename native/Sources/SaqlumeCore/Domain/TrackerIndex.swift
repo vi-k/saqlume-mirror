@@ -23,7 +23,7 @@ enum TrackerItemKind: Sendable {
 /// One task, epic or release of a project's tracker, as the scan sees it.
 struct TrackerItem: Equatable, Sendable, Codable {
     let number: Int
-    /// The folder, relative to `.tracker/` (`14-name` or `3-epic/14-name`).
+    /// The folder, relative to `.saqlume/tracker/` (`14-name` or `3-epic/14-name`).
     let folder: String
     let isEpic: Bool
     /// A release: a folder with `release.md`, no tasks inside it. It has no
@@ -334,18 +334,19 @@ enum TrackerGitState: String, Sendable {
     case ok
     /// No git on this Mac: the tracker is read, not changed.
     case missing
-    /// The project's own git tracks `.tracker`, so no history of its own is
+    /// The project's own git tracks `.saqlume`, so no history of its own is
     /// started there.
     case inProjectGit = "in_project_git"
 }
 
-/// The result of scanning `<project>/.tracker/`.
+/// The result of scanning `<project>/.saqlume/`: its tracker and routines.
 struct TrackerIndex: Equatable, Sendable {
     let project: String
+    /// Whether the project has a tracker, `.saqlume/tracker/`.
     let exists: Bool
     /// Epics and loose tasks in order, each epic followed by its tasks.
     let items: [TrackerItem]
-    /// Old folder path to new folder path, both relative to `.tracker/`.
+    /// Old folder path to new folder path, both relative to `.saqlume/tracker/`.
     let aliases: [String: String]
     /// The largest number seen: folders, symbolic links and `.last-number`.
     /// It gives no number out; an old tracker's first `.last-number` is it.
@@ -359,8 +360,16 @@ struct TrackerIndex: Equatable, Sendable {
     /// an open tab reads its folder again (codex review 2026-11-30,
     /// finding 6).
     var contents: [String: [String]] = [:]
+    /// Whether there is a `.saqlume` with no tracker in it (task 616): its
+    /// routines go on without one.
+    var hasBareHome = false
+    /// Whether the project has a `.saqlume`: routines need no more.
+    var hasHome: Bool { exists || hasBareHome }
     /// What the desk found of git; the scan alone says `ok`.
     var git: TrackerGitState = .ok
+    /// Whether the project's git sees `.saqlume` in spite of the line in its
+    /// `info/exclude`, and `git add -A` would take it (`ProjectExclude`).
+    var isSeenByGit = false
     /// The routines (task 426), apart from `items`.
     var routines: RoutineIndex = .empty
     /// The archive of closed routines the desk read (task 426); nil before
@@ -372,12 +381,12 @@ struct TrackerIndex: Equatable, Sendable {
     /// Whether changes that write the archive index may go: false while it
     /// is broken.
     var archiveWritable = true
-    /// The size, modification time and inode of `.tracker/workflow.md`, or
+    /// The size, modification time and inode of `.saqlume/tracker/workflow.md`, or
     /// of the file a link there leads to; nil when there is none. Never on
     /// the wire: an edit of the file outside is a change of the index, as an
     /// edit of a task is.
     var workflowFile: [Int64]? = nil
-    /// The same of every entry of `.tracker/types/`, by its name — the files
+    /// The same of every entry of `.saqlume/tracker/types/`, by its name — the files
     /// of the project's types and their icons (task 424) — as `lstat` sees
     /// it; nil when there is no folder. Never on the wire, as
     /// `workflowFile`.

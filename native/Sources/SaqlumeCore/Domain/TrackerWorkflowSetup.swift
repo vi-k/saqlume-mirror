@@ -1,6 +1,6 @@
 import Foundation
 
-/// The setup of a project in its `.tracker/workflow.md` (task 533): the
+/// The setup of a project in its `.saqlume/tracker/workflow.md` (task 533): the
 /// sections that say nothing of how its tasks go — its short name
 /// (`# Sessions`) and its other repositories (`# Repositories`). The owner
 /// sets the name in the window, so a file may be of them alone; and they stay

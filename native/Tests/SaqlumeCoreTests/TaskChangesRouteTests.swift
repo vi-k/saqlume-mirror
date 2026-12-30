@@ -33,7 +33,7 @@ final class TaskChangesRouteTests: XCTestCase {
     override func setUp() async throws {
         try XCTSkipIf(TrackerHistory.git() == nil, "no git on this machine")
         repo = try ChangeRepo()
-        repo.write(".tracker/\n.claude/\n", ".gitignore")
+        repo.write(".saqlume/tracker/\n.claude/\n", ".gitignore")
         repo.write(ChangeRepo.lines(), "a")
         repo.commit("the first")
         fixture = try DaemonFixture(
@@ -54,7 +54,7 @@ final class TaskChangesRouteTests: XCTestCase {
             Show.
             ## Acceptance {id: acceptance, gate}
             Hand over.
-            """.write(toFile: repo.project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            """.write(toFile: repo.project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
         await running.daemon.runSamplingCycle()
     }
 
@@ -159,8 +159,8 @@ final class TaskChangesRouteTests: XCTestCase {
 
     private func taskFile() throws -> String {
         let folder = try XCTUnwrap(
-            FileManager.default.contentsOfDirectory(atPath: repo.project + "/.tracker").first { $0.hasPrefix("1-") })
-        return repo.project + "/.tracker/\(folder)/task.md"
+            FileManager.default.contentsOfDirectory(atPath: repo.project + "/.saqlume/tracker").first { $0.hasPrefix("1-") })
+        return repo.project + "/.saqlume/tracker/\(folder)/task.md"
     }
 
     /// A task from its taking to its closing: a review of its design, the
@@ -305,7 +305,7 @@ final class TaskChangesRouteTests: XCTestCase {
         try await toBuild()
         repo.write("mine\n", "m", in: copy)
         while await notice() != nil {}
-        let lock = repo.project + "/.tracker/.git/index.lock"
+        let lock = repo.project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
 

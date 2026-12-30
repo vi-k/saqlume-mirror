@@ -21,7 +21,6 @@ import 'package:saqlume/panel/block_menu.dart';
 import 'package:saqlume/panel/blocks/tracker_backlog_block.dart';
 import 'package:saqlume/panel/blocks/tracker_working_block.dart';
 import 'package:saqlume/panel/compact_block.dart' show panelSidePadding;
-import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_filter.dart' show TrackerShelf;
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
@@ -66,7 +65,6 @@ void main() {
   late String project;
   late ShownProject shownProject;
   late WindowController window;
-  late GitIgnoreOffers ignore;
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('tracker_head_width_test');
@@ -74,12 +72,10 @@ void main() {
     final named = Directory('${root.path}/saqlume')..createSync();
     project = named.resolveSymbolicLinksSync();
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     shownProject = ShownProject();
     addTearDown(shownProject.dispose);
     window = WindowController(memory: ListMemory());
-    ignore = GitIgnoreOffers.off();
-    addTearDown(ignore.dispose);
   });
 
   tearDown(() {
@@ -194,7 +190,7 @@ void main() {
                             : TrackerBacklogBlock(
                                 shown: shownProject,
                                 window: window,
-                                ignore: ignore,
+                                untrack: (_) async => false,
                                 links: links,
                                 tracker: tracker,
                               ),

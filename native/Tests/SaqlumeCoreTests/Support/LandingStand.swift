@@ -22,6 +22,8 @@ final class LandingStand {
         for (key, value) in [("user.name", "Case"), ("user.email", "case@example.com"), ("commit.gpgsign", "false")] {
             git("config", key, value)
         }
+        // As the helper leaves it out.
+        _ = try? ProjectExclude.ensure(main.path)
         commit(["a.txt": "one\ntwo\nthree\n", "AGENTS.md": "rules\n"], "start")
     }
 

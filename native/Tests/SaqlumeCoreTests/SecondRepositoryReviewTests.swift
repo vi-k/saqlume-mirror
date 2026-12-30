@@ -38,7 +38,7 @@ final class SecondRepositoryReviewTests: XCTestCase {
     override func setUpWithError() throws {
         try XCTSkipIf(TrackerHistory.git() == nil, "no git on this machine")
         app = try ChangeRepo()
-        app.write(".tracker/\n", ".gitignore")
+        app.write(".saqlume/tracker/\n", ".gitignore")
         app.write("app\n", "a")
         app.commit("the app")
         api = try ChangeRepo()
@@ -59,7 +59,7 @@ final class SecondRepositoryReviewTests: XCTestCase {
 
     /// Task 1 on [stage], its review asked of [folder].
     private func working(_ stage: String, _ folder: String, more: String = "") async throws -> ReviewFlow {
-        try? FileManager.default.removeItem(atPath: app.project + "/.tracker")
+        try? FileManager.default.removeItem(atPath: app.project + "/.saqlume/tracker")
         let now = Date(timeIntervalSince1970: TimeInterval(api.now + 600))
         let desk = TrackerDesk(
             project: app.project, clock: { now }, zone: TimeZone(identifier: "UTC")!, isLive: { _ in true },
@@ -68,7 +68,7 @@ final class SecondRepositoryReviewTests: XCTestCase {
         _ = try await desk.apply(.addTask(epic: nil, title: "Задача", body: nil, after: nil))
         let text = "---\ntitle: Задача\nstatus: working\nsession: \(a.holder)\nmode: interactive\nworkflow: 1\n"
             + "stage: \(stage)\nentered: design\(stage == "design" ? "" : ", build, review")\n\(more)---\nBody.\n"
-        let task = app.project + "/.tracker/1-zadacha"
+        let task = app.project + "/.saqlume/tracker/1-zadacha"
         try text.write(toFile: task + "/task.md", atomically: false, encoding: .utf8)
         try "решение".write(toFile: task + "/design.md", atomically: false, encoding: .utf8)
         await desk.rescan()
@@ -77,7 +77,7 @@ final class SecondRepositoryReviewTests: XCTestCase {
 
     private func brief(_ flow: ReviewFlow) async throws -> String {
         let folder = try await flow.work().brief.folder
-        return try String(contentsOfFile: app.project + "/.tracker/" + folder + "/brief.md", encoding: .utf8)
+        return try String(contentsOfFile: app.project + "/.saqlume/tracker/" + folder + "/brief.md", encoding: .utf8)
     }
 
     private func commit(_ flow: ReviewFlow) async throws -> String? { try await flow.work().commit }

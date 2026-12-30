@@ -26,11 +26,11 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(answer.payload["items"], .array([]))
         XCTAssertEqual(answer.payload["aliases"], .object([:]))
         XCTAssertEqual(answer.payload["notes"], .null)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker"))
         await running.runtime.shutdown()
     }
 
-    /// The tracker's own history: a git inside `.tracker` from its making,
+    /// The tracker's own history: a git inside `.saqlume/tracker` from its making,
     /// and every change after is a commit there with what it did.
     /// At the session's call on a gate, and after the owner's Continue
     /// there, the gate's acceptance is a way the session may suggest: the
@@ -92,7 +92,7 @@ final class TrackerRouteTests: XCTestCase {
             Build.
             ## Acceptance {id: acceptance, gate}
             Hand over.
-            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            """.write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
         await running.daemon.runSamplingCycle()
         func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) async throws -> HelperRouteResponse {
             try await running.daemon.handle(try Self.agent(kind, payload), context: Self.sessionCaller)
@@ -133,14 +133,14 @@ final class TrackerRouteTests: XCTestCase {
             try Self.change(project, ["kind": .string("create")]), context: Self.windowCaller)
         XCTAssertEqual(created.payload["git"], .string("ok"))
         XCTAssertNil(created.payload["history"])
-        XCTAssertTrue(TrackerHistory.hasCommits(project + "/.tracker"))
+        XCTAssertTrue(TrackerHistory.hasCommits(project + "/.saqlume/tracker"))
 
         _ = try await running.daemon.handle(
             try Self.change(project, ["kind": .string("add_task"), "title": .string("First")]),
             context: Self.windowCaller)
         // Committed before the answer.
         XCTAssertEqual(
-            Self.subjects(git: git, in: project + "/.tracker"), ["Add task: First", "Start the tracker's history"])
+            Self.subjects(git: git, in: project + "/.saqlume/tracker"), ["Add task: First", "Start the tracker's history"])
 
         // The window's «keep history» is gone: the helper keeps it itself.
         XCTAssertThrowsError(
@@ -152,7 +152,7 @@ final class TrackerRouteTests: XCTestCase {
             try Self.change(project, ["kind": .string("remove"), "number": .number(1)]),
             context: Self.windowCaller)
         XCTAssertEqual(
-            Self.subjects(git: git, in: project + "/.tracker").first, "Remove #1: First")
+            Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Remove #1: First")
         await running.runtime.shutdown()
     }
 
@@ -230,7 +230,7 @@ final class TrackerRouteTests: XCTestCase {
                 XCTAssertEqual(failure.routeFailureCode, "owner_only")
             }
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker"))
         await running.runtime.shutdown()
     }
 
@@ -275,8 +275,8 @@ final class TrackerRouteTests: XCTestCase {
         )
 
         XCTAssertEqual(created.payload["project"], .string(project))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.tracker/notes.md"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree + "/.tracker"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker/notes.md"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree + "/.saqlume/tracker"))
         let listed = try await running.daemon.handle(try Self.list(project + "/"), context: Self.windowCaller)
         XCTAssertEqual(listed.payload["project"], .string(project))
         XCTAssertEqual(listed.payload["exists"], .bool(true))
@@ -297,7 +297,7 @@ final class TrackerRouteTests: XCTestCase {
         await running.daemon.runSamplingCycle()
         let before = try Self.revision(added)
         let folder = try XCTUnwrap(try Self.items(added).first?["folder"]?.text)
-        let file = project + "/.tracker/" + folder + "/task.md"
+        let file = project + "/.saqlume/tracker/" + folder + "/task.md"
 
         let text = try String(contentsOfFile: file, encoding: .utf8)
         try text.replacingOccurrences(of: "title: Fix the login", with: "title: Fix the login page")
@@ -342,8 +342,8 @@ final class TrackerRouteTests: XCTestCase {
         }
         let closed = TrackerDesk.stamp(fixture.clock.now(), zone: .current)
         try Data("---\ntitle: Payments\nclosed: \(closed)\n---\n".utf8)
-            .write(to: URL(fileURLWithPath: project + "/.tracker/1-pay/epic.md"))
-        let link = project + "/.tracker/1-payments"
+            .write(to: URL(fileURLWithPath: project + "/.saqlume/tracker/1-pay/epic.md"))
+        let link = project + "/.saqlume/tracker/1-payments"
         XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link))
 
         await running.daemon.sweepTrackerAliases()
@@ -352,7 +352,7 @@ final class TrackerRouteTests: XCTestCase {
         await running.daemon.sweepTrackerAliases()
 
         XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.tracker/1-pay/epic.md"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker/1-pay/epic.md"))
         await running.runtime.shutdown()
     }
 
@@ -385,11 +385,11 @@ final class TrackerRouteTests: XCTestCase {
         let secret = fixture.root.appendingPathComponent("secret.txt").path
         try "outside".write(toFile: secret, atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(
-            atPath: project + "/.tracker/1-fix-the-login/notes.txt", withDestinationPath: secret
+            atPath: project + "/.saqlume/tracker/1-fix-the-login/notes.txt", withDestinationPath: secret
         )
         // Nor is the file an atomic write puts beside one before its rename.
         try "x".write(
-            toFile: project + "/.tracker/1-fix-the-login/img-1.png.sb-dbecb6a4-02CwLa", atomically: false,
+            toFile: project + "/.saqlume/tracker/1-fix-the-login/img-1.png.sb-dbecb6a4-02CwLa", atomically: false,
             encoding: .utf8)
 
         let answer = try await running.daemon.handle(
@@ -404,7 +404,7 @@ final class TrackerRouteTests: XCTestCase {
             return XCTFail("no item: \(answer.payload)")
         }
         XCTAssertEqual(item["number"], .number(1))
-        XCTAssertEqual(answer.payload["folder"], .string(project + "/.tracker/1-fix-the-login"))
+        XCTAssertEqual(answer.payload["folder"], .string(project + "/.saqlume/tracker/1-fix-the-login"))
         // As `TrackerFormat` reads the file: lines and their ends as written.
         XCTAssertEqual(answer.payload["body"], .string("It forgets the email.\n"))
         guard case let .array(entries)? = answer.payload["entries"] else {
@@ -454,7 +454,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertNil(created.error)
         let added = await change(["kind": .string("add_task"), "title": .string("Fix the login")])
         XCTAssertNil(added.error)
-        let file = project + "/.tracker/1-fix-the-login/task.md"
+        let file = project + "/.saqlume/tracker/1-fix-the-login/task.md"
         try "no header here\n".write(toFile: file, atomically: true, encoding: .utf8)
 
         let broken = await change([
@@ -470,10 +470,10 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), "no header here\n")
 
         try FileManager.default.createDirectory(
-            atPath: project + "/.tracker/1-twin", withIntermediateDirectories: false
+            atPath: project + "/.saqlume/tracker/1-twin", withIntermediateDirectories: false
         )
         try "---\ntitle: Twin\nstatus: open\n---\n".write(
-            toFile: project + "/.tracker/1-twin/task.md", atomically: true, encoding: .utf8
+            toFile: project + "/.saqlume/tracker/1-twin/task.md", atomically: true, encoding: .utf8
         )
         let duplicate = await change(["kind": .string("edit"), "number": .number(1), "title": .string("One")])
         XCTAssertEqual(duplicate.error?.code, "tracker_duplicate")
@@ -623,9 +623,9 @@ final class TrackerRouteTests: XCTestCase {
             _ = try await earlier.apply(change)
         }
         try Data("---\ntitle: Payments\nclosed: \(TrackerDesk.stamp(past, zone: .current))\n---\n".utf8)
-            .write(to: URL(fileURLWithPath: project + "/.tracker/1-pay/epic.md"))
+            .write(to: URL(fileURLWithPath: project + "/.saqlume/tracker/1-pay/epic.md"))
         await earlier.rescan()
-        let link = project + "/.tracker/1-payments"
+        let link = project + "/.saqlume/tracker/1-payments"
         XCTAssertNotNil(try? FileManager.default.destinationOfSymbolicLink(atPath: link))
 
         _ = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
@@ -634,7 +634,7 @@ final class TrackerRouteTests: XCTestCase {
             (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == nil
         }
         XCTAssertTrue(swept, "the link of an epic closed two days ago is still there")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.tracker/1-pay/epic.md"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker/1-pay/epic.md"))
         await running.runtime.shutdown()
     }
 
@@ -1113,7 +1113,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(overview.type, "tracker_overview")
         XCTAssertEqual(overview.payload["exists"], .bool(true))
         XCTAssertEqual(overview.payload["project"], .string(project))
-        XCTAssertEqual(overview.payload["notes"], .string(project + "/.tracker/notes.md"))
+        XCTAssertEqual(overview.payload["notes"], .string(project + "/.saqlume/tracker/notes.md"))
         guard case let .array(items)? = overview.payload["items"] else {
             return XCTFail("no items: \(overview.payload)")
         }
@@ -1139,13 +1139,13 @@ final class TrackerRouteTests: XCTestCase {
             return XCTFail("no tasks: \(epic.payload)")
         }
         XCTAssertEqual(tasks.count, 1)
-        XCTAssertEqual(epic.payload["notes"], .string(project + "/.tracker/notes.md"))
+        XCTAssertEqual(epic.payload["notes"], .string(project + "/.saqlume/tracker/notes.md"))
         // How a lead works the MCP server adds, not the helper (task 56).
         XCTAssertNil(epic.payload["lead"])
         let asTask = try await running.daemon.handle(
             try Self.describe(["task": .number(2)]), context: Self.sessionCaller
         )
-        XCTAssertEqual(asTask.payload["notes"], .string(project + "/.tracker/notes.md"))
+        XCTAssertEqual(asTask.payload["notes"], .string(project + "/.saqlume/tracker/notes.md"))
         do {
             _ = try await running.daemon.handle(
                 try Self.describe(["task": .number(1)]), context: Self.sessionCaller
@@ -1192,7 +1192,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(asked.payload["exists"], .bool(false))
         XCTAssertEqual(asked.payload["notes"], .null)
         XCTAssertEqual(answer.payload["notes"], .null)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker"))
         await running.runtime.shutdown()
     }
 
@@ -1234,11 +1234,11 @@ final class TrackerRouteTests: XCTestCase {
         // say so, and the window marks it.
         XCTAssertEqual(described.payload["read"], .number(2))
         XCTAssertTrue(
-            (try String(contentsOfFile: project + "/.tracker/1-fix-the-login/task.md", encoding: .utf8))
+            (try String(contentsOfFile: project + "/.saqlume/tracker/1-fix-the-login/task.md", encoding: .utf8))
                 .contains("\nread: 2\n"))
         // The window's answer does not carry the notes; the agent's does.
         XCTAssertNil(window.payload["notes"])
-        XCTAssertEqual(described.payload["notes"], .string(project + "/.tracker/notes.md"))
+        XCTAssertEqual(described.payload["notes"], .string(project + "/.saqlume/tracker/notes.md"))
         // The owner's comment no session had read comes new; the window's
         // answer, read after it, has no such mark.
         XCTAssertEqual(Self.newEntries(described), ["Still there."])
@@ -1354,7 +1354,7 @@ final class TrackerRouteTests: XCTestCase {
         var seen = try await edited()
         XCTAssertEqual(seen, [false, false, false])
 
-        let file = project + "/.tracker/1-fix-the-login/task.md"
+        let file = project + "/.saqlume/tracker/1-fix-the-login/task.md"
         let first = TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).entries[1]
         _ = try await running.daemon.handle(
             try Self.change(project, [
@@ -1419,7 +1419,7 @@ final class TrackerRouteTests: XCTestCase {
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
-        let tracker = project + "/.tracker"
+        let tracker = project + "/.saqlume/tracker"
         try FileManager.default.createDirectory(atPath: tracker + "/4-old", withIntermediateDirectories: true)
         try "".write(toFile: tracker + "/notes.md", atomically: true, encoding: .utf8)
         try "---\ntitle: Old\nstatus: open\norder: 1024\n---\n"
@@ -1443,10 +1443,10 @@ final class TrackerRouteTests: XCTestCase {
         defer { fixture.remove() }
         for folder in ["1-first", "1-second"] {
             try FileManager.default.createDirectory(
-                atPath: project + "/.tracker/" + folder, withIntermediateDirectories: true
+                atPath: project + "/.saqlume/tracker/" + folder, withIntermediateDirectories: true
             )
             try "---\ntitle: \(folder)\n---\n".write(
-                toFile: project + "/.tracker/" + folder + "/task.md", atomically: true, encoding: .utf8
+                toFile: project + "/.saqlume/tracker/" + folder + "/task.md", atomically: true, encoding: .utf8
             )
         }
         await running.daemon.runSamplingCycle()
@@ -1461,13 +1461,13 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// A `task.md` that is a link to a file outside `.tracker/` is not read.
+    /// A `task.md` that is a link to a file outside `.saqlume/tracker/` is not read.
     func testDescribeTrackerDoesNotFollowALinkedTaskFile() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
-        let folder = project + "/.tracker/1-linked"
+        let folder = project + "/.saqlume/tracker/1-linked"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let secret = project + "/secret.txt"
         try "---\ntitle: Secret title\n---\nTOP SECRET\n".write(
@@ -1881,7 +1881,7 @@ final class TrackerRouteTests: XCTestCase {
             Review.
             ## Done {id: done, gate}
             Hand over.
-            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            """.write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
         await running.daemon.runSamplingCycle()
         let router = RequestRouter(runtimeHandler: running.daemon)
         func session(_ type: String, _ payload: [String: JSONValue]) async -> ResponseEnvelope {
@@ -2048,7 +2048,7 @@ final class TrackerRouteTests: XCTestCase {
         try await Self.turn(goes: false, job: true, fixture, running)
         let task = await desk.index().item(2)
         let file = try XCTUnwrap(task).folder
-        let path = project + "/.tracker/" + file + "/task.md"
+        let path = SaqlumeFolder.path(of: file + "/task.md", in: project)
         let text = try String(contentsOfFile: path, encoding: .utf8)
         let run = "stage: review\nreview_run: abc judged stage=review brief=1 judge=2 since=2026-12-30T15:00:00+05:00 unheard=1\n"
         for holder in ["", "session: claude gone\n"] {
@@ -2239,7 +2239,7 @@ final class TrackerRouteTests: XCTestCase {
             Review.
             ## Done {id: done, gate}
             Hand over.
-            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            """.write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
         await running.daemon.runSamplingCycle()
         let router = RequestRouter(runtimeHandler: running.daemon)
         func session(_ type: String, _ payload: [String: JSONValue]) async -> ResponseEnvelope {
@@ -2560,13 +2560,13 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(answer.type, "tracker_posted")
         XCTAssertEqual(answer.payload["number"], .number(1))
         let folder = try XCTUnwrap(answer.payload["folder"]?.text)
-        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/1-"), folder)
+        XCTAssertTrue(folder.hasPrefix(project + "/.saqlume/tracker/1-"), folder)
         XCTAssertEqual(answer.payload["entries"], .number(2))
         let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
         XCTAssertEqual(doc.entries.count, 2)
         XCTAssertEqual(doc.entries.last?.author, "session tracker")
         XCTAssertEqual(doc.entries.last?.text.trimmingCharacters(in: .whitespacesAndNewlines), "Fixed it.")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree + "/.tracker"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree + "/.saqlume/tracker"))
         let later = await running.daemon.trackerState.revisions
         let after = try XCTUnwrap(later[project])
         XCTAssertGreaterThan(after, before)
@@ -2679,11 +2679,11 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(taken.type, "tracker_task_status")
         XCTAssertEqual(taken.payload["number"], .number(2))
         XCTAssertEqual(taken.payload["status"], .string("working"))
-        XCTAssertEqual(taken.payload["folder"], .string(project + "/.tracker/2-logout"))
+        XCTAssertEqual(taken.payload["folder"], .string(project + "/.saqlume/tracker/2-logout"))
         let holder = try await desk.holder(of: 2)
         XCTAssertEqual(holder, "claude \(Self.claudeSession)")
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/2-logout/task.md", encoding: .utf8)
+            try String(contentsOfFile: project + "/.saqlume/tracker/2-logout/task.md", encoding: .utf8)
         )
         XCTAssertEqual(doc.entries.last?.author, "note")
         XCTAssertEqual(doc.entries.last?.text.trimmingCharacters(in: .newlines), "taken by tracker")
@@ -2878,7 +2878,7 @@ final class TrackerRouteTests: XCTestCase {
     /// hand-over is made then and there, not kept for the desk's first
     /// opening: the old conversation `/resume`d in another process and
     /// taking a task there keeps it through the next restart. A known
-    /// project whose tracker is gone is forgotten.
+    /// project whose `.saqlume` is gone is forgotten.
     func testClearHandsOnInATrackerTheRestartedHelperHasNotOpened() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -2914,7 +2914,7 @@ final class TrackerRouteTests: XCTestCase {
         await second.daemon.runSamplingCycle()
         let unopened = await second.daemon.trackerState.desks
         XCTAssertNil(unopened[elsewhere], "not opened since the restart")
-        try FileManager.default.removeItem(atPath: gone + "/.tracker")
+        try FileManager.default.removeItem(atPath: gone + "/.saqlume")
         let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
         fixture.sessionMetadataNow.set(
             AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared),
@@ -2927,7 +2927,7 @@ final class TrackerRouteTests: XCTestCase {
         let index = await other.index()
         XCTAssertEqual(index.archive?.row(2)?.heldBy, "claude \(cleared)")
         let known = await second.daemon.trackerState.projects
-        XCTAssertFalse(known.contains(gone), "its tracker is gone")
+        XCTAssertFalse(known.contains(gone), "its `.saqlume` is gone")
         XCTAssertTrue(known.contains(elsewhere))
         // The old conversation resumed in the second process takes task 3.
         fixture.sessionMetadataNow.set(
@@ -3037,7 +3037,7 @@ final class TrackerRouteTests: XCTestCase {
 
         let second = try await fixture.start()
         await second.daemon.runSamplingCycle()
-        let root = other + "/.tracker"
+        let root = other + "/.saqlume/tracker"
         try "Not yet.\n".write(toFile: root + "/stray.md", atomically: true, encoding: .utf8)
         let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
         fixture.sessionMetadataNow.set(
@@ -3369,7 +3369,7 @@ final class TrackerRouteTests: XCTestCase {
             let view = try await desk.task(number)
             XCTAssertEqual(view.entries.last?.text, "глянь [Image #1]\n\n![](img-1.png)\n", "#\(number)")
             let found = await desk.index().item(number)?.folder
-            let folder = project + "/.tracker/" + (try XCTUnwrap(found))
+            let folder = project + "/.saqlume/tracker/" + (try XCTUnwrap(found))
             XCTAssertEqual(
                 FileManager.default.contents(atPath: folder + "/img-1.png"), Data([1, 2, 3]), "#\(number)")
             XCTAssertFalse(FileManager.default.fileExists(atPath: folder + "/img-2.png"), "#\(number)")
@@ -3506,7 +3506,7 @@ final class TrackerRouteTests: XCTestCase {
         let current = await desk.index()
         let file = try XCTUnwrap(current.item(epic)?.folder)
         let addressed = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/" + file + "/epic.md", encoding: .utf8)).addressed
+            try String(contentsOfFile: project + "/.saqlume/tracker/" + file + "/epic.md", encoding: .utf8)).addressed
         XCTAssertEqual(addressed[said.entries.count - 2], 0, "the comment")
         XCTAssertEqual(addressed[said.entries.count - 1], epic, "the lead's console")
         await running.runtime.shutdown()
@@ -3758,7 +3758,7 @@ final class TrackerRouteTests: XCTestCase {
     private static func lastAddressed(_ project: String, epic: TrackerItem?) throws -> Int? {
         let file = try XCTUnwrap(epic?.folder)
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/" + file + "/epic.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/tracker/" + file + "/epic.md", encoding: .utf8))
         return doc.addressed[doc.entries.count - 1]
     }
 
@@ -3970,11 +3970,11 @@ final class TrackerRouteTests: XCTestCase {
             let posted = await [one, two]
             XCTAssertEqual(posted, [nil, nil], "task \(number)")
             let folder = try XCTUnwrap(
-                try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker")
+                try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker")
                     .first { $0.hasPrefix("\(number)-") }
             )
             let doc = TrackerFormat.parse(
-                try String(contentsOfFile: project + "/.tracker/" + folder + "/task.md", encoding: .utf8)
+                try String(contentsOfFile: project + "/.saqlume/tracker/" + folder + "/task.md", encoding: .utf8)
             )
             // created, taken by the winner, and the two posts.
             XCTAssertEqual(doc.entries.count, 4, "task \(number): \(doc.entries.map(\.author))")
@@ -4055,7 +4055,7 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
-    /// A file is copied only from inside the project, `.tracker/` aside;
+    /// A file is copied only from inside the project, `.saqlume/tracker/` aside;
     /// a link is followed only as far as the project.
     func testPutFileCopiesOnlyFromTheProject() async throws {
         let project = try Self.projectPath()
@@ -4075,14 +4075,14 @@ final class TrackerRouteTests: XCTestCase {
         try FileManager.default.createDirectory(atPath: wip, withIntermediateDirectories: true)
         try "a log\n".write(toFile: wip + "/2026-11-21-run.log", atomically: true, encoding: .utf8)
         let folder = try XCTUnwrap(
-            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") }
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").first { $0.hasPrefix("1-") }
         )
-        let task = project + "/.tracker/" + folder
+        let task = project + "/.saqlume/tracker/" + folder
 
         for (path, name, code) in [
             (outside, "outside.txt", "tracker_file_outside"),
             (project + "/out-link.txt", "out-link.txt", "tracker_file_outside"),
-            (project + "/.tracker/notes.md", "notes.txt", "tracker_file_outside"),
+            (project + "/.saqlume/tracker/notes.md", "notes.txt", "tracker_file_outside"),
             (task + "/task.md", "copy.md", "tracker_file_outside"),
             (project + "/missing.txt", "missing.txt", "tracker_not_a_file"),
             (worktree, "worktree", "tracker_not_a_file"),
@@ -4183,7 +4183,7 @@ final class TrackerRouteTests: XCTestCase {
             detached: [server.identity], threadServers: [server.identity]
         ))
         let thread = RequestContext(callerIdentity: mcp.identity).naming(thread: Self.codexThread)
-        let before = try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").sorted()
+        let before = try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").sorted()
         let file = try Self.taskFile(project)
 
         for request in try Self.everyWrite() {
@@ -4193,7 +4193,7 @@ final class TrackerRouteTests: XCTestCase {
             XCTAssertEqual(failed, "not_in_a_session", "\(request)")
         }
         XCTAssertEqual(try Self.taskFile(project), file)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").sorted(), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").sorted(), before)
         // Reading is refused the same way.
         let read = await Self.failureCode {
             try await running.daemon.handle(try Self.describe([:]), context: thread)
@@ -4315,7 +4315,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(answer.type, "tracker_added")
         XCTAssertEqual(answer.payload["number"], .number(3))
         let folder = try XCTUnwrap(answer.payload["folder"]?.text)
-        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/1-payments/3-"), folder)
+        XCTAssertTrue(folder.hasPrefix(project + "/.saqlume/tracker/1-payments/3-"), folder)
         let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
         XCTAssertEqual(doc.entries.first?.author, "note")
         XCTAssertEqual(doc.entries.first?.text.trimmingCharacters(in: .newlines), "added by tracker")
@@ -4355,7 +4355,7 @@ final class TrackerRouteTests: XCTestCase {
         await first.daemon.runSamplingCycle()
         await first.runtime.shutdown()
 
-        let root = other + "/.tracker"
+        let root = other + "/.saqlume/tracker"
         try "Not yet.\n".write(toFile: root + "/stray.md", atomically: true, encoding: .utf8)
         let second = try await fixture.start()
         let daemon = second.daemon
@@ -4394,12 +4394,12 @@ final class TrackerRouteTests: XCTestCase {
         try Self.writeWorkflow(TrackerWorkflowDocument.extendsMark + "\n\n# Sessions {name: tez}\n", into: other)
         // A routine closed: its link opens it as an archived task's does.
         try FileManager.default.createDirectory(
-            atPath: root + "/" + RoutineScan.folderName, withIntermediateDirectories: true)
+            atPath: place(RoutineScan.folderName, in: root), withIntermediateDirectories: true)
         try RoutineArchive(rows: [
             RoutineArchiveRow(
                 key: XCTUnwrap(RoutineKey("check-mail")), title: "m", status: .done, created: nil, closed: nil,
                 commit: String(repeating: "a", count: 40), path: "routines/check-mail")
-        ]).rendered().write(to: URL(fileURLWithPath: root + "/" + RoutineArchive.path))
+        ]).rendered().write(to: URL(fileURLWithPath: place(RoutineArchive.path, in: root)))
         await look()
         let grown = try await listed()
         XCTAssertEqual(grown?["routines"], .array([.string("check-mail")]))
@@ -4431,11 +4431,11 @@ final class TrackerRouteTests: XCTestCase {
             XCTAssertEqual(refused, "owner_only")
         }
 
-        try FileManager.default.moveItem(atPath: root, toPath: other + "/away")
+        try FileManager.default.moveItem(atPath: other + "/.saqlume", toPath: other + "/away")
         await look()
         let gone = try await listed()
         XCTAssertNil(gone)
-        try FileManager.default.moveItem(atPath: other + "/away", toPath: root)
+        try FileManager.default.moveItem(atPath: other + "/away", toPath: other + "/.saqlume")
         await look()
         let back = try await listed()
         XCTAssertEqual(back?["numbers"], ranges([[1, 3]]))
@@ -4495,7 +4495,7 @@ final class TrackerRouteTests: XCTestCase {
             }
             XCTAssertEqual(failed, "tracker_missing", "\(request)")
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker"))
         await running.runtime.shutdown()
     }
 
@@ -4520,7 +4520,7 @@ final class TrackerRouteTests: XCTestCase {
         await desk.rescan()
         let index = await desk.index()
         let item = try XCTUnwrap(index.item(number))
-        let file = project + "/.tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
+        let file = project + "/.saqlume/tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
         return TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).entries
     }
 
@@ -4548,7 +4548,7 @@ final class TrackerRouteTests: XCTestCase {
 
         XCTAssertEqual(answer.type, "tracker_epic_added")
         XCTAssertEqual(answer.payload["number"], .number(5))
-        XCTAssertEqual(answer.payload["folder"], .string(project + "/.tracker/5-search"))
+        XCTAssertEqual(answer.payload["folder"], .string(project + "/.saqlume/tracker/5-search"))
         let index = await desk.index()
         let epic = try XCTUnwrap(index.item(5))
         XCTAssertTrue(epic.isEpic)
@@ -4584,7 +4584,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(into.type, "tracker_moved")
         XCTAssertEqual(into.payload["epic"], .number(3))
         let folder = try XCTUnwrap(into.payload["folder"]?.text)
-        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/3-receipts/4-"), folder)
+        XCTAssertTrue(folder.hasPrefix(project + "/.saqlume/tracker/3-receipts/4-"), folder)
         let intoNote = try await last(4)
         XCTAssertEqual(intoNote, "note: moved into epic 3 by tracker")
 
@@ -4669,7 +4669,7 @@ final class TrackerRouteTests: XCTestCase {
         let index = await desk.index()
         for (number, from, to) in [(7, "closed:\n", "closed: 2026-12-04T10:00:00+05:00\n")] {
             let item = try XCTUnwrap(index.item(number))
-            let path = project + "/.tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
+            let path = project + "/.saqlume/tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
             let text = try String(contentsOfFile: path, encoding: .utf8)
             XCTAssertTrue(text.contains(from), text)
             try text.replacingOccurrences(of: from, with: to).write(toFile: path, atomically: false, encoding: .utf8)
@@ -4702,14 +4702,14 @@ final class TrackerRouteTests: XCTestCase {
         // A task whose header is broken is not carried.
         let login = try XCTUnwrap(still.item(4))
         try "no header here\n".write(
-            toFile: project + "/.tracker/" + login.folder + "/task.md", atomically: true, encoding: .utf8)
+            toFile: project + "/.saqlume/tracker/" + login.folder + "/task.md", atomically: true, encoding: .utf8)
         let broken = await Self.failureCode { try await Self.move(4, into: 3, running) }
         XCTAssertEqual(broken, "tracker_header_broken")
         // A number two folders share is not carried either.
         try FileManager.default.createDirectory(
-            atPath: project + "/.tracker/2-twin", withIntermediateDirectories: true)
+            atPath: project + "/.saqlume/tracker/2-twin", withIntermediateDirectories: true)
         try "---\ntitle: Twin\n---\n".write(
-            toFile: project + "/.tracker/2-twin/task.md", atomically: true, encoding: .utf8)
+            toFile: project + "/.saqlume/tracker/2-twin/task.md", atomically: true, encoding: .utf8)
         let twin = await Self.failureCode { try await Self.move(2, into: 3, running) }
         XCTAssertEqual(twin, "tracker_duplicate")
         await running.runtime.shutdown()
@@ -4744,7 +4744,7 @@ final class TrackerRouteTests: XCTestCase {
         // A release git did not commit stands on the disk: the lead hears
         // of it all the same.
         _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
         let refused = await Self.failureCode {
@@ -4855,7 +4855,7 @@ final class TrackerRouteTests: XCTestCase {
         func codexNote() async -> String? {
             await running.daemon.trackerNoticeBox?.take(vendor: .codex, sessionID: Self.codexThread)
         }
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
 
@@ -4904,7 +4904,7 @@ final class TrackerRouteTests: XCTestCase {
         let idx = await desk.index()
         let from = try XCTUnwrap(idx.item(2)?.folder)
         let target = try XCTUnwrap(idx.item(3)?.folder)
-        let root = project + "/.tracker/"
+        let root = project + "/.saqlume/tracker/"
         let to = root + target + "/" + (from as NSString).lastPathComponent
         let watch = await running.daemon.trackerState.watches[project]
         watch?.stop()
@@ -4938,7 +4938,7 @@ final class TrackerRouteTests: XCTestCase {
         let idx = await desk.index()
         let from = try XCTUnwrap(idx.item(2)?.folder)
         let target = try XCTUnwrap(idx.item(3)?.folder)
-        let root = project + "/.tracker/"
+        let root = project + "/.saqlume/tracker/"
         let to = root + target + "/" + (from as NSString).lastPathComponent
         await desk.setHooks(TrackerDesk.Hooks(afterMove: { _, _ in
             XCTAssertEqual(chmod(to, 0o555), 0)
@@ -4985,7 +4985,7 @@ final class TrackerRouteTests: XCTestCase {
         let newHolder = try await desk.holder(of: 2)
         XCTAssertEqual(oldLead, "claude \(Self.claudeSession)")
         XCTAssertEqual(newHolder, "claude \(cleared)")
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
         let code = await Self.failureCode {
@@ -5032,7 +5032,7 @@ final class TrackerRouteTests: XCTestCase {
         await running.daemon.runSamplingCycle()
         let lead = try await desk.holder(of: 3)
         XCTAssertEqual(lead, "claude \(cleared)")
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
         second.open.signal()
@@ -5120,7 +5120,7 @@ final class TrackerRouteTests: XCTestCase {
         _ = try await desk.apply(.addTask(epic: 1, title: "Receipts", body: nil, after: nil))
         let made = try await desk.apply(.addTask(epic: nil, title: "Address", body: nil, after: nil))
         // A task from before the stages: the case is not about its gates.
-        let file = project + "/.tracker/" + (try XCTUnwrap(made.item(4)?.folder)) + "/task.md"
+        let file = project + "/.saqlume/tracker/" + (try XCTUnwrap(made.item(4)?.folder)) + "/task.md"
         let text = try String(contentsOfFile: file, encoding: .utf8)
         try text.replacingOccurrences(of: "workflow: 1\n", with: "").write(
             toFile: file, atomically: false, encoding: .utf8)
@@ -5614,7 +5614,7 @@ final class TrackerRouteTests: XCTestCase {
                 "kind": .string("set_fields"), "number": .number(2),
                 "fields": .object(["day": .string("2026-12-23")]), "expected": .object([:]),
             ], delivered: nil)
-        let path = project + "/.tracker/2-post/task.md"
+        let path = project + "/.saqlume/tracker/2-post/task.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         XCTAssertTrue(text.contains("field.day: 2026-12-23\n"), text)
         try text.replacingOccurrences(
@@ -5773,7 +5773,7 @@ final class TrackerRouteTests: XCTestCase {
                 ]),
             context: Self.sessionCaller)
         XCTAssertEqual(added.payload["number"], .number(3))
-        let text = try String(contentsOfFile: project + "/.tracker/3-rattle/task.md", encoding: .utf8)
+        let text = try String(contentsOfFile: project + "/.saqlume/tracker/3-rattle/task.md", encoding: .utf8)
         XCTAssertTrue(text.contains("field.day: 2026-12-24\nfield.channels: ru, en\n"), text)
         XCTAssertFalse(text.contains("field.time"), text)
 
@@ -5849,7 +5849,7 @@ final class TrackerRouteTests: XCTestCase {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.postWithFields(project, running, list: "post")
-        let path = project + "/.tracker/2-post/task.md"
+        let path = project + "/.saqlume/tracker/2-post/task.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         XCTAssertTrue(text.contains("\ntype: post\n"), text)
         try text.replacingOccurrences(of: "\ntype: post\n", with: "\n").write(
@@ -5922,7 +5922,7 @@ final class TrackerRouteTests: XCTestCase {
         let code = await Self.failureCode { try await Self.setFields(running, 2, ["day": .string("2026-12-24")]) }
         XCTAssertEqual(code, "tracker_taken")
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/2-post/task.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/tracker/2-post/task.md", encoding: .utf8))
         XCTAssertEqual(doc.fields["day"], "2026-12-23")
         await running.runtime.shutdown()
     }
@@ -5945,7 +5945,7 @@ final class TrackerRouteTests: XCTestCase {
             XCTAssertTrue(failure.routeFailureMessage.contains("Выходы"), failure.routeFailureMessage)
         }
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/2-post/task.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/tracker/2-post/task.md", encoding: .utf8))
         XCTAssertEqual(doc.fields["day"], "2026-12-23", "nothing of a refused edit is written")
         await running.runtime.shutdown()
     }
@@ -5989,7 +5989,7 @@ final class TrackerRouteTests: XCTestCase {
             XCTAssertTrue(failure.routeFailureMessage.contains("2026-12-25"), failure.routeFailureMessage)
         }
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/2-post/task.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/tracker/2-post/task.md", encoding: .utf8))
         XCTAssertEqual(doc.fields["day"], "2026-12-25")
         await running.runtime.shutdown()
     }
@@ -6037,7 +6037,7 @@ final class TrackerRouteTests: XCTestCase {
         }
         XCTAssertEqual(owners.0, "tracker_bad_field_value")
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/2-post/task.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/tracker/2-post/task.md", encoding: .utf8))
         XCTAssertEqual(doc.fields["day"], "2026-12-23", "nothing of a refused edit is written")
         let index = await running.daemon.trackerState.desks[project]?.index()
         XCTAssertEqual(index?.items.filter { $0.title == "Bad" }.count, 0)
@@ -6053,7 +6053,7 @@ final class TrackerRouteTests: XCTestCase {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         let desk = try await Self.epicWithATask(project, running)
-        let path = project + "/.tracker/1-payments/2-refunds/task.md"
+        let path = project + "/.saqlume/tracker/1-payments/2-refunds/task.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(
             of: "type: feature\n", with: "type: feature\nfield.day: 23.12.2026\nfield.channels: ru, en\n"
@@ -6468,7 +6468,7 @@ final class TrackerRouteTests: XCTestCase {
         _ = try await desk.apply(.agentEditRequest(
             number: 2, by: agent, text: "See ![](img-1.png)", reason: "a picture", expecting: nil))
         let index = await desk.index()
-        let folder = project + "/.tracker/" + (try XCTUnwrap(index.item(2))).folder
+        let folder = project + "/.saqlume/tracker/" + (try XCTUnwrap(index.item(2))).folder
         FileManager.default.createFile(atPath: folder + "/img-1.png", contents: Data([1]))
         _ = try await desk.apply(.agentEditRequest(
             number: 2, by: agent, text: "No picture", reason: "gone", expecting: nil))
@@ -7394,7 +7394,7 @@ final class TrackerRouteTests: XCTestCase {
         let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
         _ = try await desk.apply(.agentStatus(number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil))
         _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
 
@@ -8268,7 +8268,7 @@ final class TrackerRouteTests: XCTestCase {
         try await Self.owner(project, running, [
             "kind": .string("set_status"), "number": .number(1), "status": .string("done"),
         ])
-        let file = project + "/.tracker/" + TrackerArchive.fileName
+        let file = project + "/.saqlume/tracker/" + TrackerArchive.fileName
         let full = try XCTUnwrap(TrackerArchive.parse(try Data(contentsOf: URL(fileURLWithPath: file))))
         let old = TrackerArchive(
             rows: full.rows.map { row in
@@ -8322,7 +8322,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(fields["commit"], .string(row.commit))
         let folder = try XCTUnwrap(answer.payload["folder"]?.text)
         XCTAssertFalse(folder.hasPrefix(project), folder)
-        XCTAssertTrue(folder.hasSuffix("/\(row.number)-\(row.commit)/" + row.path), folder)
+        XCTAssertTrue(folder.hasSuffix("/\(row.number)-\(row.commit)/" + row.path.text), folder)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder + "/task.md"))
         XCTAssertEqual(answer.payload["body"], .string(""))
         guard case let .array(entries)? = answer.payload["entries"] else { return XCTFail("no entries") }
@@ -8549,7 +8549,7 @@ final class TrackerRouteTests: XCTestCase {
         defer { fixture.remove() }
         try await Self.twoArchivedTasks(project, running)
         let reads = Reads()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             if path.hasSuffix("/task.md") {
                 reads.add(path)
                 Thread.sleep(forTimeInterval: 0.3)
@@ -8596,7 +8596,7 @@ final class TrackerRouteTests: XCTestCase {
         }
         try Self.writeArchive(project, rows)
         let reads = Reads()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             if path.hasSuffix("/task.md") { reads.add(path) }
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
@@ -8737,7 +8737,7 @@ final class TrackerRouteTests: XCTestCase {
         defer { fixture.remove() }
         try await Self.twoArchivedTasks(project, running)
         let reads = Reads()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             reads.add(path)
             return Self.epicWordsShow(root, revision, path)
         }
@@ -8762,7 +8762,7 @@ final class TrackerRouteTests: XCTestCase {
         defer { fixture.remove() }
         try await Self.twoArchivedTasks(project, running)
         let failed = Hold()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             if path.hasSuffix("/epic.md"), failed.take() { return .failed }
             return Self.epicWordsShow(root, revision, path)
         }
@@ -8789,7 +8789,7 @@ final class TrackerRouteTests: XCTestCase {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.twoArchivedTasks(project, running)
-        await running.daemon.setArchivedShow { root, revision, path in Self.epicWordsShow(root, revision, path) }
+        await running.daemon.setArchivedShort { root, revision, path in Self.epicWordsShow(root, revision, path) }
         try Self.writeArchive(project, [
             TrackerArchiveRow(
                 number: 51, kind: .task, status: .done, title: "Task", epic: 50, path: "50-epic/51-task",
@@ -8818,13 +8818,13 @@ final class TrackerRouteTests: XCTestCase {
         let desk = try XCTUnwrap(desks[project])
         let items = await desk.index().items
         let epic = try XCTUnwrap(items.first { $0.isEpic })
-        await running.daemon.setArchivedShow { root, revision, path in Self.epicWordsShow(root, revision, path) }
+        await running.daemon.setArchivedShort { root, revision, path in Self.epicWordsShow(root, revision, path) }
         try Self.writeArchive(project, [
             TrackerArchiveRow(
                 number: 51, kind: .task, status: .done, title: "Task", epic: epic.number, path: "51-task",
                 created: nil, closed: nil, commit: String(repeating: "c", count: 40))
         ])
-        let file = project + "/" + TrackerScan.folderName + "/" + epic.folder + "/epic.md"
+        let file = SaqlumeFolder.path(of: epic.folder, in: project) + "/epic.md"
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file) }
         let daemon = running.daemon
@@ -8929,7 +8929,7 @@ final class TrackerRouteTests: XCTestCase {
         let desk = try XCTUnwrap(desks[project])
         let rows = try await desk.index().archive?.rows ?? []
         let commit = try XCTUnwrap(rows.first?.commit)
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             path.hasPrefix("1-lost/") ? .failed : Self.epicWordsShow(root, revision, path)
         }
         try Self.writeArchive(project, ["1-lost", "2-read"].enumerated().map { place, path in
@@ -8954,7 +8954,7 @@ final class TrackerRouteTests: XCTestCase {
         defer { fixture.remove() }
         try await Self.twoArchivedTasks(project, running)
         let reads = Reads()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             reads.add(path)
             return Self.epicWordsShow(root, revision, path)
         }
@@ -8980,7 +8980,7 @@ final class TrackerRouteTests: XCTestCase {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.twoArchivedTasks(project, running)
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             if path.hasSuffix("/epic.md") { return .missing }
             return Self.epicWordsShow(root, revision, path)
         }
@@ -9024,7 +9024,7 @@ final class TrackerRouteTests: XCTestCase {
         try Self.writeArchive(project, rows)
         let words = (1...tasks).map { "## 2026-12-05 10:30 · owner\n#\(500 + $0) note\n" }.joined(separator: "\n")
         let epic = Data("---\ntitle: Epic\n---\nBody.\n\n\(words)".utf8)
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             path.hasSuffix("/epic.md") ? .file(epic) : Self.epicWordsShow(root, revision, path)
         }
         let sortings = Reads()
@@ -9057,9 +9057,9 @@ final class TrackerRouteTests: XCTestCase {
         try Self.writeArchive(project, [first])
         let hold = Hold()
         let reads = Reads()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             if path.hasSuffix("/task.md") { reads.add(path) }
-            if path.hasPrefix(first.path + "/"), hold.take() { hold.wait() }
+            if path.hasPrefix(first.folder + "/"), hold.take() { hold.wait() }
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
         let daemon = running.daemon
@@ -9074,7 +9074,7 @@ final class TrackerRouteTests: XCTestCase {
         let answers = try await [held, next]
         // The archived one and, of the second asking, the live one added.
         XCTAssertEqual(answers.map { $0.payload["tasks"] }, [.number(1), .number(2)])
-        XCTAssertEqual(reads.paths.filter { $0.hasPrefix(first.path + "/") }.count, 1, "\(reads.paths)")
+        XCTAssertEqual(reads.paths.filter { $0.hasPrefix(first.folder + "/") }.count, 1, "\(reads.paths)")
         await running.runtime.shutdown()
     }
 
@@ -9087,7 +9087,7 @@ final class TrackerRouteTests: XCTestCase {
         defer { fixture.remove() }
         try await Self.twoArchivedTasks(project, running)
         let failed = Hold()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             if path.hasSuffix("/task.md"), failed.take() { return .failed }
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
@@ -9115,41 +9115,41 @@ final class TrackerRouteTests: XCTestCase {
         let rows = try await desk.index().archive?.rows ?? []
         let row = try XCTUnwrap(rows.first)
         let root = await desk.root
-        guard case .file = TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md") else {
+        guard case .file = TrackerHistory.shown(root, revision: row.commit, path: row.folder + "/task.md") else {
             return XCTFail("no file")
         }
-        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.path + "/nope.md"), .missing)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.folder + "/nope.md"), .missing)
         XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "9-task/task.md"), .missing)
         XCTAssertEqual(
-            TrackerHistory.shown(root, revision: String(repeating: "f", count: 40), path: row.path + "/task.md"),
+            TrackerHistory.shown(root, revision: String(repeating: "f", count: 40), path: row.folder + "/task.md"),
             .failed)
         XCTAssertEqual(TrackerHistory.shown("/nonexistent-\(UUID())", revision: "HEAD", path: "x"), .failed)
         // The task's folder's tree lost from the history, and back.
         let tree = TrackerHistory.run(["rev-parse", "\(row.commit):\(row.path)"], root: root)
         let hash = String(decoding: tree.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         XCTAssertEqual(tree.status, 0)
-        let object = root + "/.git/objects/" + hash.prefix(2) + "/" + hash.dropFirst(2)
+        let object = history(root).path + "/.git/objects/" + hash.prefix(2) + "/" + hash.dropFirst(2)
         try FileManager.default.moveItem(atPath: object, toPath: object + ".away")
-        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md"), .failed)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.folder + "/task.md"), .failed)
         XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "9-task/task.md"), .missing)
         try FileManager.default.moveItem(atPath: object + ".away", toPath: object)
-        guard case .file = TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md") else {
+        guard case .file = TrackerHistory.shown(root, revision: row.commit, path: row.folder + "/task.md") else {
             return XCTFail("no file once the tree is back")
         }
         // A name is taken literally; a folder is no file (codex review of
         // task 165, round 4, finding 3).
         XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "*/task.md"), .missing)
-        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.path), .missing)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.folder), .missing)
         // A commit put in another's place leaves the history's own (round
         // 4, finding 5).
         let other = try XCTUnwrap(rows.first { $0.commit != row.commit })
-        let own = TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md")
+        let own = TrackerHistory.shown(root, revision: row.commit, path: row.folder + "/task.md")
         XCTAssertEqual(TrackerHistory.run(["replace", row.commit, other.commit], root: root).status, 0)
         let plain = TrackerHistory.run(["show", "\(row.commit):\(row.path)/task.md"], root: root)
         XCTAssertNotEqual(plain.status == 0 ? .file(plain.output) : .failed, own, "the replacement is in place")
-        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md"), own)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: row.folder + "/task.md"), own)
         // The path as an archive row may spell it (round 5, finding 5).
-        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "./" + row.path + "//task.md"), own)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: "./" + row.folder + "//task.md"), own)
 
         // A blob lost from the history fails its file alone: another file
         // of the commit is read (round 5, finding 1).
@@ -9162,33 +9162,34 @@ final class TrackerRouteTests: XCTestCase {
             guard fields.count == 3, fields[1] == "blob" else { return nil }
             return (String(fields[2]), String(line[line.index(after: tab)...]))
         }
-        let task = try XCTUnwrap(files.first { $0.path == row.path + "/task.md" })
+        let task = try XCTUnwrap(files.first { $0.path == row.path.text + "/task.md" })
         let sibling = try XCTUnwrap(files.first { $0.blob != task.blob }, "\(files.map(\.path))")
-        let blobFile = root + "/.git/objects/" + task.blob.prefix(2) + "/" + task.blob.dropFirst(2)
+        let blobFile = history(root).path + "/.git/objects/" + task.blob.prefix(2) + "/" + task.blob.dropFirst(2)
         try FileManager.default.moveItem(atPath: blobFile, toPath: blobFile + ".away")
-        let both = TrackerHistory.shownAll(root, revision: row.commit, paths: [task.path, sibling.path])
-        XCTAssertEqual(both[task.path], .failed)
-        guard case .file = both[sibling.path] else { return XCTFail("the sibling unread: \(String(describing: both))") }
+        let both = TrackerHistory.shownAll(root, revision: row.commit, paths: [task.path, sibling.path].map { SaqlumeFolder.short(HistoryPath(text: $0)) ?? $0 })
+        XCTAssertEqual(both[row.folder + "/task.md"], .failed)
+        guard case .file = both[SaqlumeFolder.short(HistoryPath(text: sibling.path)) ?? ""] else { return XCTFail("the sibling unread: \(String(describing: both))") }
         try FileManager.default.moveItem(atPath: blobFile + ".away", toPath: blobFile)
 
+        let file = row.folder + "/task.md"
         // A blob put in another's place leaves the history's own (round 5,
         // finding 9).
         XCTAssertEqual(TrackerHistory.run(["replace", task.blob, sibling.blob], root: root).status, 0)
-        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: task.path), own)
+        XCTAssertEqual(TrackerHistory.shown(root, revision: row.commit, path: file), own)
 
         // A thousand files of a commit are a few runs of git, not one or
         // two a file (round 5, finding 2).
-        let many = (1...1000).map { "\($0)-gone/task.md" } + [task.path]
+        let many = (1...1000).map { "\($0)-gone/task.md" } + [file]
         // Runs, not seconds: how long they take depends on how busy the Mac
         // is.
-        let before = TrackerHistory.runs.withLock { $0[root, default: 0] }
+        let before = TrackerHistory.runs.withLock { $0[history(root), default: 0] }
         let all = TrackerHistory.shownAll(root, revision: row.commit, paths: many)
         // Four `ls-tree` of 256 paths and one `cat-file --batch`.
         XCTAssertLessThanOrEqual(
-            TrackerHistory.runs.withLock { $0[root, default: 0] } - before, 10, "a thousand files at once")
+            TrackerHistory.runs.withLock { $0[history(root), default: 0] } - before, 10, "a thousand files at once")
         XCTAssertEqual(all.count, many.count)
         XCTAssertEqual(all["1-gone/task.md"], .missing)
-        XCTAssertEqual(all[task.path], own)
+        XCTAssertEqual(all[file], own)
         await running.runtime.shutdown()
     }
 
@@ -9220,18 +9221,18 @@ final class TrackerRouteTests: XCTestCase {
             let asked = TrackerHistory.run(["rev-parse", "\(commit)^{tree}" + (tree.isEmpty ? "" : ":\(tree)")], root: root)
             let hash = String(decoding: asked.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             XCTAssertEqual(asked.status, 0)
-            let object = root + "/.git/objects/" + hash.prefix(2) + "/" + hash.dropFirst(2)
+            let object = history(root).path + "/.git/objects/" + hash.prefix(2) + "/" + hash.dropFirst(2)
             try FileManager.default.moveItem(atPath: object, toPath: object + ".away")
             return { try FileManager.default.moveItem(atPath: object + ".away", toPath: object) }
         }
         func read(_ lost: String, _ check: ([String: TrackerHistory.Shown]) -> Void) throws {
             let back = try away(lost)
             for _ in 1...2 {
-                let before = TrackerHistory.runs.withLock { $0[root, default: 0] }
+                let before = TrackerHistory.runs.withLock { $0[history(root), default: 0] }
                 let all = TrackerHistory.shownAll(root, revision: commit, paths: paths)
                 // 31 runs with `a/7` lost, 29 with `b`, 15 with the root's
                 // tree; one a file, as before, was thousands.
-                let ran = TrackerHistory.runs.withLock { $0[root, default: 0] } - before
+                let ran = TrackerHistory.runs.withLock { $0[history(root), default: 0] } - before
                 XCTAssertLessThanOrEqual(ran, 64, "\(lost.isEmpty ? "the root's tree" : lost) lost")
                 XCTAssertEqual(all.count, paths.count)
                 check(all)
@@ -9279,7 +9280,7 @@ final class TrackerRouteTests: XCTestCase {
         // lacks it.
         try Self.writeArchive(other, [first])
         let hold = Hold()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             if root.contains(URL(fileURLWithPath: other).lastPathComponent), hold.take() {
                 hold.wait()
             }
@@ -9362,13 +9363,13 @@ final class TrackerRouteTests: XCTestCase {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.twoArchivedTasks(project, running)
-        let path = project + "/.tracker/" + TrackerDesk.workflowFile
+        let path = project + "/.saqlume/tracker/" + TrackerDesk.workflowFile
         let standard = TrackerWorkflowStandard.copyText(.en)
         let named = standard.replacingOccurrences(of: "## Build {id: build}", with: "## Making {id: build}")
         XCTAssertNotEqual(named, standard, "the standard has a Build stage")
         try named.write(toFile: path, atomically: true, encoding: .utf8)
         let hold = Hold()
-        await running.daemon.setArchivedShow { root, revision, path in
+        await running.daemon.setArchivedShort { root, revision, path in
             if path.hasSuffix("/task.md"), hold.take() { hold.wait() }
             return TrackerHistory.shown(root, revision: revision, path: path)
         }
@@ -9831,15 +9832,18 @@ final class TrackerRouteTests: XCTestCase {
     /// reads it at the next question.
     private static func writeArchive(_ project: String, _ rows: [TrackerArchiveRow]) throws {
         try TrackerArchive(rows: rows).rendered().write(
-            to: URL(fileURLWithPath: project + "/.tracker/" + TrackerArchive.fileName))
+            to: URL(fileURLWithPath: project + "/.saqlume/tracker/" + TrackerArchive.fileName))
     }
 
     /// The row `number` as the index file holds it, read as JSON.
     private static func fileLine(_ project: String, number: Int) throws -> [String: JSONValue]? {
-        let text = try String(contentsOfFile: project + "/.tracker/" + TrackerArchive.fileName, encoding: .utf8)
+        let text = try String(contentsOfFile: project + "/.saqlume/tracker/" + TrackerArchive.fileName, encoding: .utf8)
         for line in text.split(separator: "\n") {
             let value = try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))
-            if case let .object(fields) = value, fields["number"] == .number(Double(number)) { return fields }
+            guard case var .object(fields) = value, fields["number"] == .number(Double(number)) else { continue }
+            // An answer names the folder as the desk does.
+            if let path = fields["path"]?.text { fields["path"] = .string(SaqlumeFolder.short(HistoryPath(text: path)) ?? path) }
+            return fields
         }
         return nil
     }
@@ -9877,7 +9881,7 @@ final class TrackerRouteTests: XCTestCase {
 
         XCTAssertEqual(all.type, "tracker_archive_search")
         XCTAssertEqual(Set(all.payload.keys), ["rows", "notes"])
-        XCTAssertEqual(all.payload["notes"], .string(project + "/.tracker/notes.md"))
+        XCTAssertEqual(all.payload["notes"], .string(project + "/.saqlume/tracker/notes.md"))
         // Closed in the same second: the higher number first.
         XCTAssertEqual(Self.archiveRows(all).map { $0["number"] }, [.number(2), .number(1)])
         // The file's line, and every release the task is in beside its first
@@ -9950,7 +9954,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(task.type, "tracker_task")
         XCTAssertEqual(task.payload["archived"], .bool(true))
         XCTAssertNil(task.payload["read"])
-        XCTAssertEqual(task.payload["notes"], .string(project + "/.tracker/notes.md"))
+        XCTAssertEqual(task.payload["notes"], .string(project + "/.saqlume/tracker/notes.md"))
         guard case let .array(entries)? = task.payload["entries"] else { return XCTFail("no entries") }
         let texts = entries.compactMap { entry -> String? in
             guard case let .object(fields) = entry else { return nil }
@@ -10112,7 +10116,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(closed.payload["archived"], .bool(true))
         // The folder went into the archive: the answer names none.
         XCTAssertNil(closed.payload["folder"])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker/" + folder))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker/" + folder))
         let index = await desk.index()
         XCTAssertNil(index.item(2))
         XCTAssertEqual(index.archive?.row(2)?.status, .done)
@@ -10159,7 +10163,7 @@ final class TrackerRouteTests: XCTestCase {
         _ = try await Self.ask(running, .setStage, epic.merging(["stage": .string("summary")]) { $1 })
         _ = try await Self.ask(running, .setTask, epic.merging(review) { $1 })
         let wait = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/1-payments/epic.md", encoding: .utf8)).wait
+            try String(contentsOfFile: project + "/.saqlume/tracker/1-payments/epic.md", encoding: .utf8)).wait
         _ = try await running.daemon.trackerChange(
             project: project, change: .acceptStage(number: 1, stage: "summary", since: wait, workflow: nil),
             context: Self.windowCaller)
@@ -10220,7 +10224,7 @@ final class TrackerRouteTests: XCTestCase {
             context: Self.windowCaller
         )
         await running.daemon.runSamplingCycle()
-        let ownBefore = try FileManager.default.contentsOfDirectory(atPath: own + "/.tracker").sorted()
+        let ownBefore = try FileManager.default.contentsOfDirectory(atPath: own + "/.saqlume/tracker").sorted()
         try await Self.ownerAsked(running, "заведи им задачи")
 
         let answer = try await running.daemon.handle(
@@ -10237,7 +10241,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(answer.payload["project"], .string(other))
         XCTAssertEqual(answer.payload["deferred"], .bool(true))
         let folder = try XCTUnwrap(answer.payload["folder"]?.text)
-        XCTAssertTrue(folder.hasPrefix(other + "/.tracker/2-"), folder)
+        XCTAssertTrue(folder.hasPrefix(other + "/.saqlume/tracker/2-"), folder)
         let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
         XCTAssertEqual(doc.status, .deferred)
         XCTAssertEqual(doc.taskType, .bug)
@@ -10246,7 +10250,7 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(
             doc.entries.first?.text.trimmingCharacters(in: .newlines),
             "added from \(own) by tracker on the owner's word: заведи им задачи")
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: own + "/.tracker").sorted(), ownBefore)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: own + "/.saqlume/tracker").sorted(), ownBefore)
 
         // Into an epic of that project, by the project's own folder.
         let inEpic = try await running.daemon.handle(
@@ -10257,7 +10261,7 @@ final class TrackerRouteTests: XCTestCase {
             context: Self.sessionCaller
         )
         let epicFolder = try XCTUnwrap(inEpic.payload["folder"]?.text)
-        XCTAssertTrue(epicFolder.hasPrefix(other + "/.tracker/1-payments/3-"), epicFolder)
+        XCTAssertTrue(epicFolder.hasPrefix(other + "/.saqlume/tracker/1-payments/3-"), epicFolder)
         let missingEpic = await Self.failureCode {
             try await running.daemon.handle(
                 try Self.agent(.addTask, ["project": .string(other), "epic": .number(9), "title": .string("X")]),
@@ -10288,7 +10292,7 @@ final class TrackerRouteTests: XCTestCase {
             XCTAssertEqual(answer.payload["project"], .string(own), path)
             XCTAssertEqual(answer.payload["deferred"], .bool(false), path)
             let folder = try XCTUnwrap(answer.payload["folder"]?.text)
-            XCTAssertTrue(folder.hasPrefix(own + "/.tracker/"), folder)
+            XCTAssertTrue(folder.hasPrefix(own + "/.saqlume/tracker/"), folder)
             let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/task.md", encoding: .utf8))
             XCTAssertEqual(doc.status, .open, path)
             XCTAssertNil(doc.value("added_by"), path)
@@ -10330,7 +10334,7 @@ final class TrackerRouteTests: XCTestCase {
                 XCTAssertEqual(failed, code, "\(request)")
             }
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: other + "/.tracker"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: other + "/.saqlume/tracker"))
         await running.runtime.shutdown()
     }
 
@@ -10384,7 +10388,7 @@ final class TrackerRouteTests: XCTestCase {
         let doc = TrackerFormat.parse(try String(contentsOfFile: task + "/task.md", encoding: .utf8))
         XCTAssertEqual(doc.entries.last?.text.trimmingCharacters(in: .newlines), "file log.txt by tracker")
 
-        let tracker = other + "/.tracker"
+        let tracker = other + "/.saqlume/tracker"
         let items = try FileManager.default.subpathsOfDirectory(atPath: tracker).filter { !$0.hasPrefix(".git") }
         let before = try FileManager.default.contentsOfDirectory(atPath: task).sorted()
         // Another task, the epic asked for as either kind, a number that is
@@ -10432,7 +10436,7 @@ final class TrackerRouteTests: XCTestCase {
 
         XCTAssertEqual(put.type, "tracker_file_put")
         let path = try XCTUnwrap(put.payload["path"]?.text)
-        XCTAssertTrue(path.hasPrefix(own + "/.tracker/1-"), path)
+        XCTAssertTrue(path.hasPrefix(own + "/.saqlume/tracker/1-"), path)
         await running.runtime.shutdown()
     }
 
@@ -10561,7 +10565,7 @@ final class TrackerRouteTests: XCTestCase {
             detached: [server.identity], threadServers: [server.identity]
         ))
         let thread = RequestContext(callerIdentity: mcp.identity).naming(thread: Self.codexThread)
-        let before = try FileManager.default.contentsOfDirectory(atPath: other + "/.tracker").sorted()
+        let before = try FileManager.default.contentsOfDirectory(atPath: other + "/.saqlume/tracker").sorted()
 
         for request in [
             try Self.agent(.addTask, ["project": .string(other), "title": .string("X")]),
@@ -10574,7 +10578,7 @@ final class TrackerRouteTests: XCTestCase {
             }
             XCTAssertEqual(failed, "not_in_a_session", "\(request)")
         }
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: other + "/.tracker").sorted(), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: other + "/.saqlume/tracker").sorted(), before)
         await running.runtime.shutdown()
     }
 
@@ -10716,7 +10720,7 @@ final class TrackerRouteTests: XCTestCase {
         let desk = try XCTUnwrap(desks[project])
         let index = await desk.index()
         let folder = try XCTUnwrap(index.item(number)?.folder)
-        let path = project + "/.tracker/" + folder + "/task.md"
+        let path = project + "/.saqlume/tracker/" + folder + "/task.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(of: "workflow: 1\n", with: "")
             .write(toFile: path, atomically: false, encoding: .utf8)
@@ -10726,9 +10730,9 @@ final class TrackerRouteTests: XCTestCase {
     /// The `task.md` of task 1, the only top-level task.
     private static func taskFile(_ project: String) throws -> String {
         let folder = try XCTUnwrap(
-            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") }
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").first { $0.hasPrefix("1-") }
         )
-        return try String(contentsOfFile: project + "/.tracker/" + folder + "/task.md", encoding: .utf8)
+        return try String(contentsOfFile: project + "/.saqlume/tracker/" + folder + "/task.md", encoding: .utf8)
     }
 
     /// The twelve routes a session writes through.
@@ -10875,7 +10879,7 @@ extension TrackerRouteTests {
     func testAThreadNoWindowShowsReadsNoTracker() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
-        let folder = project + "/.tracker/1-old"
+        let folder = project + "/.saqlume/tracker/1-old"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         try "---\ntitle: Old\nstatus: done\norder: 1024\n---\n".write(
             toFile: folder + "/task.md", atomically: true, encoding: .utf8)
@@ -10897,7 +10901,7 @@ extension TrackerRouteTests {
             detached: [server.identity], threadServers: [server.identity]
         ))
         let thread = RequestContext(callerIdentity: mcp.identity).naming(thread: Self.codexThread)
-        let before = try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").sorted()
+        let before = try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").sorted()
 
         for payload: [String: JSONValue] in [[:], ["task": .number(1)], ["archive": .string("old")]] {
             let failed = await Self.failureCode {
@@ -10906,7 +10910,7 @@ extension TrackerRouteTests {
             XCTAssertEqual(failed, "not_in_a_session", "\(payload)")
         }
 
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").sorted(), before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").sorted(), before)
         let desks = await running.daemon.trackerState.desks
         XCTAssertNil(desks[project])
         await running.runtime.shutdown()
@@ -11034,8 +11038,8 @@ extension TrackerRouteTests {
     }
 
     private static func writeWorkflow(_ text: String, into project: String) throws {
-        try FileManager.default.createDirectory(atPath: project + "/.tracker", withIntermediateDirectories: true)
-        try text.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: project + "/.saqlume/tracker", withIntermediateDirectories: true)
+        try text.write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
     }
 
     /// The stages of an answer, each as `<id> <state>`.
@@ -11202,7 +11206,7 @@ extension TrackerRouteTests {
             XCTAssertEqual(Self.marks(answer), ids.map { $0 + " ahead" }, answer.type)
         }
         XCTAssertFalse(try String(
-            contentsOfFile: project + "/.tracker/1-payments/2-refunds/task.md", encoding: .utf8
+            contentsOfFile: project + "/.saqlume/tracker/1-payments/2-refunds/task.md", encoding: .utf8
         ).contains("stage:"))
         await running.runtime.shutdown()
     }
@@ -11244,7 +11248,7 @@ extension TrackerRouteTests {
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
-        let folder = project + "/.tracker/1-look"
+        let folder = project + "/.saqlume/tracker/1-look"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         try "---\ntitle: Look\nstatus: open\norder: 1024\nworkflow: 1\n---\n".write(
             toFile: folder + "/task.md", atomically: true, encoding: .utf8)
@@ -11371,7 +11375,7 @@ extension TrackerRouteTests {
             _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string(stage)])
         }
         _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("review")])
-        let file = project + "/.tracker/1-fix-the-login/task.md"
+        let file = project + "/.saqlume/tracker/1-fix-the-login/task.md"
         let wait = TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).wait
 
         _ = try await running.daemon.trackerChange(
@@ -11405,7 +11409,7 @@ extension TrackerRouteTests {
         for stage in ["look", "ship"] {
             _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string(stage)])
         }
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
 
@@ -11662,7 +11666,7 @@ extension TrackerRouteTests {
         else { return XCTFail("no problems: \(workflow)") }
         XCTAssertEqual(problems.count, 1)
         XCTAssertEqual(problem["origin"], .string("project"))
-        XCTAssertEqual(problem["path"], .string(project + "/.tracker/workflow.md"))
+        XCTAssertEqual(problem["path"], .string(project + "/.saqlume/tracker/workflow.md"))
         XCTAssertEqual(problem["line"], .number(1))
         XCTAssertEqual(problem["message"], .string("The file has no task cycle."))
         XCTAssertEqual(task.compactMap { stage -> String? in
@@ -11981,7 +11985,7 @@ extension TrackerRouteTests {
         let desk = try XCTUnwrap(desks[project])
         let index = await desk.index()
         let folder = try XCTUnwrap(index.item(1)?.folder)
-        let path = project + "/.tracker/" + folder + "/task.md"
+        let path = project + "/.saqlume/tracker/" + folder + "/task.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         XCTAssertTrue(text.contains("status: open\n"), text)
         try text.replacingOccurrences(
@@ -12602,7 +12606,7 @@ extension TrackerRouteTests {
     }
 
     private static func projectWorkflow(_ project: String) -> String {
-        project + "/.tracker/workflow.md"
+        project + "/.saqlume/tracker/workflow.md"
     }
 
     /// Without a project the answer names the owner's file and the
@@ -12681,7 +12685,7 @@ extension TrackerRouteTests {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try Self.writeWorkflow(TrackerTypedProject.list("feature post idea"), into: project)
-        let types = project + "/.tracker/types"
+        let types = project + "/.saqlume/tracker/types"
         try FileManager.default.createDirectory(atPath: types, withIntermediateDirectories: true)
         try "# Post {sign: nosuch}\n\n## Out {id: out, gate}\nPublish it.\n"
             .write(toFile: types + "/post.md", atomically: true, encoding: .utf8)
@@ -12831,7 +12835,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(made.payload["base"], .string("user"))
         XCTAssertEqual(Self.workflowFiles(made)["project"]?["extends"], .bool(true))
         XCTAssertEqual(
-            Self.subjects(git: git, in: project + "/.tracker").first, "Extend the workflow in the project")
+            Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Extend the workflow in the project")
 
         let twice = await Self.failureCode {
             try await Self.workflow(
@@ -12864,7 +12868,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(copied.payload["base"], .null)
         XCTAssertEqual(Self.workflowFiles(copied)["project"]?["extends"], .bool(false))
         XCTAssertEqual(
-            Self.subjects(git: git, in: project + "/.tracker").first, "Copy the workflow into the project")
+            Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Copy the workflow into the project")
         await running.runtime.shutdown()
     }
 
@@ -12935,7 +12939,7 @@ extension TrackerRouteTests {
     }
 
     /// «Сделать копию для проекта» writes what applies now into
-    /// `.tracker/workflow.md` by a commit of the tracker, never over a file
+    /// `.saqlume/tracker/workflow.md` by a commit of the tracker, never over a file
     /// there; «Вернуться к общему» deletes it by a commit. Saqlume's own
     /// write is never committed as an edit from outside (coupling after the
     /// archive, ruling 16).
@@ -12947,7 +12951,7 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         try Self.skippingWorkflow.write(toFile: Self.userWorkflow(fixture), atomically: true, encoding: .utf8)
-        let tracker = project + "/.tracker"
+        let tracker = project + "/.saqlume/tracker"
 
         let copied = try await Self.workflow(
             running, ["action": .string("copy_to_project"), "project": .string(project)])
@@ -13062,7 +13066,7 @@ extension TrackerRouteTests {
     }
 
     /// A project without a tracker has nowhere to keep a copy: refused, and
-    /// no `.tracker` is made.
+    /// no `.saqlume/tracker` is made.
     func testCopyToProjectWithoutATrackerIsRefused() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -13077,7 +13081,7 @@ extension TrackerRouteTests {
             let code = await Self.failureCode { try await Self.workflow(running, payload) }
             XCTAssertEqual(code, "tracker_missing", "\(payload)")
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker"))
         await running.runtime.shutdown()
     }
 
@@ -13122,7 +13126,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(own.payload["path"], .string(Self.projectWorkflow(project)))
         XCTAssertEqual(own.payload["standard_is_newer"], .bool(false))
         XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerWorkflowStandard.copyText(.ru))
-        let tracker = project + "/.tracker"
+        let tracker = project + "/.saqlume/tracker"
         XCTAssertEqual(
             Self.subjects(git: git, in: tracker).first, "Replace the project's workflow with the standard")
         let desks = await running.daemon.trackerState.desks
@@ -13378,7 +13382,7 @@ extension TrackerRouteTests {
         }
         _ = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
         await running.daemon.runSamplingCycle()
-        let types = project + "/.tracker/types"
+        let types = project + "/.saqlume/tracker/types"
         try FileManager.default.createDirectory(atPath: types, withIntermediateDirectories: true)
         for (name, text) in [
             ("post.md", TrackerTypedProject.postFile), ("post.md", TrackerTypedProject.postFile + "\nMore.\n"),
@@ -13461,7 +13465,7 @@ extension TrackerRouteTests {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
-        let tracker = project + "/.tracker"
+        let tracker = project + "/.saqlume/tracker"
         func summary() async throws -> [String: JSONValue] {
             let listed = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller)
             guard case let .object(summary)? = listed.payload["workflow"] else { return [:] }
@@ -13510,7 +13514,7 @@ extension TrackerRouteTests {
         }
         let missing = await refused()
         XCTAssertEqual(missing, "tracker_missing")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker"))
 
         try await Self.trackerWithATask(project, running)
         let file = Self.projectWorkflow(project)
@@ -14046,7 +14050,7 @@ extension TrackerRouteTests {
     /// The `release.md` of release 3, as the disk has it.
     private static func releaseFile(_ project: String, _ number: Int = 3) throws -> TrackerDocument {
         TrackerFormat.parse(try String(
-            contentsOfFile: project + "/.tracker/\(number)-release/release.md", encoding: .utf8))
+            contentsOfFile: project + "/.saqlume/tracker/\(number)-release/release.md", encoding: .utf8))
     }
 
     private static func notes(_ doc: TrackerDocument) -> [String] {
@@ -14263,7 +14267,7 @@ extension TrackerRouteTests {
         let index = await desk.index()
         XCTAssertNil(index.item(3))
         XCTAssertEqual(index.archive?.row(3)?.kind, .release)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker/3-release"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker/3-release"))
         await running.runtime.shutdown()
     }
 
@@ -14332,7 +14336,7 @@ extension TrackerRouteTests {
         let open = try await Self.ask(running, .describeTracker, ["release": .number(3)])
 
         XCTAssertEqual(open.type, "tracker_release")
-        XCTAssertEqual(open.payload["notes"], .string(project + "/.tracker/notes.md"))
+        XCTAssertEqual(open.payload["notes"], .string(project + "/.saqlume/tracker/notes.md"))
         XCTAssertNil(open.payload["archived"])
         XCTAssertNil(open.payload["releases_off"])
         XCTAssertEqual(Self.tasks(open), [
@@ -14481,13 +14485,13 @@ extension TrackerRouteTests {
         XCTAssertEqual(failed, "tracker_releases_off")
         failed = await owner(["kind": .string("retitle_release"), "number": .number(4), "title": .string("0.5.1")])
         XCTAssertEqual(failed, "tracker_releases_off")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.tracker/4-hotfix/release.md"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker/4-hotfix/release.md"))
 
-        try FileManager.default.removeItem(atPath: project + "/.tracker/workflow.md")
+        try FileManager.default.removeItem(atPath: project + "/.saqlume/tracker/workflow.md")
         await running.daemon.runSamplingCycle()
         failed = await owner(["kind": .string("remove"), "number": .number(4)])
         XCTAssertNil(failed)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker/4-hotfix"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker/4-hotfix"))
         await running.runtime.shutdown()
     }
 }
@@ -14678,7 +14682,7 @@ extension TrackerRouteTests {
             let name = tab < line.endIndex ? String(line[line.index(after: tab)...]) : ""
             return (fields.count == 3 ? String(fields[2]) : "", name)
         }
-        let own = try XCTUnwrap(blobs.first { $0.path == row.path + "/task.md" })
+        let own = try XCTUnwrap(blobs.first { $0.path == row.path.text + "/task.md" })
         let other = try XCTUnwrap(blobs.first { $0.blob != own.blob && !$0.path.hasSuffix("/task.md") })
         XCTAssertEqual(TrackerHistory.run(["replace", own.blob, other.blob], root: root).status, 0)
         _ = try await Self.workflow(
@@ -14714,11 +14718,11 @@ extension TrackerRouteTests {
             + "\n## 2026-11-01 01:05 · owner\nfix it\n"
             + "\n## 2026-11-01 01:05 · note\nreturned to stage design by owner\n"
         let folder = try XCTUnwrap(
-            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") })
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").first { $0.hasPrefix("1-") })
         // The feed's own entries go: they are of the fixture's clock, later.
         let head = try XCTUnwrap(task.components(separatedBy: "\n## ").first)
         try (head + "\n" + old).write(
-            toFile: project + "/.tracker/" + folder + "/task.md", atomically: true, encoding: .utf8)
+            toFile: project + "/.saqlume/tracker/" + folder + "/task.md", atomically: true, encoding: .utf8)
         func letGo(_ at: String) throws {
             let marks = TrackerWorkflowDocument.extendsMark
                 + "\n\n# Task\n\n## Design {id: design}\n\n### Owner's notes\n<!-- dismissed #1 \(at) -->\n"
@@ -14860,7 +14864,7 @@ extension TrackerRouteTests {
         XCTAssertTrue(file.hasPrefix(TrackerWorkflowDocument.extendsMark), file)
         XCTAssertTrue(file.contains("### Owner's notes\n- Ask the owner before guessing. <!-- rule #1 \(at), added "))
         XCTAssertEqual(
-            Self.subjects(git: git, in: project + "/.tracker").first, "Rule of stage requirements from #1")
+            Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Rule of stage requirements from #1")
         let text = await running.daemon.trackerWorkflow(project: project).workflow.cycles[.task]?
             .stage("requirements")?.text
         XCTAssertTrue(text?.hasSuffix("### Owner's notes\n- Ask the owner before guessing.") ?? false, "\(text ?? "")")
@@ -14895,7 +14899,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(dropped["comments"], .array([]))
         XCTAssertFalse(Self.read(Self.projectWorkflow(project))?.contains("Owner's notes") ?? true)
         XCTAssertEqual(
-            Self.subjects(git: git, in: project + "/.tracker").first,
+            Self.subjects(git: git, in: project + "/.saqlume/tracker").first,
             "Drop the rule of stage requirements from #1")
         await running.runtime.shutdown()
     }
@@ -14981,7 +14985,7 @@ extension TrackerRouteTests {
         try workflow.write(toFile: projectWorkflow(project), atomically: true, encoding: .utf8)
         if !types.isEmpty {
             try FileManager.default.createDirectory(
-                atPath: project + "/.tracker/types", withIntermediateDirectories: true)
+                atPath: project + "/.saqlume/tracker/types", withIntermediateDirectories: true)
         }
         for (key, text) in types {
             try text.write(toFile: typeFile(project, key), atomically: true, encoding: .utf8)
@@ -14993,7 +14997,7 @@ extension TrackerRouteTests {
     }
 
     private static func typeFile(_ project: String, _ key: String) -> String {
-        project + "/.tracker/types/\(key).md"
+        project + "/.saqlume/tracker/types/\(key).md"
     }
 
     /// The owner's press [action] on stage [stage] of the return of task 1.
@@ -15025,7 +15029,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(answer.payload["path"], .string(Self.projectWorkflow(project)))
         let file = try XCTUnwrap(Self.read(Self.projectWorkflow(project)))
         XCTAssertTrue(file.contains("Run the linter.\n\n### Owner's notes\n" + Self.typedRuleLine), file)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.tracker/types"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker/types"))
         let text = await running.daemon.trackerWorkflow(project: project).type(.bug)?.cycle?.stage("build")?.text
         XCTAssertTrue(text?.contains("- Ask the owner first.") ?? false, text ?? "")
         await running.runtime.shutdown()
@@ -15701,9 +15705,9 @@ extension TrackerRouteTests {
             context: Self.sessionCaller)
         XCTAssertEqual(entered.type, "tracker_stage", "\(entered.payload)")
         let folder = try XCTUnwrap(
-            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") })
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").first { $0.hasPrefix("1-") })
         try "требования".write(
-            toFile: project + "/.tracker/" + folder + "/requirements.md", atomically: false, encoding: .utf8)
+            toFile: project + "/.saqlume/tracker/" + folder + "/requirements.md", atomically: false, encoding: .utf8)
         for question in ["Which look?", "What name?"] {
             _ = try await running.daemon.handle(
                 try Self.agent(.askOwner, [
@@ -15905,7 +15909,7 @@ extension TrackerRouteTests {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.heldWithAnOffer(project, into: nil, running)
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
         let fix: [String: JSONValue] = [
@@ -15936,7 +15940,7 @@ extension TrackerRouteTests {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.heldWithAnOffer(project, into: nil, running)
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
         let later: [String: JSONValue] = [
@@ -16149,7 +16153,7 @@ extension TrackerRouteTests {
         _ = try await desk.apply(.agentStatus(number: 2, by: fresh, status: .working, slug: nil, expecting: nil))
         _ = try await desk.apply(.agentOffer(number: 2, by: fresh, title: "Receipts", text: "Not this task's."))
         _ = await Self.notice(running)
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
         XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: Data()))
         defer { try? FileManager.default.removeItem(atPath: lock) }
 
@@ -16688,7 +16692,7 @@ extension TrackerRouteTests {
             _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string(stage)])
         }
         _ = try await Self.ask(running, .setTask, ["task": .number(1), "status": .string("review")])
-        let file = project + "/.tracker/1-fix-the-login/task.md"
+        let file = project + "/.saqlume/tracker/1-fix-the-login/task.md"
         let wait = TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).wait
         _ = try await running.daemon.trackerChange(
             project: project, change: .acceptStage(number: 1, stage: "ship", since: wait, workflow: nil),
@@ -16970,7 +16974,7 @@ extension TrackerRouteTests {
             # Task
 
             ## Requirements {id: requirements, rounds: 2, limit: 1m}
-            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            """.write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
         await running.daemon.runSamplingCycle()
         _ = try await running.daemon.handle(
             try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
@@ -17007,7 +17011,7 @@ extension TrackerRouteTests {
             # Task
 
             ## Requirements {id: requirements, rounds: 2, limit: 1m}
-            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            """.write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
         await running.daemon.runSamplingCycle()
         _ = try await running.daemon.handle(
             try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
@@ -17119,7 +17123,7 @@ extension TrackerRouteTests {
             # Task
 
             ## Requirements {id: requirements, rounds: 2, limit: 1m}
-            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            """.write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
         await running.daemon.runSamplingCycle()
         func agent(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) async -> String? {
             await Self.failureCode {
@@ -17371,7 +17375,7 @@ extension TrackerRouteTests {
         await desk.rescan()
         let index = await desk.index()
         let item = try XCTUnwrap(index.item(number))
-        let file = project + "/.tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
+        let file = project + "/.saqlume/tracker/" + item.folder + (item.isEpic ? "/epic.md" : "/task.md")
         return TrackerFormat.parse(try String(contentsOfFile: file, encoding: .utf8)).foreign
     }
 
@@ -17618,7 +17622,7 @@ extension TrackerRouteTests {
             if let when { fields["when"] = when }
             return .object(fields)
         }
-        let path = project + "/.tracker/routines/mail/routine.md"
+        let path = project + "/.saqlume/routines/mail/routine.md"
         func header() throws -> TrackerDocument {
             TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
         }
@@ -17691,7 +17695,7 @@ extension TrackerRouteTests {
         }
         func header() throws -> TrackerDocument {
             TrackerFormat.parse(
-                try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8))
+                try String(contentsOfFile: project + "/.saqlume/routines/mail/routine.md", encoding: .utf8))
         }
         _ = try await running.daemon.handle(try Self.change(project, [
             "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"), "settings": settings(.string("ask")),
@@ -17734,7 +17738,7 @@ extension TrackerRouteTests {
         await running.daemon.runSamplingCycle()
 
         let header = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/routines/mail/routine.md", encoding: .utf8))
         XCTAssertEqual(header.routineRun?.phase, .away)
         await running.runtime.shutdown()
     }
@@ -17757,7 +17761,7 @@ extension TrackerRouteTests {
         let matches = await routine.printMatches(project: project, routineKey: .of("mail"), print: saved)
         XCTAssertTrue(matches)
 
-        let path = project + "/.tracker/routines/mail/routine.md"
+        let path = project + "/.saqlume/routines/mail/routine.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(of: "command: tool/mail.sh", with: "command: tool/other.sh")
             .write(toFile: path, atomically: false, encoding: .utf8)
@@ -17852,7 +17856,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(added?.payload["routine"], .string("mail"))
         XCTAssertNil(added?.payload["number"], "a routine has no number (task 426)")
         XCTAssertEqual(added?.payload["awaits_allow"], .bool(true))
-        let text = try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)
+        let text = try String(contentsOfFile: project + "/.saqlume/routines/mail/routine.md", encoding: .utf8)
         let doc = TrackerFormat.parse(text)
         XCTAssertEqual(doc.value("status"), "open")
         XCTAssertEqual(doc.value("command"), "tool/mail.sh")
@@ -17873,7 +17877,7 @@ extension TrackerRouteTests {
                 "agent": .string("claude"),
             ]))
         let bill = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/routines/bill/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/routines/bill/routine.md", encoding: .utf8))
         XCTAssertEqual(bill.value("rule"), "at 09:00 monthly 31")
         XCTAssertEqual(bill.value("zone"), "Asia/Almaty")
         // One run (task 393): a moment passed is refused, one ahead is taken.
@@ -17892,7 +17896,7 @@ extension TrackerRouteTests {
             ]))
         XCTAssertEqual(release?.payload["routine"], .string("launch"), "release is a word of its own")
         let once = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/routines/launch/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/routines/launch/routine.md", encoding: .utf8))
         XCTAssertEqual(once.value("rule"), "once 2099-01-01 09:00")
         XCTAssertEqual(once.routineNext, ISO8601DateFormatter().date(from: "2099-01-01T09:00:00Z"))
         await running.runtime.shutdown()
@@ -17933,7 +17937,7 @@ extension TrackerRouteTests {
             "rule": .string("every 30m"), "runner": .string("command"), "script": .string("echo hi\n"),
         ])
         XCTAssertEqual(added?.payload["awaits_allow"], .bool(true))
-        let folder = project + "/.tracker/routines/mail"
+        let folder = project + "/.saqlume/routines/mail"
         XCTAssertEqual(try String(contentsOfFile: folder + "/run.sh", encoding: .utf8), "echo hi\n")
         let doc = TrackerFormat.parse(try String(contentsOfFile: folder + "/routine.md", encoding: .utf8))
         XCTAssertEqual(doc.value("command"), RoutineFormat.scriptCommand)
@@ -18012,7 +18016,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(pausedByAScript, .routineNotOpen(.of("mail")), "a paused task waits for the owner")
 
         // A run going on, as the header says it.
-        let path = project + "/.tracker/routines/mail/routine.md"
+        let path = project + "/.saqlume/routines/mail/routine.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(
             of: "status: paused",
@@ -18047,7 +18051,7 @@ extension TrackerRouteTests {
 
         // The command is not there and ends at once: its run, a trigger's,
         // ends as it does, and is not lost (review round 1).
-        let history = project + "/.tracker/routines/mail/runs.jsonl"
+        let history = project + "/.saqlume/routines/mail/runs.jsonl"
         func lines() -> [RoutineRunLine] {
             RoutineFormat.runs(in: (try? String(contentsOfFile: history, encoding: .utf8)) ?? "")
         }
@@ -18076,7 +18080,7 @@ extension TrackerRouteTests {
         var tab = try await running.daemon.handle(read, context: Self.windowCaller)
         XCTAssertEqual(tab.payload["command_changed"], .bool(false))
 
-        let path = project + "/.tracker/routines/mail/routine.md"
+        let path = project + "/.saqlume/routines/mail/routine.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         try text.replacingOccurrences(of: "tool/mail.sh", with: "tool/other.sh")
             .write(toFile: path, atomically: false, encoding: .utf8)
@@ -18105,7 +18109,7 @@ extension TrackerRouteTests {
             "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": Self.routineSettings("tool/mail.sh"),
         ]), context: Self.windowCaller)
-        let runs = project + "/.tracker/routines/mail/runs.jsonl"
+        let runs = project + "/.saqlume/routines/mail/runs.jsonl"
         var history = ""
         for id in ["mail-1", "mail-2"] {
             history = RoutineFormat.appending(
@@ -18136,7 +18140,7 @@ extension TrackerRouteTests {
             "kind": .string("add_periodic"), "key": .string("mail"), "title": .string("Mail"),
             "settings": Self.routineSettings("tool/mail.sh"),
         ]), context: Self.windowCaller)
-        let runs = project + "/.tracker/routines/mail/runs.jsonl"
+        let runs = project + "/.saqlume/routines/mail/runs.jsonl"
         var history = ""
         for id in ["mail-1", "mail-2"] {
             history = RoutineFormat.appending(
@@ -18202,7 +18206,7 @@ extension TrackerRouteTests {
         // The cycle places the session, and its tick of the periodic
         // tasks comes now, before the run: the next is a minute away.
         await running.daemon.runSamplingCycle()
-        let path = project + "/.tracker/routines/mail/routine.md"
+        let path = project + "/.saqlume/routines/mail/routine.md"
         var text = try String(contentsOfFile: path, encoding: .utf8)
         let moment = RoutineFormat.stamp(await running.daemon.dependencies.clock(), zone: TimeZone(identifier: "UTC")!)
         text = text.replacingOccurrences(
@@ -18265,7 +18269,7 @@ extension TrackerRouteTests {
         await second.daemon.runSamplingCycle()
         XCTAssertEqual(kill(pid, 0), 0, "the next helper stopped it")
         FileManager.default.createFile(atPath: gate, contents: nil)
-        let file = project + "/.tracker/routines/night-run/runs.jsonl"
+        let file = project + "/.saqlume/routines/night-run/runs.jsonl"
         var runs: [RoutineRunLine] = []
         for _ in 0..<500 where runs.isEmpty {
             runs = RoutineFormat.runs(in: (try? String(contentsOfFile: file, encoding: .utf8)) ?? "")
@@ -18309,6 +18313,138 @@ extension TrackerRouteTests {
         }
     }
 
+    /// The first routine of a project the window never asked of: the
+    /// scheduler and the snapshot have it at once, and the window reads the
+    /// project by the revision it is given.
+    func testAFirstRoutineOfASessionReachesTheSchedulerUnasked() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        await running.daemon.runSamplingCycle()
+        let event = HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: fixture.clock.now(), prompt: "заведи проверку почты каждый час")
+        _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        fixture.clock.advance(by: 60)
+        _ = try await running.daemon.handle(try Self.agent(.addTask, [
+            "title": .string("Mail"), "text": .string("Check the mail."), "quote": .string("заведи проверку почты"),
+            "schedule": .object([
+                "key": .string("mail"), "rule": .string("every 1h"), "runner": .string("agent"),
+                "agent": .string("claude"),
+            ]),
+        ]), context: Self.sessionCaller)
+        await running.daemon.runSamplingCycle()
+        let seen = await running.daemon.shared.snapshot()
+        XCTAssertEqual(seen?.routineTasks?.map(\.key.value), ["mail"])
+        var revision: Int?
+        for _ in 0..<300 where revision ?? 0 == 0 {
+            revision = await running.daemon.shared.snapshot()?.trackers.first { $0.project == project }?.revision
+            if revision ?? 0 == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertGreaterThan(revision ?? 0, 0)
+    }
+
+    /// Routines of a project with no tracker (task 616): a session makes the
+    /// first one on the owner's word, writes in it, proposes an edit, takes
+    /// its run and ends it, the run's session cleared meanwhile; the helper
+    /// started over knows the project still. A task is refused as before,
+    /// the run's own too, and «no task» says nothing.
+    func testSessionsKeepARoutineWithoutATracker() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        await running.daemon.runSamplingCycle()
+        func ask(_ kind: HelperRouteKind, _ payload: [String: JSONValue]) async throws -> [String: JSONValue] {
+            try await running.daemon.handle(try Self.agent(kind, payload), context: Self.sessionCaller).payload
+        }
+        let none = await Self.sessionRefusal(try Self.agent(.describeTracker, ["routine": .string("mail")]), running)
+        XCTAssertNil(none, "no tracker is no refusal of the reading")
+        let early = await Self.sessionRefusal(
+            try Self.agent(.takeTask, ["routine": .string("mail")]), running)
+        XCTAssertEqual(early, .noTracker)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume"), "a refusal makes nothing")
+
+        let event = HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: fixture.clock.now(), prompt: "заведи проверку почты каждый час")
+        _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        fixture.clock.advance(by: 60)
+        let added = try await ask(.addTask, [
+            "title": .string("Mail"), "text": .string("Check the mail."), "quote": .string("заведи проверку почты"),
+            "schedule": .object([
+                "key": .string("mail"), "rule": .string("every 1h"), "runner": .string("agent"),
+                "agent": .string("claude"),
+            ]),
+        ])
+        XCTAssertEqual(added["routine"], .string("mail"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker"))
+
+        let list = try await ask(.describeTracker, [:])
+        XCTAssertEqual(list["exists"], .bool(false))
+        guard case let .array(rows)? = list["routines"], case let .object(row)? = rows.first else {
+            return XCTFail("\(list)")
+        }
+        XCTAssertEqual(row["key"], .string("mail"))
+        let window = try await running.daemon.handle(try Self.list(project), context: Self.windowCaller).payload
+        XCTAssertEqual(window["exists"], .bool(false))
+        guard case let .array(shown)? = window["routines"] else { return XCTFail("\(window)") }
+        XCTAssertEqual(shown.count, 1)
+
+        _ = try await ask(.postTask, ["routine": .string("mail"), "text": .string("читаю почту")])
+        let put = try await ask(
+            .putFile, ["routine": .string("mail"), "name": .string("a.txt"), "text": .string("a")])
+        XCTAssertEqual(put["path"], .string(project + "/.saqlume/routines/mail/a.txt"))
+        let read = try await ask(.describeTracker, ["routine": .string("mail")])
+        guard case let .string(base)? = read["base"] else { return XCTFail("\(read)") }
+        let edit = try await ask(.proposeEdit, [
+            "routine": .string("mail"), "base": .string(base), "reason": .string("shorter"),
+            "verdict": .string("fits"), "recommend": .string("accept"), "text": .string("Check the mail once."),
+        ])
+        XCTAssertEqual(edit["edit"], .number(1))
+
+        // Its run begun, as the window's launch leaves it.
+        let path = project + "/.saqlume/routines/mail/routine.md"
+        let moment = RoutineFormat.stamp(fixture.clock.now(), zone: TimeZone(identifier: "UTC")!)
+        try String(contentsOfFile: path, encoding: .utf8).replacingOccurrences(
+            of: "runs: 0", with: "runs: 1\nrun: mail-1 schedule \(moment) \(moment) launching \(moment)")
+            .write(toFile: path, atomically: false, encoding: .utf8)
+        let taken = try await ask(.takeTask, ["routine": .string("mail")])
+        XCTAssertEqual(taken["run"], .string("mail-1"))
+        let task = await Self.sessionRefusal(
+            try Self.agent(.addTask, ["title": .string("Answer"), "routine": .string("mail")]), running)
+        XCTAssertEqual(task, .noTracker)
+        let unasked = await Self.sessionRefusal(try Self.agent(.describeTracker, ["task": .number(1)]), running)
+        XCTAssertNil(unasked, "answered with no tracker, as before")
+        let taking = await Self.sessionRefusal(try Self.agent(.takeTask, ["task": .number(1)]), running)
+        XCTAssertEqual(taking, .noTracker)
+
+        let cleared = "9d1c0e2b-7a6f-4b3e-8d2c-1f0e9a8b7c6d"
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(name: "tracker", reportedState: nil, sessionID: cleared), pid: 4_141)
+        await running.daemon.runSamplingCycle()
+        var doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
+        XCTAssertEqual(doc.session, "claude \(cleared)")
+        _ = try await ask(.finishRun, [
+            "routine": .string("mail"), "outcome": .string("nothing"), "report": .string("no letters"),
+        ])
+        doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
+        XCTAssertNil(doc.routineRun)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: project + "/.saqlume/tracker"))
+        await running.daemon.runSamplingCycle()
+        await running.runtime.shutdown()
+
+        let second = try await fixture.start()
+        await second.daemon.runSamplingCycle()
+        let known = await second.daemon.trackerState.projects
+        XCTAssertTrue(known.contains(project), "its schedule goes on after a restart")
+        let schedule = await second.daemon.trackerState.routine
+        let entry = await schedule?.pointer[project]?[.of("mail")]
+        XCTAssertEqual(entry?.title, "Mail")
+        await second.runtime.shutdown()
+    }
+
     func testASessionTakesTheRunWaitingForItAndEndsIt() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -18320,7 +18456,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(taken.payload["run"], .string("mail-1"))
         XCTAssertEqual(taken.payload["stage_text"], .string(LiveHelperDaemon.routineRunRules))
         XCTAssertNil(taken.payload["command_report"], "a run no command handed over has no report of one")
-        let path = project + "/.tracker/routines/mail/routine.md"
+        let path = project + "/.saqlume/routines/mail/routine.md"
         var doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
         XCTAssertEqual(doc.routineRun?.phase, .agent)
         XCTAssertEqual(doc.session, "claude \(Self.claudeSession)")
@@ -18366,7 +18502,7 @@ extension TrackerRouteTests {
         doc = TrackerFormat.parse(try String(contentsOfFile: path, encoding: .utf8))
         XCTAssertNil(doc.routineRun)
         XCTAssertNil(doc.session)
-        let lines = RoutineFormat.runs(in: try String(contentsOfFile: project + "/.tracker/routines/mail/runs.jsonl", encoding: .utf8))
+        let lines = RoutineFormat.runs(in: try String(contentsOfFile: project + "/.saqlume/routines/mail/runs.jsonl", encoding: .utf8))
         XCTAssertEqual(lines.map(\.outcome), [.found])
         XCTAssertEqual(lines.first?.report, "one letter")
         XCTAssertEqual(lines.first?.session, "claude \(Self.claudeSession)")
@@ -18374,7 +18510,7 @@ extension TrackerRouteTests {
         let log = try String(contentsOfFile: logs.log(project: project, owner: "mail", id: "mail-1"), encoding: .utf8)
         XCTAssertEqual(log, "The letter from the bank.\n")
         XCTAssertEqual(
-            try String(contentsOfFile: project + "/.tracker/routines/mail/state.json", encoding: .utf8), #"{"seen":3}"#)
+            try String(contentsOfFile: project + "/.saqlume/routines/mail/state.json", encoding: .utf8), #"{"seen":3}"#)
 
         // The read: its rule, memory, runs and the task its run added.
         let read = try await running.daemon.handle(
@@ -18569,7 +18705,7 @@ extension TrackerRouteTests {
         guard case let .object(item)? = read?.payload["item"] else { return XCTFail("\(String(describing: read?.payload))") }
         XCTAssertEqual(item["key"], .string("mail"), "the routine, not a task")
         _ = await ask("post", .postTask, ["task": .number(349), "text": .string("читаю почту")])
-        let feed = (try? String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)) ?? ""
+        let feed = (try? String(contentsOfFile: project + "/.saqlume/routines/mail/routine.md", encoding: .utf8)) ?? ""
         XCTAssertTrue(feed.contains("читаю почту"), "in its feed: \(feed)")
         // A line longer than is kept is said in the answer (task 485); one
         // of the length kept is not.
@@ -18580,7 +18716,7 @@ extension TrackerRouteTests {
         ])
         XCTAssertEqual(
             finished?.payload["cut"], .object(["report": .string("only its first 200 characters are kept")]))
-        let header = try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)
+        let header = try String(contentsOfFile: project + "/.saqlume/routines/mail/routine.md", encoding: .utf8)
         XCTAssertFalse(header.contains("run: 349-4"), header)
 
         let again = await Self.sessionRefusal(
@@ -18603,10 +18739,10 @@ extension TrackerRouteTests {
             project, first, phase: "agent", holder: "claude \(Self.claudeSession)", run: "84-4")
         await first.runtime.shutdown()
         // As a build before task 426 kept it: a folder of a number.
-        let tracker = project + "/.tracker", fm = FileManager.default
-        try fm.moveItem(atPath: tracker + "/routines/mail", toPath: tracker + "/84-mail")
+        let tracker = project + "/.saqlume/tracker", fm = FileManager.default
+        try fm.moveItem(atPath: tracker.parentPath + "/routines/mail", toPath: tracker + "/84-mail")
         try fm.moveItem(atPath: tracker + "/84-mail/routine.md", toPath: tracker + "/84-mail/periodic.md")
-        try? fm.removeItem(atPath: tracker + "/routines")
+        try? fm.removeItem(atPath: tracker.parentPath + "/routines")
         let git = Process()
         git.executableURL = URL(fileURLWithPath: TrackerHistory.git() ?? "/usr/bin/git")
         git.arguments = ["-C", tracker, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "before 426"]
@@ -18614,7 +18750,7 @@ extension TrackerRouteTests {
         git.waitUntilExit()
 
         let second = try await fixture.start()
-        XCTAssertTrue(fm.fileExists(atPath: tracker + "/routines/mail/routine.md"))
+        XCTAssertTrue(fm.fileExists(atPath: tracker.parentPath + "/routines/mail/routine.md"))
         XCTAssertFalse(fm.fileExists(atPath: tracker + "/84-mail"))
         let waiting = await second.daemon.trackerState.routine?.awaitingMove
         XCTAssertEqual(waiting, [])
@@ -18630,7 +18766,7 @@ extension TrackerRouteTests {
         _ = try await second.daemon.handle(
             try Self.agent(.finishRun, ["task": .number(84), "outcome": .string("nothing"), "report": .string("")]),
             context: Self.sessionCaller)
-        let header = try String(contentsOfFile: tracker + "/routines/mail/routine.md", encoding: .utf8)
+        let header = try String(contentsOfFile: tracker.parentPath + "/routines/mail/routine.md", encoding: .utf8)
         XCTAssertFalse(header.contains("run: 84-4"), header)
         await second.runtime.shutdown()
     }
@@ -18649,10 +18785,10 @@ extension TrackerRouteTests {
         let desk = try XCTUnwrap(desks[project])
         await running.runtime.shutdown()
         // What a desk at work would move apart and commit.
-        let tracker = project + "/.tracker", fm = FileManager.default
-        try fm.moveItem(atPath: tracker + "/routines/mail", toPath: tracker + "/84-mail")
+        let tracker = project + "/.saqlume/tracker", fm = FileManager.default
+        try fm.moveItem(atPath: tracker.parentPath + "/routines/mail", toPath: tracker + "/84-mail")
         try fm.moveItem(atPath: tracker + "/84-mail/routine.md", toPath: tracker + "/84-mail/periodic.md")
-        try fm.removeItem(atPath: tracker + "/routines")
+        try fm.removeItem(atPath: tracker.parentPath + "/routines")
         let head = try String(contentsOfFile: Self.headFile(tracker), encoding: .utf8)
 
         await desk.rescan()
@@ -18666,16 +18802,16 @@ extension TrackerRouteTests {
         }
 
         XCTAssertTrue(fm.fileExists(atPath: tracker + "/84-mail/periodic.md"), "the folder is not moved")
-        XCTAssertFalse(fm.fileExists(atPath: tracker + "/routines"))
+        XCTAssertFalse(fm.fileExists(atPath: tracker.parentPath + "/routines"))
         XCTAssertEqual(try String(contentsOfFile: Self.headFile(tracker), encoding: .utf8), head, "nothing is committed")
         XCTAssertFalse(try fm.contentsOfDirectory(atPath: tracker).contains { $0.hasSuffix("-late") })
     }
 
     /// The file of the commit the history of [tracker] stands on.
     private static func headFile(_ tracker: String) throws -> String {
-        let head = try String(contentsOfFile: tracker + "/.git/HEAD", encoding: .utf8)
+        let head = try String(contentsOfFile: tracker.parentPath + "/.git/HEAD", encoding: .utf8)
         let ref = try XCTUnwrap(head.split(separator: " ").last).trimmingCharacters(in: .whitespacesAndNewlines)
-        return tracker + "/.git/" + ref
+        return tracker.parentPath + "/.git/" + ref
     }
 
     /// The helper's stop waits for the change a desk is making: what comes
@@ -18726,7 +18862,7 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.routineWithARun(project, running, phase: "launching", run: "349-4")
         _ = try await running.daemon.handle(try Self.agent(.takeTask, ["task": .number(349)]), context: Self.sessionCaller)
-        let header = try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8)
+        let header = try String(contentsOfFile: project + "/.saqlume/routines/mail/routine.md", encoding: .utf8)
         XCTAssertTrue(header.contains("run: 349-4 schedule"), header)
         XCTAssertTrue(header.contains("session: claude \(Self.claudeSession)"), header)
         await running.runtime.shutdown()
@@ -18904,7 +19040,7 @@ extension TrackerRouteTests {
             "decision": .string("accept"), "base": try XCTUnwrap(edit["base"]),
         ])
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/routines/mail/routine.md", encoding: .utf8))
         XCTAssertEqual(doc.title, "Mail and chat")
         XCTAssertEqual(doc.routineRule, .every(seconds: 3600))
         // An edit of the rule alone is no Allow of the command a session set
@@ -18971,7 +19107,7 @@ extension TrackerRouteTests {
             "script_print": try XCTUnwrap(script["script_print"]),
         ])
         XCTAssertEqual(
-            try String(contentsOfFile: project + "/.tracker/routines/mail/run.sh", encoding: .utf8), "echo bye\n")
+            try String(contentsOfFile: project + "/.saqlume/routines/mail/run.sh", encoding: .utf8), "echo bye\n")
         let newScript = await waits(running)
         XCTAssertEqual(newScript, false, "the Allow under the edit is the owner's Allow of its script")
 
@@ -19025,7 +19161,7 @@ extension TrackerRouteTests {
             ]), context: Self.sessionCaller)
         XCTAssertEqual(decided.payload["state"], .string("accepted"))
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/routines/mail/routine.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/routines/mail/routine.md", encoding: .utf8))
         XCTAssertEqual(doc.title, "Mail and chat")
 
         // An edit of the command only the owner's press accepts.
@@ -19064,7 +19200,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(answer.type, "tracker_release_added")
         XCTAssertEqual(answer.payload["number"], .number(4))
         let folder = try XCTUnwrap(answer.payload["folder"]?.text)
-        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/4-"), folder)
+        XCTAssertTrue(folder.hasPrefix(project + "/.saqlume/tracker/4-"), folder)
         let added = await desk.index().item(4)
         let release = try XCTUnwrap(added)
         XCTAssertTrue(release.isRelease)
@@ -19206,7 +19342,7 @@ extension TrackerRouteTests {
 
         XCTAssertEqual(moved.payload["release"], .number(3))
         let folder = try XCTUnwrap(moved.payload["folder"]?.text)
-        XCTAssertTrue(folder.hasPrefix(project + "/.tracker/4-"), folder)
+        XCTAssertTrue(folder.hasPrefix(project + "/.saqlume/tracker/4-"), folder)
         let task = await desk.index().item(4)
         XCTAssertEqual(task?.release, 3)
         let feed = try await Self.feed(4, desk, project)
@@ -19367,7 +19503,7 @@ extension TrackerRouteTests {
         XCTAssertNil(read.payload["type_problem"])
 
         try TrackerTypedProject.brokenPost.write(
-            toFile: project + "/.tracker/types/post.md", atomically: true, encoding: .utf8)
+            toFile: project + "/.saqlume/tracker/types/post.md", atomically: true, encoding: .utf8)
         let broken = try await running.daemon.handle(
             try Self.describe(["task": .number(1)]), context: Self.sessionCaller)
         XCTAssertEqual(broken.payload["stages"], .array([]))
@@ -19407,7 +19543,7 @@ extension TrackerRouteTests {
         let postPart = String(text[post.upperBound..<feature.lowerBound])
         XCTAssertTrue(
             postPart.hasPrefix(
-                "\nFrom: \(project)/.tracker/types/post.md\n\nAbout a post.\n\n## Draft {id: draft}\nWrite it.\n\n"
+                "\nFrom: \(project)/.saqlume/tracker/types/post.md\n\nAbout a post.\n\n## Draft {id: draft}\nWrite it.\n\n"
                     + "## Out {id: out, gate}\nPublish it.\n"), postPart)
         let featurePart = String(text[feature.upperBound..<note.lowerBound])
         XCTAssertTrue(featurePart.hasPrefix("\nFrom: the standard\n\n## "), featurePart)
@@ -19518,7 +19654,7 @@ extension TrackerRouteTests {
     private static func headFiles(git: String, in folder: String) -> [String] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: git)
-        process.arguments = ["show", "--name-status", "--format=", "HEAD"]
+        process.arguments = ["show", "--name-status", "--relative", "--format=", "HEAD"]
         process.currentDirectoryURL = URL(fileURLWithPath: folder)
         let output = Pipe()
         process.standardOutput = output
@@ -19531,7 +19667,7 @@ extension TrackerRouteTests {
     }
 
     private static func typesEntries(_ project: String) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: project + "/.tracker/types")) ?? [])
+        ((try? FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker/types")) ?? [])
             .filter { !$0.hasPrefix(".") }.sorted()
     }
 
@@ -19576,7 +19712,7 @@ extension TrackerRouteTests {
         XCTAssertNil(post.problem)
         XCTAssertEqual(choice.typeFiles.first { $0.path == path }?.warnings, [])
         XCTAssertEqual(choice.types.filter(\.offered).map(\.key.rawValue), ["feature", "bug", "post"])
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "New type post")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "New type post")
         await running.runtime.shutdown()
     }
 
@@ -19659,8 +19795,8 @@ extension TrackerRouteTests {
             project, running, workflow: TrackerTypedProject.list("post digest notes"),
             types: ["post": post, "digest": digest, "notes": notes], type: TrackerTypedProject.post)
         let shared = TrackerTypedProject.png(colourType: 6, after: [TrackerTypedProject.chunk("tEXt", Data("a".utf8))])
-        try shared.write(to: URL(fileURLWithPath: project + "/.tracker/types/post.png"))
-        try shared.write(to: URL(fileURLWithPath: project + "/.tracker/types/notes.png"))
+        try shared.write(to: URL(fileURLWithPath: project + "/.saqlume/tracker/types/post.png"))
+        try shared.write(to: URL(fileURLWithPath: project + "/.saqlume/tracker/types/notes.png"))
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
 
@@ -19668,8 +19804,8 @@ extension TrackerRouteTests {
         XCTAssertNotEqual(picked, shared)
         _ = try await Self.typeLook(
             project, running, ["key": .string("post"), "icon": .string(try Self.picked(project, "a.png", picked))])
-        XCTAssertEqual(Self.bytes(project + "/.tracker/types/post.png"), shared)
-        XCTAssertEqual(Self.bytes(project + "/.tracker/types/post-2.png"), picked)
+        XCTAssertEqual(Self.bytes(project + "/.saqlume/tracker/types/post.png"), shared)
+        XCTAssertEqual(Self.bytes(project + "/.saqlume/tracker/types/post-2.png"), picked)
         XCTAssertTrue(Self.read(Self.typeFile(project, "post"))?.contains("# Post {sign: post-2.png}\n") ?? false)
         var choice = await running.daemon.trackerWorkflow(project: project)
         XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "digest")!)?.sign, .file("post.png"))
@@ -19683,8 +19819,8 @@ extension TrackerRouteTests {
         await desks[project]?.rescan()
         _ = try await Self.newType(
             project, running, ["name": .string("Notes"), "icon": .string(try Self.picked(project, "b.png", picked))])
-        XCTAssertEqual(Self.bytes(project + "/.tracker/types/notes.png"), shared)
-        XCTAssertEqual(Self.bytes(project + "/.tracker/types/notes-2.png"), picked)
+        XCTAssertEqual(Self.bytes(project + "/.saqlume/tracker/types/notes.png"), shared)
+        XCTAssertEqual(Self.bytes(project + "/.saqlume/tracker/types/notes-2.png"), picked)
         choice = await running.daemon.trackerWorkflow(project: project)
         XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "notes")!)?.sign, .file("notes-2.png"))
         XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "digest")!)?.sign, .file("notes.png"))
@@ -19753,7 +19889,7 @@ extension TrackerRouteTests {
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
-        try FileManager.default.createDirectory(atPath: project + "/.tracker/types", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: project + "/.saqlume/tracker/types", withIntermediateDirectories: true)
         try TrackerTypedProject.postFile.write(
             toFile: Self.typeFile(project, "stray"), atomically: true, encoding: .utf8)
         // The file written by hand goes into the history as a change made
@@ -19761,7 +19897,7 @@ extension TrackerRouteTests {
         // the count, which under load came after it.
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
-        let commits = Self.subjects(git: git, in: project + "/.tracker")
+        let commits = Self.subjects(git: git, in: project + "/.saqlume/tracker")
         XCTAssertEqual(commits.first, "Changed outside saqlume")
 
         for (name, code) in [
@@ -19778,7 +19914,7 @@ extension TrackerRouteTests {
         XCTAssertEqual(based, "tracker_bad_type")
         XCTAssertNil(Self.read(Self.projectWorkflow(project)))
         XCTAssertEqual(Self.typesEntries(project), ["stray.md"])
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker"), commits)
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker"), commits)
         await running.runtime.shutdown()
     }
 
@@ -19799,7 +19935,7 @@ extension TrackerRouteTests {
         // testANewTypeOfATakenKeyOrNoKeyIsRefused.
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
-        let commits = Self.subjects(git: git, in: project + "/.tracker")
+        let commits = Self.subjects(git: git, in: project + "/.saqlume/tracker")
         XCTAssertEqual(commits.first, "Changed outside saqlume")
 
         let opaque = try Self.picked(project, "opaque.png", TrackerTypedProject.png(colourType: 2))
@@ -19815,26 +19951,26 @@ extension TrackerRouteTests {
         }
         XCTAssertEqual(Self.typesEntries(project), [])
         XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerTypedProject.list("feature"))
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker"), commits)
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker"), commits)
 
         let alpha = TrackerTypedProject.png(colourType: 6)
         let png = try Self.picked(project, "Megaphone.PNG", alpha)
         _ = try await Self.newType(
             project, running, ["name": .string("Post"), "sign": .string("comment"), "icon": .string(png)])
-        XCTAssertEqual(Self.bytes(project + "/.tracker/types/post.png"), alpha)
+        XCTAssertEqual(Self.bytes(project + "/.saqlume/tracker/types/post.png"), alpha)
         XCTAssertTrue(Self.read(Self.typeFile(project, "post"))?.contains("\n# Post {sign: post.png}\n") ?? false)
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "New type post")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "New type post")
         XCTAssertEqual(
-            Self.headFiles(git: git, in: project + "/.tracker"),
+            Self.headFiles(git: git, in: project + "/.saqlume/tracker"),
             ["A types/post.md", "A types/post.png", "M workflow.md"])
         let svg = try Self.picked(project, "icon.SVG", Data("<svg/>".utf8))
         _ = try await Self.newType(project, running, ["name": .string("Digest"), "icon": .string(svg)])
-        XCTAssertEqual(Self.bytes(project + "/.tracker/types/digest.svg"), Data("<svg/>".utf8))
+        XCTAssertEqual(Self.bytes(project + "/.saqlume/tracker/types/digest.svg"), Data("<svg/>".utf8))
         XCTAssertEqual(Self.typesEntries(project), ["digest.md", "digest.svg", "post.md", "post.png"])
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "New type digest")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "New type digest")
 
         let choice = await running.daemon.trackerWorkflow(project: project)
-        XCTAssertEqual(choice.type(TrackerTypedProject.post)?.icon?.path, project + "/.tracker/types/post.png")
+        XCTAssertEqual(choice.type(TrackerTypedProject.post)?.icon?.path, project + "/.saqlume/tracker/types/post.png")
         XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "digest")!)?.sign, .file("digest.svg"))
         XCTAssertEqual(Self.read(Self.projectWorkflow(project)), TrackerTypedProject.list("feature post digest"))
         await running.runtime.shutdown()
@@ -19860,7 +19996,7 @@ extension TrackerRouteTests {
             Self.read(Self.typeFile(project, "post")),
             TrackerTypedProject.postFile.replacingOccurrences(
                 of: "{sign: comment, colour: orange}", with: "{sign: pencil, colour: blue}"))
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Sign and colour of type post")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Sign and colour of type post")
         var choice = await running.daemon.trackerWorkflow(project: project)
         XCTAssertEqual(choice.type(TrackerTypedProject.post)?.sign, .set("pencil"))
         XCTAssertEqual(choice.type(TrackerTypedProject.post)?.colour, "blue")
@@ -19938,22 +20074,22 @@ extension TrackerRouteTests {
         try await Self.typedRules(
             project, running, workflow: TrackerTypedProject.list("post digest"),
             types: ["post": post, "digest": digest], type: TrackerTypedProject.post)
-        try "<svg/>".write(toFile: project + "/.tracker/types/post.svg", atomically: true, encoding: .utf8)
+        try "<svg/>".write(toFile: project + "/.saqlume/tracker/types/post.svg", atomically: true, encoding: .utf8)
         // Into the history, as an edit from outside.
         let desks = await running.daemon.trackerState.desks
         await desks[project]?.rescan()
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Changed outside saqlume")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Changed outside saqlume")
 
         let alpha = TrackerTypedProject.png(colourType: 6)
         _ = try await Self.typeLook(
             project, running,
             ["key": .string("post"), "colour": .string("orange"), "icon": .string(try Self.picked(project, "a.png", alpha))])
-        XCTAssertEqual(Self.bytes(project + "/.tracker/types/post.png"), alpha)
+        XCTAssertEqual(Self.bytes(project + "/.saqlume/tracker/types/post.png"), alpha)
         XCTAssertEqual(Self.typesEntries(project), ["digest.md", "post.md", "post.png"])
         XCTAssertTrue(Self.read(Self.typeFile(project, "post"))?.contains("# Post {sign: post.png, colour: orange}\n") ?? false)
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Sign and colour of type post")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Sign and colour of type post")
         XCTAssertEqual(
-            Self.headFiles(git: git, in: project + "/.tracker"),
+            Self.headFiles(git: git, in: project + "/.saqlume/tracker"),
             ["A types/post.png", "D types/post.svg", "M types/post.md"])
 
         // The digest names post.png too: it stays when the post takes a
@@ -19962,7 +20098,7 @@ extension TrackerRouteTests {
             project, running, ["key": .string("post"), "sign": .string("eye"), "colour": .string("orange")])
         XCTAssertEqual(Self.typesEntries(project), ["digest.md", "post.md", "post.png"])
         let choice = await running.daemon.trackerWorkflow(project: project)
-        XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "digest")!)?.icon?.path, project + "/.tracker/types/post.png")
+        XCTAssertEqual(choice.type(TrackerTypeKey(rawValue: "digest")!)?.icon?.path, project + "/.saqlume/tracker/types/post.png")
         XCTAssertEqual(choice.type(TrackerTypedProject.post)?.sign, .set("eye"))
         await running.runtime.shutdown()
     }
@@ -20064,13 +20200,13 @@ extension TrackerRouteTests {
                 text.replacingOccurrences(
                     of: "\r\n# Задача {types: feature bug debt}\r\n",
                     with: "\r\n# Задача {types: feature bug debt, sign: feature.png, colour: green}\r\n").utf8))
-        XCTAssertEqual(Self.bytes(project + "/.tracker/types/feature.png"), icon)
+        XCTAssertEqual(Self.bytes(project + "/.saqlume/tracker/types/feature.png"), icon)
         XCTAssertEqual(Self.typesEntries(project), ["feature.png"])
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Sign and colour of type feature")
-        XCTAssertEqual(Self.headFiles(git: git, in: project + "/.tracker"), ["A types/feature.png", "M workflow.md"])
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Sign and colour of type feature")
+        XCTAssertEqual(Self.headFiles(git: git, in: project + "/.saqlume/tracker"), ["A types/feature.png", "M workflow.md"])
         var choice = await running.daemon.trackerWorkflow(project: project)
         XCTAssertEqual(choice.type(.feature)?.sign, .file("feature.png"))
-        XCTAssertEqual(choice.type(.feature)?.icon?.path, project + "/.tracker/types/feature.png")
+        XCTAssertEqual(choice.type(.feature)?.icon?.path, project + "/.saqlume/tracker/types/feature.png")
         XCTAssertEqual(choice.type(.feature)?.colour, "green")
         XCTAssertEqual(choice.type(.feature)?.cycle?.stages.map(\.id), before.type(.feature)?.cycle?.stages.map(\.id))
         XCTAssertEqual(choice.type(.bug)?.sign, .set("bug"))
@@ -20084,7 +20220,7 @@ extension TrackerRouteTests {
                     of: "\r\n# Задача {types: feature bug debt}\r\n",
                     with: "\r\n# Задача {types: feature bug debt, sign: pencil}\r\n").utf8))
         XCTAssertEqual(Self.typesEntries(project), [])
-        XCTAssertEqual(Self.headFiles(git: git, in: project + "/.tracker"), ["D types/feature.png", "M workflow.md"])
+        XCTAssertEqual(Self.headFiles(git: git, in: project + "/.saqlume/tracker"), ["D types/feature.png", "M workflow.md"])
         choice = await running.daemon.trackerWorkflow(project: project)
         XCTAssertEqual(choice.type(.feature)?.sign, .set("pencil"))
         XCTAssertEqual(choice.type(.feature)?.colour, "sky")
@@ -20111,7 +20247,7 @@ extension TrackerRouteTests {
         try FileManager.default.createDirectory(atPath: usersTypes, withIntermediateDirectories: true)
         let icon = TrackerTypedProject.png(colourType: 6)
         try icon.write(to: URL(fileURLWithPath: usersTypes + "/mine.png"))
-        let tracker = project + "/.tracker"
+        let tracker = project + "/.saqlume/tracker"
         let projectIcon = tracker + "/types/mine.png"
 
         let copied = try await Self.workflow(
@@ -20265,7 +20401,7 @@ extension TrackerRouteTests {
 
     /// The text of each task and epic there, by its path in the tracker.
     private static func texts(_ project: String) -> [String: String] {
-        let root = project + "/.tracker"
+        let root = project + "/.saqlume/tracker"
         var texts: [String: String] = [:]
         for path in FileManager.default.enumerator(atPath: root)?.compactMap({ $0 as? String }) ?? []
         where path.hasSuffix(".md") && !path.hasPrefix(".git/") {
@@ -20309,7 +20445,7 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithBugs(project, running)
         let before = Self.texts(project)
-        let commits = Self.subjects(git: git, in: project + "/.tracker")
+        let commits = Self.subjects(git: git, in: project + "/.saqlume/tracker")
 
         let use = try await Self.types("type_use", "bug", project, running)
         XCTAssertEqual(use.payload["live"], .number(3))
@@ -20321,7 +20457,7 @@ extension TrackerRouteTests {
             .array(["feature", "debt"].map {
                 .object(["key": .string($0), "stages": .number(0), "fields": .number(0)])
             }))
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker"), commits, "a look writes nothing")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker"), commits, "a look writes nothing")
 
         let unanswered = await Self.failureCode { try await Self.drop("bug", project, running) }
         XCTAssertEqual(unanswered, "tracker_type_in_use")
@@ -20341,7 +20477,7 @@ extension TrackerRouteTests {
             after["workflow.md"],
             TrackerWorkflowDocument.extendsMark + "\n\n# Task {types: feature debt}\n")
         XCTAssertEqual(
-            Self.subjects(git: git, in: project + "/.tracker"), ["Type bug taken away, 3 tasks to debt"] + commits)
+            Self.subjects(git: git, in: project + "/.saqlume/tracker"), ["Type bug taken away, 3 tasks to debt"] + commits)
         let choice = await running.daemon.trackerWorkflow(project: project)
         XCTAssertEqual(choice.types.filter(\.offered).map(\.key.rawValue), ["feature", "debt"])
         XCTAssertNotNil(choice.type(.bug)?.cycle, "the closed bug still goes by its stages")
@@ -20351,10 +20487,10 @@ extension TrackerRouteTests {
         let back = await Self.offered(project, running)
         XCTAssertEqual(back, ["feature", "bug", "debt"])
         XCTAssertEqual(Self.header(Self.texts(project), 2, "type"), "debt")
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Type bug offered again")
-        let count = Self.subjects(git: git, in: project + "/.tracker").count
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Type bug offered again")
+        let count = Self.subjects(git: git, in: project + "/.saqlume/tracker").count
         _ = try await Self.types("offer_type", "bug", project, running)
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").count, count, "in the list already")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").count, count, "in the list already")
         let unknown = await Self.failureCode { try await Self.types("offer_type", "post", project, running) }
         XCTAssertEqual(unknown, "tracker_bad_type")
         await running.runtime.shutdown()
@@ -20385,7 +20521,7 @@ extension TrackerRouteTests {
         let after = Self.texts(project)
         XCTAssertEqual(after["workflow.md"], TrackerTypedProject.list("bug post feature"))
         XCTAssertEqual(after.filter { $0.key != "workflow.md" }, before.filter { $0.key != "workflow.md" })
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Type bug made the default")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Type bug made the default")
         try await Self.owner(project, running, ["kind": .string("add_task"), "title": .string("New")])
         XCTAssertEqual(Self.header(Self.texts(project), 2, "type"), "bug")
         await running.runtime.shutdown()
@@ -20410,10 +20546,10 @@ extension TrackerRouteTests {
         try await Self.owner(
             project, running, ["kind": .string("add_task"), "title": .string("Two"), "type": .string("post")])
         let path = try XCTUnwrap(Self.texts(project).keys.first { $0.hasPrefix("2-") })
-        let text = try XCTUnwrap(Self.read(project + "/.tracker/" + path))
+        let text = try XCTUnwrap(Self.read(project + "/.saqlume/tracker/" + path))
         try Self.put(
             text.replacingOccurrences(of: "\ntype: post\n", with: "\ntype: post\nstage: draft\nfield.day: 2026-12-26\n"),
-            project + "/.tracker/" + path)
+            project + "/.saqlume/tracker/" + path)
 
         let use = try await Self.types("type_use", "post", project, running)
         XCTAssertEqual(use.payload["live"], .number(2))
@@ -20442,8 +20578,8 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithATask(project, running)
         let path = try XCTUnwrap(Self.texts(project).keys.first { $0.hasPrefix("1-") })
-        let text = try XCTUnwrap(Self.read(project + "/.tracker/" + path))
-        try Self.put(text.replacingOccurrences(of: "\ntype: feature\n", with: "\n"), project + "/.tracker/" + path)
+        let text = try XCTUnwrap(Self.read(project + "/.saqlume/tracker/" + path))
+        try Self.put(text.replacingOccurrences(of: "\ntype: feature\n", with: "\n"), project + "/.saqlume/tracker/" + path)
 
         for (list, key, live) in [
             ("bug feature debt", "bug", 0.0), ("bug feature debt", "feature", 1), ("bug debt", "bug", 1),
@@ -20508,9 +20644,9 @@ extension TrackerRouteTests {
         _ = try await Self.drop("post", erase: true, project, running)
         XCTAssertEqual(Self.typesEntries(project), [])
         XCTAssertEqual(
-            Self.headFiles(git: git, in: project + "/.tracker"),
+            Self.headFiles(git: git, in: project + "/.saqlume/tracker"),
             ["D types/post.md", "D types/post.png", "M workflow.md"])
-        XCTAssertEqual(Self.subjects(git: git, in: project + "/.tracker").first, "Type post taken away")
+        XCTAssertEqual(Self.subjects(git: git, in: project + "/.saqlume/tracker").first, "Type post taken away")
         let choice = await running.daemon.trackerWorkflow(project: project)
         XCTAssertNil(choice.type(TrackerTypedProject.post))
         await running.runtime.shutdown()
@@ -20542,8 +20678,8 @@ extension TrackerRouteTests {
                 // A file git ignores holds the folder out of the archive.
                 try await add(project, running)
                 let folder = try XCTUnwrap(Self.texts(project).keys.first { $0.hasPrefix("2-") })
-                let path = project + "/.tracker/" + (folder as NSString).deletingLastPathComponent
-                try Self.put("*.held\n", project + "/.tracker/.gitignore")
+                let path = project + "/.saqlume/tracker/" + (folder as NSString).deletingLastPathComponent
+                try Self.put("*.held\n", project + "/.saqlume/tracker/.gitignore")
                 try Self.put("x", path + "/a.held")
                 try await close(project, running)
                 XCTAssertTrue(FileManager.default.fileExists(atPath: path + "/task.md"), "the folder is still live")
@@ -20612,10 +20748,10 @@ extension TrackerRouteTests {
         defer { fixture.remove() }
         try await Self.trackerWithBugs(project, running)
         let before = Self.texts(project)
-        let commits = Self.subjects(git: git, in: project + "/.tracker")
+        let commits = Self.subjects(git: git, in: project + "/.saqlume/tracker")
         let desks = await running.daemon.trackerState.desks
         let desk = try XCTUnwrap(desks[project])
-        let lock = project + "/.tracker/.git/index.lock"
+        let lock = project + "/.saqlume/.git/index.lock"
 
         // Git: its index is locked between the writes and the commit.
         await desk.setHooks(.init(beforeWorkflowNote: { _, _ in
@@ -20644,7 +20780,7 @@ extension TrackerRouteTests {
 
         await desk.setHooks(.init())
         _ = try await Self.drop("bug", to: "debt", project, running)
-        let subjects = Self.subjects(git: git, in: project + "/.tracker")
+        let subjects = Self.subjects(git: git, in: project + "/.saqlume/tracker")
         XCTAssertEqual(subjects.first, "Type bug taken away, 3 tasks to debt")
         XCTAssertEqual(subjects.filter { $0.hasPrefix("Type") }.count, 1)
         XCTAssertEqual(subjects.count, commits.count + 2, "the save of the owner's, and the type")
@@ -20761,7 +20897,7 @@ extension TrackerRouteTests {
             ### Tickets {field: tickets, text, important}
             - TT-{n}: https://jira.example/browse/TT-{n}
 
-            """.write(toFile: project + "/.tracker/workflow.md", atomically: true, encoding: .utf8)
+            """.write(toFile: project + "/.saqlume/tracker/workflow.md", atomically: true, encoding: .utf8)
         await running.daemon.trackerState.desks[project]?.rescan()
         await running.daemon.runSamplingCycle()
 
@@ -20782,7 +20918,7 @@ extension TrackerRouteTests {
             try Self.describe(["epic": .number(Double(epic.number))]), context: Self.sessionCaller)
         XCTAssertEqual(read.payload["fields"], .object(["tickets": .string("TT-3365, TT-3367")]))
         let doc = TrackerFormat.parse(
-            try String(contentsOfFile: project + "/.tracker/" + epic.folder + "/epic.md", encoding: .utf8))
+            try String(contentsOfFile: project + "/.saqlume/tracker/" + epic.folder + "/epic.md", encoding: .utf8))
         XCTAssertEqual(
             doc.entries.last?.text.trimmingCharacters(in: .newlines),
             "field tickets set by tracker: TT-3365, TT-3367")

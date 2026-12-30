@@ -2943,7 +2943,7 @@ class _CompactPanelState extends State<CompactPanel>
         final sources? => TrackerBacklogBlock(
           shown: sources.shown,
           window: sources.window,
-          ignore: sources.ignore,
+          untrack: sources.untrack,
           links: sources.links,
           tracker: sources.tracker,
           onHover: _hoverSection,

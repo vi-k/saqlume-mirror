@@ -8,7 +8,7 @@ import XCTest
 /// away.
 final class RoutineEditTrackerTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private final class Clock: @unchecked Sendable {
@@ -43,7 +43,7 @@ final class RoutineEditTrackerTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String? {
-        try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)
+        try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)
     }
 
     private var doc: TrackerDocument { TrackerFormat.parse(read(file) ?? "") }
@@ -55,7 +55,7 @@ final class RoutineEditTrackerTests: XCTestCase {
         let desk = TrackerDesk(project: project, clock: { clock.now }, zone: zone)
         _ = try await desk.apply(.create)
         _ = try await desk.apply(.addRoutine(key: "mail", title: "Почта", body: "Проверить почту.\n\nОтветить.", settings: settings))
-        if let script { try script.write(toFile: tracker + "/routines/mail/run.sh", atomically: true, encoding: .utf8) }
+        if let script { try script.write(toFile: tracker.parentPath + "/routines/mail/run.sh", atomically: true, encoding: .utf8) }
         await desk.rescan()
         return desk
     }
@@ -294,7 +294,7 @@ final class RoutineEditTrackerTests: XCTestCase {
         }
         XCTAssertEqual(stale, .routineEditStale(mail, 1))
         // A script changed past the window is a change too.
-        try "echo x\n".write(toFile: tracker + "/routines/mail/run.sh", atomically: true, encoding: .utf8)
+        try "echo x\n".write(toFile: tracker.parentPath + "/routines/mail/run.sh", atomically: true, encoding: .utf8)
         let changed = try await base(desk)
         XCTAssertNotEqual(changed, written.base)
 
@@ -324,7 +324,7 @@ final class RoutineEditTrackerTests: XCTestCase {
         _ = try await propose(desk, proposal(title: "Почта и чат"))
         let index = try await desk.apply(.routine(key: mail, change: .close(.dropped)))
         let row = try XCTUnwrap(index.routineArchive?.row(mail))
-        let data = try XCTUnwrap(TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/routine.md"))
+        let data = try XCTUnwrap(TrackerHistory.show(tracker, revision: row.commit, path: row.folder + "/routine.md"))
         let archived = TrackerFormat.parse(String(decoding: data, as: UTF8.self))
         XCTAssertEqual(archived.offers, [1: .lapsed])
         XCTAssertEqual(archived.entries.compactMap(RoutineEdits.end(in:)), [RoutineEditOutcome(edit: 1, end: .lapsed)])

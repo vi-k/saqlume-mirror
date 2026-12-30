@@ -11,9 +11,9 @@ import '../dashboard/dashboard_theme.dart';
 import '../launch/launch_controller.dart';
 import '../launch/limits_poller.dart';
 import '../panel/blocks/agent_marks.dart';
-import '../project/git_ignore_offers.dart';
 import '../project/git_presence.dart';
 import '../project/git_watch.dart';
+import '../project/saqlume_folder.dart';
 import '../project/watched_file.dart';
 import '../tracker/tracker_saving.dart';
 import 'agent_versions.dart';
@@ -33,7 +33,7 @@ class SaqlumeApp extends StatelessWidget {
     required this.bottoms,
     required this.shownProject,
     required this.watchedFiles,
-    required this.gitIgnore,
+    required this.untrack,
     this.watchGit,
     this.watchRepository,
     required this.launches,
@@ -61,7 +61,7 @@ class SaqlumeApp extends StatelessWidget {
   /// The task files of the projects, one live document each.
   final ShownProject shownProject;
   final WatchedFiles watchedFiles;
-  final GitIgnoreOffers gitIgnore;
+  final SaqlumeFolderUntracker untrack;
 
   /// Makes the window's own watch of the console's checkout; none, a real
   /// one.
@@ -126,7 +126,7 @@ class SaqlumeApp extends StatelessWidget {
         bottoms: bottoms,
         shownProject: shownProject,
         watchedFiles: watchedFiles,
-        gitIgnore: gitIgnore,
+        untrack: untrack,
         watchGit: watchGit,
         watchRepository: watchRepository,
         launches: launches,

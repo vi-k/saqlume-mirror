@@ -121,6 +121,7 @@ final class TrackerSessionNamingTests: XCTestCase {
         # Work
 
         ### Tickets {field: tickets, text}
+        - TT-{n}: https://jira.example/browse/TT-{n}
         ### MR {field: mr, text}
         ### Day {field: day, date}
 
@@ -164,7 +165,7 @@ final class TrackerSessionNamingTests: XCTestCase {
         XCTAssertEqual(choice.files.first { $0.origin == .project }?.warnings, [])
         XCTAssertEqual(try self.choice("# Sessions {name: tez}", user: user).sessions?.name, "tez")
 
-        try FileManager.default.removeItem(atPath: root + "/.tracker/workflow.md")
+        try FileManager.default.removeItem(atPath: root + "/.saqlume/tracker/workflow.md")
         let alone = TrackerWorkflowSource(userFile: URL(fileURLWithPath: root + "/user/workflow.md"))
             .choose(project: URL(fileURLWithPath: root), language: .en)
         XCTAssertEqual(alone.origin, .user)
@@ -192,6 +193,7 @@ final class TrackerSessionNamingTests: XCTestCase {
         for (fields, name) in [
             (["tickets": "TT-3386", "mr": "!2432"], "TT-3386"),
             (["tickets": " , TT-3386 , TT-3390"], "TT-3386"),
+            (["tickets": "https://jira.example/browse/TT-3386"], "TT-3386"),
             (["mr": "!2432"], "!2432"),
             (["mr": "api!3362, !2432"], "api!3362"),
             (["tickets": "-x, --resume", "mr": "!2432"], "!2432"),

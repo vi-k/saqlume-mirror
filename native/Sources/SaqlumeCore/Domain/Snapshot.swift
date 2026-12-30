@@ -300,6 +300,10 @@ struct Snapshot: Codable, Equatable, Sendable {
     /// banner; nil when nothing is. Set where the snapshot is published.
     private(set) var settingsProblems: SettingsProblems?
 
+    /// What there is to say of updates (task 520). Set where the snapshot is
+    /// published; nil from a helper that predates it.
+    private(set) var updates: UpdatesShown?
+
     /// The settings the window lives by, each as it is in force (task 561):
     /// the window lays them over its own copy. Set where the snapshot is
     /// published; nil from a helper that predates them.
@@ -440,6 +444,13 @@ struct Snapshot: Codable, Equatable, Sendable {
         return shown
     }
 
+    /// The same snapshot with what there is to say of updates.
+    func showing(updates: UpdatesShown?) -> Snapshot {
+        var shown = self
+        shown.updates = updates
+        return shown
+    }
+
     /// The same snapshot with the settings the window lives by.
     func showing(windowSettings: [String: JSONValue]?) -> Snapshot {
         var shown = self
@@ -564,6 +575,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         case codexRateLimits
         case limitCalls
         case settingsProblems
+        case updates
         case windowSettings
         case helperValues
         case windowValues
@@ -639,6 +651,7 @@ struct Snapshot: Codable, Equatable, Sendable {
         codexRateLimits = try container.decodeIfPresent(LoginRateLimits.self, forKey: .codexRateLimits)
         limitCalls = try container.decodeIfPresent([LimitCall].self, forKey: .limitCalls) ?? []
         settingsProblems = try? container.decodeIfPresent(SettingsProblems.self, forKey: .settingsProblems)
+        updates = try? container.decodeIfPresent(UpdatesShown.self, forKey: .updates)
         windowSettings = try? container.decodeIfPresent([String: JSONValue].self, forKey: .windowSettings)
         helperValues = try? container.decodeIfPresent([String: Int].self, forKey: .helperValues)
         windowValues = try? container.decodeIfPresent([String: JSONValue].self, forKey: .windowValues)

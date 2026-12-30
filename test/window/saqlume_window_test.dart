@@ -59,16 +59,21 @@ import 'package:saqlume/panel/blocks/session_sections.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/compact_panel.dart';
-import 'package:saqlume/panel/git_ignore_line.dart';
-import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/project/git_presence.dart';
 import 'package:saqlume/project/git_watch.dart';
+import 'package:saqlume/project/saqlume_folder.dart'
+    show SaqlumeFolderUntracker;
 import 'package:saqlume/shared/charts/machine_lanes.dart' show thermalFairWords;
 import 'package:saqlume/shared/charts/metric_chart.dart';
 import 'package:saqlume/tracker/tracker_analytics_view.dart';
 import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show TrackerMode, TrackerNumber, trackerNewTabPath, trackerTabPath;
+    show
+        TrackerMode,
+        TrackerNumber,
+        trackerNewTabOf,
+        trackerNewTabPath,
+        trackerTabPath;
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_push.dart';
@@ -81,6 +86,7 @@ import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/heat_sign.dart';
 import 'package:saqlume/window/panel_tab.dart';
+import 'package:saqlume/window/routines_tab_offer.dart';
 import 'package:saqlume/window/saqlume_window.dart';
 import 'package:saqlume/window/source_tab_offer.dart';
 import 'package:saqlume/window/status_bar.dart';
@@ -98,7 +104,6 @@ import '../support/fake_helper.dart';
 import '../support/fake_launch_store.dart';
 import '../support/fake_native_host.dart';
 import '../support/real_io.dart';
-import '../support/rebuilds.dart';
 import '../support/right_fold.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/window_app.dart';
@@ -484,7 +489,7 @@ void main() {
 
       setUp(() {
         project = room.resolveSymbolicLinksSync();
-        Directory('$project/.tracker').createSync();
+        Directory('$project/.saqlume/tracker').createSync(recursive: true);
         task = trackerTabPath(project, TrackerNumber(13));
         page = projectPageKey(project);
       });
@@ -504,6 +509,7 @@ void main() {
         int revision, {
         String? holder,
         bool routine = false,
+        bool another = false,
       }) => {
         'project': project,
         'exists': true,
@@ -529,6 +535,18 @@ void main() {
                 'rule': 'daily 09:00',
               },
           },
+          if (another)
+            {
+              'number': 14,
+              'folder': '14-task',
+              'is_epic': false,
+              'epic': null,
+              'title': 'Linked',
+              'status': 'open',
+              'order': 2048,
+              'created': '2026-12-02 10:00',
+              'closed': null,
+            },
         ],
         'aliases': <String, Object?>{},
         'notes': null,
@@ -589,10 +607,11 @@ void main() {
         WindowLayout layout, {
         String? holder,
         bool routine = false,
+        bool another = false,
       }) async {
         helper.reply(
           'tracker_list',
-          listOf(1, holder: holder, routine: routine),
+          listOf(1, holder: holder, routine: routine, another: another),
         );
         final opened = await openWindow(
           tester,
@@ -604,6 +623,280 @@ void main() {
         );
         await tester.pumpAndSettle();
         return opened;
+      }
+
+      /// The close on the bar of the tab whose name is [label].
+      Future<void> closeTab(WidgetTester tester, String label) async {
+        await tester.tap(
+          find.descendant(
+            of: find
+                .ancestor(
+                  of: find.descendant(
+                    of: find.byType(FileTabsBar),
+                    matching: find.text(label),
+                  ),
+                  matching: find.byType(InkWell),
+                )
+                .first,
+            matching: find.byType(BlockAction),
+          ),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      // Task 637: «открываю задачу по ссылке. она открывается в проекте.
+      // потом закрываю её. я хочу вернуть обратно, откуда открыл» (the
+      // owner, 2026-12-30), by Control-Tab's stack.
+      group('closed goes back by the stack of Control-Tab', () {
+        final onConsole = WindowLayout.initial.showing(
+          DashboardSection.overview,
+          job: 'aaaa0001',
+        );
+
+        for (final full in [true, false]) {
+          testWidgets('to the ${full ? 'Conversation' : 'console'} its link '
+              'was pressed in', (tester) async {
+            final opened = await openOn(tester, onConsole);
+            opened.window.setHistoryDrawerOf(
+              job,
+              HistoryDrawerPlace(full: full),
+              turned: true,
+            );
+            await tester.pumpAndSettle();
+            opened.consoles.links.trackerItem!(project, TrackerNumber(13));
+            await tester.pumpAndSettle();
+            expect(read(opened), task);
+
+            await closeTab(tester, '#13');
+            expect(opened.controller.centreProject, isNull);
+            expect(opened.controller.centreJob, 'aaaa0001');
+            expect(opened.window.layout.fileTabs[job]?.shown, isNull);
+            expect(opened.window.layout.historyDrawerOf(job).full, full);
+            expect(opened.window.layout.fileTabs[page], isNull);
+            await opened.consoles.conductor.releaseAll();
+          });
+        }
+
+        testWidgets('step by step through tasks opened one from another, a '
+            'tab open already too', (tester) async {
+          final other = trackerTabPath(project, TrackerNumber(14));
+          final opened = await openOn(
+            tester,
+            onConsole.withFileOpened(page, other),
+            another: true,
+          );
+          opened.consoles.links.trackerItem!(project, TrackerNumber(13));
+          await tester.pumpAndSettle();
+          opened.consoles.links.trackerItem!(project, TrackerNumber(14));
+          await tester.pumpAndSettle();
+          expect(read(opened), other);
+
+          await closeTab(tester, '#14');
+          expect(read(opened), task);
+          await closeTab(tester, '#13');
+          expect(opened.controller.centreJob, 'aaaa0001');
+          await opened.consoles.conductor.releaseAll();
+        });
+
+        testWidgets('to the tab shown before it on the same page', (
+          tester,
+        ) async {
+          final notes = '${room.path}/notes.md';
+          File(notes).writeAsStringSync('# Notes\n');
+          final opened = await openOn(
+            tester,
+            reading().withFileOpened(page, notes),
+          );
+          expect(read(opened), notes);
+          opened.consoles.links.trackerItem!(project, TrackerNumber(13));
+          await tester.pumpAndSettle();
+          expect(read(opened), task);
+
+          await closeTab(tester, '#13');
+          expect(read(opened), notes);
+        });
+
+        testWidgets('past a session that is gone', (tester) async {
+          final opened = await openOn(tester, onConsole);
+          await hostSays(tester, 'openSection', {'section': 'settings'});
+          await tester.pumpAndSettle();
+          await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
+          await tester.pumpAndSettle();
+          opened.consoles.links.trackerItem!(project, TrackerNumber(13));
+          await tester.pumpAndSettle();
+          opened.consoles.world.ptys.single.leave();
+          helper.publish(snapshot(1, later(5))..['agents'] = <Object?>[]);
+          await tester.pumpAndSettle();
+          expect(read(opened), task);
+
+          await closeTab(tester, '#13');
+          expect(opened.controller.centreProject, isNull);
+          expect(opened.controller.centreJob, isNull);
+          expect(opened.controller.section, DashboardSection.settings);
+          await opened.consoles.conductor.releaseAll();
+        });
+
+        // The review of task 637: the terminal remembered the session it was
+        // shown over, and its end attached a console to the job deleted.
+        testWidgets('from a terminal closed after a session deleted, past '
+            'that session', (tester) async {
+          final opened = await openOn(
+            tester,
+            WindowLayout.initial.showing(DashboardSection.settings),
+          );
+          await hostSays(tester, 'newTerminal', {});
+          await tester.pumpAndSettle();
+          final conductor = opened.consoles.conductor;
+          final terminal = conductor.shellTerminals.single;
+          await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
+          await tester.pumpAndSettle();
+          final viewer = opened.consoles.world.ptys.last;
+          final host = tester
+              .widget<CentrePages>(find.byType(CentrePages))
+              .host;
+          final removal = host.removeJob('aaaa0001', project: project);
+          viewer.leave();
+          await tester.pumpAndSettle();
+          expect(await removal, isA<JobRemoved>());
+          expect(opened.controller.centreTerminal, terminal.id);
+
+          conductor.closeTerminal(terminal.id);
+          await tester.pumpAndSettle();
+          expect(opened.controller.centreJob, isNull);
+          expect(opened.controller.centreTerminal, isNull);
+          expect(opened.controller.section, DashboardSection.settings);
+          expect(conductor.consoles, isEmpty);
+          await tester.pump(const Duration(seconds: 3));
+          await conductor.releaseAll();
+        });
+
+        // The same review: a command in the terminal under the console keeps
+        // the console of a job deleted, and it was gone back to.
+        testWidgets('past a session deleted whose bottom terminal runs a '
+            'command', (tester) async {
+          final opened = await openOn(
+            tester,
+            WindowLayout.initial.showing(DashboardSection.settings),
+          );
+          final world = opened.consoles.world;
+          final conductor = opened.consoles.conductor;
+          opened.consoles.links.trackerItem!(project, TrackerNumber(13));
+          await tester.pumpAndSettle();
+          await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
+          await tester.pumpAndSettle();
+          final viewer = world.ptys.last;
+          final bottom = conductor.bottomOf(conductor.consoles.single);
+          await bottom.start(folder: '/Users/owner', columns: 80, rows: 24);
+          final pid = world.ptys.last.pid;
+          world.children[pid] = ['flutter'];
+          expect(await conductor.readBusyOf(bottom), ['flutter']);
+          final host = tester
+              .widget<CentrePages>(find.byType(CentrePages))
+              .host;
+          final removal = host.removeJob('aaaa0001', project: project);
+          viewer.leave();
+          await tester.pumpAndSettle();
+          expect(await removal, isA<JobRemoved>());
+          helper.publish(snapshot(1, later(5))..['agents'] = <Object?>[]);
+          await tester.pumpAndSettle();
+          expect(read(opened), task);
+          expect(conductor.consoles, hasLength(1), reason: 'its command runs');
+
+          await closeTab(tester, '#13');
+          expect(opened.controller.centreJob, isNull);
+          expect(opened.controller.centreProject, isNull);
+          expect(opened.controller.section, DashboardSection.settings);
+          world.children[pid] = [];
+          await conductor.releaseAll();
+          await tester.pump(const Duration(seconds: 3));
+        });
+
+        testWidgets('to a session the owner does not watch', (tester) async {
+          final opened = await openOn(tester, onConsole);
+          helper.publish(
+            snapshot(1, later(5))
+              ..['settings'] = settingsJson(
+                mutedSessions: [opened.controller.agentRows.single.id],
+              ),
+          );
+          await tester.pumpAndSettle();
+          expect(opened.controller.settings.mutedSessions, isNotEmpty);
+          opened.consoles.links.trackerItem!(project, TrackerNumber(13));
+          await tester.pumpAndSettle();
+
+          await closeTab(tester, '#13');
+          expect(opened.controller.centreJob, 'aaaa0001');
+          await opened.consoles.conductor.releaseAll();
+        });
+
+        testWidgets('and one not shown changes nothing on the screen', (
+          tester,
+        ) async {
+          final notes = '${room.path}/notes.md';
+          File(notes).writeAsStringSync('# Notes\n');
+          final opened = await openOn(
+            tester,
+            onConsole.withFileOpened(page, task),
+          );
+          opened.controller.showProject(project);
+          opened.window.openFileTab(page, notes);
+          await tester.pumpAndSettle();
+          expect(read(opened), notes);
+
+          await closeTab(tester, '#13');
+          expect(read(opened), notes);
+          await opened.consoles.conductor.releaseAll();
+        });
+      });
+
+      // Task 637: «и при закрытии сессии тоже хочу возвращаться назад по
+      // стеку Ctrl-Tab», where task 342 showed the project's page. The task
+      // open beside its console goes to the project's page (task 234), and
+      // is no place to go back to: it was the session's own tab.
+      for (final (ends, tab) in [
+        (false, false),
+        (true, false),
+        (false, true),
+        (true, true),
+      ]) {
+        testWidgets('a session deleted${ends ? ', its viewer ended first' : ''}'
+            '${tab ? ', a task left open beside it' : ''}: the centre goes '
+            'back by the stack', (tester) async {
+          final opened = await openOn(
+            tester,
+            WindowLayout.initial.showing(DashboardSection.settings),
+          );
+          await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
+          await tester.pumpAndSettle();
+          if (tab) {
+            opened.window.openFileTab(job, task);
+            await tester.pumpAndSettle();
+            opened.window.showFileTab(job, null);
+            await tester.pumpAndSettle();
+          }
+          final gate = Completer<void>();
+          opened.consoles.world.removalGate = gate.future;
+          final host = tester
+              .widget<CentrePages>(find.byType(CentrePages))
+              .host;
+          final removal = host.removeJob('aaaa0001', project: project);
+          await tester.pump();
+          if (ends) {
+            opened.consoles.world.ptys.single.leave();
+            await tester.pumpAndSettle();
+          }
+          gate.complete();
+          expect(await removal, isA<JobRemoved>());
+          await tester.pumpAndSettle();
+          expect(opened.controller.centreJob, isNull);
+          expect(opened.controller.centreProject, isNull);
+          expect(opened.controller.section, DashboardSection.settings);
+          if (tab) {
+            expect(opened.window.layout.fileTabs[page]?.files, [task]);
+          }
+          await opened.consoles.conductor.releaseAll();
+        });
       }
 
       // «пусть не открываются» (the owner, 2026-12-27, task 576).
@@ -881,10 +1174,16 @@ void main() {
         await tester.pumpAndSettle();
         window.showFileTab(job, null);
         await tester.pumpAndSettle();
+        window.setHistoryDrawerOf(
+          job,
+          const HistoryDrawerPlace(full: true),
+          turned: true,
+        );
+        await tester.pumpAndSettle();
         window.showFileTab(job, task);
         await tester.pumpAndSettle();
 
-        // The first on the bar: the Conversation is shown, the layout
+        // The Conversation shown before it comes back (task 637), the layout
         // passing through notes.md, its neighbour in the files.
         await tester.tap(
           find.descendant(
@@ -1806,7 +2105,7 @@ void main() {
     testWidgets("a task a session took in a project the window has not read "
         'is held all the same', (tester) async {
       final project = room.resolveSymbolicLinksSync();
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       helper.reply('tracker_list', {
         'project': project,
         'exists': true,
@@ -3973,6 +4272,7 @@ void main() {
         shape: TrackerSavedShape.never,
       ),
       Size size = const Size(1400, 900),
+      String project = project,
     }) async {
       pushed = [];
       asked = [];
@@ -4056,9 +4356,49 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pumpAndSettle();
       expect(asked, isNotEmpty);
-      expect(asked, everyElement('$project/.tracker'));
+      expect(asked, everyElement('$project/.saqlume'));
       expect(pushed, isEmpty);
       expect(saving.shown, project);
+    });
+
+    testWidgets('a .saqlume put back in the project shown is read', (
+      tester,
+    ) async {
+      final root = Directory.systemTemp.createTempSync('saving-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final main = '${root.resolveSymbolicLinksSync()}/app';
+      Directory('$main/.git').createSync(recursive: true);
+      await openWithSaving(tester, view: null, project: main);
+      asked.clear();
+      helper.publish({
+        ...snapshotJson(),
+        'trackers': [
+          {'project': main, 'revision': 1},
+        ],
+      });
+      await tester.pumpAndSettle();
+      expect(asked, isEmpty, reason: 'there is none yet');
+
+      Directory('$main/.saqlume/tracker').createSync(recursive: true);
+      helper.publish({
+        ...snapshotJson(),
+        'trackers': [
+          {'project': main, 'revision': 2},
+        ],
+      });
+      await tester.pumpAndSettle();
+      expect(asked, isNotEmpty);
+      expect(asked, everyElement('$main/.saqlume'));
+
+      asked.clear();
+      helper.publish({
+        ...snapshotJson(),
+        'trackers': [
+          {'project': main, 'revision': 3},
+        ],
+      });
+      await tester.pumpAndSettle();
+      expect(asked, isEmpty, reason: 'once, its watch tells the rest');
     });
 
     testWidgets('stands not without a tracker to save', (tester) async {
@@ -4095,7 +4435,7 @@ void main() {
         ),
         reason: "in the session's group",
       );
-      expect(find.text('Tracker Saving'), findsOneWidget);
+      expect(find.text('.saqlume Saving'), findsOneWidget);
       await tester.tap(entry);
       await tester.pumpAndSettle();
       expect(item, findsNothing);
@@ -5055,8 +5395,8 @@ void main() {
   });
 
   /// «Удалить» on the job in the centre, whose viewer ends before Claude
-  /// Code says the job is gone: the centre shows the session's project, as
-  /// the answer would (task 342), not what it showed before.
+  /// Code says the job is gone, with nothing shown before it: the centre
+  /// shows the session's project, as the answer would (task 637).
   testWidgets('a console that ends while «Удалить» deletes its job leaves '
       'the project in the centre', (tester) async {
     final gate = Completer<void>();
@@ -6071,7 +6411,7 @@ void main() {
     Directory(worktree).createSync(recursive: true);
     File('$worktree/.git').writeAsStringSync('gitdir: $admin\n');
     // Two open tasks, and an epic, which is none.
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     helper.reply('tracker_list', {
       'project': project,
       'exists': true,
@@ -6307,11 +6647,16 @@ void main() {
 
     void listed() => helper.reply('tracker_list', made());
 
-    Future<WindowCase> open(WidgetTester tester, {WindowLayout? layout}) async {
+    Future<WindowCase> open(
+      WidgetTester tester, {
+      WindowLayout? layout,
+      SaqlumeFolderUntracker? untrack,
+    }) async {
       final opened = await openWindow(
         tester,
         helper,
         size: const Size(1400, 1600),
+        untrack: untrack,
         layout: (layout ?? WindowLayout.initial).showing(
           DashboardSection.overview,
           job: '975e0f1b',
@@ -6328,54 +6673,182 @@ void main() {
 
     Finder refusal() => find.byKey(const Key('tracker-tab-import-refused'));
 
-    for (final tab in [PanelTab.tracker, PanelTab.routines]) {
-      testWidgets('${tab.name}: the words and the button, not a block, till '
-          'the tracker is made, and again once it is deleted', (tester) async {
-        final opened = await open(tester);
-        await hostSays(tester, 'toggleTab', {'tab': tab.name});
-        final start = find.byKey(const Key('tracker-tab-start'));
-        void bare() {
-          expect(find.text(words.trackerWorkingNoTracker), findsOneWidget);
-          expect(start, findsOneWidget);
-          expect(find.text(words.compactTabEmpty), findsNothing);
-          for (final kind in WindowLayout.initial.blocksOf(tab)) {
-            expect(
-              blockOn('window-right', kind),
-              findsNothing,
-              reason: '$kind',
-            );
-          }
-        }
-
-        await settleIo(
-          tester,
-          () => tester.widget<ButtonStyleButton>(start).enabled,
-        );
-        bare();
-
-        Directory('$project/.tracker').createSync();
-        listed();
-        helper.reply('tracker_change', made());
-        await tester.tap(start);
-        await tester.pumpAndSettle();
-        expect(find.byType(TrackerTabOffer), findsNothing);
+    testWidgets('tracker: the words and the button, not a block, till '
+        'the tracker is made, and again once it is deleted', (tester) async {
+      const tab = PanelTab.tracker;
+      final opened = await open(tester);
+      await hostSays(tester, 'toggleTab', {'tab': tab.name});
+      final start = find.byKey(const Key('tracker-tab-start'));
+      void bare() {
+        expect(find.text(words.trackerWorkingNoTracker), findsOneWidget);
+        expect(start, findsOneWidget);
+        expect(find.text(words.compactTabEmpty), findsNothing);
         for (final kind in WindowLayout.initial.blocksOf(tab)) {
-          expect(
-            blockOn('window-right', kind),
-            findsOneWidget,
-            reason: '$kind',
-          );
+          expect(blockOn('window-right', kind), findsNothing, reason: '$kind');
         }
-        expect(refusal(), findsNothing);
+      }
 
-        Directory('$project/.tracker').deleteSync();
-        await hostSays(tester, 'removeTracker', {});
-        await tester.tap(find.byKey(const Key('remove-tracker-confirm')));
-        await tester.pumpAndSettle();
-        bare();
-        await opened.consoles.conductor.releaseAll();
-      });
+      await settleIo(
+        tester,
+        () => tester.widget<ButtonStyleButton>(start).enabled,
+      );
+      bare();
 
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
+      listed();
+      helper.reply('tracker_change', made());
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(find.byType(TrackerTabOffer), findsNothing);
+      for (final kind in WindowLayout.initial.blocksOf(tab)) {
+        expect(blockOn('window-right', kind), findsOneWidget, reason: '$kind');
+      }
+      expect(refusal(), findsNothing);
+
+      Directory('$project/.saqlume/tracker').deleteSync();
+      await hostSays(tester, 'removeTracker', {});
+      await tester.tap(find.byKey(const Key('remove-tracker-confirm')));
+      await tester.pumpAndSettle();
+      bare();
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    // «трекер отдельной кнопкой, сценарии разреши без трекера» (the owner,
+    // 2026-12-30, task 616).
+    testWidgets('routines: the words and the button of a new one, till a '
+        'session makes the first, with no tracker', (tester) async {
+      final opened = await open(tester);
+      await hostSays(tester, 'toggleTab', {'tab': 'routines'});
+      final add = find.byKey(const Key('routines-tab-new'));
+      expect(find.byType(RoutinesTabOffer), findsOneWidget);
+      expect(find.text(words.trackerRoutineNone), findsOneWidget);
+      expect(find.text(words.routinesTabSays), findsOneWidget);
+      expect(find.text(words.trackerWorkingNoTracker), findsNothing);
+      expect(
+        blockOn('window-right', CompactBlockKind.trackerRoutineManual),
+        findsNothing,
+      );
+
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(
+        opened.window.layout.fileTabs.values.expand((tabs) => tabs.files),
+        contains(
+          predicate<String>(
+            (path) => trackerNewTabOf(path)?.routine == RoutineKind.manual,
+          ),
+        ),
+      );
+      expect(
+        helper.requests.where((request) => request.type == 'tracker_change'),
+        isEmpty,
+        reason: 'no tracker is made',
+      );
+
+      Directory('$project/.saqlume/routines/mail').createSync(recursive: true);
+      helper
+        ..reply('tracker_list', {
+          ...made(),
+          'exists': false,
+          'routine_archive': [
+            {'key': 'mail', 'title': 'Mail', 'status': 'done'},
+          ],
+        })
+        ..publish(
+          snapshotJson()
+            ..['trackers'] = [
+              {'project': project, 'revision': 1},
+            ],
+        );
+      await tester.pumpAndSettle();
+      expect(find.byType(RoutinesTabOffer), findsNothing);
+      expect(
+        blockOn('window-right', CompactBlockKind.trackerRoutineManual),
+        findsOneWidget,
+      );
+      await hostSays(tester, 'toggleTab', {'tab': 'tracker'});
+      expect(find.byType(TrackerTabOffer), findsOneWidget);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    // The review of task 616, findings 5 and 7: with no tracker the Backlog
+    // is not there to say it.
+    testWidgets('its folder in the git of the project is said over the tabs, '
+        'with the button that takes it out', (tester) async {
+      Directory('$project/.saqlume/routines/mail').createSync(recursive: true);
+      Map<String, Object?> list(String git, {bool seen = false}) => {
+        ...made(),
+        'exists': false,
+        'git': git,
+        'seen_by_git': seen,
+        'routine_archive': [
+          {'key': 'mail', 'title': 'Mail', 'status': 'done'},
+        ],
+      };
+      helper.reply('tracker_list', list('in_project_git'));
+      final asked = <String>[];
+      var goes = false;
+      final opened = await open(
+        tester,
+        untrack: (project) async {
+          asked.add(project);
+          return goes;
+        },
+      );
+      final untrack = find.byKey(const Key('tracker-untrack'));
+      for (final tab in [
+        PanelTab.queues,
+        PanelTab.tracker,
+        PanelTab.routines,
+      ]) {
+        await hostSays(tester, 'toggleTab', {'tab': tab.name});
+        await settleIo(tester, () => untrack.evaluate().isNotEmpty);
+        expect(untrack, findsOneWidget, reason: tab.name);
+        expect(find.text(words.trackerInProjectGit), findsOneWidget);
+      }
+
+      await tester.tap(untrack);
+      await tester.pumpAndSettle();
+      expect(find.text(words.trackerUntrackFailed), findsOneWidget);
+
+      goes = true;
+      helper.reply('tracker_list', list('ok', seen: true));
+      await tester.tap(untrack);
+      await settleIo(tester, () => untrack.evaluate().isEmpty);
+      await tester.pumpAndSettle();
+      expect(asked, [project, project]);
+      expect(find.text(words.saqlumeSeenByGit), findsOneWidget);
+
+      helper
+        ..reply('tracker_list', list('ok'))
+        ..publish(
+          snapshotJson()
+            ..['trackers'] = [
+              {'project': project, 'revision': 2},
+            ],
+        );
+      await settleIo(
+        tester,
+        () => find.text(words.saqlumeSeenByGit).evaluate().isEmpty,
+      );
+      expect(untrack, findsNothing);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('with a tracker the Backlog says it, once', (tester) async {
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
+      helper.reply('tracker_list', {...made(), 'git': 'in_project_git'});
+      final opened = await open(tester);
+      final untrack = find.byKey(const Key('tracker-untrack'));
+      for (final tab in [PanelTab.tracker, PanelTab.routines]) {
+        await hostSays(tester, 'toggleTab', {'tab': tab.name});
+        await settleIo(tester, () => untrack.evaluate().isNotEmpty);
+        expect(untrack, findsOneWidget, reason: tab.name);
+      }
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    for (final tab in [PanelTab.tracker, PanelTab.routines]) {
       testWidgets('${tab.name}: a block carried to it is on its home tab', (
         tester,
       ) async {
@@ -6480,7 +6953,7 @@ void main() {
                 ),
         );
         if (tall != null) opened.window.setTall(tab, tall);
-        await hostSays(tester, 'toggleTab', {'tab': tab.name});
+        await hostSays(tester, 'toggleTab', {'tab': tracker.name});
         final start = find.byKey(const Key('tracker-tab-start'));
         await settleIo(
           tester,
@@ -6490,7 +6963,7 @@ void main() {
               start.evaluate().isNotEmpty &&
               tester.widget<ButtonStyleButton>(start).enabled,
         );
-        Directory('$project/.tracker').createSync();
+        Directory('$project/.saqlume/tracker').createSync(recursive: true);
         listed();
         helper
           ..reply('tracker_change', made())
@@ -6506,321 +6979,14 @@ void main() {
           () => find.byType(TrackerTabOffer).evaluate().isEmpty,
         );
         await tester.pumpAndSettle();
+        if (tab != tracker) {
+          await hostSays(tester, 'toggleTab', {'tab': tab.name});
+          await tester.pumpAndSettle();
+        }
         expect(refusal(), line ? findsOneWidget : findsNothing);
         await opened.consoles.conductor.releaseAll();
       });
     }
-  });
-
-  /// The offer to keep `.tracker` out of git stood in the Backlog alone, and
-  /// a project new to the window has it folded where the owner once folded To
-  /// Do: «предложения занести трекер в .gitignore не было» (the owner,
-  /// 2026-12-30, task 631).
-  group('the offer of .gitignore for a tracker', () {
-    const backlog = CompactBlockKind.trackerBacklog;
-    const tracker = PanelTab.tracker;
-    const routines = PanelTab.routines;
-    final offer = find.byKey(const Key('git-ignore-offer'));
-    final inBacklog = find.descendant(
-      of: blockOn('window-right', backlog),
-      matching: offer,
-    );
-    late String project;
-
-    /// What `git status` says of `.tracker`.
-    late String said;
-
-    setUp(() {
-      final root = Directory.systemTemp.createTempSync('window_git_ignore');
-      addTearDown(() => root.deleteSync(recursive: true));
-      project = root.resolveSymbolicLinksSync();
-      said = '?? .tracker/\n';
-    });
-
-    Future<WindowCase> open(
-      WidgetTester tester, {
-      PanelTab tab = tracker,
-      WindowLayout? layout,
-      List<String>? folded,
-      bool made = true,
-      bool git = true,
-    }) async {
-      if (made) Directory('$project/.tracker').createSync();
-      helper.reply('tracker_list', {
-        'project': project,
-        'exists': made,
-        'revision': 1,
-        'git': 'ok',
-        'items': <Object?>[],
-        'aliases': <String, Object?>{},
-        'notes': null,
-      });
-      final opened = await openWindow(
-        tester,
-        helper,
-        size: const Size(1400, 1600),
-        layout: (layout ?? WindowLayout.initial).showing(
-          DashboardSection.overview,
-          job: '975e0f1b',
-        ),
-        snapshot: snapshotJson(settings: settingsJson(compactFolded: folded)),
-        world: FakeConsoleWorld()
-          ..folders['975e0f1b'] = project
-          ..leavesOnWrite = {'\x1a'},
-        gitIgnore: GitIgnoreOffers(
-          findGit: () => git ? 'git' : null,
-          runner: (_) =>
-              (arguments, {required folder}) async => ProcessResult(
-                0,
-                0,
-                arguments.first == 'rev-parse' ? '$project\n\n' : said,
-                '',
-              ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(opened.shownProject.project, project);
-      await hostSays(tester, 'toggleTab', {'tab': tab.name});
-      return opened;
-    }
-
-    WindowLayout carried(PanelTab tab) => WindowLayout.initial.carriedToTab(
-      backlog,
-      tab,
-      beside: tab == tracker ? CompactBlockKind.trackerWorking : null,
-    );
-
-    testWidgets('stands in the Backlog while it is open, and over the blocks '
-        'while it is folded', (tester) async {
-      final opened = await open(tester);
-      expect(inBacklog, findsOneWidget);
-      expect(offer, findsOneWidget);
-
-      opened.window.setBlockShut(backlog, shut: true);
-      await tester.pumpAndSettle();
-      expect(inBacklog, findsNothing);
-      expect(offer, findsOneWidget);
-      expect(
-        tester.getBottomLeft(offer).dy,
-        lessThanOrEqualTo(
-          tester
-              .getTopLeft(
-                blockOn(
-                  'window-right',
-                  opened.window.layout.blocksOf(tracker).first,
-                ),
-              )
-              .dy,
-        ),
-      );
-
-      opened.window.setBlockShut(backlog, shut: false);
-      await tester.pumpAndSettle();
-      expect(inBacklog, findsOneWidget);
-      expect(offer, findsOneWidget);
-      await opened.consoles.conductor.releaseAll();
-    });
-
-    testWidgets('is there in a project new to the window, the Backlog folded '
-        'by the old fold of To Do', (tester) async {
-      final opened = await open(tester, folded: ['block:todo']);
-      expect(inBacklog, findsNothing);
-      expect(offer, findsOneWidget);
-      await opened.consoles.conductor.releaseAll();
-    });
-
-    for (final (where, tab, layout, tall, inside) in [
-      (
-        'under a block over the whole tab',
-        tracker,
-        carried(tracker),
-        CompactBlockKind.trackerArchive,
-        false,
-      ),
-      (
-        'with the Backlog on the left',
-        tracker,
-        WindowLayout.initial.carriedToLeft(backlog),
-        null,
-        false,
-      ),
-      ('on the Routines tab', routines, carried(tracker), null, false),
-      (
-        'on the Routines tab with the Backlog there',
-        routines,
-        carried(routines),
-        null,
-        true,
-      ),
-    ]) {
-      testWidgets('$where: ${inside ? 'in the Backlog' : 'over the blocks'}', (
-        tester,
-      ) async {
-        final opened = await open(tester, tab: tab, layout: layout);
-        if (tall != null) {
-          opened.window.setTall(tab, tall);
-          await tester.pumpAndSettle();
-        }
-        final right = find.descendant(
-          of: find.byKey(const Key('window-right')),
-          matching: offer,
-        );
-        expect(right, findsOneWidget);
-        expect(inBacklog, inside ? findsOneWidget : findsNothing);
-        await opened.consoles.conductor.releaseAll();
-      });
-    }
-
-    // A block that comes and goes ([blockShows]) keeps its name for the tall
-    // one while it is gone, and the panel then draws the rest as they stood
-    // (the review of task 631, findings 1 and 2).
-    group('the device queues beside the Backlog, and then gone', () {
-      const devices = CompactBlockKind.deviceQueues;
-
-      Map<String, Object?> waited({List<String>? folded}) =>
-          snapshotJson(settings: settingsJson(compactFolded: folded))
-            ..['device_queues'] = [
-              {
-                'device': 'R5CT',
-                'platform': 'android',
-                'off': false,
-                'waiting': <Object?>[],
-              },
-            ];
-
-      testWidgets('tall themselves, the Backlog open: once, in it', (
-        tester,
-      ) async {
-        final opened = await open(
-          tester,
-          layout: WindowLayout.initial.carriedToTab(devices, tracker),
-        );
-        opened.window.setTall(tracker, devices);
-        helper.publish(waited());
-        await tester.pumpAndSettle();
-        expect(blockOn('window-right', devices), findsOneWidget);
-        expect(inBacklog, findsNothing);
-        expect(offer, findsOneWidget);
-
-        helper.publish(snapshotJson());
-        await tester.pumpAndSettle();
-        expect(blockOn('window-right', devices), findsNothing);
-        expect(inBacklog, findsOneWidget);
-        expect(offer, findsOneWidget);
-        await opened.consoles.conductor.releaseAll();
-      });
-
-      testWidgets('the folded Backlog tall and then alone: over it', (
-        tester,
-      ) async {
-        const folded = ['block:todo'];
-        var layout = WindowLayout.initial.carriedToTab(devices, tracker);
-        for (final kind in WindowLayout.initial.blocksOf(tracker)) {
-          if (kind != backlog) layout = layout.carriedToLeft(kind);
-        }
-        final opened = await open(tester, layout: layout, folded: folded);
-        opened.window.setTall(tracker, backlog);
-        helper.publish(waited(folded: folded));
-        await tester.pumpAndSettle();
-        expect(opened.window.layout.blocksOf(tracker), {backlog, devices});
-        expect(inBacklog, findsOneWidget);
-        expect(offer, findsOneWidget);
-
-        helper.publish(
-          snapshotJson(settings: settingsJson(compactFolded: folded)),
-        );
-        await tester.pumpAndSettle();
-        expect(inBacklog, findsNothing);
-        expect(offer, findsOneWidget);
-        await opened.consoles.conductor.releaseAll();
-      });
-    });
-
-    // Its own word builds it: the device queues above, gone.
-    testWidgets('over the blocks no other word of the helper builds it', (
-      tester,
-    ) async {
-      final opened = await open(tester, folded: ['block:todo']);
-      expect(offer, findsOneWidget);
-      final rebuilds = Rebuilds.watch();
-      var told = 0;
-      void count() => told++;
-      opened.controller.addListener(count);
-      addTearDown(() => opened.controller.removeListener(count));
-      final later = DateTime.parse(fixedCapturedAt)
-          .add(const Duration(seconds: 5))
-          .toIso8601String();
-      helper.publish(
-        snapshotJson(
-          capturedAt: later,
-          settings: settingsJson(compactFolded: ['block:todo']),
-          topConsumers: [topConsumerJson()],
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(told, greaterThan(0));
-      expect(rebuilds[GitIgnoreLine], 0);
-      expect(offer, findsOneWidget);
-      await opened.consoles.conductor.releaseAll();
-    });
-
-    testWidgets('no git, no offer', (tester) async {
-      final opened = await open(tester, folded: ['block:todo'], git: false);
-      expect(find.byType(TrackerTabOffer), findsNothing);
-      expect(offer, findsNothing);
-      await opened.consoles.conductor.releaseAll();
-    });
-
-    testWidgets('over the blocks it writes the line and goes', (tester) async {
-      final opened = await open(tester, folded: ['block:todo']);
-      said = '!! .tracker/\n';
-      await tester.tap(find.byKey(const Key('git-ignore-add')));
-      await settleIo(tester, () => offer.evaluate().isEmpty);
-      await tester.pumpAndSettle();
-      expect(File('$project/.gitignore').readAsStringSync(), '/.tracker\n');
-      opened.window.setBlockShut(backlog, shut: false);
-      await tester.pumpAndSettle();
-      expect(offer, findsNothing);
-      await opened.consoles.conductor.releaseAll();
-    });
-
-    testWidgets('over the blocks it says a file that could not be written', (
-      tester,
-    ) async {
-      Directory('$project/.gitignore').createSync();
-      final opened = await open(tester, folded: ['block:todo']);
-      final failed = find.text('.gitignore could not be written for .tracker');
-      await tester.tap(find.byKey(const Key('git-ignore-add')));
-      await settleIo(tester, () => failed.evaluate().isNotEmpty);
-      expect(failed, findsOneWidget);
-      expect(inBacklog, findsNothing);
-      await opened.consoles.conductor.releaseAll();
-    });
-
-    testWidgets('«Don\'t offer» takes it from both places', (tester) async {
-      final opened = await open(tester, folded: ['block:todo']);
-      await tester.tap(find.byKey(const Key('git-ignore-dismiss')));
-      await tester.pumpAndSettle();
-      expect(offer, findsNothing);
-      opened.window.setBlockShut(backlog, shut: false);
-      await tester.pumpAndSettle();
-      expect(offer, findsNothing);
-      await opened.consoles.conductor.releaseAll();
-    });
-
-    testWidgets('no tracker, no offer', (tester) async {
-      final opened = await open(tester, folded: ['block:todo'], made: false);
-      expect(find.byType(TrackerTabOffer), findsOneWidget);
-      expect(offer, findsNothing);
-      await opened.consoles.conductor.releaseAll();
-    });
-
-    testWidgets('.tracker ignored already, no offer', (tester) async {
-      said = '!! .tracker/\n';
-      final opened = await open(tester, folded: ['block:todo']);
-      expect(offer, findsNothing);
-      await opened.consoles.conductor.releaseAll();
-    });
   });
 
   /// «тоже самое надо сделать с вкладкой Git» (the owner, 2026-12-27, task
@@ -6983,7 +7149,7 @@ void main() {
     addTearDown(() => root.deleteSync(recursive: true));
     final project = root.resolveSymbolicLinksSync();
     final name = project.split('/').last;
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     helper.reply('tracker_list', {
       'project': project,
       'exists': true,
@@ -7038,12 +7204,12 @@ void main() {
 
     host.worksAgain('trashTracker');
     await hostSays(tester, 'removeTracker', {});
-    Directory('$project/.tracker').deleteSync();
+    Directory('$project/.saqlume/tracker').deleteSync();
     await tester.tap(find.byKey(const Key('remove-tracker-confirm')));
     await tester.pumpAndSettle();
     expect(told('trashTracker', 'folder'), [
-      '$project/.tracker',
-      '$project/.tracker',
+      '$project/.saqlume/tracker',
+      '$project/.saqlume/tracker',
     ]);
     expect(told('setTrackerMenu', 'title').last, isNull);
 
@@ -7065,7 +7231,7 @@ void main() {
     final root = Directory.systemTemp.createTempSync('window_tracker_new');
     addTearDown(() => root.deleteSync(recursive: true));
     final project = root.resolveSymbolicLinksSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     helper.reply('tracker_list', {
       'project': project,
       'exists': true,
@@ -10476,8 +10642,8 @@ void main() {
 
     /// «Удалить» on the row of the codex window (task 342): its terminal
     /// closes however codex ended — the stop's signal ends it with 130 — and
-    /// the centre on it shows the session's project, or the tracker's tab of
-    /// its row at the tab's place, whether codex ends before the helper says
+    /// the centre on it shows what stood there before (task 637), or the
+    /// tracker's tab of its row at the tab's place, whether codex ends before the helper says
     /// it stopped or after. Out of sight, the centre stays where it is.
     /// Its work over, «End it» under its Conversation does the same with no
     /// question of its own (task 583).
@@ -10493,7 +10659,7 @@ void main() {
           'and leaves ${tab
               ? 'its tab'
               : inCentre
-              ? 'its project'
+              ? 'what was before it'
               : 'the centre'}', (tester) async {
         const id = 'process-codex-502-61-1';
         const thread = '01a174fc-989c-7ec3-8e47-77cae6358bc1';
@@ -10629,7 +10795,8 @@ void main() {
             task,
           );
         } else if (inCentre) {
-          expect(controller.centreProject, folder);
+          expect(controller.centreProject, isNull);
+          expect(controller.section, DashboardSection.overview);
         } else {
           expect(controller.centreProject, isNull);
           expect(controller.section, DashboardSection.settings);
@@ -10640,12 +10807,101 @@ void main() {
       });
     }
 
+    // The review of task 637: codex saves no conversation before its name or
+    // first turn, and the stop's 130 left a bare shell in the centre.
+    for (final late in [false, true]) {
+      testWidgets('deleting a codex window with no conversation yet, codex '
+          'ending ${late ? 'after' : 'before'} the answer, closes its '
+          'terminal and goes back', (tester) async {
+        const id = 'process-codex-502-61-1';
+        final it = await launchCodex(tester);
+        final controller = it.opened.controller;
+        final conductor = it.opened.consoles.conductor;
+        runCodex(it.pty);
+        helper
+          ..reply('prepare_stop', {
+            'id': 'challenge-1',
+            'state': 'ready',
+            'reason': null,
+            'channel': 'local',
+            'operation': 'graceful',
+            'summary': {'process_count': 1, 'resident_bytes': 1024},
+            'expires_at': '2026-08-24T09:01:00.000Z',
+          })
+          ..reply('confirm_stop', {
+            'id': 'result-1',
+            'operation': 'graceful',
+            'state': 'completed',
+            'reason': null,
+            'exited': [
+              {'pid': 4242, 'start_time': 1, 'uid': 501},
+            ],
+            'remaining': <Object?>[],
+            'exclusions': <Object?>[],
+            'signal_attempts': <Object?>[],
+          })
+          ..reply('set_session_tracking', {})
+          ..hold('confirm_stop');
+        helper.publish(
+          snapshotJson(
+            agents: [
+              agentSessionJson(
+                id: id,
+                vendor: 'codex',
+                name: 'bubble',
+                cwd: '~/work/panel',
+                tty: it.terminal.shell.tty,
+                own: true,
+                state: 'waitingInput',
+              ),
+            ],
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        expect(controller.centreTerminal, it.terminal.id);
+
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(
+          tester.getCenter(inside('window-left', find.text('bubble'))),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('row-remove-$id')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(FilledButton).last);
+        await tester.pumpAndSettle();
+        Future<void> codexEnds() async {
+          it.pty.say('\x1b]133;D;130\x07\x1b]133;A\x07% \x1b]133;B\x07');
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        if (!late) await codexEnds();
+        helper.letGo('confirm_stop');
+        await tester.pumpAndSettle();
+        if (late) await codexEnds();
+        helper.publish(snapshotJson());
+        await tester.pumpAndSettle();
+
+        expect(it.opened.consoles.world.removedThreads, isEmpty);
+        expect(conductor.shellTerminals, isEmpty);
+        expect(controller.centreTerminal, isNull);
+        expect(controller.centreProject, isNull);
+        expect(controller.section, DashboardSection.overview);
+        expect(controller.holdsCodexWindow(it.terminal.shell.tty), isFalse);
+        await tester.pump(const Duration(seconds: 3));
+        await conductor.releaseAll();
+      });
+    }
+
     // The review of task 583, finding 3: its row is the conversation's own
     // still, with no tty, and the terminal opened from it stayed.
     for (final leaves in [false, true]) {
       testWidgets('ending a conversation just opened, its window not seen '
           'yet${leaves ? ', codex leaving meanwhile' : ''}, closes its '
-          'terminal and leaves its project', (tester) async {
+          'terminal and goes back', (tester) async {
         const thread = '01a174fc-989c-7ec3-8e47-77cae6358bc1';
         const folder = '~/work/panel';
         Map<String, Object?> snapshot() => snapshotJson(
@@ -10744,7 +11000,8 @@ void main() {
 
         expect(conductor.shellTerminals, isEmpty);
         expect(controller.centreTerminal, isNull);
-        expect(controller.centreProject, folder);
+        expect(controller.centreProject, isNull);
+        expect(controller.section, DashboardSection.overview);
         expect(controller.holdsCodexWindow(terminal.shell.tty), isFalse);
         await tester.pump(const Duration(seconds: 3));
         await conductor.releaseAll();
@@ -11304,7 +11561,7 @@ void main() {
   ) async {
     final room = Directory.systemTemp.createTempSync('saqlume-project');
     addTearDown(() => room.deleteSync(recursive: true));
-    Directory('${room.path}/.tracker').createSync();
+    Directory('${room.path}/.saqlume/tracker').createSync(recursive: true);
     final folder = room.path;
     helper.reply('tracker_list', {
       'project': folder,

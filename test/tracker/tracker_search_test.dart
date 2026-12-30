@@ -33,6 +33,51 @@ void main() {
     }
   });
 
+  // Task 638: a session wrote a merge request's address, and the row had no
+  // room left for the title.
+  test('an address of a declared link is shown as its number', () {
+    final shown = fixture['shown']! as List<Object?>;
+    expect(shown, isNotEmpty);
+    for (final one in shown.cast<Map<String, Object?>>()) {
+      final field = fields.firstWhere((field) => field.key == one['key']);
+      final value = one['value']! as String;
+      final words = trackerFieldShown(
+        field,
+        trackerFieldReading(field, value)!,
+        locale: 'ru',
+        today: DateTime(2026, 12, 30),
+      );
+      expect(words, one['shown'], reason: value);
+      expect(
+        [for (final link in trackerFieldLinks(field, words)) link.address],
+        [for (final link in trackerFieldLinks(field, value)) link.address],
+        reason: 'the same pages open: $value',
+      );
+    }
+  });
+
+  test('an address whose number would open another page stays whole', () {
+    final field = TrackerTypeFieldDecl.fromJson({
+      'key': 'x',
+      'kind': 'text',
+      'links': [
+        {'pattern': '!{n}', 'address': 'https://git.example/a/{n}'},
+        {'pattern': '!{n}', 'address': 'https://git.example/b/{n}'},
+        {'pattern': 'c{n}', 'address': 'https://git.example/{n}/c/{n}'},
+      ],
+    })!;
+    String shown(String value) => trackerFieldShown(
+      field,
+      TrackerFieldText(value),
+      locale: 'ru',
+      today: DateTime(2026, 12, 30),
+    );
+    expect(shown('https://git.example/a/1'), '!1');
+    expect(shown('https://git.example/b/1'), 'https://git.example/b/1');
+    expect(shown('https://git.example/7/c/7'), 'c7');
+    expect(shown('https://git.example/7/c/8'), 'https://git.example/7/c/8');
+  });
+
   List<String> links(String key, String value) {
     final field = fields.firstWhere((field) => field.key == key);
     return [

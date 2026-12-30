@@ -1159,8 +1159,8 @@ final class TrackerSleepingHolderTests: XCTestCase {
     /// wait 1; its file.
     static func onTheLastStage(_ project: String, _ running: RunningDaemon) throws -> String {
         let folder = try XCTUnwrap(
-            try FileManager.default.contentsOfDirectory(atPath: project + "/.tracker").first { $0.hasPrefix("1-") })
-        let path = project + "/.tracker/" + folder + "/task.md"
+            try FileManager.default.contentsOfDirectory(atPath: project + "/.saqlume/tracker").first { $0.hasPrefix("1-") })
+        let path = project + "/.saqlume/tracker/" + folder + "/task.md"
         let text = try String(contentsOfFile: path, encoding: .utf8)
         XCTAssertTrue(text.contains("status: working\n"), text)
         try text.replacingOccurrences(

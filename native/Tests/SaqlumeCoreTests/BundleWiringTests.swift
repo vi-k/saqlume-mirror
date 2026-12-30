@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
 
+@testable import SaqlumeCore
+
 final class BundleWiringTests: XCTestCase {
     func testLaunchAgentUsesBundleProgramAndRestartsOnlyAfterFailure() throws {
         let data = try Data(contentsOf: repositoryRoot
@@ -62,8 +64,8 @@ final class BundleWiringTests: XCTestCase {
         XCTAssertTrue(script.contains("/usr/bin/codesign \"${CODESIGN_FLAGS[@]}\" \"${CONTENTS_DIR}/Resources/bin/saqlume-run\""))
         XCTAssertTrue(script.contains("\"${CONTENTS_DIR}/Resources/bin/saqlume-mcp\" \"${CONTENTS_DIR}/Resources/bin/saqlume-run\""), "chmod")
         XCTAssertTrue(script.contains("${CONTENTS_DIR}/Library/LaunchAgents/com.saqlume.Saqlume.helper.plist"))
-        // The grant script has to reach the bundle: the archive a receiver gets
-        // is the app and three READMEs, with no `scripts/` anywhere in it, and
+        // The grant script has to reach the bundle: the image people
+        // download holds the app alone, with no `scripts/` anywhere in it, and
         // without the grant the closed-lid hold stays fragile with nothing the
         // owner can do about it.
         XCTAssertTrue(script.contains("${CONTENTS_DIR}/Resources/install-lid-grant.sh"))
@@ -171,20 +173,17 @@ final class BundleWiringTests: XCTestCase {
         XCTAssertTrue(package.contains(".executableTarget(name: \"SaqlumeRun\", dependencies: [\"SaqlumeCore\"])"))
     }
 
-    /// The key names where releases are published, and nothing is published yet.
-    /// It used to name `saqlume/saqlume`, a repository that does not exist, so
-    /// every check reached GitHub only to be told 404 — a sentence the owner
-    /// reads as a defect rather than as the truth about a private project. The
-    /// absence is now the fact the code reads, in release as in debug: the build
-    /// reports that it has no feed. Release used to refuse the check outright,
-    /// and what the receiver got for it was the helper's English sentence about
-    /// a missing plist key — see `LiveHelperDaemon`.
-    func testTheBundleNamesNoReleaseFeedWhileThereAreNoReleases() throws {
+    /// Where a shipped build asks about new releases. Helpers already out ask
+    /// here for as long as they live: a change of it is a move of the mirror,
+    /// not an edit.
+    func testTheBundleNamesTheMirrorsReleases() throws {
         let data = try Data(contentsOf: repositoryRoot.appendingPathComponent("macos/Runner/Info.plist"))
         let plist = try XCTUnwrap(
             PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         )
-        XCTAssertNil(plist["SaqlumeReleaseFeedURL"])
+        let address = "https://api.github.com/repos/vi-k/saqlume-mirror/releases/latest"
+        XCTAssertEqual(plist[BundleReleaseFeed.infoDictionaryKey] as? String, address)
+        XCTAssertEqual(BundleReleaseFeed.saqlume.absoluteString, address)
     }
 
     private var repositoryRoot: URL {

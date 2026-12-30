@@ -1,7 +1,7 @@
 import Foundation
 
 /// The other repositories of a project (task 469): a heading of its own
-/// `.tracker/workflow.md`, `# Repositories` (or `# Репозитории`), and a list
+/// `.saqlume/tracker/workflow.md`, `# Repositories` (or `# Репозитории`), and a list
 /// under it, a repository a line: `- ../api {main: develop}`. A task done in
 /// a working copy of one of them is reviewed and shown as one done in the
 /// project's own. The design is

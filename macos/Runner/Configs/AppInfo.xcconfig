@@ -16,6 +16,11 @@ PRODUCT_COPYRIGHT = Copyright © 2026 com.saqlume. All rights reserved.
 // Signed to run locally unless the file below names an identity.
 CODE_SIGN_STYLE = Automatic
 
+// What the Release app may do. Named here so that scripts/release_mac.sh can
+// give the app alone Runner/DeveloperID.entitlements: CODE_SIGN_ENTITLEMENTS
+// given to a build lands on every target, the plugins too.
+SAQLUME_RELEASE_ENTITLEMENTS = Runner/Release.entitlements
+
 // The signing identity, when this Mac has one: a file of its own, out of git.
 // macOS ties Screen Recording, the helper's launch constraint and the keychain
 // to the signature; an ad-hoc one changes with every build and loses them all.

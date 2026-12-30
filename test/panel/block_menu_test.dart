@@ -274,7 +274,10 @@ void main() {
     expect(
       places(
         PanelTab.health,
-        WindowLayout.initial.atPlace('/a', missing: {TabNeed.tracker}),
+        WindowLayout.initial.atPlace(
+          '/a',
+          missing: {TabNeed.tracker, TabNeed.routines},
+        ),
       ),
       [null, PanelTab.explorer, PanelTab.source, PanelTab.queues],
       reason: 'nor the Tracker and the Routines with no tracker',

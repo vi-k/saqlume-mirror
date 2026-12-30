@@ -4,11 +4,11 @@ import Foundation
 /// row a closed routine with the commit that holds its folder, as the
 /// archive of tasks keeps a task — apart from it, by key.
 extension TrackerDesk {
-    /// The archive of routines in `.tracker/` at [root]: empty when its file
+    /// The archive of [project]'s routines: empty when its file
     /// is not there; nil when it does not read, which refuses every change
     /// that writes it.
-    static func readRoutineArchive(root: String) -> RoutineArchive? {
-        let path = (root as NSString).appendingPathComponent(RoutineArchive.path)
+    static func readRoutineArchive(project: String) -> RoutineArchive? {
+        let path = SaqlumeFolder.path(of: RoutineArchive.path, in: project)
         guard let data = FileManager.default.contents(atPath: path) else {
             var info = stat()
             return lstat(path, &info) != 0 && errno == ENOENT ? .empty : nil
@@ -41,13 +41,14 @@ extension TrackerDesk {
             throw TrackerRefusal.writeFailed("routine @\(key) is in the archive already")
         }
         let snapshot = try historyCommit("Close routine @\(key): \(item.title)")
-        guard (try? TrackerHistory.isClean(root, path: item.folder)) == true else {
+        guard (try? TrackerHistory.isClean(history, path: Self.inHistory(item.folder))) == true else {
             Self.log.error("Routine @\(key, privacy: .public) stays live, out of the archive for now: its folder changed")
             return
         }
         var row = RoutineArchiveRow(
             key: key, title: item.title, status: routine.status == .dropped ? .dropped : .done,
-            created: item.created, closed: item.closed, commit: snapshot, path: item.folder)
+            created: item.created, closed: item.closed, commit: snapshot,
+            path: Self.inHistory(item.folder))
         row.once = routine.rule?.hasPrefix("once ") == true
         row.manual = routine.rule == RoutineRule.manualWord
         let updated = archive.adding([row])
@@ -90,8 +91,8 @@ extension TrackerDesk {
     private func settleRoutineTwin(_ item: TrackerItem, row: RoutineArchiveRow) throws {
         guard let archive = current.routineArchive else { return }
         let closed = item.routine.map { $0.status.isClosed && $0.run == nil } == true
-        if closed, row.path == item.folder,
-            let held = try? TrackerFolderContent.inCommit(root: root, commit: row.commit, folder: row.path),
+        if closed, row.folder == item.folder,
+            let held = try? TrackerFolderContent.inCommit(root: history, commit: row.commit, folder: row.path),
             (try? TrackerFolderContent.onDisk(absolute(item.folder), hashLength: row.commit.count)) == held
         {
             try FileManager.default.removeItem(atPath: absolute(item.folder))
@@ -113,7 +114,13 @@ extension TrackerDesk {
         guard let row = archive.row(key) else { throw TrackerRefusal.notRoutine(key) }
         let target = RoutineScan.folder(of: key)
         guard current.routine(key) == nil, !exists(absolute(target)) else { throw TrackerRefusal.placeTaken(target) }
-        guard TrackerHistory.hasCommit(root, row.commit) else { throw TrackerRefusal.routineSnapshotLost(key) }
+        guard TrackerHistory.hasCommit(history, row.commit) else { throw TrackerRefusal.routineSnapshotLost(key) }
+        let base = absolute(RoutineScan.folderName)
+        if !exists(base) {
+            guard mkdir(base, 0o755) == 0 || errno == EEXIST else {
+                throw TrackerRefusal.writeFailed("could not create \(RoutineScan.folderName)")
+            }
+        }
         let temp = Self.reopenTemporary(key)
         try? FileManager.default.removeItem(atPath: absolute(temp))
         defer { try? FileManager.default.removeItem(atPath: absolute(temp)) }
@@ -125,8 +132,8 @@ extension TrackerDesk {
         try TrackerHistory.unpack(
             commit: row.commit, path: row.path,
             lost: TrackerRefusal.routineSnapshotLost(key),
-            root: root, into: absolute(temp))
-        let folder = temp + "/" + row.path
+            root: history, into: absolute(temp))
+        let folder = temp + "/" + row.path.text
         let former = absolute(folder + "/" + RoutineFormat.formerFile)
         let file = folder + "/" + RoutineFormat.file
         if exists(former), !exists(absolute(file)) {
@@ -135,12 +142,6 @@ extension TrackerDesk {
             }
         }
         try reopenRoutineHeader(file: file, folder: folder)
-        let base = absolute(RoutineScan.folderName)
-        if !exists(base) {
-            guard mkdir(base, 0o755) == 0 || errno == EEXIST else {
-                throw TrackerRefusal.writeFailed("could not create \(RoutineScan.folderName)")
-            }
-        }
         guard Self.renameExclusively(absolute(folder), absolute(target)) else {
             throw TrackerRefusal.placeTaken(target)
         }
@@ -154,8 +155,11 @@ extension TrackerDesk {
         current = scanned()
     }
 
-    /// The temporary folder a reopen of routine [key] unpacks into.
-    static func reopenTemporary(_ key: RoutineKey) -> String { reopenTemporary(0) + "@" + key.value }
+    /// The temporary folder a reopen of routine [key] unpacks into: among
+    /// the routines, for there may be no tracker.
+    static func reopenTemporary(_ key: RoutineKey) -> String {
+        RoutineScan.folderName + "/" + reopenTemporary(0) + "@" + key.value
+    }
 
     private func reopenRoutineHeader(file: String, folder: String) throws {
         let text = try read(file)

@@ -136,7 +136,7 @@ actor RoutineDesk {
     /// takes the tracker with it, and the task is still there.
     func refresh(project: String) {
         let index = TrackerScan.scan(project: project)
-        guard index.exists else {
+        guard index.hasHome else {
             pointer[project] = nil
             return
         }
@@ -166,13 +166,13 @@ actor RoutineDesk {
     }
 
     private static func history(project: String, folder: String) -> [RoutineRunLine] {
-        let path = project + "/" + TrackerScan.folderName + "/" + folder + "/" + RoutineFormat.runsFile
+        let path = SaqlumeFolder.path(of: folder, in: project) + "/" + RoutineFormat.runsFile
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
         return RoutineFormat.runs(in: text)
     }
 
     private func header(_ project: String, _ entry: RoutineEntry) -> TrackerDocument? {
-        let folder = project + "/" + TrackerScan.folderName + "/" + entry.folder
+        let folder = SaqlumeFolder.path(of: entry.folder, in: project)
         let path = folder + "/" + RoutineFormat.file(in: folder)
         guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
         let doc = TrackerFormat.parse(text)
@@ -201,7 +201,7 @@ actor RoutineDesk {
     }
 
     private func headerWord(_ key: RunKey, routineKey: RoutineKey) -> HeaderWord {
-        guard TrackerScan.exists(project: key.project), !awaitingMove.contains(key.project) else { return .unread }
+        guard TrackerScan.hasHome(project: key.project), !awaitingMove.contains(key.project) else { return .unread }
         guard let entry = pointer[key.project]?[routineKey] else {
             return RoutineScan.holds(routineKey, project: key.project) ? .unread : .other
         }
@@ -231,7 +231,7 @@ actor RoutineDesk {
                 // An order of version 1 no header of a routine names, its
                 // tracker read and its routines moved apart: no routine's.
                 // Unread, or its routines still to move, it waits.
-                if order.number != nil, TrackerScan.exists(project: key.project),
+                if order.number != nil, TrackerScan.hasHome(project: key.project),
                     !awaitingMove.contains(key.project)
                 {
                     await dismiss(order)
@@ -613,7 +613,7 @@ actor RoutineDesk {
                 project: project, owner: .routine(routineKey), id: begin.run.id, command: command,
                 title: pointer[project]?[routineKey]?.title ?? "",
                 state: stateData(project: project, routineKey: routineKey),
-                folder: pointer[project]?[routineKey].map { project + "/" + TrackerScan.folderName + "/" + $0.folder })
+                folder: pointer[project]?[routineKey].map { SaqlumeFolder.path(of: $0.folder, in: project) })
             order.idle = doc.routineWhen == .away && Self.isScheduled(begin.run.by)
             order.runBinary = runBinary
             if let place = doc.routineTerminalPlace {
@@ -857,7 +857,7 @@ actor RoutineDesk {
 
     private func stateData(project: String, routineKey: RoutineKey) -> Data? {
         guard let entry = pointer[project]?[routineKey] else { return nil }
-        let path = project + "/" + TrackerScan.folderName + "/" + entry.folder + "/" + RoutineFormat.stateFile
+        let path = SaqlumeFolder.path(of: entry.folder, in: project) + "/" + RoutineFormat.stateFile
         return FileManager.default.contents(atPath: path)
     }
 

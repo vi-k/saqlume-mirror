@@ -1,6 +1,6 @@
 import Foundation
 
-/// The projects with a tracker the helper knows, as words name their tasks
+/// The projects with a tracker or routines the helper knows, as words name their tasks
 /// (task 527): `tez#41` is the task 41 of the project tez. Read without a
 /// desk, which commits what it finds: a scan of the folder, the numbers of
 /// `archive.jsonl`, and the short name of `workflow.md`. The desks ask it on
@@ -13,13 +13,12 @@ final class TrackerDirectory: @unchecked Sendable {
         fileprivate let stamps: [[Int64]?]
 
         fileprivate init(project: String) {
-            let root = (project as NSString).appendingPathComponent(TrackerScan.folderName) as NSString
             stamps = [
                 "", TrackerScan.lastNumberFile, TrackerArchive.fileName, "workflow.md", RoutineScan.folderName,
                 RoutineArchive.path,
             ].map { name in
                 var info = stat()
-                guard stat(name.isEmpty ? root as String : root.appendingPathComponent(name), &info) == 0 else {
+                guard stat(SaqlumeFolder.path(of: name, in: project), &info) == 0 else {
                     return nil
                 }
                 let time = info.st_mtimespec
@@ -95,7 +94,7 @@ final class TrackerDirectory: @unchecked Sendable {
     ) -> [String: Row?] {
         var found: [String: Row?] = [:]
         for project in projects {
-            guard TrackerScan.exists(project: project) else {
+            guard TrackerScan.hasHome(project: project) else {
                 if known[project] != nil { found[project] = .some(nil) }
                 continue
             }
@@ -112,10 +111,9 @@ final class TrackerDirectory: @unchecked Sendable {
         _ project: String, source: TrackerWorkflowSource, language: AppLanguage.Resolved
     ) -> TrackerNeighbour {
         let index = TrackerScan.scan(project: project)
-        let root = (project as NSString).appendingPathComponent(TrackerScan.folderName)
-        let archive = (root as NSString).appendingPathComponent(TrackerArchive.fileName)
+        let archive = SaqlumeFolder.path(of: TrackerArchive.fileName, in: project)
         let closed = FileManager.default.contents(atPath: archive).flatMap(TrackerArchive.parse)?.rows ?? []
-        let ended = TrackerDesk.readRoutineArchive(root: root)?.rows ?? []
+        let ended = TrackerDesk.readRoutineArchive(project: project)?.rows ?? []
         let short = source.choose(project: URL(fileURLWithPath: project), language: language).sessions?.name
         let folder = folderName(project)
         let names = [short?.precomposedStringWithCanonicalMapping, folder].compactMap { $0 }

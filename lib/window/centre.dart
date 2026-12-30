@@ -121,6 +121,10 @@ import 'window_controller.dart';
 import 'window_layout.dart';
 import 'window_tracker_sessions.dart' show trackerSteps, windowSessionsKnown;
 
+/// What the centre goes back to from a tab closed: [here], another tab of
+/// the same place, and [show] shows it.
+typedef CentreWayBack = ({bool here, void Function() show});
+
 /// The centre of the window: the page the owner opened, or the console of a
 /// background job over it, under the notices that have to be read before any
 /// number on it.
@@ -158,7 +162,15 @@ class CentrePages extends StatefulWidget {
     this.onQuitGo,
     this.bases,
     this.ender,
+    this.wayBack,
   });
+
+  /// Where closing the tab [path] of the row [key], a tracker's item the
+  /// centre shows, goes back to: what was on the screen before it, by the
+  /// window's stack of Control-Tab (task 637). Asked before the tab closes,
+  /// and shown once it has. Null for nowhere, and none in a case without a
+  /// window.
+  final CentreWayBack? Function(String key, String path)? wayBack;
 
   /// Which sessions have finished, for the owner to be asked under their
   /// Conversation whether to end them (task 583); none, none are.
@@ -734,7 +746,24 @@ class _CentrePagesState extends State<CentrePages> {
     }());
   }
 
-  /// Closes the tab [path] of the row [key]. Shown, it leaves shown its
+  /// Closes the tab [path] of the row [key]. A tracker's item shown goes
+  /// back to what was on the screen before it ([CentrePages.wayBack], task
+  /// 637), and the place it leaves for another, or with nothing to go back
+  /// to, shows a neighbour of the tab ([_showNeighbour]), as after a file or
+  /// a task's changes.
+  void _closeTabNow(String key, String path) {
+    final before = widget.window.layout.fileTabs[key];
+    final shown = before != null && before.shown == path;
+    final back = shown && isTrackerTab(path) && !isChangesTab(path)
+        ? widget.wayBack?.call(key, path)
+        : null;
+    widget.window.closeFileTab(key, path);
+    if (!shown) return;
+    if (back == null || !back.here) _showNeighbour(key, path, before);
+    back?.show();
+  }
+
+  /// After the tab [path] of the row [key], shown among [before], closed: its
   /// neighbour on the left as the bar stands ([FileTabsBar.orderOf]: the
   /// epics first, whatever order they were taken in). The first tab after
   /// the items held, which stand beside the console, leaves the console
@@ -742,10 +771,7 @@ class _CentrePagesState extends State<CentrePages> {
   /// tracker's tab the row's Conversation (task 238, requirement 8:
   /// «Показывается соседняя слева, а если её нет — Беседа»), or on a
   /// project's page the tab of its own shown last (task 623).
-  void _closeTabNow(String key, String path) {
-    final before = widget.window.layout.fileTabs[key];
-    widget.window.closeFileTab(key, path);
-    if (before == null || before.shown != path) return;
+  void _showNeighbour(String key, String path, FileTabs before) {
     final order = FileTabsBar.orderOf(before, widget.tracker);
     final at = order.indexOf(path);
     final left = at > 0 ? order[at - 1] : null;
@@ -2195,7 +2221,9 @@ class _CentrePagesState extends State<CentrePages> {
               null => const SizedBox.shrink(),
             },
           ),
-        const _Notices(),
+        _Notices(
+          onAddress: (address) => unawaited(widget.links.open('$address')),
+        ),
         if (controller.runs case final runs?)
           _ConsentRequest(
             runs: runs,
@@ -2955,6 +2983,7 @@ class _CentrePagesState extends State<CentrePages> {
           // edited in the code editor (task 77).
           viewFile: widget.links.viewFile,
           editFile: widget.links.editFile,
+          openAddress: (address) => unawaited(widget.links.open('$address')),
         ),
       ),
     };
@@ -3428,7 +3457,10 @@ String? _lastPart(String? path) =>
 /// helper is gone, that the data is old, that macOS is holding the service, and
 /// what the last command answered.
 class _Notices extends StatelessWidget {
-  const _Notices();
+  const _Notices({required this.onAddress});
+
+  /// Opens the page of a new release in the browser.
+  final ValueChanged<Uri> onAddress;
 
   @override
   Widget build(BuildContext context) {
@@ -3462,6 +3494,9 @@ class _Notices extends StatelessWidget {
         needsApproval:
             controller.helperRegistration ==
             NativeServiceStatus.requiresApproval,
+        asksAboutUpdates: controller.asksAboutUpdates,
+        release: controller.releaseTold,
+        version: controller.updates?.currentVersion,
       ),
     );
     final notices = <Widget>[
@@ -3542,6 +3577,57 @@ class _Notices extends StatelessWidget {
             controller.showLoginItemsSettings,
           ),
         ),
+      // Under what is wrong: a new release and a question can wait.
+      if (shown.asksAboutUpdates)
+        _Notice(
+          sign: AgentSign.clock,
+          tone: _NoticeTone.neutral,
+          message: words.noticeUpdatesAsk,
+          actionLabel: words.noticeUpdatesYes,
+          onPressed: acted(
+            const Act(
+              OwnerAction.settingChange,
+              place: ActOf.notice,
+              what: ActOf.updateChecks,
+              on: true,
+            ),
+            () => unawaited(controller.answerUpdateChecks(on: true)),
+          ),
+          secondLabel: words.noticeUpdatesNo,
+          onSecond: acted(
+            const Act(
+              OwnerAction.settingChange,
+              place: ActOf.notice,
+              what: ActOf.updateChecks,
+              on: false,
+            ),
+            () => unawaited(controller.answerUpdateChecks(on: false)),
+          ),
+        ),
+      if (shown.release case final release?)
+        _Notice(
+          sign: AgentSign.tickRing,
+          tone: _NoticeTone.success,
+          message: words.noticeRelease(release.version, shown.version ?? ''),
+          actionLabel: words.releaseOpenPage,
+          onPressed: acted(
+            const Act(
+              OwnerAction.alertPress,
+              place: ActOf.notice,
+              what: ActOf.release,
+            ),
+            () => onAddress(release.page),
+          ),
+          secondLabel: words.noticeDismiss,
+          onSecond: acted(
+            const Act(
+              OwnerAction.alertPress,
+              place: ActOf.notice,
+              what: ActOf.dismiss,
+            ),
+            () => unawaited(controller.dismissRelease(release.version)),
+          ),
+        ),
     ];
     if (notices.isEmpty) return const SizedBox.shrink();
     return Column(children: notices);
@@ -3558,6 +3644,8 @@ class _Notice extends StatelessWidget {
     this.copyable = false,
     this.actionLabel,
     this.onPressed,
+    this.secondLabel,
+    this.onSecond,
   });
 
   final AgentSign sign;
@@ -3568,6 +3656,13 @@ class _Notice extends StatelessWidget {
   final bool copyable;
   final String? actionLabel;
   final VoidCallback? onPressed;
+
+  /// The other answer, of a notice with two.
+  final String? secondLabel;
+  final VoidCallback? onSecond;
+
+  /// Narrower than this, two buttons go under the words, not beside them.
+  static const _twoButtonsBeside = 560.0;
 
   @override
   Widget build(BuildContext context) {
@@ -3586,48 +3681,70 @@ class _Notice extends StatelessWidget {
       _NoticeTone.warning => scheme.onTertiaryContainer,
       _NoticeTone.error => scheme.onErrorContainer,
     };
+    Widget button(String label, VoidCallback? onPressed) => TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(foregroundColor: foreground),
+      child: Text(label),
+    );
+    final buttons = [
+      if (actionLabel case final label?) button(label, onPressed),
+      if (secondLabel case final label?) button(label, onSecond),
+    ];
+    Widget row(List<Widget> after) => Row(
+      children: [
+        AgentMark(sign, size: 18, color: foreground),
+        const SizedBox(width: 8),
+        Expanded(
+          // Selectable rather than a label: an error naming a method channel
+          // was a sentence the owner had to retype off the screen by eye.
+          child: SelectableText(message, style: TextStyle(color: foreground)),
+        ),
+        if (copyable)
+          IconButton(
+            onPressed: acted(
+              const Act(OwnerAction.copyPress, what: ActOf.notice),
+              () async {
+                // Taken before the await rather than after it: the context this
+                // came from may be gone by then.
+                final messenger = ScaffoldMessenger.of(context);
+                await Clipboard.setData(ClipboardData(text: message));
+                messenger.showSnackBar(
+                  SnackBar(content: Text(words.errorCopied)),
+                );
+              },
+            ),
+            icon: const AgentMark(AgentSign.copy, size: 18),
+            color: foreground,
+            tooltip: words.errorCopy,
+            // The whole message is selectable too, so this button is a
+            // shortcut rather than the only way in; it should not shout.
+            visualDensity: VisualDensity.compact,
+          ),
+        ...after,
+      ],
+    );
     return Container(
       width: double.infinity,
       color: background,
       padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
-      child: Row(
-        children: [
-          AgentMark(sign, size: 18, color: foreground),
-          const SizedBox(width: 8),
-          Expanded(
-            // Selectable rather than a label: an error naming a method channel
-            // was a sentence the owner had to retype off the screen by eye.
-            child: SelectableText(message, style: TextStyle(color: foreground)),
-          ),
-          if (copyable)
-            IconButton(
-              onPressed: acted(
-                const Act(OwnerAction.copyPress, what: ActOf.notice),
-                () async {
-                  // Taken before the await rather than after it: the context this
-                  // came from may be gone by then.
-                  final messenger = ScaffoldMessenger.of(context);
-                  await Clipboard.setData(ClipboardData(text: message));
-                  messenger.showSnackBar(
-                    SnackBar(content: Text(words.errorCopied)),
-                  );
-                },
-              ),
-              icon: const AgentMark(AgentSign.copy, size: 18),
-              color: foreground,
-              tooltip: words.errorCopy,
-              // The whole message is selectable too, so this button is a
-              // shortcut rather than the only way in; it should not shout.
-              visualDensity: VisualDensity.compact,
+      child: secondLabel == null
+          ? row(buttons)
+          : LayoutBuilder(
+              builder: (context, constraints) =>
+                  constraints.maxWidth >= _twoButtonsBeside
+                  ? row(buttons)
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        row(const []),
+                        Padding(
+                          // Under the words, the buttons' own padding aside.
+                          padding: const EdgeInsets.only(left: 14),
+                          child: Wrap(children: buttons),
+                        ),
+                      ],
+                    ),
             ),
-          if (actionLabel case final label?)
-            TextButton(
-              onPressed: onPressed,
-              style: TextButton.styleFrom(foregroundColor: foreground),
-              child: Text(label),
-            ),
-        ],
-      ),
     );
   }
 }

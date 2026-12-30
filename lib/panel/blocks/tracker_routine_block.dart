@@ -715,13 +715,16 @@ class _TrackerRoutineArchiveBlockState
 String _blockName(BuildContext context, String name, CompactBlockKind block) =>
     BlockTab.isHome(context, block) ? name : '${name}Away';
 
-/// Why a block of routines has no rows to show, or null when it may.
+/// Why a block of routines has no rows to show, or null when it may. The
+/// project needs no tracker for them (task 616).
 String? _noRows(AppLocalizations words, String? project, TrackerBook? tracker) {
   if (project == null) return words.blockNoConsole;
   if (tracker == null || !tracker.connected) {
-    return words.trackerNeedsHelper;
+    return words.routinesNeedHelper;
   }
-  return tracker.hasFolder(project) ? null : words.trackerWorkingNoTracker;
+  return tracker.hasFolder(project) || tracker.hasRoutines(project)
+      ? null
+      : words.trackerRoutineNone;
 }
 
 /// What the row of [task] says at [now], and with it its tab and its plate
@@ -750,7 +753,7 @@ int routinesWaitingForOwner(
   Iterable<RoutineTaskSummary> tasks,
   String? project,
 ) {
-  if (project == null || !tracker.hasFolder(project)) return 0;
+  if (project == null || !tracker.hasHome(project)) return 0;
   final main = tracker.list(project)?.project ?? project;
   final now = clock.now();
   return tasks

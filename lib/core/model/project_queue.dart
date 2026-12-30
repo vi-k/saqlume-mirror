@@ -240,6 +240,7 @@ final class QueueProposal {
     this.session,
     this.sessionName,
     this.foreign = false,
+    this.fromFile = false,
   });
 
   /// What `answer_queue_proposal` takes.
@@ -280,6 +281,10 @@ final class QueueProposal {
   /// next call.
   final bool foreign;
 
+  /// No session asks: the project's `.saqlume/queues.json` says it, and the
+  /// owner has not allowed that.
+  final bool fromFile;
+
   /// Null for a proposal this build cannot read, one of a kind it does not
   /// know among them: the owner cannot allow what they are not shown.
   static QueueProposal? tryFromJson(Object? json) {
@@ -303,6 +308,7 @@ final class QueueProposal {
         session: optionalString(map, 'session'),
         sessionName: optionalString(map, 'session_name'),
         foreign: map['foreign'] == true,
+        fromFile: map['from_file'] == true,
       );
       final whole =
           kind == QueueProposalKind.remove ||
@@ -337,7 +343,8 @@ final class QueueProposal {
       other.outsideWas == outsideWas &&
       other.session == session &&
       other.sessionName == sessionName &&
-      other.foreign == foreign;
+      other.foreign == foreign &&
+      other.fromFile == fromFile;
 
   @override
   int get hashCode => Object.hash(
@@ -356,5 +363,6 @@ final class QueueProposal {
     session,
     sessionName,
     foreign,
+    fromFile,
   );
 }

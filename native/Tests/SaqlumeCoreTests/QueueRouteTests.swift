@@ -7,7 +7,8 @@ import XCTest
 /// who is let in, and what the desk of runs does not see of it.
 final class QueueRouteTests: XCTestCase {
     private static let now = Date(timeIntervalSince1970: 2_000_000_000)
-    private static let project = "/private/project"
+    private static let project = testTemporaryRoot + "/queue-route-" + UUID().uuidString.prefix(8).lowercased()
+    private static let other = project + "-other"
 
     /// A terminal's wrapper, its command, and a process of nobody's.
     private static let wrapper = process(pid: 5_151, parent: 700, ago: 60, basename: "saqlume-run")
@@ -18,6 +19,11 @@ final class QueueRouteTests: XCTestCase {
     private static let table = [shell, wrapper, command, inner, stranger]
 
     private var nextConnection: UInt64 = 1_000
+
+    override func tearDown() {
+        for project in [Self.project, Self.other] { try? FileManager.default.removeItem(atPath: project) }
+        super.tearDown()
+    }
 
     // MARK: - Decoding
 
@@ -69,7 +75,7 @@ final class QueueRouteTests: XCTestCase {
         let (fixture, running) = try await start(["landing"], other: ["landing"])
         defer { fixture.remove() }
         let first = try await take("landing", Self.wrapper, running)
-        let second = try await take("landing", Self.stranger, running, project: "/private/other")
+        let second = try await take("landing", Self.stranger, running, project: Self.other)
         XCTAssertEqual(first.payload["outcome"], .string("granted"))
         XCTAssertEqual(second.payload["outcome"], .string("granted"))
         await running.runtime.shutdown()
@@ -171,7 +177,7 @@ final class QueueRouteTests: XCTestCase {
             clock: FixtureClock(Self.now), settings: Settings(sleepMode: .off, monitoringEnabled: monitoring),
             processes: [Self.table], signalsRetireProcesses: false)
         let store = QueueStore(data: fixture.root)
-        for (project, names) in [(Self.project, names), ("/private/other", other)] {
+        for (project, names) in [(Self.project, names), (Self.other, other)] {
             for name in names {
                 try store.write(try XCTUnwrap(QueueDescription(
                     project: project, name: name, places: 1, purpose: "for the case",

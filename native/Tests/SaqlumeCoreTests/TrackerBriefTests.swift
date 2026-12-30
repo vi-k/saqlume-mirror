@@ -24,7 +24,7 @@ final class TrackerBriefTests: XCTestCase {
         XCTAssertTrue(text.contains("`git diff ba5e c0ffee`"))
         XCTAssertTrue(text.contains("Ревью полное"))
         XCTAssertTrue(text.contains("выжимку `about.md`"))
-        XCTAssertTrue(text.contains("папку `.tracker` проекта не открывай"))
+        XCTAssertTrue(text.contains("папку `.saqlume/tracker` проекта не открывай"))
         XCTAssertTrue(text.contains("Первая строка отчёта — «Задание {{id}}»"))
         XCTAssertTrue(text.contains("«Сверх задания»"))
         XCTAssertFalse(text.contains("Дополнения порядка работы"))

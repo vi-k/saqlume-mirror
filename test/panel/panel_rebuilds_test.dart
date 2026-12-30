@@ -27,7 +27,6 @@ import 'package:saqlume/panel/blocks/worktrees_block.dart';
 import 'package:saqlume/panel/compact_panel.dart';
 import 'package:saqlume/panel/hover_card.dart';
 import 'package:saqlume/panel/panel_host.dart';
-import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
@@ -281,15 +280,13 @@ void main() {
         addTearDown(shown.dispose);
         final window = WindowController(memory: ListMemory());
         addTearDown(window.dispose);
-        final ignore = GitIgnoreOffers.off();
-        addTearDown(ignore.dispose);
         await open(
           tester,
           only: [kind],
           sources: (
             shown: shown,
             window: window,
-            ignore: ignore,
+            untrack: (_) async => false,
             links: null,
             git: null,
             repository: null,
@@ -326,15 +323,13 @@ void main() {
       addTearDown(shown.dispose);
       final window = WindowController(memory: ListMemory());
       addTearDown(window.dispose);
-      final ignore = GitIgnoreOffers.off();
-      addTearDown(ignore.dispose);
       await open(
         tester,
         only: [CompactBlockKind.trackerRoutine, CompactBlockKind.loadDesk],
         sources: (
           shown: shown,
           window: window,
-          ignore: ignore,
+          untrack: (_) async => false,
           links: null,
           git: null,
           repository: null,

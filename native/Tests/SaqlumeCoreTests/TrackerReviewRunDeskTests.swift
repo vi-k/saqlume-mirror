@@ -8,7 +8,7 @@ import XCTest
 /// `docs/records/2026-12-17-app-runs-review-design.md`.
 final class TrackerReviewRunDeskTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-12-17T10:40:00Z")!
@@ -55,7 +55,7 @@ final class TrackerReviewRunDeskTests: XCTestCase {
     /// Task 1 working on [stage] in a project outside git, held by session
     /// a; task 2 deferred beside it.
     private func working(_ stage: String, entered: String, more: [(String, String)] = []) async throws -> ReviewFlow {
-        try? fm.removeItem(atPath: tracker)
+        try? fm.removeItem(atPath: tracker.parentPath)
         let now = self.now
         let desk = TrackerDesk(project: project, clock: { now }, zone: zone, isLive: { _ in true }, language: { .ru })
         _ = try await desk.apply(.create)

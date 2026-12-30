@@ -121,7 +121,7 @@ void main() {
     elsewhere = '$dev/other';
     for (final each in [project, elsewhere]) {
       Directory('$each/.git').createSync(recursive: true);
-      Directory('$each/.tracker').createSync();
+      Directory('$each/.saqlume/tracker').createSync(recursive: true);
     }
     helper = FakeHelper();
     live = {'claude c-other'};
@@ -273,7 +273,8 @@ void main() {
           'item': items.firstWhere(
             (each) => each['number'] == (epic ? 20 : 13),
           ),
-          'folder': '$project/.tracker/${epic ? '20-window' : '13-feed'}',
+          'folder':
+              '$project/.saqlume/tracker/${epic ? '20-window' : '13-feed'}',
           'body': 'Pictures in the feed, please.',
           'entries': <Object?>[],
         };

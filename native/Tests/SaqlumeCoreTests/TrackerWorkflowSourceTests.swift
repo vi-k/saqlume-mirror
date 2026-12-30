@@ -25,7 +25,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
     }
 
     private var projectFile: URL {
-        project.appendingPathComponent(".tracker").appendingPathComponent("workflow.md")
+        project.appendingPathComponent(".saqlume/tracker").appendingPathComponent("workflow.md")
     }
 
     /// The mark of a copy of the standard as it stands.

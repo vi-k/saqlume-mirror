@@ -18,7 +18,7 @@ final class TrackerJudgeBriefTests: XCTestCase {
         XCTAssertTrue(text.contains("Задание {{id}}. Его выдал трекер Saqlume"))
         XCTAssertTrue(text.contains("отчёт `report.md`"))
         XCTAssertTrue(text.contains("его задание № 4, `reviewer/brief.md`"))
-        XCTAssertTrue(text.contains("папку `.tracker` проекта не открывай"))
+        XCTAssertTrue(text.contains("папку `.saqlume/tracker` проекта не открывай"))
         XCTAssertTrue(text.contains("`tasks.md`"))
         XCTAssertTrue(text.contains("прошлый коммит называет задание ревьюеру"))
         XCTAssertTrue(text.contains("готовый клон на этом коммите"))

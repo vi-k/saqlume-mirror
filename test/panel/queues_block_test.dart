@@ -771,6 +771,21 @@ void main() {
       await tester.pump(armed);
     });
 
+    testWidgets('one of the project\'s file names the file, not a session', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        proposals: [asks(queueProposalJson(sessionName: null, fromFile: true))],
+      );
+      expect(
+        find.textContaining('изменено в .saqlume/queues.json'),
+        findsOneWidget,
+      );
+      expect(find.byKey(allow), findsOneWidget);
+      await tester.pump(armed);
+    });
+
     testWidgets('one to remove says what it is', (tester) async {
       await pump(
         tester,

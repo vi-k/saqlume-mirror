@@ -42,7 +42,6 @@ import '../core/model/outside_queue.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/pending_picker.dart';
 import '../core/model/project_queue.dart';
-import '../core/model/release_status.dart';
 import '../core/model/rule_catalogue.dart';
 import '../core/model/setting_ask.dart';
 import '../core/model/settings.dart';
@@ -51,6 +50,7 @@ import '../core/model/snapshot.dart';
 import '../core/model/stop.dart';
 import '../core/model/telegram_channel_state.dart';
 import '../core/model/uninstall_plan.dart';
+import '../core/model/updates.dart';
 import '../core/model/window_values.dart';
 import '../core/native/native_control.dart';
 import '../core/platform/linux_host.dart';
@@ -465,6 +465,7 @@ final class AppController extends ChangeNotifier {
 
   /// The conversation the centre showed when a terminal took it: the
   /// terminal's end goes back to it. Null over a page or a launch.
+  String? get terminalOver => _terminalOver;
   String? _terminalOver;
 
   /// The window's terminals with no agent, as their rows show them, in the
@@ -5038,14 +5039,67 @@ final class AppController extends ChangeNotifier {
     return payload['filename'] as String? ?? '';
   });
 
-  Future<ReleaseStatus?> checkForUpdates() => _attempt(
-    () async => ReleaseStatus.fromJson(
-      await _client.request<Map<String, Object?>>(
+  /// What the helper knows of new releases; null until it says.
+  Updates? get updates => _snapshot?.updates;
+
+  /// Whether the window asks if new releases are to be looked for. From the
+  /// press on it does not, unless the helper refuses the answer.
+  bool get asksAboutUpdates => !_updatesAnswered && (updates?.ask ?? false);
+  bool _updatesAnswered = false;
+
+  /// The new release to tell of over the consoles: none once its line is put
+  /// away.
+  NewRelease? get releaseTold => switch (updates?.newer) {
+    final newer? when !newer.dismissed && newer.version != _releasePutAway =>
+      newer,
+    _ => null,
+  };
+  String? _releasePutAway;
+
+  /// Asks GitHub now, whatever the setting says: the press is the
+  /// permission. What it found comes with the snapshot. Null when the helper
+  /// failed, which the notice over the consoles tells.
+  Future<UpdateLook?> checkForUpdates() => _attempt(() async {
+    try {
+      final answer = await _client.request<Map<String, Object?>>(
         type: 'check_for_updates',
         payload: const {},
+      );
+      return answer['state'] == 'unavailable'
+          ? UpdateLook.nowhere
+          : UpdateLook.answered;
+    } on HelperProtocolException catch (refusal) {
+      return UpdateLook.ofRefusal(refusal.code) ?? (throw refusal);
+    }
+  });
+
+  /// The owner's answer to whether new releases are to be looked for.
+  Future<void> answerUpdateChecks({required bool on}) async {
+    _updatesAnswered = true;
+    final written = await _command(
+      () => _client.request<Map<String, Object?>>(
+        type: 'answer_update_checks',
+        payload: {'on': on},
       ),
-    ),
-  );
+    );
+    if (written) return;
+    _updatesAnswered = false;
+    _notify();
+  }
+
+  /// Puts away the line about the release [version].
+  Future<void> dismissRelease(String version) async {
+    _releasePutAway = version;
+    final written = await _command(
+      () => _client.request<Map<String, Object?>>(
+        type: 'dismiss_release',
+        payload: {'version': version},
+      ),
+    );
+    if (written || _releasePutAway != version) return;
+    _releasePutAway = null;
+    _notify();
+  }
 
   Future<UninstallPlan?> prepareUninstall() => _attempt(
     () async => UninstallPlan.fromJson(

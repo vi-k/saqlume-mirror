@@ -33,7 +33,9 @@ import 'session_held_lines.dart';
 /// [turn] says whether the session has a turn going, whose answer is lost,
 /// as it stands while the question is up; [held]
 /// is what it holds in the trackers, which stays its own (task 193).
-Future<void> runStopFlow(
+///
+/// True when the tree went, all of it.
+Future<bool> runStopFlow(
   BuildContext context,
   AppController controller,
   String sessionID, {

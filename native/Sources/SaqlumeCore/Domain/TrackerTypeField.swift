@@ -423,6 +423,36 @@ extension TrackerTypeField {
         }
     }
 
+    /// [text], a value of the field, with each address one of its links makes
+    /// said by that link's pattern (task 638), as the window shows it
+    /// (`trackerFieldNumbered`): `https://…/merge_requests/2522` is `!2522`.
+    /// A longer address, as of a comment there, stays whole.
+    func numbered(_ text: String) -> String {
+        guard !links.isEmpty, text.contains("://") else { return text }
+        let quoted = NSRegularExpression.escapedPattern(for:)
+        let marks = #"[,;.:!?>»“”"')\]}]"#
+        let numbers = links.map { link in
+            link.pattern.components(separatedBy: "{n}").map(quoted).joined(separator: "[0-9]+")
+        }
+        // Where an address ends: before a space or the end, or before a comma
+        // or a `;` another link begins right after.
+        let number = "(?:\(numbers.joined(separator: "|")))(?=\\s|\(marks)|\\z)"
+        let end = "(?=\(marks)*(?:\\s|\\z|(?<=[,;])(?:(?i:https?)://\\S|\(number))))"
+        return links.reduce(text) { text, link in
+            var parts = link.address.components(separatedBy: "{n}").map(quoted)
+            let first = parts.removeFirst()
+            let address = first + "([0-9]+)" + parts.joined(separator: "(?:\\1)")
+            guard
+                let found = try? NSRegularExpression(
+                    pattern: #"(?<![^\s,;(\[{<«„“"'])"# + address + end)
+            else { return text }
+            return found.stringByReplacingMatches(
+                in: text, range: NSRange(text.startIndex..., in: text),
+                withTemplate: link.pattern.components(separatedBy: "{n}")
+                    .map(NSRegularExpression.escapedTemplate(for:)).joined(separator: "$1"))
+        }
+    }
+
     /// The option of [word], whatever its case.
     private func option(_ word: String) -> Option? {
         let key = word.lowercased()

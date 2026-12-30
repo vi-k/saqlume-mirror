@@ -2853,7 +2853,7 @@ void main() {
         })
         ..reply('tracker_task', {
           'item': item,
-          'folder': '$project/.tracker/13-feed',
+          'folder': '$project/.saqlume/tracker/13-feed',
           'body': 'Pictures in the feed, please.',
           'entries': <Object?>[],
         });
@@ -2890,7 +2890,7 @@ void main() {
             .widget<ConversationView>(find.byType(ConversationView))
             .heldTasks
             ?.folders,
-        [(number: 13, folder: '$project/.tracker/13-feed')],
+        [(number: 13, folder: '$project/.saqlume/tracker/13-feed')],
       );
       // The panel's pill, as its row draws it (task 82).
       String pillWords() => tester
@@ -3295,7 +3295,7 @@ void main() {
         })
         ..reply('tracker_task', {
           'item': item,
-          'folder': '$project/.tracker/13-feed',
+          'folder': '$project/.saqlume/tracker/13-feed',
           'body': 'Read the news.',
           'entries': <Object?>[],
         });
@@ -3358,7 +3358,7 @@ void main() {
       })
       ..reply('tracker_task', {
         'item': openTask(project),
-        'folder': '$project/.tracker/13-feed',
+        'folder': '$project/.saqlume/tracker/13-feed',
         'body': 'Pictures in the feed, please.',
         'entries': <Object?>[],
       });
@@ -3609,7 +3609,7 @@ void main() {
         ..reply('tracker_list', list(1, open))
         ..reply('tracker_task', {
           'item': open,
-          'folder': '$project/.tracker/13-feed',
+          'folder': '$project/.saqlume/tracker/13-feed',
           'body': 'The feed.',
           'entries': [
             {
@@ -3761,7 +3761,7 @@ void main() {
         ..reply('tracker_list', list(1, 'ask'))
         ..reply('tracker_task', {
           'item': (list(1, 'ask')['items']! as List).single,
-          'folder': '$project/.tracker/13-feed',
+          'folder': '$project/.saqlume/tracker/13-feed',
           'body': 'The feed.',
           'entries': [
             {
@@ -4276,8 +4276,8 @@ void main() {
             .heldTasks
             ?.folders,
         [
-          (number: 21, folder: '$project/.tracker/21-item'),
-          (number: 20, folder: '$project/.tracker/20-item'),
+          (number: 21, folder: '$project/.saqlume/tracker/21-item'),
+          (number: 20, folder: '$project/.saqlume/tracker/20-item'),
           (number: 118, folder: '/cache/118-c118'),
           (number: 89, folder: '/cache/89-c89'),
         ],
@@ -5109,7 +5109,7 @@ void main() {
           );
           return {
             'item': item,
-            'folder': '$project/.tracker/${item['folder']}',
+            'folder': '$project/.saqlume/tracker/${item['folder']}',
             'body': 'The words of #${item['number']}.',
             'entries': <Object?>[],
           };
@@ -6419,7 +6419,7 @@ void main() {
       String withTracker([List<Map<String, Object?>> items = const []]) {
         final room = Directory.systemTemp.createTempSync('saqlume-project');
         addTearDown(() => room.deleteSync(recursive: true));
-        Directory('${room.path}/.tracker').createSync();
+        Directory('${room.path}/.saqlume/tracker').createSync(recursive: true);
         helper
           ..reply('tracker_list', {
             'project': room.path,
@@ -6594,7 +6594,7 @@ void main() {
             'item': items.firstWhere(
               (item) => item['number'] == payload['number'],
             ),
-            'folder': '$room/.tracker/x',
+            'folder': '$room/.saqlume/tracker/x',
             'body': '',
             'entries': <Object?>[],
           },
@@ -7575,7 +7575,7 @@ Map<String, Object?> _offersTask(
   Map<int, String> offers,
 ) => {
   'item': _offersItem(revision, offers),
-  'folder': '$project/.tracker/13-feed',
+  'folder': '$project/.saqlume/tracker/13-feed',
   'body': 'The feed.',
   'entries': [
     for (final number in offers.keys)

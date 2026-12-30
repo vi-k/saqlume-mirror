@@ -8,7 +8,7 @@ import XCTest
 /// the rule of the model it holds.
 final class TrackerWaitsTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let agent = TrackerAgent(holder: "claude A", author: "session app")
@@ -36,11 +36,11 @@ final class TrackerWaitsTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String {
-        (try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)) ?? "<missing>"
+        (try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)) ?? "<missing>"
     }
 
     private func write(_ relative: String, _ text: String) {
-        try? text.write(toFile: tracker + "/" + relative, atomically: false, encoding: .utf8)
+        try? text.write(toFile: place(relative, in: tracker), atomically: false, encoding: .utf8)
     }
 
     /// Task [title] made and its header changed: the workflow mark taken
@@ -84,7 +84,7 @@ final class TrackerWaitsTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
         process.arguments =
-            ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)", "--no-optional-locks"]
+            ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))", "--no-optional-locks"]
             + ["log", "-\(count)", "--format=%s"]
         process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }

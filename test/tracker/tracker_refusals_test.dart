@@ -95,7 +95,7 @@ void main() {
         ru,
         'tracker_write_failed',
         'saqlume could not change the tracker folder: could not create the '
-            '.tracker folder.',
+            '.saqlume/tracker folder.',
       ),
       'Не удалось записать на диск. Проверь, что папка доступна для записи '
       'и место на диске есть, и повтори.',
@@ -108,7 +108,7 @@ void main() {
         'saqlume could not change the tracker folder: 5-shop/7-pay already '
             'exists.',
       ),
-      'В .tracker уже есть 5-shop/7-pay. Выбери другое имя или убери то, что '
+      'В .saqlume/tracker уже есть 5-shop/7-pay. Выбери другое имя или убери то, что '
       'там лежит, и повтори.',
     );
     // The workflow file, whose write may meet an editor's.
@@ -183,11 +183,11 @@ void main() {
       said(
         ru,
         'tracker_place_taken',
-        'Something is already at .tracker/7-pay, so the item cannot go back '
+        'Something is already at .saqlume/tracker/7-pay, so the item cannot go back '
             'there. Move it away, then try again.',
       ),
-      'Папку задачи некуда вернуть: на её месте в .tracker уже что-то лежит. '
-      'Убери это и повтори. Подробности: .tracker/7-pay',
+      'Папку задачи некуда вернуть: на её месте в .saqlume/tracker уже что-то лежит. '
+      'Убери это и повтори. Подробности: .saqlume/tracker/7-pay',
     );
     expect(
       said(
@@ -197,7 +197,7 @@ void main() {
             'File exists',
       ),
       'git не записал историю трекера. Повтори; если не выйдет снова, '
-      'разберись с git в папке .tracker. Подробности: fatal: index.lock: '
+      'разберись с git в папке .saqlume. Подробности: fatal: index.lock: '
       'File exists',
     );
   });

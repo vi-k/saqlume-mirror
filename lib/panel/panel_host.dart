@@ -96,8 +96,9 @@ abstract interface class PanelHost {
 
   /// «Удалить» on a row of a job: Claude Code deletes the job, and stops it
   /// first when it is at work. When its console was the one in the centre,
-  /// the centre shows the page of [project], a folder as the snapshot writes
-  /// it, as [closeConsole] does (task 342).
+  /// the centre goes back to what it showed before (task 637), and with
+  /// nothing before it shows the page of [project], a folder as the snapshot
+  /// writes it.
   Future<JobRemoval> removeJob(String jobId, {String? project});
 
   /// The window's trackers, for the questions that take a session away to
@@ -117,14 +118,20 @@ abstract interface class PanelHost {
   /// «Удалить» on the row of a codex thread: codex deletes the thread for
   /// good. For the row of a codex window, [tty] is its terminal's: a
   /// terminal of the window opened for codex there closes once the thread
-  /// is gone, and when it was the one in the centre, the centre shows the
-  /// page of [project] (task 342). Without [tty] it is the terminal just
-  /// opened to resume the thread, if there is one.
+  /// is gone, and when it was the one in the centre, the centre goes back
+  /// as from [removeJob]. Without [tty] it is the terminal just opened to
+  /// resume the thread, if there is one.
   Future<JobRemoval> removeThread(
     String threadId, {
     String? project,
     String? tty,
   });
+
+  /// «Удалить» on the row of a codex window with no conversation yet, once
+  /// codex in it was stopped: the terminal of the window opened for codex on
+  /// [tty] closes, and the centre that showed it goes back as from
+  /// [removeThread].
+  void closeCodexWindow(String tty, {String? project});
 
   /// The logins «Сменить вход» offers: the ones the new session dialog
   /// offers, hidden ones left out.
@@ -210,7 +217,8 @@ abstract interface class PanelHost {
   /// The page of the project in [folder] in the centre, on a tab of its own,
   /// the last of them shown: over whatever file or tracker's item its tabs
   /// had shown (task 623). A press on the project's row, and what stands in
-  /// for a console that is gone (tasks 299 and 342).
+  /// for a console the owner stops watching (task 299), or for one deleted
+  /// with nothing to go back to (task 637).
   void showProject(String folder);
 }
 
@@ -231,6 +239,7 @@ final class WindowPanelHost implements PanelHost {
     this._rowLeft = _takesNoTabs,
     this._hasFinished = _unfinished,
     this._showOwnTab = _keepsTab,
+    this._goBack,
   ]);
 
   final AppController _controller;
@@ -259,6 +268,23 @@ final class WindowPanelHost implements PanelHost {
   final void Function(String folder) _showOwnTab;
 
   static void _keepsTab(String folder) {}
+
+  /// Told that the session the centre shows was deleted, and its project:
+  /// the centre goes back by the window's stack of Control-Tab, or to the
+  /// project's page with nothing there (task 637). Without a window, the
+  /// page at once.
+  final void Function(String? project)? _goBack;
+
+  /// The centre leaves the session deleted in it: see [_goBack].
+  void _leaveDeleted(String? project) {
+    if (_goBack case final goBack?) {
+      goBack(project);
+    } else if (project != null) {
+      showProject(project);
+    } else {
+      _controller.openSection(DashboardSection.overview);
+    }
+  }
 
   /// The tab first: the page would be seen on the item otherwise, and
   /// Control-Tab would count it.
@@ -588,12 +614,14 @@ final class WindowPanelHost implements PanelHost {
     return tty == null ? const [] : await busyCommandsOn(tty);
   }
 
-  /// When the centre shows the job's console, the centre shows the page of
-  /// the session's [project], and the overview when it has none: a console
-  /// on a job that is gone can only say it is closed, and the owner was
-  /// looking at that project (task 342: «при удалении сессии переключаться
-  /// на страницу проекта»). A tracker's tab of it shown goes to its place
-  /// instead, and the centre with it ([_rowLeft], task 234).
+  /// When the centre shows the job's console, a console on a job that is
+  /// gone can only say it is closed, and the centre goes back to what it
+  /// showed before the session: «и при закрытии сессии тоже хочу
+  /// возвращаться назад по стеку Ctrl-Tab» (task 637, over task 342's page
+  /// of the project). With nothing to go back to it shows the page of the
+  /// session's [project], and the overview when it has none. A tracker's tab
+  /// of it shown goes to its place instead, and the centre with it
+  /// ([_rowLeft], task 234).
   ///
   /// The row goes as the removal starts, as «Удалить» takes it, and comes
   /// back when Claude Code did not delete the job: a lead the window ends
@@ -601,26 +629,26 @@ final class WindowPanelHost implements PanelHost {
   /// it by (task 234, requirement 4).
   ///
   /// The viewer may end before Claude Code says the job is gone: the window
-  /// asks [removingIn] then, for the same page.
+  /// asks [removingIn] then, to go the same way.
   @override
   Future<JobRemoval> removeJob(String jobId, {String? project}) async {
     _controller.hideRemovedJob(jobId);
+    _removed.add(jobId);
     if (project != null) _removingIn[jobId] = project;
     JobRemoval? removal;
     try {
       removal = await _consoles.remove(jobId);
     } finally {
-      if (removal is! JobRemoved) _controller.showUnremovedJob(jobId);
+      if (removal is! JobRemoved) {
+        _controller.showUnremovedJob(jobId);
+        _removed.remove(jobId);
+      }
       if (project != null) _removingIn.remove(jobId);
     }
     if (removal is JobRemoved &&
         !_rowLeft('job:$jobId') &&
         _consoles.shown?.showing == jobId) {
-      if (project != null) {
-        showProject(project);
-      } else {
-        _controller.openSection(DashboardSection.overview);
-      }
+      _leaveDeleted(project);
     }
     return removal;
   }
@@ -628,11 +656,19 @@ final class WindowPanelHost implements PanelHost {
   /// The project of each job [removeJob] is deleting, told with it.
   final _removingIn = <String, String>{};
 
-  /// The project whose page stands in for the console of [jobId] while
-  /// [removeJob] deletes the job; null when it deletes none, or was told no
-  /// project. The window asks it when the console in the centre ends before
-  /// Claude Code has answered (task 342).
+  /// The project of [jobId] while [removeJob] deletes the job; null when it
+  /// deletes none, or was told no project. The window asks it when the
+  /// console in the centre ends before Claude Code has answered, for the
+  /// page to show with nothing to go back to.
   String? removingIn(String jobId) => _removingIn[jobId];
+
+  /// The jobs [removeJob] deleted or is deleting, till the app quits.
+  final _removed = <String>{};
+
+  /// Whether [removeJob] deleted [jobId] or is deleting it: the centre does
+  /// not go back to it, though its console may stand while the terminal
+  /// under it runs a command (the review of task 637).
+  bool hasRemoved(String jobId) => _removed.contains(jobId);
 
   /// The centre stays as it is: the conversation is kept, and a console on
   /// it can bring it back.
@@ -646,8 +682,7 @@ final class WindowPanelHost implements PanelHost {
   /// terminal standing, a bare shell among «Terminals» (task 342). The
   /// window keeps its hands off it meanwhile
   /// ([AppController.holdCodexWindow]). When the centre still showed it, the
-  /// centre shows the page of the session's [project]; with none, what it
-  /// showed before the terminal, as its «×» goes.
+  /// centre goes back as from a job deleted ([removeJob]).
   ///
   /// With no [tty] the row is the conversation's own, and the terminal
   /// opened from it may already resume it, a cycle or two before the helper
@@ -669,18 +704,34 @@ final class WindowPanelHost implements PanelHost {
     }
     if (removal is! JobRemoved) return removal;
     final left = _rowLeft('thread:$threadId');
-    final terminal = tty == null
-        ? _resuming(threadId)
-        : _consoles.shellTerminals
-              .where((terminal) => terminal.forCodex)
-              .where((terminal) => terminal.shell.tty == tty)
-              .firstOrNull;
-    if (terminal == null) return removal;
-    if (!left && project != null && _controller.centreTerminal == terminal.id) {
-      showProject(project);
+    final terminal = tty == null ? _resuming(threadId) : _codexOn(tty);
+    if (terminal != null) _closeCodex(terminal, project: project, left: left);
+    return removal;
+  }
+
+  @override
+  void closeCodexWindow(String tty, {String? project}) {
+    if (_codexOn(tty) case final terminal?) {
+      _closeCodex(terminal, project: project);
+    }
+  }
+
+  /// The terminal opened for codex on [tty].
+  ShellTerminal? _codexOn(String tty) => _consoles.shellTerminals
+      .where((terminal) => terminal.forCodex && terminal.shell.tty == tty)
+      .firstOrNull;
+
+  /// Closes the [terminal] of a codex deleted; the centre on it goes back,
+  /// unless it [left] with a tracker's tab.
+  void _closeCodex(
+    ShellTerminal terminal, {
+    String? project,
+    bool left = false,
+  }) {
+    if (!left && _controller.centreTerminal == terminal.id) {
+      _leaveDeleted(project);
     }
     _consoles.closeTerminal(terminal.id);
-    return removal;
   }
 
   @override

@@ -678,6 +678,9 @@ class _Host implements PanelHost {
   Future<JobUnload> unloadJob(String jobId) async => const JobUnloaded();
 
   @override
+  void closeCodexWindow(String tty, {String? project}) {}
+
+  @override
   Future<JobRemoval> removeThread(
     String threadId, {
     String? project,

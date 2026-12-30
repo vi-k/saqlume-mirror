@@ -16,6 +16,7 @@ import 'package:saqlume/core/model/rate_limits.dart';
 import 'package:saqlume/core/model/setting_ask.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/snapshot.dart';
+import 'package:saqlume/core/model/updates.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 
 import '../../support/snapshot_fixtures.dart';
@@ -50,7 +51,7 @@ void main() {
         .whereType<File>()
         .where((file) => file.path.endsWith('.jsonl'))
         .toList();
-    expect(files.length, 170);
+    expect(files.length, 172);
 
     // A route whose payload has several shapes (`tracker_change`) has a line
     // for each.
@@ -135,6 +136,23 @@ void main() {
       problems.body(lookupAppLocalizations(const Locale('ru'))),
       'settings.conf, строка 4: runs.at_once — целое от 1 до 14, а стоит 40. '
       'Действует прежнее: 3. Других ошибок: 1.',
+    );
+
+    // A release found and its line put away (task 520).
+    expect(
+      snapshot.updates,
+      Updates(
+        ask: false,
+        currentVersion: '0.6.0',
+        checkedAt: DateTime.utc(2026, 8, 20),
+        newer: (
+          version: '0.6.1',
+          page: Uri.parse(
+            'https://github.com/vi-k/saqlume-mirror/releases/tag/v0.6.1',
+          ),
+          dismissed: true,
+        ),
+      ),
     );
 
     // Two changes of settings under the owner's lock (task 560): a line of the

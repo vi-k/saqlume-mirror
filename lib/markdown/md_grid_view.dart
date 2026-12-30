@@ -370,7 +370,9 @@ class MdGridView extends StatefulWidget {
   /// top. History's page, ten lines under the agent's state: «кнопка
   /// "перейти вниз" переходит в самый низ. но надо сделать так, чтобы при
   /// узком окне состояние и строка над ним не уходили за верхнюю границу»
-  /// (the owner, 2026-11-27).
+  /// (the owner, 2026-11-27). A view too short for the lines over the room
+  /// themselves goes on to the last of them: what stands there is read to
+  /// its end (task 636).
   final int endRoom;
 
   /// Whether the text scrolls on past its end until its last line stands
@@ -1363,8 +1365,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
   /// The find bar stands over the text, in the view, as in [linesBetween]:
   /// without it the state stood the bar's height up, over the last lines
   /// of the text, «состояние наложилось на подсказки» (the owner,
-  /// 2026-11-30).
-  ({double bottom, Size cell})? get textBottom {
+  /// 2026-11-30). [top] is where the text's view begins under it: what is
+  /// drawn over the page keeps below that.
+  ({double top, double bottom, Size cell})? get textBottom {
     final grid = _grid;
     final layout = grid?.mdLayout;
     if (grid == null || layout == null || !_scroll.hasClients) return null;
@@ -1373,6 +1376,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     final cell = grid.cellSize;
     final bar = _finding ? MdFindBar.height : 0.0;
     return (
+      top: bar,
       bottom: layout.lineCount * cell.height - grid.viewTop + bar,
       cell: cell,
     );
@@ -1584,6 +1588,14 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     if (widget.flash case final flash? when flash != old.flash) {
       _lit = flash;
       _flash();
+    }
+    // What stands under the text grew or shrank: a view at the end stays
+    // there, as when the text itself grows.
+    if (widget.endLines != old.endLines &&
+        widget.followEnd &&
+        !_holdsNext &&
+        _atEnd) {
+      _toEnd();
     }
     if (old.text == widget.text &&
         old.hideComments == widget.hideComments &&
@@ -3514,6 +3526,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
                 coverRides: widget.coverRides,
                 endHolds: widget.endHolds,
                 startsAtEnd: widget.followEnd && widget.place == null,
+                followsEnd: widget.followEnd,
                 fling: _fling,
                 onLaidOut: _laidOut,
                 sideways: _sideways,
@@ -3600,6 +3613,7 @@ class _Grid extends LeafRenderObjectWidget {
     required this.coverRides,
     required this.endHolds,
     required this.startsAtEnd,
+    required this.followsEnd,
     required this.fling,
     this.onLaidOut,
     required this.sideways,
@@ -3668,6 +3682,10 @@ class _Grid extends LeafRenderObjectWidget {
   /// ([RenderMdGrid.startsAtEnd]).
   final bool startsAtEnd;
 
+  /// Whether a view at its end stays there as its text is laid out anew
+  /// ([RenderMdGrid.followsEnd]).
+  final bool followsEnd;
+
   /// The fling in flight ([RenderMdGrid.fling]).
   final MdFling fling;
 
@@ -3696,6 +3714,7 @@ class _Grid extends LeafRenderObjectWidget {
     coveredDown: coveredDown,
     endHolds: endHolds,
     startsAtEnd: startsAtEnd,
+    followsEnd: followsEnd,
     fling: fling,
     onLaidOut: onLaidOut,
     sideways: sideways,
@@ -3733,6 +3752,7 @@ class _Grid extends LeafRenderObjectWidget {
     ..pastEndCover = pastEndCover
     ..swaps = swaps
     ..endHolds = endHolds
+    ..followsEnd = followsEnd
     ..onLaidOut = onLaidOut
     ..sideways = sideways
     ..selection = selection
@@ -3776,6 +3796,7 @@ class RenderMdGrid extends RenderBox
     this._coveredDown = 0,
     this.endHolds = false,
     this.startsAtEnd = false,
+    this.followsEnd = false,
     MdFling? fling,
     this.onLaidOut,
     this._sideways = const {},
@@ -3880,10 +3901,20 @@ class RenderMdGrid extends RenderBox
   /// top came back with its blank line over the top.
   bool _holdTop;
 
-  /// Keeps what is at the top for the next layout, unless something is
-  /// kept already.
+  /// Whether the view follows its end ([followsEnd]) and is there, by the
+  /// last layout.
+  bool get _followingEnd =>
+      followsEnd && _offset.hasPixels && _offset.pixels >= _textEnd - 1;
+
+  /// Whether the next layout keeps the end in place of [_hold]
+  /// ([followsEnd]).
+  var _holdEnd = false;
+
+  /// Keeps what is at the top for the next layout, or the end where the view
+  /// follows it and is there, unless something is kept already.
   void _keepTop() {
     if (_hold != null) return;
+    _holdEnd = _followingEnd;
     _holdTop = _offset.hasPixels && viewTop <= 0;
     _holdLines = topLines;
     _hold = topSource;
@@ -3895,6 +3926,7 @@ class RenderMdGrid extends RenderBox
   void keepTopWhole() {
     if (_hold != null) return;
     _keepTop();
+    _holdEnd = false;
     _holdPart = math.max(0, viewTop) % cellSize.height;
   }
 
@@ -4089,6 +4121,13 @@ class RenderMdGrid extends RenderBox
   /// страницы всегда есть дёргание» (the owner's word of 2026-11-20 about
   /// the tracker's feed). Read once, at that layout.
   final bool startsAtEnd;
+
+  /// Whether a view at its end is there after a layout made anew as well
+  /// ([MdGridView.followEnd]): of other numbers that are links, of another
+  /// width. The line at the top kept instead left it a few points over the
+  /// end, where it followed the end no more, and all that stands under the
+  /// text out of sight in a view lower than that.
+  bool followsEnd;
 
   /// The fling in flight, as the view's physics tells it.
   final MdFling _fling;
@@ -4704,13 +4743,18 @@ class RenderMdGrid extends RenderBox
     final cell = cellSize.height;
     final content = (layout.lineCount + _endLines) * cell;
     _textEnd = math.max(0.0, content - size.height);
-    if (_endRoom > 0) {
-      _textEnd = math.min(_textEnd, layout.lineCount * cell);
-    }
     _roomEnd = math.max(
       0.0,
       (layout.lineCount + _endLines - _endRoom) * cell - size.height,
     );
+    if (_endRoom > 0) {
+      // The lines over the room may be taller than the view: down to the
+      // last of them all the same.
+      _textEnd = math.min(
+        _textEnd,
+        math.max(layout.lineCount * cell, _roomEnd),
+      );
+    }
     // A view as short as its text ([maxHeight]) keeps it in place: the
     // text would only slide up inside it.
     return _pastEnd && (_maxHeight == null || content > size.height)
@@ -4755,11 +4799,12 @@ class RenderMdGrid extends RenderBox
       ((width - 2 * side - gutter) / cellSize.width).floor(),
     );
     final kept = _layout;
+    var shownSeen = false;
     if (kept != null && kept.columns != columns) {
       // The match shown in sight stays there as the lines wrap anew: one
       // near the top went under what covers it with nothing else to tell.
       if (_foundShown case final shown? when _seesClear(kept, shown)) {
-        _coverMoved = true;
+        _coverMoved = shownSeen = true;
       }
       _keepTop();
     }
@@ -4807,6 +4852,7 @@ class RenderMdGrid extends RenderBox
       height = content;
     }
     size = constraints.constrain(Size(width, height));
+    final atEnd = _followingEnd;
     var most = _measure(layout);
     _offset.applyViewportDimension(size.height);
     // Kept over a text not read yet: a file opens empty, then reads.
@@ -4817,7 +4863,11 @@ class RenderMdGrid extends RenderBox
       final line = atStart ? 0 : _heldLine(layout, hold, _holdLines);
       _holdLines = 0;
       _holdTop = false;
-      final target = math.min(line * cellSize.height + _holdPart, most);
+      final target = math.min(
+        _holdEnd ? _textEnd : line * cellSize.height + _holdPart,
+        most,
+      );
+      _holdEnd = false;
       _holdPart = 0;
       _offset.correctBy(target - _offset.pixels);
     } else if (first && startsAtEnd && _offset.hasPixels) {
@@ -4828,8 +4878,13 @@ class RenderMdGrid extends RenderBox
       if (endHolds && was != null && was != size.height) {
         // The line at the bottom stays there: the top moves by what the
         // height did, at once, rather than the scroll running back in. A
-        // count above in the same frame no longer takes its place.
-        target = (target + was - size.height).clamp(0.0, most);
+        // count above in the same frame no longer takes its place. At the
+        // end it is the end that stays, which moves by less where lines
+        // under the text are taller than the view: the find bar closed left
+        // the view over it.
+        target = atEnd
+            ? _textEnd
+            : (target + was - size.height).clamp(0.0, most);
       }
       if (target != _offset.pixels) _offset.correctBy(target - _offset.pixels);
     }
@@ -4858,9 +4913,13 @@ class RenderMdGrid extends RenderBox
       final (:start, :end) = uncovered;
       final top = layout.lineNear(start) * cellSize.height;
       final seen = _offset.pixels;
-      if (top + cellSize.height > seen &&
-          top < seen + size.height &&
-          _hides(layout, start, end, top - seen)) {
+      // In sight before the lines wrapped anew, it may have gone up whole:
+      // the end was kept, and the lines under it are more.
+      final above = top + cellSize.height <= seen;
+      if (above
+          ? shownSeen
+          : top < seen + size.height &&
+                _hides(layout, start, end, top - seen)) {
         final target = _revealedFrom(layout, start, end, top, most);
         if (target != _offset.pixels) _broughtMoved = true;
         _offset.correctBy(target - _offset.pixels);

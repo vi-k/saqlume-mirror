@@ -6,7 +6,7 @@ import XCTest
 /// the scan reads it, the changes of a task refuse it, the archive keeps it.
 final class RoutineTrackerTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-12-13T10:00:00Z")!
@@ -47,11 +47,11 @@ final class RoutineTrackerTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String? {
-        try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)
+        try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)
     }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -142,7 +142,7 @@ final class RoutineTrackerTests: XCTestCase {
         write("routines/Mail_1/routine.md", header)
         write("routines/epic/routine.md", header)
         write("routines/notes/runs.jsonl", "")
-        try fm.createSymbolicLink(atPath: tracker + "/routines/link", withDestinationPath: tracker + "/routines/mail")
+        try fm.createSymbolicLink(atPath: tracker.parentPath + "/routines/link", withDestinationPath: tracker.parentPath + "/routines/mail")
         await desk.rescan()
         let index = await desk.index()
         XCTAssertEqual(index.routines.sorted.compactMap(\.routineKey), [mail])
@@ -243,11 +243,11 @@ final class RoutineTrackerTests: XCTestCase {
         let desk = try await deskWithRoutine(closed("dropped"))
         let index = await desk.index()
         XCTAssertNil(index.routine(mail))
-        XCTAssertFalse(fm.fileExists(atPath: tracker + "/routines/mail"))
+        XCTAssertFalse(fm.fileExists(atPath: tracker.parentPath + "/routines/mail"))
         let row = try XCTUnwrap(index.routineArchive?.row(mail))
         XCTAssertEqual(row.status, .dropped)
         XCTAssertEqual(row.title, "Почта")
-        XCTAssertEqual(row.path, "routines/mail")
+        XCTAssertEqual(row.folder, "routines/mail")
         XCTAssertEqual(index.archive?.rows.map(\.kind), [], "the tasks' archive has none of it")
         let line = try XCTUnwrap(read("routines/archive.jsonl"))
         XCTAssertTrue(line.contains("\"key\":\"mail\""), line)
@@ -312,7 +312,7 @@ final class RoutineTrackerTests: XCTestCase {
         let written = try XCTUnwrap(read("archive.jsonl"))
         XCTAssertFalse(written.contains("\"routine\""), written)
         write("archive.jsonl", written.replacingOccurrences(
-            of: "\"path\":\"1-task\"", with: "\"path\":\"1-task\",\"routine\":\"mail\""))
+            of: "\"path\":\"tracker/1-task\"", with: "\"path\":\"tracker/1-task\",\"routine\":\"mail\""))
         await desk.rescan()
         await desk.ready()
         let moved = await desk.index().archive?.row(1)
@@ -458,7 +458,7 @@ final class RoutineTrackerTests: XCTestCase {
         _ = try await change(desk, .close(.done))
         let closed = await added("mail")
         XCTAssertEqual(closed, .routineKeyTaken(mail), "a closed one's key too")
-        XCTAssertEqual(try fm.contentsOfDirectory(atPath: tracker + "/routines").sorted(), ["archive.jsonl"])
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: tracker.parentPath + "/routines").sorted(), ["archive.jsonl"])
     }
 
     /// The key of a routine forgotten is given again only once no task names
@@ -469,7 +469,7 @@ final class RoutineTrackerTests: XCTestCase {
         _ = try await desk.apply(.addTask(epic: nil, title: "Found", body: nil, after: nil))
         let items = await desk.index().items
         let task = try XCTUnwrap(items.first { $0.title == "Found" })
-        let file = tracker + "/" + task.folder + "/task.md"
+        let file = place(task.folder + "/task.md", in: tracker)
         let text = try String(contentsOfFile: file, encoding: .utf8)
         try text.replacingOccurrences(of: "status: open\n", with: "status: open\nroutine: mail\n")
             .write(toFile: file, atomically: true, encoding: .utf8)
@@ -822,7 +822,7 @@ final class RoutineTrackerTests: XCTestCase {
     /// File [file] of `@mail` in the archive's snapshot.
     private func archivedText(_ index: TrackerIndex, _ file: String) -> String {
         guard let row = index.routineArchive?.row(mail),
-            let data = TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/" + file)
+            let data = TrackerHistory.show(tracker, revision: row.commit, path: row.folder + "/" + file)
         else { return "<missing>" }
         return String(decoding: data, as: UTF8.self)
     }

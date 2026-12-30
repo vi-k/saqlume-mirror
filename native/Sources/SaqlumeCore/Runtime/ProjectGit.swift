@@ -49,7 +49,7 @@ enum ProjectGit {
         let run = TrackerHistory.runInFolder(
             [
                 "status", "--porcelain", "--untracked-files=normal", "--", ".",
-                ":(exclude)\(TrackerScan.folderName)",
+                ":(exclude)\(SaqlumeFolder.name)",
             ], folder: root, seconds: seconds)
         guard run.status == 0 else { throw failure(run, "status") }
         let paths = lines(run).map { String($0.dropFirst(3)) }

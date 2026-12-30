@@ -194,9 +194,9 @@ class LinuxHost {
     _trash.move(path);
   }
 
-  /// The tracker folder [folder], a `.tracker` folder, to the Trash.
+  /// The tracker folder [folder], a `.saqlume/tracker`, to the Trash.
   void trashTracker(String folder) {
-    if (!folder.endsWith('/.tracker') ||
+    if (!folder.endsWith('/.saqlume/tracker') ||
         FileSystemEntity.typeSync(folder, followLinks: false) !=
             FileSystemEntityType.directory) {
       throw FileSystemException('no tracker folder', folder);

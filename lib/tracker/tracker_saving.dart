@@ -13,6 +13,7 @@ import '../agents/desk/run_book.dart' show runEnvironment;
 import '../console/console_launch.dart' show launchdSshAgent, shellSshAgent;
 import '../core/model/window_values.dart';
 import '../project/folder_watcher.dart';
+import '../project/saqlume_folder.dart';
 import '../project/worktree_facts.dart' show GitRunner;
 import 'tracker_push.dart';
 import 'tracker_saving_git.dart';
@@ -171,12 +172,10 @@ final class TrackerSaving extends ChangeNotifier {
     if (project == _shown) {
       // A history without a commit or a remote yet is followed too: its
       // first commit, or the remote added, brings the item.
-      final tracker = '$project/.tracker';
+      final folder = saqlumeFolderOf(project);
       _follow(
         read?.facts.gitDirectory ??
-            (Directory('$tracker/.git').existsSync()
-                ? '$tracker/.git'
-                : tracker),
+            (Directory('$folder/.git').existsSync() ? '$folder/.git' : folder),
       );
       _remind(read);
     }
@@ -249,7 +248,7 @@ final class TrackerSaving extends ChangeNotifier {
     final mark = saved.mark;
     final firstUnsaved = mark == null || mark.commit == facts.head
         ? null
-        : await firstCommitAfter(git, facts.tracker, mark.commit);
+        : await firstCommitAfter(git, facts.folder, mark.commit);
     final now = clock.now();
     final values = _inForce;
     return (
@@ -291,13 +290,20 @@ final class TrackerSaving extends ChangeNotifier {
     _watched = gitDirectory;
     if (gitDirectory == null) return;
     final project = _shown!;
-    _watching = _watch(gitDirectory).listen((path) {
-      if (path.startsWith('$gitDirectory/objects/')) return;
-      _settling ??= Timer(settle, () {
-        _settling = null;
-        if (_shown == project) unawaited(refresh(project));
-      });
-    }, onError: (Object _, StackTrace _) {});
+    _watching = _watch(gitDirectory).listen(
+      (path) {
+        if (path.startsWith('$gitDirectory/objects/')) return;
+        _settling ??= Timer(settle, () {
+          _settling = null;
+          if (_shown == project) unawaited(refresh(project));
+        });
+      },
+      onError: (Object _, StackTrace _) {},
+      // Not there, or gone: the next reading follows it anew.
+      onDone: () {
+        if (_watched == gitDirectory) _watched = null;
+      },
+    );
   }
 
   @override

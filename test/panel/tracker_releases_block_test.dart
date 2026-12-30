@@ -221,7 +221,7 @@ void main() {
     bool on = true,
     ConsoleLinks? links,
   }) async {
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final tracker = await trackerOf(tester, items, archived: archived, on: on);
     shownProject.show(project);
     await pumpBlock(tester, tracker: tracker, links: links);
@@ -430,7 +430,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(words.trackerWorkingNoTracker), findsOneWidget);
 
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     await pumpBlock(tester);
     expect(find.text(words.trackerNeedsHelper), findsOneWidget);
   });

@@ -2,7 +2,7 @@ import Foundation
 
 @testable import SaqlumeCore
 
-/// A project's `.tracker` folder as a case's preparation left it, kept under
+/// A project's `.saqlume` as a case's preparation left it, kept under
 /// a key that names the preparation and the moment it was made at, and
 /// copied into a later case's project in place of making it again. Making it
 /// costs runs of git, a copy none (2026-12-04). Everything the tracker is,
@@ -16,9 +16,9 @@ enum TrackerPreparedCopy {
     /// it.
     static func copy(_ key: String, into project: String) async throws -> Bool {
         guard let source = kept[key] else { return false }
-        let target = project + "/" + TrackerScan.folderName
+        let target = project + "/" + SaqlumeFolder.name
         guard !FileManager.default.fileExists(atPath: target) else { return false }
-        try FileManager.default.copyItem(atPath: source + "/" + TrackerScan.folderName, toPath: target)
+        try FileManager.default.copyItem(atPath: source + "/" + SaqlumeFolder.name, toPath: target)
         return true
     }
 
@@ -28,7 +28,7 @@ enum TrackerPreparedCopy {
         let folder = testTemporaryRoot + "/tp-" + String(UUID().uuidString.prefix(8).lowercased())
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         try FileManager.default.copyItem(
-            atPath: project + "/" + TrackerScan.folderName, toPath: folder + "/" + TrackerScan.folderName)
+            atPath: project + "/" + SaqlumeFolder.name, toPath: folder + "/" + SaqlumeFolder.name)
         kept[key] = folder
     }
 

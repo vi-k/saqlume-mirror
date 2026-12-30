@@ -9,6 +9,7 @@ import '../console/console_conductor.dart';
 import '../console/shell_terminal.dart';
 import '../core/model/agent_session.dart';
 import '../launch/new_session_rules.dart';
+import '../project/saqlume_folder.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_search.dart' show trackerArchiveMoment;
@@ -393,7 +394,7 @@ final class TrackerHeldTabs {
     };
     for (final folder in folders) {
       if (_watched.contains(folder)) continue;
-      if (!book.canKeep(folder) || !book.hasFolder(folder)) continue;
+      if (!book.canKeep(folder) || !book.hasHome(folder)) continue;
       _watched.add(folder);
       unawaited(book.watch(folder));
     }
@@ -672,7 +673,7 @@ trackerTasksHeldBefore({
       final status = item.status;
       final shut =
           status == TrackerStatus.done || status == TrackerStatus.dropped;
-      final folder = '$project/.tracker/${item.folder}';
+      final folder = trackerPathOf(project, item.folder);
       if (shut && !item.isEpic && mine(item.heldBy)) {
         closed.add((
           project: project,

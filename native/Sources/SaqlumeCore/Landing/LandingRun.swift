@@ -8,8 +8,11 @@ enum LandingRun {
     static func run(_ land: LoadRunOptions.Land, label: String?, settings: QueueRunSettings) -> Int32 {
         let project = QueueProject.root(of: settings.cwd)
         let rule: LandingRule
-        switch settings.store.landing(of: project) {
+        switch settings.store.settledLanding(of: project) {
         case let .rule(found): rule = found
+        case .unallowed:
+            settings.say("saqlume-run: refused: \(unallowed(project))")
+            return QueueRunClient.refusedCode
         case .none:
             settings.say("saqlume-run: refused: \(notAllowed(project))")
             return QueueRunClient.refusedCode
@@ -68,6 +71,10 @@ enum LandingRun {
         } catch {
             return error as? LandingEnd ?? .refused("\(error)")
         }
+    }
+
+    static func unallowed(_ project: String) -> String {
+        QueueRunClient.unallowed("how the branches are landed", project)
     }
 
     static func notAllowed(_ project: String) -> String {

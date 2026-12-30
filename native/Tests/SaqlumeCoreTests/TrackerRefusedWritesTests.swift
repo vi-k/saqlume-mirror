@@ -17,7 +17,7 @@ import XCTest
 /// 2026-12-01, findings 7, 12 and 19).
 final class TrackerRefusedWritesTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-11-30T10:00:00Z")!
@@ -55,11 +55,11 @@ final class TrackerRefusedWritesTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String? {
-        try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)
+        try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)
     }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -70,7 +70,7 @@ final class TrackerRefusedWritesTests: XCTestCase {
     private func git(_ arguments: [String], in folder: String? = nil) -> (status: Int32, output: String) {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
-        let named = folder == nil ? ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)"] : []
+        let named = folder == nil ? ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))"] : []
         process.arguments =
             named + ["--no-optional-locks", "-c", "user.name=Test", "-c", "user.email=test@localhost"]
             + arguments
@@ -94,8 +94,9 @@ final class TrackerRefusedWritesTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
         process.arguments =
-            ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)"]
+            ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))"]
             + ["-c", "user.name=Test", "-c", "user.email=test@localhost"] + arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -122,7 +123,7 @@ final class TrackerRefusedWritesTests: XCTestCase {
     /// Runs `body` with the history's index locked, as a git busy elsewhere
     /// holds it: every commit is refused.
     private func withGitBusy<T>(_ body: () async throws -> T) async rethrows -> T {
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         XCTAssertTrue(fm.createFile(atPath: lock, contents: Data()))
         defer { try? fm.removeItem(atPath: lock) }
         return try await body()
@@ -157,7 +158,7 @@ final class TrackerRefusedWritesTests: XCTestCase {
         XCTAssertEqual(retried.item.number, 2)
         XCTAssertEqual(retried.index.items.map(\.number), [2])
         XCTAssertEqual(committedFolders(), ["2-review-task"])
-        XCTAssertEqual(git(["show", "HEAD:.last-number"]).output, "2")
+        XCTAssertEqual(git(["show", "HEAD:tracker/.last-number"]).output, "2")
         XCTAssertEqual(git(["status", "--porcelain"]).output, "")
     }
 
@@ -216,7 +217,7 @@ final class TrackerRefusedWritesTests: XCTestCase {
                 guard folder == "1-payments/3-chargebacks" else { return }
                 Self.git(["add", "1-payments/2-refunds/task.md"], tracker: tracker)
                 Self.git(["commit", "-q", "-m", "Another client"], tracker: tracker)
-                FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+                FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
             }))
         let change = TrackerChange.importTodo(
             epics: [
@@ -231,7 +232,7 @@ final class TrackerRefusedWritesTests: XCTestCase {
 
         let refused = await refusal { try await desk.apply(change) }
         await desk.setHooks(.init())
-        try fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         await desk.rescan()
 
         guard case .gitFailed = refused else { return XCTFail("\(String(describing: refused))") }
@@ -269,7 +270,7 @@ final class TrackerRefusedWritesTests: XCTestCase {
     /// makes it once (round 7, finding 4).
     func testANewItemGitCouldNotReadTheHistoryForGoes() async throws {
         let desk = try await createdDesk()
-        let objects = tracker + "/.git/objects"
+        let objects = tracker.parentPath + "/.git/objects"
         await desk.setHooks(
             .init(beforeCommit: { _, folder in
                 guard !folder.isEmpty else { return }
@@ -668,7 +669,7 @@ final class TrackerRefusedWritesTests: XCTestCase {
         }
     }
 
-    /// Everything in `.tracker/` named after the workflow file, the desk's
+    /// Everything in `.saqlume/tracker/` named after the workflow file, the desk's
     /// temporary files (`.workflow.md.tmp-…`) included.
     private func workflowFiles() throws -> [String] {
         try fm.contentsOfDirectory(atPath: tracker).filter { $0.contains(TrackerDesk.workflowFile) }.sorted()
@@ -698,11 +699,11 @@ extension TrackerRefusedWritesTests {
         write("1-existing/task.md", existing.replacingOccurrences(of: "title: Existing", with: "title: Edited"))
         await desk.setHooks(.init(beforeCommit: { _, folder in
             guard folder == "2-one" else { return }
-            FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+            FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
         }))
         let refused = await refusal { try await desk.apply(change) }
         await desk.setHooks(.init())
-        try fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         guard case .gitFailed = refused else { return XCTFail("expected git failure") }
         XCTAssertEqual(git(["log", "-1", "--format=%s"]).output, "Changed outside saqlume")
         XCTAssertEqual(committedFolders(), ["1-existing"])
@@ -723,12 +724,12 @@ extension TrackerRefusedWritesTests {
             let path = tracker + "/" + first
             let old = try! String(contentsOfFile: path, encoding: .utf8)
             try! (old + "\nowner's only copy\n").write(toFile: path, atomically: false, encoding: .utf8)
-            XCTAssertEqual(chmod(tracker + "/.git/objects", 0o000), 0)
+            XCTAssertEqual(chmod(tracker.parentPath + "/.git/objects", 0o000), 0)
         }))
         let change = TrackerChange.importTodo(epics: [TrackerImportEpic(title: "Payments", tasks: [
             TrackerImportTask(title: "Refunds", body: nil), TrackerImportTask(title: "Chargebacks", body: nil)])], tasks: [])
         let refused = await refusal { try await desk.apply(change) }
-        chmod(tracker + "/.git/objects", 0o755)
+        chmod(tracker.parentPath + "/.git/objects", 0o755)
         await desk.setHooks(.init())
         guard case .gitFailed = refused else { return XCTFail("expected git failure") }
         XCTAssertTrue(read(first)?.contains("owner's only copy") == true)
@@ -748,11 +749,11 @@ extension TrackerRefusedWritesTests {
         #!/bin/sh
         last=
         for arg do last=$arg; done
-        if [ "$last" = '\(committed)' ]; then
+        if [ "$last" = 'tracker/\(committed)' ]; then
           case " $* " in *" ls-tree --name-only HEAD -- "*)
-            if [ -e '\(once)' ] && [ -e '\(tracker)/.git/index.lock' ]; then
-              rm '\(tracker)/.git/index.lock' || exit 90
-              '\(real)' add -- '\(committed)' || exit 91
+            if [ -e '\(once)' ] && [ -e '\(tracker.parentPath)/.git/index.lock' ]; then
+              rm '\(tracker.parentPath)/.git/index.lock' || exit 90
+              '\(real)' add -- 'tracker/\(committed)' || exit 91
               '\(real)' -c user.name=T -c user.email=t@local commit -qm External || exit 92
               printf '\\nonly in sibling\\n' >> '\(tracker)/\(other)' || exit 93
             else
@@ -768,7 +769,7 @@ extension TrackerRefusedWritesTests {
         defer { TrackerHistory.foundGit.withLock { $0 = real } }
         await desk.setHooks(.init(beforeCommit: { _, folder in
             guard folder == "1-payments/3-chargebacks" else { return }
-            FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+            FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
         }))
         let change = TrackerChange.importTodo(epics: [TrackerImportEpic(title: "Payments", tasks: [
             TrackerImportTask(title: "Refunds", body: nil), TrackerImportTask(title: "Chargebacks", body: nil)])], tasks: [])
@@ -796,7 +797,7 @@ extension TrackerRefusedWritesTests {
         #!/bin/sh
         last=
         for arg do last=$arg; done
-        if [ "$last" = '\(file)' ]; then
+        if [ "$last" = 'tracker/\(file)' ]; then
           case " $* " in *" ls-tree --name-only HEAD -- "*)
             if [ -e '\(once)' ]; then
               printf '\\nowner wrote this meanwhile\\n' >> '\(tracker)/\(file)' || exit 93
@@ -813,10 +814,10 @@ extension TrackerRefusedWritesTests {
         defer { TrackerHistory.foundGit.withLock { $0 = real } }
         await desk.setHooks(.init(beforeCommit: { _, folder in
             guard folder == "1-one" else { return }
-            FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+            FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
         }))
         let refused = await refusal { try await desk.apply(.addTask(epic: nil, title: "One", body: nil, after: nil)) }
-        try? fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try? fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         guard case .gitFailed = refused else { return XCTFail("expected git failure") }
         XCTAssertTrue(read(file)?.contains("owner wrote this meanwhile") == true)
     }
@@ -834,13 +835,13 @@ extension TrackerRefusedWritesTests {
         await desk.setHooks(.init(
             beforeCommit: { _, folder in
                 guard folder == "1-one" else { return }
-                FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+                FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
             },
             beforeUnlinkingMade: { _, made in
                 try? "owner's own\n".write(toFile: tracker + "/" + made, atomically: true, encoding: .utf8)
             }))
         let refused = await refusal { try await desk.apply(.addTask(epic: nil, title: "One", body: nil, after: nil)) }
-        try? fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try? fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         guard case .gitFailed = refused else { return XCTFail("expected git failure") }
         XCTAssertEqual(read(file), "owner's own\n")
         XCTAssertFalse(fm.fileExists(atPath: tracker + "/" + file + ".saqlume-taken-back"))
@@ -857,12 +858,12 @@ extension TrackerRefusedWritesTests {
         hooks.beforeCommit = { desk, folder in
             before?(desk, folder)
             guard folder == "1-one" else { return }
-            FileManager.default.createFile(atPath: tracker + "/.git/index.lock", contents: nil)
+            FileManager.default.createFile(atPath: tracker.parentPath + "/.git/index.lock", contents: nil)
         }
         await desk.setHooks(hooks)
         let refused = await refusal { try await desk.apply(.addTask(epic: nil, title: "One", body: nil, after: nil)) }
         await desk.setHooks(.init())
-        try? fm.removeItem(atPath: tracker + "/.git/index.lock")
+        try? fm.removeItem(atPath: tracker.parentPath + "/.git/index.lock")
         return refused
     }
 
@@ -971,7 +972,7 @@ extension TrackerRefusedWritesTests {
     }
 
     private func takeAside(_ relative: String) {
-        XCTAssertEqual(rename(tracker + "/" + relative, tracker + "/" + relative + TrackerDesk.takenAsideSuffix), 0)
+        XCTAssertEqual(rename(place(relative, in: tracker), place(relative, in: tracker) + TrackerDesk.takenAsideSuffix), 0)
     }
 
     /// The first read after a stopped helper's file went back finds its

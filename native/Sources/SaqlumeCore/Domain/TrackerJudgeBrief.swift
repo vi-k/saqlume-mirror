@@ -151,8 +151,8 @@ enum TrackerJudgeBrief {
 
         var aboutTask: String {
             ru
-                ? "## О задаче\n\nПрочти выжимку `about.md`: запрос, слова владельца, его ответы и решения, документы, которые он принял. Другого о задаче не читай: папку `.tracker` проекта не открывай и ленту задачи не ищи. Задачи трекера, если находка выходит за рамки этой, — в `tasks.md`."
-                : "## About the task\n\nRead the summary `about.md`: the request, the owner's words, their answers and decisions, the documents they accepted. Read nothing else of the task: do not open the project's `.tracker` folder and do not look for the task's feed. The tracker's tasks, for a finding beyond this one, are in `tasks.md`."
+                ? "## О задаче\n\nПрочти выжимку `about.md`: запрос, слова владельца, его ответы и решения, документы, которые он принял. Другого о задаче не читай: папку `.saqlume/tracker` проекта не открывай и ленту задачи не ищи. Задачи трекера, если находка выходит за рамки этой, — в `tasks.md`."
+                : "## About the task\n\nRead the summary `about.md`: the request, the owner's words, their answers and decisions, the documents they accepted. Read nothing else of the task: do not open the project's `.saqlume/tracker` folder and do not look for the task's feed. The tracker's tasks, for a finding beyond this one, are in `tasks.md`."
         }
 
         func judging(_ facts: Facts) -> String {

@@ -1,17 +1,23 @@
 import Foundation
 
-/// The projects' queues on disk: `queues/<project>/<name>/queue.json` in the
-/// helper's data (task 543). The helper alone writes them, on the owner's word;
-/// the wrapper reads them itself, so a queue keeps its limit with no helper.
+/// The projects' queues on disk: what a project says of them, in its
+/// `.saqlume/queues.json` (`QueueFile`), and what the owner allowed,
+/// `queues/<project>/<name>/queue.json` in the helper's data (tasks 543, 616).
+/// The helper alone writes what is allowed, on the owner's word; the wrapper
+/// reads both itself, so a queue keeps its limit with no helper.
 ///
-/// They are not in the project's folder: any session could change a file
-/// there, and the owner's permission with it.
+/// A queue is there when the two say the same. The permission is not in the
+/// project's folder: any session could change a file there, and the owner's
+/// permission with it, and a project cloned would bring its own.
 struct QueueStore: Sendable {
     /// What reading one queue's description came to. A file that is there and
     /// does not read is not a queue that is not there: a run is refused either
     /// way, but told the truth.
     enum Found: Equatable, Sendable {
         case queue(QueueDescription)
+        /// The project says this, and the owner allowed another thing, or
+        /// nothing: no command goes by it till they do.
+        case unallowed(QueueProposal.Shape, allowed: QueueDescription?)
         case none
         case unreadable
     }
@@ -27,7 +33,7 @@ struct QueueStore: Sendable {
         folder(of: project).appendingPathComponent(LandingBranch.folder(name), isDirectory: true)
     }
 
-    private func folder(of project: String) -> URL {
+    func folder(of project: String) -> URL {
         root.appendingPathComponent(RoutineCommandRunner.projectDigest(project), isDirectory: true)
     }
 
@@ -37,33 +43,85 @@ struct QueueStore: Sendable {
         if let branch = LandingBranch.branch(of: name) {
             return switch landing(of: project) {
             case let .rule(rule): .queue(QueueDescription(landing: rule, branch: branch))
+            case let .unallowed(shape, allowed):
+                .unallowed(
+                    QueueProposal.Shape(places: 1, purpose: "", landing: shape),
+                    allowed: allowed.map { QueueDescription(landing: $0, branch: branch) })
             case .none: .none
             case .unreadable: .unreadable
             }
         }
         guard QueueDescription.isName(name) else { return .none }
-        let file = Self.file(in: folder(project: project, name: name))
-        guard let data = try? Data(contentsOf: file) else {
-            return FileManager.default.fileExists(atPath: file.path) ? .unreadable : .none
+        switch QueueFile.read(project) {
+        case .none: return .none
+        case .unreadable: return .unreadable
+        case let .contents(said):
+            guard let queue = said.queue(name) else { return .none }
+            // A permission that does not read allows nothing.
+            let allowed = permission(project: project, name: name)
+            guard let allowed, allowed.shape == queue.shape else { return .unallowed(queue.shape, allowed: allowed) }
+            return .queue(allowed)
         }
-        guard let read = Self.decode(data), read.project == project, read.name == name else { return .unreadable }
-        return .queue(read)
     }
 
-    /// The queues `project` made itself, by name: not its branches'.
+    /// What `reading` comes to, read again a moment later when it is another
+    /// thing than allowed: the helper writes the two files one after the other.
+    func settled(_ reading: (QueueStore) -> Found) -> Found {
+        let first = reading(self)
+        guard case .unallowed = first else { return first }
+        usleep(Self.betweenWrites)
+        return reading(self)
+    }
+
+    func settledLanding(of project: String) -> Landing {
+        let first = landing(of: project)
+        guard case .unallowed = first else { return first }
+        usleep(Self.betweenWrites)
+        return landing(of: project)
+    }
+
+    /// In microseconds.
+    private static let betweenWrites: UInt32 = 500_000
+
+    /// What the owner allowed of queue `name`, whatever the project says of it
+    /// now; nil for nothing, or a file that does not read.
+    func permission(project: String, name: String) -> QueueDescription? {
+        guard QueueDescription.isName(name) else { return nil }
+        let file = Self.file(in: folder(project: project, name: name))
+        guard let read = (try? Data(contentsOf: file)).flatMap(Self.decode), read.project == project, read.name == name
+        else { return nil }
+        return read
+    }
+
+    /// The queues `project` made itself, by name: not its branches', and not
+    /// those that wait for the owner.
     func queues(of project: String) -> [QueueDescription] {
-        queues(in: folder(of: project)).filter { $0.project == project }
+        described(of: project).compactMap { said in
+            permission(project: project, name: said.name).flatMap { $0.shape == said.shape ? $0 : nil }
+        }
+    }
+
+    /// The queues `project` says it has, allowed or not, by name.
+    func described(of project: String) -> [QueueFile.Queue] {
+        guard case let .contents(said) = QueueFile.read(project) else { return [] }
+        return said.queues
     }
 
     /// Every project's own queues.
-    func all() -> [QueueDescription] {
+    func all() -> [QueueDescription] { permissions().filter { read(project: $0.project, name: $0.name) == .queue($0) } }
+
+    /// All the owner allowed of the projects' own queues.
+    func permissions() -> [QueueDescription] {
         Self.names(in: root).flatMap { queues(in: root.appendingPathComponent($0, isDirectory: true)) }
     }
 
-    func write(_ queue: QueueDescription) throws {
+    /// Writes what the owner allowed: the project's file says the same or the
+    /// queue is not there.
+    func allow(_ queue: QueueDescription) throws {
         let folder = folder(project: queue.project, name: queue.name)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Self.encoder.encode(Stored(version: Stored.current, queue: queue)).write(to: Self.file(in: folder), options: .atomic)
+        forgetDeclined(queue.name, in: queue.project)
     }
 
     /// The queue goes with its desk's state: one made later under the name is
@@ -76,34 +134,60 @@ struct QueueStore: Sendable {
     }
 
     /// The queue as an ask speaks of it, or the landings by their name.
+    /// What the owner allowed of it, while the project says anything of it:
+    /// another thing said there is what they are asked.
     func shape(project: String, name: String) -> QueueProposal.Shape? {
         if name == LandingRule.askName {
-            guard case let .rule(rule) = landing(of: project) else { return nil }
-            return QueueProposal.Shape(places: 1, purpose: "", landing: rule.shape)
+            return switch landing(of: project) {
+            case let .rule(rule), let .unallowed(_, rule?):
+                QueueProposal.Shape(places: 1, purpose: "", landing: rule.shape)
+            case .unallowed, .none, .unreadable: nil
+            }
         }
-        guard case let .queue(found) = read(project: project, name: name) else { return nil }
-        return found.shape
+        return switch read(project: project, name: name) {
+        case let .queue(found), let .unallowed(_, found?): found.shape
+        case .unallowed, .none, .unreadable: nil
+        }
+    }
+
+    /// What the project's file says of the queue, or of its landings, allowed
+    /// or not.
+    func said(project: String, name: String) -> QueueProposal.Shape? {
+        guard case let .contents(said) = QueueFile.read(project) else { return nil }
+        guard name == LandingRule.askName else { return said.queue(name)?.shape }
+        return said.landing.map { QueueProposal.Shape(places: 1, purpose: "", landing: $0) }
     }
 
     // MARK: - Landings
 
     enum Landing: Equatable, Sendable {
         case rule(LandingRule)
+        /// As `Found.unallowed`.
+        case unallowed(LandingShape, allowed: LandingRule?)
         case none
         case unreadable
     }
 
     /// How the branches of `project` are landed.
     func landing(of project: String) -> Landing {
-        let file = Self.landingFile(in: folder(of: project))
-        guard let data = try? Data(contentsOf: file) else {
-            return FileManager.default.fileExists(atPath: file.path) ? .unreadable : .none
+        switch QueueFile.read(project) {
+        case .none: return .none
+        case .unreadable: return .unreadable
+        case let .contents(said):
+            guard let shape = said.landing else { return .none }
+            let allowed = landingPermission(of: project)
+            guard let allowed, allowed.shape == shape else { return .unallowed(shape, allowed: allowed) }
+            return .rule(allowed)
         }
-        guard let rule = Self.decodeLanding(data), rule.project == project else { return .unreadable }
-        return .rule(rule)
     }
 
-    /// Every project's.
+    /// What the owner allowed of the landings, whatever the project says now.
+    func landingPermission(of project: String) -> LandingRule? {
+        let read = (try? Data(contentsOf: Self.landingFile(in: folder(of: project)))).flatMap(Self.decodeLanding)
+        return read?.project == project ? read : nil
+    }
+
+    /// What the owner allowed of every project's.
     func landings() -> [LandingRule] {
         Self.names(in: root).compactMap {
             (try? Data(contentsOf: Self.landingFile(in: root.appendingPathComponent($0, isDirectory: true))))
@@ -111,11 +195,12 @@ struct QueueStore: Sendable {
         }
     }
 
-    func write(_ rule: LandingRule) throws {
+    func allow(_ rule: LandingRule) throws {
         let folder = folder(of: rule.project)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Self.encoder.encode(StoredLanding(version: StoredLanding.current, landing: rule))
             .write(to: Self.landingFile(in: folder), options: .atomic)
+        forgetDeclined(LandingRule.askName, in: rule.project)
     }
 
     /// The landings are allowed no more: the rule goes first, and with it the

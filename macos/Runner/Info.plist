@@ -19,13 +19,11 @@
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
-	<!-- No SaqlumeReleaseFeedURL: there are no releases to point it at, and the
-	     repository it named did not exist. A build without this key says so
-	     plainly instead of asking GitHub about a feed that answers 404 — and
-	     since 2026-09-08 it says it in release too, by the owner's word: the
-	     first release is an archive handed over by hand, and a private
-	     repository's feed answers 404 without a token anyway. The key comes
-	     back when there is a feed that exists and answers to everyone. -->
+	<!-- Where the helper asks about new releases, once the person lets it. A
+	     shipped build asks here for as long as it lives, so the repository may
+	     be renamed but never deleted. The same as BundleReleaseFeed.saqlume. -->
+	<key>SaqlumeReleaseFeedURL</key>
+	<string>https://api.github.com/repos/vi-k/saqlume-mirror/releases/latest</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<!-- An html page in a tab (task 394) loads what Safari would, http too:

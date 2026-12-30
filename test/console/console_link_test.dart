@@ -23,8 +23,8 @@ void main() {
     '/work/app/.claude/worktrees/w/.git',
     '/work/app/.claude/worktrees/w/lib/main.dart',
     '/work/app/docs/design.md',
-    '/work/app/.tracker/98-task/requirements.md',
-    '/work/app/.tracker/207-epic/160-task/requirements.md',
+    '/work/app/.saqlume/tracker/98-task/requirements.md',
+    '/work/app/.saqlume/tracker/207-epic/160-task/requirements.md',
   };
   const gits = {
     '/work/app/.claude/worktrees/w/.git':
@@ -87,19 +87,23 @@ void main() {
     });
 
     // The owner's task 86: a session names a file of its task's folder,
-    // which git does not keep: the worktree it works in has no `.tracker`.
+    // which git does not keep: the worktree it works in has no `.saqlume`.
     // The paths as sessions wrote them: whole, as `put_file` answers, and
     // from the project's folder.
     test("a task's file is read from the tracker of the main checkout", () {
       const worktree = '/work/app/.claude/worktrees/w';
-      const task = '/work/app/.tracker/207-epic/160-task/requirements.md';
+      const task =
+          '/work/app/.saqlume/tracker/207-epic/160-task/requirements.md';
       expect(target(task, folder: worktree), task);
       expect(
-        target('.tracker/98-task/requirements.md', folder: worktree),
-        '/work/app/.tracker/98-task/requirements.md',
+        target('.saqlume/tracker/98-task/requirements.md', folder: worktree),
+        '/work/app/.saqlume/tracker/98-task/requirements.md',
       );
       expect(
-        target('.tracker/207-epic/160-task/requirements.md', folder: worktree),
+        target(
+          '.saqlume/tracker/207-epic/160-task/requirements.md',
+          folder: worktree,
+        ),
         task,
       );
       // The page takes both for links in plain text, and the stop after
@@ -107,8 +111,8 @@ void main() {
       for (final (path, whole) in [
         (task, task),
         (
-          '.tracker/98-task/requirements.md',
-          '/work/app/.tracker/98-task/requirements.md',
+          '.saqlume/tracker/98-task/requirements.md',
+          '/work/app/.saqlume/tracker/98-task/requirements.md',
         ),
       ]) {
         final line = 'Требования: $path.';

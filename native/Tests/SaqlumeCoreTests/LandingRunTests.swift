@@ -318,6 +318,7 @@ final class LandingOptionsTests: XCTestCase {
 /// The rule and the branches' queues on disk.
 final class LandingStoreTests: XCTestCase {
     private var root: URL!
+    private var project: String { root.appendingPathComponent("p").path }
     private var store: QueueStore { QueueStore(data: root) }
     private let allowed = QueueDescription.Allowed(words: "yes", at: Date(timeIntervalSince1970: 1_798_000_000), session: "s")
 
@@ -325,39 +326,40 @@ final class LandingStoreTests: XCTestCase {
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
 
     private func rule(_ into: String = "main", check: String? = "make  test") throws -> LandingRule {
-        try XCTUnwrap(LandingRule(project: "/p", into: into, by: .rebase, check: check, allowed: allowed))
+        try XCTUnwrap(LandingRule(project: project, into: into, by: .rebase, check: check, allowed: allowed))
     }
 
     func testTheRuleGivesEveryBranchAQueueOfOnePlace() throws {
-        XCTAssertEqual(store.read(project: "/p", name: "@main"), .none)
+        XCTAssertEqual(store.read(project: project, name: "@main"), .none)
         let rule = try rule()
         try store.write(rule)
-        XCTAssertEqual(store.landing(of: "/p"), .rule(rule))
+        XCTAssertEqual(store.landing(of: project), .rule(rule))
         XCTAssertEqual(store.landings(), [rule])
-        guard case let .queue(queue) = store.read(project: "/p", name: "@fix/a=b") else { return XCTFail("no queue") }
+        guard case let .queue(queue) = store.read(project: project, name: "@fix/a=b") else { return XCTFail("no queue") }
         XCTAssertEqual([queue.name, "\(queue.places)", queue.purpose], ["@fix/a=b", "1", "landings into fix/a=b"])
         XCTAssertEqual(store.read(project: "/other", name: "@main"), .none)
         XCTAssertEqual(store.all(), [], "a session is told of the queues the project made")
 
-        try store.noteBranch("fix/a=b", project: "/p")
-        XCTAssertEqual(store.branches(of: "/p"), ["fix/a=b"])
-        try store.removeLanding(of: "/p")
-        XCTAssertEqual(store.read(project: "/p", name: "@main"), .none)
-        XCTAssertEqual(store.branches(of: "/p"), [])
+        try store.noteBranch("fix/a=b", project: project)
+        XCTAssertEqual(store.branches(of: project), ["fix/a=b"])
+        try QueueFile.make(.landing(nil), in: project)
+        try store.removeLanding(of: project)
+        XCTAssertEqual(store.read(project: project, name: "@main"), .none)
+        XCTAssertEqual(store.branches(of: project), [])
     }
 
-    func testAFileThatDoesNotReadIsNotNone() throws {
+    func testAPermissionThatDoesNotReadAllowsNothing() throws {
         try store.write(try rule())
-        let folder = store.folder(project: "/p", name: "@x").deletingLastPathComponent()
+        let folder = store.folder(project: project, name: "@x").deletingLastPathComponent()
         try Data("{".utf8).write(to: folder.appendingPathComponent("landing.json"))
-        XCTAssertEqual(store.landing(of: "/p"), .unreadable)
-        XCTAssertEqual(store.read(project: "/p", name: "@main"), .unreadable)
+        XCTAssertEqual(store.landing(of: project), .unallowed(try rule().shape, allowed: nil))
+        guard case .unallowed = store.read(project: project, name: "@main") else { return XCTFail("allowed") }
     }
 
     func testLimits() throws {
-        XCTAssertNil(LandingRule(project: "/p", into: "a b", by: .merge, check: nil, allowed: allowed))
+        XCTAssertNil(LandingRule(project: project, into: "a b", by: .merge, check: nil, allowed: allowed))
         XCTAssertNil(LandingRule(
-            project: "/p", into: "main", by: .merge, check: String(repeating: "x", count: 501), allowed: allowed))
+            project: project, into: "main", by: .merge, check: String(repeating: "x", count: 501), allowed: allowed))
         XCTAssertNil(try rule(check: "  \n").check)
         for name in ["", "-a", "a..b", "a b", "a~1", "a.lock", "a/.b", "a//b", "/a", "a/", "a.", "HEAD", "@", "a@{1}", "a\nb"] {
             XCTAssertFalse(LandingBranch.isBranch(name), name)

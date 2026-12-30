@@ -50,7 +50,12 @@ extension LiveHelperDaemon {
         let openFiles = dependencies.openFileIDs
         let hall = QueueHall(
             store: QueueStore(data: foundation.paths.baseDirectory), placesRoot: dependencies.queuePlacesRoot,
-            runs: desk, terms: LoadTerms(await foundation.settings.values), clock: dependencies.clock, holding: Self.holding(scans: processScans, openFiles: openFiles))
+            runs: desk, terms: LoadTerms(await foundation.settings.values), clock: dependencies.clock,
+            holding: Self.holding(scans: processScans, openFiles: openFiles),
+            describe: { [weak self] in
+                guard let self else { throw LiveHelperDaemonError.stageUnavailable }
+                try await self.describeQueues(of: $0, $1)
+            })
         await foundation.settings.follow(LoadTerms.settings) { await hall.setTerms(LoadTerms($0)) }
         await hall.watch(
             { await wiring.routine?.busy($0) },
@@ -68,6 +73,7 @@ extension LiveHelperDaemon {
             ledger: HeavyRunLedger(boxes: foundation.paths.runURL))
         // The last helper may have ended between a queue's change and its word.
         settleQueueAsks(hall)
+        await noteQueueFiles(of: Set(hall.store.permissions().map(\.project) + hall.store.landings().map(\.project)))
         loadYieldWatch = Task { [weak self] in
             for await stopping in yields {
                 guard let self else { return }
@@ -282,8 +288,15 @@ extension LiveHelperDaemon {
         guard let connection = context.connection else { throw LoadDeskRefusal.noConnection }
         let key = QueueKey.project(root: place.project, name: place.queue)
         let desk: LoadDesk
-        switch await hall.open(project: place.project, name: place.queue) {
+        switch await hall.open(project: place.project, name: place.queue, holding: place.holding != nil) {
         case let .desk(found): desk = found
+        case .unallowed:
+            // Of a project the helper did not know, the owner is asked from
+            // now on.
+            await noteQueueFile(of: place.project)
+            return HelperRouteResponse(
+                type: LoadPlaceWire.type,
+                payload: LoadPlaceWire.refused(QueueRunClient.unallowed("the queue \(place.queue)", place.project)))
         case .changing: throw LiveHelperDaemonError.stageUnavailable
         case .none:
             return HelperRouteResponse(

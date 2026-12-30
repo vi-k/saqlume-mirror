@@ -43,12 +43,9 @@ extension LiveHelperDaemon {
             throw QueueRefusal.notInASession
         }
 
-        var was: QueueDescription?
-        switch hall.store.read(project: project, name: asked.name) {
-        case let .queue(found): was = found
-        case .none: if asked.remove { throw QueueRefusal.unknown(asked.name) }
         // One that does not read is made anew or taken away like any other.
-        case .unreadable: break
+        if asked.remove, case .none = hall.store.read(project: project, name: asked.name) {
+            throw QueueRefusal.unknown(asked.name)
         }
         var shape: QueueProposal.Shape?
         if !asked.remove {
@@ -60,15 +57,19 @@ extension LiveHelperDaemon {
                 throw QueueRefusal.badPurpose
             }
             shape = QueueProposal.Shape(places: places, purpose: purpose)
-            if let was, was.places == places, was.purpose == purpose {
-                return Self.queueSet(was, changed: false)
+            // Allowed once, and the file says another thing since: that edit
+            // may be the owner's, and goes only by their word.
+            if let kept = hall.store.permission(project: project, name: asked.name), kept.shape == shape,
+                hall.store.said(project: project, name: asked.name) == shape
+            {
+                return Self.queueSet(kept, changed: false)
             }
         }
 
         let session = await queueAsker(agent, context: context)
-        let said = try await ownersWords(
-            asked.quote, for: QueueProposal(project: project, name: asked.name, shape: shape), was: was?.shape,
-            by: agent, session, context: context)
+        let (said, now, says) = try await ownersWords(
+            asked.quote, for: QueueProposal(project: project, name: asked.name, shape: shape), by: agent, session,
+            store: hall.store, context: context)
 
         var queue: QueueDescription?
         if let shape {
@@ -77,13 +78,12 @@ extension LiveHelperDaemon {
                 allowed: .init(
                     words: said.words, at: said.at, session: agent.title, own: session.own ? true : nil))
         }
-        switch await hall.change(project: project, name: asked.name, to: queue) {
-        case .busy, .moved: throw QueueRefusal.busy(asked.name)
-        case let .failed(reason): throw QueueRefusal.failed(asked.name, reason)
-        case .done: break
-        }
+        try Self.done(
+            await hall.change(project: project, name: asked.name, to: queue, was: .some(now), said: .some(says)),
+            asked.name)
         queueAsks.settled(asked.name, in: project, by: session)
         settleQueueAsks(hall)
+        await noteQueueFiles(of: [project])
         await publishIncidentSnapshot()
         guard let queue else {
             return HelperRouteResponse(type: "queue_set", payload: [
@@ -93,19 +93,32 @@ extension LiveHelperDaemon {
         return Self.queueSet(queue, changed: true)
     }
 
-    /// The owner's words that allow `proposal`. Without them it is put to the
-    /// owner, and refused till they answer.
+    /// The owner's words that allow `proposal`, what they allowed before and
+    /// what the file says, which the change goes over and nothing later.
+    /// Without words it is put to the owner, and refused till they answer.
+    ///
+    /// Words are of the queue as it was when they were said, as a press is
+    /// (`answerQueueProposal`): an ask of a queue that is another now goes,
+    /// and what the owner wrote in the file goes only by an answer to an ask
+    /// that showed it to them.
     private func ownersWords(
-        _ quote: String?, for proposal: QueueProposal, was: QueueProposal.Shape?, by agent: TrackerAgent,
-        _ session: QueueAsk.Session, context: RequestContext
-    ) async throws -> TrackerHeardWords {
+        _ quote: String?, for proposal: QueueProposal, by agent: TrackerAgent, _ session: QueueAsk.Session,
+        store: QueueStore, context: RequestContext
+    ) async throws -> (TrackerHeardWords, was: QueueProposal.Shape?, says: QueueProposal.Shape?) {
         let (project, name) = (proposal.project, proposal.name)
-        let heard = try await heardSinceDeclined(proposal, by: agent, context: context)
+        var heard = try await heardSinceDeclined(proposal, by: agent, context: context)
+        let was = store.shape(project: project, name: name)
+        let says = store.said(project: project, name: name)
+        queueAsks.dropStale(proposal, was: was, says: says, by: session)
+        let since = queueAsks.proposedAt(proposal, by: agent.holder, process: agent.process)
+        if says != was, says != proposal.shape { heard.removeAll { said in since.map { said.at <= $0 } ?? true } }
+        let allowed = name == LandingRule.askName
+            ? store.landingPermission(of: project)?.allowed : store.permission(project: project, name: name)?.allowed
+        if let allowed, allowed.pressed == true { heard.removeAll { $0.at < allowed.at } }
         if let said = QueuePermission.words(
-            quote, of: name == LandingRule.askName ? nil : name,
-            since: queueAsks.proposedAt(proposal, by: agent.holder, process: agent.process), among: heard)
-        { return said }
-        queueAsks.propose(proposal, was: was, by: session, at: dependencies.clock())
+            quote, of: name == LandingRule.askName ? nil : name, since: since, among: heard)
+        { return (said, was, says) }
+        queueAsks.propose(proposal, was: was, says: says, by: session, at: dependencies.clock())
         await publishIncidentSnapshot()
         throw QueueRefusal.ownerWord(name, own: session.own)
     }
@@ -145,7 +158,6 @@ extension LiveHelperDaemon {
         } catch TrackerAgentRefusal.notInASession {
             throw QueueRefusal.notInASession
         }
-        let was = hall.store.shape(project: project, name: LandingRule.askName)
         var shape: LandingShape?
         if asked.remove {
             if case .none = hall.store.landing(of: project) { throw QueueRefusal.unknown(LandingRule.askName) }
@@ -157,32 +169,64 @@ extension LiveHelperDaemon {
             let check = asked.check?.trimmingCharacters(in: .whitespacesAndNewlines)
             guard (check?.count ?? 0) <= LandingRule.maximumCheck else { throw QueueRefusal.badCheck }
             shape = LandingShape(into: into, by: by, check: check?.isEmpty == false ? check : nil)
-            if let shape, shape == was?.landing { return Self.landingSet(shape, changed: false) }
+            if let shape, hall.store.landingPermission(of: project)?.shape == shape,
+                hall.store.said(project: project, name: LandingRule.askName)?.landing == shape
+            {
+                return Self.landingSet(shape, changed: false)
+            }
         }
         let session = await queueAsker(agent, context: context)
-        let said = try await ownersWords(
+        let (said, was, says) = try await ownersWords(
             asked.quote,
             for: QueueProposal(
                 project: project, name: LandingRule.askName,
                 shape: shape.map { QueueProposal.Shape(places: 1, purpose: "", landing: $0) }),
-            was: was, by: agent, session, context: context)
+            by: agent, session, store: hall.store, context: context)
         let rule = shape.flatMap {
             LandingRule(
                 project: project, into: $0.into, by: $0.by, check: $0.check,
                 allowed: .init(words: said.words, at: said.at, session: agent.title, own: session.own ? true : nil))
         }
-        switch await hall.changeLanding(project: project, to: rule) {
-        case .busy, .moved: throw QueueRefusal.busy(LandingRule.askName)
-        case let .failed(reason): throw QueueRefusal.failed(LandingRule.askName, reason)
-        case .done: break
-        }
+        try Self.done(
+            await hall.changeLanding(project: project, to: rule, was: .some(was), said: .some(says)),
+            LandingRule.askName)
         queueAsks.settled(LandingRule.askName, in: project, by: session)
         settleQueueAsks(hall)
+        await noteQueueFiles(of: [project])
         await publishIncidentSnapshot()
         guard let shape else {
             return HelperRouteResponse(type: "landing_set", payload: ["removed": .bool(true), "changed": .bool(true)])
         }
         return Self.landingSet(shape, changed: true)
+    }
+
+    /// A change of a queue that did not go is refused.
+    private static func done(_ changed: QueueHall.Changed, _ name: String) throws {
+        switch changed {
+        case .busy: throw QueueRefusal.busy(name)
+        case .moved: throw QueueRefusal.proposalGone
+        case let .failed(reason): throw QueueRefusal.failed(name, reason)
+        case .done: break
+        }
+    }
+
+    /// Makes `edit` in the `queues.json` of `project` by the project's desk.
+    /// The home folder is no project, and its queues have no place to be kept.
+    func describeQueues(of project: String, _ edit: QueueFile.Edit) async throws {
+        guard Self.trackerProject(of: project) != nil else {
+            throw TrackerRefusal.writeFailed("a queue is kept with its project, and this folder is none")
+        }
+        // A project the window names through a link has its desk under that
+        // name, and one history has one desk.
+        let known = Set(trackerState.desks.keys).union(trackerState.projects).sorted()
+            .first { $0 == project || Self.resolved($0) == project }
+        let place = known ?? project
+        try await sessionTrackerDesk(project: place).describeQueues(edit)
+        // The first queue of a project the window never asked of, as the
+        // first routine (`addRoutineTask`): from here on its folder is
+        // followed, or the owner's own files in it would stay out of the
+        // history.
+        if trackerState.watches[place] == nil { _ = try? await trackerDesk(for: place) }
     }
 
     private static func hasBranch(_ branch: String, in project: String) async -> Bool {
@@ -215,14 +259,12 @@ extension LiveHelperDaemon {
     func describeQueues(context: RequestContext) async throws -> HelperRouteResponse {
         guard let hall = loadDeskWiring.hall else { throw LiveHelperDaemonError.stageUnavailable }
         let project = try await queueProject(context)
+        await noteQueueFile(of: project)
         var session: JSONValue?
         if case let (kind, found)? = try? await standing(of: context), kind != .outside { session = found }
         let rows = shared.snapshot()?.agents ?? []
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        var standing: [(queue: QueueDescription, state: LoadDeskState)] = []
-        for queue in hall.store.queues(of: project) {
-            if let desk = await hall.desk(queue.key) { standing.append((queue, await desk.state())) }
-        }
+        var standing = await hall.ownQueues(of: project)
         standing += await hall.branchQueues(of: project).map { ($0.queue, $0.state) }
         var queues: [JSONValue] = []
         for (queue, state) in standing {
@@ -234,7 +276,12 @@ extension LiveHelperDaemon {
                 "purpose": .string(queue.purpose), "run": .string(QueueWords.command(queue.name)),
             ]
             // A branch's queue is there by the landings' own permission.
-            if LandingBranch.branch(of: queue.name) == nil { fields["allowed"] = Self.shown(queue.allowed) }
+            if LandingBranch.branch(of: queue.name) == nil {
+                fields["allowed"] = Self.shown(queue.allowed)
+                if let said = hall.store.said(project: project, name: queue.name), said != queue.shape {
+                    fields.merge(Self.unallowed(said)) { $1 }
+                }
+            }
             if state.held { fields["held_by_owner"] = .bool(true) }
             for key in ["holders", "waiting", "outside"] { fields[key] = read[key] }
             if case let .object(you)? = read["you"] {
@@ -242,17 +289,31 @@ extension LiveHelperDaemon {
             }
             queues.append(.object(fields))
         }
+        // Those the owner never allowed: nobody stands there.
+        for said in hall.store.described(of: project) where !standing.contains(where: { $0.queue.name == said.name }) {
+            queues.append(.object(Self.unallowed(said.shape).merging(["name": .string(said.name)]) { $1 }))
+        }
         var payload: [String: JSONValue] = [
             "project": .string(Self.homeRelative(project, home: home)), "queues": .array(queues),
         ]
-        if case let .rule(rule) = hall.store.landing(of: project) {
+        switch hall.store.landing(of: project) {
+        case let .rule(rule):
             payload["landing"] = .object(
                 Self.fields(rule.shape).merging(["allowed": Self.shown(rule.allowed)]) { $1 })
+        case let .unallowed(shape, _):
+            payload["landing"] = .object(Self.fields(shape).merging(["allowed": .bool(false)]) { $1 })
+        case .none, .unreadable: break
         }
         // The names alone: the tool is every project's, and a command may hold
         // an address or a key.
         if !outsideQueues.isEmpty { payload["outside"] = .array(outsideQueues.map { .string($0.name) }) }
         return HelperRouteResponse(type: "queues", payload: payload)
+    }
+
+    /// What the project's file says of a queue and the owner did not allow: no
+    /// command goes by it till they do.
+    private static func unallowed(_ said: QueueProposal.Shape) -> [String: JSONValue] {
+        ["places": .number(Double(said.places)), "purpose": .string(said.purpose), "allowed": .bool(false)]
     }
 
     // MARK: - The owner's presses
@@ -273,12 +334,9 @@ extension LiveHelperDaemon {
         } else {
             changed = await hall.change(project: project, name: name, to: nil)
         }
-        switch changed {
-        case .busy, .moved: throw QueueRefusal.busy(name)
-        case let .failed(reason): throw QueueRefusal.failed(name, reason)
-        case .done: break
-        }
+        try Self.done(changed, name)
         settleQueueAsks(hall)
+        await noteQueueFiles(of: [project])
         await publishIncidentSnapshot()
         return HelperRouteResponse(type: "queue_removed", payload: ["queue": .string(name)])
     }
@@ -290,6 +348,7 @@ extension LiveHelperDaemon {
         try await requireWindow(context)
         guard let hall = loadDeskWiring.hall else { throw LiveHelperDaemonError.stageUnavailable }
         settleQueueAsks(hall)
+        if id.hasPrefix(QueueFileAsk.mark) { return try await answerQueueFile(id, allow: allow, hall: hall) }
         guard let ask = queueAsks[id] else {
             await publishIncidentSnapshot()
             throw QueueRefusal.proposalGone
@@ -307,13 +366,15 @@ extension LiveHelperDaemon {
                 let rule = ask.proposal.shape?.landing.flatMap {
                     LandingRule(project: project, into: $0.into, by: $0.by, check: $0.check, allowed: allowed)
                 }
-                changed = await hall.changeLanding(project: project, to: rule, was: .some(ask.was))
+                changed = await hall.changeLanding(
+                    project: project, to: rule, was: .some(ask.was), said: .some(ask.says))
             } else {
                 let queue = ask.proposal.shape.flatMap {
                     QueueDescription(
                         project: project, name: name, places: $0.places, purpose: $0.purpose, allowed: allowed)
                 }
-                changed = await hall.change(project: project, name: name, to: queue, was: .some(ask.was))
+                changed = await hall.change(
+                    project: project, name: name, to: queue, was: .some(ask.was), said: .some(ask.says))
             }
             switch changed {
             case .busy: throw QueueRefusal.busy(name)
@@ -328,10 +389,121 @@ extension LiveHelperDaemon {
             tell(ask, Self.allowed(ask))
         } else {
             queueAsks.decline(id, at: dependencies.clock())
+            // Or the same would be asked at once by the file it stands in.
+            if !ask.proposal.isOutside, let shape = ask.proposal.shape,
+                hall.store.said(project: project, name: name) == shape
+            {
+                try? hall.store.decline(shape, name: name, in: project)
+            }
             tell(ask, "the owner declined your proposal about \(ask.subject). Do not propose the same again until they "
                 + "write to you.")
         }
         settleQueueAsks(hall)
+        await noteQueueFiles(of: [project])
+        await publishIncidentSnapshot()
+        return HelperRouteResponse(type: "queue_proposal_answered", payload: ["allowed": .bool(allow)])
+    }
+
+    // MARK: - What the projects' files ask (task 616)
+
+    /// What the window shows of what is asked: of a thing a session asks and
+    /// the file says already, the session's alone.
+    var queueProposalsShown: [QueueProposalShown]? {
+        let asked = queueAsks.all.filter { $0.declinedAt == nil }.map(\.proposal)
+        let files = queueFileAsks.all.filter { ask in
+            !asked.contains(QueueProposal(project: ask.project, name: ask.name, shape: ask.shape))
+        }
+        let shown = ((queueAsks.shown ?? []) + files.map(\.shown)).sorted { $0.at < $1.at }
+        return shown.isEmpty ? nil : shown
+    }
+
+    /// Once a cycle: the files changed since the last look. Apart from the
+    /// cycle, as the trackers' directory is read: a slow disk holds up none.
+    func noticeQueueFiles() {
+        guard queueFileLook == nil, loadDeskWiring.hall != nil else { return }
+        queueFileLook = Task { [weak self] in
+            await self?.lookAtQueueFiles()
+            await self?.endQueueFileLook()
+        }
+    }
+
+    private func endQueueFileLook() { queueFileLook = nil }
+
+    private func lookAtQueueFiles() async {
+        // A project with neither a tracker nor a file yet may have an ask.
+        let asked = queueAsks.all.map(\.proposal).filter { !$0.isOutside }.map(\.project)
+        let projects = Set(trackerState.desks.keys).union(trackerState.projects).union(queueFileProjects).union(asked)
+        let now = await Task.detached {
+            Dictionary(uniqueKeysWithValues: projects.map { ($0, QueueFileAsks.print(of: $0)) })
+        }.value
+        let changed = queueFileAsks.changed(now)
+        guard !changed.isEmpty else { return }
+        if await noteQueueFiles(of: Set(changed)) { await publishIncidentSnapshot() }
+    }
+
+    /// Reads what the file of `project` asks now.
+    func noteQueueFile(of project: String) async {
+        if await noteQueueFiles(of: [project]) { await publishIncidentSnapshot() }
+    }
+
+    /// Whether what is asked is another thing now, by the files or by the
+    /// sessions: an ask of a queue the file says another thing of goes here,
+    /// for nobody else may look before the owner's press.
+    @discardableResult
+    func noteQueueFiles(of projects: Set<String>) async -> Bool {
+        guard let hall = loadDeskWiring.hall, !projects.isEmpty else { return false }
+        queueFileProjects.formUnion(projects)
+        let store = hall.store
+        // The print before the file: a change in between is another print at
+        // the next look.
+        let read = await Task.detached {
+            projects.map { (project: $0, print: QueueFileAsks.print(of: $0), asks: store.fileAsks(of: $0)) }
+        }.value
+        var changed = false
+        for found in read where queueFileAsks.take(found.asks, print: found.print, of: found.project) { changed = true }
+        let asks = queueAsks
+        settleQueueAsks(hall)
+        if queueAsks != asks { changed = true }
+        await hall.filesChanged()
+        return changed
+    }
+
+    /// The owner's press on what a file asks. Allowed is what they saw, while
+    /// the file still says it; the file is not written.
+    private func answerQueueFile(_ id: String, allow: Bool, hall: QueueHall) async throws -> HelperRouteResponse {
+        guard let seen = queueFileAsks[id] else { throw QueueRefusal.proposalGone }
+        let (project, name) = (seen.project, seen.name)
+        guard let ask = hall.store.fileAsks(of: project).first(where: { $0.id == id }) else {
+            await noteQueueFile(of: project)
+            throw QueueRefusal.proposalGone
+        }
+        if allow {
+            let allowed = QueueDescription.Allowed(words: "", at: dependencies.clock(), session: nil, pressed: true)
+            let changed: QueueHall.Changed
+            if ask.isOfLandings {
+                let rule = ask.shape.landing.flatMap {
+                    LandingRule(project: project, into: $0.into, by: $0.by, check: $0.check, allowed: allowed)
+                }
+                guard let rule else { throw QueueRefusal.proposalGone }
+                changed = await hall.changeLanding(project: project, to: rule, was: .some(ask.was), said: ask.shape)
+            } else {
+                let queue = QueueDescription(
+                    project: project, name: name, places: ask.shape.places, purpose: ask.shape.purpose, allowed: allowed)
+                guard let queue else { throw QueueRefusal.proposalGone }
+                changed = await hall.change(project: project, name: name, to: queue, was: .some(ask.was), said: ask.shape)
+            }
+            if changed == .moved {
+                await noteQueueFile(of: project)
+                throw QueueRefusal.proposalGone
+            }
+            try Self.done(changed, name)
+            settleQueueAsks(hall)
+        } else {
+            do { try hall.store.decline(ask.shape, name: name, in: project) } catch {
+                throw QueueRefusal.failed(name, error.localizedDescription)
+            }
+        }
+        await noteQueueFiles(of: [project])
         await publishIncidentSnapshot()
         return HelperRouteResponse(type: "queue_proposal_answered", payload: ["allowed": .bool(allow)])
     }
@@ -360,7 +532,7 @@ extension LiveHelperDaemon {
 
     /// Drops what there is nothing left to ask of: the queue is so already, or
     /// is another than the one the session spoke of, and the owner's press
-    /// would undo what they allowed since. Then the sessions are told all there
+    /// would undo what they allowed or wrote in the file since. Then the sessions are told all there
     /// is to tell.
     func settleQueueAsks(_ hall: QueueHall) {
         func now(_ ask: QueueAsk) -> QueueProposal.Shape? {
@@ -368,8 +540,15 @@ extension LiveHelperDaemon {
                 ? outsideQueue(ask.proposal.name)?.shape
                 : hall.store.shape(project: ask.proposal.project, name: ask.proposal.name)
         }
-        for ask in queueAsks.drop({ now($0) != $0.was }) where ask.declinedAt == nil {
-            tell(ask, now(ask) == ask.proposal.shape
+        func isSaid(_ shape: QueueProposal.Shape?, _ ask: QueueAsk) -> Bool {
+            ask.proposal.isOutside
+                || hall.store.said(project: ask.proposal.project, name: ask.proposal.name) == shape
+        }
+        // One declined is kept through an edit of the file: what the owner
+        // said before they declined allows nothing over that edit either.
+        for ask in queueAsks.drop({ now($0) != $0.was || $0.declinedAt == nil && !isSaid($0.says, $0) })
+        where ask.declinedAt == nil {
+            tell(ask, now(ask) == ask.proposal.shape && isSaid(ask.proposal.shape, ask)
                 ? "\(ask.subject) is so already: nothing is left to ask."
                 : "\(ask.subject) has changed since you proposed, and the proposal is dropped. See "
                     + "describe_queues, and propose anew if it is still needed.")

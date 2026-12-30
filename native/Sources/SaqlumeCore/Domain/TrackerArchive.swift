@@ -28,7 +28,7 @@ struct TrackerArchiveStage: Equatable, Sendable {
     var gateOnEntry = false
 }
 
-/// One line of `.tracker/archive.jsonl`: a closed task or epic.
+/// One line of `.saqlume/tracker/archive.jsonl`: a closed task or epic.
 struct TrackerArchiveRow: Equatable, Sendable {
     let number: Int
     let kind: TrackerArchiveKind
@@ -43,8 +43,8 @@ struct TrackerArchiveRow: Equatable, Sendable {
     var alsoIn: [Int] = []
     /// Every release the task was in: `release`, then `alsoIn`.
     var releases: [Int] { (release.map { [$0] } ?? []) + alsoIn }
-    /// Path from `.tracker`, without a leading `/` or `..`.
-    let path: String
+    /// Path from `.saqlume/tracker`, without a leading `/` or `..`.
+    let path: HistoryPath
     /// Header stamps as written, or nil when the header had none.
     let created: String?
     let closed: String?
@@ -188,7 +188,7 @@ struct TrackerArchive: Equatable, Sendable {
             commit.utf8.allSatisfy({ ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x61 && $0 <= 0x66) })
         else { return nil }
         var row = TrackerArchiveRow(
-            number: number, kind: kind, status: status, title: title, epic: epic, release: release, path: path,
+            number: number, kind: kind, status: status, title: title, epic: epic, release: release, path: HistoryPath(text: path),
             created: created, closed: closed, commit: commit)
         // The keys of task 82, each absent from an old row. One of another
         // shape — a newer build's, a hand's — makes the row an old one, all
@@ -318,7 +318,7 @@ struct TrackerArchive: Equatable, Sendable {
             if row.kind == .routine, row.once { text += ",\"routine_once\":true" }
             text += ",\"status\":\(Self.quoted(row.status.rawValue)),\"title\":\(Self.quoted(row.title))"
             text += ",\"epic\":\(row.epic.map(String.init) ?? "null")"
-            text += ",\"release\":\(row.release.map(String.init) ?? "null"),\"path\":\(Self.quoted(row.path))"
+            text += ",\"release\":\(row.release.map(String.init) ?? "null"),\"path\":\(Self.quoted(row.path.text))"
             if !row.alsoIn.isEmpty { text += ",\"also_in\":[\(row.alsoIn.map(String.init).joined(separator: ","))]" }
             text += ",\"created\":\(row.created.map(Self.quoted) ?? "null")"
             text += ",\"closed\":\(row.closed.map(Self.quoted) ?? "null")"

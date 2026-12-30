@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show FilledButton, TextButton;
+import 'package:saqlume/app/dashboard_section.dart';
 import 'package:saqlume/console/conversation_prompt.dart'
     show conversationPromptDrafts;
 import 'package:saqlume/console/held_sends.dart';
@@ -333,9 +334,9 @@ void main() {
   });
 
   /// A lead that wrapped up, deleted as the tracker deletes it, with its
-  /// console in the centre: the page of its project stands there, as for
-  /// «Удалить» on its row (task 342).
-  testWidgets("a lead deleted in the centre leaves its project's page", (
+  /// console in the centre: what stood there before it comes back, as for
+  /// «Удалить» on its row (task 637).
+  testWidgets('a lead deleted in the centre leaves what was before it', (
     tester,
   ) async {
     final world = FakeConsoleWorld();
@@ -376,7 +377,8 @@ void main() {
     await settle(tester);
     expect(world.removed, [job]);
     expect(opened.controller.centreJob, isNull);
-    expect(opened.controller.centreProject, '~/dev/kj');
+    expect(opened.controller.centreProject, isNull);
+    expect(opened.controller.section, DashboardSection.overview);
     await hostAsks(tester, 'beforeQuit');
   });
 
@@ -503,7 +505,8 @@ void main() {
       gate.complete();
       await settle(tester);
       expect(opened.controller.centreJob, isNull);
-      expect(opened.controller.centreProject, '~/dev/kj');
+      expect(opened.controller.centreProject, isNull);
+      expect(opened.controller.section, DashboardSection.overview);
       await hostAsks(tester, 'beforeQuit');
     });
 

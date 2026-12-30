@@ -23,7 +23,7 @@ extension LiveHelperDaemon {
     /// console by the window, or a note to its next call (task 252).
     func postTask(_ target: TrackerTarget, text: String, context: RequestContext) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
-        let place = try await agentTrackerDesk(context)
+        let place = try await agentTrackerDesk(context, need: target.need)
         try Self.check(target, in: place.index, routine: true)
         // A routine's feed (task 426): another session than the one of its
         // run is marked so, as on a task.
@@ -718,7 +718,7 @@ extension LiveHelperDaemon {
             settings.command = RoutineFormat.scriptCommand
         }
         let agent = try await trackerAgent(context)
-        let place = try await agentTrackerDesk(context)
+        let place = try await agentTrackerDesk(context, need: .nothing)
         let heard = ownersPrompts(heardBy: agent.holder, process: agent.process)
         let written = try await agentWrite(
             .agentAddRoutine(
@@ -727,6 +727,13 @@ extension LiveHelperDaemon {
             number: nil, routine: RoutineKey(key), place: place, by: agent)
         let made = written.item.routineKey ?? RoutineKey(key)
         if let made { dropFormerLogs(project: written.index.project, routineKey: made) }
+        // The first routine of a project the window never asked of: from here
+        // on it is followed as from that question, or neither the scheduler
+        // nor the window would know of the routine.
+        if trackerState.watches[written.index.project] == nil {
+            _ = try? await trackerDesk(for: written.index.project)
+            await noteRoutineChange(project: written.index.project)
+        }
         if settings.runner != .agent, let made {
             await routineDesk()?.awaitAllow(project: written.index.project, routineKey: made)
         }
@@ -873,7 +880,7 @@ extension LiveHelperDaemon {
             "releases": .array(to.map { .number(Double($0)) }),
         ]
         if let item = applied.index.item(number) {
-            payload["folder"] = .string(applied.index.project + "/" + TrackerScan.folderName + "/" + item.folder)
+            payload["folder"] = .string(SaqlumeFolder.path(of: item.folder, in: applied.index.project))
         }
         return HelperRouteResponse(type: "tracker_moved", payload: payload)
     }
@@ -1183,7 +1190,7 @@ extension LiveHelperDaemon {
         if let field = unfit.first { throw TrackerRefusal.offerLineUnfit(field) }
         guard proposal.verdict != nil, proposal.recommend != nil else { throw TrackerRefusal.noVerdict }
         let agent = try await trackerAgent(context)
-        let place = try await agentTrackerDesk(context)
+        let place = try await agentTrackerDesk(context, need: .routines)
         try Self.check(.routine(key), in: place.index, routine: true)
         let written = try await agentWrite(
             .agentProposeEdit(key: key, by: agent, proposal: proposal), number: nil, routine: key, place: place, by: agent)
@@ -1207,7 +1214,7 @@ extension LiveHelperDaemon {
         routine key: RoutineKey, edit: Int, decision: RoutineEditDecision, quote: String, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
-        let place = try await agentTrackerDesk(context)
+        let place = try await agentTrackerDesk(context, need: .routines)
         try Self.check(.routine(key), in: place.index, routine: true)
         let written = try await agentWrite(
             .agentSetEdit(
@@ -1236,7 +1243,7 @@ extension LiveHelperDaemon {
         context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
-        let place = try await agentTrackerDesk(context, project: project)
+        let place = try await agentTrackerDesk(context, project: project, need: target.need)
         // Another project's routine is none of the session's (task 426).
         if place.from != nil, case let .routine(key) = target { throw TrackerRefusal.routineOwnerOnly(key) }
         if place.from == nil {
@@ -1373,22 +1380,22 @@ extension LiveHelperDaemon {
     }
 
     /// `path` resolved, when it is a file of `project` outside its
-    /// `.tracker/`: the main checkout, with the worktrees inside it and
+    /// `.saqlume/`: the main checkout, with the worktrees inside it and
     /// `.git/wip`. A worktree elsewhere is outside.
     nonisolated static func projectFile(_ path: String, in project: String) throws -> String {
         guard let file = resolved(path) else { throw TrackerRefusal.noSuchFile }
         guard let root = resolved(project), file.hasPrefix(root + "/") else {
             throw TrackerRefusal.outsideProject
         }
-        // Without case: the disk may not tell `.Tracker` from `.tracker`.
+        // Without case: the disk may not tell `.Saqlume` from `.saqlume`.
         let first = file.dropFirst(root.count + 1).split(separator: "/", maxSplits: 1).first ?? ""
-        guard first.lowercased() != TrackerScan.folderName.lowercased() else {
+        guard first.lowercased() != SaqlumeFolder.name.lowercased() else {
             throw TrackerRefusal.outsideProject
         }
         return file
     }
 
-    private nonisolated static func resolved(_ path: String) -> String? {
+    nonisolated static func resolved(_ path: String) -> String? {
         guard let real = realpath(path, nil) else { return nil }
         defer { free(real) }
         return String(cString: real)
@@ -1439,7 +1446,7 @@ extension LiveHelperDaemon {
 
     /// The project's one desk, read anew (`sessionTrackerDesk`): the
     /// window's, or one made for the sessions without a watch. A project
-    /// without `.tracker/` is refused, and no desk is kept for it. So is a
+    /// without `.saqlume/tracker/` is refused, and no desk is kept for it. So is a
     /// Codex thread no window shows: its folder is the shared server's, which
     /// may be another project's.
     ///
@@ -1447,8 +1454,12 @@ extension LiveHelperDaemon {
     /// another one's desk, or the session's own when the path leads into it,
     /// a worktree too. A relative path, one that is no folder, the home
     /// folder and the root of the disk are no project.
+    ///
+    /// `need` says what the request goes by: a routine's needs no tracker,
+    /// and the first one not even a `.saqlume` (task 616). Another project
+    /// is asked for its tracker alone.
     func agentTrackerDesk(
-        _ context: RequestContext, project named: String? = nil
+        _ context: RequestContext, project named: String? = nil, need: AgentTrackerNeed = .tracker
     ) async throws -> AgentTrackerPlace {
         let folder = try await callerFolderPlace(context)
         if folder?.ofThreadServer == true { throw TrackerAgentRefusal.threadFolderUnknown }
@@ -1463,22 +1474,23 @@ extension LiveHelperDaemon {
             }
         }
         guard let own else { throw TrackerRefusal.noTracker }
-        let (desk, index) = try await readAgentTrackerDesk(own, missing: .noTracker)
+        let (desk, index) = try await readAgentTrackerDesk(own, missing: .noTracker, need: need)
         return AgentTrackerPlace(desk: desk, index: index, own: own, folder: folder?.path)
     }
 
-    /// The desk of `project` read anew; `missing` when it has no tracker.
+    /// The desk of `project` read anew; `missing` when it has not what
+    /// `need` names.
     private func readAgentTrackerDesk(
-        _ project: String, missing: TrackerRefusal
+        _ project: String, missing: TrackerRefusal, need: AgentTrackerNeed = .tracker
     ) async throws -> (TrackerDesk, TrackerIndex) {
         // Read here, with no wait between it and the desk being kept.
-        if trackerState.desks[project] == nil, !TrackerScan.scan(project: project).exists {
+        if trackerState.desks[project] == nil, !need.isMet(by: TrackerScan.scan(project: project)) {
             throw missing
         }
         let desk = try sessionTrackerDesk(project: project)
         await desk.rescan()
         let index = await desk.index()
-        guard index.exists else { throw missing }
+        guard need.isMet(by: index) else { throw missing }
         return (desk, index)
     }
 
@@ -1907,7 +1919,7 @@ extension TrackerDesk {
         let live = routine.map { index.routine($0) } ?? (number ?? lastMade).flatMap { index.item($0) }
         let taken = live == nil ? number.flatMap { number in lastArchived?.items.first { $0.number == number } } : nil
         guard let item = live ?? taken else { throw TrackerRefusal.noSuchItem(number ?? 0) }
-        let folder = index.project + "/" + TrackerScan.folderName + "/" + item.folder
+        let folder = SaqlumeFolder.path(of: item.folder, in: index.project)
         guard taken == nil else {
             return TrackerAgentWrite(
                 index: index, revision: revision, item: item, folder: folder, doc: TrackerFormat.parse(""),

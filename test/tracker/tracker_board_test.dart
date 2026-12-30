@@ -65,7 +65,7 @@ void main() {
     b = '$real/site';
     for (final project in [a, b]) {
       Directory('$project/.git').createSync(recursive: true);
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
     }
   });
 

@@ -9,12 +9,11 @@ import 'shown_project.dart';
 import 'tab_offer.dart';
 import 'window_controller.dart';
 
-/// The Tracker tab of a project with no tracker, and its Routines tab, in
-/// place of their blocks: that there is none, and the button that starts one
-/// ([TrackerStartOffer]). By the owner's words of 2026-12-27, «сделай подпись
-/// об отсутствии, добавь кнопку создания трекера» (task 588), and of the
-/// Routines, «для неё надо сделать тоже самое» (task 591). Where none may be kept it says why, and
-/// with no session's console in the centre it says that alone.
+/// The Tracker tab of a project with no tracker, in place of its blocks: that
+/// there is none, and the button that starts one ([TrackerStartOffer]). By the
+/// owner's words of 2026-12-27, «сделай подпись об отсутствии, добавь кнопку
+/// создания трекера» (task 588). Where none may be kept it says why, and with
+/// no session's console in the centre it says that alone.
 class TrackerTabOffer extends StatelessWidget {
   const TrackerTabOffer({
     super.key,

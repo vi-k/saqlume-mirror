@@ -111,6 +111,8 @@ extension LiveHelperDaemon {
                 throw SettingRefusal(refusal)
             }
         }
+        // Whoever changed it was let to by the person: there is no more to ask.
+        if key == Self.updatesKey, outcome.changed { await updateChecksAnswered() }
         let telegram = telegramSettling
         await followingUp?.value
         if key == "telegram.on", outcome.changed { try await telegram?.value }

@@ -298,6 +298,7 @@ Map<String, Object?> snapshotJson({
   Map<String, Object?>? codexRateLimits,
   List<Object?>? limitCalls,
   Map<String, Object?>? settingsProblems,
+  Map<String, Object?>? updates,
   Map<String, Object?>? windowSettings,
   Map<String, Object?>? windowValues,
   Map<String, int>? helperValues,
@@ -330,6 +331,7 @@ Map<String, Object?> snapshotJson({
   'codex_rate_limits': ?codexRateLimits,
   'limit_calls': ?limitCalls,
   'settings_problems': ?settingsProblems,
+  'updates': ?updates,
   'window_settings': ?windowSettings,
   'window_values': ?windowValues,
   'setting_asks': ?settingAsks,
@@ -337,6 +339,25 @@ Map<String, Object?> snapshotJson({
   'queues': ?queues,
   'queue_proposals': ?queueProposals,
   'outside_queues': ?outsideQueues,
+};
+
+/// What the helper knows of new releases (task 520); [newer] is the version
+/// of one that is out.
+Map<String, Object?> updatesJson({
+  bool ask = false,
+  String? checkedAt,
+  String? newer,
+  bool dismissed = false,
+}) => {
+  'ask': ask,
+  'current_version': '0.6.0',
+  'checked_at': ?checkedAt,
+  if (newer != null)
+    'newer': {
+      'version': newer,
+      'url': 'https://github.com/vi-k/saqlume-mirror/releases/tag/v$newer',
+      'dismissed': dismissed,
+    },
 };
 
 /// A queue of another program the owner allowed to be shown (task 604).
@@ -409,6 +430,7 @@ Map<String, Object?> queueProposalJson({
   String? session,
   String? sessionName = 'app-12',
   bool foreign = false,
+  bool fromFile = false,
 }) => {
   'id': id,
   'kind': kind,
@@ -425,6 +447,7 @@ Map<String, Object?> queueProposalJson({
   'session': ?session,
   'session_name': ?sessionName,
   if (foreign) 'foreign': true,
+  if (fromFile) 'from_file': true,
   'at': fixedCapturedAt,
 };
 

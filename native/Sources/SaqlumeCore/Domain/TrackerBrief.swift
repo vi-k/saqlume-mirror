@@ -214,8 +214,8 @@ enum TrackerBrief {
 
         func aboutTask(_ about: String) -> String {
             ru
-                ? "## О задаче\n\nПрочти выжимку `\(about)`: запрос, слова владельца, его ответы и решения, документы, которые он принял. Другого о задаче не читай: папку `.tracker` проекта не открывай и ленту задачи не ищи."
-                : "## About the task\n\nRead the summary `\(about)`: the request, the owner's words, their answers and decisions, the documents they accepted. Read nothing else of the task: do not open the project's `.tracker` folder and do not look for the task's feed."
+                ? "## О задаче\n\nПрочти выжимку `\(about)`: запрос, слова владельца, его ответы и решения, документы, которые он принял. Другого о задаче не читай: папку `.saqlume/tracker` проекта не открывай и ленту задачи не ищи."
+                : "## About the task\n\nRead the summary `\(about)`: the request, the owner's words, their answers and decisions, the documents they accepted. Read nothing else of the task: do not open the project's `.saqlume/tracker` folder and do not look for the task's feed."
         }
 
         var lookForReview: String {

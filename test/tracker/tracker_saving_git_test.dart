@@ -51,7 +51,7 @@ void main() {
   setUp(() async {
     home = Directory.systemTemp.createTempSync('saving-git');
     project = '${home.resolveSymbolicLinksSync()}/project';
-    tracker = '$project/.tracker';
+    tracker = '$project/.saqlume';
     Directory(tracker).createSync(recursive: true);
     git = isolated(gitPath!);
     await run(['init', '-q', '-b', 'main']);

@@ -421,16 +421,22 @@ void main() {
       () => host().trashFile('relative'),
       throwsA(isA<FileSystemException>()),
     );
-    final tracker = Directory('${home.path}/p/.tracker')
+    final tracker = Directory('${home.path}/p/.saqlume/tracker')
       ..createSync(recursive: true);
+    final other = Directory('${home.path}/p/tracker')..createSync();
     expect(
       () => host().trashTracker('${home.path}/p'),
+      throwsA(isA<FileSystemException>()),
+    );
+    // Another folder of that name is the project's own.
+    expect(
+      () => host().trashTracker(other.path),
       throwsA(isA<FileSystemException>()),
     );
     host().trashTracker(tracker.path);
     expect(tracker.existsSync(), isFalse);
     expect(
-      Directory('${home.path}/share/Trash/files/.tracker').existsSync(),
+      Directory('${home.path}/share/Trash/files/tracker').existsSync(),
       isTrue,
     );
   });

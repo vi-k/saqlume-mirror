@@ -28,6 +28,22 @@ final class QueueRunClientTests: XCTestCase {
     private func lines(_ name: String) -> [String] { stand.text(name).split(separator: "\n").map(String.init) }
     private func touch(_ name: String) { FileManager.default.createFile(atPath: stand.file(name).path, contents: nil) }
 
+    /// The helper knows nothing of the project till its wrapper is refused, and
+    /// the owner is asked from then on (task 616).
+    func testARefusedCommandTellsTheHelperOfItsProject() async throws {
+        let helper = try await stand.startHelper()
+        try QueueFile.make(
+            .queue(name: "landing", QueueFile.Queue(name: "landing", places: 2, purpose: "for the case")), in: stand.key)
+        let before = await helper.running.daemon.queueProposalsShown
+        XCTAssertNil(before)
+        let run = try stand.run("true")
+        try await stand.waits { !run.process.isRunning }
+        XCTAssertEqual(run.finish(), 75, run.said)
+        let asked = await helper.running.daemon.queueProposalsShown
+        XCTAssertEqual(asked?.map(\.places), [2])
+        XCTAssertEqual(asked?.first?.fromFile, true)
+    }
+
     // MARK: - Order
 
     func testWaitersGoInTheOrderTheyCame() async throws {

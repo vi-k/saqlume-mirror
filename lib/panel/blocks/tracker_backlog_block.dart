@@ -1,13 +1,11 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
 import '../../console/console_link.dart';
 import '../../console/project_history.dart';
 import '../../l10n/app_localizations.dart';
-import '../../project/git_ignore_offers.dart';
 import '../../project/git_watch.dart';
+import '../../project/saqlume_folder.dart';
 import '../../shared/row_parts.dart';
 import '../../shared/window_measure.dart';
 import '../../tracker/todo_file.dart';
@@ -21,7 +19,7 @@ import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
 import '../block_menu.dart';
 import '../compact_block.dart';
-import '../git_ignore_line.dart';
+import 'saqlume_git_note.dart';
 import 'tracker_routine_block.dart' show RoutineTerminals;
 import 'tracker_shelf_block.dart';
 
@@ -31,8 +29,8 @@ typedef TrackerBlockSources = ({
   ShownProject shown,
   WindowController window,
 
-  /// Whether git keeps `.tracker` ([GitIgnoreLine]).
-  GitIgnoreOffers ignore,
+  /// Takes `.saqlume` off the project's git.
+  SaqlumeFolderUntracker untrack,
   ConsoleLinks? links,
 
   /// The window's watch of the console's checkout, which the Git block
@@ -54,9 +52,7 @@ typedef TrackerBlockSources = ({
 /// ([ShownProject.project]): its open tasks, counted in the heading
 /// ([TrackerShelfBlock]). On the heading stand the switch that shows the
 /// closed tasks or hides them, with their count, and «+», which opens the
-/// field of a new task; «New epic» is in the block's ⋯. While git neither
-/// keeps nor ignores `.tracker`, the offer to put it in `.gitignore` stands
-/// over the rows ([GitIgnoreLine]).
+/// field of a new task; «New epic» is in the block's ⋯.
 ///
 /// A project with no tracker is offered one ([TrackerStartOffer]), and where
 /// none may be kept the block says why. With no session's console in the
@@ -66,7 +62,7 @@ class TrackerBacklogBlock extends StatefulWidget {
     super.key,
     required this.shown,
     required this.window,
-    required this.ignore,
+    required this.untrack,
     this.links,
     this.tracker,
     this.findImport = findTodoImport,
@@ -78,7 +74,7 @@ class TrackerBacklogBlock extends StatefulWidget {
 
   final ShownProject shown;
   final WindowController window;
-  final GitIgnoreOffers ignore;
+  final SaqlumeFolderUntracker untrack;
 
   /// What opens a row's tab; none, no such items.
   final ConsoleLinks? links;
@@ -120,15 +116,9 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
 
   /// «Untrack» was pressed and git has not answered yet: a second press
   /// waits for it.
-  var _untracking = false;
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([
-      widget.shown,
-      widget.ignore,
-      ?widget.tracker,
-    ]),
+    listenable: Listenable.merge([widget.shown, ?widget.tracker]),
     builder: (context, _) {
       final words = AppLocalizations.of(context)!;
       final project = widget.shown.project;
@@ -239,7 +229,7 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
   /// Backlog of the tracker's tab ([TrackerShelfBlock], task 125), or while
   /// the helper is away a line that it needs it. A tracker that cannot keep
   /// its history says why instead of its rows: git missing, or the
-  /// project's git tracking `.tracker`, with a button that untracks it.
+  /// project's git tracking `.saqlume`, with a button that untracks it.
   /// «New epic» of the ⋯ opens the tab of a new epic, and the ⋯ holds what
   /// the tracker as a whole has: its folder in the Finder, its workflow, its
   /// removal.
@@ -263,9 +253,6 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
       tab?.call(trackerNewTabPath(main, tracker.newDraftId(), isEpic: true));
     }
 
-    final ignore = widget.ignore;
-    final ignored = '${projectOf(project)}/.tracker';
-    final offered = ignore.offers(ignored);
     final block = TrackerShelfBlock(
       shelf: TrackerShelf.backlog,
       project: project,
@@ -273,15 +260,13 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
       tracker: tracker,
       window: widget.window,
       links: widget.links,
-      lines: [
-        if (offered) ...[
-          GitIgnoreLine(ignore: ignore, path: ignored),
-          const SizedBox(height: 4),
-        ],
-        _refusalLine(context, project),
-      ],
+      lines: [_refusalLine(context, project)],
       instead: tracker.connected && list?.git == TrackerGitState.inProjectGit
-          ? _inProjectGit(context, words, project, tracker)
+          ? SaqlumeUntrackNote(
+              project: project,
+              tracker: tracker,
+              untrack: widget.untrack,
+            )
           : null,
       onHover: widget.onHover,
       cardFor: widget.cardFor,
@@ -306,17 +291,6 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
               child: Text(words.trackerNewEpic),
             ),
           ],
-          if (ignore.untracked(ignored))
-            MenuItemButton(
-              key: const Key('git-ignore-file'),
-              style: panelMenuItemStyle(Theme.of(context)),
-              overflowAxis: inCardOverflow,
-              onPressed: acted(
-                const Act(OwnerAction.trackerPress, what: ActOf.ignore),
-                () => unawaited(ignore.add(ignored)),
-              ),
-              child: Text(words.gitIgnoreAdd),
-            ),
           // No «Show in Finder»: «убери из меню бэклога "Показать в Finder"»;
           // the project's workflow is In progress's: «"Порядок работы
           // проекта" перенеси в блок "В работе"»; and deleting the tracker is
@@ -327,59 +301,5 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
       carried: BlockMenuSlot.carriedOf(context),
       child: block,
     );
-  }
-
-  /// Instead of the rows of a tracker the project's git tracks: why its
-  /// history cannot be kept, and «Untrack», which takes `.tracker` off the
-  /// project's git and puts it in its `.gitignore` ([GitIgnoreOffers.untrack]).
-  /// The helper reads the git again with the list; one it refused stays a
-  /// line over the block.
-  Widget _inProjectGit(
-    BuildContext context,
-    AppLocalizations words,
-    String project,
-    TrackerBook tracker,
-  ) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        BlockNote(words.trackerInProjectGit),
-        TextButton(
-          key: const Key('tracker-untrack'),
-          style: TextButton.styleFrom(
-            visualDensity: VisualDensity.compact,
-            textStyle: theme.textTheme.bodySmall,
-          ),
-          onPressed: acted(
-            const Act(OwnerAction.trackerPress, what: ActOf.untrack),
-            () => unawaited(_untrack(project, tracker)),
-          ),
-          child: Text(words.trackerUntrack),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _untrack(String project, TrackerBook tracker) async {
-    if (_untracking) return;
-    final words = AppLocalizations.of(context)!;
-    setState(() => _refusal = null);
-    _untracking = true;
-    final bool done;
-    try {
-      done = await widget.ignore.untrack(projectOf(project));
-    } finally {
-      _untracking = false;
-    }
-    if (!mounted) return;
-    if (done) {
-      unawaited(tracker.watch(project));
-    } else {
-      setState(
-        () => _refusal = (project: project, text: words.trackerUntrackFailed),
-      );
-    }
   }
 }

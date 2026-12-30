@@ -33,7 +33,13 @@ actor QueueHall {
     typealias HoldersReading = @Sendable (_ of: Set<ProcessIdentity>, _ files: Set<LoadFileID>) async
         -> [ProcessIdentity: Set<LoadFileID>]
 
+    /// What makes a change in a project's `queues.json`: the project's desk,
+    /// which alone writes in `.saqlume`. The hall calls it, and it never calls
+    /// the hall.
+    typealias Describing = @Sendable (_ project: String, QueueFile.Edit) async throws -> Void
+
     let store: QueueStore
+    private let describe: Describing
     private let placesRoot: String
     private let clock: @Sendable () -> Date
     private var terms: LoadTerms
@@ -68,16 +74,19 @@ actor QueueHall {
     init(
         store: QueueStore, placesRoot: String, runs: LoadDesk, terms: LoadTerms = LoadTerms(),
         clock: @escaping @Sendable () -> Date,
-        holding: @escaping HoldersReading = { _, _ in [:] }
+        holding: @escaping HoldersReading = { _, _ in [:] }, describe: @escaping Describing
     ) {
         self.store = store
+        self.describe = describe
         self.placesRoot = placesRoot
         self.runs = runs
         desks = [.runs: runs]
         self.clock = clock
         self.terms = terms
         self.holding = holding
-        for queue in store.all() where desks[queue.key] == nil {
+        // By what is allowed, whatever the project says now: whoever stood in
+        // a queue changed since stands in the one they came to.
+        for queue in store.permissions() where desks[queue.key] == nil {
             desks[queue.key] = Self.makeDesk(
                 queue, store: store, placesRoot: placesRoot, settled: false, terms: terms, clock: clock)
         }
@@ -163,17 +172,24 @@ actor QueueHall {
         case desk(LoadDesk)
         /// The project's landings are being changed: the wrapper asks again.
         case changing
+        /// The project says another thing of it than the owner allowed.
+        case unallowed
         case none
     }
 
     /// The desk of a queue. A branch's is made by the first to stand there
-    /// (task 545), and `tidy` takes it away.
-    func open(project: String, name: String) async -> Opened {
+    /// (task 545), and `tidy` takes it away. Whoever is `holding` a place
+    /// already goes on in it, whatever the project says since.
+    func open(project: String, name: String, holding: Bool = false) async -> Opened {
         let key = QueueKey.project(root: project, name: name)
+        if holding, let desk = desks[key] { return .desk(desk) }
+        let branch = LandingBranch.branch(of: name)
+        // Both files are written while it is being changed.
+        guard !changing.contains(key), branch == nil || !changingLandings.contains(project) else { return .changing }
+        let found = store.read(project: project, name: name)
+        if case .unallowed = found { return .unallowed }
         if let desk = desks[key] { return .desk(desk) }
-        guard let branch = LandingBranch.branch(of: name), case let .queue(queue) = store.read(project: project, name: name)
-        else { return .none }
-        guard !changing.contains(key), !changingLandings.contains(project) else { return .changing }
+        guard let branch, case let .queue(queue) = found else { return .none }
         return .desk(await makeDesk(of: branch, queue))
     }
 
@@ -216,9 +232,11 @@ actor QueueHall {
     /// Makes queue `name` of `project` be `queue`, or none. Only an empty one:
     /// a wrapper reads the description under its place's lock, and with every
     /// lock in hand here nobody has read what is about to change.
-    /// With `was`, only while the queue is still that.
+    /// With `was`, only while the queue is still that, and with `said`, only
+    /// while the project's file still says that of it.
     func change(
-        project: String, name: String, to queue: QueueDescription?, was: QueueProposal.Shape?? = nil
+        project: String, name: String, to queue: QueueDescription?, was: QueueProposal.Shape?? = nil,
+        said: QueueProposal.Shape?? = nil
     ) async -> Changed {
         let key = QueueKey.project(root: project, name: name)
         guard !changing.contains(key), (coming[key] ?? 0) == 0 else { return .busy }
@@ -238,15 +256,23 @@ actor QueueHall {
         if let was {
             guard store.shape(project: project, name: name) == was else { return .moved }
         }
-        do {
-            if let queue {
-                try store.write(queue)
-            } else {
-                try store.remove(project: project, name: name)
-            }
-        } catch {
-            return .failed(error.localizedDescription)
-        }
+        if let said, store.said(project: project, name: name) != said { return .moved }
+        let isBranch = LandingBranch.branch(of: name) != nil
+        if let failure = await write(
+            project,
+            isBranch ? nil : .queue(
+                name: name, queue.flatMap { QueueFile.Queue(name: name, places: $0.places, purpose: $0.purpose) }),
+            back: .queue(name: name, store.said(project: project, name: name).flatMap {
+                QueueFile.Queue(name: name, places: $0.places, purpose: $0.purpose)
+            }),
+            allow: { [store] in
+                if let queue {
+                    try store.allow(queue)
+                } else {
+                    try store.remove(project: project, name: name)
+                }
+            })
+        { return .failed(failure) }
         watches.removeValue(forKey: key)?.cancel()
         desks[key] = queue.map {
             Self.makeDesk($0, store: store, placesRoot: placesRoot, settled: true, terms: terms, clock: clock)
@@ -256,21 +282,54 @@ actor QueueHall {
         return .done
     }
 
+    /// What the project says first, then what is allowed: the helper gone in
+    /// between leaves a description that waits for the owner, never a
+    /// permission of what they did not see. The permission not written, the
+    /// description goes back. Nil when both are; else why not.
+    private func write(
+        _ project: String, _ edit: QueueFile.Edit?, back: QueueFile.Edit, allow: () throws -> Void
+    ) async -> String? {
+        func words(_ error: any Error) -> String {
+            (error as? any HelperRouteFailure)?.routeFailureMessage ?? error.localizedDescription
+        }
+        // Nothing to take out of a file that has none of it, or is not there.
+        let isSaid = edit.map { edit in
+            guard case let .contents(said) = QueueFile.read(project) else { return edit == back }
+            return said.making(edit) == said
+        } ?? true
+        if let edit, !isSaid {
+            do { try await describe(project, edit) } catch { return words(error) }
+        }
+        do {
+            try allow()
+            return nil
+        } catch {
+            if !isSaid { try? await describe(project, back) }
+            return words(error)
+        }
+    }
+
     // MARK: - Landings
 
     /// Makes the landings of `project` go by `rule`, or no more. Those who
     /// stand go where they stood for, so a rule is changed whoever does; it is
     /// taken away with every branch's queue empty, and they go with it.
-    func changeLanding(project: String, to rule: LandingRule?, was: QueueProposal.Shape?? = nil) async -> Changed {
+    func changeLanding(
+        project: String, to rule: LandingRule?, was: QueueProposal.Shape?? = nil, said: QueueProposal.Shape?? = nil
+    ) async -> Changed {
         guard changingLandings.insert(project).inserted else { return .busy }
         defer { changingLandings.remove(project) }
         func isMoved() -> Bool {
+            if let said, store.said(project: project, name: LandingRule.askName) != said { return true }
             guard let was else { return false }
             return store.shape(project: project, name: LandingRule.askName) != was
         }
         if let rule {
             guard !isMoved() else { return .moved }
-            do { try store.write(rule) } catch { return .failed(error.localizedDescription) }
+            let said = store.said(project: project, name: LandingRule.askName)?.landing
+            if let failure = await write(
+                project, .landing(rule.shape), back: .landing(said), allow: { [store] in try store.allow(rule) })
+            { return .failed(failure) }
             let queue = QueueDescription(landing: rule, branch: rule.into)
             if desks[queue.key] == nil { _ = await makeDesk(of: rule.into, queue) }
             await show()
@@ -292,7 +351,10 @@ actor QueueHall {
             }
         }
         guard !isMoved() else { return .moved }
-        do { try store.removeLanding(of: project) } catch { return .failed(error.localizedDescription) }
+        let said = store.said(project: project, name: LandingRule.askName)?.landing
+        if let failure = await write(
+            project, .landing(nil), back: .landing(said), allow: { [store] in try store.removeLanding(of: project) })
+        { return .failed(failure) }
         for key in keys {
             watches.removeValue(forKey: key)?.cancel()
             desks[key] = nil
@@ -311,8 +373,8 @@ actor QueueHall {
             else { continue }
             switch store.landing(of: project) {
             case let .rule(rule) where rule.into == branch: continue
-            // What it says may be back.
-            case .unreadable: continue
+            // What it says may be back, or be allowed.
+            case .unreadable, .unallowed: continue
             case .rule, .none: _ = await change(project: project, name: name, to: nil)
             }
         }
@@ -324,12 +386,14 @@ actor QueueHall {
         var found: [BranchQueue] = []
         for (key, desk) in desks {
             guard case let .project(root, name) = key, project == nil || project == root,
-                  let branch = key.branch(in: root), case let .rule(rule) = store.landing(of: root)
+                  let branch = key.branch(in: root), let rule = store.landingPermission(of: root)
             else { continue }
             let state = await desk.state()
             let standings = await desk.standings()
             let entries = standings.holders + standings.waiting
-            let isDefault = rule.into == branch
+            // Of landings the project says nothing of any more, only those who
+            // stand are seen.
+            let isDefault = rule.into == branch && store.shape(project: root, name: LandingRule.askName) != nil
             guard isDefault || state.held || !entries.isEmpty || !state.outside.isEmpty else { continue }
             let record = state.outside.isEmpty ? nil : files(project: root, name: name).record(1)
             var isLeaving = entries.allSatisfy { $0.ask.onward != nil }
@@ -361,7 +425,26 @@ actor QueueHall {
         return await desk.isPastGrace()
     }
 
+    /// The projects' own queues as the owner allowed them, of `project` or of
+    /// all, by name. One the project says another thing of is as it was till
+    /// they answer; one it says nothing of is there while somebody stands in
+    /// it.
+    func ownQueues(of project: String? = nil) async -> [(queue: QueueDescription, state: LoadDeskState)] {
+        var found: [(queue: QueueDescription, state: LoadDeskState)] = []
+        for queue in store.permissions() where project == nil || queue.project == project {
+            guard let desk = desks[queue.key] else { continue }
+            let state = await desk.state()
+            let isStood = !state.holders.isEmpty || !state.waiting.isEmpty || !state.outside.isEmpty
+            guard isStood || store.shape(project: queue.project, name: queue.name) != nil else { continue }
+            found.append((queue, state))
+        }
+        return found
+    }
+
     // MARK: - The window
+
+    /// A project's file changed: what is shown goes by it.
+    func filesChanged() async { await show() }
 
     /// Tells the window's side how the queues are, when that is not what it
     /// was told. One telling at a time, so an older one never comes last.
@@ -375,10 +458,7 @@ actor QueueHall {
         repeat {
             showAgain = false
             var now: [ProjectQueueState] = []
-            for queue in store.all() {
-                guard let desk = desks[queue.key] else { continue }
-                now.append(ProjectQueueState(queue, desk: await desk.state()))
-            }
+            for (queue, state) in await ownQueues() { now.append(ProjectQueueState(queue, desk: state)) }
             for branch in await branchQueues() where !branch.isOnlyLeft {
                 now.append(ProjectQueueState(branch.queue, landing: branch.landing, desk: branch.state))
             }

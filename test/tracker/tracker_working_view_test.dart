@@ -142,7 +142,7 @@ void main() {
     addTearDown(() => root.deleteSync(recursive: true));
     final project = root.resolveSymbolicLinksSync();
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     if (archiveFails) {
       helper.refuse(
         'tracker_archive',

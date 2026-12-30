@@ -20,7 +20,7 @@ private final class LimitTestClock: @unchecked Sendable {
 /// The design is `docs/records/2026-12-07-stage-limits-design.md`.
 final class TrackerStageLimitDeskTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let start = ISO8601DateFormatter().date(from: "2026-11-19T10:40:00Z")!
@@ -120,7 +120,8 @@ final class TrackerStageLimitDeskTests: XCTestCase {
     private func lastCommit() -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
-        process.arguments = ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)", "log", "-1", "--format=%s"]
+        process.arguments = ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))", "log", "-1", "--format=%s"]
+        process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         let output = Pipe()
         process.standardOutput = output

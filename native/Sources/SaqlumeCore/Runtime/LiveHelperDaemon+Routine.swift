@@ -131,7 +131,7 @@ extension LiveHelperDaemon {
     func noteRoutineChange(project: String) async {
         guard let desk = trackerState.routine else {
             // A tracker with a periodic task makes the desk.
-            guard TrackerScan.scan(project: project).items.contains(where: \.isRoutine) else { return }
+            guard !TrackerScan.scan(project: project).routines.live.isEmpty else { return }
             await routineDesk()?.refresh(project: project)
             await noteRoutineSummary()
             return
@@ -494,7 +494,7 @@ extension LiveHelperDaemon {
     /// helper started for it, waiting in `launching`; nothing else.
     func takeRoutine(_ number: RoutineKey, context: RequestContext) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
-        let place = try await agentTrackerDesk(context)
+        let place = try await agentTrackerDesk(context, need: .routines)
         guard let item = place.index.routine(number), let routine = item.routine else {
             throw TrackerRefusal.notRoutine(number)
         }
@@ -510,7 +510,7 @@ extension LiveHelperDaemon {
         // A run its command handed over: what the command found and its
         // log, for the session to start from.
         let project = place.index.project
-        let header = project + "/" + TrackerScan.folderName + "/" + item.folder + "/" + item.file
+        let header = SaqlumeFolder.path(of: item.folder, in: project) + "/" + item.file
         if let text = try? String(contentsOfFile: header, encoding: .utf8),
             let report = TrackerFormat.parse(text).routineRunReport
         {
@@ -529,7 +529,7 @@ extension LiveHelperDaemon {
         nextReason: String?, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let agent = try await trackerAgent(context)
-        let place = try await agentTrackerDesk(context)
+        let place = try await agentTrackerDesk(context, need: .routines)
         guard let item = place.index.routine(number), let routine = item.routine else {
             throw TrackerRefusal.notRoutine(number)
         }
@@ -589,7 +589,7 @@ extension LiveHelperDaemon {
     /// `run_routine`: a session triggers a run of an open periodic task.
     func runRoutine(_ number: RoutineKey, context: RequestContext) async throws -> HelperRouteResponse {
         _ = try await trackerAgent(context)
-        let place = try await agentTrackerDesk(context)
+        let place = try await agentTrackerDesk(context, need: .routines)
         guard let item = place.index.routine(number), let routine = item.routine else {
             throw TrackerRefusal.notRoutine(number)
         }
@@ -627,7 +627,7 @@ extension LiveHelperDaemon {
         choice: TrackerWorkflowChoice? = nil
     ) -> [String: JSONValue] {
         guard let routine = item.routine else { return [:] }
-        let folder = project + "/" + TrackerScan.folderName + "/" + item.folder
+        let folder = SaqlumeFolder.path(of: item.folder, in: project)
         var fields: [String: JSONValue] = [:]
         // Spelled as the wire spells every key.
         let encoder = JSONEncoder()
@@ -772,7 +772,7 @@ extension LiveHelperDaemon {
     /// the move apart, when no task has that number: a session launched then
     /// takes it by the number its prompt named («Идущий запуск»).
     func formerRoutine(_ number: Int, context: RequestContext) async throws -> RoutineKey? {
-        guard let place = try? await agentTrackerDesk(context), place.index.item(number) == nil else { return nil }
+        guard let place = try? await agentTrackerDesk(context, need: .routines), place.index.item(number) == nil else { return nil }
         return place.index.routines.sorted.first { item in
             item.routine?.run.flatMap(RoutineFormat.runBase) == String(number)
         }?.routineKey
@@ -801,7 +801,7 @@ extension LiveHelperDaemon {
             return key
         case let .number(number):
             let agent = try await trackerAgent(context)
-            let place = try await agentTrackerDesk(context)
+            let place = try await agentTrackerDesk(context, need: .routines)
             let held = place.index.routines.sorted.filter { $0.session?.lowercased() == agent.holder.lowercased() }
             if let item = held.first(where: { $0.routine?.run.flatMap(RoutineFormat.runBase) == String(number) }),
                 let key = item.routineKey

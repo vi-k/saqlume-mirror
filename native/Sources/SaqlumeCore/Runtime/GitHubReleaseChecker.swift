@@ -9,7 +9,6 @@ enum GitHubReleaseCheckerError: Error, Equatable, LocalizedError, Sendable {
     case httpStatus(Int)
     case responseTooLarge
     case invalidResponse
-    case missingFeedURL
     /// The transport never got an answer: no network, no route, a name that does
     /// not resolve, a connection that timed out.
     case unreachable
@@ -29,8 +28,6 @@ enum GitHubReleaseCheckerError: Error, Equatable, LocalizedError, Sendable {
             "The GitHub release response exceeds the size limit."
         case .invalidResponse:
             "The GitHub release response is invalid."
-        case .missingFeedURL:
-            "The release bundle does not contain SaqlumeReleaseFeedURL."
         case .unreachable:
             "saqlume could not reach the GitHub release feed."
         }
@@ -41,18 +38,19 @@ enum GitHubReleaseCheckerError: Error, Equatable, LocalizedError, Sendable {
 
 /// Every way an update check can fail used to reach the owner as one sentence —
 /// "The helper request could not be completed" — because the router flattens any
-/// error it does not recognise. A feed that answered 404 and a bundle carrying no
-/// feed URL at all said the same nothing. The sentences already existed here; this
+/// error it does not recognise. A feed that answered 404 and one that could not be
+/// reached at all said the same nothing. The sentences already existed here; this
 /// is what puts them on the wire.
 extension GitHubReleaseCheckerError: HelperRouteFailure {
     var routeFailureCode: String {
         switch self {
         case .invalidFeedURL: "release_feed_url_invalid"
         case .invalidVersion: "release_version_invalid"
-        case .httpStatus: "release_feed_http_status"
+        // The repository answers so while it has no release out.
+        case .httpStatus(404): "release_feed_empty"
+        case .httpStatus: Self.statusCode
         case .responseTooLarge: "release_response_too_large"
         case .invalidResponse: "release_response_invalid"
-        case .missingFeedURL: "release_feed_url_missing"
         case .unreachable: "release_feed_unreachable"
         }
     }
@@ -61,18 +59,20 @@ extension GitHubReleaseCheckerError: HelperRouteFailure {
     /// is a bounded number read off the status line, not anything a request
     /// carried. That is what keeps this inside the narrow exception.
     var routeFailureMessage: String { message }
+
+    fileprivate static let statusCode = "release_feed_http_status"
 }
 
 /// The status is what tells a feed that is gone apart from one that is rate
-/// limited, and the journal is where that has to survive. The panel gets a code
-/// that stays put across statuses, so the two forms are not the same string.
+/// limited, and the journal is where that has to survive. The window gets one
+/// code for every status but 404, so the two forms are not the same string.
 extension GitHubReleaseCheckerError: DiagnosticallyNameable {
     var diagnosticReason: String {
         switch self {
         case let .httpStatus(status):
-            "\(routeFailureCode)_\(status)"
+            "\(Self.statusCode)_\(status)"
         case .invalidFeedURL, .invalidVersion, .responseTooLarge, .invalidResponse,
-             .missingFeedURL, .unreachable:
+             .unreachable:
             routeFailureCode
         }
     }
@@ -98,13 +98,27 @@ final class GitHubReleaseChecker: GitHubReleaseChecking, @unchecked Sendable {
 
     private let session: URLSession
 
-    static func makeSession() -> URLSession {
+    /// Whether `url` is a page the window may open as a release's.
+    static func isReleasePage(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "github.com"
+    }
+
+    static func makeSession() -> URLSession { URLSession(configuration: makeConfiguration()) }
+
+    static func makeConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 15
         // Without this the session inherits a seven-day resource timeout, so a slow
-        // trickle of bytes keeps the check alive indefinitely.
-        configuration.timeoutIntervalForResource = 30
-        return URLSession(configuration: configuration)
+        // trickle of bytes keeps the check alive indefinitely. Short of the 30
+        // seconds the window waits for the helper's answer.
+        configuration.timeoutIntervalForResource = 20
+        // An ephemeral session keeps both in memory for as long as the helper
+        // runs, and GitHub is to be told nothing but what `check` says.
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpCookieStorage = nil
+        configuration.urlCache = nil
+        return configuration
     }
 
     init(session: URLSession = GitHubReleaseChecker.makeSession()) {
@@ -134,6 +148,8 @@ final class GitHubReleaseChecker: GitHubReleaseChecking, @unchecked Sendable {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue(Self.apiVersion, forHTTPHeaderField: "X-GitHub-Api-Version")
         request.setValue("Saqlume/\(current.normalized)", forHTTPHeaderField: "User-Agent")
+        // Unsaid, the system sends the languages the person reads.
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
 
         // Everything the network can do wrong is one answer to the owner: the feed
         // could not be reached. The refusals this checker makes itself pass through
@@ -186,8 +202,7 @@ final class GitHubReleaseChecker: GitHubReleaseChecking, @unchecked Sendable {
             throw GitHubReleaseCheckerError.invalidResponse
         }
         guard let latest = SemanticVersion(release.tagName),
-              release.htmlURL.scheme?.lowercased() == "https",
-              release.htmlURL.host?.lowercased() == "github.com" else {
+              Self.isReleasePage(release.htmlURL) else {
             throw GitHubReleaseCheckerError.invalidResponse
         }
         return ReleaseStatus(
@@ -199,45 +214,22 @@ final class GitHubReleaseChecker: GitHubReleaseChecking, @unchecked Sendable {
     }
 }
 
-final class GitHubReleaseCheckService: @unchecked Sendable {
-    private let checker: any GitHubReleaseChecking
-    private let settings: () throws -> Settings
-    private let feedURL: () -> URL?
-    private let currentVersion: () -> String
-    private let requiresFeedURL: Bool
-
-    init(
-        checker: any GitHubReleaseChecking,
-        settings: @escaping () throws -> Settings,
-        feedURL: @escaping () -> URL?,
-        currentVersion: @escaping () -> String,
-        requiresFeedURL: Bool = false
-    ) {
-        self.checker = checker
-        self.settings = settings
-        self.feedURL = feedURL
-        self.currentVersion = currentVersion
-        self.requiresFeedURL = requiresFeedURL
-    }
-
-    func check() async throws -> ReleaseStatus {
-        let settings = try settings()
-        guard settings.updateChecksEnabled else {
-            return ReleaseStatus(state: .disabled)
-        }
-        guard let feedURL = feedURL() else {
-            if requiresFeedURL { throw GitHubReleaseCheckerError.missingFeedURL }
-            return ReleaseStatus(state: .unavailable)
-        }
-        return try await checker.check(
-            feedURL: feedURL,
-            currentVersion: currentVersion()
-        )
-    }
-}
-
 enum BundleReleaseFeed {
     static let infoDictionaryKey = "SaqlumeReleaseFeedURL"
+
+    /// The releases of the public mirror. A shipped build asks here for as
+    /// long as it lives: the repository may be renamed, never deleted. On
+    /// macOS `Info.plist` says it, and `BundleWiringTests` holds the two equal.
+    static let saqlume = URL(string: "https://api.github.com/repos/vi-k/saqlume-mirror/releases/latest")!
+
+    /// The address this build asks. Linux has no bundle to name one.
+    static func shipped(in bundle: Bundle) -> URL? {
+        #if os(Linux)
+        saqlume
+        #else
+        url(in: bundle)
+        #endif
+    }
 
     static func url(in bundle: Bundle = .main) -> URL? {
         guard let value = bundle.object(forInfoDictionaryKey: infoDictionaryKey) as? String,
@@ -246,7 +238,7 @@ enum BundleReleaseFeed {
     }
 }
 
-private struct SemanticVersion: Comparable {
+struct SemanticVersion: Comparable {
     let major: Int
     let minor: Int
     let patch: Int

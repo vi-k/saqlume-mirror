@@ -454,7 +454,6 @@ enum ActOf {
   hookRemove,
   hooks,
   hooksRepair,
-  ignore,
   importTodo,
   item,
   itemClose,

@@ -22,7 +22,7 @@ extension TrackerDesk {
     /// 393 `periodic_task`).
     static func mayHoldFormerRoutines(project: String) -> Bool {
         if !TrackerScan.formerRoutineFolders(project: project).isEmpty { return true }
-        let path = (project as NSString).appendingPathComponent(TrackerScan.folderName + "/" + TrackerArchive.fileName)
+        let path = SaqlumeFolder.path(of: TrackerArchive.fileName, in: project)
         guard let data = FileManager.default.contents(atPath: path) else { return false }
         let text = String(decoding: data, as: UTF8.self)
         return text.contains("\"routine_task\":true") || text.contains("\"periodic_task\":true")
@@ -49,7 +49,7 @@ extension TrackerDesk {
     struct RoutineMoveStep: Equatable, Sendable {
         let number: Int
         let key: RoutineKey
-        /// A live one's folder, `<N>-<slug>`, relative to `.tracker/`; nil
+        /// A live one's folder, `<N>-<slug>`, relative to `.saqlume/tracker/`; nil
         /// for a row of the archive of tasks.
         let folder: String?
         /// A closed one's row of the archive of tasks; nil for a live one.
@@ -86,7 +86,7 @@ extension TrackerDesk {
                 plan.append(RoutineMoveStep(number: former.number, key: moved.key, folder: nil, row: row, archived: true))
                 continue
             }
-            let name = ((former.folder ?? former.row?.path ?? "") as NSString).lastPathComponent
+            let name = ((former.folder ?? former.row?.folder ?? "") as NSString).lastPathComponent
             let title = former.row?.title ?? former.folder.flatMap(formerRoutineHeader)?.title ?? ""
             let key = RoutineKey.derive(
                 slug: TrackerFolderName(name)?.slug, title: title, number: former.number, taken: taken)
@@ -254,12 +254,13 @@ extension TrackerDesk {
     private func swapWithLink(_ folder: String, _ target: String) -> Bool {
         let from = absolute(folder)
         let to = absolute(target)
-        guard symlink(target, to) == 0 else { return false }
+        let link = Self.relativeLink(from: folder, to: target)
+        guard symlink(link, to) == 0 else { return false }
         if renamex_np(from, to, UInt32(RENAME_SWAP)) == 0 { return true }
         let refused = errno
         unlink(to)
         guard refused == ENOTSUP || refused == EINVAL, Self.renameExclusively(from, to) else { return false }
-        symlink(target, from)
+        symlink(link, from)
         return true
     }
 

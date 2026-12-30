@@ -1,7 +1,7 @@
 import Foundation
 
 /// How a project names its sessions (task 496): a heading of its own
-/// `.tracker/workflow.md`, `# Sessions {name: tez, field: tickets mr}` (or
+/// `.saqlume/tracker/workflow.md`, `# Sessions {name: tez, field: tickets mr}` (or
 /// `# Сессии`). `name` is the project's short name, which stands for its
 /// folder's; `fields` the keys of the task fields a task's session goes by,
 /// the first that is filled. The design is

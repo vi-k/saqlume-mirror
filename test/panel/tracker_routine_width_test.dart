@@ -64,7 +64,7 @@ void main() {
     addTearDown(() => root.deleteSync(recursive: true));
     final project = root.resolveSymbolicLinksSync();
     Directory('$project/.git').createSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final helper = FakeHelper()
       ..reply('tracker_list', {
         'project': project,

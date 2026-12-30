@@ -110,7 +110,7 @@ void main() {
         'problems': [
           {
             'origin': 'project',
-            'path': '/Users/owner/dev/app/.tracker/workflow.md',
+            'path': '/Users/owner/dev/app/.saqlume/tracker/workflow.md',
             'line': 1,
             'message': 'The file has no task cycle.',
           },
@@ -146,7 +146,7 @@ void main() {
     expect(workflow.problems.single.origin, 'project');
     expect(
       workflow.problems.single.path,
-      '/Users/owner/dev/app/.tracker/workflow.md',
+      '/Users/owner/dev/app/.saqlume/tracker/workflow.md',
     );
     expect(workflow.problems.single.line, 1);
     expect(workflow.problems.single.message, 'The file has no task cycle.');
@@ -391,7 +391,7 @@ void main() {
           'shot',
           sign: 'shot.svg',
           icon: {
-            'path': '/dev/app/.tracker/types/shot.svg',
+            'path': '/dev/app/.saqlume/tracker/types/shot.svg',
             'size': 512,
             'modified': 1765000000.25,
           },
@@ -427,7 +427,7 @@ void main() {
       expect(
         shot.icon,
         const TrackerTypeIcon(
-          path: '/dev/app/.tracker/types/shot.svg',
+          path: '/dev/app/.saqlume/tracker/types/shot.svg',
           size: 512,
           modified: 1765000000.25,
         ),
@@ -552,7 +552,7 @@ void main() {
     });
     final task = TrackerTask.fromJson({
       'item': _row(5),
-      'folder': '/Users/owner/dev/app/.tracker/5-pay',
+      'folder': '/Users/owner/dev/app/.saqlume/tracker/5-pay',
       'body': '',
       'entries': <Object?>[],
       'files': <Object?>[],
@@ -577,7 +577,7 @@ void main() {
           'skipped': ['b'],
         },
       ),
-      'folder': '/Users/owner/dev/app/.tracker/5-pay',
+      'folder': '/Users/owner/dev/app/.saqlume/tracker/5-pay',
       'body': '',
       'entries': <Object?>[],
       'files': <Object?>[],
@@ -600,7 +600,7 @@ void main() {
   test('the answer about one task carries the stays of its stages', () {
     final task = TrackerTask.fromJson({
       'item': _row(5),
-      'folder': '/Users/owner/dev/app/.tracker/5-pay',
+      'folder': '/Users/owner/dev/app/.saqlume/tracker/5-pay',
       'body': '',
       'entries': <Object?>[],
       'files': <Object?>[],

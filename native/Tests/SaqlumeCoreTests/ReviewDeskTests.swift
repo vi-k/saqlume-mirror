@@ -62,7 +62,7 @@ final class ReviewDeskTests: XCTestCase {
         let briefFolder = try await flow.work().brief.folder
         XCTAssertEqual(
             try String(contentsOfFile: folder + "/request", encoding: .utf8),
-            TrackerBrief.line(path: project + "/.tracker/" + briefFolder + "/brief.md", language: .ru) + "\n")
+            TrackerBrief.line(path: project + "/.saqlume/tracker/" + briefFolder + "/brief.md", language: .ru) + "\n")
         // Outside git it reads the project in place.
         XCTAssertTrue(first.command.contains("--skip-git-repo-check"), first.command)
 
@@ -333,7 +333,7 @@ final class ReviewDeskTests: XCTestCase {
             app.remove()
             api.remove()
         }
-        app.write(".tracker/\n", ".gitignore")
+        app.write(".saqlume/tracker/\n", ".gitignore")
         app.commit("the app")
         api.write("api\n", "s")
         api.commit("the api")
@@ -370,7 +370,7 @@ final class ReviewDeskTests: XCTestCase {
         _ = try await tracker.apply(.addTask(epic: nil, title: "Задача", body: nil, after: nil))
         let text = "---\ntitle: Задача\nstatus: working\nsession: \(a.holder)\nmode: interactive\nworkflow: 1\n"
             + "stage: review\nentered: build, review\nrounds: review 1\nreviewed: review 0\n---\nBody.\n"
-        try text.write(toFile: project + "/.tracker/1-zadacha/task.md", atomically: false, encoding: .utf8)
+        try text.write(toFile: project + "/.saqlume/tracker/1-zadacha/task.md", atomically: false, encoding: .utf8)
         await tracker.rescan()
         let flow = ReviewFlow(desk: tracker, by: a, folder: folder ?? project, workflow: workflow)
         let reviewer: ReviewStep = ReviewBook.next(
@@ -416,12 +416,12 @@ final class ReviewDeskTests: XCTestCase {
     }
 
     private func header(_ key: String) -> String? {
-        let text = (try? String(contentsOfFile: project + "/.tracker/1-zadacha/task.md", encoding: .utf8)) ?? ""
+        let text = (try? String(contentsOfFile: project + "/.saqlume/tracker/1-zadacha/task.md", encoding: .utf8)) ?? ""
         return TrackerFormat.parse(text).nonEmpty(key)
     }
 
     private func feed() -> String {
-        (try? String(contentsOfFile: project + "/.tracker/1-zadacha/task.md", encoding: .utf8)) ?? ""
+        (try? String(contentsOfFile: project + "/.saqlume/tracker/1-zadacha/task.md", encoding: .utf8)) ?? ""
     }
 
     private static func claudeAnswer(_ result: String) -> String {

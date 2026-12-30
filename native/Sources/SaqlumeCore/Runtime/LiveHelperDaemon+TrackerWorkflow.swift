@@ -135,7 +135,7 @@ extension LiveHelperDaemon {
             // owner's folder of types; the project's feature looks for it in
             // the project's (task 424). The owner's files of types stay.
             let types = source.userFile.deletingLastPathComponent().appendingPathComponent(TrackerScan.typesFolder)
-            let icon = Self.copiedTaskIcon(of: text, from: types.path, tracker: main + "/" + TrackerScan.folderName)
+            let icon = Self.copiedTaskIcon(of: text, from: types.path, tracker: SaqlumeFolder.tracker(main))
             let (copy, was) = try Self.withSetup(text, main, alone: true, source: source, language: language)
             path = try await changeProjectWorkflow(main, .copyWorkflow(text: copy, icon: icon, was: was))
         case .forgetProject:
@@ -207,14 +207,14 @@ extension LiveHelperDaemon {
     }
 
     /// The setup of the project [main] (`TrackerWorkflowSetup`, task 533) in
-    /// its `.tracker/workflow.md` as it is now: the file's bytes, whether it
+    /// its `.saqlume/tracker/workflow.md` as it is now: the file's bytes, whether it
     /// is of the setup alone and applies, and the sections. A link, whose
     /// file is the owner's to change, a file that is no text and none have
     /// no setup.
     private static func setup(
         of main: String, source: TrackerWorkflowSource, language: AppLanguage.Resolved
     ) -> (bytes: Data?, alone: Bool, sections: [[String]]) {
-        let path = main + "/" + TrackerScan.folderName + "/" + TrackerDesk.workflowFile
+        let path = SaqlumeFolder.path(of: TrackerDesk.workflowFile, in: main)
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
             info.st_size <= TrackerWorkflow.maximumBytes,
@@ -239,7 +239,7 @@ extension LiveHelperDaemon {
         // As the sections say it by themselves: a file that does not apply
         // says nothing now.
         let project = URL(fileURLWithPath: main)
-        let path = main + "/" + TrackerScan.folderName + "/" + TrackerDesk.workflowFile
+        let path = SaqlumeFolder.path(of: TrackerDesk.workflowFile, in: main)
         let before = source.choose(project: project, language: language, replacing: path, by: kept)
         let then = source.choose(project: project, language: language, replacing: path, by: after)
         guard then.origin == .project else {
@@ -272,7 +272,7 @@ extension LiveHelperDaemon {
         _ main: String, _ name: String?, source: TrackerWorkflowSource, language: AppLanguage.Resolved
     ) async throws -> String {
         let project = URL(fileURLWithPath: main)
-        let path = main + "/" + TrackerScan.folderName + "/" + TrackerDesk.workflowFile
+        let path = SaqlumeFolder.path(of: TrackerDesk.workflowFile, in: main)
         try TrackerWorkflowFiles.refuseALink(at: path)
         // Read once: the desk writes only over these very bytes.
         let bytes = FileManager.default.contents(atPath: path)
@@ -390,7 +390,7 @@ extension LiveHelperDaemon {
             // of its minute the feed has now (task 163).
             let zone = desk.zone
             let added = TrackerWorkflowNotes.stamp(dependencies.clock(), zone: desk.writingZone)
-            let root = desk.root
+            let root = desk.history
             let names = trackerMentions(in: index.project)()
             let seen = await Task.detached {
                 Self.returnsSeen(to: stage, at: added, index: index, root: root, cycle: cycle, zone: zone, by: names)
@@ -426,7 +426,7 @@ extension LiveHelperDaemon {
     }
 
     /// A project's file a stage's notes are written in: its path, the same
-    /// relative to `.tracker/`, and how its stages stand in it.
+    /// relative to `.saqlume/tracker/`, and how its stages stand in it.
     private struct NoteFile {
         let path: String
         let relative: String
@@ -441,7 +441,7 @@ extension LiveHelperDaemon {
     }
 
     private static func trackerFolder(_ project: URL) -> URL {
-        project.appendingPathComponent(TrackerScan.folderName)
+        URL(fileURLWithPath: SaqlumeFolder.tracker(project.path))
     }
 
     private static func workflowNoteFile(_ project: URL) -> NoteFile {
@@ -542,11 +542,11 @@ extension LiveHelperDaemon {
         return project
     }
 
-    /// `change` of the project's `.tracker/workflow.md`, or of its [file]
-    /// relative to `.tracker/`, through its desk and a commit of its
+    /// `change` of the project's `.saqlume/tracker/workflow.md`, or of its [file]
+    /// relative to `.saqlume/tracker/`, through its desk and a commit of its
     /// tracker; answers where the file is. A project without
     /// a tracker has nowhere to keep one (`tracker_missing`), and no
-    /// `.tracker` is made for it.
+    /// `.saqlume/tracker` is made for it.
     func changeProjectWorkflow(
         _ project: String, _ change: TrackerChange, file: String = TrackerDesk.workflowFile
     ) async throws -> String {
@@ -654,10 +654,10 @@ extension LiveHelperDaemon {
         await publish(replacingTrackers(in: current))
     }
 
-    /// Looks at each watched tracker's `.tracker/workflow.md` as the source
+    /// Looks at each watched tracker's `.saqlume/tracker/workflow.md` as the source
     /// reads it, through a link: a link may lead outside the tracker, where
     /// its watch hears no edit (review 2026-12-02, M8); and at its
-    /// `.tracker/types/`, each file of a type and icon (task 424). A changed
+    /// `.saqlume/tracker/types/`, each file of a type and icon (task 424). A changed
     /// file has
     /// the desk read its folder again, a new revision when its index changed
     /// with it; the first look at a desk only remembers. The desks are told

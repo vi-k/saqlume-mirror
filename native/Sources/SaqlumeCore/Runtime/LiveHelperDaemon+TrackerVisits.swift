@@ -9,7 +9,7 @@ extension LiveHelperDaemon {
     /// an epic's tasks. [index] is the tracker's, for the epic's feed and
     /// tasks; [root] the tracker's folder, for the archived ones.
     static func visitFields(
-        of view: TrackerTaskView, index: TrackerIndex, root: String?, workflow: TrackerWorkflowChoice,
+        of view: TrackerTaskView, index: TrackerIndex, root: HistoryRoot?, workflow: TrackerWorkflowChoice,
         went: [TrackerArchiveStage]? = nil, zone: TimeZone, by names: TrackerMentions
     ) -> [String: JSONValue] {
         let order = went?.map(\.id) ?? TrackerDesk.cycle(of: view.item, in: workflow)?.order
@@ -47,7 +47,7 @@ extension LiveHelperDaemon {
     /// The rows of epic [number]'s tasks, open and archived, in its order:
     /// what each went through on its review and how often it went back.
     static func epicTasks(
-        of number: Int, index: TrackerIndex, root: String?, workflow: TrackerWorkflowChoice, zone: TimeZone
+        of number: Int, index: TrackerIndex, root: HistoryRoot?, workflow: TrackerWorkflowChoice, zone: TimeZone
     ) -> [JSONValue] {
         var rows: [JSONValue] = []
         for item in index.items where item.epic == number && !item.isEpic && !item.duplicate {
@@ -59,7 +59,7 @@ extension LiveHelperDaemon {
         }
         for row in index.archive?.rows ?? [] where row.epic == number && row.kind == .task {
             var entries: [TrackerEntry] = []
-            if let root, case let .file(data) = TrackerHistory.shown(root, revision: row.commit, path: row.path + "/task.md") {
+            if let root, case let .file(data) = TrackerHistory.shown(root, revision: row.commit, path: row.path.appending("task.md")) {
                 entries = TrackerFormat.parse(String(decoding: data, as: UTF8.self)).entries
             }
             rows.append(epicTaskRow(

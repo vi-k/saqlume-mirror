@@ -79,7 +79,7 @@ final class TreeRow {
 
 /// Names the tree never shows: git's own folder, or a worktree's `.git`
 /// file, and the Finder's notes on a folder. The design of 2026-11-29: what
-/// agents keep in hidden folders is shown, `.claude` and `.tracker` among
+/// agents keep in hidden folders is shown, `.claude` and `.saqlume` among
 /// them.
 const _neverShown = {'.git', '.DS_Store'};
 

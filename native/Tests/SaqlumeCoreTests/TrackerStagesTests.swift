@@ -40,7 +40,7 @@ private final class LiveFlag: @unchecked Sendable {
 
 final class TrackerStagesTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let start = ISO8601DateFormatter().date(from: "2026-11-19T10:40:00Z")!
@@ -147,13 +147,13 @@ final class TrackerStagesTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String {
-        (try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)) ?? "<missing>"
+        (try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)) ?? "<missing>"
     }
 
     private func doc(_ relative: String) -> TrackerDocument { TrackerFormat.parse(read(relative)) }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fm.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: false, encoding: .utf8)
@@ -176,7 +176,7 @@ final class TrackerStagesTests: XCTestCase {
     /// A file of an archived item, as the commit its row names holds it.
     private func archived(_ index: TrackerIndex, _ number: Int, _ file: String) -> String {
         guard let row = index.archive?.row(number),
-            let data = TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/" + file)
+            let data = TrackerHistory.show(tracker, revision: row.commit, path: row.folder + "/" + file)
         else { return "<missing>" }
         return String(decoding: data, as: UTF8.self)
     }
@@ -237,8 +237,9 @@ final class TrackerStagesTests: XCTestCase {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: TrackerHistory.git()!)
         process.arguments =
-            ["--git-dir=\(tracker)/.git", "--work-tree=\(tracker)", "--no-optional-locks"]
+            ["--git-dir=\(history(tracker))/.git", "--work-tree=\(history(tracker))", "--no-optional-locks"]
             + ["rev-parse", "HEAD"]
+        process.currentDirectoryURL = URL(fileURLWithPath: tracker)
         process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         let output = Pipe()
         process.standardOutput = output
@@ -1295,7 +1296,7 @@ final class TrackerStagesTests: XCTestCase {
     private func passes(
         _ said: String, then after: String? = nil, comment: Bool = false, names: TrackerMentions
     ) async throws -> Bool {
-        try? fm.removeItem(atPath: project + "/.tracker")
+        try? fm.removeItem(atPath: project + "/.saqlume/tracker")
         let desk = try await taskDesk(
             [
                 "title": "z", "status": "working", "session": a.holder, "workflow": "1",
@@ -2574,7 +2575,7 @@ extension TrackerStagesTests {
             "stage": "build", "entered": "build", "skipped": "requirements, design, plan",
         ])
         _ = try await desk.apply(.post(number: 1, by: a, text: "one"))
-        let lock = tracker + "/.git/index.lock"
+        let lock = tracker.parentPath + "/.git/index.lock"
         XCTAssertTrue(fm.createFile(atPath: lock, contents: Data()))
         defer { try? fm.removeItem(atPath: lock) }
 
@@ -4083,7 +4084,7 @@ extension TrackerStagesTests {
     /// own is its path and stamp; one that does not pass keeps its name as
     /// the heading has it, with no icon.
     func testTheSummaryNamesTheProjectsTypesWithTheirCycles() throws {
-        let types = project + "/typed/.tracker/types"
+        let types = project + "/typed/.saqlume/tracker/types"
         try FileManager.default.createDirectory(atPath: types, withIntermediateDirectories: true)
         let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n"
         try Data(svg.utf8).write(to: URL(fileURLWithPath: types + "/megaphone.svg"))
@@ -4107,7 +4108,7 @@ extension TrackerStagesTests {
         let icon = try XCTUnwrap(object(first["icon"]))
         let path = try XCTUnwrap(choice.type(TrackerTypedProject.post)?.icon?.path)
         XCTAssertEqual(icon["path"], .string(path))
-        XCTAssertTrue(path.hasSuffix("/.tracker/types/megaphone.svg"), path)
+        XCTAssertTrue(path.hasSuffix("/.saqlume/tracker/types/megaphone.svg"), path)
         XCTAssertEqual(icon["size"], .number(Double(svg.utf8.count)))
         let modified = try XCTUnwrap(
             (try FileManager.default.attributesOfItem(atPath: path)[.modificationDate] as? Date)?

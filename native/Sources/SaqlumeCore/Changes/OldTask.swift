@@ -6,7 +6,7 @@ extension OldTask {
     /// commits, [closed] when it closed, [path] its folder in the tracker's
     /// history [root].
     static func read(
-        entries: [TrackerEntry], briefs: [TrackerBriefIssue], closed: String?, path: String, root: String,
+        entries: [TrackerEntry], briefs: [TrackerBriefIssue], closed: String?, path: HistoryPath, root: HistoryRoot,
         zone: TimeZone
     ) -> OldTask? {
         func seconds(_ at: String) -> Int? {
@@ -49,7 +49,7 @@ extension OldTask {
     }
 
     /// The task's documents as the tracker's history had them at [at].
-    private static func documents(_ entries: ArraySlice<TrackerEntry>, at: Int, path: String, root: String)
+    private static func documents(_ entries: ArraySlice<TrackerEntry>, at: Int, path: HistoryPath, root: HistoryRoot)
         -> [String: Data]
     {
         let names = TaskDocuments.named(Array(entries))
@@ -59,9 +59,15 @@ extension OldTask {
         let commit = String(decoding: found.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         guard found.status == 0, !commit.isEmpty else { return [:] }
         var out: [String: Data] = [:]
-        let shown = TrackerHistory.shownAll(root, revision: commit, paths: names.map { path + "/" + $0 })
+        // A commit of before task 616 has the tracker at the history's root.
+        let folders = [path] + (SaqlumeFolder.short(path).map { [HistoryPath(text: $0)] } ?? [])
+        let shown = TrackerHistory.shownAll(root, revision: commit, paths: folders.flatMap { folder in names.map(folder.appending) })
         for name in names {
-            if case let .file(text)? = shown[path + "/" + name] { out[name] = text }
+            for folder in folders {
+                guard case let .file(text)? = shown[folder.appending(name)] else { continue }
+                out[name] = text
+                break
+            }
         }
         return out
     }

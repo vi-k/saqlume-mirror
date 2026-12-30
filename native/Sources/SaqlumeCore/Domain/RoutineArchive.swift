@@ -1,6 +1,6 @@
 import Foundation
 
-/// One line of `.tracker/routines/archive.jsonl` (task 426): a closed
+/// One line of `.saqlume/routines/archive.jsonl` (task 426): a closed
 /// routine, by its key.
 struct RoutineArchiveRow: Equatable, Sendable {
     let key: RoutineKey
@@ -11,10 +11,10 @@ struct RoutineArchiveRow: Equatable, Sendable {
     let closed: String?
     /// The commit holding its folder: 40 hex digits, or 64.
     let commit: String
-    /// Its folder in [commit], from `.tracker`: `routines/<key>`, or the
+    /// Its folder in [commit], from `.saqlume/tracker`: `routines/<key>`, or the
     /// numbered folder of a routine closed before task 426
     /// (`315-periodic-stub`).
-    let path: String
+    let path: HistoryPath
     /// Its rule ran once (task 393).
     var once = false
     /// It ran only when started (task 522).
@@ -26,7 +26,7 @@ struct RoutineArchiveRow: Equatable, Sendable {
 /// bytes. Apart from `TrackerArchive`: no number, no search of the tasks'
 /// finds it.
 struct RoutineArchive: Equatable, Sendable {
-    /// The file, relative to `.tracker/`.
+    /// The file, relative to `.saqlume/tracker/`.
     static let path = RoutineScan.folderName + "/archive.jsonl"
 
     /// Sorted by key, each key once.
@@ -98,7 +98,7 @@ struct RoutineArchive: Equatable, Sendable {
         else { return nil }
         var row = RoutineArchiveRow(
             key: key, title: title, status: status, created: object["created"] as? String,
-            closed: object["closed"] as? String, commit: commit, path: path)
+            closed: object["closed"] as? String, commit: commit, path: HistoryPath(text: path))
         row.once = object["once"] as? Bool == true
         row.manual = object["manual"] as? Bool == true
         return row
@@ -111,7 +111,7 @@ struct RoutineArchive: Equatable, Sendable {
             text += ",\"status\":\(Self.quoted(row.status.rawValue))"
             text += ",\"created\":\(row.created.map(Self.quoted) ?? "null")"
             text += ",\"closed\":\(row.closed.map(Self.quoted) ?? "null")"
-            text += ",\"commit\":\(Self.quoted(row.commit)),\"path\":\(Self.quoted(row.path))"
+            text += ",\"commit\":\(Self.quoted(row.commit)),\"path\":\(Self.quoted(row.path.text))"
             if row.once { text += ",\"once\":true" }
             if row.manual { text += ",\"manual\":true" }
             text += "}\n"

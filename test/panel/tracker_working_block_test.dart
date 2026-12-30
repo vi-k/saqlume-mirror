@@ -217,7 +217,7 @@ void main() {
     FakeHelper? by,
     ValueNotifier<bool>? fold,
   }) async {
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     final tracker = await trackerOf(tester, items, workflow: workflow, by: by);
     shownProject.show(project);
     await pumpBlock(
@@ -517,7 +517,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(words.trackerWorkingNoTracker), findsOneWidget);
 
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     await pumpBlock(tester);
     expect(find.text(words.trackerNeedsHelper), findsOneWidget);
   });
@@ -979,7 +979,7 @@ void main() {
         'stays while it is emptied', (tester) async {
       final other = Directory('$project/other')..createSync();
       Directory('${other.path}/.git').createSync();
-      Directory('${other.path}/.tracker').createSync();
+      Directory('${other.path}/.saqlume/tracker').createSync(recursive: true);
       final helper = FakeHelper();
       final tracker = await shown(tester, tasks(), by: helper);
       helper.replyBy(
@@ -1039,7 +1039,7 @@ void main() {
 
     blockTest('words found before the block was built stay in a line the last '
         'letter does not close', (tester) async {
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       final tracker = await trackerOf(tester, tasks());
       tracker.setSearch(project, 'p', shelf: TrackerShelf.working);
       shownProject.show(project);

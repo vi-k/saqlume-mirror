@@ -2951,17 +2951,35 @@ List<(String, String Function(AppLocalizations), String)> _said(
     ('agent-card-overall', (w) => w.sessionWordsOverall, overall),
   if (session.summary?.now case final now?)
     ('agent-card-now', (w) => w.sessionWordsNow, now),
-  if (session.waiting
-      case SessionWaiting(:final what?, :final isOwn) && final waiting)
+  if ((session.waiting, sessionWaitWords(words, session, now: now)) case (
+    SessionWaiting(:final isOwn),
+    final waits?,
+  ))
     (
       'agent-card-waits',
       (w) => isOwn ? w.sessionWordsWaits : w.sessionWordsWaitsForYou,
-      switch (_waitLimit(waiting, words, now)) {
-        final limit? => '${_asSentence(what)} $limit',
-        null => what,
-      },
+      waits,
     ),
 ];
+
+/// What [session] says it waits for, in its own words, and, with a limit,
+/// when it is to call or that it was to; null when it says none (task 529).
+/// For its card and for the end of its Conversation (task 636).
+String? sessionWaitWords(
+  AppLocalizations words,
+  AgentSession session, {
+  required DateTime? now,
+}) => switch (session.waiting) {
+  SessionWaiting(:final what?) && final waiting => switch (_waitLimit(
+    waiting,
+    words,
+    now,
+  )) {
+    final limit? => '${_asSentence(what)} $limit',
+    null => what,
+  },
+  _ => null,
+};
 
 /// [text] with a full stop, unless it ends a sentence already: the panel's
 /// own follows it.

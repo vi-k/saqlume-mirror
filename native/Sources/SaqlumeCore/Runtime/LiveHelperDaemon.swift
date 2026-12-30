@@ -322,6 +322,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     let samplingSleep: Sleep
     let retentionSleep: Sleep
 
+    /// Whom the helper asks about new releases of itself (task 520).
+    let releases: ReleaseSource
+
     /// How long a sampling cycle may take before the journal names it: as
     /// long as a slow route's, `UnixSocketServer.defaultSlowRouteThreshold`.
     /// An ordinary cycle takes well under a second.
@@ -509,6 +512,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         deviceShutter: DeviceShutter? = nil,
         samplingSleep: @escaping Sleep = LiveHelperDaemonDependencies.defaultSleep,
         retentionSleep: @escaping Sleep = LiveHelperDaemonDependencies.defaultSleep,
+        releases: ReleaseSource = .live,
         slowCycleThreshold: Duration = UnixSocketServer.defaultSlowRouteThreshold,
         helperStallThreshold: TimeInterval = LiveHelperDaemon.longestTurnNotWorthTelling,
         reviewCommands: (any ReviewCommandPort)? = nil,
@@ -583,6 +587,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.deviceShutter = deviceShutter ?? .live(coreDevice)
         self.samplingSleep = samplingSleep
         self.retentionSleep = retentionSleep
+        self.releases = releases
         self.slowCycleThreshold = slowCycleThreshold
         self.helperStallThreshold = helperStallThreshold
         self.reviewCommands = reviewCommands
@@ -606,7 +611,6 @@ struct RuntimeFoundation {
     /// The settings a session or the owner's editor changes (task 558).
     let settings: SettingsDesk
     let hookManager: StableHookManager
-    let releaseChecks: GitHubReleaseCheckService
     let exporter: DiagnosticExporter
 }
 
@@ -800,6 +804,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var queueAsks = QueueAsks() {
         didSet { if queueAsks.kept != oldValue.kept { saveQueueAsks() } }
     }
+    /// What the projects' own files ask of the owner (task 616), the projects
+    /// they are of besides those of the trackers, and the look that goes.
+    var queueFileAsks = QueueFileAsks()
+    var queueFileProjects: Set<String> = []
+    var queueFileLook: Task<Void, Never>?
     /// Nil till it was read: what is written before would be lost.
     var queueAsksFile: QueueAsksFile?
     /// The queues shown and not kept (task 604), as the owner allowed them.
@@ -924,6 +933,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var limitCallBook = LimitCallBook()
     /// What is wrong in the settings file, as the last look at it said.
     var settingsProblemsShown: SettingsProblems?
+    /// What is remembered of updates, read from its file when the paths are
+    /// known (`UpdateMemory`), and whether its last writing failed.
+    var updateMemory = UpdateMemory()
+    var updateMemoryUnsaved = false
+    var updateCheck: RunningUpdateCheck?
     /// The settings the window lives by, as they are in force (task 561).
     var windowSettingsShown: [String: JSONValue]?
     /// The numbers of the helper's the window says in its words.
@@ -1035,6 +1049,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var bridgeSource: (url: URL, stamp: BridgeSourceStamp?)?
     var ruleDrainRequested = false
     var recoveryTask: Task<Void, Never>?
+    var updateTask: Task<Void, Never>?
     var retentionTask: Task<Void, Never>?
     var incidentState = LiveIncidentState()
     var ruleWindows = RuleWindowTracker()
@@ -1416,6 +1431,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         sessionLimitsBook = SessionLimitsBook.load(from: Self.sessionLimitsURL(in: paths.baseDirectory))
         codexRateLimitBook = CodexRateLimitBook.load(from: Self.codexLimitsURL(in: paths.baseDirectory))
         limitCallBook = LimitCallBook.load(from: Self.limitCallsURL(in: paths.baseDirectory))
+        readUpdateMemory(in: paths.baseDirectory, logger: logger)
         let bridge = paths.binURL.appendingPathComponent("saqlume-hook")
         #if os(Linux)
         // One file and the links of its roles (task 110): the bridge is the
@@ -1438,26 +1454,6 @@ public actor LiveHelperDaemon: HelperRequestHandling {
             logger: logger,
             settings: settings,
             hookManager: hookManager,
-            releaseChecks: GitHubReleaseCheckService(
-                checker: GitHubReleaseChecker(),
-                settings: { [shared] in shared.settings() },
-                feedURL: { [bundle] in BundleReleaseFeed.url(in: bundle) },
-                currentVersion: { [bundle] in HelperVersion.of(bundle) ?? "0.0.0" },
-                // Never. A build with no feed says it has no feed, in release
-                // as in debug, by the owner's word of 2026-09-08: the first
-                // release is an archive handed to colleagues by hand, and there
-                // is no feed for it to point at — the repository is private and
-                // a private feed answers 404 without a token.
-                //
-                // This used to be on for release, so that shipping without the
-                // key could not pass unnoticed. What it actually produced for
-                // the receiver was `missingFeedURL`, a sentence about a plist
-                // key that has no words in the catalogue at all — the helper's
-                // English prose, shown to someone who did not build this. A
-                // guard whose failure mode is a developer's sentence in a
-                // colleague's window guards the wrong person.
-                requiresFeedURL: false
-            ),
             exporter: DiagnosticExporter(
                 logsDirectory: paths.logsURL,
                 settings: { [shared] in shared.settings() },
@@ -1516,6 +1512,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         await runRetentionCycle(within: 2)
         recoveryTask = Task { [weak self] in await self?.persistenceRecoveryLoop() }
         retentionTask = Task { [weak self] in await self?.retentionLoop() }
+        updateTask = Task { [weak self] in await self?.updateLoop() }
     }
 
     func startSessions() throws {
@@ -1624,6 +1621,7 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         recoveryTask?.cancel()
         await recoveryTask?.value
         recoveryTask = nil
+        await stopUpdates()
         stopDeviceLeases()
         await store?.persistence.shutdown()
         store = nil

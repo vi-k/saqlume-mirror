@@ -7,20 +7,25 @@
 # binaries carry, whether the signature is the owner's or an ad-hoc placeholder,
 # and whether anything secret was copied in.
 #
-# Usage: scripts/verify_bundle.sh <Saqlume.app> [--release]
+# Usage: scripts/verify_bundle.sh <Saqlume.app> [--signed | --release]
 #
-# Without --release the script reports rather than judges: a bundle built without
+# Without a flag the script reports rather than judges: a bundle built without
 # a Developer ID is ad-hoc signed and has no team, and saying so is the point.
-# With --release those observations become requirements and Gatekeeper is asked
-# as well. The flag is about how strict to be, not about which configuration the
-# bundle was built in.
+# --signed turns those observations into requirements: everything Apple's
+# notary will ask, and everything a stranger's Mac needs, that can be read
+# before Apple has answered. --release asks the same and, on top, for Apple's
+# ticket in the bundle and Gatekeeper's word: only a notarized and stapled
+# bundle passes. The flag is about how strict to be, not about which
+# configuration the bundle was built in.
 set -uo pipefail
 
 BUNDLE=""
-RELEASE=0
+STRICT=0
+NOTARIZED=0
 for argument in "$@"; do
   case "${argument}" in
-    --release) RELEASE=1 ;;
+    --signed) STRICT=1 ;;
+    --release) STRICT=1; NOTARIZED=1 ;;
     -*) echo "unknown option: ${argument}" >&2; exit 2 ;;
     *)
       if [[ -n "${BUNDLE}" ]]; then
@@ -33,7 +38,7 @@ for argument in "$@"; do
 done
 
 if [[ -z "${BUNDLE}" ]]; then
-  echo "usage: scripts/verify_bundle.sh <Saqlume.app> [--release]" >&2
+  echo "usage: scripts/verify_bundle.sh <Saqlume.app> [--signed | --release]" >&2
   exit 2
 fi
 
@@ -120,7 +125,7 @@ section "architectures"
 MACH_O=()
 while IFS= read -r candidate; do
   file --brief "${candidate}" | grep -q "Mach-O" && MACH_O+=("${candidate}")
-done < <(find "${BUNDLE}" -type f -perm +111)
+done < <(find "${BUNDLE}" -type f \( -perm +111 -o -path '*/Contents/Frameworks/*' ! -path '*/Resources/*' \))
 
 if [[ ${#MACH_O[@]} -eq 0 ]]; then
   fail "no Mach-O files in the bundle at all"
@@ -142,11 +147,19 @@ for binary in "${MACH_O[@]:-}"; do
     continue
   fi
   missing=""
-  for wanted in ${APP_ARCHS}; do
+  # An app built for one architecture agrees with itself, so a release names
+  # both rather than taking the app's word for them.
+  WANTED_ARCHS="${APP_ARCHS}"
+  [[ "${STRICT}" == 1 ]] && WANTED_ARCHS="arm64 x86_64"
+  for wanted in ${WANTED_ARCHS}; do
     [[ "${architectures}" == *"${wanted}"* ]] || missing="${missing} ${wanted}"
   done
   if [[ -n "${missing}" ]]; then
-    fail "${binary#"${BUNDLE}"/} carries ${architectures}, the app also has${missing}"
+    if [[ "${STRICT}" == 1 ]]; then
+      fail "${binary#"${BUNDLE}"/} carries ${architectures}, a release needs${missing}"
+    else
+      fail "${binary#"${BUNDLE}"/} carries ${architectures}, the app also has${missing}"
+    fi
   else
     pass "${binary#"${BUNDLE}"/}: ${architectures}"
   fi
@@ -159,7 +172,7 @@ else
   CULPRIT="$(printf '%s\n' "${DEEP}" | sed -n 's/^file modified: //p' | head -1)"
   CULPRIT="${CULPRIT#"${PWD}"/}"
   CULPRIT="${CULPRIT#"${BUNDLE}"/}"
-  if [[ "${RELEASE}" == 1 ]]; then
+  if [[ "${STRICT}" == 1 ]]; then
     fail "nested code does not verify: ${CULPRIT:-the tool did not say which}"
   else
     # A debug build writes the Dart snapshot into its own App.framework after
@@ -175,7 +188,7 @@ FLAGS="$(printf '%s\n' "${SIGNING}" | sed -n 's/^CodeDirectory .*flags=\([^ ]*\)
 AUTHORITY="$(codesign -dv --verbose=4 "${BUNDLE}" 2>&1 | sed -n 's/^Authority=//p' | head -1)"
 
 if [[ "${SIGNING}" == *"Signature=adhoc"* ]]; then
-  if [[ "${RELEASE}" == 1 ]]; then
+  if [[ "${STRICT}" == 1 ]]; then
     fail "ad-hoc signature: a release needs Developer ID"
   else
     note "ad-hoc signature — nothing outside this Mac will accept it"
@@ -185,7 +198,7 @@ else
 fi
 
 if [[ "${TEAM}" == "not set" || -z "${TEAM}" ]]; then
-  if [[ "${RELEASE}" == 1 ]]; then
+  if [[ "${STRICT}" == 1 ]]; then
     fail "no team identifier: a release needs Developer ID"
   else
     note "no team identifier"
@@ -196,7 +209,7 @@ fi
 
 if [[ "${FLAGS}" == *runtime* ]]; then
   pass "hardened runtime on"
-elif [[ "${RELEASE}" == 1 ]]; then
+elif [[ "${STRICT}" == 1 ]]; then
   fail "hardened runtime off: notarization would refuse this"
 else
   note "hardened runtime off"
@@ -222,7 +235,53 @@ if [[ "${FLAGS}" == *runtime* && "${FLAGS}" == *adhoc* ]]; then
   fi
 fi
 
-if [[ "${RELEASE}" == 1 ]]; then
+# What the notary asks of every piece, read here so that a refusal costs a line
+# and not a round trip to Apple. Apple Development signs just as validly and is
+# refused all the same: it is for its owner's own machines.
+if [[ "${STRICT}" == 1 ]]; then
+  for binary in "${MACH_O[@]:-}"; do
+    PIECE="${binary#"${BUNDLE}"/}"
+    WORDS="$(codesign -dv --verbose=4 "${binary}" 2>&1)"
+    RIGHTS="$(codesign -d --entitlements - --xml "${binary}" 2>/dev/null | tr -d ' \t\n' || true)"
+    BEFORE="${#FAILED[@]}"
+    [[ "${WORDS}" == *"Authority=Developer ID Application:"* ]] \
+      || fail "${PIECE} is not signed with a Developer ID"
+    [[ "$(printf '%s\n' "${WORDS}" | sed -n 's/^TeamIdentifier=//p')" == "${TEAM}" ]] \
+      || fail "${PIECE} is signed by another team than the app"
+    # Without Apple's timestamp codesign writes «Signed Time=», this Mac's own.
+    [[ $'\n'"${WORDS}" == *$'\n'"Timestamp="* ]] \
+      || fail "${PIECE} has no secure timestamp"
+    [[ "${RIGHTS}" != *"com.apple.security.get-task-allow"* ]] \
+      || fail "${PIECE} may be debugged by anyone (get-task-allow)"
+    [[ "${#FAILED[@]}" -gt "${BEFORE}" ]] || pass "${PIECE}: Developer ID, timestamped"
+  done
+
+  RIGHTS="$(codesign -d --entitlements - --xml "${BUNDLE}" 2>/dev/null | tr -d ' \t\n' || true)"
+  # One team signs the app and its frameworks, so the waiver an ad-hoc build
+  # lives by would only open a door.
+  if [[ "${RIGHTS}" == *"com.apple.security.cs.disable-library-validation"* ]]; then
+    fail "library validation is waived: a Developer ID build does not need it"
+  else
+    pass "library validation on"
+  fi
+  # Under the hardened runtime macOS refuses the app's Apple events without
+  # asking the person, and a press on a session's row would not bring its
+  # window of Terminal or iTerm2 forward.
+  if [[ "${RIGHTS}" == *"<key>com.apple.security.automation.apple-events</key><true/>"* ]]; then
+    pass "may ask for Terminal and iTerm2"
+  else
+    fail "no Apple events entitlement: Terminal and iTerm2 stay out of reach"
+  fi
+fi
+
+if [[ "${NOTARIZED}" == 1 ]]; then
+  # Asked apart from Gatekeeper: with a network Gatekeeper finds the ticket at
+  # Apple and says yes to a bundle that carries none.
+  if xcrun stapler validate "${BUNDLE}" >/dev/null 2>&1; then
+    pass "carries Apple's ticket"
+  else
+    fail "no ticket stapled: the first launch would need the network"
+  fi
   if spctl --assess --type execute "${BUNDLE}" >/dev/null 2>&1; then
     pass "Gatekeeper accepts it"
   else
@@ -298,8 +357,10 @@ if [[ ${#FAILED[@]} -gt 0 ]]; then
   printf '  - %s\n' "${FAILED[@]}"
   exit 1
 fi
-if [[ "${RELEASE}" == 1 ]]; then
+if [[ "${NOTARIZED}" == 1 ]]; then
   printf '\033[32mrelease bundle verified\033[0m\n'
+elif [[ "${STRICT}" == 1 ]]; then
+  printf '\033[32msigned bundle verified\033[0m, not yet notarized\n'
 else
   printf '\033[32mbundle verified\033[0m — %d thing(s) a release would refuse:\n' \
     "${#OBSERVED[@]}"

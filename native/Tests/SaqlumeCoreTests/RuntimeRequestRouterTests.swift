@@ -153,6 +153,8 @@ final class RuntimeRequestRouterTests: XCTestCase {
                 "destination_path": .string("/tmp/saqlume-diagnostics"),
             ], .exportDiagnostics),
             ("check_for_updates", [:], .checkForUpdates),
+            ("answer_update_checks", ["on": .bool(false)], .answerUpdateChecks),
+            ("dismiss_release", ["version": .string("0.6.1")], .dismissRelease),
             ("prepare_uninstall", [:], .prepareUninstall),
             ("remove_integrations", [:], .removeIntegrations),
             ("shutdown", [:], .shutdownHelper),
@@ -969,7 +971,7 @@ final class RuntimeRequestRouterTests: XCTestCase {
             payload: [:]
         ))
 
-        XCTAssertEqual(response.error?.code, "release_feed_http_status")
+        XCTAssertEqual(response.error?.code, "release_feed_empty")
         XCTAssertEqual(
             response.error?.message,
             "The GitHub release feed returned HTTP status 404."

@@ -748,7 +748,7 @@ final class NativeControl {
     }
   }
 
-  /// Moves the tracker folder [folder], a `.tracker`, to the Trash. Throws
+  /// Moves the tracker folder [folder], a `.saqlume/tracker`, to the Trash. Throws
   /// [PlatformException] when it is no tracker folder or could not be moved.
   Future<void> trashTracker(String folder) async {
     if (linux case final host?) {

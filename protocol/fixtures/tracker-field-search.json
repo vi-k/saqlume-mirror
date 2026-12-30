@@ -1,6 +1,6 @@
 {
-  "comment": "What a search of the tracker finds by its fields (task 492): the helper's TrackerSearchTests and the window's test/tracker/tracker_search_test.dart read each of cases, an item of number, title and values searched by query, against the fields type_file declares, which the summary carries as fields. A field not declared is not looked at.",
-  "type_file": "# Перенос\nПеренос из Jira.\n\n### Тикеты {field: tickets, text, important}\n- TT-{n}: https://jira.example/browse/TT-{n}\nКлючи Jira через запятую.\n\n### MR {field: mr, text, important}\n- !{n}: https://git.example/app/-/merge_requests/{n}\n- api!{n}: https://git.example/api/-/merge_requests/{n}\n- Правила: https://git.example/rules\n\n### День {field: day, date}\n\n### Где {field: where, choices}\n- p12: Продакшен 12\n- dev: Стенд\n\n## Реализация {id: build, gate}\nСделай.\n",
+  "comment": "What a search of the tracker finds by its fields (task 492): the helper's TrackerSearchTests and the window's test/tracker/tracker_search_test.dart read each of cases, an item of number, title and values searched by query, against the fields type_file declares, which the summary carries as fields. A field not declared is not looked at. Each of shown is a value of the field of key and how it is shown (task 638): an address one of the field's links makes is its number, and is found by it.",
+  "type_file": "# Перенос\nПеренос из Jira.\n\n### Тикеты {field: tickets, text, important}\n- TT-{n}: https://jira.example/browse/TT-{n}\nКлючи Jira через запятую.\n\n### MR {field: mr, text, important}\n- !{n}: https://git.example/app/-/merge_requests/{n}\n- api!{n}: https://git.example/api/-/merge_requests/{n}\n- Правила: https://git.example/rules\n\n### Issue {field: issue, text}\n- #{n}: https://github.example/issues/{n}\n\n### День {field: day, date}\n\n### Где {field: where, choices}\n- p12: Продакшен 12\n- dev: Стенд\n\n## Реализация {id: build, gate}\nСделай.\n",
   "fields": [
     {
       "key": "tickets",
@@ -35,6 +35,21 @@
       "important": true,
       "owner": false,
       "hint": "- Правила: https://git.example/rules"
+    },
+    {
+      "key": "issue",
+      "name": "Issue",
+      "kind": "text",
+      "options": [],
+      "links": [
+        {
+          "pattern": "#{n}",
+          "address": "https://github.example/issues/{n}"
+        }
+      ],
+      "important": false,
+      "owner": false,
+      "hint": ""
     },
     {
       "key": "day",
@@ -334,6 +349,225 @@
         "former": "TT-9"
       },
       "finds": false
+    },
+    {
+      "query": "!3367",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "https://git.example/app/-/merge_requests/3367"
+      },
+      "finds": true
+    },
+    {
+      "query": "API!3362",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "!2409, https://git.example/api/-/merge_requests/3362"
+      },
+      "finds": true
+    },
+    {
+      "query": "merge_requests/3367",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "https://git.example/app/-/merge_requests/3367"
+      },
+      "finds": true
+    },
+    {
+      "query": "TT-3365",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "tickets": "(https://jira.example/browse/TT-3365)"
+      },
+      "finds": true
+    },
+    {
+      "query": "!3367",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "https://git.example/app/-/merge_requests/3367#note_1"
+      },
+      "finds": false
+    },
+    {
+      "query": "!3367",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "mr": "https://git.example/api/-/merge_requests/3367/diffs"
+      },
+      "finds": false
+    },
+    {
+      "query": "#42",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "issue": "https://github.example/issues/42"
+      },
+      "finds": true
+    },
+    {
+      "query": "#42",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "issue": "см. #42, #43"
+      },
+      "finds": true
+    },
+    {
+      "query": "#42",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "issue": "https://github.example/issues/421"
+      },
+      "finds": false
+    },
+    {
+      "query": "#42",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "issue": "gh#42"
+      },
+      "finds": false
+    },
+    {
+      "query": "#42",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "issue": "https://github.example/issues/42/files"
+      },
+      "finds": false
+    },
+    {
+      "query": "#42",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "tickets": "после #42"
+      },
+      "finds": false
+    },
+    {
+      "query": "42",
+      "number": 7,
+      "title": "Перенести экран",
+      "values": {
+        "issue": "https://github.example/issues/42"
+      },
+      "finds": true
+    }
+  ],
+  "shown": [
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/2522",
+      "shown": "!2522"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/api/-/merge_requests/3362",
+      "shown": "api!3362"
+    },
+    {
+      "key": "mr",
+      "value": "!2409, api!3362",
+      "shown": "!2409, api!3362"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/1, https://git.example/api/-/merge_requests/2",
+      "shown": "!1, api!2"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/1,https://git.example/api/-/merge_requests/2;https://git.example/app/-/merge_requests/3",
+      "shown": "!1,api!2;!3"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/1,api!2",
+      "shown": "!1,api!2"
+    },
+    {
+      "key": "mr",
+      "value": "см. (https://git.example/app/-/merge_requests/0042).",
+      "shown": "см. (!0042)."
+    },
+    {
+      "key": "tickets",
+      "value": "https://jira.example/browse/TT-3347",
+      "shown": "TT-3347"
+    },
+    {
+      "key": "tickets",
+      "value": "https://git.example/app/-/merge_requests/1",
+      "shown": "https://git.example/app/-/merge_requests/1"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/2522#note_1",
+      "shown": "https://git.example/app/-/merge_requests/2522#note_1"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/2522?tab=1",
+      "shown": "https://git.example/app/-/merge_requests/2522?tab=1"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/2522/diffs",
+      "shown": "https://git.example/app/-/merge_requests/2522/diffs"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/2522/",
+      "shown": "https://git.example/app/-/merge_requests/2522/"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/1,2",
+      "shown": "https://git.example/app/-/merge_requests/1,2"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/1,api!3362x",
+      "shown": "https://git.example/app/-/merge_requests/1,api!3362x"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/",
+      "shown": "https://git.example/app/-/merge_requests/"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/app/-/merge_requests/12a",
+      "shown": "https://git.example/app/-/merge_requests/12a"
+    },
+    {
+      "key": "mr",
+      "value": "xhttps://git.example/app/-/merge_requests/1",
+      "shown": "xhttps://git.example/app/-/merge_requests/1"
+    },
+    {
+      "key": "mr",
+      "value": "https://git.example/other/1",
+      "shown": "https://git.example/other/1"
+    },
+    {
+      "key": "issue",
+      "value": "https://github.example/issues/42",
+      "shown": "#42"
     }
   ]
 }

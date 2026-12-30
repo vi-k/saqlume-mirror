@@ -34,6 +34,7 @@ final class GitHubReleaseCheckerTests: XCTestCase {
         XCTAssertEqual(headers["accept"], "application/vnd.github+json")
         XCTAssertNotNil(headers["user-agent"])
         XCTAssertNotNil(headers["x-github-api-version"])
+        XCTAssertEqual(headers["accept-language"], "en", "the system would name the person's languages")
         XCTAssertNil(headers["authorization"])
         XCTAssertFalse(headers.keys.contains { $0.contains("installation") || $0.contains("telemetry") })
     }
@@ -74,59 +75,13 @@ final class GitHubReleaseCheckerTests: XCTestCase {
         }
     }
 
-    func testDisabledCoordinatorMakesZeroNetworkCalls() async throws {
-        ReleaseURLProtocol.response = .init(
-            status: 200,
-            body: #"{"tag_name":"v9.0.0","html_url":"https://github.com/saqlume/saqlume/releases/tag/v9.0.0"}"#
-        )
-        let service = GitHubReleaseCheckService(
-            checker: makeChecker(),
-            settings: { Settings(sleepMode: .agentsOnly, updateChecksEnabled: false) },
-            feedURL: { self.feedURL },
-            currentVersion: { "1.0.0" }
-        )
-
-        let status = try await service.check()
-
-        XCTAssertEqual(status.state, .disabled)
-        XCTAssertEqual(ReleaseURLProtocol.requests.count, 0)
-    }
-
-    func testMissingFeedIsUnavailableForDebugAndFatalForReleaseConfiguration() async throws {
-        let debug = GitHubReleaseCheckService(
-            checker: makeChecker(),
-            settings: { Settings(sleepMode: .off, updateChecksEnabled: true) },
-            feedURL: { nil },
-            currentVersion: { "1.0.0" },
-            requiresFeedURL: false
-        )
-        let debugStatus = try await debug.check()
-        XCTAssertEqual(debugStatus.state, .unavailable)
-
-        let release = GitHubReleaseCheckService(
-            checker: makeChecker(),
-            settings: { Settings(sleepMode: .off, updateChecksEnabled: true) },
-            feedURL: { nil },
-            currentVersion: { "1.0.0" },
-            requiresFeedURL: true
-        )
-        do {
-            _ = try await release.check()
-            XCTFail("Expected missing release feed configuration to fail")
-        } catch {
-            XCTAssertEqual(error as? GitHubReleaseCheckerError, .missingFeedURL)
-        }
-        XCTAssertEqual(ReleaseURLProtocol.requests.count, 0)
-    }
-
     func testEveryFailureNamesItselfInEnglish() {
         let messages = [
             GitHubReleaseCheckerError.invalidFeedURL,
             .invalidVersion,
             .httpStatus(429),
             .responseTooLarge,
-            .invalidResponse,
-            .missingFeedURL
+            .invalidResponse
         ].map(\.localizedDescription)
 
         XCTAssertEqual(messages, [
@@ -134,8 +89,7 @@ final class GitHubReleaseCheckerTests: XCTestCase {
             "The current application version is invalid.",
             "The GitHub release feed returned HTTP status 429.",
             "The GitHub release response exceeds the size limit.",
-            "The GitHub release response is invalid.",
-            "The release bundle does not contain SaqlumeReleaseFeedURL."
+            "The GitHub release response is invalid."
         ])
     }
 
@@ -269,44 +223,16 @@ final class GitHubReleaseCheckerTests: XCTestCase {
         }
     }
 
-    func testServiceAsksTheCheckerOnceEverythingIsConfigured() async throws {
-        ReleaseURLProtocol.response = .init(
-            status: 200,
-            body: #"{"tag_name":"v2.0.0","html_url":"https://github.com/saqlume/saqlume/releases/tag/v2.0.0"}"#
-        )
-        let service = GitHubReleaseCheckService(
-            checker: makeChecker(),
-            settings: { Settings(sleepMode: .off, updateChecksEnabled: true) },
-            feedURL: { self.feedURL },
-            currentVersion: { "1.0.0" }
-        )
+    /// The session the helper asks with keeps nothing of GitHub's answers: an
+    /// ephemeral one would send a cookie back for as long as the helper runs.
+    func testTheSessionKeepsNoCookiesAndNoCache() {
+        let configuration = GitHubReleaseChecker.makeConfiguration()
 
-        let status = try await service.check()
-
-        XCTAssertEqual(status.state, .newer)
-        XCTAssertEqual(status.currentVersion, "1.0.0")
-        XCTAssertEqual(status.latestVersion, "2.0.0")
-        XCTAssertEqual(ReleaseURLProtocol.requests.count, 1)
-    }
-
-    // Settings are read from the database, and an unreadable database must surface as
-    // that failure rather than as a silently disabled check.
-    func testServiceLetsAnUnreadableSettingsFailureThrough() async {
-        struct SettingsUnavailable: Error, Equatable {}
-        let service = GitHubReleaseCheckService(
-            checker: makeChecker(),
-            settings: { throw SettingsUnavailable() },
-            feedURL: { self.feedURL },
-            currentVersion: { "1.0.0" }
-        )
-
-        do {
-            _ = try await service.check()
-            XCTFail("Expected the settings failure to surface")
-        } catch {
-            XCTAssertEqual(error as? SettingsUnavailable, SettingsUnavailable())
-        }
-        XCTAssertEqual(ReleaseURLProtocol.requests.count, 0)
+        XCTAssertNil(configuration.httpCookieStorage)
+        XCTAssertFalse(configuration.httpShouldSetCookies)
+        XCTAssertEqual(configuration.httpCookieAcceptPolicy, .never)
+        XCTAssertNil(configuration.urlCache)
+        XCTAssertLessThan(configuration.timeoutIntervalForResource, 30, "the window waits for thirty seconds")
     }
 
     func testBundleFeedURLIsReadFromTheInfoDictionary() throws {
@@ -413,18 +339,20 @@ final class GitHubReleaseCheckerTests: XCTestCase {
             .invalidFeedURL,
             .invalidVersion,
             .httpStatus(404),
+            .httpStatus(429),
             .responseTooLarge,
             .invalidResponse,
-            .missingFeedURL
+            .unreachable
         ]
 
         XCTAssertEqual(failures.map(\.routeFailureCode), [
             "release_feed_url_invalid",
             "release_version_invalid",
+            "release_feed_empty",
             "release_feed_http_status",
             "release_response_too_large",
             "release_response_invalid",
-            "release_feed_url_missing"
+            "release_feed_unreachable"
         ])
         // The sentence the owner already had, now on a route that carries it.
         XCTAssertEqual(failures.map(\.routeFailureMessage), failures.map(\.localizedDescription))
@@ -439,8 +367,8 @@ final class GitHubReleaseCheckerTests: XCTestCase {
             "release_feed_http_status_404"
         )
         XCTAssertEqual(
-            GitHubReleaseCheckerError.missingFeedURL.diagnosticReason,
-            "release_feed_url_missing"
+            GitHubReleaseCheckerError.unreachable.diagnosticReason,
+            "release_feed_unreachable"
         )
     }
 

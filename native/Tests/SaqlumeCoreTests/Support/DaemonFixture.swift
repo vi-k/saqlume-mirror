@@ -27,6 +27,11 @@ final class DaemonFixture: @unchecked Sendable {
     /// What the machine's own processes look like to this case. Empty unless a case
     /// says otherwise.
     let systemProcesses = FixtureSystemProcessListing()
+    /// Whom a case asks about releases: nobody, and no minute ever passes,
+    /// unless it says otherwise.
+    var releases = ReleaseSource(
+        checker: UnaskedReleaseChecker(), feedURL: { _ in nil }, version: { _ in "0.6.0" },
+        sleep: { _ in try await Task.sleep(for: .seconds(3_600)) })
     /// Every signal a confirmed stop sent, in order. A case about stopping asserts
     /// on this rather than on the machine it runs on.
     let stopSignals: FixtureStopSignalSender
@@ -486,6 +491,7 @@ final class DaemonFixture: @unchecked Sendable {
                 try await Task.sleep(for: .seconds(3_600))
             },
             retentionSleep: retentionSleep,
+            releases: releases,
             slowCycleThreshold: slowCycleThreshold,
             helperStallThreshold: helperStallThreshold,
             reviewCommands: QuietReviewCommands(root: root.appendingPathComponent("review-runs").path),
@@ -1867,5 +1873,13 @@ extension Settings {
             return try XCTUnwrap(try files.readFormer(), "nothing is kept in \(data.path)")
         }
         return state.taking(SettingsReading.effective(data: data))
+    }
+}
+
+/// GitHub for a case that never asks it.
+struct UnaskedReleaseChecker: GitHubReleaseChecking {
+    func check(feedURL: URL, currentVersion: String) async throws -> ReleaseStatus {
+        XCTFail("asked \(feedURL) about a release")
+        throw GitHubReleaseCheckerError.unreachable
     }
 }

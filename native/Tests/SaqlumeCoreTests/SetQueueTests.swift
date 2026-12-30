@@ -81,6 +81,175 @@ final class SetQueueTests: QueueDaemonCase {
         XCTAssertEqual(store.all().map(\.allowed.words), ["давай, согласен"])
     }
 
+    // MARK: - The project's file
+
+    /// The queue is written into the project's `.saqlume`, in a commit; one
+    /// changed there past the owner is told as not allowed, goes by nothing,
+    /// and is set back only by the owner's word: the edit may be theirs.
+    func testTheProjectSaysTheQueueAndTheOwnerAllowsIt() async throws {
+        try await hear("заводи landing")
+        _ = try await set("landing", quote: "заводи landing")
+        guard case let .contents(said) = QueueFile.read(key) else { return XCTFail("no file") }
+        XCTAssertEqual(said.queues.map(\.name), ["landing"])
+        XCTAssertEqual(
+            String(decoding: TrackerHistory.run(["log", "-1", "--format=%s"], root: SaqlumeFolder.history(key)).output, as: UTF8.self),
+            "Set queue landing\n")
+
+        try QueueFile.make(.queue(name: "landing", QueueFile.Queue(name: "landing", places: 9, purpose: "wide")), in: key)
+        try QueueFile.make(.queue(name: "stand", QueueFile.Queue(name: "stand", places: 1, purpose: "new")), in: key)
+        let read = try await running.daemon.handle(.describeQueues, context: caller(4_142)).payload
+        guard case let .array(rows)? = read["queues"] else { return XCTFail("\(read)") }
+        let shown = rows.compactMap { row -> [JSONValue?]? in
+            guard case let .object(fields) = row else { return nil }
+            return [fields["name"], fields["places"], fields["allowed"]]
+        }
+        XCTAssertEqual(shown, [
+            [.string("landing"), .number(9), .bool(false)], [.string("stand"), .number(1), .bool(false)],
+        ])
+
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        guard case let .contents(left) = QueueFile.read(key) else { return XCTFail("no file") }
+        XCTAssertEqual(left.queue("landing")?.places, 9, "the edit stands")
+        let shownAsks = await running.daemon.shared.snapshot()?.queueProposals ?? []
+        let ask = try XCTUnwrap(shownAsks.first { $0.sessionName != nil })
+        XCTAssertEqual([ask.places, ask.placesWas], [1, 9], "the owner sees what goes")
+        XCTAssertEqual(ask.purposeWas, "wide")
+        try await hear("да, верни landing")
+        let back = try await set("landing", quote: "верни landing")
+        XCTAssertEqual(back.payload["changed"], .bool(true))
+        guard case .queue = store.read(project: key, name: "landing") else { return XCTFail("not back") }
+        try await refused("queue_owner_word") { try await self.set("stand") }
+    }
+
+    /// The file put back by hand while a session asks for it: nothing is
+    /// left to ask.
+    func testAnAskToSetTheFileBackGoesWithTheFile() async throws {
+        try await hear("заводи landing")
+        _ = try await set("landing", quote: "заводи landing")
+        guard case let .contents(said) = QueueFile.read(key), let kept = said.queue("landing") else {
+            return XCTFail("no file")
+        }
+        try QueueFile.make(.queue(name: "landing", QueueFile.Queue(name: "landing", places: 9, purpose: "wide")), in: key)
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        let before = await running.daemon.queueAsks.all.count
+        XCTAssertEqual(before, 1)
+        try QueueFile.make(.queue(name: "landing", kept), in: key)
+        try await cycleLooks()
+        let after = await running.daemon.queueAsks.all
+        XCTAssertEqual(after, [])
+    }
+
+    /// The cycle's look at the projects' files, to its end.
+    private func cycleLooks() async throws {
+        await running.daemon.queueFileLook?.value
+        await running.daemon.noticeQueueFiles()
+        await running.daemon.queueFileLook?.value
+    }
+
+    /// The owner's own edit after the session asked is newer than the ask:
+    /// the press on it writes nothing over, and it goes, an ask to set the
+    /// file back and one for another thing alike.
+    func testAPressWritesNothingOverALaterEditOfTheFile() async throws {
+        try await hear("заводи landing")
+        _ = try await set("landing", quote: "заводи landing")
+        func edit(_ places: Int) throws {
+            try QueueFile.make(
+                .queue(name: "landing", QueueFile.Queue(name: "landing", places: places, purpose: "wide")), in: key)
+        }
+        for (before, asked) in [(9, 1), (8, 3)] {
+            try edit(before)
+            try await refused("queue_owner_word") { try await self.set("landing", places: asked) }
+            let asks = await running.daemon.queueAsks.all
+            XCTAssertEqual(asks.count, 1)
+            try edit(4)
+            let id = try XCTUnwrap(asks.first?.id)
+            try await refused("queue_proposal_gone") {
+                try await self.running.daemon.handle(
+                    .answerQueueProposal(id: id, allow: true),
+                    context: RequestContext(callerIdentity: Self.identity(7_171)))
+            }
+            XCTAssertEqual(store.said(project: key, name: "landing")?.places, 4, "\(asked)")
+            let left = await running.daemon.queueAsks.all
+            XCTAssertEqual(left, [], "\(asked)")
+
+            // The cycle takes it away as well, with no press.
+            try edit(before)
+            try await refused("queue_owner_word") { try await self.set("landing", places: asked) }
+            try edit(5)
+            try await cycleLooks()
+            let settled = await running.daemon.queueAsks.all
+            XCTAssertEqual(settled, [], "\(asked)")
+            let shown = await running.daemon.shared.snapshot()?.queueProposals ?? []
+            XCTAssertEqual(shown.map(\.sessionName), [nil], "\(asked): what the file asks alone")
+        }
+
+        // Declined, it is kept through the edit: the words before the refusal
+        // allow nothing over it.
+        try await refused("queue_owner_word") { try await self.set("landing", places: 3) }
+        let open = await running.daemon.queueAsks.all
+        fixture.clock.advance(by: 5)
+        _ = try await running.daemon.handle(
+            .answerQueueProposal(id: try XCTUnwrap(open.first?.id), allow: false),
+            context: RequestContext(callerIdentity: Self.identity(7_171)))
+        try edit(6)
+        try await cycleLooks()
+        try await refused("queue_declined") { try await self.set("landing", places: 3, quote: "заводи landing") }
+        XCTAssertEqual(store.said(project: key, name: "landing")?.places, 6)
+    }
+
+    /// Nor do the owner's words: an answer to an ask is of the file as the ask
+    /// showed it, and words that name the queue are older than the edit.
+    func testWordsWriteNothingOverALaterEditOfTheFile() async throws {
+        func edit(_ places: Int) throws {
+            try QueueFile.make(
+                .queue(name: "landing", QueueFile.Queue(name: "landing", places: places, purpose: "wide")), in: key)
+        }
+        try await hear("заводи landing")
+        _ = try await set("landing", quote: "заводи landing")
+        for words in ["да", "да, landing на три места"] {
+            try await refused("queue_owner_word") { try await self.set("landing", places: 3) }
+            try await hear(words)
+            try edit(4)
+            try await refused("queue_owner_word") { try await self.set("landing", places: 3, quote: words) }
+            XCTAssertEqual(store.said(project: key, name: "landing")?.places, 4, words)
+            // Asked of the file as it is now, the same words do.
+            try await hear(words)
+            _ = try await set("landing", places: 3, quote: words)
+            XCTAssertEqual(store.said(project: key, name: "landing")?.places, 3, words)
+            _ = try await set("landing", quote: "заводи landing")
+        }
+
+        // Never asked, and the owner allowed their own edit with a press.
+        try await hear("landing на пять мест")
+        try edit(6)
+        _ = try await describe(4_142)
+        let shown = await running.daemon.shared.snapshot()?.queueProposals ?? []
+        _ = try await running.daemon.handle(
+            .answerQueueProposal(id: try XCTUnwrap(shown.first?.id), allow: true),
+            context: RequestContext(callerIdentity: Self.identity(7_171)))
+        try await refused("queue_owner_word") {
+            try await self.set("landing", places: 5, quote: "landing на пять мест")
+        }
+        XCTAssertEqual(store.said(project: key, name: "landing")?.places, 6)
+    }
+
+    /// The first queue of a project the window never asked of: its folder is
+    /// followed from then on, and the window hears of it by a revision.
+    func testAFirstQueueHasTheFolderFollowed() async throws {
+        try await hear("заводи landing")
+        let before = await running.daemon.trackerState.watches[key] == nil
+        XCTAssertTrue(before)
+        _ = try await set("landing", quote: "заводи landing")
+        let after = await running.daemon.trackerState.watches[key] != nil
+        XCTAssertTrue(after)
+        var revision = 0
+        for _ in 0..<300 where revision == 0 {
+            revision = await running.daemon.trackerState.revisions[key] ?? 0
+            if revision == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertGreaterThan(revision, 0)
+    }
+
     // MARK: - Only an empty one
 
     func testAQueueSomebodyStandsInIsLeftAsItIs() async throws {

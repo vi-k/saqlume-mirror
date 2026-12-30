@@ -538,7 +538,7 @@ String _refusedWords(AppLocalizations words, String code) =>
 
 /// What the helper's sentence [message] names that the owner needs to act:
 /// the tasks a release still has, the releases a task is in, the place in
-/// .tracker something is in the way at, git's own words. None when it names
+/// .saqlume something is in the way at, git's own words. None when it names
 /// nothing so.
 String? _refusalDetail(String code, String message) {
   switch (code) {
@@ -566,7 +566,7 @@ int? trackerCommentsThatFit(Object error) => switch (error) {
     int.tryParse(_refusedFits.firstMatch(message)?[1] ?? ''),
   _ => null,
 };
-final _refusedPlace = RegExp(r'^Something is already at (\.tracker/.+), so ');
+final _refusedPlace = RegExp(r'^Something is already at (\.saqlume/.+), so ');
 final _refusedByGit = RegExp(
   r"^git refused to change the tracker's history: (.+)$",
   dotAll: true,

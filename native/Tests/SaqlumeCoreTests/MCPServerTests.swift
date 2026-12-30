@@ -97,7 +97,7 @@ final class MCPServerTests: XCTestCase {
         )
         // The tool names no folder for the agent to open instead.
         let tracker = try XCTUnwrap(tools.first { $0["name"] as? String == "describe_tracker" })
-        XCTAssertFalse(try XCTUnwrap(tracker["description"] as? String).contains(".tracker"))
+        XCTAssertFalse(try XCTUnwrap(tracker["description"] as? String).contains(".saqlume/tracker"))
     }
 
     /// The guard lets an install or uninstall of another app onto a phone

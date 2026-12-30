@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
@@ -174,7 +175,7 @@ void main() {
       expect(await book.sessionBaseOf(folder), isNull);
       expect(helper.requests, hasLength(asked), reason: 'no tracker');
 
-      Directory('$folder/.tracker').createSync();
+      Directory('$folder/.saqlume/tracker').createSync(recursive: true);
       expect(await book.sessionBaseOf(folder), 'tez');
       Directory('$folder/lib').createSync();
       expect(await book.sessionBaseOf('$folder/lib'), isNull);
@@ -402,24 +403,117 @@ void main() {
     addTearDown(() => root.deleteSync(recursive: true));
     final main = '${root.path}/app';
     Directory('$main/.git').createSync(recursive: true);
-    Directory('$main/.tracker').createSync();
+    Directory('$main/.saqlume/tracker').createSync(recursive: true);
     helper.reply('tracker_list', listJson(main, exists: false));
     final (_, book) = await connected();
 
     expect(book.hasFolder(main), isTrue);
-    Directory('$main/.tracker').deleteSync();
+    Directory('$main/.saqlume/tracker').deleteSync();
     expect(book.hasFolder(main), isTrue);
 
     await book.watch(main);
     expect(book.hasFolder(main), isFalse);
 
-    Directory('$main/.tracker').createSync();
+    Directory('$main/.saqlume/tracker').createSync(recursive: true);
     helper.reply('tracker_list', listJson(main, revision: 1));
     helper.publish(snapshotWith({main: 0}));
     await pumpEventQueue();
     helper.publish(snapshotWith({main: 1}));
     await pumpEventQueue();
     expect(book.hasFolder(main), isTrue);
+  });
+
+  test('a project with a routine and no tracker has its list read, and is '
+      'seen once a session makes the first one', () async {
+    final root = Directory.systemTemp.createTempSync('tracker-book-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final main = '${root.path}/app';
+    Directory('$main/.git').createSync(recursive: true);
+    final (_, book) = await connected();
+    expect(book.hasHome(main), isFalse);
+    expect(book.hasRoutines(main), isFalse);
+
+    Directory('$main/.saqlume/routines/mail').createSync(recursive: true);
+    expect(book.hasHome(main), isFalse, reason: 'nobody told of it yet');
+    var told = 0;
+    book.addListener(() => told++);
+    helper.publish(snapshotWith({main: 1}));
+    await pumpEventQueue();
+    expect(told, isPositive);
+    expect(book.hasHome(main), isTrue);
+    expect(book.hasRoutines(main), isTrue);
+    expect(book.hasFolder(main), isFalse);
+
+    // Once read, the list says it: the last routine may be gone and its
+    // folder stay.
+    helper.reply('tracker_list', listJson(main, exists: false));
+    await book.watch(main);
+    expect(book.hasHome(main), isTrue);
+    expect(book.hasRoutines(main), isFalse);
+  });
+
+  test('a folder put in place by hand, as a clone is, is seen with no word '
+      'of the helper', () async {
+    final root = Directory.systemTemp.createTempSync('tracker-book-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final main = '${root.path}/app';
+    Directory('$main/.git').createSync(recursive: true);
+    var now = DateTime(2026, 12, 30, 19, 49);
+    await withClock(Clock(() => now), () async {
+      final (_, book) = await connected();
+      helper.publish(snapshotWith({}));
+      await pumpEventQueue();
+      expect(book.hasFolder(main), isFalse);
+      expect(book.hasHome(main), isFalse);
+
+      Directory('$main/.saqlume/tracker').createSync(recursive: true);
+      Directory('$main/.saqlume/routines/mail').createSync(recursive: true);
+      var told = 0;
+      book.addListener(() => told++);
+      now = now.add(const Duration(seconds: 1));
+      helper.publish(snapshotWith({}));
+      await pumpEventQueue();
+      expect(book.hasFolder(main), isFalse, reason: 'asked a moment ago');
+
+      now = now.add(const Duration(seconds: 5));
+      helper.publish(snapshotWith({}));
+      await pumpEventQueue();
+      expect(told, isPositive);
+      expect(book.hasFolder(main), isTrue);
+      expect(book.hasHome(main), isTrue);
+      expect(book.hasRoutines(main), isTrue);
+    });
+  });
+
+  test('a deleted tracker leaves the routines in the list', () async {
+    final root = Directory.systemTemp.createTempSync('tracker-book-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final main = root.path;
+    Directory('$main/.git').createSync();
+    Directory('$main/.saqlume/tracker').createSync(recursive: true);
+    Directory('$main/.saqlume/routines/mail').createSync(recursive: true);
+    helper.reply('tracker_list', {
+      ...listJson(main, items: [itemJson(2, title: 'Pay')]),
+      'routine_archive': [
+        {'key': 'mail', 'title': 'Mail', 'status': 'done'},
+      ],
+    });
+    final (_, book) = await connected();
+    await book.watch(main);
+    expect(book.list(main)!.items, hasLength(1));
+
+    await book.remove(
+      main,
+      trash: (folder) async {
+        expect(folder, '$main/.saqlume/tracker');
+        Directory(folder).deleteSync();
+      },
+    );
+    expect(book.hasFolder(main), isFalse);
+    expect(book.list(main)!.exists, isFalse);
+    expect(book.list(main)!.items, isEmpty);
+    expect(book.hasRoutines(main), isTrue);
+    expect(book.list(main)!.closedRoutine('mail'), isNotNull);
   });
 
   test('a create makes the folder known at once and watches it', () async {
@@ -4193,7 +4287,7 @@ void main() {
   test('a task is read with its feed and files', () async {
     helper.reply('tracker_task', {
       'item': itemJson(14, title: 'Fix it'),
-      'folder': '$project/.tracker/14-fix-it',
+      'folder': '$project/.saqlume/tracker/14-fix-it',
       'body': 'It breaks.',
       'entries': [
         {'at': '2026-11-19 10:05', 'author': 'owner', 'text': 'Still.'},
@@ -4951,7 +5045,7 @@ void main() {
     final (_, book) = await connected();
 
     expect(book.hasFolder(worktree), isFalse);
-    Directory('$main/.tracker').createSync();
+    Directory('$main/.saqlume/tracker').createSync(recursive: true);
     final (_, fresh) = await connected();
     expect(fresh.hasFolder(worktree), isTrue);
     expect(fresh.hasFolder(main), isTrue);
@@ -5387,7 +5481,7 @@ void main() {
       folder = '${home.path}/app';
       // A repository of its own: a temporary folder inside another
       // repository would make that one the project.
-      Directory('$folder/.tracker').createSync(recursive: true);
+      Directory('$folder/.saqlume/tracker').createSync(recursive: true);
       Directory('$folder/.git').createSync();
     });
     tearDown(() => home.deleteSync(recursive: true));
@@ -5457,7 +5551,7 @@ void main() {
     test('a folder with no tracker is not read', () async {
       final (_, book) = await connected();
       final holding = BookTrackerHolding(book, home: home.path);
-      Directory('$folder/.tracker').deleteSync();
+      Directory('$folder/.saqlume').deleteSync(recursive: true);
 
       expect(holding.heldBy(row()), isEmpty);
       expect(listRequests(), 0);
@@ -5466,7 +5560,7 @@ void main() {
     test("lets a removed session's items go in its folder's tracker and in "
         'each other the window saw it hold in', () async {
       final other = '${home.path}/lib';
-      Directory('$other/.tracker').createSync(recursive: true);
+      Directory('$other/.saqlume/tracker').createSync(recursive: true);
       Directory('$other/.git').createSync();
       helper.replyBy(
         'tracker_list',

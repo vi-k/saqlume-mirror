@@ -1216,10 +1216,10 @@ void main() {
       tester.widget<Text>(_key('tracker-new-no-type')).data,
       words.trackerNewNoType,
     );
-    expect(words.trackerNewNoType, contains('.tracker/workflow.md'));
+    expect(words.trackerNewNoType, contains('.saqlume/tracker/workflow.md'));
     expect(
       lookupAppLocalizations(const Locale('ru')).trackerNewNoType,
-      contains('.tracker/types'),
+      contains('.saqlume/tracker/types'),
     );
     // Return, which presses «Create», makes none either.
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);

@@ -48,7 +48,7 @@ final class QueuePressTests: QueueDaemonCase {
             runs: LoadDesk(
                 files: DirectoryLoadPlaceFiles(directory: fixture.root.appendingPathComponent("other-runs").path),
                 stateDirectory: fixture.root.appendingPathComponent("other-state")),
-            clock: { Date(timeIntervalSince1970: 2_000_000_000) })
+            clock: { Date(timeIntervalSince1970: 2_000_000_000) }, describe: QueueFile.bare)
         await hall.watch({ _ in }, runs: { _ in }, show: { await told.hear($0) })
         for _ in 0..<3 { await hall.cycle() }
         try await hall.desk(queueKey)?.setHeld(true)
@@ -146,6 +146,120 @@ final class QueuePressTests: QueueDaemonCase {
         XCTAssertEqual(store.all(), [])
         try await queues(0)
         try await refused("queue_unknown") { try await self.press(.removeQueue(project: self.key, name: "landing")) }
+    }
+
+    // MARK: - What the project's file asks (task 616)
+
+    private func say(_ places: Int?, of name: String = "landing", in other: String? = nil) throws {
+        try QueueFile.make(
+            .queue(name: name, places.flatMap { QueueFile.Queue(name: name, places: $0, purpose: "as in the file") }),
+            in: other ?? key)
+    }
+
+    /// A session asks of the queues: the helper knows the project from then on.
+    private func known() async throws {
+        _ = try await running.daemon.handle(.describeQueues, context: caller(4_142))
+    }
+
+    /// What is asked once the look of a cycle has read the files.
+    private func asked(_ count: Int, line: UInt = #line) async throws -> [QueueProposalShown] {
+        for _ in 0..<300 {
+            await running.daemon.runSamplingCycle()
+            let all = await proposals()
+            if all.count == count { return all }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let last = await proposals()
+        XCTFail("not \(count): \(last)", line: line)
+        return []
+    }
+
+    /// The file is changed by nobody's session: the owner is asked, a press
+    /// allows what they saw and nothing else, and the file is left alone.
+    func testAChangeOfTheFileIsPutToTheOwner() async throws {
+        try await make()
+        try say(4)
+        let first = try await XCTUnwrapLast(asked(1))
+        XCTAssertEqual([first.fromFile, first.foreign], [true, nil])
+        XCTAssertEqual(first.kind, .change)
+        XCTAssertEqual([first.places, first.placesWas], [4, 1])
+        XCTAssertEqual([first.session, first.sessionName], [nil, nil])
+        XCTAssertEqual(store.all(), [], "it waits for the owner")
+
+        // Changed again before the press: that one is not on the table.
+        try say(5)
+        try await refused("queue_proposal_gone") { try await self.answer(first, true) }
+        let second = try await XCTUnwrapLast(asked(1))
+        XCTAssertEqual(second.places, 5)
+        XCTAssertNotEqual(second.id, first.id)
+        let before = FileManager.default.contents(atPath: QueueFile.path(of: key))
+        _ = try await answer(second, true)
+        XCTAssertEqual(store.all().map(\.places), [5])
+        XCTAssertEqual(store.all().first?.allowed.pressed, true)
+        XCTAssertEqual(FileManager.default.contents(atPath: QueueFile.path(of: key)), before)
+        let none = await proposals()
+        XCTAssertEqual(none, [])
+    }
+
+    func testAnAskOfTheFileGoesWithWhatItSays() async throws {
+        try await make()
+        let allowed = try XCTUnwrap(store.all().first)
+        try say(4)
+        _ = try await asked(1)
+        // Back to what is allowed, and then gone from the file.
+        try QueueFile.make(.queue(name: "landing", QueueFile.Queue(name: "landing", places: 1, purpose: allowed.purpose)), in: key)
+        _ = try await asked(0)
+        XCTAssertEqual(store.all(), [allowed])
+        try say(2, of: "stand")
+        let made = try await XCTUnwrapLast(asked(1))
+        XCTAssertEqual(made.kind, .make)
+        try say(nil, of: "stand")
+        _ = try await asked(0)
+    }
+
+    /// Declined, the same is not asked again, by a new helper either; another
+    /// thing is.
+    func testADeclinedFileIsAskedOfAgainOnlyWhenItSaysAnotherThing() async throws {
+        try say(2)
+        try await known()
+        _ = try await answer(try await XCTUnwrapLast(asked(1)), false)
+        _ = try await asked(0)
+        try await startAgain()
+        try await known()
+        _ = try await asked(0)
+        XCTAssertEqual(store.all(), [])
+        try say(3)
+        let other = try await XCTUnwrapLast(asked(1))
+        _ = try await answer(other, true)
+        XCTAssertEqual(store.all().map(\.places), [3])
+        XCTAssertEqual(store.declined(in: key), [:])
+    }
+
+    /// A session asks for what the file says already: the owner sees one ask,
+    /// the session's, and what they decline is declined of the file too.
+    func testASessionsAskStandsInPlaceOfTheFiles() async throws {
+        try QueueFile.make(
+            .queue(name: "landing", QueueFile.Queue(name: "landing", places: 1, purpose: "Merges, one at a time")), in: key)
+        try await known()
+        _ = try await asked(1)
+        try await refused("queue_owner_word") { try await self.set("landing") }
+        let one = try await XCTUnwrapLast(asked(1))
+        XCTAssertNil(one.fromFile)
+        XCTAssertEqual(one.sessionName, "lead")
+        _ = try await answer(one, false)
+        _ = try await asked(0)
+    }
+
+    func testTheLandingsOfTheFileAreAskedOfToo() async throws {
+        let shape = LandingShape(into: "main", by: .rebase, check: "make test")
+        try QueueFile.make(.landing(shape), in: key)
+        try await known()
+        let one = try await XCTUnwrapLast(asked(1))
+        XCTAssertEqual(one.landing, shape)
+        XCTAssertNil(one.places)
+        _ = try await answer(one, true)
+        guard case let .rule(rule) = store.landing(of: key) else { return XCTFail("not allowed") }
+        XCTAssertEqual(rule.shape, shape)
     }
 
     // MARK: - Proposals

@@ -9,7 +9,7 @@ import XCTest
 /// the answers in and hand the stage over again (the owner's choice А).
 final class TrackerStaleHandoverTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let a = TrackerAgent(holder: "claude A", author: "session a")

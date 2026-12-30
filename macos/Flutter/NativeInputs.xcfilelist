@@ -17,6 +17,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/KeptEpisode.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/MachineRoom.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ProjectQueueState.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RunQuiet.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SaqlumeFolder.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ScalarComponents.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HeavyRunGuard.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Hooks/HeavyRunParser.swift
@@ -337,6 +338,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/SystemProcessReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/OutsideQueue.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueAsks.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueCircle.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueFile.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueFileAsk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueHall.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueInside.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Queues/QueueKey.swift
@@ -419,6 +422,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveTelegramRuntime.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LoadPlaceFiles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ObservedTelegramCredentialStore.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectExclude.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectGit.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectRepositories.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReviewCommands.swift
@@ -448,6 +452,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Archive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Briefs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+JudgeBriefs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+LineComments.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Queues.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Routine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineEdits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineArchive.swift
@@ -540,3 +545,5 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+NoTask.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Help/HelpAnswer.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Help/HelpBook.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Help.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Updates.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReleaseWatch.swift

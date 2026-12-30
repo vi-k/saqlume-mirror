@@ -119,6 +119,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case routineAnnounced = "routine_announced"
     case limitCallsAnnounced = "limit_calls_announced"
     case settingsProblemsAnnounced = "settings_problems_announced"
+    case answerUpdateChecks = "answer_update_checks"
+    case dismissRelease = "dismiss_release"
     case reviewStop = "review_stop"
     case reviewAgain = "review_again"
     case trackerNotesTake = "tracker_notes_take"
@@ -224,6 +226,8 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
              // Waits for a program's answer, up to `LimitsProbe.patience`.
              .pollLimits,
+             // Waits for GitHub's, up to its session's twenty seconds.
+             .checkForUpdates,
              // The picker guard's question waits for the owner, for hours
              // if he is away (`PickerDesk`).
              .askPicker,
@@ -813,7 +817,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// caller inside a session.
     case answerPermission(PermissionAnswer)
     /// The window reads a project's tracker. The first question about a
-    /// project starts the helper watching its `.tracker/` folder. `project` is
+    /// project starts the helper watching its `.saqlume/tracker/` folder. `project` is
     /// a whole path inside the project, a worktree's too: the route reads the
     /// main checkout from it (`GitProject.of`).
     case trackerList(project: String)
@@ -907,6 +911,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     case limitCallsAnnounced([String])
     /// The same of the banner about the settings file (task 558).
     case settingsProblemsAnnounced(String)
+    /// The person's answer to whether updates are to be looked for (task 520).
+    case answerUpdateChecks(on: Bool)
+    /// The line about this version put away.
+    case dismissRelease(version: String)
     /// The window announced the ends `ids` of routine `routine`
     /// (task 84): their lines say so, and the summary no longer brings them.
     /// Refused to any caller but the window.
@@ -929,7 +937,7 @@ enum HelperRouteRequest: Equatable, Sendable {
     case trackerNotesReturn(holder: LeaseHolder, ids: [String])
     /// The owner's window looks at the workflow files or changes one: the
     /// owner's own (`workflow.md` in the helper's folder) or `project`'s
-    /// `.tracker/workflow.md`, which is changed by a commit of its tracker.
+    /// `.saqlume/tracker/workflow.md`, which is changed by a commit of its tracker.
     /// `project` is the main checkout the window names: what is written
     /// where the action is about the project's file, and otherwise only
     /// whose files the answer describes. Refused to any caller but the
@@ -1262,6 +1270,8 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .routineAnnounced: .routineAnnounced
         case .limitCallsAnnounced: .limitCallsAnnounced
         case .settingsProblemsAnnounced: .settingsProblemsAnnounced
+        case .answerUpdateChecks: .answerUpdateChecks
+        case .dismissRelease: .dismissRelease
         case .trackerNotesTake: .trackerNotesTake
         case .trackerNotesDone: .trackerNotesDone
         case .trackerNotesReturn: .trackerNotesReturn
@@ -1338,7 +1348,7 @@ enum TrackerWorkflowAction: Equatable, Sendable {
     /// The owner's file made as a full copy of the standard in the app's
     /// language, never over a file there.
     case copyUser
-    /// The project's `.tracker/workflow.md` made as an addition over what
+    /// The project's `.saqlume/tracker/workflow.md` made as an addition over what
     /// applies without it, never over a file there.
     case extendProject
     /// The workflow that applies, composed, written beside the owner's file
@@ -1347,9 +1357,9 @@ enum TrackerWorkflowAction: Equatable, Sendable {
     /// The owner's file deleted: the standard applies again.
     case resetUser
     /// The workflow that applies now copied into the project's
-    /// `.tracker/workflow.md` as a full file, never over a file there.
+    /// `.saqlume/tracker/workflow.md` as a full file, never over a file there.
     case copyToProject
-    /// The project's `.tracker/workflow.md` deleted.
+    /// The project's `.saqlume/tracker/workflow.md` deleted.
     case forgetProject
     /// The owner's file or the project's written over by the standard; a
     /// link in its place is refused.
@@ -1357,11 +1367,11 @@ enum TrackerWorkflowAction: Equatable, Sendable {
     /// A rule of the project's task stage `stage` written from the return
     /// `key`, with `text` (`add_stage_note`), taken out (`drop_stage_note`),
     /// or the return let go (`dismiss_return`): task 103. The project's
-    /// `.tracker/workflow.md` is made as an addition when there is none.
+    /// `.saqlume/tracker/workflow.md` is made as an addition when there is none.
     case stageNote(TrackerWorkflowNotes.Action, stage: String, key: TrackerWorkflowNotes.Key, text: String?)
     /// The owner's «New type…» (task 424, step 8 of
     /// `docs/records/2026-12-21-types-in-own-files-plan.md`): the project's
-    /// `.tracker/types/<key>.md`, its key the slug of [name], from nothing
+    /// `.saqlume/tracker/types/<key>.md`, its key the slug of [name], from nothing
     /// or over the type [base], with the sign of the set [sign] or the
     /// owner's own icon, the file at the absolute path [icon] copied in
     /// beside it, and [colour]; the key goes last into the project's list.
@@ -1384,7 +1394,7 @@ enum TrackerWorkflowAction: Equatable, Sendable {
     /// The type [key] first in the project's list: a new task is given it.
     case defaultType(key: TrackerTypeKey)
     /// The project's short name (task 533), nil to take it away: the `name`
-    /// of `# Sessions` in the project's `.tracker/workflow.md`, the rest of
+    /// of `# Sessions` in the project's `.saqlume/tracker/workflow.md`, the rest of
     /// it as it is.
     case shortName(String?)
 }
@@ -1420,6 +1430,29 @@ enum TrackerTarget: Equatable, Sendable {
         switch self {
         case let .task(number), let .epic(number), let .release(number): number
         case .routine: nil
+        }
+    }
+
+    /// What a request about it goes by: a routine needs no tracker.
+    var need: AgentTrackerNeed {
+        if case .routine = self { .routines } else { .tracker }
+    }
+}
+
+/// What of `.saqlume` a session's request goes by (task 616).
+enum AgentTrackerNeed: Sendable {
+    /// A tracker: a task, an epic, a release.
+    case tracker
+    /// A `.saqlume`, with a tracker or without: a routine.
+    case routines
+    /// Nothing yet: the first routine makes `.saqlume`.
+    case nothing
+
+    func isMet(by index: TrackerIndex) -> Bool {
+        switch self {
+        case .tracker: index.exists
+        case .routines: index.hasHome
+        case .nothing: true
         }
     }
 }

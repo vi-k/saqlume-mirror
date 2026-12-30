@@ -142,7 +142,7 @@ void main() {
             Future.value(
               const TrackerWorkflowState(
                 origin: 'project',
-                path: '$_project/.tracker/types/post.md',
+                path: '$_project/.saqlume/tracker/types/post.md',
               ),
             );
       },
@@ -290,7 +290,7 @@ void main() {
         {'name': 'Срочное', 'base': 'bug', 'sign': 'pin', 'colour': 'orange'},
       ],
     ]);
-    expect(edited, ['$_project/.tracker/types/post.md']);
+    expect(edited, ['$_project/.saqlume/tracker/types/post.md']);
     expect(find.byType(TrackerTypeDialog), findsNothing);
   });
 
@@ -603,7 +603,7 @@ void main() {
       ..reply('tracker_workflow', {
         'origin': 'project',
         'files': <Object?>[],
-        'path': '$_project/.tracker/types/post.md',
+        'path': '$_project/.saqlume/tracker/types/post.md',
         'key': 'post',
       });
     refuseWorkflowShapesTheHelperRefuses(helper);
@@ -632,7 +632,7 @@ void main() {
       });
     });
 
-    expect(state?.path, '$_project/.tracker/types/post.md');
+    expect(state?.path, '$_project/.saqlume/tracker/types/post.md');
     expect(
       helper.requests.lastWhere((r) => r.type == 'tracker_workflow').payload,
       {

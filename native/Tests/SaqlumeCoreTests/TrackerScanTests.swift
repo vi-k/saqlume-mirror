@@ -4,7 +4,7 @@ import XCTest
 
 final class TrackerScanTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fileManager = FileManager.default
 
     override func setUp() {
@@ -19,7 +19,7 @@ final class TrackerScanTests: XCTestCase {
     }
 
     private func write(_ relative: String, _ text: String) {
-        let path = tracker + "/" + relative
+        let path = place(relative, in: tracker)
         try? fileManager.createDirectory(
             atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         try? text.write(toFile: path, atomically: true, encoding: .utf8)
@@ -465,7 +465,7 @@ final class TrackerScanTests: XCTestCase {
         XCTAssertNotEqual(scan().workflowFile, first)
     }
 
-    /// A link at `.tracker/workflow.md` is followed, as the workflow source
+    /// A link at `.saqlume/tracker/workflow.md` is followed, as the workflow source
     /// reads it: an edit of the file it leads to moves the fingerprint, and
     /// a link that leads nowhere is no file (review 2026-12-02, M8).
     func testTheWorkflowFingerprintFollowsALink() throws {

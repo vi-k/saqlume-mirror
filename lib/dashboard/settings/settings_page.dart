@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scopo/scopo.dart' show ListenableSelector;
@@ -21,11 +21,11 @@ import '../../core/model/helper_numbers.dart';
 import '../../core/model/helper_setting.dart';
 import '../../core/model/hook_state.dart';
 import '../../core/model/load_pause.dart';
-import '../../core/model/release_status.dart';
 import '../../core/model/rule_catalogue.dart';
 import '../../core/model/settings.dart';
 import '../../core/model/telegram_channel_state.dart';
 import '../../core/model/uninstall_plan.dart';
+import '../../core/model/updates.dart';
 import '../../core/native/native_control.dart';
 import '../../core/platform/linux_host.dart';
 import '../../core/platform/places.dart';
@@ -69,7 +69,7 @@ class SettingsPage extends StatelessWidget {
     required this.chooseFolder,
     this.codeEditors,
     this.monospaceFonts = askMonospaceFonts,
-    this.showUpdates = updatesAreOffered,
+    this.openAddress,
     this.viewFile,
     this.editFile,
   });
@@ -98,22 +98,9 @@ class SettingsPage extends StatelessWidget {
   /// The monospaced font families of the Mac, the console's to choose from.
   final Future<List<MonospaceFont>> Function() monospaceFonts;
 
-  /// Whether the page offers to look for a newer saqlume.
-  ///
-  /// A parameter with a default rather than a read of [kReleaseMode] inside the
-  /// build: a widget that asks which build it is in can only ever be tested in
-  /// the build the tests run in, and the half that ships is then the half
-  /// nothing looks at.
-  final bool showUpdates;
-
-  /// Who gets the updates card: this machine, and nobody the archive goes to.
-  ///
-  /// By the owner's word (2026-09-08). The form of release he chose is a zip
-  /// handed over by hand, and a private repository has no feed to check
-  /// against — so the card could only ever answer «this build has no release
-  /// feed», which is a developer's sentence in a colleague's window. The
-  /// debug build is his own machine, and there the card stays.
-  static const bool updatesAreOffered = !kReleaseMode;
+  /// Opens the page of a new release in the browser; none where nothing can,
+  /// and the card then has no button for it.
+  final void Function(Uri address)? openAddress;
 
   AppController get _controller => controller;
 
@@ -122,6 +109,7 @@ class SettingsPage extends StatelessWidget {
   /// of by its card.
   static Object shownOf(AppController controller) => (
     settings: controller.settings,
+    updates: controller.updates,
     helper: controller.helperRegistration,
     loginItem: controller.loginItemRegistration,
     busy: controller.isBusy,
@@ -559,7 +547,7 @@ class SettingsPage extends StatelessWidget {
         ),
         _HooksCard(controller: _controller, launches: launches),
         _GroupHeading(words.settingsGroupInstallation),
-        if (showUpdates) _UpdatesCard(controller: _controller),
+        _UpdatesCard(controller: _controller, openAddress: openAddress),
         // Beside the diagnostics: both are what saqlume writes of itself,
         // this one for the owner and never sent.
         _Section(
@@ -1641,75 +1629,119 @@ class _TelegramCardState extends State<_TelegramCard> {
 }
 
 /// Whether saqlume looks for a newer version of itself, and what the last look
-/// found. The answer belongs to this card and nowhere else: held a floor above,
-/// one press of «check now» rebuilt the whole page.
+/// found.
 class _UpdatesCard extends StatefulWidget {
-  const _UpdatesCard({required this.controller});
+  const _UpdatesCard({required this.controller, required this.openAddress});
 
   final AppController controller;
+  final void Function(Uri address)? openAddress;
 
   @override
   State<_UpdatesCard> createState() => _UpdatesCardState();
 }
 
 class _UpdatesCardState extends State<_UpdatesCard> {
-  ReleaseStatus? _release;
+  /// GitHub is being asked at a press: a second one would only wait for the
+  /// same answer.
+  bool _asking = false;
+
+  /// What came of the last press, and when GitHub had last answered by then:
+  /// an answer since says more than a press that failed.
+  ({UpdateLook look, DateTime? over})? _pressed;
 
   AppController get _controller => widget.controller;
+
+  Future<void> _check() async {
+    setState(() => _asking = true);
+    final look = await _controller.checkForUpdates();
+    if (!mounted) return;
+    setState(() {
+      _asking = false;
+      _pressed = look == null
+          ? null
+          : (look: look, over: _controller.updates?.checkedAt);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final words = AppLocalizations.of(context)!;
-    final settings = _controller.settings;
+    final updates = _controller.updates;
+    final refused = _refused(words, updates);
     return _Section(
       title: words.settingsUpdatesTitle,
       description: words.settingsUpdatesDescription,
       children: [
         DesktopSwitchTile(
           contentPadding: EdgeInsets.zero,
-          value: settings.updateChecksEnabled,
+          value: _controller.settings.updateChecksEnabled,
           title: Text(words.settingsCheckForUpdates),
           act: (v) =>
               Act(OwnerAction.settingChange, what: ActOf.updateChecks, on: v),
           onChanged: (enabled) =>
               _controller.changeSetting(HelperSetting.updateChecks, enabled),
         ),
-        Row(
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             OutlinedButton(
-              onPressed: acted(
-                const Act(OwnerAction.settingsPress, what: ActOf.updateCheck),
-                () async {
-                  final release = await _controller.checkForUpdates();
-                  if (release != null && mounted) {
-                    setState(() => _release = release);
-                  }
-                },
-              ),
+              onPressed: _asking
+                  ? null
+                  : acted(
+                      const Act(
+                        OwnerAction.settingsPress,
+                        what: ActOf.updateCheck,
+                      ),
+                      () => unawaited(_check()),
+                    ),
               child: Text(words.settingsCheckNow),
             ),
-            const SizedBox(width: 12),
-            if (_release case final release?)
-              Expanded(child: Text(_releaseSentence(words, release))),
+            if (refused != null) Text(refused),
+            // A look that failed takes no news away: the version stays said,
+            // beside the link to the release it names.
+            if (updates != null) Text(_found(words, updates)),
+            if ((updates?.newer, widget.openAddress) case (
+              final newer?,
+              final open?,
+            ))
+              TextButton(
+                onPressed: acted(
+                  const Act(OwnerAction.settingsPress, what: ActOf.release),
+                  () => open(newer.page),
+                ),
+                child: Text(words.releaseOpenPage),
+              ),
           ],
         ),
       ],
     );
   }
 
-  static String _releaseSentence(
-    AppLocalizations words,
-    ReleaseStatus release,
-  ) => switch (release) {
-    ReleaseChecksOff() => words.releaseChecksOff,
-    // The helper answers this only when the bundle names no release feed.
-    // A feed that was named and could not be reached arrives as an error
-    // with its own sentence, so this one does not have to cover both.
-    ReleaseFeedMissing() => words.releaseNoFeed,
-    ReleaseCurrent(:final version) => words.releaseCurrent(version),
-    ReleaseNewer(:final latestVersion, :final currentVersion) =>
-      words.releaseNewer(latestVersion, currentVersion),
-  };
+  /// Why the last press found nothing; null when it did, or none was.
+  String? _refused(AppLocalizations words, Updates? updates) {
+    final pressed = _pressed;
+    if (pressed == null || pressed.over != updates?.checkedAt) return null;
+    return switch (pressed.look) {
+      UpdateLook.answered => null,
+      UpdateLook.nowhere => words.releaseNoFeed,
+      UpdateLook.noRelease => words.releaseNoneOut,
+      UpdateLook.unreachable => words.releaseUnreachable,
+      UpdateLook.failed => words.releaseFailed,
+    };
+  }
+
+  static String _found(AppLocalizations words, Updates updates) {
+    final current = updates.currentVersion;
+    final at = updates.checkedAt;
+    if (at == null) return words.releaseUnchecked(current);
+    final checked = formatTimeNear(words, at, now: clock.now());
+    return switch (updates.newer) {
+      final newer? => words.releaseNewer(newer.version, current, checked),
+      null => words.releaseCurrent(current, checked),
+    };
+  }
 }
 
 /// What saqlume would write out about itself, and where. The folder is a draft

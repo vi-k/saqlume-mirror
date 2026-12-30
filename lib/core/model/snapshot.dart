@@ -17,6 +17,7 @@ import 'settings.dart';
 import 'settings_problems.dart';
 import 'sleep_state.dart';
 import 'telegram_channel_state.dart';
+import 'updates.dart';
 import 'window_values.dart';
 
 /// Whose process a consumer is. What the owner can do about a program depends on
@@ -364,6 +365,7 @@ class Snapshot {
     this.codexRateLimits,
     this.limitCalls = const [],
     this.settingsProblems,
+    this.updates,
     this.windowSettings,
     this.windowValues,
     this.helperNumbers,
@@ -535,6 +537,10 @@ class Snapshot {
   /// is, and from a helper that keeps none.
   final SettingsProblems? settingsProblems;
 
+  /// What the helper knows of new releases (task 520); null from one that
+  /// predates them.
+  final Updates? updates;
+
   /// The settings the window lives by, each as it is in force (task 561);
   /// null from a helper that predates them.
   final Map<String, Object?>? windowSettings;
@@ -648,6 +654,7 @@ class Snapshot {
       codexRateLimits: codexRateLimits,
       limitCalls: limitCalls,
       settingsProblems: settingsProblems,
+      updates: updates,
       windowSettings: windowSettings,
       windowValues: windowValues,
       helperNumbers: helperNumbers,
@@ -837,6 +844,7 @@ class Snapshot {
         ?LimitCall.tryFromJson(item),
     ]),
     settingsProblems: SettingsProblems.tryFromJson(json['settings_problems']),
+    updates: Updates.tryFromJson(json['updates']),
     windowSettings: switch (json['window_settings']) {
       final Map<String, Object?> values => values,
       _ => null,

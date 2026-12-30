@@ -291,7 +291,7 @@ final class TaskChangeDeskTests: XCTestCase {
         let copy = repo.worktree("t")
         try keep(.start, copy)
         repo.write("no\n", "ignored", in: copy)
-        repo.write("tracker\n", ".tracker/1-a/task.md", in: copy)
+        repo.write("tracker\n", ".saqlume/tracker/1-a/task.md", in: copy)
         repo.delete("gone", in: copy)
         repo.write("odd\n", "с пробелом/ж \"x\"", in: copy)
         repo.write("a\u{0}b", "bin", in: copy)

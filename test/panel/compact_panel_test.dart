@@ -3705,7 +3705,7 @@ void main() {
       addTearDown(() => root.deleteSync(recursive: true));
       final project = root.resolveSymbolicLinksSync();
       Directory('$project/.git').createSync();
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       final list = {
         'project': project,
         'exists': true,
@@ -3795,7 +3795,7 @@ void main() {
           addTearDown(() => root.deleteSync(recursive: true));
           final project = root.resolveSymbolicLinksSync();
           Directory('$project/.git').createSync();
-          Directory('$project/.tracker').createSync();
+          Directory('$project/.saqlume/tracker').createSync(recursive: true);
           Map<String, Object?> item(
             int number, {
             String? status,
@@ -3924,7 +3924,7 @@ void main() {
       addTearDown(() => root.deleteSync(recursive: true));
       final project = root.resolveSymbolicLinksSync();
       Directory('$project/.git').createSync();
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       Map<String, Object?> listed(int revision) => {
         'project': project,
         'exists': true,
@@ -4155,7 +4155,7 @@ void main() {
       addTearDown(() => root.deleteSync(recursive: true));
       final project = root.resolveSymbolicLinksSync();
       Directory('$project/.git').createSync();
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       Map<String, Object?> item(int number, String status) => {
         'number': number,
         'folder': '$number-task',
@@ -4246,7 +4246,7 @@ void main() {
       addTearDown(() => root.deleteSync(recursive: true));
       final project = root.resolveSymbolicLinksSync();
       Directory('$project/.git').createSync();
-      Directory('$project/.tracker').createSync();
+      Directory('$project/.saqlume/tracker').createSync(recursive: true);
       Map<String, Object?> item(int number, String status) => {
         'number': number,
         'folder': '$number-task',
@@ -4365,7 +4365,7 @@ void main() {
         addTearDown(() => root.deleteSync(recursive: true));
         final project = root.resolveSymbolicLinksSync();
         Directory('$project/.git').createSync();
-        Directory('$project/.tracker').createSync();
+        Directory('$project/.saqlume/tracker').createSync(recursive: true);
         if (late) helper.hold('tracker_archive');
         helper
           ..reply('tracker_list', {
@@ -10154,7 +10154,7 @@ void main() {
         // — the clone a review runs in keeps its TMPDIR there — would be read
         // as that repository's, and the tracker looked for at its root.
         Directory('$folder/.git').createSync();
-        Directory('$folder/.tracker').createSync();
+        Directory('$folder/.saqlume/tracker').createSync(recursive: true);
         Map<String, Object?> item(int number, String status) => {
           'number': number,
           'folder': '$number',
@@ -24729,6 +24729,9 @@ class _RecordingHost implements PanelHost {
   /// The project and the window's terminal each of them told (task 342).
   final List<String?> threadProjects = [];
   final List<String?> threadTtys = [];
+
+  @override
+  void closeCodexWindow(String tty, {String? project}) {}
 
   @override
   Future<JobRemoval> removeThread(

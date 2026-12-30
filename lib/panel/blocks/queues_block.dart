@@ -443,10 +443,11 @@ class _QueuesBlockState extends State<QueuesBlock> {
           key: ValueKey('queue-ask-what-${proposal.id}'),
           lead: switch (row) {
             final row? => panelLabel(row),
+            null when proposal.fromFile => words.queueAskFile,
             null when proposal.foreign => words.queueForeignSession,
             null => proposal.sessionName ?? words.queueAskUnknown,
           },
-          leadIsSession: true,
+          leadIsSession: !proposal.fromFile,
           leadColour: sessionNameColour(context, proposal.session),
           label: landing != null
               ? words.landingAskInto(landing.into, landing.by.name)

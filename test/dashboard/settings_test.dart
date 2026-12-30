@@ -2700,47 +2700,142 @@ void main() {
     expect(copied, ['/bind A1B2C3D4-E5F60718-293A4B5C-6D7E8F90']);
   });
 
-  testWidgets('reports what an update check found', (tester) async {
-    helper.reply('check_for_updates', {
-      'state': 'newer',
-      'current_version': '1.0.0',
-      'latest_version': '1.1.0',
-      'release_url': 'https://example.invalid/releases/1.1.0',
+  group('updates', () {
+    const at = '2026-08-20T00:00:00Z';
+
+    Finder check() => find.widgetWithText(OutlinedButton, 'Check now');
+
+    Future<void> openWith(
+      WidgetTester tester,
+      Map<String, Object?>? updates,
+    ) async {
+      await openSettings(tester);
+      helper.publish(snapshotJson(updates: updates));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.text('Check now'));
+    }
+
+    testWidgets('say the version before anything was asked', (tester) async {
+      await openWith(tester, updatesJson());
+      expect(find.text('You have version 0.6.0.'), findsOneWidget);
+      expect(find.text('Open the release page'), findsNothing);
     });
-    await openSettings(tester);
 
-    await reveal(tester, find.text('Check now'));
-    await tester.tap(find.text('Check now'));
-    await tester.pumpAndSettle();
+    testWidgets('say what the last look found, and when', (tester) async {
+      await openWith(tester, updatesJson(checkedAt: at));
+      expect(
+        find.textContaining('You have the latest version, 0.6.0. Checked: '),
+        findsOneWidget,
+      );
+      // Put away over the consoles, it is still said here.
+      helper.publish(
+        snapshotJson(
+          updates: updatesJson(checkedAt: at, newer: '0.6.1', dismissed: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Version 0.6.1 is out, you have 0.6.0. Checked: '),
+        findsOneWidget,
+      );
+      expect(find.text('Open the release page'), findsOneWidget);
+    });
 
-    expect(find.textContaining('1.1.0 is available'), findsOneWidget);
+    testWidgets('are asked for once while the answer is on its way', (
+      tester,
+    ) async {
+      helper
+        ..reply('check_for_updates', {'state': 'current'})
+        ..hold('check_for_updates');
+      await openWith(tester, updatesJson());
+      await tester.tap(check());
+      await tester.pump();
+      expect(tester.widget<OutlinedButton>(check()).onPressed, isNull);
+
+      helper.letGo('check_for_updates');
+      await tester.pumpAndSettle();
+      expect(tester.widget<OutlinedButton>(check()).onPressed, isNotNull);
+    });
+
+    for (final (code, said) in [
+      ('release_feed_empty', 'GitHub has no releases of saqlume yet.'),
+      (
+        'release_feed_unreachable',
+        'GitHub could not be reached. Check your connection and try again.',
+      ),
+      (
+        'release_feed_http_status',
+        'GitHub answered with an error. Try again later.',
+      ),
+    ]) {
+      testWidgets('refused with $code are told beside the button', (
+        tester,
+      ) async {
+        helper.refuse(
+          'check_for_updates',
+          code: code,
+          message: 'The GitHub release feed returned HTTP status 404.',
+        );
+        await openWith(tester, updatesJson());
+        await tester.tap(check());
+        await tester.pumpAndSettle();
+        // The version stays said: a look that failed takes no news away.
+        expect(find.text('You have version 0.6.0.'), findsOneWidget);
+        expect(
+          tester.getCenter(find.text(said)).dy,
+          tester.getCenter(check()).dy,
+        );
+        expect(find.textContaining('HTTP status'), findsNothing);
+
+        // GitHub answered since: the refusal is old news.
+        helper.publish(snapshotJson(updates: updatesJson(checkedAt: at)));
+        await tester.pumpAndSettle();
+        expect(find.text(said), findsNothing);
+        expect(
+          find.textContaining('You have the latest version, 0.6.0. Checked: '),
+          findsOneWidget,
+        );
+      });
+    }
+
+    testWidgets('refused after a release was found still name it', (
+      tester,
+    ) async {
+      helper.refuse(
+        'check_for_updates',
+        code: 'release_feed_unreachable',
+        message: 'The GitHub release feed could not be reached.',
+      );
+      await openWith(
+        tester,
+        updatesJson(checkedAt: at, newer: '0.6.1', dismissed: true),
+      );
+      await tester.tap(check());
+      await tester.pumpAndSettle();
+      expect(find.textContaining('GitHub could not be reached.'), findsOne);
+      expect(
+        find.textContaining('Version 0.6.1 is out, you have 0.6.0. Checked: '),
+        findsOneWidget,
+      );
+      expect(find.text('Open the release page'), findsOneWidget);
+    });
+
+    testWidgets('of a build with nowhere to ask say so', (tester) async {
+      helper.reply('check_for_updates', {'state': 'unavailable'});
+      await openWith(tester, updatesJson());
+      await tester.tap(check());
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This build has no release feed to check.'),
+        findsOneWidget,
+      );
+      expect(find.text('You have version 0.6.0.'), findsOneWidget);
+    });
   });
 
-  testWidgets('says a build with no feed has nothing to check', (tester) async {
-    helper.reply('check_for_updates', {'state': 'unavailable'});
-    await openSettings(tester);
-
-    await reveal(tester, find.text('Check now'));
-    await tester.tap(find.text('Check now'));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.text('This build has no release feed to check.'),
-      findsOneWidget,
-    );
-  });
-
-  /// What the archive carries has no updates section at all, by the owner's
-  /// word (2026-09-08): a private repository has no feed, so the card could
-  /// only ever answer that there was nothing to check — a sentence about a
-  /// plist key, shown to someone who did not build this.
-  ///
-  /// The page is pumped directly rather than opened through the app, because
-  /// the question is what the *other* build shows and the tests run in this
-  /// one.
+  /// The page alone, with nothing of the app around it.
   Future<void> pumpPage(
     WidgetTester tester, {
-    required bool showUpdates,
     CodeEditors? codeEditors,
     WindowController? window,
     Future<List<MonospaceFont>> Function()? monospaceFonts,
@@ -2769,7 +2864,6 @@ void main() {
           window: window,
           launches: caseLaunches(),
           chooseFolder: chooseNoFolder,
-          showUpdates: showUpdates,
           codeEditors: codeEditors,
           monospaceFonts: monospaceFonts ?? () async => const [],
         ),
@@ -2784,7 +2878,6 @@ void main() {
     addTearDown(window.dispose);
     await pumpPage(
       tester,
-      showUpdates: false,
       window: window,
       monospaceFonts: () async => [_jetBrains, _menlo],
     );
@@ -2815,7 +2908,6 @@ void main() {
     addTearDown(window.dispose);
     await pumpPage(
       tester,
-      showUpdates: false,
       window: window,
       monospaceFonts: () async => [_jetBrains, _menlo],
     );
@@ -2857,7 +2949,6 @@ void main() {
     addTearDown(window.dispose);
     await pumpPage(
       tester,
-      showUpdates: false,
       window: window,
       monospaceFonts: () async => [_jetBrains, _menlo],
     );
@@ -2913,33 +3004,12 @@ void main() {
     addTearDown(window.dispose);
     await pumpPage(
       tester,
-      showUpdates: false,
       window: window,
       monospaceFonts: () async => [_menlo],
     );
 
     expect(find.text('Gone Mono'), findsOneWidget);
     expect(window.layout.consoleFont, 'Gone Mono');
-  });
-
-  testWidgets('a release build offers no update checks', (tester) async {
-    await pumpPage(tester, showUpdates: false);
-
-    expect(find.text('Updates'), findsNothing);
-    expect(find.text('Check now'), findsNothing);
-    // The rest of the group stays: what goes is the card, not the heading it
-    // stood under.
-    expect(find.text('This copy'), findsOneWidget);
-    expect(find.text('Diagnostics'), findsOneWidget);
-  });
-
-  /// The other half of the pair. Without it the case above would pass on a page
-  /// that had lost its updates card for any reason at all.
-  testWidgets('this build still offers them', (tester) async {
-    await pumpPage(tester, showUpdates: true);
-
-    expect(find.text('Updates'), findsOneWidget);
-    expect(find.text('Check now'), findsOneWidget);
   });
 
   /// `docs/records/2026-10-24-open-in-editor-design.md`: Settings is where
@@ -2965,7 +3035,7 @@ void main() {
       ],
       open: (_, _, {line, column}) async => true,
     );
-    await pumpPage(tester, showUpdates: false, codeEditors: editors);
+    await pumpPage(tester, codeEditors: editors);
     final choice = find.byKey(const Key('code-editor-choice'));
     final segments = tester.widget<DesktopSegments<String>>(choice);
 
@@ -2983,7 +3053,7 @@ void main() {
   });
 
   testWidgets('a Mac with no code editor says so', (tester) async {
-    await pumpPage(tester, showUpdates: false);
+    await pumpPage(tester);
 
     expect(find.text('None of these editors is on this Mac.'), findsOneWidget);
   });
@@ -3079,7 +3149,6 @@ void main() {
             window: window,
             launches: caseLaunches(),
             chooseFolder: chooseNoFolder,
-            showUpdates: false,
             monospaceFonts: () async => const [],
             viewFile: (path) async {
               opened.add('view $path');

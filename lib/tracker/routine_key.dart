@@ -1,5 +1,5 @@
 /// The key of a routine: its address in place of a number, written
-/// `@whats-new` and naming its folder `.tracker/routines/<key>/`. The helper
+/// `@whats-new` and naming its folder `.saqlume/routines/<key>/`. The helper
 /// holds it to the same rules (`RoutineKey.swift`); both sides read them from
 /// `protocol/fixtures/routine-keys.json`.
 library;

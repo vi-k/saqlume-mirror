@@ -54,7 +54,7 @@ void main() {
   }
 
   WindowLayout bare(WindowLayout layout) =>
-      layout.atPlace(_bare, missing: {TabNeed.tracker});
+      layout.atPlace(_bare, missing: {TabNeed.tracker, TabNeed.routines});
 
   WindowLayout tracked(WindowLayout layout) => layout.atPlace(_tracked);
 
@@ -290,6 +290,18 @@ void main() {
 
   // «для неё надо сделать тоже самое» (the owner, task 591).
   group('the Routines tab', () {
+    // «сценарии разреши без трекера» (the owner, 2026-12-30, task 616).
+    test('of a project with a routine and no tracker has its blocks, and the '
+        'Tracker has none', () {
+      final layout = WindowLayout.initial.atPlace(
+        _bare,
+        missing: {TabNeed.tracker},
+      );
+      expect(layout.blocksOf(PanelTab.routines), _ownRoutines);
+      expect(layout.takesBlocks(PanelTab.routines), isTrue);
+      expect(layout.blocksOf(PanelTab.tracker), isEmpty);
+    });
+
     test('holds no block and takes none, and with a tracker again they stand '
         'as they stood', () {
       final layout = WindowLayout.initial.carriedToTab(

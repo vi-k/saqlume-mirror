@@ -43,6 +43,17 @@ void main() {
       expect(TrackerSearch('12').isNumber(12), isTrue);
       expect(TrackerSearch('12').isNumber(120), isFalse);
       expect(TrackerSearch('word').isNumber(12), isFalse);
+      final issue = TrackerTypeFieldDecl.fromJson({
+        'key': 'issue',
+        'kind': 'text',
+        'links': [
+          {'pattern': '#{n}', 'address': 'https://github.example/issues/{n}'},
+        ],
+      })!;
+      expect(
+        cut('#12, #120', TrackerSearch('#12').inField(issue, '#12, #120')),
+        ['#12'],
+      );
     });
 
     test('of a field: where the search looks, as it is drawn', () {

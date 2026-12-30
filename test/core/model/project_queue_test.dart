@@ -130,6 +130,17 @@ void main() {
     expect(asked.last.foreign, isTrue);
   });
 
+  test('a proposal of the project\'s file is not one of a session', () {
+    final asked = read(
+      proposals: [
+        queueProposalJson(sessionName: null, fromFile: true),
+        queueProposalJson(sessionName: null),
+      ],
+    ).queueProposals;
+    expect([for (final one in asked) one.fromFile], [true, false]);
+    expect(asked.first, isNot(asked.last));
+  });
+
   test('a proposal that does not say what it would do is not shown', () {
     final asked = read(
       proposals: [

@@ -42,6 +42,7 @@ import '../panel/blocks/tracker_routine_block.dart'
     show routinePill, routinePillWords, routineStateOf;
 import '../panel/compact_block.dart'
     show headingBand, rowActionHeight, tintedOutline;
+import '../project/saqlume_folder.dart';
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/cut_line.dart';
 import '../shared/picture_intake.dart';
@@ -687,7 +688,7 @@ class TrackerHeldPill extends StatelessWidget {
     null => null,
   };
   if (item == null || list == null) return null;
-  final folder = '${list.project}/.tracker/${item.folder}';
+  final folder = trackerPathOf(list.project, item.folder);
   return (
     folder: folder,
     file:
@@ -969,7 +970,9 @@ final class TrackerTabsFollower {
 /// Whether routine [key] is gone for good from [list] (task 426): neither
 /// live nor in its archive, which the list carries whole.
 bool trackerRoutineGone(TrackerList list, String key) =>
-    list.exists && list.routine(key) == null && list.closedRoutine(key) == null;
+    (list.exists || list.hasRoutines) &&
+    list.routine(key) == null &&
+    list.closedRoutine(key) == null;
 
 /// Whether item [number], which [list] has not, is gone for good: the
 /// tracker kept no archive before [list] ([hadArchive] false) nor keeps one
@@ -1023,7 +1026,7 @@ void followTrackerItems(
     ..sort((a, b) => b.value.length.compareTo(a.value.length));
   final now = folders(after);
   final present = {for (final item in after.items) item.number};
-  final root = '${after.project}/.tracker/';
+  final root = '${trackerFolderOf(after.project)}/';
   for (final MapEntry(:key, value: tabs) in window.layout.fileTabs.entries) {
     for (final path in tabs.files) {
       for (final MapEntry(key: number, value: folder) in deepest) {
@@ -1065,7 +1068,7 @@ void closeGoneTrackerTabs(
   TrackerList list,
   TrackerArchiveRows? archive,
 ) {
-  if (!list.exists) return;
+  if (!list.exists && !list.hasRoutines) return;
   final present = {for (final item in list.items) item.number};
   final gone = <(String, String)>[];
   for (final MapEntry(:key, value: tabs) in window.layout.fileTabs.entries) {
@@ -1080,7 +1083,9 @@ void closeGoneTrackerTabs(
         case TrackerRoutineKey(:final value):
           if (trackerRoutineGone(list, value)) gone.add((key, path));
         case TrackerNumber(value: final number):
-          if (list.archiveVersion == null || present.contains(number)) {
+          if (!list.exists ||
+              list.archiveVersion == null ||
+              present.contains(number)) {
             continue;
           }
           // The list names a version: whether there was one before is moot.
@@ -1099,7 +1104,7 @@ void closeGoneTrackerTabs(
 /// its new path.
 void followTrackerRenames(WindowController window, TrackerList list) {
   if (list.aliases.isEmpty) return;
-  final root = '${list.project}/.tracker/';
+  final root = '${trackerFolderOf(list.project)}/';
   for (final MapEntry(:key, value: tabs) in window.layout.fileTabs.entries) {
     for (final path in tabs.files) {
       if (!path.startsWith(root)) continue;
@@ -1933,14 +1938,15 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     final project = widget.project;
     final number = widget.number;
     final list = book.list(project);
-    if (list == null || !list.exists) return _Where.live;
+    if (list == null) return _Where.live;
     // A routine's: live or in the routines' archive, which the list holds
     // whole (task 426).
     if (widget.ref case TrackerRoutineKey(:final value)) {
       if (list.routine(value) != null) return _Where.live;
       if (list.closedRoutine(value) != null) return _Where.archived;
-      return _Where.nowhere;
+      return trackerRoutineGone(list, value) ? _Where.nowhere : _Where.live;
     }
+    if (!list.exists) return _Where.live;
     if (list.items.any((item) => item.number == number)) return _Where.live;
     if (book.archived(project, number) != null) return _Where.archived;
     final version = list.archiveVersion;

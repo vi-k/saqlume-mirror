@@ -123,7 +123,7 @@ struct RoutineSettings: Equatable, Sendable {
     /// The script of the task in [folder] of [project], nil when it has none.
     static func script(project: String, folder: String) -> Data? {
         FileManager.default.contents(
-            atPath: project + "/" + TrackerScan.folderName + "/" + folder + "/" + RoutineFormat.scriptFile)
+            atPath: SaqlumeFolder.path(of: folder, in: project) + "/" + RoutineFormat.scriptFile)
     }
 
     /// Why a new rule of these may not be set at [now]: its moment has passed,
@@ -255,7 +255,7 @@ extension TrackerDesk {
         return key
     }
 
-    /// The owner's new routine under [key], in `.tracker/routines/<key>/`;
+    /// The owner's new routine under [key], in `.saqlume/routines/<key>/`;
     /// its history begins empty, or with [firstNote] of a session's. It takes
     /// no number and no place among the tasks (task 426), and no stage mark:
     /// it goes by no stages.
@@ -270,6 +270,7 @@ extension TrackerDesk {
             throw refusal
         }
         if let script, let refusal = settings.scriptRefusal(script) { throw TrackerRefusal.badRoutine(refusal) }
+        try beginHome()
         var fields: [(String, String?)] = [("status", RoutineStatus.open.rawValue)]
         // A new file names only what its runner uses.
         fields += Self.settingFields(settings).filter { $0.1 != nil }
@@ -285,6 +286,20 @@ extension TrackerDesk {
             key: key, title: title, body: body, firstNote: firstNote ?? .created, fields: fields)
         try commit("", file: folder + "/" + RoutineFormat.runsFile, folder: folder)
         if let script { try commit(script, file: folder + "/" + RoutineFormat.scriptFile, folder: folder) }
+    }
+
+    /// `.saqlume` with its history, for a routine or the queues that are the
+    /// first thing in it (task 616); no tracker is made for them. What it makes
+    /// a refusal of the change takes back (`madeHome`).
+    func beginHome() throws {
+        guard !current.exists else { return }
+        // A link by that name may lead to a history, and is refused all the
+        // same (`makeHome`): it is somebody else's.
+        if SaqlumeFolder.isThere(project), TrackerHistory.hasCommits(history) { return }
+        madeHome = try makeHome()
+        try startTrackerHistory()
+        homePrepared = true
+        current = scanned()
     }
 
     /// `settings` with the limit they do not name.

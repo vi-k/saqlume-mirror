@@ -38,9 +38,10 @@ void main() {
     bool followEnd = false,
     List<MdFrame> frames = const [],
     Rect? covered,
+    double width = 600,
   }) async {
     tester.view
-      ..physicalSize = const Size(600, 200)
+      ..physicalSize = Size(width, 200)
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
@@ -474,6 +475,40 @@ void main() {
       mdGridDrawn(tester, grid),
       contains(contains('the needle at the top')),
     );
+  });
+
+  // The second review of task 636: a page that keeps its end took the match
+  // shown up past its top as the lines under it wrapped into more.
+  testWidgets('a match shown stays in sight as a page at its end narrows', (
+    tester,
+  ) async {
+    final long = [
+      for (var i = 0; i < 40; i++) 'hay $i',
+      'the needle',
+      'word ' * 60,
+    ].join('\n\n');
+    double down() {
+      final shown = render(tester);
+      final line = shown.mdLayout!.lineNear(long.indexOf('needle'));
+      return line * shown.cellSize.height - shown.viewTop;
+    }
+
+    await show(tester, long, followEnd: true);
+    await chord(tester, LogicalKeyboardKey.keyF);
+    await tester.pump();
+    final state = tester.state<MdGridViewState>(grid)..toEnd();
+    await tester.pump();
+    await tester.enterText(field, 'needle');
+    await tester.pump();
+    await tester.pump();
+    expect(count(tester), '1 of 1');
+    expect(state.atEnd, isTrue);
+    final cell = render(tester).cellSize.height;
+    expect(down(), inInclusiveRange(0, render(tester).size.height - cell));
+
+    await show(tester, long, followEnd: true, width: 330);
+    expect(count(tester), '1 of 1');
+    expect(down(), inInclusiveRange(0, render(tester).size.height - cell));
   });
 
   // The review of task 225, round 3: what covers the view came over the

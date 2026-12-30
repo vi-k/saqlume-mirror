@@ -36,7 +36,7 @@ struct ChangeCapture: Codable, Equatable, Sendable {
             let said = try git.output(
                 [
                     "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty",
-                    "--", ".", ":(exclude)\(TrackerScan.folderName)",
+                    "--", ".", ":(exclude)\(SaqlumeFolder.name)",
                 ], index: own)
             var changed = Data()
             for entry in said.split(separator: 0) where entry.count > 3 {

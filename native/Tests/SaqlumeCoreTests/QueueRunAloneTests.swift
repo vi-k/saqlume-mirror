@@ -63,6 +63,30 @@ final class QueueRunAloneTests: XCTestCase {
         XCTAssertEqual(lines("log"), ["second"])
     }
 
+    /// What the owner allowed is the only thing that lets a command in: one
+    /// waiting when the file changed is refused too, and the description back
+    /// as it was needs no new word (task 616).
+    func testAQueueChangedPastTheOwnerLetsNobodyIn() throws {
+        try stand.add("landing")
+        let holder = try stand.run("echo in >> \"$T/log\"; while [ ! -e \"$T/go\" ]; do sleep 0.02; done")
+        XCTAssertTrue(stand.wait { lines("log").count == 1 })
+        let waiter = try stand.run("echo waiter >> \"$T/log\"")
+        XCTAssertTrue(stand.wait { waiter.said.contains("taken by landing (pid ") })
+        try QueueFile.make(
+            .queue(name: "landing", QueueFile.Queue(name: "landing", places: 9, purpose: "for the case")), in: stand.key)
+        FileManager.default.createFile(atPath: stand.file("go").path, contents: nil)
+        XCTAssertEqual(holder.finish(), 0, holder.said)
+        XCTAssertEqual(waiter.finish(), 75, waiter.said)
+        let late = try stand.run("echo late >> \"$T/log\"")
+        XCTAssertEqual(late.finish(), 75, late.said)
+        XCTAssertEqual(lines("log"), ["in"])
+
+        try stand.add("landing")
+        let back = try stand.run("echo back >> \"$T/log\"")
+        XCTAssertEqual(back.finish(), 0, back.said)
+        XCTAssertEqual(lines("log"), ["in", "back"])
+    }
+
     /// A command with no way to the helper goes by the files alone: the
     /// owner's hold is one of them (the design of task 544, round 1, finding 1).
     func testAQueueTheOwnerHoldsLetsNobodyIn() async throws {

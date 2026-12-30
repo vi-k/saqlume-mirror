@@ -34,14 +34,14 @@ enum TrackerTypedProject {
         "<!-- saqlume-workflow: extends -->\n# Task {types: \(keys)}\n"
     }
 
-    /// Lays [workflow] as the project's `.tracker/workflow.md` and [types]
-    /// as its `.tracker/types/<key>.md` in [folder], and chooses anew, in
+    /// Lays [workflow] as the project's `.saqlume/tracker/workflow.md` and [types]
+    /// as its `.saqlume/tracker/types/<key>.md` in [folder], and chooses anew, in
     /// English, with no file of the user's.
     static func choice(
         in folder: String, workflow: String, types: [String: String]
     ) throws -> TrackerWorkflowChoice {
         let fm = FileManager.default
-        let tracker = folder + "/.tracker"
+        let tracker = folder + "/.saqlume/tracker"
         try fm.createDirectory(atPath: tracker + "/types", withIntermediateDirectories: true)
         try Data(workflow.utf8).write(to: URL(fileURLWithPath: tracker + "/workflow.md"))
         for (key, text) in types {

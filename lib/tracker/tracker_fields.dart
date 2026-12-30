@@ -160,6 +160,48 @@ List<({int start, int end, Uri address})> trackerFieldLinks(
   return found;
 }
 
+/// [text], a value of [decl], with each address one of its links makes said
+/// by that link's pattern (task 638): `https://…/merge_requests/2522` is
+/// `!2522`. A longer address, as of a comment there, and one whose number
+/// would open another page stay whole. The helper's
+/// `TrackerTypeField.numbered`.
+String trackerFieldNumbered(TrackerTypeFieldDecl decl, String text) {
+  if (decl.links.isEmpty || !text.contains('://')) return text;
+  final shown = StringBuffer();
+  var from = 0;
+  for (final (:start, :end, :address) in trackerFieldLinks(decl, text)) {
+    final number = _numberOf(decl, text.substring(start, end), address);
+    if (number == null) continue;
+    shown
+      ..write(text.substring(from, start))
+      ..write(number);
+    from = end;
+  }
+  shown.write(text.substring(from));
+  return '$shown';
+}
+
+/// The number that opens [page], the whole address [written], by the first
+/// link of [decl] that makes it; none when no link does.
+String? _numberOf(TrackerTypeFieldDecl decl, String written, Uri page) {
+  for (final (:pattern, :address) in decl.links) {
+    final before = address.indexOf(_linkNumber);
+    if (before < 0 || !written.startsWith(address.substring(0, before))) {
+      continue;
+    }
+    final digits = _digits.matchAsPrefix(written, before)?[0];
+    if (digits == null || address.replaceAll(_linkNumber, digits) != written) {
+      continue;
+    }
+    final number = pattern.replaceAll(_linkNumber, digits);
+    if (_linkAt(decl, number, 0) case (:final end, address: final opened)?
+        when end == number.length && opened == page) {
+      return number;
+    }
+  }
+  return null;
+}
+
 /// The longest part of [text] that begins at [at] and opens a page, as
 /// [trackerFieldLinks] says.
 ({int end, Uri address})? _linkAt(
@@ -408,7 +450,8 @@ TrackerFieldReading? trackerFieldReading(
 /// [reading], a value of [decl], in words: a day its weekday in [locale]
 /// and its date, «ср 23.12», with its year when not [today]'s, «ср
 /// 23.12.2027»; the names of the options chosen, a comma between; the
-/// text; a value that does not do as written.
+/// text, its addresses as numbers ([trackerFieldNumbered]); a value that
+/// does not do as written.
 String trackerFieldShown(
   TrackerTypeFieldDecl decl,
   TrackerFieldReading reading, {
@@ -425,7 +468,7 @@ String trackerFieldShown(
       decl.options.where((option) => option.key == key).firstOrNull?.name ??
           key,
   ].join(', '),
-  TrackerFieldText(:final text) => text,
+  TrackerFieldText(:final text) => trackerFieldNumbered(decl, text),
   TrackerFieldBad(:final raw) => raw,
 };
 

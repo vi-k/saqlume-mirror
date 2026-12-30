@@ -10,6 +10,30 @@ and this project uses
 
 ### Added
 
+- **saqlume for Mac opens without commands in Terminal.** It comes as a disk
+  image, signed with a Developer ID and checked by Apple: open it, drag saqlume
+  to **Applications** and open it there. The README says what to do with the
+  screen recording permission when you update from 0.5.0.
+- **saqlume tells you when a new version is out.** It asks once whether to
+  check for new versions, and if you say yes, looks on GitHub once a day, with
+  the window closed too. A line over the consoles then names the version and
+  opens its page; you download and install it yourself. **Settings → Updates**
+  turns the check on and off, says what it found and checks at once. GitHub
+  learns only the number of your version and your network address.
+- **One folder for all saqlume keeps in a project.** The tracker, the routines
+  and what the project's queues are lie in `.saqlume` in the project, with one
+  git history and one private repository for all of it; files of yours you put
+  there are committed with the rest. The project's own git does not see the
+  folder: saqlume names it in `.git/info/exclude`, and nothing about it goes
+  into an open project's `.gitignore`.
+- **Routines without a tracker.** A project can have routines and no tracker:
+  with neither, the **Routines** tab has the button of a new routine. Deleting
+  the tracker leaves the routines, the queues and the history.
+- **A project's queues stand in its `.saqlume/queues.json`.** The names, places
+  and purposes and the rule of merges are in the project's folder, what you
+  allowed stays with saqlume on this Mac. Change the file by hand, or get it
+  with a clone, and saqlume asks you on the **Queues** tab before a command
+  goes by it.
 - **Ask an agent what saqlume can do.** In a session of saqlume's "what can you
   do?" gets one answer about the agent and about saqlume, and any session of
   Claude Code or Codex answers questions about saqlume from its README, by
@@ -80,6 +104,12 @@ and this project uses
   epic's show the same way. In a task's row they wrap instead of being cut. On
   a plate and in a heading a number whose field says how it opens is a link, as
   in a row: a click opens its page, a click beside it does what it did.
+- **An address in a field shows as its number.** Where a session wrote a merge
+  request's whole address into a field that says how its numbers open, the row,
+  the card and the tab show `!2522`, as for a task whose field has the number.
+  The search finds it by either, and by `#42` where the field writes its
+  numbers so. A session named by the field takes the number too. The value
+  stays as written.
 - **Pictures in a Markdown file's text.** A Markdown file's tab shows a local
   picture where it stands on a line by itself, its caption under it: PNG, JPEG,
   GIF, WebP, BMP and SVG, and HEIC and TIFF on a Mac. A tall or a wide one is
@@ -91,11 +121,11 @@ and this project uses
   say how a number in it opens, `- TT-{n}: https://…/TT-{n}`, several patterns
   a field; then each number in the task's row, card and tab opens its page, and
   so does a whole address in any text field. An epic has fields too, declared
-  under `# Epic` in `.tracker/workflow.md`, and `set_fields` sets them with
-  `epic`. The search of a block, and a session's search of the archive and the
-  deferred tasks, looks at the fields: `3367` finds the task with `TT-3367`,
-  `#3367` that number alone. An epic is now found by its own number, title and
-  fields.
+  under `# Epic` in `.saqlume/tracker/workflow.md`, and `set_fields` sets them
+  with `epic`. The search of a block, and a session's search of the archive and
+  the deferred tasks, looks at the fields: `3367` finds the task with
+  `TT-3367`, `#3367` that number alone. An epic is now found by its own number,
+  title and fields.
 - **Hooks in an agent's own folder of settings.** Claude Code and Codex can run
   with another folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`), for a second account
   say, and saqlume had no hooks there and did not say so. Now it says it once,
@@ -142,10 +172,11 @@ and this project uses
   Waiting for its own, its row says **waits for its own**, looks at work and
   does not call you, unless the time it set itself has passed; then it calls
   once. Waiting for you, it calls at once, over whatever still runs, and the
-  banner says its words. The card of its row says what it waits for. Until now
-  saqlume guessed by the clock: a session called after ten minutes of its own
-  work, and one with a question kept quiet. Sessions open since before the
-  update go by the old rules until they are started again.
+  banner says its words. The card of its row and the end of its Conversation,
+  after its state, say what it waits for and till when. Until now saqlume
+  guessed by the clock: a session called after ten minutes of its own work, and
+  one with a question kept quiet. Sessions open since before the update go by
+  the old rules until they are started again.
 - **Routines run by hand.** A routine may have no schedule: **By hand** keeps a
   command or a session of the project ready, and ▶ on its row runs it, as it
   runs a routine that repeats. A command run by hand goes in the background,
@@ -174,10 +205,11 @@ and this project uses
   click renames it; without a click the name stays. A session at work on
   another task or leading an epic keeps its name when it takes one more task.
 - **A project names its sessions.** `# Sessions {name: tez, field: tickets mr}`
-  in the project's `.tracker/workflow.md` gives a short name in place of the
-  folder's, `tez#12`, and names a task's session by its ticket, `TT-3386`,
-  once the field is filled. ▶, a new session in the project's folder, the
-  sessions of its routines and the `/rename` a session suggests all go by it.
+  in the project's `.saqlume/tracker/workflow.md` gives a short name in place
+  of the folder's, `tez#12`, and names a task's session by its ticket,
+  `TT-3386`, once the field is filled. ▶, a new session in the project's
+  folder, the sessions of its routines and the `/rename` a session suggests all
+  go by it.
 - **A link to a task of another project.** `tez#41` or `tez #41`, the
   project's name before the number, is a link to task 41 of the project tez in
   a task's feed and in the Conversation, by the folder's name or the short
@@ -185,10 +217,10 @@ and this project uses
   rule: «tez #41 accept plan» accepts nothing here. Every session is told at
   its start to write another project's task so.
 - **A project of several repositories.** `# Repositories` in the project's
-  `.tracker/workflow.md` lists the others its tasks change, a line each:
-  `- ../api {main: develop}`. A task done in one of them is reviewed by the app
-  and shown in **Changes** as any other: its session names the working copy
-  once, and the commits compared with are of that repository.
+  `.saqlume/tracker/workflow.md` lists the others its tasks change, a line
+  each: `- ../api {main: develop}`. A task done in one of them is reviewed by
+  the app and shown in **Changes** as any other: its session names the working
+  copy once, and the commits compared with are of that repository.
 - **Comments on the lines a task changed.** Press **+** by a line in a task's
   **Changes**, or C, and write to the session about it; **Send** sends all you
   wrote together, or returns the task with them. The session answers each one,
@@ -318,11 +350,11 @@ and this project uses
   prompt and across restarts, and it speaks the window's language, the earlier
   ones too when you change it. Your own Esc and another session's stop leave no
   entry, as before.
-- **Saving the tracker.** A tracker with a remote is saved from the status bar:
+- **Saving .saqlume.** The folder with a remote is saved from the status bar:
   an item left of your Claude limits shows when it was last saved, turns amber
   when something new has waited more than a day, and a press sends the history.
   saqlume only sends: changes it has not seen are left alone and named in red.
-  The README says how to restore a tracker from its repository.
+  The README says how to restore the folder from its repository.
 - **Heavy runs take turns.** Two sessions that each start a full test suite or
   a full build no longer fight over the Mac: the helper keeps a queue of heavy
   runs with two places, for the sessions of every project saqlume runs. A run
@@ -417,7 +449,7 @@ and this project uses
   look at the mail for new issues every half hour, the models run at night. The
   **+** of the new **Routines** block makes one under its key, filled from its
   title: `@check-mail` is its address and names its folder,
-  `.tracker/routines/check-mail/`. It runs every so many minutes, hours or
+  `.saqlume/routines/check-mail/`. It runs every so many minutes, hours or
   days, at a time of day on the days of the week you mark, once a month on the
   day you pick, the last day of a month that lacks it, or once, on the date and
   at the time you pick, and runs a command, an agent's session, or a command
@@ -707,10 +739,10 @@ and this project uses
   workflow says to do then. A task's status in the panel shows its stage after
   a dot, and its tab the row of its stages. **Tracker workflow** in Settings
   makes your own copy of the standard to edit, and **Project workflow…** in the
-  ⋯ of In progress makes a copy for one project inside its `.tracker/`; a file
-  that does not read is set aside with the line that is wrong, and a newer
-  standard is offered, never put in its place unasked. Tasks made before keep
-  the old rules until a session moves them onto a stage.
+  ⋯ of In progress makes a copy for one project inside its `.saqlume/tracker/`;
+  a file that does not read is set aside with the line that is wrong, and a
+  newer standard is offered, never put in its place unasked. Tasks made before
+  keep the old rules until a session moves them onto a stage.
 - **Releases in the tracker.** With the standard workflow, a task that is done
   goes into the next release, which the tracker block shows above the epics
   with its count of tasks and its stage. A release goes through stages of its
@@ -793,20 +825,19 @@ and this project uses
   block keeps it with one session in it or none. A pinned section with no
   session shows a **New session** row that opens the folder picker there.
 - **A project's folder asks no folder.** **New session** from a section, a
-  folder's heading or a recent folder of **File → New Session in Folder**
-  whose folder is a project's goes straight to the new session's dialog. A project's folder is one with a checkout (`.git`, a
-  worktree's too), a `.tracker`, or a build file (`pubspec.yaml`,
-  `package.json`, `Cargo.toml` and the like). For any other folder the
-  picker opens there as before.
-- **Task tracker.** A project can keep its tasks in a `.tracker/` folder: a
-  task is a folder with a `task.md` that holds the request and a conversation
-  with pasted pictures, an epic holds tasks. A task is a feature, a bug or tech
-  debt, its sign before its number in sky, red or orange. The **Tracker** tab
-  shows the tracker of a project that has one, a task opens in its own tab, and
-  **Start a tracker** or **Move to a tracker** makes one, from the open tasks
-  of the project's task file if there is one. The window offers to keep the
-  folder out of git with `.gitignore`. Agents read it with the
-  `describe_tracker` tool.
+  folder's heading or a recent folder of **File → New Session in Folder** whose
+  folder is a project's goes straight to the new session's dialog. A project's
+  folder is one with a checkout (`.git`, a worktree's too), a `.saqlume`, or a
+  build file (`pubspec.yaml`, `package.json`, `Cargo.toml` and the like). For
+  any other folder the picker opens there as before.
+- **Task tracker.** A project can keep its tasks in a `.saqlume/tracker/`
+  folder: a task is a folder with a `task.md` that holds the request and a
+  conversation with pasted pictures, an epic holds tasks. A task is a feature,
+  a bug or tech debt, its sign before its number in sky, red or orange. The
+  **Tracker** tab shows the tracker of a project that has one, a task opens in
+  its own tab, and **Start a tracker** or **Move to a tracker** makes one, from
+  the open tasks of the project's task file if there is one. The project's own
+  git does not see the folder. Agents read it with the `describe_tracker` tool.
 - **Find with ⌘F.** In a markdown file's tab and in a session's History, ⌘F
   opens a find bar: every match is marked, and the one shown is brought into
   sight. Return and ⌘G go to the next match, Shift-Return and ⇧⌘G to the one
@@ -860,6 +891,12 @@ and this project uses
   reported as a crowd. **Low** opens at 80 and **High** at 20, and numbers you
   set yourself stay. Its description says what it counts: different scripts of
   one shell count together.
+- **Closing a task or a session takes you back.** Close the tab of a task, an
+  epic, a release or a routine, and the window shows what was on the screen
+  before it, by the order of Control-Tab: the Conversation its link was in,
+  another task, a file. It showed the tab on the left, and a task opened from a
+  Conversation left you on its project's page. A session you delete or end goes
+  back the same way, where it left you on the page of its project.
 - **A task no session holds opens on its project's page.** A task, an epic or a
   release that no session in the window has taken opens in a tab there, and the
   **Project** row lights up in the **Agents** block, so you see which project
@@ -877,11 +914,12 @@ and this project uses
   longer keeps your messages and the agent's answers a second time for the
   summary, in `summaries.json`.
 
-- **With no tracker the Tracker and Routines tabs hold no blocks.** Each says
-  that the project has no tracker and has the button that starts one, and no
-  block can be moved there. A block you moved there from another tab shows on
-  its own tab in such a project, and is back where you put it where there is a
-  tracker.
+- **With no tracker the Tracker tab holds no blocks, and with no routine either
+  the Routines tab holds none.** The Tracker says that the project has no
+  tracker and has the button that starts one, Routines has the button of a new
+  routine, and no block can be moved there. A block you moved there from
+  another tab shows on its own tab in such a project, and is back where you put
+  it where there is a tracker.
 - **Outside git the Source Control tab holds no blocks.** It says that the
   project has no repository and has the button that starts one, `git init` with
   no commit, and no block can be moved there. A block you moved there from
@@ -1406,11 +1444,16 @@ and this project uses
 
 ### Fixed
 
-- **A new tracker's `.gitignore` offer is there with the Backlog folded.** The
-  offer to put `.tracker` in `.gitignore` stood in the Backlog alone, so a
-  folded Backlog hid it, and a new project could open with it folded. Now
-  **Tracker** and **Routines** show it over their blocks whenever the Backlog
-  does not.
+- **The Conversation goes on with new answers.** One left at its end stood a few
+  points over it once the tracker had a new task, the window grew wider or, in
+  a low window, the find bar closed, and the next answer came under the bottom,
+  unseen.
+- **The agent's state stays at the end of the Conversation.** In a window just
+  started it went missing once the numbers of the tracker's tasks on the page
+  became links, till the session did something.
+- **A press on a session's row brings its Terminal or iTerm2 window forward in
+  the released app too.** The app people download lacked the right to ask those
+  two for a window, and macOS refused without a word.
 - **A task you read stays in sight as its session lets it go.** When the
   session that leads an epic closed or let go of a task of it you were reading,
   its console came instead of the task. And when it closed or let go of the

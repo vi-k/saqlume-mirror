@@ -74,5 +74,7 @@ struct QueueProposalShown: Codable, Equatable, Sendable {
     var sessionName: String?
     /// The window cannot type into the session: a press does not wake it.
     var foreign: Bool?
+    /// No session asks: the project's `queues.json` says it (task 616).
+    var fromFile: Bool?
     let at: Date
 }

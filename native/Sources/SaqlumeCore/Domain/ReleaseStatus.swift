@@ -1,7 +1,6 @@
 import Foundation
 
 enum ReleaseState: String, Codable, Equatable, Sendable {
-    case disabled
     case unavailable
     case current
     case newer

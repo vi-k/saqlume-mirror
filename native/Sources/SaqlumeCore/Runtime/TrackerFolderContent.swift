@@ -50,7 +50,7 @@ struct TrackerFolderContent: Equatable, Sendable {
     /// `folder`, relative to `root`, as `commit` holds it: `git ls-tree -r`.
     /// Git failing to read it throws; a commit without the folder holds
     /// nothing.
-    static func inCommit(root: String, commit: String, folder: String) throws -> TrackerFolderContent {
+    static func inCommit(root: HistoryRoot, commit: String, folder: HistoryPath) throws -> TrackerFolderContent {
         let listed = TrackerHistory.run(["ls-tree", "-r", "-z", "\(commit):\(folder)"], root: root)
         guard listed.status == 0 else {
             let said = listed.error.isEmpty ? "status \(listed.status)" : listed.error

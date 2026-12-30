@@ -9,7 +9,7 @@ import XCTest
 /// gives it back as it ran.
 final class RoutineOnceTrackerTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private final class Clock: @unchecked Sendable {
@@ -46,7 +46,7 @@ final class RoutineOnceTrackerTests: XCTestCase {
     }
 
     private func read(_ relative: String) -> String? {
-        try? String(contentsOfFile: tracker + "/" + relative, encoding: .utf8)
+        try? String(contentsOfFile: place(relative, in: tracker), encoding: .utf8)
     }
 
     private var doc: TrackerDocument { TrackerFormat.parse(read(file) ?? "") }
@@ -196,7 +196,7 @@ final class RoutineOnceTrackerTests: XCTestCase {
         XCTAssertEqual(row.status, .done)
         XCTAssertTrue(row.once)
         XCTAssertTrue(read("routines/archive.jsonl")?.contains("\"once\":true") == true)
-        let data = try XCTUnwrap(TrackerHistory.show(tracker, revision: row.commit, path: row.path + "/routine.md"))
+        let data = try XCTUnwrap(TrackerHistory.show(tracker, revision: row.commit, path: row.folder + "/routine.md"))
         let archived = TrackerFormat.parse(String(decoding: data, as: UTF8.self))
         XCTAssertEqual(archived.routineStatus, .done)
         XCTAssertNotNil(archived.value("closed"))

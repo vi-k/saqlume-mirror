@@ -49,7 +49,7 @@ struct TrackerSessionNames {
             guard let field = type.fields.first(where: { $0.key == key }), let raw = item.fields[key],
                 case .value(.string(let value)) = field.reading(raw)
             else { return [] }
-            return TrackerSessionNaming.parts(of: value)
+            return TrackerSessionNaming.parts(of: field.numbered(value))
         }
     }
 

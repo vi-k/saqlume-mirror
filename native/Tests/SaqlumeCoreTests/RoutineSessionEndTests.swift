@@ -100,7 +100,7 @@ final class RoutineSessionEndTests: XCTestCase {
         defer { fixture.remove() }
         _ = try await running.daemon.handle(
             try World.change(project, ["kind": .string("create")]), context: World.windowCaller)
-        let folder = project + "/.tracker/routines/mail"
+        let folder = project + "/.saqlume/routines/mail"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let begun = RoutineFormat.stamp(World.now.addingTimeInterval(-60), zone: .current)
         try """
@@ -154,7 +154,7 @@ final class RoutineSessionEndTests: XCTestCase {
         defer { fixture.remove() }
         _ = try await running.daemon.handle(
             try World.change(project, ["kind": .string("create")]), context: World.windowCaller)
-        let folder = project + "/.tracker/routines/mail"
+        let folder = project + "/.saqlume/routines/mail"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let begun = RoutineFormat.stamp(World.now, zone: .current)
         try """

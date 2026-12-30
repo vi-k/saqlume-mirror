@@ -43,7 +43,7 @@ enum TrackerSlug {
 }
 
 /// A tracker folder name: `<number>-<slug>` or `<number>`. The number has no
-/// leading zeros; anything else in `.tracker/` is not a task or an epic.
+/// leading zeros; anything else in `.saqlume/tracker/` is not a task or an epic.
 struct TrackerFolderName: Equatable, Sendable {
     let number: Int
     let slug: String?

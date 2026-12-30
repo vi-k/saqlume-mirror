@@ -28,7 +28,7 @@ void main() {
     addTearDown(() => root.deleteSync(recursive: true));
     project = '${root.resolveSymbolicLinksSync()}/site';
     Directory('$project/.git').createSync(recursive: true);
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
   });
 
   /// The projects the window of [layout] asks the trackers of, and the

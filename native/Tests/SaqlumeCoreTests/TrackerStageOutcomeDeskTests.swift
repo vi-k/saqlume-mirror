@@ -10,7 +10,7 @@ import XCTest
 /// design's part 1 (`design.md` of task 322).
 final class TrackerStageOutcomeDeskTests: XCTestCase {
     private var project = ""
-    private var tracker: String { project + "/.tracker" }
+    private var tracker: String { project + "/.saqlume/tracker" }
     private let fm = FileManager.default
     private let zone = TimeZone(identifier: "Asia/Yekaterinburg")!
     private let now = ISO8601DateFormatter().date(from: "2026-12-14T10:40:00Z")!
@@ -69,7 +69,7 @@ final class TrackerStageOutcomeDeskTests: XCTestCase {
     }
 
     private func taskDesk(_ keys: [(String, String)]) async throws -> TrackerDesk {
-        try? fm.removeItem(atPath: tracker)
+        try? fm.removeItem(atPath: tracker.parentPath)
         let now = self.now
         let desk = TrackerDesk(project: project, clock: { now }, zone: zone, isLive: { _ in true })
         _ = try await desk.apply(.create)

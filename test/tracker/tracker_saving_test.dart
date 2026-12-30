@@ -48,7 +48,7 @@ void main() {
     home = Directory.systemTemp.createTempSync('tracker-saving');
     final root = home.resolveSymbolicLinksSync();
     project = '$root/project';
-    tracker = '$project/.tracker';
+    tracker = '$project/.saqlume';
     Directory(tracker).createSync(recursive: true);
     git = (arguments, {required folder}) => Process.run(
       gitPath!,
@@ -104,6 +104,33 @@ void main() {
       await settled();
       expect(view()?.shape, TrackerSavedShape.never);
       expect(view()?.savedAt, isNull);
+    }, tags: 'macos');
+
+    test('a folder that was not there is followed once read again', () async {
+      final gone = Directory(tracker)..deleteSync(recursive: true);
+      final other = TrackerSaving(
+        git: git,
+        environment: () async => const {},
+        watch: (folder) => Directory(folder).existsSync()
+            ? changes.stream
+            : const Stream.empty(),
+        settle: const Duration(milliseconds: 10),
+        pusher: (facts, {required environment, progress}) =>
+            throw StateError('no push here'),
+      )..show(project);
+      addTearDown(other.dispose);
+      await settled();
+      gone.createSync();
+      await other.refresh(project);
+      await settled();
+      expect(other.viewOf(project), isNull);
+
+      await run(['init', '-q', '-b', 'main']);
+      await run(['remote', 'add', 'origin', '${home.path}/server.git']);
+      await commit('a');
+      changes.add('$tracker/.git/HEAD');
+      await settled();
+      expect(other.viewOf(project)?.shape, TrackerSavedShape.never);
     }, tags: 'macos');
 
     test('a press shows the push at once, a second one does nothing', () async {

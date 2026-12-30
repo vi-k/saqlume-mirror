@@ -30,7 +30,7 @@ final class TrackerTypeIconTests: XCTestCase {
     }
 
     private func projectType(_ name: String) -> URL {
-        project.appendingPathComponent(".tracker/types").appendingPathComponent(name)
+        project.appendingPathComponent(".saqlume/tracker/types").appendingPathComponent(name)
     }
 
     private func userType(_ name: String) -> URL {
@@ -160,7 +160,7 @@ final class TrackerTypeIconTests: XCTestCase {
             XCTAssertEqual(warnings(choice, projectType("post.md")), [message], name)
         }
 
-        try put(TrackerTypedProject.png(colourType: 6), at: project.appendingPathComponent(".tracker/x.png"))
+        try put(TrackerTypedProject.png(colourType: 6), at: project.appendingPathComponent(".saqlume/tracker/x.png"))
         try put(postFile(sign: "../x.png"), at: projectType("post.md"))
         let choice = choose()
         XCTAssertNil(choice.type(post)?.icon)

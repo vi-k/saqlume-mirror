@@ -41,7 +41,7 @@ void main() {
     room = Directory.systemTemp.createTempSync('saqlume-row-leaves');
     addTearDown(() => room.deleteSync(recursive: true));
     project = room.resolveSymbolicLinksSync();
-    Directory('$project/.tracker').createSync();
+    Directory('$project/.saqlume/tracker').createSync(recursive: true);
     ten = trackerTabPath(project, TrackerNumber(10));
     thirteen = trackerTabPath(project, TrackerNumber(13));
     fourteen = trackerTabPath(project, TrackerNumber(14));
