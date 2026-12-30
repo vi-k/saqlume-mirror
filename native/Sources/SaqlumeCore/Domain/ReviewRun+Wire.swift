@@ -51,7 +51,7 @@ extension ReviewRun.Step: Codable {}
 
 extension ReviewRun: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, phase, step, stage, brief, judgeBrief, agent, reviewer, found, since, until, again, told, out
+        case id, phase, step, stage, brief, judgeBrief, agent, reviewer, found, since, until, again, told, unheard, out
     }
 
     init(from decoder: Decoder) throws {
@@ -73,6 +73,7 @@ extension ReviewRun: Codable {
             until: try Self.moment(container.decodeIfPresent(String.self, forKey: .until)),
             again: try container.decodeIfPresent(Bool.self, forKey: .again) ?? false,
             told: try container.decodeIfPresent(Bool.self, forKey: .told) ?? false,
+            unheard: try container.decodeIfPresent(Bool.self, forKey: .unheard) ?? false,
             out: try container.decodeIfPresent([ReviewOut].self, forKey: .out) ?? [])
     }
 
@@ -91,6 +92,7 @@ extension ReviewRun: Codable {
         try container.encodeIfPresent(until.map(Self.stamp), forKey: .until)
         if again { try container.encode(true, forKey: .again) }
         if told { try container.encode(true, forKey: .told) }
+        if unheard { try container.encode(true, forKey: .unheard) }
         if !out.isEmpty { try container.encode(out, forKey: .out) }
     }
 

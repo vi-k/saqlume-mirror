@@ -170,6 +170,7 @@ class AgentSession {
     this.lastCompaction,
     this.own,
     this.reviewing = false,
+    this.reviewUnheard = false,
     this.waiting,
     this.attention,
     this.model,
@@ -370,6 +371,10 @@ class AgentSession {
   /// review, not the owner. It is not waiting for them, and its state says
   /// the review goes on. The helper marks it as it publishes the snapshot.
   final bool reviewing;
+
+  /// Whether the result of that review is there and does not reach the
+  /// session, whose turn is over (task 632): the owner is called to it.
+  final bool reviewUnheard;
 
   /// What the session says it waits for (`waiting` of its `set_summary`,
   /// task 529), while the helper holds it true. A word beside the state, not
@@ -714,6 +719,7 @@ class AgentSession {
     lastCompaction: lastCompaction,
     own: own,
     reviewing: reviewing,
+    reviewUnheard: reviewUnheard,
     waiting: waiting,
     attention: attention,
     model: model,
@@ -840,6 +846,7 @@ class AgentSession {
     lastCompaction: CompactionSpan.fromJson(json['last_compaction']),
     own: json['own'] is bool ? json['own']! as bool : null,
     reviewing: json['reviewing'] == true,
+    reviewUnheard: json['review_unheard'] == true,
     waiting: SessionWaiting.fromJson(json['waiting']),
     attention: _attention(json['attention']),
     model: optionalString(json, 'model'),
@@ -912,6 +919,7 @@ class AgentSession {
       other.lastCompaction == lastCompaction &&
       other.own == own &&
       other.reviewing == reviewing &&
+      other.reviewUnheard == reviewUnheard &&
       other.waiting == waiting &&
       other.attention == attention &&
       other.model == model &&
@@ -977,6 +985,7 @@ class AgentSession {
     lastCompaction,
     own,
     reviewing,
+    reviewUnheard,
     waiting,
     attention,
     model,

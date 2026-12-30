@@ -29,6 +29,11 @@ struct TrackerState {
     /// The sessions that wait for a review of theirs, as the desk last named
     /// them, for the snapshot.
     var reviewHolders: Set<String> = []
+    /// Those the result of theirs does not reach, the same way.
+    var reviewUnheard: Set<String> = []
+    /// The words about a review on their way to its session, by run and phase
+    /// (`tellReview`).
+    var reviewWords: [String: ReviewWords] = [:]
     /// The changes of the tasks at work (task 452).
     var changes = TaskChangesState()
     /// The tasks whose session was asked to offer the name a filled field

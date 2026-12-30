@@ -5976,6 +5976,7 @@ void main() {
         }),
         reviewing(6, {'phase': 'stopped'}),
         reviewing(7, {'phase': 'judged'}),
+        reviewing(8, {'phase': 'judged', 'unheard': true}),
       ], workflow: _workflow);
 
       final words = lookupAppLocalizations(const Locale('en'));
@@ -5985,6 +5986,7 @@ void main() {
       expect(line(5).data, words.trackerReviewRowNobody);
       expect(line(6).data, words.trackerReviewRowStopped);
       expect(_key('tracker-review-row-7'), findsNothing);
+      expect(line(8).data, words.trackerReviewRowUnheard);
       final error = Theme.of(tester.element(_key('tracker-review-row-5')))
           .colorScheme
           .error;

@@ -4436,6 +4436,47 @@ void main() {
       expect(_banners(host), hasLength(1));
     });
 
+    // Task 632: the result was there for an hour, the session at rest did not
+    // hear of it, and nobody called the owner. One banner says it, in the
+    // place of the wait's own, a job going on under the session or not. A
+    // draft the owner left there is a visit: it had the wait seen already.
+    for (final (job, seen) in [(false, false), (false, true), (true, false)]) {
+      waitingTest('a result its session does not hear is said once, and taken '
+          'back once it hears${job ? ', over a job' : ''}'
+          '${seen ? ', the wait seen before' : ''}', (time, _) {
+        Map<String, Object?> row({bool unheard = false}) => {
+          ...waiting(),
+          if (seen) 'attention': 'seen',
+          if (job) ...{'state': 'backgroundJob', 'attention': null},
+          if (unheard) 'review_unheard': true else 'reviewing': !job,
+        };
+        helper.publish(snapshotJson(agents: [row()]));
+        time.flushMicrotasks();
+        expect(_banners(host), isEmpty);
+
+        for (var i = 0; i < 2; i++) {
+          helper.publish(snapshotJson(agents: [row(unheard: true)]));
+          time.flushMicrotasks();
+        }
+        final banner = _banners(host).single;
+        expect(
+          banner['body'],
+          'The review of its task is done, but the result cannot be typed '
+          'into its console. Write to it, or clear the draft there.',
+        );
+
+        helper.publish(
+          snapshotJson(
+            agents: [
+              {...waiting(), 'state': 'working', 'attention': null},
+            ],
+          ),
+        );
+        time.flushMicrotasks();
+        expect(_withdrawn(host), [banner['id']]);
+      });
+    }
+
     // What is wrong in the settings file (task 558).
     Map<String, Object?> wrong(String id, {bool announced = false}) => {
       'id': id,

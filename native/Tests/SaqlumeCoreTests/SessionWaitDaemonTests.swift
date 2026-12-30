@@ -382,7 +382,7 @@ final class SessionWaitDaemonTests: XCTestCase {
 
 extension LiveHelperDaemon {
     /// With no desk of reviews, whose tick in the cycle would write its own.
-    fileprivate func hold(reviews holders: Set<String>) {
+    func hold(reviews holders: Set<String>) {
         trackerState.review = nil
         trackerState.reviewHolders = holders
     }

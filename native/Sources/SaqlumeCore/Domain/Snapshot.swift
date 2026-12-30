@@ -507,12 +507,15 @@ struct Snapshot: Codable, Equatable, Sendable {
     }
 
     /// The same snapshot with the rows of [holders] that wait for the review
-    /// of their task marked so, and no other (`AgentSession.reviewing`), and
+    /// of their task marked so, and no other (`AgentSession.reviewing`), those
+    /// of [unheard] its result does not reach (`AgentSession.reviewUnheard`), and
     /// each with how its [changes] grew (`AgentSession.changes`), those
     /// asleep too.
-    func marking(reviewing holders: Set<String>, changes: [String: Int] = [:]) -> Snapshot {
+    func marking(
+        reviewing holders: Set<String>, unheard: Set<String> = [], changes: [String: Int] = [:]
+    ) -> Snapshot {
         var marked = self
-        marked.agents = agents.map { $0.marked(reviewing: holders, changes: changes) }
+        marked.agents = agents.map { $0.marked(reviewing: holders, unheard: unheard, changes: changes) }
         marked.unloadedSessions = unloadedSessions.map { $0.marked(changes: changes) }
         return marked
     }

@@ -34,6 +34,8 @@ enum ReviewRunChange: Equatable, Sendable {
     case judged(String, author: String? = nil)
     /// The session heard what the run says.
     case told
+    /// The session is at rest and the words do not reach it.
+    case unheard
 
     /// For the tracker's history.
     var summary: String {
@@ -45,6 +47,7 @@ enum ReviewRunChange: Equatable, Sendable {
         case .reviewed: "the reviewer's report"
         case .judged: "the judge's report"
         case .told: "the session heard"
+        case .unheard: "the session does not hear"
         }
     }
 }
@@ -201,6 +204,7 @@ extension TrackerDesk {
         if case .run = next { run.id = id }
         run.since = clock()
         run.told = false
+        run.unheard = false
         run.again = again
         switch next {
         case .run(let agent, let out):
@@ -257,6 +261,7 @@ extension TrackerDesk {
             run.agent = nil
             run.until = nil
             run.told = false
+            run.unheard = false
             run.since = clock()
             run.out = []
             notes.append(.reviewStopped)
@@ -269,8 +274,12 @@ extension TrackerDesk {
             case .waiting, .stopped:
                 guard !run.told else { return false }
                 run.told = true
+                run.unheard = false
             case .reviewer, .judge: return false
             }
+        case .unheard:
+            guard !run.goes, !run.told, !run.unheard else { return false }
+            run.unheard = true
         case .reviewed(let report, let judge, let next):
             guard run.phase == .reviewer, let agent = run.agent else { throw TrackerRefusal.stageStale(number) }
             return try takeReport(report, of: item, run, by: agent, judge: judge, id: next, workflow, language)

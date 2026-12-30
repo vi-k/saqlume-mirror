@@ -29,9 +29,26 @@ struct ReviewPort: Sendable {
     var briefCopy: @Sendable (_ project: String, _ number: Int, _ brief: Int, _ source: String) throws -> String
     /// Where the helper publishes `saqlume-run`.
     var runBinary: @Sendable () -> String?
-    /// Says it to the holder: true once it was said, or nobody is there to
-    /// hear it.
-    var tell: @Sendable (_ project: String, ReviewTelling) async -> Bool
+    /// Says it to the holder.
+    var tell: @Sendable (_ project: String, ReviewTelling) async -> ReviewHearing
+}
+
+/// What became of the words to a review's session.
+enum ReviewHearing: Equatable, Sendable {
+    /// It heard them, or nobody is there to hear.
+    case heard
+    /// Not yet: they are said again at a later tick.
+    case notYet
+    /// Nor for a while now, its turn over: said again all the same, and the
+    /// owner is called.
+    case unheard
+}
+
+/// Who hears of a task's review: its holder, or, with it gone, the lead of
+/// the task's epic (`tellReview`).
+struct ReviewHearers: Equatable, Sendable {
+    let holder: String?
+    let lead: String?
 }
 
 /// The runner the desk starts programs by: the periodic commands' runner
@@ -102,7 +119,12 @@ actor ReviewDesk {
     /// (`ReviewRun.holdsSession`), by project, in lower case: what the window
     /// does not call the owner to.
     private var held: [String: Set<String>] = [:]
-    private var telling: Set<RunKey> = []
+    /// Who may be the one the result of a judged review does not reach
+    /// (`ReviewRun.unheard`), by project, a review each.
+    private var deaf: [String: [ReviewHearers]] = [:]
+    /// The words on their way to the sessions: the window types for as long as
+    /// a console makes it wait, and the helper's cycle does not (task 632).
+    private var telling: [RunKey: Task<Void, Never>] = [:]
 
     init(
         trackers: @escaping @Sendable (String) async throws -> TrackerDesk, commands: any ReviewCommandPort,
@@ -124,6 +146,9 @@ actor ReviewDesk {
     /// The sessions that wait for a review and not for the owner.
     var holders: Set<String> { held.values.reduce(into: []) { $0.formUnion($1) } }
 
+    /// The sessions the result of their review does not reach.
+    var unheard: [ReviewHearers] { deaf.values.flatMap { $0 } }
+
     /// Whether a program goes: the Mac stays awake for it.
     var isGoing: Bool { !going.isEmpty }
 
@@ -137,11 +162,17 @@ actor ReviewDesk {
         let index = TrackerScan.scan(project: project)
         var runs: [Int: ReviewRun] = [:]
         var holders: Set<String> = []
+        var unheard: [ReviewHearers] = []
         for item in index.items where !item.isEpic && !item.isRelease && !item.isRoutine {
             guard let run = item.reviewRun else { continue }
             runs[item.number] = run
             if run.holdsSession, let holder = item.session { holders.insert(holder.lowercased()) }
+            if run.phase == .judged, run.unheard {
+                unheard.append(ReviewHearers(
+                    holder: item.session, lead: item.epic.flatMap { index.item($0) }?.session))
+            }
         }
+        deaf[project] = unheard.isEmpty ? nil : unheard
         held[project] = holders.isEmpty ? nil : holders
         pointer[project] = runs.isEmpty ? nil : Set(runs.keys)
         for (key, program) in going where key.project == project {
@@ -166,10 +197,11 @@ actor ReviewDesk {
         } else if run.phase == .waiting, let until = run.until, until <= clock() {
             await begin(project: project, number: number, run: run, holder: work.holder)
         } else if run.phase == .judged || !run.told {
-            guard !telling.contains(key) else { return }
-            telling.insert(key)
-            defer { telling.remove(key) }
-            await tell(project: project, number: number, tracker: tracker)
+            guard telling[key] == nil else { return }
+            telling[key] = Task {
+                defer { telling[key] = nil }
+                await tell(project: project, number: number, tracker: tracker)
+            }
         }
     }
 
@@ -409,8 +441,11 @@ actor ReviewDesk {
 
     private func tell(project: String, number: Int, tracker: TrackerDesk) async {
         guard let telling = try? await tracker.reviewTelling(number, zone: zone()) else { return }
-        guard await port.tell(project, telling) else { return }
-        _ = await write(.told, project: project, number: number, run: telling.run)
+        switch await port.tell(project, telling) {
+        case .heard: _ = await write(.told, project: project, number: number, run: telling.run)
+        case .unheard: _ = await write(.unheard, project: project, number: number, run: telling.run)
+        case .notYet: break
+        }
     }
 
     // MARK: - The tick

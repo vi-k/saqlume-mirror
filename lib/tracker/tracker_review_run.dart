@@ -98,6 +98,7 @@ final class TrackerReviewRun {
     this.reviewer,
     this.found,
     this.until,
+    this.unheard = false,
     this.out = const [],
   });
 
@@ -124,6 +125,7 @@ final class TrackerReviewRun {
         _ => null,
       },
       until: _moment(json['until']),
+      unheard: json['unheard'] == true,
       out: List.unmodifiable(<TrackerReviewOut>[
         for (final out in switch (json['out']) {
           final List<Object?> list => list,
@@ -167,6 +169,10 @@ final class TrackerReviewRun {
   /// word.
   final DateTime? until;
 
+  /// The words about it do not reach the session, whose turn is over: a
+  /// draft in its console, a terminal the window does not type into.
+  final bool unheard;
+
   /// Who does not do this step, and why.
   final List<TrackerReviewOut> out;
 
@@ -177,6 +183,10 @@ final class TrackerReviewRun {
   /// Whether it waits with nobody to start it but the owner: what the
   /// window tells them of out loud.
   bool get stuck => phase == TrackerReviewPhase.waiting && until == null;
+
+  /// Whether its result is there and the session does not know: the owner is
+  /// called to it (task 632).
+  bool get undelivered => phase == TrackerReviewPhase.judged && unheard;
 }
 
 String? _text(Object? value) => switch (value) {

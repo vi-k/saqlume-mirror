@@ -261,12 +261,50 @@ final class ReviewDeskTests: XCTestCase {
         commands.end(commands.started[0].id, code: 0, answer: ReviewFlow.report(try await flow.work().brief.id, []))
         try await until { said.tries == 1 }
         XCTAssertEqual(header("review_run")?.contains("judged"), true)
-        await desk.tick()
+        var holders = await desk.holders
+        XCTAssertEqual(holders.count, 1)
+        // Not for a while now: the review holds the session no more.
+        said.answer = .unheard
+        try await until {
+            if said.tries < 2 { await desk.tick() }
+            return self.header("review_run")?.contains("unheard=1") == true
+        }
         XCTAssertEqual(said.tries, 2)
         XCTAssertEqual(header("review_run")?.contains("judged"), true)
-        await desk.tick()
+        await desk.refresh(project: project)
+        holders = await desk.holders
+        XCTAssertEqual(holders, [])
+        let unheard = await desk.unheard
+        XCTAssertEqual(unheard, [ReviewHearers(holder: a.holder, lead: nil)])
+        try await until {
+            await desk.tick()
+            return self.header("review_run") == nil
+        }
         XCTAssertEqual(said.texts.count, 1)
-        XCTAssertNil(header("review_run"))
+    }
+
+    /// The window may type for as long as a console makes it wait: the
+    /// helper's cycle, whose tick this is, goes on.
+    func testATickDoesNotWaitForTheWordsToGo() async throws {
+        let (flow, desk, commands, said) = try await begun()
+        said.refusing = 1
+        commands.end(commands.started[0].id, code: 0, answer: ReviewFlow.report(try await flow.work().brief.id, []))
+        try await until { said.tries == 1 }
+        said.holding = true
+        // Else a tick that waits for the words would wait for ever.
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            said.holding = false
+        }
+        try await until {
+            if said.tries < 2 { await desk.tick() }
+            return said.tries == 2
+        }
+        await desk.tick()
+        XCTAssertTrue(said.holding, "the tick waited for the window")
+        XCTAssertEqual(said.tries, 2, "asked once while it types")
+        said.holding = false
+        try await until { self.header("review_run") == nil }
     }
 
     func testTheNextHelperStopsAProgramWhoseReviewIsGone() async throws {
@@ -368,7 +406,11 @@ final class ReviewDeskTests: XCTestCase {
                 },
                 language: { .ru }, backAt: { vendor, _ in backAt[vendor].flatMap { $0 > clock.wall ? $0 : nil } },
                 login: { _, _ in .unnamed }, mcpServers: { ["saqlume"] }, briefCopy: { _, _, _, source in source },
-                runBinary: { nil }, tell: { _, telling in said.add(telling.text) }),
+                runBinary: { nil }, tell: { _, telling in
+                    let went = said.add(telling.text)
+                    while said.holding { try? await Task.sleep(nanoseconds: 10_000_000) }
+                    return went ? .heard : said.answer
+                }),
             clock: { clock.wall }, monotonic: { clock.monotonic },
             zone: { TimeZone(identifier: "Asia/Yekaterinburg")! })
     }
@@ -430,6 +472,18 @@ private final class Said: @unchecked Sendable {
         set { lock.withLock { refused = newValue } }
     }
     private var refused = 0
+    /// Whether the window types on.
+    var holding: Bool {
+        get { lock.withLock { held } }
+        set { lock.withLock { held = newValue } }
+    }
+    private var held = false
+    /// What a refusal answers.
+    var answer: ReviewHearing {
+        get { lock.withLock { answered } }
+        set { lock.withLock { answered = newValue } }
+    }
+    private var answered = ReviewHearing.notYet
     var texts: [String] { lock.withLock { said } }
     var tries: Int { lock.withLock { tried } }
 

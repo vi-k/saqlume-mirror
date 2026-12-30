@@ -46,6 +46,15 @@ final class ReviewRunTests: XCTestCase {
             run,
             "a1b2c3 waiting step=judge stage=review brief=3 judge=4 found=5 since=2026-12-17T15:00:00+05:00 "
                 + "until=2026-12-17T16:00:00+05:00 told=1 out=codex|not_installed")
+
+        run.told = false
+        run.unheard = true
+        run.out = []
+        run.until = nil
+        assertReadsBack(
+            run,
+            "a1b2c3 waiting step=judge stage=review brief=3 judge=4 found=5 since=2026-12-17T15:00:00+05:00 unheard=1")
+        XCTAssertFalse(run.holdsSession)
     }
 
     /// A later build may add a word: this one reads past it, and one with no
@@ -99,5 +108,20 @@ final class ReviewRunTests: XCTestCase {
         XCTAssertEqual(row(waits: "own").marked(reviewing: holders).reviewing, true)
         // The mark goes with the review.
         XCTAssertNil(row().marked(reviewing: holders).marked(reviewing: []).reviewing)
+        // One the result does not reach calls the owner, a job under it or
+        // not, unless it calls them to something of its own.
+        func unheard(_ row: AgentSession) -> Bool? { row.marked(reviewing: [], unheard: holders).reviewUnheard }
+        for state in ["waitingInput", "backgroundJob", "runningSubagents"] {
+            XCTAssertEqual(unheard(row(state: state)), true, state)
+        }
+        XCTAssertEqual(unheard(row(state: "backgroundJob", waits: "own")), true)
+        for state in ["working", "waitingPermission"] { XCTAssertNil(unheard(row(state: state)), state) }
+        XCTAssertNil(unheard(row(asking: .now)))
+        XCTAssertNil(unheard(row(failure: "rate_limit")))
+        XCTAssertNil(unheard(row(waits: "owner")))
+        XCTAssertNil(unheard(row(.codex, thread: "t2")))
+        // Under the name the window reads.
+        let wire = try ProtocolCodec.encodeDomain(row().marked(reviewing: [], unheard: holders))
+        XCTAssertEqual(wire["review_unheard"], .bool(true))
     }
 }

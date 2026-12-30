@@ -2009,7 +2009,7 @@ final class TrackerRouteTests: XCTestCase {
         try await Self.ownerAsked(running, "go on")
         await running.daemon.runSamplingCycle()
         _ = await Self.notice(running)
-        func tell(_ number: Int, _ holder: String?) async -> Bool {
+        func tell(_ number: Int, _ holder: String?) async -> ReviewHearing {
             await running.daemon.tellReview(
                 project: project,
                 ReviewTelling(
@@ -2017,18 +2017,209 @@ final class TrackerRouteTests: XCTestCase {
                     text: "Saqlume: the review is judged."))
         }
         for holder in ["claude gone", nil] {
-            let told = await tell(2, holder)
-            XCTAssertTrue(told)
+            let left = await tell(2, holder)
+            XCTAssertEqual(left, .notYet, "a note is not heard till it is read")
             let note = await Self.notice(running)
             XCTAssertEqual(note, "Saqlume: the review is judged.", holder ?? "no holder")
+            let told = await tell(2, holder)
+            XCTAssertEqual(told, .heard)
         }
         // A task of no epic has no lead: nobody is there to hear it.
         try await Self.prepared(project, running, [["kind": .string("add_task"), "title": .string("Alone")]])
         let alone = await tell(3, "claude gone")
-        XCTAssertTrue(alone)
+        XCTAssertEqual(alone, .heard)
         let note = await Self.notice(running)
         XCTAssertNil(note)
         await running.runtime.shutdown()
+    }
+
+    /// The lead is who the result is said to with no holder, or a gone one;
+    /// so when it does not reach the lead, its row calls the owner.
+    func testTheRowOfALeadTheResultDoesNotReachIsMarked() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil
+        ))
+        try await Self.turn(goes: false, job: true, fixture, running)
+        let task = await desk.index().item(2)
+        let file = try XCTUnwrap(task).folder
+        let path = project + "/.tracker/" + file + "/task.md"
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        let run = "stage: review\nreview_run: abc judged stage=review brief=1 judge=2 since=2026-12-30T15:00:00+05:00 unheard=1\n"
+        for holder in ["", "session: claude gone\n"] {
+            try text.replacingOccurrences(of: "---\n", with: "---\n" + run + holder, options: .anchored)
+                .write(toFile: path, atomically: true, encoding: .utf8)
+            await running.daemon.noteReviewChange(project: project)
+            let row = await running.daemon.shared.snapshot()?.agents.first
+            XCTAssertEqual(row?.reviewUnheard, true, holder)
+        }
+        try text.write(toFile: path, atomically: true, encoding: .utf8)
+        await running.daemon.noteReviewChange(project: project)
+        let row = await running.daemon.shared.snapshot()?.agents.first
+        XCTAssertNil(row?.reviewUnheard)
+        await running.runtime.shutdown()
+    }
+
+    /// A session whose turn is over is told by the window how its review
+    /// ended, a job going on under it or not: a server it left running makes
+    /// no next call to take a note with, and the result lay for an hour
+    /// (task 632). So is a background session that said it waits for the review.
+    func testTheResultOfAReviewWakesASessionAtRestWithAJobUnderIt() async throws {
+        for (job, waits) in [(false, false), (true, false), (false, true), (true, true)] {
+            let project = try Self.projectPath()
+            defer { Self.removeProject(project) }
+            let (fixture, running) = try await Self.start(agentCwd: project)
+            defer { fixture.remove() }
+            try await Self.trackerWithATask(project, running)
+            let window = try await FixtureWindow.open(on: running.daemon, answering: [:])
+            if waits {
+                try await Self.turn(goes: true, fixture, running)
+                _ = try await running.daemon.handle(
+                    .setSummary(
+                        overall: nil, now: "работаю", suggestions: nil,
+                        waiting: SessionWaitWord(whom: "own", what: "ревью", overdueIn: "90m"), knowsWaiting: true),
+                    context: Self.sessionCaller)
+                await running.daemon.hold(reviews: ["claude \(Self.claudeSession)"])
+            }
+            try await Self.turn(goes: false, job: job, jobID: waits ? "8f6c2d1e" : nil, fixture, running)
+            let row = await running.daemon.shared.snapshot()?.agents.first
+            XCTAssertEqual(row?.state, (job ? AgentSessionState.backgroundJob : .waitingInput).rawValue)
+            XCTAssertEqual(row?.waiting?.for, waits ? "own" : nil, "job: \(job)")
+
+            let told = await Self.tellOfTheReview(project, running)
+            XCTAssertEqual(told, .heard)
+            let calls = await window.calls
+            XCTAssertEqual(calls.map(\.name), ["session_say"], "job: \(job)")
+            XCTAssertEqual(calls.first?.arguments["holder"], .string("claude \(Self.claudeSession)"))
+            XCTAssertEqual(calls.first?.arguments["text"], .string(Self.reviewWords))
+            let note = await Self.notice(running)
+            XCTAssertNil(note, "job: \(job)")
+            await window.close()
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// The result came while the turn went: a note, which the session reads
+    /// with its next call, or, the turn over without one, the window's words.
+    func testANoteOfAReviewNotReadByTheEndOfTheTurnGoesToTheWindow() async throws {
+        for wasRead in [false, true] {
+            let project = try Self.projectPath()
+            defer { Self.removeProject(project) }
+            let (fixture, running) = try await Self.start(agentCwd: project)
+            defer { fixture.remove() }
+            try await Self.trackerWithATask(project, running)
+            let window = try await FixtureWindow.open(on: running.daemon, answering: [:])
+            try await Self.turn(goes: true, fixture, running)
+            for _ in 1...2 {
+                let told = await Self.tellOfTheReview(project, running)
+                XCTAssertEqual(told, .notYet)
+            }
+            if wasRead {
+                let note = await Self.notice(running)
+                XCTAssertEqual(note, Self.reviewWords, "left once")
+            }
+
+            try await Self.turn(goes: false, job: true, fixture, running)
+            let told = await Self.tellOfTheReview(project, running)
+            XCTAssertEqual(told, .heard)
+            let calls = await window.calls
+            XCTAssertEqual(calls.map(\.name), wasRead ? [] : ["session_say"])
+            let left = await Self.notice(running)
+            XCTAssertNil(left)
+            await window.close()
+            await running.runtime.shutdown()
+        }
+    }
+
+    /// Words the window did not type are said again at a later tick: the
+    /// session has not heard them.
+    func testAResultTheWindowRefusedIsNotHeard() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let window = try await FixtureWindow.open(on: running.daemon, answering: [:], refusing: true)
+        try await Self.turn(goes: false, job: true, fixture, running)
+        // Asked again in a minute, not at every tick; and by then the owner
+        // is to know.
+        for (after, asked, hearing) in [(0, 1, ReviewHearing.notYet), (30, 1, .notYet), (31, 2, .unheard)] {
+            fixture.clock.advance(by: TimeInterval(after))
+            let told = await Self.tellOfTheReview(project, running)
+            XCTAssertEqual(told, hearing, "after \(after)")
+            let calls = await window.calls.count
+            XCTAssertEqual(calls, asked, "after \(after)")
+        }
+        // The owner writes to it: its next call takes the note.
+        try await Self.turn(goes: true, fixture, running)
+        _ = await Self.tellOfTheReview(project, running)
+        let note = await Self.notice(running)
+        XCTAssertEqual(note, Self.reviewWords)
+        await window.close()
+        await running.runtime.shutdown()
+    }
+
+    /// A session that waits for a permission hears nothing till the owner
+    /// answers, and they are called to that: no refusal is counted meanwhile.
+    func testAResultWaitsForThePermissionTheSessionAsks() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let window = try await FixtureWindow.open(on: running.daemon, answering: [:])
+        try await Self.turn(goes: true, fixture, running)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "PermissionRequest", sessionID: Self.claudeSession, cwdBasename: "project",
+            timestamp: fixture.clock.now())), context: .unknown)
+        await running.daemon.runSamplingCycle()
+        let state = await running.daemon.shared.snapshot()?.agents.first?.state
+        XCTAssertEqual(state, AgentSessionState.waitingPermission.rawValue)
+        for _ in 1...3 {
+            let told = await Self.tellOfTheReview(project, running)
+            XCTAssertEqual(told, .notYet)
+            fixture.clock.advance(by: 61)
+        }
+        let calls = await window.calls.count
+        XCTAssertEqual(calls, 0)
+        await window.close()
+        await running.runtime.shutdown()
+    }
+
+    private static let reviewWords = "Saqlume: the review of task 1 is judged."
+
+    private static func tellOfTheReview(_ project: String, _ running: RunningDaemon) async -> ReviewHearing {
+        await running.daemon.tellReview(
+            project: project,
+            ReviewTelling(
+                number: 1, run: "run", phase: .judged, holder: "claude \(claudeSession)", process: nil,
+                text: reviewWords))
+    }
+
+    /// The turn of the session `claude` begins, or ends with a [job] of its
+    /// own going on, as Claude Code writes it into the session's file; and a
+    /// cycle that sees it.
+    private static func turn(
+        goes: Bool, job: Bool = false, jobID: String? = nil, _ fixture: DaemonFixture, _ running: RunningDaemon
+    ) async throws {
+        fixture.clock.advance(by: 10)
+        let at = fixture.clock.now()
+        fixture.sessionMetadataNow.set(
+            AgentSessionMetadata(
+                name: "tracker", reportedState: goes ? .working : job ? .backgroundJob : .waitingInput,
+                stateReportedAt: at, sessionIDs: [claudeSession], jobID: jobID),
+            pid: 4_141)
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: goes ? "UserPromptSubmit" : "Stop", sessionID: claudeSession,
+            cwdBasename: "project", timestamp: at, prompt: goes ? "go on" : nil
+        )), context: .unknown)
+        fixture.clock.advance(by: 10)
+        await running.daemon.runSamplingCycle()
     }
 
     /// The step back onto a stage whose rounds are spent says what comes

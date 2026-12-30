@@ -6685,6 +6685,21 @@ final class AppController extends ChangeNotifier {
     };
   }
 
+  /// The sessions the result of their review does not reach (task 632), a job
+  /// going on under them or not: one banner, which says why, in the place of
+  /// any other of theirs. Whatever the owner saw of the session before is no
+  /// answer to it: the draft that stands in the way is a visit of theirs.
+  Map<String, AgentSession> _unheardReviews(Snapshot snapshot) {
+    final muted = settings.mutedSessions.toSet();
+    return {
+      for (final session in snapshot.agents)
+        if (session.reviewUnheard &&
+            !muted.contains(session.id) &&
+            session.startedBy == AgentSessionOrigin.owner)
+          '${session.id}@unheard': session,
+    };
+  }
+
   /// The episodes of waits carried through a turn the owner did not start:
   /// the turn may end in the same wait, so its banner stays and is not said
   /// again (task 529). Not one the owner no longer watches.
@@ -6711,14 +6726,17 @@ final class AppController extends ChangeNotifier {
     // The helper confirms waiting before publishing it. Only one engine owns
     // banners; no second delay belongs in this presentation layer.
     if (!speaksToHost || _disposed || !isConnected) return;
-    // Four kinds of episode, one queue of banners: a session is waiting,
-    // held, asking mid-turn or past its limit, one at a time, so their keys
-    // cannot collide.
+    // Five kinds of episode, one queue of banners: a session is waiting,
+    // held, asking mid-turn, past its limit or deaf to its review, one at a
+    // time, so their keys cannot collide.
     final unseen = {
-      ..._unseenWaiting(snapshot),
-      ..._callingJobs(snapshot),
-      ..._askingMidTurn(snapshot),
-      ..._overdueWaits(snapshot),
+      ...{
+        ..._unseenWaiting(snapshot),
+        ..._callingJobs(snapshot),
+        ..._askingMidTurn(snapshot),
+        ..._overdueWaits(snapshot),
+      }..removeWhere((_, session) => session.reviewUnheard),
+      ..._unheardReviews(snapshot),
     };
     final standing = {...unseen.keys, ..._carriedWaits(snapshot)};
     for (final episode in _announcedEpisodes.difference(standing)) {
@@ -6755,6 +6773,7 @@ final class AppController extends ChangeNotifier {
       // Its own words for a job: the panel does not know that the agent is
       // waiting for him, only how long the job has been holding the session.
       final body = switch (session.jobHeldSince) {
+        _ when session.reviewUnheard => words.trackerReviewUnheardBanner,
         final since? when !session.isWaitingForOwner => words.agentJobHoldsFor(
           formatDuration(words, snapshot.capturedAt.difference(since)),
         ),

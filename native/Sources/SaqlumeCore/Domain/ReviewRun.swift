@@ -81,6 +81,9 @@ struct ReviewRun: Equatable, Sendable {
     var again = false
     /// The session heard of the wait or the stop.
     var told = false
+    /// The session was at rest and the words did not reach it for a while:
+    /// the window calls the owner to it (task 632).
+    var unheard = false
     /// Who does not do this step, and why.
     var out: [ReviewOut] = []
 
@@ -93,8 +96,8 @@ struct ReviewRun: Equatable, Sendable {
 
     /// Whether the session that holds the task waits for the review rather
     /// than for the owner: a program goes, or Saqlume is about to tell it
-    /// what came of it.
-    var holdsSession: Bool { goes || !told }
+    /// what came of it and still can.
+    var holdsSession: Bool { goes || (!told && !unheard) }
 }
 
 extension ReviewAgent {
@@ -130,6 +133,7 @@ extension ReviewRun {
         if let until { words.append("until=\(stamp(until))") }
         if again { words.append("again=1") }
         if told { words.append("told=1") }
+        if unheard { words.append("unheard=1") }
         if !out.isEmpty {
             words.append("out=" + out.map { out in
                 ([out.agent.word, out.why.rawValue] + (out.until.map { [stamp($0)] } ?? [])).joined(separator: "|")
@@ -164,6 +168,7 @@ extension ReviewRun {
             reviewer: said["by"].flatMap(ReviewAgent.init(word:)),
             found: said["found"].flatMap { Int($0) }.flatMap { $0 >= 0 ? $0 : nil }, since: since,
             until: said["until"].flatMap(RoutineFormat.moment), again: said["again"] == "1", told: said["told"] == "1",
+            unheard: said["unheard"] == "1",
             out: (said["out"] ?? "").split(separator: ",").compactMap { item in
                 let sides = item.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
                 guard sides.count > 1, let agent = ReviewAgent(word: sides[0]), let why = ReviewOut.Why(rawValue: sides[1])

@@ -73,7 +73,10 @@ String trackerReviewOutsWords(AppLocalizations words, TrackerReviewRun run) =>
       text: words.trackerReviewRowStopped,
       calling: false,
     ),
-    TrackerReviewPhase.judged => null,
+    TrackerReviewPhase.judged =>
+      run.undelivered
+          ? (text: words.trackerReviewRowUnheard, calling: true)
+          : null,
   };
 }
 

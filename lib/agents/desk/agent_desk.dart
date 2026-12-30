@@ -367,7 +367,7 @@ final class AgentDesk {
     final told = await window.tell(order);
     _note(
       'agent desk: session ${order.holder} '
-      '${told ? 'told of its place' : 'took no words'}',
+      '${told ? 'told' : 'took no words'}',
     );
     if (!told) return (result: null, error: 'request_failed');
     return (result: const <String, Object?>{}, error: null);

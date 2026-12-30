@@ -8,7 +8,8 @@ import 'sleeper_waker.dart' show SleeperWake;
 
 /// Types the helper's words into the session of a periodic run whose turn
 /// the Mac's sleep cut, or ended without taking the run (task 399), and into
-/// one that holds a place in a queue for nothing (task 552).
+/// one there is a word for: of a place it holds for nothing (task 552), of a
+/// review of its work (task 632).
 ///
 /// Only into a session at rest: its turn over, the owner not asked and none
 /// of their words in its prompt. The console of a run was never shown and is
@@ -39,8 +40,8 @@ final class RunSessionTeller {
       _say(order.holder, order.process, order.text, _atRest);
 
   /// Types [order]'s words and sends them; false when they did not go. Unlike
-  /// for [say], a job under a turn that is over is no work: it is the very
-  /// command that holds the place.
+  /// for [say], a job under a turn that is over is no work: it may be the
+  /// very command that holds the place, or a server left running.
   Future<bool> tell(SessionSayOrder order) =>
       _say(order.holder, order.process, order.text, _resting);
 

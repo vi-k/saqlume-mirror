@@ -352,6 +352,11 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// the snapshot is published (`Snapshot.marking(reviewing:)`).
     private(set) var reviewing: Bool? = nil
 
+    /// Whether the result of that review is there and does not reach the
+    /// session, its turn over (task 632): the window calls the owner to it,
+    /// a job going on under it or not. Set with [reviewing], only when true.
+    private(set) var reviewUnheard: Bool? = nil
+
     /// Grows with every boundary of what is kept of the changes of this
     /// row's conversation (task 453), and as the session goes to another
     /// copy: the window asks for them again when it does. Nothing where
@@ -485,22 +490,31 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// writes its holder, in lower case. Only a turn that simply ended is
     /// such a wait: a permission, a question on the screen, a turn cut
     /// short and a session that says it waits for the owner still call them.
+    /// So does one of [unheard], whom the result of its review does not reach:
+    /// with nothing else to call the owner to, a question among it.
     /// With how the [changes] of its conversation grew, by their names in the
     /// store (`ChangeOwner`).
-    func marked(reviewing holders: Set<String>, changes marks: [String: Int] = [:]) -> AgentSession {
+    func marked(
+        reviewing holders: Set<String>, unheard: Set<String> = [], changes marks: [String: Int] = [:]
+    ) -> AgentSession {
         let ids = switch vendor {
         case .claude: [conversationId]
         case .codex: [threadId, conversationId, previousThreadId]
         case .agy: [String?]()
         }
-        let held = ids.contains { id in
-            id.map { holders.contains("\(vendor.rawValue) \($0.lowercased())") } ?? false
+        func named(in holders: Set<String>) -> Bool {
+            ids.contains { id in
+                id.map { holders.contains("\(vendor.rawValue) \($0.lowercased())") } ?? false
+            }
         }
+        let asksNothing = askingSince == nil && picker == nil && permissionAsk == nil && turnFailure == nil
+            && waiting?.for != SessionWait.Whom.owner.rawValue
         var marked = self
         marked.reviewing =
-            held && state == AgentSessionState.waitingInput.rawValue && askingSince == nil && picker == nil
-                && permissionAsk == nil && turnFailure == nil
-                && waiting?.for != SessionWait.Whom.owner.rawValue ? true : nil
+            asksNothing && state == AgentSessionState.waitingInput.rawValue && named(in: holders) ? true : nil
+        marked.reviewUnheard =
+            asksNothing && askedMidTurnSince == nil && AgentSessionState(rawValue: state)?.ear == .console
+                && named(in: unheard) ? true : nil
         marked.changes = conversation?.changes(in: marks)
         return marked
     }

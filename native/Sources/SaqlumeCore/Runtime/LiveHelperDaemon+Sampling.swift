@@ -2578,7 +2578,8 @@ extension LiveHelperDaemon {
             owed: trackerOwed(snapshot.unloadedSessions),
             routine: trackerState.routineSummary
         )
-        .marking(reviewing: trackerState.reviewHolders, changes: sessionChanges.marks)
+        .marking(
+            reviewing: trackerState.reviewHolders, unheard: trackerState.reviewUnheard, changes: sessionChanges.marks)
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
         .showing(queues: queuesShown, proposals: queueAsks.shown)
         .showing(outsideQueues: outsideQueues.map(OutsideQueueShown.init))

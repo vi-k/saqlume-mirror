@@ -561,7 +561,7 @@ actor RoutineDesk {
         let key = RunKey(project: project, run: nudge.run)
         guard nudging[key] == nil else { return }
         let order = RoutineSay(
-            project: project, owner: .routine(routineKey), run: nudge.run, holder: nudge.session.holder,
+            project: project, routineKey: routineKey, run: nudge.run, holder: nudge.session.holder,
             process: nudge.session.process, text: Self.words(nudge, routineKey: routineKey))
         nudging[key] = Task {
             defer { nudging[key] = nil }
@@ -1717,8 +1717,7 @@ struct RoutineTerminalOrder: Equatable, Sendable {
 
 struct RoutineSay: Equatable, Sendable {
     let project: String
-    /// Whose run: a routine's, or a task's review (task 390, 426).
-    let owner: RunOwner
+    let routineKey: RoutineKey
     let run: String
     let holder: String
     let process: ProcessIdentity?

@@ -145,7 +145,8 @@ final class RoutineSayOrder {
 }
 
 /// `app_call session_say`: [text] typed into the session [holder], of any
-/// project, about a place it holds in a queue for nothing (task 552).
+/// project: about a place it holds in a queue for nothing (task 552), an
+/// answer about a setting (task 560), how a review ended (task 632).
 final class SessionSayOrder {
   const SessionSayOrder({
     required this.holder,

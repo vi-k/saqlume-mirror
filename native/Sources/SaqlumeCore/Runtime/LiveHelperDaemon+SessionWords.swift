@@ -1,7 +1,7 @@
 import Foundation
 
 // Words the helper has for one session: a note its next call takes while its
-// turn goes, a line the window types once it is over (tasks 552, 560).
+// turn goes, a line the window types once it is over (tasks 552, 560, 632).
 
 /// A note in a session's box: its words, and whose box it is.
 struct SessionNote: Codable, Equatable, Sendable {
@@ -58,6 +58,25 @@ extension LiveHelperDaemon {
         } catch {
             return .unknown
         }
+    }
+
+    /// How words reach [holder], who lives, as it is now: by its session in
+    /// [process] when that is known, for another process may carry its id too.
+    /// A Codex thread is asked for by its own row first: its window may stand
+    /// on another. One the helper sees no session of is the window's to try.
+    func ear(of holder: LeaseHolder, process: ProcessIdentity?) -> SessionEar {
+        guard case let .session(vendor, id) = holder else { return .shut }
+        if vendor == .codex,
+           let row = shared.snapshot()?.agents.first(where: {
+               $0.vendor == .codex && $0.threadId.map { Self.same($0, id) } == true
+           }), let state = AgentSessionState(rawValue: row.state) {
+            return state.ear
+        }
+        let (sessions, shape) = sessionRegistry.sessionsAndShape()
+        let own = process.map { process in sessions.filter { $0.ownProcess == process } } ?? []
+        let session = Self.tracked(vendor, id, sessions: own, shape: shape)
+            ?? Self.tracked(vendor, id, sessions: sessions, shape: shape)
+        return session?.state.ear ?? .console
     }
 
     /// Whether the note was still there to take out: the session read it

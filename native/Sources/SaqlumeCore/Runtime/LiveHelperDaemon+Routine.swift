@@ -311,13 +311,8 @@ extension LiveHelperDaemon {
         guard let appCalls = socket?.appCalls else { return false }
         var arguments: [String: JSONValue] = [
             "project": .string(order.project), "run": .string(order.run), "holder": .string(order.holder),
-            "text": .string(order.text),
+            "text": .string(order.text), "routine": .string(order.routineKey.value),
         ]
-        // A routine's run by its key, a review's by its task (task 426).
-        switch order.owner {
-        case let .routine(key): arguments["routine"] = .string(key.value)
-        case let .task(number): arguments["number"] = .number(Double(number))
-        }
         if let process = order.process { arguments["process"] = Self.processObject(process) }
         return (try? await appCalls.call("routine_say", arguments: arguments, timeout: Self.routineCallTimeout)) != nil
     }
