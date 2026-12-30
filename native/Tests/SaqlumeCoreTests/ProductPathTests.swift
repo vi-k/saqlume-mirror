@@ -506,7 +506,7 @@ private struct ProductPathScenario: Sendable {
         ProductPathScenario(
             ruleID: "identical_descendants",
             makeFixture: {
-                try DaemonFixture(processes: [ProductPathProcesses.agentTree(identicalChildren: 22)])
+                try DaemonFixture(processes: [ProductPathProcesses.agentTree(identicalChildren: 62)])
             },
             // Holds for five minutes now, for the same reason the burst rule does:
             // a crowd of identical processes is what a build looks like, and only

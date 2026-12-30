@@ -1567,37 +1567,38 @@ say, in all three. **In progress** and an epic's tab have the same three. A
 session starts in full while its tasks are of no epic, and compact with an
 epic, unless you ask for another (**Settings you ask for** below); the view you
 press is kept for the session. The plates take up to half of the Conversation
-and scroll beyond that; drag the line under them to give them more room or
-less, and double-click it to go back. While you drag, faint lines show where
-you left it in your other sessions. Each session keeps its own height, after a
-restart too. A task the session let go of and another closed is not under
-**Done**. A file the Conversation names by its name alone is looked for in the
-folders of the tasks the session holds, then of those it let go of and those it
-closed; when several have it, a Command-click on it offers a menu of them. At
-the end of a turn the agent may leave suggestions, messages you might send it
-next. Under the console they stand on the **Terminal** strip: a click sends one
-as it is, and a Command-click puts it into the console's prompt for you to
-finish. In the Conversation they stand under the agent's answer: a click sends
-one, after what you have written in the Conversation's prompt, and a
-Command-click puts it into that prompt. A draft the session left for you to
-finish (marked ✎ in the Conversation) a click only puts in. A command (`/…` or
-`!…`) goes to the agent alone: while one is in the Conversation's prompt or on
-its way, the other suggestions there take no click, and while the prompt holds
-anything else, the commands take none. A session may suggest a command for you
-to run, written `! command`: a click runs it in the agent's console as if you
-had typed it there, and one that cannot be undone the session leaves as a
-draft. The earlier ones go grey there and take only a Command-click, and one
-you chose goes grey in both places; wipe it from the Conversation's prompt
-unsent and its colour comes back. The ones that take no click now are fainter
-still. When a turn ended on an error and the agent left no suggestions after
-it, the window offers its own, **★ continue** and **try again**, under the
-error in the Conversation and on the **Terminal** strip, and they work the same
-way. A turn Claude Code cut itself, on a refused permission or for a reason of
-its own, leaves the same red entry where it broke off, which says why in the
-window's language. In the Conversation a Command-click on a task's number in a
-suggestion opens the task, except in a command run with `!`. An address or a
-path in a suggestion opens nothing: the click is the suggestion's. A session
-that keeps working is reminded to update its step.
+and scroll beyond that; drag the line under them, or the one under the summary
+below them, to give them more room or less, and double-click it to go back.
+While you drag, faint lines show where to bring it for the height the plates
+have in your other sessions. Each session keeps its own height, after a restart
+too. A task the session let go of and another closed is not under **Done**. A
+file the Conversation names by its name alone is looked for in the folders of
+the tasks the session holds, then of those it let go of and those it closed;
+when several have it, a Command-click on it offers a menu of them. At the end
+of a turn the agent may leave suggestions, messages you might send it next.
+Under the console they stand on the **Terminal** strip: a click sends one as it
+is, and a Command-click puts it into the console's prompt for you to finish. In
+the Conversation they stand under the agent's answer: a click sends one, after
+what you have written in the Conversation's prompt, and a Command-click puts it
+into that prompt. A draft the session left for you to finish (marked ✎ in the
+Conversation) a click only puts in. A command (`/…` or `!…`) goes to the agent
+alone: while one is in the Conversation's prompt or on its way, the other
+suggestions there take no click, and while the prompt holds anything else, the
+commands take none. A session may suggest a command for you to run, written
+`! command`: a click runs it in the agent's console as if you had typed it
+there, and one that cannot be undone the session leaves as a draft. The earlier
+ones go grey there and take only a Command-click, and one you chose goes grey
+in both places; wipe it from the Conversation's prompt unsent and its colour
+comes back. The ones that take no click now are fainter still. When a turn
+ended on an error and the agent left no suggestions after it, the window offers
+its own, **★ continue** and **try again**, under the error in the Conversation
+and on the **Terminal** strip, and they work the same way. A turn Claude Code
+cut itself, on a refused permission or for a reason of its own, leaves the same
+red entry where it broke off, which says why in the window's language. In the
+Conversation a Command-click on a task's number in a suggestion opens the task,
+except in a command run with `!`. An address or a path in a suggestion opens
+nothing: the click is the suggestion's. A session that keeps working is
+reminded to update its step.
 
 **A new session.** To start a new Claude Code session, press **+** in the
 heading of the **Agents** block on the left, or ⌘N (**File → New Session…**),

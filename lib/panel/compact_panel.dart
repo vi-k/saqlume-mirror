@@ -2065,29 +2065,18 @@ class _CompactPanelState extends State<CompactPanel>
     final tall => tall != kind,
   };
 
-  /// The block that has the whole height of the side, but for the headings
-  /// of the others: the one the layout names, while it stands here with
-  /// something to show and beside another. The name stays otherwise: the
-  /// main checkout's files, gone while the session works there, come back
-  /// tall.
-  CompactBlockKind? get _tall {
-    final kind = widget.sources?.window.layout.tallOn(widget.tab);
-    return kind != null &&
-            widget.blocks.contains(kind) &&
-            _shows(kind) &&
-            _offersTall
-        ? kind
-        : null;
-  }
+  /// The block that has the whole height of the side: see [tallShown].
+  CompactBlockKind? get _tall => tallShown(
+    widget.sources?.window.layout.tallOn(widget.tab),
+    widget.blocks,
+    shows: _shows,
+    queues: _hasQueues,
+  );
 
-  /// Whether a block of the side may be made tall: there is another whose
-  /// room it would take, the queues of the project among them. The agents are
-  /// none: they take what they need as before.
+  /// Whether a block of the side may be made tall: see [blocksOfferTall].
   bool get _offersTall =>
       widget.sources != null &&
-      widget.blocks.where((kind) => _folds(kind) && _shows(kind)).length +
-              (_hasQueues ? 1 : 0) >
-          1;
+      blocksOfferTall(widget.blocks, shows: _shows, queues: _hasQueues);
 
   /// Whether the console's project has a queue, and the side shows them.
   bool _projectHasQueues() {
@@ -2126,16 +2115,9 @@ class _CompactPanelState extends State<CompactPanel>
     setState(() {});
   }
 
-  /// Whether the block of [kind] draws anything here: the main checkout's
-  /// files are none while the session works in that checkout itself, and the
-  /// device queues while nobody holds a device — the owner's «Только когда ими
-  /// пользуются» (task 547). The runs stand always and say that there are none.
-  bool _shows(CompactBlockKind kind) => switch (kind) {
-    CompactBlockKind.mainFiles => _mainBeside,
-    CompactBlockKind.deviceQueues => widget.controller.deviceQueuesShown,
-    CompactBlockKind.outsideQueues => widget.controller.outsideQueuesShown,
-    _ => true,
-  };
+  /// Whether the block of [kind] draws anything here: see [blockShows].
+  bool _shows(CompactBlockKind kind) =>
+      blockShows(widget.controller, kind, mainBeside: _mainBeside);
 
   /// Whether the block of [kind] is left out of the side whole, heading and
   /// all, while it has nothing to show ([_shows]). The main checkout's files
@@ -2210,14 +2192,7 @@ class _CompactPanelState extends State<CompactPanel>
     final sources = widget.sources;
     final git = sources?.git;
     if (sources == null || git == null) return true;
-    git.follow(
-      gitFolderOf(
-        sources.shown,
-        widget.controller.agentRows,
-        Platform.environment['HOME'] ?? '',
-      ),
-    );
-    return git.mainBeside != null;
+    return mainFilesBeside(git, sources.shown, widget.controller);
   }
 
   void _followMainBeside() {

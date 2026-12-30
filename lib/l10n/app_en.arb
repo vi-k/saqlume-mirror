@@ -1738,7 +1738,7 @@
   "ruleProcessBurstTitle": "Processes spawning fast",
   "ruleProcessBurstWatches": "Counts how many processes appeared in the last two minutes. An agent at work spawns constantly; one that has lost its way spawns and never stops.",
   "ruleIdenticalDescendantsTitle": "Repeated processes",
-  "ruleIdenticalDescendantsWatches": "Counts copies of the same program inside one agent's process tree. A few are ordinary work; a crowd is usually a loop starting the same helper over and over.",
+  "ruleIdenticalDescendantsWatches": "Counts processes of the same name inside one agent's process tree; different scripts of one shell count together. A few dozen are ordinary work: tests, file watching, background waits. A crowd is many heavy runs at once, or a loop starting the same thing over and over.",
   "ruleSuspectedAgentLoopTitle": "Agent may be looping",
   "ruleSuspectedAgentLoopWatches": "Looks for an agent burning processor while reporting no progress. A loop is one core spinning, and the silence is what tells burning apart from waiting.",
   "ruleForgottenDescendantTitle": "Forgotten process in an agent tree",

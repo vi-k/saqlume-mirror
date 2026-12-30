@@ -58,6 +58,7 @@ import 'console_palette.dart';
 import 'conversation_pins.dart';
 import 'drawer_colour.dart' show questionPaint, tasksPaint;
 import 'drawer_line.dart' show DrawerLine, DrawerLineColours, drawerLineColours;
+import 'header_line.dart' show HeaderLineHold, HeaderLineScope;
 import 'held_sends.dart';
 import 'permission_presses.dart';
 import 'picker_card.dart';
@@ -1027,6 +1028,39 @@ class _ConversationViewState extends State<ConversationView> {
     rows: [],
   );
 
+  /// Whether its rule is dragged: its rows stay as they were till it is let
+  /// go. The page grows and shrinks at its top meanwhile, other entries come
+  /// there, and with a row more or less the rule left the pointer.
+  var _pinsHeld = false;
+
+  /// [hold], with the header's rows held for as long as its rule is dragged.
+  HeaderLineHold _holdPins(HeaderLineHold hold) {
+    void letGo() {
+      if (!mounted || !_pinsHeld) return;
+      _pinsHeld = false;
+      _placeTabsLater();
+    }
+
+    return (
+      onStart: ({double below = 0}) {
+        _pinsHeld = true;
+        // The page begins right under the plates' line.
+        final found = _finding.value ? MdFindBar.height : 0.0;
+        hold.onStart(below: below + found + _pinsTall);
+      },
+      onMove: hold.onMove,
+      onEnd: (moved) {
+        letGo();
+        hold.onEnd(moved);
+      },
+      onCancel: () {
+        letGo();
+        hold.onCancel();
+      },
+      onReset: hold.onReset,
+    );
+  }
+
   /// How tall the header stands now, its rule with it.
   double get _pinsTall => _pins.value.rows.isEmpty
       ? 0
@@ -1120,6 +1154,7 @@ class _ConversationViewState extends State<ConversationView> {
 
   /// Takes the header the page has now; the same as it was builds nothing.
   void _placePins() {
+    if (_pinsHeld) return;
     final was = _pins.value, now = _pinsAt();
     if (identical(was.words, now.words) &&
         was.stuck == now.stuck &&
@@ -2732,6 +2767,10 @@ class _ConversationViewState extends State<ConversationView> {
               onMove: _pressMove,
               onUp: _pinUp,
               onCancel: () => _pressFrom = null,
+              hold: switch (HeaderLineScope.maybeOf(context)) {
+                final hold? => _holdPins(hold),
+                null => null,
+              },
             ),
           );
         },

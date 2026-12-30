@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/action_log.dart';
+import '../../app/app_controller.dart';
 import '../../app/formatting.dart';
 import '../../core/model/agent_session.dart';
 import '../../core/model/window_values.dart';
@@ -49,6 +51,24 @@ String? gitFolderOf(ShownProject shown, List<AgentSession> rows, String home) {
     }
   }
   return shown.folder ?? shown.project;
+}
+
+/// Whether [git] knows a main checkout beside the one the session in the
+/// centre works in ([GitWatch.mainBeside]): it follows the session's folder
+/// ([gitFolderOf]) as the blocks do, and is asked.
+bool mainFilesBeside(
+  GitWatch git,
+  ShownProject shown,
+  AppController controller,
+) {
+  git.follow(
+    gitFolderOf(
+      shown,
+      controller.agentRows,
+      Platform.environment['HOME'] ?? '',
+    ),
+  );
+  return git.mainBeside != null;
 }
 
 /// What [gitFolderOf] reads of [rows], whichever console is shown: the

@@ -364,7 +364,7 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let clock = FixtureClock(now)
         let root = Self.codexProcess(pid: 42, at: now, secondsOld: 10, cwd: "/private/project")
-        let copies = (0..<22).map { index in
+        let copies = (0..<62).map { index in
             Self.burningChild(pid: Int32(100 + index), parentPID: 42, at: now, cores: 0.01)
         }
         let fixture = try DaemonFixture(
@@ -393,7 +393,7 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         }
         await connection.close()
 
-        XCTAssertEqual(messages, ["Agent tree of «project» has 21 identical descendants"])
+        XCTAssertEqual(messages, ["Agent tree of «project» has 61 identical descendants"])
     }
 
     /// A session the owner made foreign again is not named by the rules any
@@ -402,7 +402,7 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 2_000_000_000)
         let clock = FixtureClock(now)
         let root = Self.codexProcess(pid: 42, at: now, secondsOld: 10, cwd: "/private/project")
-        let copies = (0..<22).map { index in
+        let copies = (0..<62).map { index in
             Self.burningChild(pid: Int32(100 + index), parentPID: 42, at: now, cores: 0.01)
         }
         let fixture = try DaemonFixture(
@@ -434,9 +434,9 @@ final class LiveHelperDaemonLifecycleTests: XCTestCase {
         await connection.close()
 
         #if os(Linux)
-        XCTAssertEqual(messages, ["Agent tree has 21 identical descendants"])
+        XCTAssertEqual(messages, ["Agent tree has 61 identical descendants"])
         #else
-        XCTAssertEqual(messages, ["Agent tree of «project» has 21 identical descendants"])
+        XCTAssertEqual(messages, ["Agent tree of «project» has 61 identical descendants"])
         #endif
     }
 

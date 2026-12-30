@@ -24,14 +24,15 @@ final class RuleNumberTests: XCTestCase {
     // MARK: - The grades
 
     /// The marks as they stood in the code before they were settings, the ones
-    /// that are counted from another too.
+    /// that are counted from another too; those of `identical_descendants` as
+    /// they were raised since (#630).
     func testTheGradesMeasureByWhatTheyAlwaysDid() throws {
         let gib = Self.gibibyte
         let table: [(RuleDefinition, [[Double]])] = [
             (DefaultRules.sustainedHostCPU, [[95, 85], [85, 75], [70, 60]]),
             (DefaultRules.swapGrowth, [[1.5 * gib, 0.75 * gib], [gib, gib / 2], [gib / 2, gib / 4]]),
             (DefaultRules.processBurst, [[120, 80], [60, 40], [30, 20]]),
-            (DefaultRules.identicalDescendants, [[40, 20], [20, 10], [10, 5]]),
+            (DefaultRules.identicalDescendants, [[80, 40], [60, 30], [20, 10]]),
             (DefaultRules.suspectedLoop, [[2, 1.5, 1_200], [1, 0.7, 600], [0.7, 0.5, 300]]),
             (DefaultRules.forgottenDescendant,
              [[1, 0.8, 10_800, 1_800], [0.7, 0.5, 3_600, 600], [0.5, 0.35, 1_800, 300]]),
@@ -147,10 +148,10 @@ final class RuleNumberTests: XCTestCase {
             (.processBurst, N.burstOpens, 100, long.map { Step(after: $0, fresh: 70) }),
             (.processBurst, N.burstCloses, 55, long.map { Step(after: $0, fresh: 70) } + [Step(after: 310, fresh: 50)]),
             (.processBurst, N.burstHolds, 10, long.map { Step(after: $0, fresh: 70) }),
-            (.identicalDescendants, N.copiesOpen, 30, long.map { Step(after: $0, copies: 25) }),
-            (.identicalDescendants, N.copiesClose, 18,
-             long.map { Step(after: $0, copies: 25) } + [Step(after: 310, copies: 15)]),
-            (.identicalDescendants, N.copiesHold, 10, long.map { Step(after: $0, copies: 25) }),
+            (.identicalDescendants, N.copiesOpen, 70, long.map { Step(after: $0, copies: 65) }),
+            (.identicalDescendants, N.copiesClose, 50,
+             long.map { Step(after: $0, copies: 65) } + [Step(after: 310, copies: 40)]),
+            (.identicalDescendants, N.copiesHold, 10, long.map { Step(after: $0, copies: 65) }),
             (.suspectedLoop, N.loopOpens, 200, long.map { Step(after: $0, agent: (1.5, 700)) }),
             (.suspectedLoop, N.loopSilent, 20, long.map { Step(after: $0, agent: (1.5, 700)) }),
             (.suspectedLoop, N.loopHolds, 10, long.map { Step(after: $0, agent: (1.5, 700)) }),

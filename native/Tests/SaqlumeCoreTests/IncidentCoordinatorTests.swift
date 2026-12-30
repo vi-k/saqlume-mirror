@@ -66,10 +66,10 @@ final class IncidentCoordinatorTests: XCTestCase {
             clock: clock.now
         )
 
-        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 21))
+        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 61))
         clock.set(base.addingTimeInterval(1))
         let updated = try await coordinator.evaluate(
-            input: try agentInput(at: base.addingTimeInterval(1), count: 22)
+            input: try agentInput(at: base.addingTimeInterval(1), count: 62)
         )
         try await coordinator.flushPendingPersistence()
         let persisted = await repository.persistedIncidents()
@@ -129,16 +129,16 @@ final class IncidentCoordinatorTests: XCTestCase {
         )
         let chosen: TimeInterval = 300
 
-        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 21))
+        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 61))
         let openedNotified = await notifiedKinds(coordinator, opened.transitions, repeatEvery: chosen)
         clock.set(base.addingTimeInterval(chosen - 1))
         let tooSoon = try await coordinator.evaluate(
-            input: try agentInput(at: base.addingTimeInterval(chosen - 1), count: 22)
+            input: try agentInput(at: base.addingTimeInterval(chosen - 1), count: 62)
         )
         let tooSoonNotified = await notifiedKinds(coordinator, tooSoon.transitions, repeatEvery: chosen)
         clock.set(base.addingTimeInterval(chosen))
         let due = try await coordinator.evaluate(
-            input: try agentInput(at: base.addingTimeInterval(chosen), count: 23)
+            input: try agentInput(at: base.addingTimeInterval(chosen), count: 63)
         )
         let dueNotified = await notifiedKinds(coordinator, due.transitions, repeatEvery: chosen)
         try await coordinator.flushPendingPersistence()
@@ -168,14 +168,14 @@ final class IncidentCoordinatorTests: XCTestCase {
         )
         let interval: TimeInterval = 300
 
-        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 21))
+        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 61))
         let openedNotified = await notifiedKinds(coordinator, opened.transitions, repeatEvery: interval)
 
         // The interval has passed and the reading has not moved: the sentence
         // comes out the same, and the same sentence twice is not news.
         clock.set(base.addingTimeInterval(interval))
         let unchanged = try await coordinator.evaluate(
-            input: try agentInput(at: base.addingTimeInterval(interval), count: 21)
+            input: try agentInput(at: base.addingTimeInterval(interval), count: 61)
         )
         let unchangedNotified = await notifiedKinds(
             coordinator, unchanged.transitions, repeatEvery: interval
@@ -185,7 +185,7 @@ final class IncidentCoordinatorTests: XCTestCase {
         // after another interval — the clock has not been touched by the silence.
         clock.set(base.addingTimeInterval(interval + 1))
         let moved = try await coordinator.evaluate(
-            input: try agentInput(at: base.addingTimeInterval(interval + 1), count: 25)
+            input: try agentInput(at: base.addingTimeInterval(interval + 1), count: 65)
         )
         let movedNotified = await notifiedKinds(coordinator, moved.transitions, repeatEvery: interval)
         try await coordinator.flushPendingPersistence()
@@ -208,11 +208,11 @@ final class IncidentCoordinatorTests: XCTestCase {
             clock: clock.now
         )
 
-        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 21))
+        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 61))
         let openedNotified = await notifiedKinds(coordinator, opened.transitions, repeatEvery: 0)
         clock.set(base.addingTimeInterval(100_000))
         let later = try await coordinator.evaluate(
-            input: try agentInput(at: base.addingTimeInterval(100_000), count: 22)
+            input: try agentInput(at: base.addingTimeInterval(100_000), count: 62)
         )
         let laterNotified = await notifiedKinds(coordinator, later.transitions, repeatEvery: 0)
         clock.set(base.addingTimeInterval(200_000))
@@ -238,16 +238,16 @@ final class IncidentCoordinatorTests: XCTestCase {
             clock: clock.now
         )
 
-        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 21))
+        let opened = try await coordinator.evaluate(input: try agentInput(at: base, count: 61))
         let openedNotified = await notifiedKinds(coordinator, opened.transitions)
         clock.set(base.addingTimeInterval(1))
         let suppressed = try await coordinator.evaluate(
-            input: try agentInput(at: base.addingTimeInterval(1), count: 22)
+            input: try agentInput(at: base.addingTimeInterval(1), count: 62)
         )
         let suppressedNotified = await notifiedKinds(coordinator, suppressed.transitions)
         clock.set(base.addingTimeInterval(900))
         let afterCooldown = try await coordinator.evaluate(
-            input: try agentInput(at: base.addingTimeInterval(900), count: 23)
+            input: try agentInput(at: base.addingTimeInterval(900), count: 63)
         )
         let afterCooldownNotified = await notifiedKinds(coordinator, afterCooldown.transitions)
         try await coordinator.flushPendingPersistence()
@@ -432,8 +432,8 @@ final class IncidentCoordinatorTests: XCTestCase {
             clock: clock.now,
             monotonicClock: { 901 }
         )
-        let firstInput = try agentInput(at: base, count: 21)
-        let secondInput = try agentInput(at: base.addingTimeInterval(1), count: 22)
+        let firstInput = try agentInput(at: base, count: 61)
+        let secondInput = try agentInput(at: base.addingTimeInterval(1), count: 62)
         let firstReturned = AsyncTestLatch()
         let secondReturned = AsyncTestLatch()
 
@@ -463,8 +463,8 @@ final class IncidentCoordinatorTests: XCTestCase {
         XCTAssertEqual(firstResult.transitions.map(\.kind), [.opened])
         XCTAssertEqual(secondResult.transitions.map(\.kind), [.updated])
         XCTAssertEqual(persisted.map(\.message), [
-            "Agent tree has 21 identical descendants",
-            "Agent tree has 22 identical descendants",
+            "Agent tree has 61 identical descendants",
+            "Agent tree has 62 identical descendants",
         ])
     }
 
@@ -564,7 +564,7 @@ final class IncidentCoordinatorTests: XCTestCase {
         let opened = try await coordinator.evaluate(input: try mixedInput(
             hostDate: base.addingTimeInterval(10),
             pressure: .warning,
-            agents: [agent("agent-a", count: 21, observedAt: base.addingTimeInterval(10))]
+            agents: [agent("agent-a", count: 61, observedAt: base.addingTimeInterval(10))]
         ))
         XCTAssertEqual(opened.transitions.map(\.kind), [.opened, .opened])
 
@@ -579,8 +579,8 @@ final class IncidentCoordinatorTests: XCTestCase {
             hostDate: base.addingTimeInterval(15),
             pressure: .warning,
             agents: [
-                agent("agent-a", count: 21, observedAt: base.addingTimeInterval(15)),
-                agent("agent-b", count: 21, observedAt: base.addingTimeInterval(21)),
+                agent("agent-a", count: 61, observedAt: base.addingTimeInterval(15)),
+                agent("agent-b", count: 61, observedAt: base.addingTimeInterval(21)),
             ]
         ))
 
@@ -602,7 +602,7 @@ final class IncidentCoordinatorTests: XCTestCase {
         let opened = try await coordinator.evaluate(input: try mixedInput(
             hostDate: base.addingTimeInterval(10),
             pressure: .normal,
-            agents: [agent("agent-a", count: 21, observedAt: base.addingTimeInterval(20))]
+            agents: [agent("agent-a", count: 61, observedAt: base.addingTimeInterval(20))]
         ))
         XCTAssertEqual(opened.transitions.map(\.kind), [.opened])
         XCTAssertEqual(opened.transitions.first?.occurredAt, base.addingTimeInterval(20))

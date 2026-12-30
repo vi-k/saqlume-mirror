@@ -22,10 +22,12 @@ and this project uses
   On its other words the click puts the suggestion into the prompt, and a plain
   click anywhere on it sends it, as before.
 - **The header of a Conversation is as high as you make it.** Drag the line
-  under the plates of a session's tasks to give them more room or less;
-  double-click it to have them as high as they need again. While you drag,
-  faint lines show where you left it in your other sessions, as the terminal's
-  strip does. Each session keeps its own height, after a restart too.
+  under the plates of a session's tasks, or the one under the summary below
+  them, to give them more room or less; double-click it to have them as high as
+  they need again. While you drag, faint lines show where to bring it for the
+  height the plates have in your other sessions, as the terminal's strip does.
+  Both lines are equally bright. Each session keeps its own height, after a
+  restart too.
 - **The views of tasks are tabs.** **In full**, **Compact** and **In a line**
   stand side by side with new signs, the one shown lit, where one button went
   round them: over a Conversation, on a project's **In Progress** and in an
@@ -852,6 +854,12 @@ and this project uses
 
 ### Changed
 
+- **A full test run is no longer an incident.** **Repeated processes** opens at
+  more than 60 processes of one name in an agent's tree, where it opened at 20,
+  and ends at 30: a run of all tests, or a session with many worktrees, was
+  reported as a crowd. **Low** opens at 80 and **High** at 20, and numbers you
+  set yourself stay. Its description says what it counts: different scripts of
+  one shell count together.
 - **A task no session holds opens on its project's page.** A task, an epic or a
   release that no session in the window has taken opens in a tab there, and the
   **Project** row lights up in the **Agents** block, so you see which project
@@ -1398,6 +1406,11 @@ and this project uses
 
 ### Fixed
 
+- **A new tracker's `.gitignore` offer is there with the Backlog folded.** The
+  offer to put `.tracker` in `.gitignore` stood in the Backlog alone, so a
+  folded Backlog hid it, and a new project could open with it folded. Now
+  **Tracker** and **Routines** show it over their blocks whenever the Backlog
+  does not.
 - **A task you read stays in sight as its session lets it go.** When the
   session that leads an epic closed or let go of a task of it you were reading,
   its console came instead of the task. And when it closed or let go of the

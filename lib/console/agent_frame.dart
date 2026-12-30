@@ -170,9 +170,11 @@ final class _AgentFrameState extends State<AgentFrame> {
 
   /// The line under the plates while it is dragged: where it stood, from
   /// History's top, how high the plates are whole, the most they took
-  /// before, and where it stands in the other sessions
-  /// ([HistorySlot.headersBeside]).
-  ({double from, double whole, int before, List<int> beside})? _headerDrag;
+  /// before, where it stands in the other sessions
+  /// ([HistorySlot.headersBeside]), and how far below it the line under the
+  /// pointer is.
+  ({double from, double whole, int before, List<int> beside, double below})?
+  _headerDrag;
 
   /// How far down the pointer has gone in it.
   double _headerMoved = 0;
@@ -724,11 +726,7 @@ final class _AgentFrameState extends State<AgentFrame> {
     // The line is dragged to give the plates more or less of History's
     // height (task 629). All of it is the plates' to the pointer
     // ([HistorySlot.header]): a drag leaves History's prompt its keys.
-    Widget ruledField(
-      HistorySlot slot, {
-      required bool none,
-      required double most,
-    }) {
+    Widget ruledField(HistorySlot slot, {required bool none}) {
       final rule = fullPage == null ? null : slot.rule;
       // Under the plates alone: with none the page starts at the top,
       // and the header stuck over it has a line of its own
@@ -758,10 +756,7 @@ final class _AgentFrameState extends State<AgentFrame> {
               height: HeaderLineGrip.reach,
               child: HeaderLineGrip(
                 key: const ValueKey('history-header-grip'),
-                onDragStart: () => _startHeader(slot, most),
-                onDrag: (moved) => setState(() => _headerMoved = moved),
-                onDragEnd: (moved) => _dropHeader(slot, moved),
-                onReset: () => _resetHeader(slot),
+                hold: _headerHold,
               ),
             ),
         ],
@@ -821,7 +816,17 @@ final class _AgentFrameState extends State<AgentFrame> {
                           children: [
                             LayoutId(
                               id: HistoryPart.page,
-                              child: fullPage ?? const SizedBox.shrink(),
+                              // The line under its summary is dragged
+                              // as the plates' is, while they are there.
+                              child: HeaderLineScope(
+                                hold:
+                                    none ||
+                                        session == null ||
+                                        slot.onHeaderLines == null
+                                    ? null
+                                    : _headerHold,
+                                child: fullPage ?? const SizedBox.shrink(),
+                              ),
                             ),
                             LayoutId(
                               id: HistoryPart.foot,
@@ -831,17 +836,17 @@ final class _AgentFrameState extends State<AgentFrame> {
                               id: HistoryPart.header,
                               child: session == null
                                   ? const SizedBox.shrink()
-                                  : ruledField(
-                                      slot,
-                                      none: none,
-                                      most: height * _headerShare,
-                                    ),
+                                  : ruledField(slot, none: none),
                             ),
                           ],
                         ),
                         // Where the owner left the line in the other
                         // sessions: «и также с полосой-подсказкой» (task
-                        // 629), as the terminal's strip shows theirs.
+                        // 629), as the terminal's strip shows theirs. As
+                        // far down as the line dragged is under the plates':
+                        // «сдвинь подсказки к нижней полосе» (the owner,
+                        // 2026-12-30). Brought to one, it gives the plates
+                        // the height they have there.
                         if (_headerDrag case final drag?)
                           if (slot.rule case final rule?)
                             ...drawerGuides(
@@ -849,7 +854,8 @@ final class _AgentFrameState extends State<AgentFrame> {
                                 for (final other in drag.beside)
                                   height -
                                       _inHeaderRoom(other * row) -
-                                      DrawerLine.thickness,
+                                      DrawerLine.thickness -
+                                      drag.below,
                               ],
                               name: 'header',
                               colour: rule,
@@ -931,8 +937,11 @@ final class _AgentFrameState extends State<AgentFrame> {
       WindowMeasure.of(context)(HeldMeasures.bandHeight) +
       HeldMeasures.inset.top * 2;
 
-  double _inHeaderRoom(double height) =>
-      math.min(height, _headerRoom.most ?? height);
+  /// As much of [height] as the plates can take now, one plate at least.
+  double _inHeaderRoom(double height) => math.min(
+    math.max(height, _leastHeader),
+    _headerRoom.most ?? double.infinity,
+  );
 
   /// The rows of the console's the dragged line gives the plates; none
   /// while it is not dragged, or has not gone [_pressSlop] yet.
@@ -957,11 +966,34 @@ final class _AgentFrameState extends State<AgentFrame> {
         : math.min(drag.from, lines * _row);
   }
 
+  /// What either line of History's header does as it is dragged.
+  late final HeaderLineHold _headerHold = (
+    onStart: _startHeader,
+    onMove: _moveHeader,
+    onEnd: _dropHeader,
+    onCancel: _cancelHeader,
+    onReset: _resetHeader,
+  );
+
+  /// History round the frame, asked for out of a build.
+  HistorySlot? get _slotNow =>
+      context.getInheritedWidgetOfExactType<HistorySlot>();
+
+  void _moveHeader(double moved) => setState(() => _headerMoved = moved);
+
+  /// The line dragged is gone, with its page or the plates.
+  void _cancelHeader() {
+    if (mounted && _headerDrag != null) setState(() => _headerDrag = null);
+  }
+
   /// The drag begins at the line in sight, not at the height kept: the
   /// plates may be fewer, and the line would stand till the pointer had
-  /// come up to them. [most] is what they take at most with none kept.
-  void _startHeader(HistorySlot slot, double most) {
-    if (!_plates.hasClients) return;
+  /// come up to them. The plates' line, though the summary's is dragged:
+  /// the two go together.
+  void _startHeader({double below = 0}) {
+    final slot = _slotNow;
+    final shared = _headerRoom.shared;
+    if (slot == null || shared == null || !_plates.hasClients) return;
     final ScrollPosition(:viewportDimension, :maxScrollExtent) =
         _plates.position;
     setState(() {
@@ -969,31 +1001,36 @@ final class _AgentFrameState extends State<AgentFrame> {
       _headerDrag = (
         from: viewportDimension,
         whole: viewportDimension + maxScrollExtent,
-        before: slot.headerLines ?? most ~/ _row,
+        before: slot.headerLines ?? shared ~/ _row,
         beside: [...?slot.headersBeside?.call()],
+        below: below,
       );
     });
   }
 
   /// The line let go [moved] points from where it stood: what it gives the
   /// plates is kept. Not where the drag changed nothing in sight: gone up
-  /// with the plates whole still, or down no further than they could go
-  /// before. The height kept, more than the few plates of now take, would
-  /// come down to them.
-  void _dropHeader(HistorySlot slot, double moved) {
+  /// with the plates whole still, or down with them whole already, or no
+  /// further than they could go before. The height kept, more than the few
+  /// plates of now take, would come down to them.
+  void _dropHeader(double moved) {
     _headerMoved = moved;
     final drag = _headerDrag;
     final lines = _headerLinesNow;
     setState(() => _headerDrag = null);
     if (drag == null || lines == null) return;
-    if (moved > 0 ? lines <= drag.before : lines * _row >= drag.whole) return;
+    final same = moved > 0
+        ? drag.from >= drag.whole || lines <= drag.before
+        : lines * _row >= drag.whole;
+    if (same) return;
     act(const Act(OwnerAction.panelResize, by: ActBy.drag, what: ActOf.tasks));
-    slot.onHeaderLines?.call(lines);
+    _slotNow?.onHeaderLines?.call(lines);
   }
 
   /// The plates as high as they need again, from two presses on their line.
-  void _resetHeader(HistorySlot slot) {
-    if (slot.headerLines == null) return;
+  void _resetHeader() {
+    final slot = _slotNow;
+    if (slot == null || slot.headerLines == null) return;
     act(const Act(OwnerAction.panelResize, what: ActOf.tasks));
     slot.onHeaderLines?.call(null);
   }

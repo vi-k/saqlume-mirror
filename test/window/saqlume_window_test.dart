@@ -59,6 +59,8 @@ import 'package:saqlume/panel/blocks/session_sections.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/compact_panel.dart';
+import 'package:saqlume/panel/git_ignore_line.dart';
+import 'package:saqlume/project/git_ignore_offers.dart';
 import 'package:saqlume/project/git_presence.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/shared/charts/machine_lanes.dart' show thermalFairWords;
@@ -96,6 +98,7 @@ import '../support/fake_helper.dart';
 import '../support/fake_launch_store.dart';
 import '../support/fake_native_host.dart';
 import '../support/real_io.dart';
+import '../support/rebuilds.dart';
 import '../support/right_fold.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/window_app.dart';
@@ -6507,6 +6510,317 @@ void main() {
         await opened.consoles.conductor.releaseAll();
       });
     }
+  });
+
+  /// The offer to keep `.tracker` out of git stood in the Backlog alone, and
+  /// a project new to the window has it folded where the owner once folded To
+  /// Do: «предложения занести трекер в .gitignore не было» (the owner,
+  /// 2026-12-30, task 631).
+  group('the offer of .gitignore for a tracker', () {
+    const backlog = CompactBlockKind.trackerBacklog;
+    const tracker = PanelTab.tracker;
+    const routines = PanelTab.routines;
+    final offer = find.byKey(const Key('git-ignore-offer'));
+    final inBacklog = find.descendant(
+      of: blockOn('window-right', backlog),
+      matching: offer,
+    );
+    late String project;
+
+    /// What `git status` says of `.tracker`.
+    late String said;
+
+    setUp(() {
+      final root = Directory.systemTemp.createTempSync('window_git_ignore');
+      addTearDown(() => root.deleteSync(recursive: true));
+      project = root.resolveSymbolicLinksSync();
+      said = '?? .tracker/\n';
+    });
+
+    Future<WindowCase> open(
+      WidgetTester tester, {
+      PanelTab tab = tracker,
+      WindowLayout? layout,
+      List<String>? folded,
+      bool made = true,
+      bool git = true,
+    }) async {
+      if (made) Directory('$project/.tracker').createSync();
+      helper.reply('tracker_list', {
+        'project': project,
+        'exists': made,
+        'revision': 1,
+        'git': 'ok',
+        'items': <Object?>[],
+        'aliases': <String, Object?>{},
+        'notes': null,
+      });
+      final opened = await openWindow(
+        tester,
+        helper,
+        size: const Size(1400, 1600),
+        layout: (layout ?? WindowLayout.initial).showing(
+          DashboardSection.overview,
+          job: '975e0f1b',
+        ),
+        snapshot: snapshotJson(settings: settingsJson(compactFolded: folded)),
+        world: FakeConsoleWorld()
+          ..folders['975e0f1b'] = project
+          ..leavesOnWrite = {'\x1a'},
+        gitIgnore: GitIgnoreOffers(
+          findGit: () => git ? 'git' : null,
+          runner: (_) =>
+              (arguments, {required folder}) async => ProcessResult(
+                0,
+                0,
+                arguments.first == 'rev-parse' ? '$project\n\n' : said,
+                '',
+              ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(opened.shownProject.project, project);
+      await hostSays(tester, 'toggleTab', {'tab': tab.name});
+      return opened;
+    }
+
+    WindowLayout carried(PanelTab tab) => WindowLayout.initial.carriedToTab(
+      backlog,
+      tab,
+      beside: tab == tracker ? CompactBlockKind.trackerWorking : null,
+    );
+
+    testWidgets('stands in the Backlog while it is open, and over the blocks '
+        'while it is folded', (tester) async {
+      final opened = await open(tester);
+      expect(inBacklog, findsOneWidget);
+      expect(offer, findsOneWidget);
+
+      opened.window.setBlockShut(backlog, shut: true);
+      await tester.pumpAndSettle();
+      expect(inBacklog, findsNothing);
+      expect(offer, findsOneWidget);
+      expect(
+        tester.getBottomLeft(offer).dy,
+        lessThanOrEqualTo(
+          tester
+              .getTopLeft(
+                blockOn(
+                  'window-right',
+                  opened.window.layout.blocksOf(tracker).first,
+                ),
+              )
+              .dy,
+        ),
+      );
+
+      opened.window.setBlockShut(backlog, shut: false);
+      await tester.pumpAndSettle();
+      expect(inBacklog, findsOneWidget);
+      expect(offer, findsOneWidget);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('is there in a project new to the window, the Backlog folded '
+        'by the old fold of To Do', (tester) async {
+      final opened = await open(tester, folded: ['block:todo']);
+      expect(inBacklog, findsNothing);
+      expect(offer, findsOneWidget);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    for (final (where, tab, layout, tall, inside) in [
+      (
+        'under a block over the whole tab',
+        tracker,
+        carried(tracker),
+        CompactBlockKind.trackerArchive,
+        false,
+      ),
+      (
+        'with the Backlog on the left',
+        tracker,
+        WindowLayout.initial.carriedToLeft(backlog),
+        null,
+        false,
+      ),
+      ('on the Routines tab', routines, carried(tracker), null, false),
+      (
+        'on the Routines tab with the Backlog there',
+        routines,
+        carried(routines),
+        null,
+        true,
+      ),
+    ]) {
+      testWidgets('$where: ${inside ? 'in the Backlog' : 'over the blocks'}', (
+        tester,
+      ) async {
+        final opened = await open(tester, tab: tab, layout: layout);
+        if (tall != null) {
+          opened.window.setTall(tab, tall);
+          await tester.pumpAndSettle();
+        }
+        final right = find.descendant(
+          of: find.byKey(const Key('window-right')),
+          matching: offer,
+        );
+        expect(right, findsOneWidget);
+        expect(inBacklog, inside ? findsOneWidget : findsNothing);
+        await opened.consoles.conductor.releaseAll();
+      });
+    }
+
+    // A block that comes and goes ([blockShows]) keeps its name for the tall
+    // one while it is gone, and the panel then draws the rest as they stood
+    // (the review of task 631, findings 1 and 2).
+    group('the device queues beside the Backlog, and then gone', () {
+      const devices = CompactBlockKind.deviceQueues;
+
+      Map<String, Object?> waited({List<String>? folded}) =>
+          snapshotJson(settings: settingsJson(compactFolded: folded))
+            ..['device_queues'] = [
+              {
+                'device': 'R5CT',
+                'platform': 'android',
+                'off': false,
+                'waiting': <Object?>[],
+              },
+            ];
+
+      testWidgets('tall themselves, the Backlog open: once, in it', (
+        tester,
+      ) async {
+        final opened = await open(
+          tester,
+          layout: WindowLayout.initial.carriedToTab(devices, tracker),
+        );
+        opened.window.setTall(tracker, devices);
+        helper.publish(waited());
+        await tester.pumpAndSettle();
+        expect(blockOn('window-right', devices), findsOneWidget);
+        expect(inBacklog, findsNothing);
+        expect(offer, findsOneWidget);
+
+        helper.publish(snapshotJson());
+        await tester.pumpAndSettle();
+        expect(blockOn('window-right', devices), findsNothing);
+        expect(inBacklog, findsOneWidget);
+        expect(offer, findsOneWidget);
+        await opened.consoles.conductor.releaseAll();
+      });
+
+      testWidgets('the folded Backlog tall and then alone: over it', (
+        tester,
+      ) async {
+        const folded = ['block:todo'];
+        var layout = WindowLayout.initial.carriedToTab(devices, tracker);
+        for (final kind in WindowLayout.initial.blocksOf(tracker)) {
+          if (kind != backlog) layout = layout.carriedToLeft(kind);
+        }
+        final opened = await open(tester, layout: layout, folded: folded);
+        opened.window.setTall(tracker, backlog);
+        helper.publish(waited(folded: folded));
+        await tester.pumpAndSettle();
+        expect(opened.window.layout.blocksOf(tracker), {backlog, devices});
+        expect(inBacklog, findsOneWidget);
+        expect(offer, findsOneWidget);
+
+        helper.publish(
+          snapshotJson(settings: settingsJson(compactFolded: folded)),
+        );
+        await tester.pumpAndSettle();
+        expect(inBacklog, findsNothing);
+        expect(offer, findsOneWidget);
+        await opened.consoles.conductor.releaseAll();
+      });
+    });
+
+    // Its own word builds it: the device queues above, gone.
+    testWidgets('over the blocks no other word of the helper builds it', (
+      tester,
+    ) async {
+      final opened = await open(tester, folded: ['block:todo']);
+      expect(offer, findsOneWidget);
+      final rebuilds = Rebuilds.watch();
+      var told = 0;
+      void count() => told++;
+      opened.controller.addListener(count);
+      addTearDown(() => opened.controller.removeListener(count));
+      final later = DateTime.parse(fixedCapturedAt)
+          .add(const Duration(seconds: 5))
+          .toIso8601String();
+      helper.publish(
+        snapshotJson(
+          capturedAt: later,
+          settings: settingsJson(compactFolded: ['block:todo']),
+          topConsumers: [topConsumerJson()],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(told, greaterThan(0));
+      expect(rebuilds[GitIgnoreLine], 0);
+      expect(offer, findsOneWidget);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('no git, no offer', (tester) async {
+      final opened = await open(tester, folded: ['block:todo'], git: false);
+      expect(find.byType(TrackerTabOffer), findsNothing);
+      expect(offer, findsNothing);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('over the blocks it writes the line and goes', (tester) async {
+      final opened = await open(tester, folded: ['block:todo']);
+      said = '!! .tracker/\n';
+      await tester.tap(find.byKey(const Key('git-ignore-add')));
+      await settleIo(tester, () => offer.evaluate().isEmpty);
+      await tester.pumpAndSettle();
+      expect(File('$project/.gitignore').readAsStringSync(), '/.tracker\n');
+      opened.window.setBlockShut(backlog, shut: false);
+      await tester.pumpAndSettle();
+      expect(offer, findsNothing);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('over the blocks it says a file that could not be written', (
+      tester,
+    ) async {
+      Directory('$project/.gitignore').createSync();
+      final opened = await open(tester, folded: ['block:todo']);
+      final failed = find.text('.gitignore could not be written for .tracker');
+      await tester.tap(find.byKey(const Key('git-ignore-add')));
+      await settleIo(tester, () => failed.evaluate().isNotEmpty);
+      expect(failed, findsOneWidget);
+      expect(inBacklog, findsNothing);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('«Don\'t offer» takes it from both places', (tester) async {
+      final opened = await open(tester, folded: ['block:todo']);
+      await tester.tap(find.byKey(const Key('git-ignore-dismiss')));
+      await tester.pumpAndSettle();
+      expect(offer, findsNothing);
+      opened.window.setBlockShut(backlog, shut: false);
+      await tester.pumpAndSettle();
+      expect(offer, findsNothing);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('no tracker, no offer', (tester) async {
+      final opened = await open(tester, folded: ['block:todo'], made: false);
+      expect(find.byType(TrackerTabOffer), findsOneWidget);
+      expect(offer, findsNothing);
+      await opened.consoles.conductor.releaseAll();
+    });
+
+    testWidgets('.tracker ignored already, no offer', (tester) async {
+      said = '!! .tracker/\n';
+      final opened = await open(tester, folded: ['block:todo']);
+      expect(offer, findsNothing);
+      await opened.consoles.conductor.releaseAll();
+    });
   });
 
   /// «тоже самое надо сделать с вкладкой Git» (the owner, 2026-12-27, task

@@ -302,7 +302,7 @@ final class RuleEngineTests: XCTestCase {
                 AgentRuleInput(
                     targetIdentity: "agent-a",
                     cpuCores: CoreEquivalents(cores: 0),
-                    identicalDescendantCount: 21
+                    identicalDescendantCount: 61
                 )
             ]),
             at: base
@@ -312,12 +312,12 @@ final class RuleEngineTests: XCTestCase {
                 AgentRuleInput(
                     targetIdentity: "agent-a",
                     cpuCores: CoreEquivalents(cores: 0),
-                    identicalDescendantCount: 22
+                    identicalDescendantCount: 62
                 ),
                 AgentRuleInput(
                     targetIdentity: "agent-b",
                     cpuCores: CoreEquivalents(cores: 0),
-                    identicalDescendantCount: 21
+                    identicalDescendantCount: 61
                 ),
             ]),
             at: base.addingTimeInterval(1)
@@ -468,7 +468,7 @@ final class RuleEngineTests: XCTestCase {
                 AgentRuleInput(
                     targetIdentity: "agent-a",
                     cpuCores: CoreEquivalents(cores: 0),
-                    identicalDescendantCount: 21
+                    identicalDescendantCount: 61
                 ),
             ]),
             at: base.addingTimeInterval(20)
@@ -484,7 +484,7 @@ final class RuleEngineTests: XCTestCase {
                 AgentRuleInput(
                     targetIdentity: "agent-b",
                     cpuCores: CoreEquivalents(cores: 0),
-                    identicalDescendantCount: 21
+                    identicalDescendantCount: 61
                 ),
             ]),
             at: base.addingTimeInterval(10)
@@ -501,7 +501,7 @@ final class RuleEngineTests: XCTestCase {
         let present = AgentRuleInput(
             targetIdentity: "agent-a",
             cpuCores: CoreEquivalents(cores: 0),
-            identicalDescendantCount: 21
+            identicalDescendantCount: 61
         )
 
         XCTAssertEqual(engine.evaluate(

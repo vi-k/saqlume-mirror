@@ -17,7 +17,7 @@ import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/conversation_offers.dart';
 import 'package:saqlume/console/conversation_prompt.dart';
 import 'package:saqlume/console/conversation_view.dart'
-    show WindowWays, conversationPage;
+    show ConversationView, WindowWays, conversationPage;
 import 'package:saqlume/console/drawer_colour.dart' show historyPaint;
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/field_choice.dart';
@@ -219,32 +219,17 @@ void main() {
     );
   });
 
-  // «у сводки цвет нижней черты сделай, как сейчас линия фильтров» (the
-  // owner, 2026-11-28); History's line's before, from «разделитель между
-  // сводкой и беседой цвета беседы» (2026-11-27), and the tasks' before
-  // that. On the header's ground, where the filters stand on it from
-  // «вкладки Фильтров перенеси в шапку отдельной строкой» (the owner's
-  // task 74, 2026-12-04): the filter chosen and the rule one colour.
-  testWidgets('the rule between the summary and the page is as quiet as '
-      'the filters\' line, the chosen filter\'s on the header', (tester) async {
+  // «сделай полосу яркой. такой же как полоса у сводки» (the owner,
+  // 2026-12-30, task 629): the line under the plates is dragged. It was as
+  // quiet as the filter chosen, «у сводки цвет нижней черты сделай, как
+  // сейчас линия фильтров» (2026-11-28), till then.
+  testWidgets('the line under the plates is as bright as the one under the '
+      'summary', (tester) async {
     await show(tester, place: const HistoryDrawerPlace(full: true));
     final slot = tester.widget<HistorySlot>(find.byType(HistorySlot));
-    final colours = drawerLineColours(Brightness.light, historyPaint);
+    expect(slot.rule, drawerLineColours(Brightness.light, historyPaint).line);
     expect(
-      slot.rule,
-      DrawerChoice.lineOf(colours, panelGround(Brightness.light)),
-    );
-    expect(slot.rule, isNot(colours.line));
-    // The filter chosen, «Всё», on the header's ground, the rule's colour.
-    expect(
-      tester
-          .widget<Container>(
-            find.descendant(
-              of: find.byKey(const Key('history-filter-all')),
-              matching: find.byType(Container),
-            ),
-          )
-          .color,
+      tester.widget<ConversationView>(find.byType(ConversationView)).edge,
       slot.rule,
     );
   });
@@ -3749,23 +3734,20 @@ void _filters() {
     expect(tester.getRect(filters).top, page.top);
   });
 
-  // The chosen one of a piece with the line they hang from, on the
-  // header's ground as the line is, not on the page's they hang over; in
-  // either theme: the dark one went unchecked (the review of the owner's
-  // task 225).
+  // Not on the page's ground they hang over; in either theme: the dark one
+  // went unchecked (the review of the owner's task 225).
   for (final brightness in Brightness.values) {
-    testWidgets('the chosen filter and the line under the header are one '
-        "colour, on the header's ground (${brightness.name})", (tester) async {
+    testWidgets("the filters are filled on the header's ground "
+        '(${brightness.name})', (tester) async {
       await show(
         tester,
         const HistoryDrawerPlace(full: true),
         brightness: brightness,
       );
-      final line = DrawerChoice.lineOf(
-        drawerLineColours(brightness, historyPaint),
+      final chosen = Color.alphaBlend(
+        drawerLineColours(brightness, historyPaint).fill,
         panelGround(brightness),
       );
-      expect(tester.widget<HistorySlot>(find.byType(HistorySlot)).rule, line);
       Color? fill(String filter) => tester
           .widget<Container>(
             find.descendant(
@@ -3774,12 +3756,12 @@ void _filters() {
             ),
           )
           .color;
-      expect(fill('all'), line);
+      expect(fill('all'), chosen);
       // The others' fill mixed into the header's ground: the chosen one's,
       // solid, takes nothing of it.
       expect(
         fill('tasks'),
-        Color.lerp(panelGround(brightness), line, DrawerChoice.paleFill),
+        Color.lerp(panelGround(brightness), chosen, DrawerChoice.paleFill),
       );
     });
   }

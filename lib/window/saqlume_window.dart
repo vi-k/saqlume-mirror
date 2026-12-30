@@ -75,13 +75,14 @@ import '../panel/blocks/agents_block.dart'
         panelLabel,
         sessionMark,
         showsInCentre;
-import '../panel/blocks/git_block.dart' show gitFolderOf;
+import '../panel/blocks/git_block.dart' show gitFolderOf, mainFilesBeside;
 import '../panel/blocks/queues_block.dart' show commandsWaitingIn;
 import '../panel/blocks/session_sections.dart';
 import '../panel/blocks/tracker_routine_block.dart'
     show routinesWaitingForOwner;
 import '../panel/compact_block.dart' show panelSidePadding, quietedFurther;
 import '../panel/compact_panel.dart';
+import '../panel/git_ignore_line.dart';
 import '../panel/panel_host.dart';
 import '../project/git_ignore_offers.dart';
 import '../project/git_presence.dart';
@@ -3079,6 +3080,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   Widget _importRefused(PanelTab tab) => ListenableBuilder(
     listenable: Listenable.merge([
       _tracker,
+      _git,
       widget.shownProject,
       widget.controller,
     ]),
@@ -3111,13 +3113,65 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     },
   );
 
-  /// Whether the Backlog shows its rows on [tab].
+  /// Over the blocks of [tab], the Tracker or the Routines, the offer to put
+  /// the project's `.tracker` in `.gitignore`, when the Backlog does not make
+  /// it there ([_backlogOpen]): a project new to the window has the Backlog
+  /// as the fold of the builds before left it, and folded it hid the offer
+  /// (task 631).
+  Widget _ignoreOffer(PanelTab tab) => ListenableBuilder(
+    listenable: Listenable.merge([widget.gitIgnore, _git, widget.shownProject]),
+    // The answer alone is selected of the controller, and asked at its every
+    // word: that asks git again too, once its answer is old.
+    builder: (context, _) => AppScope.over(
+      widget.controller,
+      builder: (context) => AppSelector(
+        select: (_) => _ignoreOffered(tab),
+        builder: (context, folder) => folder == null
+            ? const SizedBox.shrink()
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  panelSidePadding,
+                  10,
+                  panelSidePadding,
+                  0,
+                ),
+                child: GitIgnoreLine(ignore: widget.gitIgnore, path: folder),
+              ),
+      ),
+    ),
+  );
+
+  /// The `.tracker` folder [_ignoreOffer] speaks of over [tab]; null for no
+  /// offer there.
+  String? _ignoreOffered(PanelTab tab) {
+    final project = widget.shownProject.project;
+    final layout = widget.window.layout;
+    if (project == null ||
+        layout.missing.contains(TabNeed.tracker) ||
+        _backlogOpen(layout, tab)) {
+      return null;
+    }
+    final folder = '${projectOf(project)}/.tracker';
+    return widget.gitIgnore.offers(folder) ? folder : null;
+  }
+
+  /// Whether the Backlog shows its rows on [tab], as the panel draws it
+  /// there: a block named tall that has nothing to show now takes no room
+  /// ([tallShown]).
   bool _backlogOpen(WindowLayout layout, PanelTab tab) {
     const backlog = CompactBlockKind.trackerBacklog;
     final blocks = layout.blocksOf(tab);
     if (!blocks.contains(backlog)) return false;
-    final tall = layout.tallOn(tab);
-    return tall != null && blocks.length > 1 && blocks.contains(tall)
+    final mainBeside =
+        blocks.contains(CompactBlockKind.mainFiles) &&
+        mainFilesBeside(_git, widget.shownProject, widget.controller);
+    final tall = tallShown(
+      layout.tallOn(tab),
+      blocks,
+      shows: (kind) =>
+          blockShows(widget.controller, kind, mainBeside: mainBeside),
+    );
+    return tall != null
         ? tall == backlog
         : !blockLeftFolded(widget.controller, widget.window, backlog);
   }
@@ -4417,8 +4471,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (memory.tab == PanelTab.health) ?_oldVersions(),
-                      if (memory.tab.need == TabNeed.tracker)
+                      if (memory.tab.need == TabNeed.tracker) ...[
                         _importRefused(memory.tab),
+                        _ignoreOffer(memory.tab),
+                      ],
                       Expanded(
                         child: switch (memory.tab) {
                           PanelTab.changes => _changesList(),

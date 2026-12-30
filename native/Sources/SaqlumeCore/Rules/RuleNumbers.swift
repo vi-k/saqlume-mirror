@@ -165,11 +165,11 @@ enum RuleNumbers {
         "How long they have to keep appearing before the alert.")
 
     static let copiesOpen = RuleNumber(
-        "identical_descendants", .opensAt, .processes, 2...1_000, (40, 20, 10),
-        "How many copies of one program an agent has to run at once for the alert.")
+        "identical_descendants", .opensAt, .processes, 2...1_000, (80, 60, 20),
+        "How many processes of one name an agent has to run at once for the alert; scripts of one shell count together.")
     static let copiesClose = RuleNumber(
-        "identical_descendants", .closesAt, .processes, 1...999, (20, 10, 5),
-        "How many copies of one program an agent may still run when the alert ends.")
+        "identical_descendants", .closesAt, .processes, 1...999, (40, 30, 10),
+        "How many processes of one name an agent may still run when the alert ends.")
     static let copiesHold = RuleNumber(
         "identical_descendants", .holdsFor, .minutes, 1...60, (5, 5, 5),
         "How long it has to run that many before the alert.")

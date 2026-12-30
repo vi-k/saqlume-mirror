@@ -575,13 +575,12 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
                 )
               : null,
           offers: full ? _offers(context) : null,
-          // As quiet as the filters' line: «у сводки цвет нижней черты
-          // сделай, как сейчас линия фильтров» (the owner, 2026-11-28); in
-          // History's line's colour from «разделитель между сводкой
-          // и беседой цвета беседы» (2026-11-27), the tasks' before. The
-          // ground of the filter chosen, which hangs from it over the page
-          // ([_filters]): on the plates' ground.
-          rule: DrawerChoice.lineOf(_colours(context), panelGround(brightness)),
+          // The line under the summary's, stuck over the page: «сделай полосу
+          // яркой. такой же как полоса у сводки» (the owner, 2026-12-30, task
+          // 629), for it is dragged. As quiet as the filter chosen from
+          // «у сводки цвет нижней черты сделай, как сейчас линия фильтров»
+          // (2026-11-28) till then.
+          rule: _colours(context).line,
           // The console's, either page's: «фон у истории сделай таким же,
           // как у консоли» (the owner, 2026-11-26).
           ground: consoleTheme(brightness).background,

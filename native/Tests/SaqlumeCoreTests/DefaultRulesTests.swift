@@ -136,7 +136,7 @@ final class DefaultRulesTests: XCTestCase {
                         agents: [AgentRuleInput(
                             targetIdentity: "agent-a",
                             cpuCores: CoreEquivalents(cores: 0),
-                            identicalDescendantCount: 20
+                            identicalDescendantCount: 60
                         )]
                     )
                 },
@@ -146,7 +146,7 @@ final class DefaultRulesTests: XCTestCase {
                         agents: [AgentRuleInput(
                             targetIdentity: "agent-a",
                             cpuCores: CoreEquivalents(cores: 0),
-                            identicalDescendantCount: 21
+                            identicalDescendantCount: 61
                         )]
                     )
                 }
@@ -432,7 +432,7 @@ final class DefaultRulesTests: XCTestCase {
                 agents: [AgentRuleInput(
                     targetIdentity: "agent-a",
                     cpuCores: CoreEquivalents(cores: 1.5),
-                    identicalDescendantCount: 21,
+                    identicalDescendantCount: 61,
                     hookProgress: HookProgressEvidence(
                         lastProgressAt: base.addingTimeInterval(-600),
                         observedAt: date
@@ -1061,7 +1061,7 @@ final class DefaultRulesTests: XCTestCase {
         let agent = AgentRuleInput(
             targetIdentity: "agent-a",
             cpuCores: CoreEquivalents(cores: 2),
-            identicalDescendantCount: 30,
+            identicalDescendantCount: 70,
             hookProgress: HookProgressEvidence(
                 lastProgressAt: date.addingTimeInterval(-1_200),
                 observedAt: date

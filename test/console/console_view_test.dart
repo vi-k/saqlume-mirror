@@ -47,7 +47,7 @@ import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/shell_view.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/conversation.dart'
-    show conversationEntriesFromJson;
+    show ConversationEntry, ConversationEntryKind, conversationEntriesFromJson;
 import 'package:saqlume/core/model/pending_picker.dart';
 import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/core/platform/places.dart';
@@ -191,6 +191,9 @@ final class _Rig {
   String? historyText;
   MdGridChosen? historyChosen;
 
+  /// The whole of History's page, in place of the stand-in.
+  Widget? historyPage;
+
   /// A terminal codex runs in, shown in place of the conductor's console
   /// ([ShellView]).
   ShellTerminal? codex;
@@ -281,6 +284,7 @@ final class _Rig {
               ? SizedBox.expand(
                   key: const Key('fake-history-page'),
                   child: switch (historyText) {
+                    _ when historyPage != null => historyPage,
                     final text? => MdGridView(
                       text: text,
                       look: MdLook.text,
@@ -4826,6 +4830,46 @@ void main() {
         expect(heightOf(tester), moreOrLessEquals(60, epsilon: row / 2));
       });
 
+      testWidgets('dragged down with the plates whole, it does not move, and '
+          'the height kept stays', (tester) async {
+        final plates = _Plates(100);
+        final rig = await rigOf(tester, plates, lines: 8);
+        final row = consoleCell().height;
+        await drag(tester, 76);
+        expect(heightOf(tester), 100);
+        expect(rig.headerLines.value, 8);
+        plates.height = 1000;
+        await tester.pump();
+        expect(heightOf(tester), moreOrLessEquals(8 * row));
+
+        // Nor is one kept where none was.
+        rig.headerLines.value = null;
+        plates.height = 100;
+        await tester.pump();
+        await drag(tester, 300);
+        expect(rig.headerLines.value, isNull);
+      });
+
+      // A row of a type of 32 points is a plate, of 13 half of one.
+      testWidgets('a height kept in a larger type is one plate at least', (
+        tester,
+      ) async {
+        final rig = await rigOf(tester, _Plates(1000), lines: 1);
+        rig.headersBeside = [1];
+        expect(consoleCell().height, lessThan(34));
+        expect(heightOf(tester), 34);
+        final gesture = await press(tester);
+        await gesture.moveBy(const Offset(0, 10));
+        await gesture.moveBy(const Offset(0, 90));
+        await tester.pump();
+        expect(
+          tester.getRect(guides).top - tester.getRect(over).top,
+          moreOrLessEquals(34),
+        );
+        await gesture.up();
+        await tester.pump();
+      });
+
       testWidgets('a press does nothing, and two give the plates the height '
           'they need', (tester) async {
         final rig = await rigOf(tester, _Plates(1000), lines: 8);
@@ -4929,6 +4973,250 @@ void main() {
         await pad.panZoomEnd();
         await tester.pump();
         expect(rig.headerLines.value, isNull);
+      });
+
+      // «за любую из двух полос» (the owner, 2026-12-30).
+      group('and the one under the summary', () {
+        final below = find.byKey(const ValueKey('conversation-pins-rule'));
+        final belowGrip = find.byKey(const ValueKey('conversation-pins-grip'));
+        final pins = find.byKey(const ValueKey('conversation-pins'));
+        final grid = find.byType(MdGridView);
+
+        /// Prompts of many answers and of few by turns: at each height of
+        /// the page another number of rows is stuck over it.
+        final said = [
+          for (var i = 0; i < 40; i++) ...[
+            ConversationEntry(
+              kind: ConversationEntryKind.prompt,
+              text: 'промпт $i',
+              at: DateTime.utc(2026, 12, 30, 8, i),
+            ),
+            if (i.isEven)
+              ConversationEntry(
+                kind: ConversationEntryKind.task,
+                text: 'задача $i',
+                at: DateTime.utc(2026, 12, 30, 8, i),
+              ),
+            for (var each = 0; each < i % 3 + 1; each++)
+              ConversationEntry(
+                kind: ConversationEntryKind.answer,
+                text: 'ответ $i $each',
+                at: DateTime.utc(2026, 12, 30, 8, i),
+              ),
+          ],
+        ];
+
+        Future<_Rig> talkOf(
+          WidgetTester tester,
+          _Plates plates, {
+          int? lines,
+        }) async {
+          final rig = await rigOf(tester, plates, lines: lines);
+          rig.historyPage = ConversationView(
+            session: AgentSession.fromJson({
+              ...agentSessionJson(name: 'panel', jobId: 'aaaaaaaa'),
+              'conversation': {'key': 'claude:header', 'length': said.length},
+            }),
+            read: (_) async => said,
+            links: rig.links,
+          );
+          await rig.pump(tester, size: size);
+          for (var i = 0; i < 6; i++) {
+            await tester.pump(Duration.zero);
+          }
+          return rig;
+        }
+
+        Future<TestGesture> pressBelow(WidgetTester tester) async {
+          final gesture = await tester.startGesture(
+            tester.getCenter(below),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+          return gesture;
+        }
+
+        testWidgets('dragged, it goes with the plates\' line, the rows over '
+            'it held till it is let go', (tester) async {
+          final rig = await talkOf(tester, _Plates(1000), lines: 8);
+          final row = consoleCell().height;
+          final from = tester.getRect(rule).top;
+          final tall = tester.getSize(pins).height;
+          final gesture = await pressBelow(tester);
+          await gesture.moveBy(const Offset(0, 4));
+          final talls = <double>{};
+          for (var moved = 4.0; moved < 200; moved += 7) {
+            await gesture.moveBy(const Offset(0, 7));
+            await tester.pump();
+            await tester.pump();
+            talls.add(tester.getSize(pins).height);
+            expect(
+              tester.getRect(below).top - tester.getRect(rule).top,
+              moreOrLessEquals(tall, epsilon: 0.01),
+              reason: 'as far under the plates as it was',
+            );
+          }
+          expect(talls, {tall});
+          final by = tester.getRect(rule).top - from;
+          expect(by, moreOrLessEquals(200, epsilon: row));
+          await gesture.up();
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+          expect(rig.headerLines.value, (heightOf(tester) / row).round());
+          expect(tester.getRect(rule).top - from, moreOrLessEquals(by));
+          expect(tester.takeException(), isNull);
+        });
+
+        for (final finding in [false, true]) {
+          testWidgets('brought to a faint line, it gives the plates the height '
+              'they have in that session'
+              '${finding ? ', the find bar open' : ''}', (tester) async {
+            final rig = await talkOf(tester, _Plates(1000), lines: 8);
+            if (finding) {
+              tester.state<MdGridViewState>(grid).openFind();
+              for (var i = 0; i < 4; i++) {
+                await tester.pump();
+              }
+            }
+            rig.headersBeside = [14];
+            final gesture = await pressBelow(tester);
+            await gesture.moveBy(const Offset(0, 10));
+            await tester.pump();
+            final guide = tester.getRect(guides).top;
+            await gesture.moveBy(Offset(0, guide - tester.getRect(below).top));
+            await tester.pump();
+            await tester.pump();
+            expect(tester.getRect(guides).top, moreOrLessEquals(guide));
+            expect(
+              tester.getRect(below).top,
+              moreOrLessEquals(guide, epsilon: 0.01),
+            );
+            await gesture.up();
+            await tester.pump();
+            expect(rig.headerLines.value, 14);
+          });
+        }
+
+        testWidgets('let go, the rows are those of the page under it', (
+          tester,
+        ) async {
+          final rig = await talkOf(tester, _Plates(1000), lines: 8);
+          final row = consoleCell().height;
+          String rows() => [
+            for (final text in tester.widgetList<Text>(
+              find.descendant(of: pins, matching: find.byType(Text)),
+            ))
+              text.data ?? text.textSpan!.toPlainText(),
+          ].join('|');
+          final before = rows();
+          final gesture = await pressBelow(tester);
+          await gesture.moveBy(const Offset(0, 10));
+          await gesture.moveBy(Offset(0, 9 * row - 10));
+          await tester.pump();
+          await tester.pump();
+          expect(rows(), before);
+          await gesture.up();
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+          final after = rows();
+          expect(after, isNot(before));
+          // As a page never dragged has them at that height.
+          rig.headerLines.value = 8;
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+          expect(rows(), before);
+        });
+
+        testWidgets('two presses of it give the plates the height they need, '
+            'and one brings no entry', (tester) async {
+          final rig = await talkOf(tester, _Plates(1000), lines: 8);
+          final at = tester.state<MdGridViewState>(grid).map(const [])!.top;
+          await tester.tap(belowGrip, kind: PointerDeviceKind.mouse);
+          await tester.pump(const Duration(seconds: 1));
+          expect(tester.state<MdGridViewState>(grid).map(const [])!.top, at);
+          expect(rig.headerLines.value, 8);
+
+          await tester.tap(belowGrip, kind: PointerDeviceKind.mouse);
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.tap(belowGrip, kind: PointerDeviceKind.mouse);
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(rig.headerLines.value, isNull);
+        });
+
+        testWidgets('it ends at the rule, and the row over it is pressed as '
+            'before', (tester) async {
+          await talkOf(tester, _Plates(1000), lines: 8);
+          final line = tester.getRect(below);
+          final held = tester.getRect(belowGrip);
+          expect(held.bottom, line.bottom);
+          expect(held.height, lessThan(consoleCell().height / 2));
+          expect(held.width, line.width);
+          // A wheel over it scrolls the page.
+          final before = tester.state<MdGridViewState>(grid).map(const [])!.top;
+          final mouse = TestPointer(1, PointerDeviceKind.mouse)
+            ..hover(held.center);
+          await tester.sendEventToBinding(mouse.scroll(const Offset(0, -60)));
+          await tester.pump();
+          expect(
+            tester.state<MdGridViewState>(grid).map(const [])!.top,
+            lessThan(before),
+          );
+        });
+
+        testWidgets('with no plates it is not taken hold of, and a drag its '
+            'page went under is over', (tester) async {
+          final plates = _Plates(1000);
+          final rig = await talkOf(tester, plates, lines: 8);
+          rig.headersBeside = [6];
+          final gesture = await pressBelow(tester);
+          await gesture.moveBy(const Offset(0, 10));
+          await gesture.moveBy(const Offset(0, 40));
+          await tester.pump();
+          expect(guides, findsOneWidget);
+          final talk = rig.historyPage;
+          rig.historyPage = null;
+          await rig.pump(tester, size: size);
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+          expect(guides, findsNothing);
+          expect(rig.headerLines.value, 8);
+          await gesture.up();
+
+          rig.historyPage = talk;
+          await rig.pump(tester, size: size);
+          for (var i = 0; i < 6; i++) {
+            await tester.pump(Duration.zero);
+          }
+          expect(belowGrip, findsOneWidget);
+          plates.height = 0;
+          await tester.pump();
+          await tester.pump();
+          expect(below, findsOneWidget);
+          expect(belowGrip, findsNothing);
+        });
+
+        testWidgets('the plates gone while it is dragged, its rows follow the '
+            'page again', (tester) async {
+          final plates = _Plates(1000);
+          await talkOf(tester, plates, lines: 8);
+          final gesture = await pressBelow(tester);
+          await gesture.moveBy(const Offset(0, 10));
+          await gesture.moveBy(const Offset(0, 40));
+          await tester.pump();
+          plates.height = 0;
+          await tester.pump();
+          await tester.pump();
+          await gesture.up();
+          expect(tester.takeException(), isNull);
+          tester.state<MdGridViewState>(grid).scrollTo(0);
+          for (var i = 0; i < 4; i++) {
+            await tester.pump(Duration.zero);
+          }
+          expect(pins, findsNothing, reason: 'none at its start');
+        });
       });
     });
 

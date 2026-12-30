@@ -88,11 +88,14 @@ final class OutsideCommand implements OutsideAsking {
 
   static const _first = r'echo $$ >&2; exec /bin/sh -c "$1" </dev/null';
 
-  /// Without `2>/dev/null` the shell would add `[1]+  Done(1) …` after the
-  /// command's own last line.
+  /// What the shell says of itself goes nowhere, the command alone has the
+  /// pipe: `[1]+  Done(1) …` would come after the command's own last line, and
+  /// `child setpgid (…): Operation not permitted`, which bash says once in some
+  /// two hundred starts on a busy Mac, before the group's number, which was
+  /// then not known, and the command outlived its stop (task 629).
   static const _grouped =
-      "set -m; /bin/sh -c '$_first' "
-      r'saqlume "$1" & wait $! 2>/dev/null';
+      "exec 3>&2 2>/dev/null; set -m; /bin/sh -c '$_first' "
+      r'saqlume "$1" 2>&3 3>&- & exec 3>&-; wait $!';
 
   static const answersIn = Duration(seconds: 20);
   static const maximumOutput = 256 * 1024;

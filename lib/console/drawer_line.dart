@@ -631,19 +631,8 @@ final class DrawerChoice extends StatefulWidget {
   final String name;
   final DrawerLineColours colours;
 
-  /// A quiet line in [colours] on [ground]: the chosen choice's ground, as
-  /// the line their own over the choices was, «линию над фильтрами сделай
-  /// тусклее, как фон выделенной вкладки» (the owner, 2026-11-26), until
-  /// «переверни кнопки фильтров, нижнюю линию убери» (2026-11-28) stood them
-  /// on the strip's line; the line under History's header, which they hang
-  /// from since the owner's task 225.
-  static Color lineOf(DrawerLineColours colours, Color ground) =>
-      Color.alphaBlend(colours.fill, ground.withValues(alpha: 1));
-
-  /// The ground their fill is mixed into: History's header's, the line's
-  /// they hang from ([lineOf]), so that the chosen one is of a piece with
-  /// it. Not the page's they hang over: the chosen one would part from the
-  /// line by a shade.
+  /// The ground their fill is mixed into: History's header's, not the page's
+  /// they hang over.
   final Color ground;
 
   /// Each choice's key and word, in their order along the line.

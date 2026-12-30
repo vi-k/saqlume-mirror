@@ -67,6 +67,9 @@ typedef WindowCase = ({
 /// that finds no git and watches no folder unless the case answers for it
 /// ([fakeGitWatch]).
 ///
+/// [gitIgnore] is what git says of the project's `.tracker`: nothing unless
+/// the case hands one in, which goes with the window.
+///
 /// The case's `shownProject` is what the console in the centre told the
 /// panel ([ShownProject]).
 Future<WindowCase> openWindow(
@@ -95,6 +98,7 @@ Future<WindowCase> openWindow(
   GitPresence Function()? watchRepository,
   AgentVersions? agentVersions,
   TrackerSaving? trackerSaving,
+  GitIgnoreOffers? gitIgnore,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -129,8 +133,8 @@ Future<WindowCase> openWindow(
   addTearDown(shownProject.dispose);
   final watchedFiles = WatchedFiles();
   addTearDown(watchedFiles.dispose);
-  final gitIgnore = GitIgnoreOffers.off();
-  addTearDown(gitIgnore.dispose);
+  final ignore = gitIgnore ?? GitIgnoreOffers.off();
+  addTearDown(ignore.dispose);
   await tester.pumpWidget(
     SaqlumeApp(
       controller: controller,
@@ -140,7 +144,7 @@ Future<WindowCase> openWindow(
       bottoms: consoles.bottoms,
       shownProject: shownProject,
       watchedFiles: watchedFiles,
-      gitIgnore: gitIgnore,
+      gitIgnore: ignore,
       watchGit: watchGit ?? () => fakeGitWatch(),
       watchRepository: watchRepository ?? FoundRepository.new,
       launches: launching,

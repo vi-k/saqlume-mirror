@@ -7,25 +7,25 @@ import XCTest
 /// change it was to ship a build. They are named sets now; these cases hold the
 /// names to what they are supposed to mean.
 final class RuleSensitivityTests: XCTestCase {
-    func testMediumIsTheTuningTheMachineWasMeasuredAgainst() throws {
-        // `identical_descendants` opened above twenty and held above ten, measured
-        // on the owner's machine. Medium is that tuning and nothing else.
-        XCTAssertEqual(try descendants(count: 21, at: .medium), .triggered(.warning))
-        XCTAssertEqual(try descendants(count: 20, at: .medium), .clear)
-        XCTAssertEqual(
-            try descendants(count: 15, at: .medium, phase: .active),
-            .retained
-        )
+    /// The marks of `identical_descendants`, at each and one above it (#630).
+    func testACrowdOpensAboveItsMarkAndHoldsAboveTheOther() throws {
+        let marks: [(RuleSensitivity.Active, opens: Int, closes: Int)] = [(.low, 80, 40), (.medium, 60, 30), (.high, 20, 10)]
+        for (level, opens, closes) in marks {
+            XCTAssertEqual(try descendants(count: opens, at: level), .clear, "\(level)")
+            XCTAssertEqual(try descendants(count: opens + 1, at: level), .triggered(.warning), "\(level)")
+            XCTAssertEqual(try descendants(count: closes + 1, at: level, phase: .active), .retained, "\(level)")
+            XCTAssertEqual(try descendants(count: closes, at: level, phase: .active), .clear, "\(level)")
+        }
     }
 
-    func testHighFiresOnWhatMediumLetsPass() throws {
-        XCTAssertEqual(try descendants(count: 15, at: .medium), .clear)
-        XCTAssertEqual(try descendants(count: 15, at: .high), .triggered(.warning))
-    }
-
-    func testLowLetsPassWhatMediumFiresOn() throws {
-        XCTAssertEqual(try descendants(count: 25, at: .medium), .triggered(.warning))
-        XCTAssertEqual(try descendants(count: 25, at: .low), .clear)
+    /// Medium stands between ordinary work and a crowd worth a word. A full test
+    /// run, or a session with a file watcher for each of its worktrees, held 43
+    /// at most for five minutes (2026-12-27…30); three full runs at once made 81
+    /// and a script that started itself 900.
+    func testMediumPassesOrdinaryWorkAndCatchesACrowd() throws {
+        XCTAssertEqual(try descendants(count: 43, at: .medium), .clear)
+        XCTAssertEqual(try descendants(count: 81, at: .medium), .triggered(.warning))
+        XCTAssertEqual(try descendants(count: 900, at: .low), .triggered(.warning))
     }
 
     /// Every incident this rule produced lived five or six seconds and recovered
@@ -37,11 +37,11 @@ final class RuleSensitivityTests: XCTestCase {
         let engine = RuleEngine(rules: [DefaultRules.identicalDescendants])
 
         var transitions: [RuleTransition] = []
-        // Six seconds of forty copies, then quiet — the shape of every false
-        // alarm this rule has raised.
+        // Six seconds of eighty copies, then quiet — the shape of the first false
+        // alarms this rule raised.
         for step in 0..<2 {
             let at = base.addingTimeInterval(Double(step) * 5)
-            transitions += engine.evaluate(input: try input(at: at, descendants: 40), at: at)
+            transitions += engine.evaluate(input: try input(at: at, descendants: 80), at: at)
         }
         let quiet = base.addingTimeInterval(400)
         transitions += engine.evaluate(input: try input(at: quiet, descendants: 0), at: quiet)
@@ -201,16 +201,16 @@ final class RuleSensitivityTests: XCTestCase {
         let date = Date(timeIntervalSince1970: 1_777_000_000)
         let engine = RuleEngine(rules: [DefaultRules.identicalDescendants])
 
-        // Fifteen is quiet at medium and loud at high.
+        // Twenty-five is quiet at medium and loud at high.
         XCTAssertEqual(
-            try open(on: engine, descendants: 15, from: date),
+            try open(on: engine, descendants: 25, from: date),
             []
         )
         let high = RuleEngine(rules: [DefaultRules.identicalDescendants])
         XCTAssertEqual(
             try open(
                 on: high,
-                descendants: 15,
+                descendants: 25,
                 from: date,
                 sensitivities: ["identical_descendants": .high]
             ).map(\.kind),
@@ -262,7 +262,7 @@ final class RuleSensitivityTests: XCTestCase {
         from base: Date = Date(timeIntervalSince1970: 1_777_000_000),
         sensitivities: [String: RuleSensitivity] = [:]
     ) throws -> [RuleTransition] {
-        try open(on: engine, descendants: 40, from: base, sensitivities: sensitivities)
+        try open(on: engine, descendants: 80, from: base, sensitivities: sensitivities)
     }
 
     private func open(
@@ -303,7 +303,7 @@ final class RuleSensitivityTests: XCTestCase {
         at date: Date,
         sensitivities: [String: RuleSensitivity] = [:]
     ) throws -> RuleInput {
-        try input(at: date, descendants: 40, sensitivities: sensitivities)
+        try input(at: date, descendants: 80, sensitivities: sensitivities)
     }
 
     private func input(
@@ -340,16 +340,16 @@ final class RuleSensitivityTests: XCTestCase {
         let medium = DefaultRules.identicalDescendants.thresholds(.medium, RuleSettings(Settings(sleepMode: .off)))
 
         XCTAssertEqual(medium, [
-            RuleThreshold(role: .opens, unit: .count, number: 20),
-            RuleThreshold(role: .staysOpen, unit: .count, number: 10),
+            RuleThreshold(role: .opens, unit: .count, number: 60),
+            RuleThreshold(role: .staysOpen, unit: .count, number: 30),
         ])
         // And they move with the setting, which is the whole reason they are not
         // written into the panel.
         XCTAssertEqual(
             DefaultRules.identicalDescendants.thresholds(.high, RuleSettings(Settings(sleepMode: .off))),
             [
-                RuleThreshold(role: .opens, unit: .count, number: 10),
-                RuleThreshold(role: .staysOpen, unit: .count, number: 5),
+                RuleThreshold(role: .opens, unit: .count, number: 20),
+                RuleThreshold(role: .staysOpen, unit: .count, number: 10),
             ]
         )
     }
@@ -422,7 +422,7 @@ final class RuleSensitivityTests: XCTestCase {
         let described = engine.descriptions(settings: RuleSettings(settings))
 
         let descendants = described.first { $0.id == "identical_descendants" }
-        XCTAssertEqual(descendants?.thresholds.first?.number, 10)
+        XCTAssertEqual(descendants?.thresholds.first?.number, 20)
         // A rule that is off is measuring by nothing, and says so rather than
         // reporting numbers it is not using.
         let off = engine.descriptions(settings: RuleSettings(Settings(

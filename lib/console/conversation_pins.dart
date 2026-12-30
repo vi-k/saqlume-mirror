@@ -10,6 +10,7 @@ import '../markdown/md_doc.dart' show MdFrame, MdNumberLinks;
 import '../markdown/md_glyphs.dart' show MdFrameInks, MdPaint, timeColour;
 import 'console_link.dart';
 import 'console_palette.dart';
+import 'header_line.dart';
 import 'marked_words.dart';
 import 'session_words.dart' show HeldTasks;
 import 'words_selection.dart';
@@ -399,6 +400,7 @@ final class ConversationPins extends StatelessWidget {
     required this.onMove,
     required this.onUp,
     required this.onCancel,
+    this.hold,
   });
 
   /// How thick the rule under the header stands.
@@ -429,6 +431,9 @@ final class ConversationPins extends StatelessWidget {
   final ValueChanged<PointerMoveEvent> onMove;
   final void Function(int row, PointerUpEvent event) onUp;
   final VoidCallback onCancel;
+
+  /// What a drag of the rule does; none, it is not taken hold of.
+  final HeaderLineHold? hold;
 
   @override
   Widget build(BuildContext context) {
@@ -462,7 +467,7 @@ final class ConversationPins extends StatelessWidget {
         ),
       ],
     );
-    return ChosenWords(
+    final said = ChosenWords(
       key: const ValueKey('conversation-pins'),
       selection: selection,
       // Its words, not [words]: that is another with each entry the agent
@@ -472,6 +477,23 @@ final class ConversationPins extends StatelessWidget {
           '${words.pinOf(row).name} ${words.wordsOf(row).text}',
       ].join('\n'),
       child: column,
+    );
+    return Stack(
+      children: [
+        said,
+        // Over the words and not among them: its drag chooses none.
+        if (hold case final hold?)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: HeaderLineGrip.reach,
+            child: HeaderLineGrip(
+              key: const ValueKey('conversation-pins-grip'),
+              hold: hold,
+            ),
+          ),
+      ],
     );
   }
 

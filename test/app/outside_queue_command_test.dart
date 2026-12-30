@@ -55,6 +55,60 @@ void main() {
     });
   }
 
+  // bash says «child setpgid (…): Operation not permitted» before the group's
+  // number once in some two hundred starts on a busy Mac: the number was then
+  // taken for the command's own words, and the stop reached the shell alone
+  // (task 629).
+  test(
+    'what the shell says of itself hides neither the number nor the '
+    'command from a stop',
+    () async {
+      OutsideCommand loud(String line) => OutsideCommand.start(
+        line,
+        environment: {'PATH': '/usr/bin:/bin'},
+        folder: folder.path,
+        mercy: const Duration(milliseconds: 400),
+        drain: const Duration(milliseconds: 300),
+        linux: false,
+        spawn:
+            (
+              program,
+              arguments, {
+              required workingDirectory,
+              required environment,
+            }) {
+              final [flag, script, ...rest] = arguments;
+              expect(script, contains('set -m;'));
+              return spawnRun(
+                program,
+                [
+                  flag,
+                  script.replaceFirst(
+                    'set -m;',
+                    'set -m; echo child setpgid >&2;',
+                  ),
+                  ...rest,
+                ],
+                workingDirectory: workingDirectory,
+                environment: environment,
+              );
+            },
+      );
+      final said = await loud('exit 1').said as OutsideEnded;
+      expect(said.code, 1);
+      expect(said.trouble, isNull);
+
+      final sleeping = mark();
+      final command = loud('sleep $sleeping; echo');
+      while (!await lives('sleep $sleeping')) {}
+      await command.stop();
+      await command.gone;
+      expect(await lives('sleep $sleeping'), isFalse);
+    },
+    testOn: 'mac-os',
+    tags: 'macos',
+  );
+
   // Linux starts it by `setsid`, which this Mac has not: without it the
   // command is the process itself all the same, and its signal comes bare.
   test('a signal is told by the same code on Linux', () async {
