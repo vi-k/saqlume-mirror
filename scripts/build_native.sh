@@ -55,6 +55,10 @@ BIN_DIR="$("${SWIFT_BUILD[@]}" --show-bin-path)"
 # «Tools → Claude and Codex Versions…» runs it in a terminal of the window, and
 # the skill whats-new runs the same copy: one script, wherever the app is.
 /usr/bin/install -m 755 "${SRCROOT}/../scripts/agent-versions.sh" "${CONTENTS_DIR}/Resources/agent-versions.sh"
+# The help on saqlume an agent answers by (task 624): the helper cuts it into
+# topics and reads it from here.
+/usr/bin/install -d -m 755 "${CONTENTS_DIR}/Resources/help"
+/usr/bin/install -m 644 "${SRCROOT}/../README.md" "${SRCROOT}/../README.ru.md" "${CONTENTS_DIR}/Resources/help/"
 
 chmod 755 "${CONTENTS_DIR}/MacOS/SaqlumeHelper" "${CONTENTS_DIR}/Resources/bin/saqlume-hook" \
   "${CONTENTS_DIR}/Resources/bin/saqlume-mcp" "${CONTENTS_DIR}/Resources/bin/saqlume-run"

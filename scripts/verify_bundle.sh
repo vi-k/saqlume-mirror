@@ -89,7 +89,11 @@ AGENT="${BUNDLE}/Contents/Library/LaunchAgents/com.saqlume.Saqlume.helper.plist"
 # without this one promises a closed-lid hold the receiver has no way to make
 # firm.
 GRANT="${BUNDLE}/Contents/Resources/install-lid-grant.sh"
-for required in "${MAIN}" "${HELPER}" "${HOOK}" "${MCP}" "${RUN}" "${AGENT}" "${GRANT}"; do
+# Without these an agent asked what saqlume can do has nothing to answer by.
+HELP="${BUNDLE}/Contents/Resources/help/README.md"
+HELP_RU="${BUNDLE}/Contents/Resources/help/README.ru.md"
+for required in "${MAIN}" "${HELPER}" "${HOOK}" "${MCP}" "${RUN}" "${AGENT}" "${GRANT}" \
+  "${HELP}" "${HELP_RU}"; do
   if [[ -f "${required}" ]]; then
     pass "${required#"${BUNDLE}"/}"
   else

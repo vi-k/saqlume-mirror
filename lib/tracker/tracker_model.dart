@@ -130,26 +130,6 @@ String trackerTabPath(String project, TrackerRef ref) =>
   return (project: project, ref: ref);
 }
 
-const _page = 'tracker-page:';
-
-/// The key of the tabs over the page of the item whose tab is [path]
-/// ([trackerTabPath]) in the centre: `tracker-page:<project>#<N>` (task 125),
-/// `tracker-page:<project>@<key>` for a routine (task 426).
-/// The item's own tab stands first there, as a session's console stands
-/// first beside its files.
-String trackerPageKey(String path) {
-  assert(trackerTabOf(path) != null, path);
-  return '$_page${path.substring('tracker:'.length)}';
-}
-
-/// The path of the item's tab whose page [key] keys ([trackerPageKey]), or
-/// null for a key of another kind.
-String? trackerPageOf(String key) {
-  if (!key.startsWith(_page)) return null;
-  final path = 'tracker:${key.substring(_page.length)}';
-  return trackerTabOf(path) == null ? null : path;
-}
-
 const _newTab = 'tracker-new:';
 
 /// The path of the tab where a new item of [project] is written before it

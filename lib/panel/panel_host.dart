@@ -206,6 +206,12 @@ abstract interface class PanelHost {
   /// owner something (task 278). A row the window no longer launches opens
   /// nothing.
   void showLaunch(String id);
+
+  /// The page of the project in [folder] in the centre, on a tab of its own,
+  /// the last of them shown: over whatever file or tracker's item its tabs
+  /// had shown (task 623). A press on the project's row, and what stands in
+  /// for a console that is gone (tasks 299 and 342).
+  void showProject(String folder);
 }
 
 /// The window's own: pages by the controller, consoles by the conductor, a
@@ -224,6 +230,7 @@ final class WindowPanelHost implements PanelHost {
     this._showLaunch = _showsNoLaunch,
     this._rowLeft = _takesNoTabs,
     this._hasFinished = _unfinished,
+    this._showOwnTab = _keepsTab,
   ]);
 
   final AppController _controller;
@@ -246,6 +253,20 @@ final class WindowPanelHost implements PanelHost {
   final bool Function(AgentSession session) _hasFinished;
 
   static bool _unfinished(AgentSession session) => false;
+
+  /// Told the folder of a project whose page is to show a tab of its own
+  /// ([showProject]): the tabs are the window's layout's.
+  final void Function(String folder) _showOwnTab;
+
+  static void _keepsTab(String folder) {}
+
+  /// The tab first: the page would be seen on the item otherwise, and
+  /// Control-Tab would count it.
+  @override
+  void showProject(String folder) {
+    _showOwnTab(folder);
+    _controller.showProject(folder);
+  }
 
   @override
   bool hasFinished(AgentSession session) => _hasFinished(session);
@@ -537,7 +558,7 @@ final class WindowPanelHost implements PanelHost {
     final wasShown = await _consoles.close(tty);
     if (wasShown) {
       if (project != null) {
-        _controller.showProject(project);
+        showProject(project);
       } else {
         _controller.openSection(DashboardSection.overview);
       }
@@ -596,7 +617,7 @@ final class WindowPanelHost implements PanelHost {
         !_rowLeft('job:$jobId') &&
         _consoles.shown?.showing == jobId) {
       if (project != null) {
-        _controller.showProject(project);
+        showProject(project);
       } else {
         _controller.openSection(DashboardSection.overview);
       }
@@ -656,7 +677,7 @@ final class WindowPanelHost implements PanelHost {
               .firstOrNull;
     if (terminal == null) return removal;
     if (!left && project != null && _controller.centreTerminal == terminal.id) {
-      _controller.showProject(project);
+      showProject(project);
     }
     _consoles.closeTerminal(terminal.id);
     return removal;

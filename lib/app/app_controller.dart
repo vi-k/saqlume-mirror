@@ -132,7 +132,6 @@ final class AppController extends ChangeNotifier {
     String? appVersion,
     DashboardSection section = DashboardSection.overview,
     String? centreJob,
-    String? centreItem,
     String? centreProject,
     FallbackAgents? fallback,
     RunBook? runs,
@@ -157,16 +156,8 @@ final class AppController extends ChangeNotifier {
     appVersion,
     section,
     isJobName(centreJob) ? centreJob : null,
-    !isJobName(centreJob) &&
-            centreItem != null &&
-            trackerTabOf(centreItem) != null
-        ? centreItem
-        : null,
     // A project's page only where nothing else of the centre was kept.
-    !isJobName(centreJob) &&
-            (centreItem == null || trackerTabOf(centreItem) == null) &&
-            centreProject != null &&
-            centreProject.isNotEmpty
+    !isJobName(centreJob) && centreProject != null && centreProject.isNotEmpty
         ? centreProject
         : null,
     fallback,
@@ -194,7 +185,6 @@ final class AppController extends ChangeNotifier {
     this.appVersion,
     this._section,
     this._centreJob,
-    this._centreItem,
     this._centreProject,
     this._fallback,
     this.runs,
@@ -398,50 +388,23 @@ final class AppController extends ChangeNotifier {
   /// movable only through [openSection], which knows what moving it entails.
   DashboardSection get section => _section;
 
-  /// The tracker item whose page the centre shows over [section], by its
-  /// tab's path (`trackerTabPath`); null while it shows anything else. A
-  /// console, a terminal, a launch or a page asked for takes its place
-  /// (task 125, see `docs/records/2026-12-05-tracker-tab-rework-design.md`).
-  String? get centreItem => _centreItem;
-  String? _centreItem;
-
-  /// The centre shows the page of the tracker item whose tab is [path], over
-  /// the section it showed. A path of another shape is nothing.
-  void showItem(String path) {
-    if (trackerTabOf(path) == null) return;
-    if (path == _centreItem &&
-        _centreJob == null &&
-        !_centreLaunches &&
-        _centreTerminal == null) {
-      return;
-    }
-    _centreItem = path;
-    _centreProject = null;
-    _centreJob = null;
-    _centreConsole = null;
-    _centreLaunches = false;
-    _centreTerminal = null;
-    _notify();
-  }
-
   /// The project whose page the centre shows over [section], by its folder
   /// as the snapshot writes it; null while it shows anything else. A
-  /// console, a terminal, a launch, an item or a page asked for takes its
-  /// place (task 41).
+  /// console, a terminal, a launch or a page asked for takes its place
+  /// (task 41). A tracker item no session holds is a tab on that page (task
+  /// 623).
   String? get centreProject => _centreProject;
   String? _centreProject;
 
   /// The centre shows the page of the project in [folder].
   void showProject(String folder) {
     if (folder == _centreProject &&
-        _centreItem == null &&
         _centreJob == null &&
         !_centreLaunches &&
         _centreTerminal == null) {
       return;
     }
     _centreProject = folder;
-    _centreItem = null;
     _centreJob = null;
     _centreConsole = null;
     _centreLaunches = false;
@@ -487,7 +450,6 @@ final class AppController extends ChangeNotifier {
   void showConsole(String job) {
     if (!isJobName(job) || job == _centreJob) return;
     _centreJob = job;
-    _centreItem = null;
     _centreProject = null;
     _centreConsole = null;
     _centreLaunches = false;
@@ -527,7 +489,6 @@ final class AppController extends ChangeNotifier {
     }
     _centreTerminal = id;
     _centreJob = null;
-    _centreItem = null;
     _centreProject = null;
     _centreConsole = null;
     _centreLaunches = false;
@@ -559,11 +520,13 @@ final class AppController extends ChangeNotifier {
   bool get centreHoldsConsole => _centreJob != null || _centreLaunches;
 
   /// What the centre showed when a launch took it, a conversation's console,
-  /// a tracker item's page, a project's page or a terminal: «Close» under the
-  /// launch goes back to it (task 289, the first review). All null over the
-  /// section.
-  ({String? job, String? item, String? project, String? terminal})
-  _launchedOver = (job: null, item: null, project: null, terminal: null);
+  /// a project's page or a terminal: «Close» under the launch goes back to it
+  /// (task 289, the first review). All null over the section.
+  ({String? job, String? project, String? terminal}) _launchedOver = (
+    job: null,
+    project: null,
+    terminal: null,
+  );
 
   /// The centre shows the console just launched, over the section it showed.
   /// A launch over a launch keeps what the first one covered.
@@ -571,13 +534,11 @@ final class AppController extends ChangeNotifier {
     if (!_centreLaunches) {
       _launchedOver = (
         job: centreConsole.job ?? _centreJob,
-        item: _centreItem,
         project: _centreProject,
         terminal: _centreTerminal,
       );
     }
     _centreJob = null;
-    _centreItem = null;
     _centreProject = null;
     _centreConsole = null;
     _centreLaunches = true;
@@ -590,9 +551,8 @@ final class AppController extends ChangeNotifier {
   /// terminal still open, or the section.
   void closeLaunch() {
     if (!_centreLaunches) return;
-    final (:job, :item, :project, :terminal) = _launchedOver;
+    final (:job, :project, :terminal) = _launchedOver;
     _centreJob = job;
-    _centreItem = item;
     _centreProject = project;
     _centreTerminal =
         terminal != null && _terminalRows.any((row) => row.id == terminal)
@@ -970,7 +930,6 @@ final class AppController extends ChangeNotifier {
     // A page asked for is the page: the console it was under stays where
     // the window keeps it, out of sight, and a launch is let go.
     _centreJob = null;
-    _centreItem = null;
     _centreProject = null;
     _centreConsole = null;
     _centreLaunches = false;
@@ -3364,6 +3323,79 @@ final class AppController extends ChangeNotifier {
   bool isRemovingHook(AgentVendor vendor, {String? folder}) =>
       _hookPresses[(vendor: vendor, folder: folder)]?.installing == false;
 
+  /// Adds Saqlume's MCP server to Claude Code where the helper asks for it: a
+  /// new installation whose Claude Code has not had it yet (task 624), so
+  /// that the first session can already say what saqlume does.
+  ///
+  /// Called at a connection to the helper and before each launch of a session
+  /// of Claude Code, which may have been installed after saqlume. One that
+  /// comes while another goes waits for the same one. A refusal is nobody's
+  /// press and is not shown: the row in the settings says the server is not
+  /// there, and the next call tries again.
+  ///
+  /// Waits for [hooksComing] first: before it nothing says whether the
+  /// server is owed.
+  Future<void> addPendingClaudeServer() async {
+    if (_claudeMcp != null) {
+      if (hooksComing case final coming?) {
+        await coming;
+        if (_disposed) return;
+      }
+    }
+    await _addPendingClaudeServer();
+  }
+
+  /// The helper's first word of the hooks, while it is still to come; null
+  /// once it has, and where none is to be waited for.
+  ///
+  /// The helper answers of the hooks only once its first start has put them
+  /// in, Codex's server of MCP among them, and a session may be launched
+  /// before that: it would go without the server it was owed. A launch waits
+  /// for the word, no longer than [hooksWordLimit] and once for a window's
+  /// life.
+  Future<void>? get hooksComing =>
+      speaksToHost && !helperHeldOff && !_hooksWord.isCompleted
+      ? _hooksWord.future.timeout(hooksWordLimit, onTimeout: _hooksHeard)
+      : null;
+
+  /// How long a launch waits for the helper's first word of the hooks.
+  static const hooksWordLimit = Duration(seconds: 10);
+
+  /// Done at the first word of the hooks, or once a launch waited for it in
+  /// vain.
+  final _hooksWord = Completer<void>();
+
+  void _hooksHeard() {
+    if (!_hooksWord.isCompleted) _hooksWord.complete();
+  }
+
+  Future<void> _addPendingClaudeServer() {
+    if (_addingClaudeServer case final going?) return going;
+    if (!speaksToHost ||
+        _claudeMcp == null ||
+        !_claudeServerPending ||
+        _mcpServerPlace is McpServerUnpublished ||
+        _hookPresses.containsKey((vendor: AgentVendor.claude, folder: null))) {
+      return Future.value();
+    }
+    return _addingClaudeServer = _addClaudeServerUnasked().whenComplete(
+      () => _addingClaudeServer = null,
+    );
+  }
+
+  Future<void>? _addingClaudeServer;
+
+  /// Whether the helper asked for it in its last word of the hooks.
+  var _claudeServerPending = false;
+
+  Future<void> _addClaudeServerUnasked() async {
+    try {
+      await _changeClaudeServer(adding: true);
+    } on _ClaudeMcpFailed {
+      // The next launch tries again.
+    }
+  }
+
   McpServerState? _serverOf(AgentVendor vendor, {String? folder}) =>
       [..._hooks, ..._hookFolders]
           .where((hook) => hook.place == (vendor: vendor, folder: folder))
@@ -3425,13 +3457,17 @@ final class AppController extends ChangeNotifier {
       _hooks = HookState.listFromJson(payload);
       _hookFolders = HookState.foldersFromJson(payload);
       _mcpServerPlace = McpServerPlace.fromJson(payload);
+      _claudeServerPending = payload['claude_server_pending'] == true;
       _helperKnowsHooks = true;
       _hooksAnswered = true;
+      _hooksHeard();
       _hookStampWhenAsked = _snapshot?.hookConfigurationStamp;
       _announceHooks();
       _notify();
       if (_codexAwaitsShowing) _lookForCodex();
     } on HelperProtocolException catch (error) {
+      // A refusal is a word too: there is nothing more to wait for.
+      _hooksHeard();
       if (error.code != 'unknown_request') {
         _fail(error, asked: false);
         return;
@@ -5538,7 +5574,7 @@ final class AppController extends ChangeNotifier {
       // helper he restarts may be the first one that can answer for hooks at
       // all. Asked only when the page opened, the row would keep offering both
       // buttons until he left the page and came back.
-      unawaited(refreshHooks());
+      unawaited(refreshHooks().then((_) => addPendingClaudeServer()));
       if (_ownerTerminal case final tty?) {
         unawaited(_tellOwnerTerminal(tty));
       }

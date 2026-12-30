@@ -508,6 +508,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/MachineLoad.swift
 $(SRCROOT)/../scripts/build_native.sh
 $(SRCROOT)/../scripts/install-lid-grant.sh
 $(SRCROOT)/../scripts/agent-versions.sh
+$(SRCROOT)/../README.md
+$(SRCROOT)/../README.ru.md
 $(SRCROOT)/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist
 $(SRCROOT)/../native/Sources/SaqlumeCore/Entry/HelperCommand.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Entry/HelperEntry.swift
@@ -535,3 +537,6 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Platform/Linux/Service/SystemdUser.swif
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/LetGoProcesses.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+MachineLoad.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+NoTask.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Help/HelpAnswer.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Help/HelpBook.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Help.swift

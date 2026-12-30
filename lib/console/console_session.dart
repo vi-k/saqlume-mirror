@@ -87,6 +87,7 @@ final class ConsoleRuntime {
     required this.shells,
     this.removeThread,
     this.claudeTheme,
+    this.claudeServer,
     this.patience = const Duration(seconds: 1),
     this.viewerPoll = const Duration(seconds: 1),
     this.clock = DateTime.now,
@@ -145,6 +146,11 @@ final class ConsoleRuntime {
   /// in this brightness wears, its file put in place first; null, or none at
   /// all, launches it in the user's own.
   final Future<String?> Function(Brightness brightness)? claudeTheme;
+
+  /// `AppController.addPendingClaudeServer`: puts Saqlume's MCP server into
+  /// Claude Code's list where it is still owed, so that the session launched
+  /// has it; done at once everywhere else.
+  final Future<void> Function()? claudeServer;
 
   /// Between the steps of letting a viewer go, or a bottom terminal's shell.
   final Duration patience;
@@ -838,6 +844,11 @@ final class ConsoleSession extends ChangeNotifier {
     if (_cancelled) return _closedLaunch(null);
     if (saqlumeRunBinKnown() case final known?) {
       await known;
+      if (_leaving || _disposed) return;
+      if (_cancelled) return _closedLaunch(null);
+    }
+    if (_runtime.claudeServer case final add?) {
+      await add();
       if (_leaving || _disposed) return;
       if (_cancelled) return _closedLaunch(null);
     }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../markdown/md_glyphs.dart' show timeColour;
 import '../tracker/tracker_grid.dart';
 import 'console_palette.dart';
+import 'picker_check.dart';
 import 'prompt_rule.dart';
 
 /// Tabs on the console's grid, as Claude Code's picker draws them: the one
@@ -22,6 +23,7 @@ final class ConsoleTabs extends StatelessWidget {
     required this.onTap,
     required this.fill,
     required this.name,
+    this.checks,
   });
 
   final TrackerGrid grid;
@@ -32,6 +34,11 @@ final class ConsoleTabs extends StatelessWidget {
   final String name;
   final int shown;
   final ValueChanged<int> onTap;
+
+  /// A [PickerCheck] before each tab's word, on or not, none where null: the
+  /// picker's questions answered (task 628). On the tab [shown] it wears the
+  /// page's ground, on the others [fill].
+  final List<bool?>? checks;
 
   /// The ground of the tab [shown].
   final Color fill;
@@ -63,10 +70,22 @@ final class ConsoleTabs extends StatelessWidget {
                   color: at == shown ? fill : const Color(0x00000000),
                   child: Padding(
                     padding: EdgeInsets.symmetric(horizontal: grid.cell.width),
-                    child: Text(
-                      label,
-                      style: at == shown ? open : quiet,
-                      strutStyle: grid.strut,
+                    child: _word(
+                      Text(
+                        label,
+                        style: at == shown ? open : quiet,
+                        strutStyle: grid.strut,
+                      ),
+                      switch (checks?[at]) {
+                        final on? => PickerCheck(
+                          grid: grid,
+                          on: on,
+                          fill: at == shown ? console.background : fill,
+                          tick: at == shown ? fill : console.background,
+                          edge: at == shown ? console.background : quiet.color!,
+                        ),
+                        null => null,
+                      },
                     ),
                   ),
                 ),
@@ -76,4 +95,16 @@ final class ConsoleTabs extends StatelessWidget {
       ),
     );
   }
+
+  /// [word] after its [check], where it has one.
+  static Widget _word(Widget word, PickerCheck? check) => check == null
+      ? word
+      : Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            check,
+            Flexible(child: word),
+          ],
+        );
 }

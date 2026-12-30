@@ -330,7 +330,7 @@ final class _DrawerLineState extends State<DrawerLine> {
           // pan began a drag the menu's press then left hanging, the drawer
           // held at nought. «при первой попытке терминал из меню
           // не открывается» (the owner, 2026-11-13).
-          supportedDevices: _pressedDevices,
+          supportedDevices: drawerPressDevices,
           // From the point pressed: the line must not lag the pointer by the
           // slop.
           dragStartBehavior: DragStartBehavior.down,
@@ -575,7 +575,7 @@ final class _HandleButtonsState extends State<_HandleButtons> {
         }),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          supportedDevices: _pressedDevices,
+          supportedDevices: drawerPressDevices,
           onTap: button.onPressed,
           child: Container(
             height: DrawerLine.handleHeight,
@@ -749,7 +749,7 @@ final class _DrawerChoiceState extends State<DrawerChoice> {
         onPointerDown: (event) => _menuPress = _asksMenu(event, _menu),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          supportedDevices: _pressedDevices,
+          supportedDevices: drawerPressDevices,
           onTap: () {
             if (!_menuPress && !chosen) onPressed();
           },
@@ -777,7 +777,7 @@ typedef HandleButton = ({
 });
 
 /// What presses and drags a handle: every pointer but the trackpad's pan.
-const _pressedDevices = {
+const drawerPressDevices = {
   PointerDeviceKind.mouse,
   PointerDeviceKind.touch,
   PointerDeviceKind.stylus,

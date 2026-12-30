@@ -182,11 +182,11 @@ void main() {
       WindowLayout.initial.showing(DashboardSection.overview, job: 'aaaa0001');
 
   // Requirement 1, the row's «Удалить»: a task of the epic it leads goes to
-  // the epic's page, which no row leads now, and lasts a restart
+  // its project's page, no row leading the epic now, and lasts a restart
   // (requirement 9). The centre on the Console goes as ever (requirement
   // 6).
-  testWidgets("deleted on its row: a task of the epic it led goes to the "
-      "epic's page, not shown, and lasts a restart", (tester) async {
+  testWidgets("deleted on its row: a task of the epic it led goes to its "
+      "project's page, not shown, and lasts a restart", (tester) async {
     // «Удалить» stands on a conversation with no process.
     final opened = await openOn(
       tester,
@@ -225,7 +225,7 @@ void main() {
 
     expect(opened.consoles.world.removed, ['aaaa0001']);
     expect(
-      opened.window.layout.fileTabs[trackerPageKey(ten)],
+      opened.window.layout.fileTabs[projectPageKey(project)],
       FileTabs(files: [thirteen]),
     );
     expect(
@@ -233,16 +233,17 @@ void main() {
       isNot(contains(thirteen)),
     );
     expect(opened.controller.centreJob, isNull);
-    expect(opened.controller.centreItem, isNull);
     final restarted = WindowLayout.decode(opened.window.layout.encode())!;
-    expect(restarted.fileTabs[trackerPageKey(ten)]?.files, [thirteen]);
+    expect(restarted.fileTabs[projectPageKey(project)]?.files, [thirteen]);
     await done(opened);
   });
 
   // Requirement 2: the centre goes with the tab it shows, the comment in
   // hand, rather than to «Overview».
   testWidgets("a lead ended while its task's tab is shown: the centre goes "
-      "with it to the epic's page, the comment focused again", (tester) async {
+      "with it to its project's page, the comment focused again", (
+    tester,
+  ) async {
     final opened = await openOn(tester, onConsole());
     centre(tester).links.trackerItem!(project, TrackerNumber(13));
     await tester.pumpAndSettle();
@@ -255,10 +256,9 @@ void main() {
     await deleteJob(tester);
 
     expect(opened.controller.centreJob, isNull);
-    expect(opened.controller.centreItem, ten);
-    expect(opened.window.layout.centreItem, ten);
+    expect(opened.controller.centreProject, project);
     expect(
-      opened.window.layout.fileTabs[trackerPageKey(ten)],
+      opened.window.layout.fileTabs[projectPageKey(project)],
       FileTabs(files: [thirteen], shown: thirteen),
     );
     final field = tester.widget<EditableText>(
@@ -270,9 +270,9 @@ void main() {
   });
 
   // Requirement 5: the epic the lead held stays held, its row gone: its
-  // tab shown goes to the epic's page, the centre with it.
-  testWidgets("a lead ended on its epic's tab: the centre goes to the epic's "
-      'page', (tester) async {
+  // tab shown goes to its project's page, the centre with it.
+  testWidgets("a lead ended on its epic's tab: the centre goes to its "
+      "project's page", (tester) async {
     final opened = await openOn(tester, onConsole());
     opened.window.openFileTab(job, ten);
     await tester.pumpAndSettle();
@@ -280,14 +280,15 @@ void main() {
     await deleteJob(tester);
 
     expect(opened.controller.centreJob, isNull);
-    expect(opened.controller.centreItem, ten);
+    expect(opened.controller.centreProject, project);
+    expect(opened.window.layout.fileTabs[projectPageKey(project)]?.shown, ten);
     await done(opened);
   });
 
-  // Requirement 1: a task of no epic goes to its own page, the centre on
+  // Requirement 1: a task of no epic goes to its project's page, the centre on
   // it with it.
   testWidgets('a task of no epic shown beside a lead ended: the centre goes '
-      'to its own page', (tester) async {
+      "to its project's page", (tester) async {
     final opened = await openOn(tester, onConsole());
     // As a task made in a new task's tab there stands.
     opened.window.openFileTab(job, fourteen);
@@ -300,18 +301,47 @@ void main() {
     await deleteJob(tester);
 
     expect(opened.controller.centreJob, isNull);
-    expect(opened.controller.centreItem, fourteen);
+    expect(opened.controller.centreProject, project);
+    expect(
+      opened.window.layout.fileTabs[projectPageKey(project)],
+      FileTabs(files: [fourteen], shown: fourteen),
+    );
     expect(
       opened.window.layout.fileTabs[job]?.files,
       isNot(contains(fourteen)),
     );
-    // Its own page builds its view anew: the comment is the draft's, and
+    // The page builds its view anew: the comment is the draft's, and
     // the keys are back in it.
     final field = tester.widget<EditableText>(
       find.descendant(of: comment, matching: find.byType(EditableText)),
     );
     expect(field.controller.text, 'half a thought');
     expect(field.focusNode.hasFocus, isTrue);
+    await done(opened);
+  });
+
+  // Task 623: the changes of a task are the row's own, and go with it; the
+  // place of the tab shown was looked up there and was none.
+  testWidgets('a row deleted with the changes of its task shown: the task '
+      "beside goes to its project's page, which shows a tab of its own", (
+    tester,
+  ) async {
+    final opened = await openOn(
+      tester,
+      onConsole()
+          .withFileOpened(job, fourteen)
+          .withFileOpened(job, trackerChangesTabPath(project, 10)),
+    );
+    // With the session's project, as its row's «Удалить» says it.
+    unawaited(centre(tester).host.removeJob('aaaa0001', project: project));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(opened.controller.centreProject, project);
+    expect(
+      opened.window.layout.fileTabs[projectPageKey(project)],
+      FileTabs(files: [fourteen]),
+    );
     await done(opened);
   });
 
@@ -369,7 +399,7 @@ void main() {
 
   // Requirement 3: a minute missed by the lists takes no words with it.
   testWidgets("a new task of the epic beside a row missed for a minute: to "
-      "the epic's page, its words kept", (tester) async {
+      "its project's page, its words kept", (tester) async {
     final opened = await openOn(tester, onConsole());
     final tracker = centre(tester).tracker!;
     final path = trackerNewTabPath(project, tracker.newDraftId(), epic: 10);
@@ -383,7 +413,9 @@ void main() {
     await missedForAMinute(tester);
 
     expect(opened.window.layout.fileTabs[job], isNull);
-    expect(opened.window.layout.fileTabs[trackerPageKey(ten)]?.files, [path]);
+    expect(opened.window.layout.fileTabs[projectPageKey(project)]?.files, [
+      path,
+    ]);
     expect(tracker.newDraft(path)?.body, 'words');
     await done(opened);
   });
@@ -391,7 +423,7 @@ void main() {
   // Requirement 6: the files go with the row, as ever; a tracker's tab
   // goes to its place.
   testWidgets("a row missed for a minute: its files go with it, its task's "
-      "tab to the epic's page", (tester) async {
+      "tab to its project's page", (tester) async {
     final notes = '${room.path}/notes.md';
     File(notes).writeAsStringSync('# Notes\n');
     final opened = await openOn(
@@ -406,7 +438,7 @@ void main() {
 
     expect(opened.window.layout.fileTabs[job], isNull);
     expect(
-      opened.window.layout.fileTabs[trackerPageKey(ten)],
+      opened.window.layout.fileTabs[projectPageKey(project)],
       FileTabs(files: [thirteen]),
     );
     await done(opened);
@@ -426,13 +458,16 @@ void main() {
     links.trackerItem!(project, TrackerNumber(13));
     await tester.pumpAndSettle();
     expect(opened.controller.centreJob, isNull);
-    expect(opened.controller.centreItem, ten);
-    expect(opened.window.layout.fileTabs[trackerPageKey(ten)]?.shown, thirteen);
+    expect(opened.controller.centreProject, project);
+    expect(
+      opened.window.layout.fileTabs[projectPageKey(project)]?.shown,
+      thirteen,
+    );
 
     links.pressItem!(project, TrackerNumber(10));
     await tester.pumpAndSettle();
     expect(opened.controller.centreJob, isNull);
-    expect(opened.controller.centreItem, ten);
+    expect(opened.window.layout.fileTabs[projectPageKey(project)]?.shown, ten);
     await done(opened);
   });
 
@@ -447,7 +482,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await deleteJob(tester);
-    expect(opened.controller.centreItem, isNull);
+    expect(opened.controller.centreProject, isNull);
 
     await tester.sendKeyDownEvent(
       LogicalKeyboardKey.controlLeft,
@@ -462,7 +497,7 @@ void main() {
         row.stop,
     ];
     expect(stops.where((stop) => stop is CentreStop && stop.tab == thirteen), [
-      ItemStop(ten, tab: thirteen),
+      ProjectStop(project, tab: thirteen),
     ]);
     await tester.sendKeyUpEvent(
       LogicalKeyboardKey.controlLeft,
@@ -471,8 +506,11 @@ void main() {
     for (var turn = 0; turn < 5; turn++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    expect(opened.controller.centreItem, ten);
-    expect(opened.window.layout.fileTabs[trackerPageKey(ten)]?.shown, thirteen);
+    expect(opened.controller.centreProject, project);
+    expect(
+      opened.window.layout.fileTabs[projectPageKey(project)]?.shown,
+      thirteen,
+    );
     await done(opened);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -500,7 +538,7 @@ void main() {
     }
 
     expect(opened.window.layout.fileTabs[job]?.files, contains(thirteen));
-    expect(opened.window.layout.fileTabs[trackerPageKey(ten)], isNull);
+    expect(opened.window.layout.fileTabs[projectPageKey(project)], isNull);
     await done(opened);
   });
 }

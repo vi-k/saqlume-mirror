@@ -24,11 +24,13 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIST="macos/Flutter/NativeInputs.xcfilelist"
 REF="${1:-}"
 # What the phase reads beside native/Sources: scripts/build_native.sh copies
-# the last three into the bundle.
+# all of them but itself and Package.swift into the bundle.
 BESIDE="native/Package.swift
 scripts/build_native.sh
 scripts/install-lid-grant.sh
 scripts/agent-versions.sh
+README.md
+README.ru.md
 macos/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/native-inputs.XXXXXXXX")"

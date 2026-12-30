@@ -149,6 +149,35 @@ void main() {
     });
   });
 
+  // Task 624: a launch of codex waits for its settings, and there is no line
+  // to type into meanwhile.
+  test('a shell told to start after something starts then, as wide as the '
+      'terminal is by then', () {
+    fakeAsync((async) {
+      final before = Completer<void>();
+      final terminal = bottom()
+        ..startsAfter = before.future
+        ..runAtPrompt('codex');
+      unawaited(terminal.start(folder: project.path, columns: 100, rows: 20));
+      async.flushMicrotasks();
+      expect(world.spawns, isEmpty);
+      expect(terminal.state, isA<BottomStarting>());
+      expect(terminal.terminal.viewWidth, 100);
+
+      terminal.terminal.resize(70, 15);
+      before.complete();
+      async.flushMicrotasks();
+
+      final spawn = world.spawns.single;
+      expect((spawn.columns, spawn.rows), (70, 15));
+      expect(terminal.terminal.viewWidth, 70);
+      world.ptys.single.say('\x1b]133;A\x07% \x1b]133;B\x07');
+      async.flushMicrotasks();
+      expect(world.ptys.single.written.last, '\x05\x15codex\r');
+      terminal.dispose();
+    });
+  });
+
   test('a shell starts though the helper\'s service never answers', () {
     final home = Directory.systemTemp.createTempSync('saqlume-run-bin');
     addTearDown(() => home.deleteSync(recursive: true));

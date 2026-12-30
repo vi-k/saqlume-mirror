@@ -40,7 +40,6 @@ class CentreApp extends StatefulWidget {
     this.windowInSight,
     this.aside,
     this.tracker,
-    this.onCloseItem,
     this.shownProject,
     this.bases,
   });
@@ -76,7 +75,6 @@ class CentreApp extends StatefulWidget {
 
   /// The close of an item's page, the window's to do; nothing unless a case
   /// watches it.
-  final ValueChanged<String>? onCloseItem;
 
   /// The project the right panel shows, for a case that reads it; one of the
   /// app's own otherwise.
@@ -145,7 +143,6 @@ class _CentreAppState extends State<CentreApp> {
           host: _host,
           windowInSight: widget.windowInSight,
           tracker: widget.tracker,
-          onCloseItem: widget.onCloseItem,
         ),
       ),
     ),

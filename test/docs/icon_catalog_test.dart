@@ -49,6 +49,7 @@ void main() {
       'BlockFoldMark',
       'Icicles',
       'MenuSign',
+      'PickerCheck',
       '🔴',
       '🟠',
     ]) {

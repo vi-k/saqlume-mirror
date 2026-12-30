@@ -86,7 +86,7 @@ typedef FileTabsPage = ({
 /// 2026-12-05). A line runs under the tabs in the colour of the tab shown
 /// ([line]).
 ///
-/// An item's tab, an item's page's first and the words on them wear the
+/// An item's tab and the words on it wear the
 /// colour of the panel's block the item stands in ([trackerItemPaint]),
 /// grey with none chosen: «Цвет вкладки и её текста — цвет блока панели,
 /// в котором стоит пункт» (task 238, requirement 12). The console's tab
@@ -101,7 +101,6 @@ class FileTabsBar extends StatelessWidget {
     this.page,
     this.pages = const [],
     this.pageAction,
-    this.item,
     this.fleeting = const {},
     this.tracker,
     this.conversation = false,
@@ -111,7 +110,6 @@ class FileTabsBar extends StatelessWidget {
     required this.onShow,
     required this.onMove,
     required this.onClose,
-    this.onClosePage,
     required this.onEdit,
     required this.onReveal,
     this.onBrowse,
@@ -139,11 +137,6 @@ class FileTabsBar extends StatelessWidget {
   /// the tabs of the views of the tasks in progress, and of those over the
   /// Conversation (tasks 532, 567, 619). Not under a file.
   final HeldViewTabs? pageAction;
-
-  /// The tab's path of the tracker's item whose [page] it is (task 125):
-  /// its first tab wears the item's block's colour, names it in its
-  /// tooltip, task 238, requirement 6.
-  final String? item;
 
   /// The tabs Esc closes, back to the tab they were opened from: their
   /// names slanted, as the owner asked on 2026-11-22, «можно на это время
@@ -185,10 +178,6 @@ class FileTabsBar extends StatelessWidget {
   final void Function(String path, int to) onMove;
   final ValueChanged<String> onClose;
 
-  /// The close of the first tab, of a page that can go: an item's ([item];
-  /// task 238, requirement 9). The page goes, with its tabs. A section's
-  /// page has none, and a project's none since task 293.
-  final VoidCallback? onClosePage;
   final ValueChanged<String> onEdit;
   final ValueChanged<String> onReveal;
 
@@ -314,18 +303,17 @@ class FileTabsBar extends StatelessWidget {
     if (tracker == null) return _bar(context);
     return ListenableSelector(
       listenable: tracker,
-      selector: (tracker) => itemsShown(context, tabs, item, tracker),
+      selector: (tracker) => itemsShown(context, tabs, tracker),
       builder: (context, _, _, _) => _bar(context),
     );
   }
 
-  /// What the tabs of the tracker's items among [tabs], and of [item], whose
-  /// page it is, say of them, compared by `==`: the number, the fields, the
-  /// tip, the kind they are gathered by and the colour of the block.
+  /// What the tabs of the tracker's items among [tabs] say of them, compared
+  /// by `==`: the number, the fields, the tip, the kind they are gathered by
+  /// and the colour of the block.
   static Object itemsShown(
     BuildContext context,
     FileTabs tabs,
-    String? item,
     TrackerBook? tracker,
   ) {
     final words = AppLocalizations.of(context)!;
@@ -336,7 +324,6 @@ class FileTabsBar extends StatelessWidget {
       ).entries)
         for (final path in paths)
           if (isTrackerTab(path)) (group, _said(context, words, tracker, path)),
-      if (item != null) _said(context, words, tracker, item),
     ]);
   }
 
@@ -374,18 +361,13 @@ class FileTabsBar extends StatelessWidget {
       brightness,
       drawerPaint(context, DrawerKind.historyTab, byDefault: historyPaint),
     );
-    final item = this.item;
     VoidCallback look(MdLook to) => () {
       act(Act(OwnerAction.tabLook, to: to, file: shown));
       onLook(to);
     };
     // A page's tab, over no console, wears none and has no colour to
-    // choose; an item's page's wears the item's block's.
-    final pageColours = page == null
-        ? console
-        : item != null
-        ? _itemColours(context, item)
-        : null;
+    // choose.
+    final pageColours = page == null ? console : null;
     // The looks of the file shown, as the switch at the bar's right names
     // them.
     final looks = [
@@ -421,14 +403,9 @@ class FileTabsBar extends StatelessWidget {
           ),
       ],
     ];
-    // The important fields of the item whose page this is, after its number.
-    final fields = item == null ? null : trackerTabFields(words, tracker, item);
     Widget first(double? longest) => _Tab(
       key: ValueKey(page == null ? 'file-tab-console' : 'file-tab-page'),
-      label: item != null && fields != null
-          ? trackerTabNumber(words, tracker, item)
-          : page ?? words.fileTabConsole,
-      fields: fields,
+      label: page ?? words.fileTabConsole,
       longest: longest,
       shown: consoleShown,
       colours: pageColours,
@@ -448,32 +425,16 @@ class FileTabsBar extends StatelessWidget {
         );
         onShow(null);
       },
-      close: switch (onClosePage) {
-        final close? => _close(
-          words,
-          const Act(OwnerAction.tabClose, what: ActOf.page),
-          close,
-        ),
-        null => null,
-      },
     );
     // The whole width, the tabs from its left edge: the owner's word of
     // 2026-11-10 «табы прижми влево».
     Widget row(double? longest, {bool tight = false}) {
-      // An item's page is cut by its fields alone.
-      final own = item == null ? longest : null;
       // A page's tab cut says its whole name in a tooltip.
       Widget named(String label, Widget tab) =>
-          own == null ? tab : Tooltip(message: label, child: tab);
+          longest == null ? tab : Tooltip(message: label, child: tab);
       return Row(
         children: [
-          if (item == null)
-            named(page ?? words.fileTabConsole, first(longest))
-          else
-            Tooltip(
-              message: trackerTabTip(words, tracker, item),
-              child: first(longest),
-            ),
+          named(page ?? words.fileTabConsole, first(longest)),
           for (final page in pages)
             named(
               page.label,
@@ -494,7 +455,7 @@ class FileTabsBar extends StatelessWidget {
               _Tab(
                 key: const ValueKey('file-tab-history'),
                 label: words.viewHistory,
-                longest: own,
+                longest: longest,
                 shown: shown == null && conversationShown,
                 colours: history,
                 conversation: true,
@@ -551,9 +512,11 @@ class FileTabsBar extends StatelessWidget {
           final free = _freeOf(context, box.maxWidth, [
             for (final each in looks) each.label,
           ]);
-          final (:longest, :tight) = item == null
-              ? _pinned(context, free, looked: looks.isNotEmpty)
-              : _itemPinned(context, free, fields);
+          final (:longest, :tight) = _pinned(
+            context,
+            free,
+            looked: looks.isNotEmpty,
+          );
           return row(longest, tight: tight);
         },
       ),
@@ -596,12 +559,9 @@ class FileTabsBar extends StatelessWidget {
   }) {
     final words = AppLocalizations.of(context)!;
     final measure = _measurer(context);
-    TabWidth own(String label, {bool closes = false}) => (
-      cut: measure(label),
-      kept: closes ? _Tab.closedPadding(context) : _Tab.padding * 2,
-    );
+    TabWidth own(String label) => (cut: measure(label), kept: _Tab.padding * 2);
     final pinned = [
-      own(page ?? words.fileTabConsole, closes: onClosePage != null),
+      own(page ?? words.fileTabConsole),
       for (final each in pages) own(each.label),
       if (conversation) own(words.viewHistory),
     ];
@@ -617,32 +577,6 @@ class FileTabsBar extends StatelessWidget {
     final most = cap(math.min(strip, FileTabsBar.apart), tight: tight);
     return (
       longest: math.min(FileTabsBar.leastWords, most ?? double.infinity),
-      tight: tight,
-    );
-  }
-
-  /// [_pinned] of the bar over an item's page: its number and its close stand
-  /// whole, and what is cut is its important [fields]. Like a page's own tabs
-  /// it does not scroll, and leaves the others theirs (task 599).
-  ({double? longest, bool tight}) _itemPinned(
-    BuildContext context,
-    double free,
-    String? fields,
-  ) {
-    final words = AppLocalizations.of(context)!;
-    final measure = _measurer(context);
-    var room =
-        free -
-        _stripLeast -
-        measure(trackerTabNumber(words, tracker, item!)) -
-        (onClosePage == null ? _Tab.padding * 2 : _Tab.closedPadding(context));
-    if (conversation) room -= measure(words.viewHistory) + _Tab.padding * 2;
-    final whole = fields == null ? 0.0 : measure(' $fields');
-    final tight =
-        _viewsShown && room - _viewsWidth(context, tight: false) < whole;
-    if (fields == null) return (longest: null, tight: tight);
-    return (
-      longest: math.max(0, room - _viewsWidth(context, tight: tight)),
       tight: tight,
     );
   }

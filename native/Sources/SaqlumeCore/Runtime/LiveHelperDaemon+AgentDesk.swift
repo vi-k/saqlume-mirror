@@ -102,6 +102,10 @@ extension LiveHelperDaemon {
     /// next cycle places (`CallerSession.Place.unsettled`): said to be a
     /// foreign one, settling, so it is listed the tracker from the start.
     ///
+    /// So is a young caller in a session whose row is not published yet: the
+    /// cycle knows the session from its start, and that it is an own one's
+    /// child only with the row, half a second later (task 624).
+    ///
     /// Every answer names the fields of the tracker's tools this helper
     /// knows (`TrackerFields`, task 322).
     func describeCaller(context: RequestContext) async throws -> HelperRouteResponse {
@@ -134,6 +138,12 @@ extension LiveHelperDaemon {
            dependencies.clock().timeIntervalSince(made) < Self.launchSettles {
             payload["settling"] = .bool(true)
         }
+        if standing == .foreign, !forThreads, case let .object(named)? = session, case let .string(id)? = named["id"],
+           shared.snapshot()?.agents.contains(where: { $0.id == id }) != true,
+           let caller = context.callerIdentity,
+           dependencies.clock().timeIntervalSince(Self.started(caller)) < Self.launchSettles {
+            payload["settling"] = .bool(true)
+        }
         if standing == .outside, !forThreads, shared.settings().monitoringEnabled,
            let caller = context.callerIdentity,
            dependencies.clock().timeIntervalSince(Self.started(caller)) < Self.launchSettles {
@@ -154,7 +164,7 @@ extension LiveHelperDaemon {
             + TrackerFields.releases + TrackerFields.routines + TrackerFields.releaseSets + TrackerFields.typeFields
             + TrackerFields.ownersWords + TrackerFields.taskFolders + TrackerFields.lineComments
             + TrackerFields.sessionFolders + TrackerFields.waits + TrackerFields.queues + TrackerFields.settings
-            + TrackerFields.epicFields)
+            + TrackerFields.epicFields + TrackerFields.help)
             .map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.
@@ -263,7 +273,7 @@ extension LiveHelperDaemon {
     /// Outside this actor: it reads only what is kept under locks and the
     /// scans' own actor, and the load desk asks it with a wrapper waiting
     /// (`LiveHelperDaemon+LoadDesk.swift`).
-    private nonisolated func standingWithJob(
+    nonisolated func standingWithJob(
         of context: RequestContext
     ) async throws -> (CallerStanding, JSONValue?, String?, Bool) {
         guard shared.settings().monitoringEnabled else { return (.outside, nil, nil, false) }

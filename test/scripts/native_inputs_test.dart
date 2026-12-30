@@ -15,6 +15,8 @@ void main() {
     'scripts/install-lid-grant.sh':
         r'$(SRCROOT)/../scripts/install-lid-grant.sh',
     'scripts/agent-versions.sh': r'$(SRCROOT)/../scripts/agent-versions.sh',
+    'README.md': r'$(SRCROOT)/../README.md',
+    'README.ru.md': r'$(SRCROOT)/../README.ru.md',
     'macos/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist':
         r'$(SRCROOT)/Runner/LaunchAgents/com.saqlume.Saqlume.helper.plist',
   };

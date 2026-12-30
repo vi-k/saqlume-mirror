@@ -17,6 +17,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localized_app.dart';
+import 'package:saqlume/console/console_palette.dart';
+import 'package:saqlume/console/drawer_colour.dart';
+import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
+import 'package:saqlume/console/picker_check.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/host_sample.dart' show ThermalLevel;
 import 'package:saqlume/core/model/sign_style.dart';
@@ -26,6 +30,7 @@ import 'package:saqlume/panel/blocks/platform_mark.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
+import 'package:saqlume/tracker/tracker_grid.dart';
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
 import 'package:saqlume/tracker/tracker_row_parts.dart'
     show trackerRoutineColour, trackerTypeColour;
@@ -315,7 +320,28 @@ final heatSigns = [
     ),
 ];
 
+/// The picker's check, on and not (task 628), in the picker's colours.
+final pickerChecks = [
+  for (final on in [true, false])
+    Entry(
+      'PickerCheck (${on ? 'выбран' : 'не выбран'})',
+      (t, s) => SizedBox.square(
+        dimension: s,
+        child: FittedBox(
+          child: PickerCheck(
+            grid: TrackerGrid.of(consoleTextStyle),
+            on: on,
+            fill: drawerLineColours(t.brightness, questionPaint).line,
+            tick: consoleTheme(t.brightness).background,
+            edge: quiet(t),
+          ),
+        ),
+      ),
+    ),
+];
+
 final otherDrawings = [
+  ...pickerChecks,
   Entry(
     'FoldMark (открыт)',
     (t, s) =>

@@ -64,6 +64,10 @@ public actor MCPServer {
     private var own = false
     private var foreign = false
     private var forThreads = false
+    /// The client says it is Codex (`clientInfo` of `initialize`): known from
+    /// the first word, before the helper has told a server of Codex's threads
+    /// from any other caller.
+    private var forCodex = false
     private var settling = false
     /// The helper has said nothing yet: it did not answer `initialize`, nor
     /// any poll since.
@@ -114,6 +118,9 @@ public actor MCPServer {
     /// And the sixteenth, of task 492 (`TrackerFields.epicFields`): the
     /// fields of an epic.
     private var epicFieldsKnown = false
+    /// And the seventeenth, of task 624 (`TrackerFields.help`): the help on
+    /// Saqlume.
+    private var helpKnown = false
     /// What the helper says of the queues of the session's project.
     private var queues: String?
     private var initialized = false
@@ -188,6 +195,7 @@ public actor MCPServer {
         queuesKnown = heard.queuesKnown
         settingsKnown = heard.settingsKnown
         epicFieldsKnown = heard.epicFieldsKnown
+        helpKnown = heard.helpKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -231,8 +239,28 @@ public actor MCPServer {
         let waited = waitsKnown ? placed : SaqlumeTools.withoutWaits(placed)
         let queued = queuesKnown ? waited : SaqlumeTools.withoutQueues(waited)
         let set = settingsKnown ? queued : SaqlumeTools.withoutSettings(queued)
-        return epicFieldsKnown ? set : SaqlumeTools.withoutEpicFields(set)
+        let last = epicFieldsKnown ? set : SaqlumeTools.withoutEpicFields(set)
+        return helpIsTool && hasHelp ? last + [SaqlumeTools.helpTool] : last
     }
+
+    /// Whether there is a help on Saqlume to read (task 624). A helper that has
+    /// not answered yet is most likely the one that published this server.
+    private var hasHelp: Bool { helpKnown || unheard }
+
+    /// Whether the session is told of the help as a tool rather than as a
+    /// resource. Claude Code reads a resource without asking its user, and
+    /// asks before any tool of a server's; so it is listed no tool of the
+    /// help, which would be a second door, and the one that asks. Codex asks
+    /// for neither when the tool is marked as one that only reads, and names
+    /// the thread in a tool's call alone.
+    ///
+    /// By the client's own name, not by the helper's word alone: Codex reads
+    /// the instructions and the tools once, and a shared server of Codex's
+    /// younger than the helper's last cycle is not known for one yet.
+    ///
+    /// The resource is answered to whoever reads it, told of it or not: what a
+    /// session was told once stays true to its end.
+    private var helpIsTool: Bool { forCodex || forThreads }
 
     private func answer(id: JSONValue, method: String, params: [String: JSONValue]) async -> Data {
         switch method {
@@ -243,6 +271,12 @@ public actor MCPServer {
         case "tools/list":
             await learning?.value
             return MCPFrame.result(id: id, ["tools": .array(shownTools)])
+        case "resources/list" where hasHelp:
+            return MCPFrame.result(id: id, ["resources": .array([SaqlumeTools.helpResource])])
+        case "resources/templates/list" where hasHelp:
+            return MCPFrame.result(id: id, ["resourceTemplates": .array([SaqlumeTools.helpTemplate])])
+        case "resources/read" where hasHelp:
+            return await readHelp(id: id, params)
         case "tools/call":
             guard case let .string(called)? = params["name"],
                   case let name = SaqlumeTools.formerNames[called] ?? called,
@@ -329,7 +363,7 @@ public actor MCPServer {
             arguments = SaqlumeTools.taskFolderArguments(of: name, arguments, known: taskFoldersKnown)
             arguments = SaqlumeTools.sessionFolderArguments(of: name, arguments, known: sessionFoldersKnown)
             arguments = SaqlumeTools.waitArguments(of: name, arguments, known: waitsKnown)
-            if forThreads, case let .object(meta)? = params["_meta"],
+            if forThreads || forCodex && name == SaqlumeTools.helpName, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
             }
@@ -340,14 +374,19 @@ public actor MCPServer {
     }
 
     private func initialize(_ params: [String: JSONValue]) async -> [String: JSONValue] {
+        if case let .object(client)? = params["clientInfo"] {
+            forCodex = client["name"] == .string(SaqlumeTools.codexClient)
+        }
         let learning = Task { await self.learnStanding() }
         self.learning = learning
         await learning.value
         learned = true
         let asked = if case let .string(revision)? = params["protocolVersion"] { revision } else { "" }
+        var capabilities: [String: JSONValue] = ["tools": .object(["listChanged": .bool(true)])]
+        if hasHelp, !helpIsTool { capabilities["resources"] = .object([:]) }
         var result: [String: JSONValue] = [
             "protocolVersion": .string(Self.revisions.contains(asked) ? asked : Self.revisions[0]),
-            "capabilities": .object(["tools": .object(["listChanged": .bool(true)])]),
+            "capabilities": .object(capabilities),
             "serverInfo": .object([
                 "name": .string("saqlume"),
                 "version": .string("\(SaqlumeCore.protocolVersion)"),
@@ -363,6 +402,16 @@ public actor MCPServer {
         // An older helper has no such tools to tell of.
         if !settingsKnown, case let .string(told)? = result["instructions"] {
             result["instructions"] = .string(told.replacingOccurrences(of: SaqlumeTools.settingsInstructions, with: ""))
+        }
+        if hasHelp, case let .string(told)? = result["instructions"] {
+            let help = if helpIsTool {
+                SaqlumeTools.threadHelpInstructions
+            } else if own || settling || unheard {
+                SaqlumeTools.ownHelpInstructions
+            } else {
+                SaqlumeTools.foreignHelpInstructions
+            }
+            result["instructions"] = .string(told + "\n\n" + help)
         }
         // Past the limit of the rest: only a project that has queues is told,
         // and the instructions outlive a compaction (task 543).
@@ -405,6 +454,7 @@ public actor MCPServer {
         queuesKnown = heard?.queuesKnown ?? false
         settingsKnown = heard?.settingsKnown ?? false
         epicFieldsKnown = heard?.epicFieldsKnown ?? false
+        helpKnown = heard?.helpKnown ?? false
         queues = heard?.queues
     }
 
@@ -417,7 +467,7 @@ public actor MCPServer {
         judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool,
         typeFieldsKnown: Bool, ownersWordsKnown: Bool, taskFoldersKnown: Bool,
         lineCommentsKnown: Bool, sessionFoldersKnown: Bool, waitsKnown: Bool, queuesKnown: Bool,
-        settingsKnown: Bool, epicFieldsKnown: Bool, queues: String?
+        settingsKnown: Bool, epicFieldsKnown: Bool, helpKnown: Bool, queues: String?
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -446,14 +496,45 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.queues),
             named.isSuperset(of: TrackerFields.settings),
             named.isSuperset(of: TrackerFields.epicFields),
+            named.isSuperset(of: TrackerFields.help),
             { if case let .string(told)? = caller["queues"] { told } else { nil } }()
         )
+    }
+
+    /// `saqlume://help` is the overview, `saqlume://help/<key>` a topic.
+    private func readHelp(id: JSONValue, _ params: [String: JSONValue]) async -> Data {
+        guard case let .string(uri)? = params["uri"], let topic = SaqlumeTools.helpTopic(of: uri) else {
+            return MCPFrame.error(
+                id: id, code: MCPFrame.resourceNotFound,
+                message: "No such resource. \(SaqlumeTools.helpAddress) is the help on saqlume.")
+        }
+        do {
+            let answer = try await ask(
+                SaqlumeTools.helpName, ["topic": .string(topic)], patience: SaqlumeTools.patience(of: SaqlumeTools.helpName))
+            return MCPFrame.result(id: id, ["contents": .array([.object([
+                "uri": .string(uri), "mimeType": .string("text/markdown"), "text": .string(Self.helpText(answer) ?? ""),
+            ])])])
+        } catch let refusal as HelperRefusal {
+            return MCPFrame.error(
+                id: id, code: refusal.code == "help_no_topic" ? MCPFrame.resourceNotFound : MCPFrame.internalError,
+                message: refusal.message)
+        } catch let trouble as HelperLineError {
+            return MCPFrame.error(id: id, code: MCPFrame.internalError, message: trouble.message)
+        } catch {
+            return MCPFrame.error(id: id, code: MCPFrame.internalError, message: String(describing: error))
+        }
+    }
+
+    private static func helpText(_ answer: JSONValue) -> String? {
+        guard case let .object(said) = answer, case let .string(text)? = said["text"] else { return nil }
+        return text
     }
 
     private func call(_ tool: String, _ arguments: [String: JSONValue]) async -> [String: JSONValue] {
         do {
             let answer = try await ask(tool, arguments, patience: SaqlumeTools.patience(of: tool))
             if tool == "capture_screen" { return picture(answer) }
+            if tool == SaqlumeTools.helpName, let told = Self.helpText(answer) { return text(told) }
             return text(
                 prettyJSON(
                     Self.withLead(

@@ -2715,7 +2715,7 @@ class _CompactPanelState extends State<CompactPanel>
           onPinFolder: (folder, {required pinned}) =>
               unawaited(widget.controller.setFolderPin(folder, pinned: pinned)),
           projectShown: widget.controller.centreProject,
-          onShowProject: widget.controller.showProject,
+          onShowProject: widget.host.showProject,
           keepsTracker: _keepsTracker,
           repoHostOf: _repoHostOf,
           onColour: (fold, hue, {path}) =>

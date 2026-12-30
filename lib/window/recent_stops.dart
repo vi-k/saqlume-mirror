@@ -2,7 +2,7 @@ import '../app/dashboard_section.dart';
 
 /// What the centre of the window can show and Control-Tab goes through: the
 /// console of a conversation, by its job, a terminal with no agent, by its
-/// id, a tracker item's page, by its tab's path, or a section's page. The
+/// id, a project's page, by its folder, or a section's page. The
 /// pages joined the consoles in task 166: «нужен общий стек и для сессий, и
 /// для задач», and «пусть страницы разделов тоже входят» (the owner,
 /// 2026-12-07).
@@ -71,27 +71,6 @@ final class TerminalStop extends CentreStop {
 
   @override
   String toString() => 'TerminalStop($id$_onTab)';
-}
-
-/// The page of a tracker item, by its tab's path (`trackerTabPath`), as
-/// `AppController.centreItem` holds it: a task of an epic stands at its
-/// epic's page, on the task's tab there.
-final class ItemStop extends CentreStop {
-  const ItemStop(this.path, {super.tab});
-  final String path;
-
-  @override
-  ItemStop withTab(String? tab) => ItemStop(path, tab: tab);
-
-  @override
-  bool operator ==(Object other) =>
-      other is ItemStop && other.path == path && other.tab == tab;
-
-  @override
-  int get hashCode => Object.hash(path, tab);
-
-  @override
-  String toString() => 'ItemStop($path$_onTab)';
 }
 
 /// The page of a project, by its folder as the snapshot writes it, as
@@ -269,23 +248,6 @@ final class RecentStops {
     if (round.length == before && at == _at) return false;
     _at = at;
     return true;
-  }
-
-  /// The place of [stop] closed by the owner, with all its tabs: they
-  /// leave the order, the round on, which keeps standing on the stop it
-  /// stood on, or on none when that was one of them, and Esc no longer
-  /// goes back to it. An item's page closed by its cross: task 238,
-  /// requirement 9, «Страница вместе с открытыми на ней вкладками уходит из
-  /// стека Ctrl-Tab».
-  void forget(CentreStop stop) {
-    bool gone(CentreStop other) => other.samePlace(stop);
-    _order.removeWhere(gone);
-    if (_began case final began? when gone(began)) _began = null;
-    final round = _round;
-    if (round == null) return;
-    final stood = _at < 0 ? null : round[_at];
-    round.removeWhere(gone);
-    _at = stood == null ? -1 : round.indexOf(stood);
   }
 
   /// The stop [from] is [to] now, a tab gone to another place (task 234,

@@ -25,6 +25,7 @@ import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_task_view.dart';
 import 'package:saqlume/tracker/tracker_working_view.dart';
 import 'package:saqlume/window/centre.dart';
+import 'package:saqlume/window/file_tabs.dart' show projectPageKey;
 import 'package:saqlume/window/image_file_view.dart';
 import 'package:saqlume/window/project_page_layout.dart';
 import 'package:saqlume/window/window_controller.dart';
@@ -348,10 +349,19 @@ void main() {
         await console();
         window.openFileTab('job:$_job', trackerChangesTabPath(project, 13));
       case _Shown.task:
-        controller.showItem(trackerTabPath(project, const TrackerNumber(13)));
+        window.openFileTab(
+          projectPageKey(project),
+          trackerTabPath(project, const TrackerNumber(13)),
+        );
+        controller.showProject(project);
       case _Shown.epic:
-        controller.showItem(trackerTabPath(project, const TrackerNumber(20)));
+        window.openFileTab(
+          projectPageKey(project),
+          trackerTabPath(project, const TrackerNumber(20)),
+        );
+        controller.showProject(project);
       case _Shown.project:
+        window.showFileTab(projectPageKey(project), null);
         controller.showProject(project);
       case _Shown.working:
         controller.showProject(project);
@@ -623,11 +633,8 @@ void main() {
         await after(tester, () => helper.publish(snapshot()));
         expect(find.text('ACCEPTED'), findsNothing);
         expect(find.text('REVIEW'), findsOne);
-        // The count on the tab, the page's own alone.
-        expect(
-          find.textContaining('1 waiting', findRichText: true),
-          what == _Shown.working ? findsOne : findsNothing,
-        );
+        // The count on the tab of the project's page, over the epic's too.
+        expect(find.textContaining('1 waiting', findRichText: true), findsOne);
       });
     }
 

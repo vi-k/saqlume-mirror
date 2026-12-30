@@ -550,8 +550,7 @@ void main() {
       expect(book.opened('a'), {row});
       expect(book.opened('c'), isEmpty);
 
-      // One read elsewhere keeps it, as it keeps its place.
-      book.keepDraftsOf((_) => false, read: (tab) => tab == 'b');
+      book.keepDraftsOf((tab) => tab == 'b');
       expect(book.opened('a'), isEmpty);
       expect(book.opened('b'), {row});
     });

@@ -92,11 +92,34 @@ void main() {
       });
     });
 
-    test('on the epic\'s page, a task\'s tab shown on it', () {
-      final page = trackerPageKey(epic);
-      expect(here(page, const FileTabs(files: [])), {epic});
-      expect(here(page, FileTabs(files: [task], shown: task)), {epic, task});
+    // Task 623: a project's page lists nothing it holds, so only what is read.
+    test('on the project\'s page, the item read alone', () {
+      const page = 'project-page:/p';
+      expect(here(page, FileTabs(files: [epic, task])), isEmpty);
+      expect(here(page, FileTabs(files: [epic, task], shown: epic)), {epic});
+      expect(here(page, FileTabs(files: [epic, task], shown: task)), {task});
     });
+  });
+
+  // Task 623; a task's epic led by a row is of `row_leaves_test.dart`.
+  test('trackerPlaceOf: the row that holds the item, one away passed by, or '
+      'the page of its project as the panel writes its folder', () {
+    const home = '/Users/owner';
+    final path = trackerTabPath('$home/dev/app', TrackerNumber(13));
+    final far = trackerTabPath('/srv/app', TrackerNumber(13));
+    final layout = WindowLayout(
+      chartRows: const [],
+      fileTabs: {
+        'job:0123abcd': FileTabs(files: const [], held: [path]),
+        'project-page:~/dev/app': FileTabs(files: [far]),
+      },
+    );
+    String place(String path, {bool Function(String key)? away}) =>
+        trackerPlaceOf(path, layout, null, home: home, away: away);
+    expect(place(path), 'job:0123abcd');
+    expect(place(path, away: (_) => true), 'project-page:~/dev/app');
+    // Open on another page is no place of its own.
+    expect(place(far), 'project-page:/srv/app');
   });
 
   group('trackerTasksHeld', () {

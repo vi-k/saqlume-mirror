@@ -1755,6 +1755,9 @@ class _RecordingHost implements PanelHost {
   final List<String> consoles = [];
 
   @override
+  void showProject(String folder) {}
+
+  @override
   void openSection(
     DashboardSection section, {
     DashboardAnchor? anchor,

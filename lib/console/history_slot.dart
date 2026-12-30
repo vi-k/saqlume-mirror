@@ -24,6 +24,9 @@ final class HistorySlot extends InheritedWidget {
     this.held,
     this.page,
     this.header,
+    this.headerLines,
+    this.onHeaderLines,
+    this.headersBeside,
     this.windowWays,
     required this.ground,
     required super.child,
@@ -60,26 +63,21 @@ final class HistorySlot extends InheritedWidget {
 
   /// What stands at the foot of History's page, History [height] high: its
   /// own [prompt], and the [offers] under it, no higher than
-  /// [offersShare] of it. Together they take the [room] the header leaves at
-  /// most, all of [height] with none: what the prompt says over its field
-  /// gives way before the field goes past the edge (task 481).
-  List<Widget> footIn(double height, {double? room}) => [
-    ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: room ?? height),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (prompt case final prompt?) Flexible(child: prompt),
-          if (offers case final offers?)
-            ConstrainedBox(
-              key: const ValueKey('history-offers'),
-              constraints: BoxConstraints(maxHeight: height * offersShare),
-              child: offers,
-            ),
-        ],
-      ),
-    ),
-  ];
+  /// [offersShare] of it. Together they take what they are given at most:
+  /// what the prompt says over its field gives way before the field goes
+  /// past the edge (task 481).
+  Widget footIn(double height) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (prompt case final prompt?) Flexible(child: prompt),
+      if (offers case final offers?)
+        ConstrainedBox(
+          key: const ValueKey('history-offers'),
+          constraints: BoxConstraints(maxHeight: height * offersShare),
+          child: offers,
+        ),
+    ],
+  );
 
   /// The tracker's tasks the session holds, whose plates stand over
   /// its page ([SessionWordsField.held]); none, none stand.
@@ -98,6 +96,19 @@ final class HistorySlot extends InheritedWidget {
   /// chosen in it with Command-C, as a press on its [page] does (the
   /// owner's task 381). None, the plates stand as they are.
   final Widget Function(Widget plates)? header;
+
+  /// The most the plates take, in rows of the console's type, as the owner
+  /// dragged the line under them (task 629); none, as high as they need,
+  /// half of History at most.
+  final int? headerLines;
+
+  /// Told the owner dragged that line, or, with none, gave the plates the
+  /// height they need again. None, the line is not taken hold of.
+  final ValueChanged<int?>? onHeaderLines;
+
+  /// The [headerLines] of the window's other sessions, asked for while the
+  /// line is dragged: a faint line stands at each.
+  final Iterable<int> Function()? headersBeside;
 
   /// The window's own ways to go on under the error the session's last
   /// turn ended on, when its conversation ends with them
@@ -143,7 +154,10 @@ final class HistoryUnder extends StatelessWidget {
                 builder: (context, box) => Column(
                   children: [
                     Expanded(child: page),
-                    ...slot.footIn(box.maxHeight),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: box.maxHeight),
+                      child: slot.footIn(box.maxHeight),
+                    ),
                   ],
                 ),
               ),

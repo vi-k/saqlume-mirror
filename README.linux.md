@@ -30,6 +30,7 @@ available:
 - `xdg-utils` (`xdg-open`, `xdg-mime`), to open links, files and code editors.
 - The KDE desktop portal (`xdg-desktop-portal-kde`), for agent screenshots.
 - KWallet, through the Secret Service, to keep the Telegram token.
+- `usbmuxd`, to show iPhones and iPads. Without it saqlume does not see them.
 - Qt 6 WebEngine (`qt6-qtwebengine` on Fedora, `qt6-webengine` on Arch and
   openSUSE, `libqt6webenginewidgets6` on Debian and Ubuntu), to show HTML files
   in a tab of the window. Without it they open in your browser.
@@ -86,7 +87,8 @@ afterwards.
   the window.
 - **Only saqlume's own sessions.** On the Mac saqlume sees every agent session
   on the machine. On Linux the panel shows the sessions started in saqlume's
-  own consoles; sessions in other terminals are not shown.
+  own consoles; sessions in other terminals are not shown, though they too keep
+  the computer awake and can raise an alert.
 - **Agent screenshots go through KDE's dialog.** When an agent asks for a
   picture of the screen or of another app's window, Plasma asks you each time
   what to share. A picture of saqlume's own window needs no dialog.
@@ -104,8 +106,29 @@ afterwards.
   on a real laptop.
 - **Emulators have no Show button**: the window cannot raise another program's
   window under Wayland.
+- **The keys.** Where README.md says ⌘ with a letter for the window or a
+  console, press Ctrl+Shift: a new session is Ctrl+Shift+N, the terminal under
+  a conversation Ctrl+Shift+J, and ⌥⌘R is Ctrl+Alt+Shift+R. In a click and in
+  the window's pages, as in copying from them, ⌘ is Ctrl.
+- **A file manager instead of the Finder.** Where README.md says **Show in
+  Finder**, here it is **Show in File Manager**, and the log opens by **Help →
+  Show Log in File Manager**.
+- **No commands run as saqlume.** An agent cannot ask the window to run a
+  command in its name: the call is refused. Permissions of macOS, which that is
+  for, do not exist here.
+- **While you are away.** Time without input cannot be read here. Instead of it
+  you count as away once the system has turned every screen off for idle, as
+  Plasma's "Turn off screen" does.
+- **No simulators.** iOS simulators and all that needs Xcode are the Mac's.
 - **The menu bar sits under the window's title**, and the right panel's tabs
   are Ctrl+Shift+F1 to F7.
+- **The folders**, unless your `XDG_…` variables name others. Where README.md
+  names `~/Library/Application Support/Saqlume`, here it is
+  `~/.local/share/saqlume`, and `~/Library/Caches/com.saqlume.Saqlume.helper`
+  is `~/.cache/saqlume`; the log of errors is in
+  `~/.local/state/saqlume/window`. The socket to open to a sandbox is
+  `/run/user/<your uid>/saqlume/helper.sock`. Claude Code's sandbox cannot open
+  one socket on Linux, only all of them: `sandbox.network.allowAllUnixSockets`.
 
 ## Removing saqlume
 

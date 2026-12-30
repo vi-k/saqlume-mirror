@@ -286,19 +286,6 @@ String trackerTabNumber(
   return tab.ref.written;
 }
 
-/// The whole of what a tracker item's tab says on the bar over the centre:
-/// its number ([trackerTabNumber]) and its important fields after it
-/// ([trackerTabFields]), `#41 TT-3279 !2409`, with no title: «без названия»
-/// (the owner, task 599).
-String trackerTabShortLabel(
-  AppLocalizations words,
-  TrackerBook? book,
-  String path,
-) => [
-  trackerTabNumber(words, book, path),
-  ?trackerTabFields(words, book, path),
-].join(' ');
-
 /// What the pointer on a tracker item's tab says: its `#13 Title`, its
 /// important fields between them ([trackerTabLabel]) and, at one, its
 /// stage, `#13 Title · Build` (task 238, «Вид», 5).
@@ -935,17 +922,11 @@ String trackerPasteFolder({Map<String, String>? environment}) =>
 /// the files of one whose folder changed follow it by its number
 /// ([followTrackerItems]). An item's own tab closes only once its number is
 /// in neither the list nor the archive read whole at the list's version
-/// ([closeGoneTrackerTabs]): one gone into the archive keeps its tab. An
-/// item's own page, open on its own ([pages]), goes by the same word: told
-/// to [onPageGone] (task 270). A tracker tab closed leaves its unsent
-/// comment on the disk ([TrackerBook.keepDraftsOf]).
+/// ([closeGoneTrackerTabs]): one gone into the archive keeps its tab. A
+/// tracker tab closed leaves its unsent comment on the disk
+/// ([TrackerBook.keepDraftsOf]).
 final class TrackerTabsFollower {
-  TrackerTabsFollower({
-    required this.book,
-    required this.window,
-    this.pages = _noPages,
-    this.onPageGone,
-  }) {
+  TrackerTabsFollower({required this.book, required this.window}) {
     book.addListener(_follow);
     window.addListener(_keepDrafts);
     _follow();
@@ -954,16 +935,6 @@ final class TrackerTabsFollower {
   final TrackerBook book;
   final WindowController window;
 
-  /// The tabs' paths ([trackerTabPath]) of the items whose own pages the
-  /// window has open.
-  final Iterable<String> Function() pages;
-
-  /// Told the path of each item of [pages] gone for good, as its tab over a
-  /// console would close.
-  final ValueChanged<String>? onPageGone;
-
-  static Iterable<String> _noPages() => const [];
-
   /// The list followed of each project.
   final _followed = <String, TrackerList>{};
 
@@ -971,8 +942,7 @@ final class TrackerTabsFollower {
     for (final list in book.lists) {
       final archive = book.archive(list.project);
       final before = _followed[list.project];
-      final changed = before?.revision != list.revision;
-      if (changed) {
+      if (before?.revision != list.revision) {
         _followed[list.project] = list;
         if (before != null) {
           followTrackerItems(window, before, list, archive: archive);
@@ -982,65 +952,13 @@ final class TrackerTabsFollower {
       // The archive is read by pages after its list: the tab of a number
       // that left the list waits for the last of them.
       closeGoneTrackerTabs(window, list, archive);
-      _closeGonePages(list, archive, before: changed ? before : null);
     }
   }
 
-  /// The pages of [pages] of [list]'s project whose items are gone for
-  /// good, told to [onPageGone] by the word that closes their tabs: one
-  /// that left the list since [before] ([followTrackerItems]), or one in
-  /// neither the list nor its archive read whole ([closeGoneTrackerTabs]).
-  void _closeGonePages(
-    TrackerList list,
-    TrackerArchiveRows? archive, {
-    TrackerList? before,
-  }) {
-    final told = onPageGone;
-    if (told == null || !list.exists) return;
-    final present = {for (final item in list.items) item.number};
-    final then = before == null || !before.exists
-        ? const <int>{}
-        : {for (final item in before.items) item.number};
-    final gone = [
-      for (final path in pages())
-        if (trackerTabOf(path)
-            case (:final project, ref: TrackerRoutineKey(:final value))
-            when project == list.project && trackerRoutineGone(list, value))
-          path
-        else if (trackerTabOf(path)
-            case (:final project, ref: TrackerNumber(value: final number))
-            when project == list.project &&
-                !present.contains(number) &&
-                ((then.contains(number) &&
-                        trackerItemGone(
-                          list,
-                          archive,
-                          number,
-                          hadArchive: before!.archiveVersion != null,
-                        )) ||
-                    (list.archiveVersion != null &&
-                        trackerItemGone(
-                          list,
-                          archive,
-                          number,
-                          hadArchive: true,
-                        ))))
-          path,
-    ];
-    gone.forEach(told);
-  }
-
-  /// Where an item's own page open was read is kept too: its first tab is
-  /// its own, in no row's files (task 234: a task of no epic gone to its
-  /// page from a row that left keeps its place in the feed).
-  void _keepDrafts() {
-    final pages = this.pages().toSet();
-    book.keepDraftsOf(
-      (tab) =>
-          window.layout.fileTabs.values.any((tabs) => tabs.files.contains(tab)),
-      read: pages.contains,
-    );
-  }
+  void _keepDrafts() => book.keepDraftsOf(
+    (tab) =>
+        window.layout.fileTabs.values.any((tabs) => tabs.files.contains(tab)),
+  );
 
   void dispose() {
     book.removeListener(_follow);

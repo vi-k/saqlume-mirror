@@ -984,6 +984,40 @@ void main() {
         async.elapse(const Duration(seconds: 3));
       });
     });
+
+    // The review of task 624: on a new installation codex is started once
+    // the helper has put its server into codex's settings.
+    test('of codex waits for what it is told to, and starts nothing in a '
+        'terminal closed by then', () {
+      fakeAsync((async) {
+        final world = FakeConsoleWorld();
+        addTearDown(world.cleanUp);
+        final conductor = _conductor(async, world);
+        conductor.reportCentre(const Size(797, 457));
+        final folder = Directory.systemTemp.resolveSymbolicLinksSync();
+        final ready = Completer<void>();
+        final kept = conductor.openUnseen(folder, 'codex', after: ready.future);
+        final closed = conductor.openUnseen(
+          folder,
+          'codex',
+          after: ready.future,
+        );
+        async.flushMicrotasks();
+        expect(conductor.shellTerminals, [kept, closed]);
+        expect(world.spawns, isEmpty);
+
+        conductor.closeTerminal(closed.id);
+        ready.complete();
+        async.flushMicrotasks();
+
+        expect(world.spawns, hasLength(1));
+        world.ptys.single.say('\x1b]133;A\x07% \x1b]133;B\x07');
+        async.flushMicrotasks();
+        expect(world.ptys.single.written.last, '\x05\x15codex\r');
+        unawaited(conductor.releaseAll());
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
   });
 
   test('a failed viewer goes once the centre shows another', () {
@@ -1309,6 +1343,24 @@ void main() {
             'env': {'SAQLUME_RUN_BIN': helper.runBin},
           }),
         ]);
+        async.elapse(const Duration(seconds: 3));
+      });
+    });
+
+    /// Task 624: the first session of a new installation has the server only
+    /// when it stands in Claude Code's list before the session starts.
+    test("a launch waits for saqlume's server in Claude Code's list", () {
+      fakeAsync((async) {
+        final added = Completer<void>();
+        final world = FakeConsoleWorld()..claudeServer = () => added.future;
+        final conductor = _conductor(async, world);
+
+        _launch(async, conductor);
+        expect(world.spawns, isEmpty);
+        added.complete();
+        async.flushMicrotasks();
+
+        expect(world.spawns.single.arguments, ['--bg']);
         async.elapse(const Duration(seconds: 3));
       });
     });

@@ -27,6 +27,30 @@ enum InitialHookSetup {
     /// The mark of a first start that tried to put the hooks in.
     static let markerName = "initial-hooks-attempted"
 
+    /// The mark that the window has yet to add Saqlume's MCP server to Claude
+    /// Code (task 624). Left by the first start of a new installation alone:
+    /// the helper adds Codex's server with its hooks and only reads Claude's
+    /// file (`ClaudeMcpRegistration` in the window says why), so it asks the
+    /// window for it by `describe_hooks`.
+    static let claudeServerMarkerName = "claude-server-pending"
+
+    /// Whether the window is still asked for Claude's server, [state] being
+    /// what stands in Claude's file. Once a server of the name stands there,
+    /// ours or another's, the mark goes and never comes back: one the owner
+    /// takes out later stays out.
+    static func claudeServerPending(in directory: URL, state: MCPServerState?) -> Bool {
+        let marker = directory.appendingPathComponent(claudeServerMarkerName)
+        guard FileManager.default.fileExists(atPath: marker.path) else { return false }
+        if state == .missing { return true }
+        settleClaudeServer(in: directory)
+        return false
+    }
+
+    /// Asks the window no more.
+    static func settleClaudeServer(in directory: URL) {
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(claudeServerMarkerName))
+    }
+
     /// The directory's contents distinguish old installations without this marker.
     /// Exclusive creation also gives simultaneous first launches a single winner.
     static func start(
@@ -45,6 +69,8 @@ enum InitialHookSetup {
             return nil
         }
         Libc.close(descriptor)
+        // Without the mark the row in the settings offers the server, as ever.
+        try? Data().write(to: directory.appendingPathComponent(claudeServerMarkerName))
         return Task.detached {
             publishCompanions(manager: manager, logger: logger, when: "first_launch")
             for vendor in AgentVendor.installationOrder {

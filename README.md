@@ -24,6 +24,28 @@ network listener.
 
 Pre-release, version `0.5.0`.
 
+## In short
+
+- **Watches your agents.** The **Agents** panel shows the sessions of Claude
+  Code, Codex and agy: which one works and which one waits for you. A click on
+  a row opens it.
+- **Starts sessions.** **New session** asks for the folder, the agent and the
+  name; the console, the Conversation and the project's files are in one
+  window.
+- **Keeps a task tracker.** It takes the project's tasks, epics and releases
+  through their stages, and the decisions wait for you at the gates.
+- **Shows the changes.** The files, git and what a session or a task changed;
+  you can leave the agent a comment on a line.
+- **Runs routines.** A command or an agent goes on a schedule or by hand.
+- **Keeps the computer awake** while agents work, and with the lid closed too,
+  if you turn that on.
+- **Looks after the machine.** Heavy runs wait in a queue, charts show the
+  load, and saqlume warns you when something looks wrong, in Telegram as well.
+- **Shares out the phones.** One session at a time holds a phone, an emulator
+  or a simulator.
+- **Is set up in words.** Ask an agent: "let three runs go at once".
+- **Stays on your machine.** No account and no server.
+
 ## Installing
 
 saqlume is not signed with a Developer ID yet, so macOS will not open it until
@@ -68,22 +90,22 @@ console's project, **Routines** with its routines and **Queues** with the load
 of the machine, the project's queues, the heavy runs and the queues for the
 devices. The Source Control and Tracker buttons count the changed files and the
 open tasks, the Routines button the routines waiting for you or for your
-**Allow**, the Queues button the commands waiting for a place. A button opens
-its tab, and the open tab's button folds the panel away and brings it back. So
-do ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S and ⌃⌘U, also under **View → Panels**. Each project
-remembers its own tab. Drag a block by its heading to move it up, down, to the
-Agents panel or onto a tab's button, where the tab opens if you hold it a
-moment; the card that opens beside the heading moves it too. A click on the
-heading folds the block. The project's queues stay at the bottom of their tab:
-of them you move the queues among themselves (see **Project queues**). The two
-arrows that show in the heading under the pointer give the block the whole
-height of the panel and leave the others their headings; a click on another
-heading moves the height there, and the same arrows bring every block back as
-it stood. Each project remembers how you left the blocks of Explorer, Source
-Control, Tracker and Routines. The Agents panel always stays. Closing the
-window leaves saqlume running: click its Dock icon to bring the window back. To
-have saqlume start with your Mac, use **Open at login** in the same section of
-the settings.
+**Allow**, the Queues button the commands waiting in the project's queues. A
+button opens its tab, and the open tab's button folds the panel away and brings
+it back. So do ⌃⌘H, ⌃⌘E, ⌃⌘G, ⌃⌘T, ⌃⌘S and ⌃⌘U, also under **View → Panels**.
+Each project remembers its own tab. Drag a block by its heading to move it up,
+down, to the Agents panel or onto a tab's button, where the tab opens if you
+hold it a moment; the card that opens beside the heading moves it too. A click
+on the heading folds the block. The project's queues stay at the bottom of
+their tab: of them you move the queues among themselves (see **Project
+queues**). The two arrows that show in the heading under the pointer give the
+block the whole height of the panel and leave the others their headings; a
+click on another heading moves the height there, and the same arrows bring
+every block back as it stood. Each project remembers how you left the blocks of
+Explorer, Source Control, Tracker and Routines. The Agents panel always stays.
+Closing the window leaves saqlume running: click its Dock icon to bring the
+window back. To have saqlume start with your Mac, use **Open at login** in the
+same section of the settings.
 
 **A project outside git.** Where neither the project's folder nor the one its
 session works in is in a git repository, the Source Control tab holds no blocks
@@ -93,57 +115,58 @@ The blocks come once there is a repository, made by the button or by a
 session's command. A block you carried to the tab from another one shows on its
 own tab till then. The home folder and the root of the disk get no button.
 
-**Explorer.** The **Files** block shows the folder the console's session works
-in as a tree, its first row the branch, and **Open Files** above it lists the
-files open beside the console. A click on a file opens it in a tab that the
-next click replaces; a double click keeps it. The tabs stand over the console
-after **Console** and, for an agent's session, its **Conversation**: first the
-epics the session holds or leads and its other tasks and releases, then the
-other tasks open, such as one done, then the files. Each task, epic and release
-is a tab of its own with a close, named by its number: **#13**, **Epic #10**,
-**Release #5**, its type's fields marked `important` after it; the pointer on
-it shows its title and stage. A task a session takes opens no tab by itself:
-click it in the panel or over the session's Conversation, or click its number
-in a text, to open one. Tabs that do not fit go past the edge: the tasks and
-the files scroll sideways together, with a trackpad or the mouse wheel, and
-fade out at an edge with more past it. The tab shown scrolls into sight by
-itself. Over a page of the window, such as Settings, files open in tabs of the
-page's own, the first of them named after the page in place of **Console**.
-Names wear the colours of their git state, and the tree opens down to the file
-shown. While the session works in a worktree, a second block shows the main
-checkout. The tree takes no keys: they stay with the console. Drag a row onto a
-console, or a file from the Finder, and its path is typed at the prompt, from
-the console's folder when the file lies in it. Right-click a row for **New
-File…**, **New Folder…**, **Rename…** and **Delete**: a name is typed in the
-row itself, Enter or a click elsewhere gives it, Esc takes it back, and Delete
-puts the file in the Trash at once, where it can be put back from. Drag a row
-onto a folder to move it there. The magnifier in the heading filters the tree
-by file names, through the whole folder, not only what is open: in a git
-repository what git keeps and does not ignore. As in VS Code's Go to File, the
-letters typed need only come in their order, so `capbook` finds
-`capture_book.dart`; they are marked in the names found, and the file matched
-best is lit. ↑ and ↓ move between the files found and Enter opens the one lit;
-the × beside the field clears and closes it, as Esc does. ⌘-click chooses rows
-one by one and ⇧-click a run of them; dragged or deleted, the rows chosen go
-together.
+**Explorer.** The **Files** block shows a tree of the whole working copy the
+console's session works in, with the branch as its first row; outside git it
+shows the session's folder. **Open Files** above it lists the files open beside
+the console. A click on a file opens it in a tab that the next click replaces;
+a double click keeps it. The tabs stand over the console after **Console** and,
+for an agent's session, its **Conversation**: first the epics the session holds
+or leads and its other tasks and releases, then the other tasks open, such as
+one done, then the files. Each task, epic and release is a tab of its own with
+a close, named by its number: **#13**, **Epic #10**, **Release #5**, its type's
+fields marked `important` after it; the pointer on it shows its title and
+stage. A task a session takes opens no tab by itself: click it in the panel or
+over the session's Conversation, or click its number in a text, to open one.
+Tabs that do not fit go past the edge: the tasks and the files scroll sideways
+together, with a trackpad or the mouse wheel, and fade out at an edge with more
+past it. The tab shown scrolls into sight by itself. Over a page of the window,
+such as Settings, files open in tabs of the page's own, the first of them named
+after the page in place of **Console**. Names wear the colours of their git
+state, and the tree opens down to the file shown. While the session works in a
+worktree, a second block shows the main checkout. The tree takes no keys: they
+stay with the console. Drag a row onto a console, or a file from the Finder,
+and its path is typed at the prompt, from the console's folder when the file
+lies in it. Right-click a row for **New File…**, **New Folder…**, **Rename…**
+and **Delete**: a name is typed in the row itself, Enter or a click elsewhere
+gives it, Esc takes it back, and Delete puts the file in the Trash at once,
+where it can be put back from. Drag a row onto a folder to move it there. The
+magnifier in the heading filters the tree by file names, through the whole
+folder, not only what is open: in a git repository what git keeps and does not
+ignore. As in VS Code's Go to File, the letters typed need only come in their
+order, so `capbook` finds `capture_book.dart`; they are marked in the names
+found, and the file matched best is lit. ↑ and ↓ move between the files found
+and Enter opens the one lit; the × beside the field clears and closes it, as
+Esc does. ⌘-click chooses rows one by one and ⇧-click a run of them; dragged or
+deleted, the rows chosen go together.
 
 **Pictures in Markdown.** A Markdown file open in a tab shows its pictures in
 the text: a local picture that stands on a line by itself, or several of them
 side by side, with its caption under it. **Source** shows the file as written.
 A picture wider or taller than the view is made smaller to be seen whole; a
-click opens it in a tab, and ⌘-click on a picture in a link opens the link.
-PNG, JPEG, GIF, WebP, BMP and SVG are shown, and HEIC and TIFF on a Mac; a
-picture written over, added or deleted changes on the page by itself. Pictures
-from the net are not loaded: such a one, or one that cannot be read, is its
-caption, a link you can ⌘-click.
+click opens it in a tab (SVG, HEIC and TIFF outside saqlume), and ⌘-click on a
+picture in a link opens the link. PNG, JPEG, GIF, WebP, BMP and SVG are shown,
+and HEIC and TIFF on a Mac; a picture written over, added or deleted changes on
+the page by itself. Pictures from the net are not loaded: such a one, or one
+that cannot be read, is its caption, a link you can ⌘-click.
 
-**A file's changes.** A click on a file in the **Changes** block opens it in a
-tab as its changes since the last commit: the whole file, the lines added on
-green and the lines removed on red among them, with **+** and **-** by the line
-numbers. A file renamed in the index is compared with its old name in the
-commit. **Changes** at the right of the tabs, after **Source**, stands over any
-file whose text is not the commit's and goes back and forth. A right-click on a
-file in the block opens it in a tab, in the code editor or in the Finder.
+**A file's changes.** A click on a file in the **Changes** block, when it is
+text saqlume can show in a tab, opens its changes since the last commit there:
+the whole file, the lines added on green and the lines removed on red among
+them, with **+** and **-** by the line numbers. A file renamed in the index is
+compared with its old name in the commit. **Changes** at the right of the tabs,
+after **Source**, stands over any file whose text is not the commit's and goes
+back and forth. A right-click on a file in the block opens it in a tab, in the
+code editor or in the Finder.
 
 **What a task changed.** **Changes** in the bar of a task's tab opens a tab of
 all the task changed: the file open takes the whole centre, with its lines
@@ -151,27 +174,28 @@ added and removed, and the right panel opens on **Changes**, a tab that is
 there only while the centre shows changes. It lists the files, and above them
 the stretches of the work, **After code review 1** or **After the return**,
 each with its files and lines; a click shows only that stretch, and ⇧-click
-takes every stretch up to it, with one count for them all under the list. The
-list has a width of its own: drag the panel's edge. ⌃⌘C or the tab's button
-folds it away, and the head of the file then says which stretch it shows. The
-panel's other tabs open beside the file as usual, and once you leave the
-changes the panel is as it was. **Edits** under an entry of the feed, on a
-round of review or on your return, opens the stretch after it, and the first
-row of the **Changes** block opens the tab of the task at work in the console
-shown. The arrows over the file, or N and P, go from edit to edit and on to the
-next file. The strip at the right of the file is a map of the whole of it: red
-where lines were removed, green where they were added, and a click goes there.
-A changed picture has what differs outlined and the rest quieted, and a click
-or the space bar shows it as it was and back. The words over it choose another
-way: **Side by side**, **Swipe** with an edge to drag across, **In place**,
-where a click turns one into the other, and **Overlay** with a slider. A pinch
-and a drag keep the place from one way to another. The task's documents stand
-in a group of their own. Commits that others brought in meanwhile, a rebase
-among them, are left out; where others' edits fell on the same lines, the file
-wears a warning sign. The tab follows the work as it goes and stays once the
-task is closed and its branch is gone. saqlume keeps the snapshots in its own
-folder and writes nothing into your project's git. A task begun before this
-version shows what can still be put together.
+takes every stretch from the one chosen to it, with one count for them all
+under the list. The list has a width of its own: drag the panel's edge. ⌃⌘C or
+the tab's button folds it away, and the head of the file then says which
+stretch it shows. The panel's other tabs open beside the file as usual, and
+once you leave the changes the panel is as it was. **Edits** under an entry of
+the feed, on a round of review or on your return, opens the stretch after it,
+and **Changes of #12**, the first row of the **Changes** block, opens the
+changes of the task at work in the console shown. The arrows over the file, or
+N and P, go from edit to edit and on to the next file. The strip at the right
+of the file is a map of the whole of it: red where lines were removed, green
+where they were added, and a click goes there. A changed picture has what
+differs outlined and the rest quieted, and a click or the space bar shows it as
+it was and back. The words over it choose another way: **Side by side**,
+**Swipe** with an edge to drag across, **In place**, where a click turns one
+into the other, and **Overlay** with a slider. A pinch and a drag keep the
+place from one way to another. The task's documents stand in a group of their
+own. Commits that others brought in meanwhile, a rebase among them, are left
+out; where others' edits fell on the same lines, the file wears a warning sign.
+The tab follows the work as it goes and stays once the task is closed and its
+branch is gone. saqlume keeps the snapshots in its own folder and writes
+nothing into your project's git. A task begun before this version shows what
+can still be put together.
 
 **Comments on the changes.** Point at a line in a task's **Changes** and press
 the **+** beside its number, or C, to write to the session about it. Drag from
@@ -190,21 +214,21 @@ has one entry for all that went together, with what became of each, and a click
 on a place opens it in the changes. Comments accept nothing, whatever their
 words. **Accept** asks first when some are not sent.
 
-**What a session changed.** A session that holds no task has the same tab:
-**Session changes** in the **Changes** block, while its console is shown, or
-**Edits** under a message of yours in its Conversation. The stretches go by
-your messages, the last one first, and the messages after which nothing changed
-are folded into one row. The time the session held a task is one stretch with
-the task's number, which leads to the task's own changes. What you or others
-changed between its turns is left out; what anyone edits in the session's
-folder while it works counts as its work, and the tab says so. Comments go
-straight to the session's console, and its Conversation shows them as one line,
-which opens them. Where saqlume has no console to type into, in a terminal of
-your own, the session reads them as it works or when you write to it, and until
-then they are marked **Not there yet**. saqlume keeps a session's changes as
-long as its Conversation: three days without a message, or till `/clear`.
-Comments you had not sent by then wait 30 days more, under **Comments not
-sent** in the **Changes** block, to copy or delete.
+**What a session changed.** A session has such a tab of its own, with a task or
+without: **Session changes** in the **Changes** block, while its console is
+shown, or **Edits** under a message of yours in its Conversation. The stretches
+go by your messages, the last one first, and the messages after which nothing
+changed are folded into one row. The time the session held a task is one
+stretch with the task's number, which leads to the task's own changes. What you
+or others changed between its turns is left out; what anyone edits in the
+session's folder while it works counts as its work, and the tab says so.
+Comments go straight to the session's console, and its Conversation shows them
+as one line, which opens them. Where saqlume has no console to type into, in a
+terminal of your own, the session reads them as it works or when you write to
+it, and until then they are marked **Not there yet**. saqlume keeps a session's
+changes as long as its Conversation: three days without a message, or till
+`/clear`. Comments you had not sent by then wait up to 30 days more, under
+**Comments not sent** in the **Changes** block, to copy or delete.
 
 **Task tracker.** A project can keep its tasks in a `.tracker/` folder: each
 task is a folder with a `task.md` that holds the request and the conversation
@@ -213,94 +237,97 @@ comment with ⌘V lie beside it. saqlume is the only one that writes there, and 
 file you change in an editor is picked up as it is. What you type into a task's
 comment field and do not send, a comment, a reply or an edit, never goes by
 itself: it waits when you leave the tab, close it or quit, and comes back with
-the tab. A new task, epic or routine you have not created yet waits over a quit
-too: after the start its tab stands where it was, with all you typed. Where a
-project has no tracker, the Tracker tab, the Routines tab and the project's
-page offer **Start a tracker**, and where it has a file of tasks such as
-`TODO.md`, **Move to a tracker** copies the file's open tasks into a new
-tracker, its sections becoming epics. The file stays as it is. The tracker
-stands in blocks of its own, and a task opens on its page (**Five blocks**,
-below). A click on a task's status mark, or **Mark as done** in its ⋯, marks it
-done, asking first while a session works on it or it waits to be shown, and
-**Drop the task** closes it as not done. A closed task or epic goes into the
+the tab; untouched for 30 days, it is deleted. A new task, epic or routine you
+have not created yet waits over a quit too: after the start its tab stands
+where it was, with all you typed. Where a project has no tracker, the Tracker
+tab, the Routines tab and the project's page offer **Start a tracker**, and
+where it has a file of tasks such as `TODO.md`, **Move to a tracker** copies
+the file's open tasks into a new tracker, its sections becoming epics. The file
+stays as it is. The tracker stands in blocks of its own (**Five blocks**,
+below), and a task opens on its page (**A task's page**, below). **DONE** in a
+task's card, or **Done** under the pill of its state atop its tab, marks it
+done, and **CANCELLED** or **Dropped** there closes it as not done; the window
+asks first while a session works on it. A closed task or epic goes into the
 tracker's archive: the **Archive** block shows it, its tab opens read-only, and
-**Reopen** brings it back under its number. **Delete the task…** and **Delete
-the epic…** in their ⋯ take an item away with its folder, after asking; an epic
-with tasks asks whether they go with it or stay where it stood, out of any
-epic. The window asks a session working on the item to stop. The item's number
-is not given out again. The tracker needs git: every change is a commit in its
-own history inside `.tracker/`, where a deleted or archived item stays. The
-folder is yours to keep out of a public git repository: the window offers to
-add it to `.gitignore`, and **Untrack** where the project's git has it. Agents
-read the tracker with the `describe_tracker` tool and write to it through
-saqlume with twenty-five more: `post_task` answers in a task's conversation,
-`take_task` and `set_task` take a task up and say it is ready for you to look
-at, `set_stage` moves it from stage to stage, `offer_task` offers you a task
-for a finding beyond the task the agent holds, `set_offer` makes such an offer
-a task for later when you ask for it in words, `ask_owner` asks you a question
-and `set_question` closes it on your words or takes it back, `answer_comments`
-answers your comments on the changes (**Comments on the changes**, above),
-`add_task` adds a task (one put off for later, or one in another project, only
-on your words, which the agent quotes), `add_epic` adds an epic, `add_release`
-adds a release, `move_task` moves a task into an epic or out of one, or into a
-release or out of one, `set_type` sets a task's kind, `set_fields` the values
-of its fields (**A type's fields**, below), `set_request` corrects the request
-of a task or an epic, with a note in its conversation of who changed it, why
-and which words went and came, `put_file` puts a design, plan or report into a
-task's folder, `start_review` has the app review a design or a round of review
-(**Limits of a stage**, below), `post_review` says why the session decides a
-finding otherwise than the judge advised, `take_release` and `set_release` lead
-a release (**Releases**, below), `finish_run` and `run_routine` end a run of a
-routine and ask for one, and `propose_edit` and `set_edit` propose an edit of a
-routine and decide it on your words (**Routines**, below). A task's tab reads
-like a session's Conversation: its heading stays on top and draws the task as
-the header over a session's Conversation does, a plate of its block's colour
-with its kind's sign, its number and title, its stages as pills, and on the
-right the pill of its state, which a press opens the statuses you can give it
-from. A task of an epic stands under its epic's band, a click on which opens
-the epic. Under the stages runs a bar of signs: the folder to rename in place,
-the tags, the kind, the epic, the release, **Found in**, the mode of work as a
-person and a robot, and at the right the buttons of its card, ▶ to run it in a
-session and delete. A sign's tip says its value; a press opens the same menu
-the card has. A title you change offers the folder its name right under the
-bar. An epic's tab has two tabs of its own under its heading: **Tasks**, its
-tasks as **In Progress** of the project's page shows them, with the same view
-and the same folds, and **Conversation**, its feed. An epic that waits for you
-opens on **Conversation**, which has a dot while it waits; any other opens on
-the tab you left it on. An archived task only shows its bar. The request is the
-feed's first entry, yours, which you answer and change as you do an entry of
-yours but never delete, its words going into the field at the bottom to be
-changed, and the folder's files stand under it. Your entries come with ❯, a
-session's with ⏺ and the tracker's own notes with ◇, read as Markdown with
-links to files, and the pointer over an entry shows reply, edit and delete in
-the blank line under it. A task's number, such as #12, begins its title in the
-panel, a second line of the title starting under it; here and in a session's
-Conversation it is a link to the task, the number alone, and ⌘-click opens it
-at its place. A task of another project is written with the project's name
-before the number, tez#41 or tez #41: its folder's name, or the short one its
-`.tracker/workflow.md` gives. The link opens the task in that project, and a
-number with no name is always of the project at hand. A task that another live
-session works on is not taken a second time, and `dropped` stays yours. So does
-`done`, except that a task on review you have approved, in its conversation or
-in its session's console, is closed by the session holding it or by the lead of
-its epic. The feed keeps the story of the task, so what you tell a session in
-its console does not stand there: the session writes a short entry where your
-words changed something. Your words themselves lie beside the task as you said
-them, and **Your words** in the bar shows them among the entries. What only
-tells how the work goes, such as a stage taken up or a file put, is folded into
-one row for each stage, «▸ Design · 24 service entries»: a press on it opens
-the entries at their places, and another folds them. A question you answered
-stands as the question and your answer, and a press opens its text and what the
-judge said. While a live session works on the task, the field at the bottom
-writes to that session and says so. What you send stands in the feed as sent to
-the session until it answers there, and then its answer stays. With no live
-session it is a comment, and it reaches the session that takes the task. A
-session of saqlume's that holds a task and was unloaded still holds it: what
-you or another session write in its feed wakes it unseen, in the background,
-and its notes are typed in once its prompt is up; its ▶ opens it. While the
-window is closed nothing wakes it, and on opening the window wakes every such
-session at once. One woken is not woken again until it reads the task it was
-woken for.
+**Reopen** brings it back under its number. The bin in the card and tab of an
+item not in the archive, **Delete the task…** or **Delete the epic…**, takes it
+away with its folder, after asking; for an archived one it is **Delete from
+archive** in its tab; an epic with tasks asks whether they go with it or stay
+where it stood, out of any epic. The window asks a session working on the item
+to stop. The item's number is not given out again. The tracker needs git: every
+change is a commit in its own history inside `.tracker/`, where a deleted or
+archived item stays. The folder is yours to keep out of a public git
+repository: the window offers to add it to `.gitignore`, and **Untrack** where
+the project's git has it. Agents read the tracker with the `describe_tracker`
+tool and write to it through saqlume with twenty-five more: `post_task` answers
+in a task's conversation, `take_task` and `set_task` take a task up and say it
+is ready for you to look at, `set_stage` moves it from stage to stage,
+`offer_task` offers you a task for a finding beyond the task the agent holds,
+`set_offer` makes such an offer a task for later when you ask for it in words,
+`ask_owner` asks you a question and `set_question` closes it on your words or
+takes it back, `answer_comments` answers your comments on the changes
+(**Comments on the changes**, above), `add_task` adds a task (one put off for
+later, or one in another project, only on your words, which the agent quotes),
+`add_epic` adds an epic, `add_release` adds a release, `move_task` moves a task
+into an epic or out of one, or into a release or out of one, `set_type` sets a
+task's kind, `set_fields` the values of its fields (**A type's fields**,
+below), `set_request` corrects the request of a task or an epic, with a note in
+its conversation of who changed it, why and which words went and came,
+`put_file` puts a design, plan or report into a task's folder, `start_review`
+has the app review a design or a round of review (**Limits of a stage**,
+below), `post_review` says why the session decides a finding otherwise than the
+judge advised, `take_release` and `set_release` lead a release (**Releases**,
+below), `finish_run` and `run_routine` end a run of a routine and ask for one,
+and `propose_edit` and `set_edit` propose an edit of a routine and decide it on
+your words (**Routines**, below). A task's tab reads like a session's
+Conversation: its heading stays on top and draws the task as the header over a
+session's Conversation does, a plate of its block's colour with its kind's
+sign, its number and title, its stages as pills, and on the right the pill of
+its state, which a press opens the statuses you can give it from. A task of an
+epic stands under its epic's band, a click on which opens the epic. Under the
+stages runs a bar of signs: the folder to rename in place, the tags, the kind,
+the epic, the release, **Found in**, the mode of work as a person and a robot,
+and at the right the buttons of its card: ▶ runs a task outside an epic in a
+session, the bin deletes it. A sign's tip says its value; a press opens the
+same menu the card has. A title you change offers the folder its name right
+under the bar. An epic's tab has two tabs of its own under its heading:
+**Tasks**, its tasks as **In Progress** of the project's page shows them, with
+the same view and the same folds, and **Conversation**, its feed. An epic that
+waits for you opens on **Conversation**, which has a dot while it waits; any
+other opens on the tab you left it on. An archived task only shows its bar. The
+request is the feed's first entry, yours, which you answer and change as you do
+an entry of yours but never delete, its words going into the field at the
+bottom to be changed, and the folder's files stand under it. Your entries come
+with ❯, a session's with ⏺ and the tracker's own notes with ◇, read as Markdown
+with links to files, and the pointer over an entry shows reply, edit and delete
+in the blank line under it. A task's number, such as #12, begins its title in
+the panel, a second line of the title starting under it; here and in a
+session's Conversation it is a link to the task, the number alone, and ⌘-click
+opens it at its place. A task of another project is written with the project's
+name before the number, tez#41 or tez #41: its folder's name, or the short one
+its `.tracker/workflow.md` gives. The link opens the task in that project, and
+a number with no name is always of the project at hand. A task that another
+live session works on is not taken a second time, and `dropped` stays yours. So
+does `done`, except that a task on review you have approved, in its
+conversation or in its session's console, is closed by the session holding it
+or by the lead of its epic. The feed keeps the story of the task, so what you
+tell a session in its console does not stand there: the session writes a short
+entry where your words changed something. Your words themselves lie beside the
+task as you said them, and **Your words** in the bar shows them among the
+entries. What only tells how the work goes, such as a stage taken up or a file
+put, is folded into one row for each stage, «▸ Design · 24 service entries»: a
+press on it opens the entries at their places, and another folds them. A
+question you answered stands as the question and your answer, and a press opens
+its text and what the judge said. While a live session works on the task, or
+leads its epic when nobody holds it, the field at the bottom writes to that
+session and says so. What you send stands in the feed as sent to the session
+until it answers there, and then its answer stays. With no live session it is a
+comment, and it reaches the session that takes the task. A session of saqlume's
+that holds a task and was unloaded still holds it: what you or another session
+write in its feed wakes it unseen, in the background, and its notes are typed
+in once its prompt is up; its ▶ opens it. While the window is closed nothing
+wakes it, and on opening the window wakes every such session at once. One woken
+is not woken again until it reads the task it was woken for.
 
 **Saving the tracker.** The tracker's history stays on your Mac until you give
 it a remote. Make an empty **private** repository for it: the tracker holds
@@ -318,17 +345,17 @@ nothing has been saved yet or something new has waited more than a day; the
 date stands in place of the time for a save of another day. A press sends the
 history; a ring and the percent show how far it has gone. saqlume only sends:
 it never takes changes from the repository and never writes over them. If the
-repository holds changes this Mac has not, the item says **foreign changes**
+repository holds changes this Mac has not, the item says **changes elsewhere**
 in red; nothing is lost, and you sort them out with git. A press that fails
 says why in red: no connection, no login, no access, the server refused. The
 card under the pointer says it in full, with git's own words. The press sends
 to the remote `git push` would choose, passing over a name the tracker has no
 remote for (such as a `remote.pushDefault` from your global git settings), to
-the branch of the same name or to its upstream there, runs none of the tracker's
-git hooks, and never asks for a password. It sends with your login shell's
-`PATH` and ssh agent (`SSH_AUTH_SOCK`), as a terminal of yours would: a login
-git keeps in its credential helper or in your ssh keys works, one that lives
-only in another variable of your shell, such as a token, does not.
+the branch of the same name or to its upstream there, runs none of the
+tracker's git hooks, and never asks for a password. It sends with your login
+shell's `PATH` and ssh agent (`SSH_AUTH_SOCK`), as a terminal of yours would: a
+login git keeps in its credential helper or in your ssh keys works, one that
+lives only in another variable of your shell, such as a token, does not.
 Right-click the bar to hide the item; it is under **Session**.
 
 To bring a tracker back, on this Mac or another, clone it beside the project
@@ -355,39 +382,40 @@ wrench for tech debt. An epic wears a peak in its colour there instead, and in
 its card, on its tab and over the Conversation; the epic's sign in a task's bar
 of signs is the same peak, grey for a task in no epic. A new task is of the
 project's first type, a feature in the standard, unless you pick another; in a
-task's card, its tab and its plate over its session's Conversation a press on
-the sign turns the kind to the next type of the project. A task nobody is
-taking up now can be deferred: **DEFERRED** among the statuses its card offers,
-a press on the **OPEN** pill atop a new task, which turns it to **DEFERRED**,
-or the + of the **Deferred** block. A deferred task stands in the Deferred
-block, no session takes or moves it, and its epic does not close while it is
-there. **OPEN** in its card, or **Into the plan** under the pill of its state
-atop its tab, puts it back in the plan. A session adds a task already deferred,
-or one in another project's tracker, only on your words to it, which it quotes:
-the task's conversation opens with them. Work that belongs to another project
-with a tracker, such as a bug in a tool the session uses, goes into that
-project's tracker by the project's folder: there the task is always deferred,
-its conversation opens with which session added it and from which project, and
-from other projects only that session puts files into it.
+task's card a press on the sign turns the kind to the next type of the project,
+and in its tab the kind in the bar of signs opens the list of types. A task
+nobody is taking up now can be deferred: **DEFERRED** among the statuses its
+card offers, a press on the **OPEN** pill atop a new task, which turns it to
+**DEFERRED**, or the + of the **Deferred** block. A deferred task stands in the
+Deferred block, one of an epic in the epic's section, no session takes or moves
+it, and its epic does not close while it is there. **OPEN** in its card, or
+**Into the plan** under the pill of its state atop its tab, puts it back in the
+plan. A session adds a task already deferred, or one in another project's
+tracker, only on your words to it, which it quotes: the task's conversation
+opens with them. Work that belongs to another project with a tracker, such as a
+bug in a tool the session uses, goes into that project's tracker by the
+project's folder: there the task is always deferred, its conversation opens
+with which session added it and from which project, and from other projects
+only that session puts files into it.
 
 **What waits for your decision.** A session's finding, its question and a stage
 handed over wait for you in one place: the task's row, card and tab say **TO
 DECIDE · 2** while a finding or a question waits, the acceptance of the stage
 counted with them, and a click on it opens the task at the first of them. A
-stage alone has no such pill: **WAITS FOR YOU** says it.
+stage alone has no such pill: **REVIEW** says it, on an epic **WAITS FOR YOU**.
 
 **Findings.** What a session finds beyond the task it holds it does not put off
 by itself: it offers it to you, once a fresh agent, the judge, has found it
 worth your time by the project's rules and found no task that covers it
-already. What the judge found stands in yellow
-over the session's words. The finding stands in the task's conversation with
-**Make a task**, **Fix it here** and **Drop** under it. **Make a task** adds a
-deferred task, here or in the other project the finding names, and the task
-opens with the judge's words; **Fix it here** tells the session to do it in this
-task; **Drop** takes the finding off. The one the judge recommends wears a
-yellow ★, and hovering it says why; any of the three is still yours to press. A
-task does not close while one of its findings waits: **Accept**, **DONE**,
-**DROPPED** and closing its epic first list the findings left with the same
+already. What the judge found stands in yellow over the session's words. The
+finding stands in the task's conversation with **Make a task**, **Fix it here**
+and **Drop** under it. **Make a task** adds a deferred task, here or in the
+other project the finding names, and the task opens with the judge's words;
+**Fix it here** tells the session to do it in this task; **Drop** takes the
+finding off. The one the judge recommends wears a yellow ★, and hovering it
+says why; any of the three is still yours to press. A task does not close while
+one of its findings waits: **Accept** on the last stage, **DONE**,
+**CANCELLED** and closing its epic first list the findings left with the same
 buttons, and **Fix it here** among them keeps the task open for its session.
 
 **Questions.** When the choice is yours, a session asks you with its own
@@ -396,15 +424,17 @@ first: what it found stands in yellow over the session's words, and the answer
 it recommends wears a yellow ★, with the reason on hover. Only whether to show
 a change in the window comes unjudged, in saqlume's own words. Press an answer,
 or type your own in the field under them and press Enter; what you type is kept
-until you send it. ⌘-click an answer to put its words into the field instead,
-to correct them before you send. Until you answer, the session does not go on
-to the next stage and the stage is not accepted: **Accept** is quiet, and
-**Answer first: question 2** over it takes you to the question. Words in the
-session's console answer too: the session closes the question with them,
-quoting you. A question marked **no need to answer** holds nothing, and
-accepting the stage takes it off; that is how a session asks whether to show
-you the work on Trial. Closing the task yourself takes its questions off as
-well.
+until you send it, or until 30 days pass without your coming back to the task.
+⌘-click an answer to put its words into the field instead, to correct them
+before you send. Until you answer, the session does not go on to the next stage
+and the stage is not accepted: **Accept** is quiet, and **Answer first:
+question 2** over it takes you to the question. An answer at a gate usually
+sends the task back to its session, which takes the answer into the documents
+and hands the stage over again. Words in the session's console answer too: the
+session closes the question with them, quoting you. A question marked **no need
+to answer** holds nothing, and accepting the stage takes it off; that is how a
+session asks whether to show you the work on Trial. Closing the task yourself
+takes its questions off as well.
 
 All that waits on the tasks a session holds, and on every task of the epic it
 leads, also stands in one list at the foot of its Conversation, under the
@@ -417,21 +447,24 @@ task **Make a task** adds does not open, and once the last is decided the list
 goes. While Claude Code's picker stands in the Conversation, the list stays
 folded under it. After a click in the list, ← and → go over the tabs, ↑ and ↓
 over the buttons and into the field of your own answer, Enter presses the one
-lit, and Esc folds the list and gives the keys back to the prompt.
+lit, and Esc takes back the decisions and prompts you sent this session that
+have not gone yet: each waits three seconds first. With none waiting, it folds
+the list and gives the keys back to the prompt.
 
 **Tasks waiting on others.** A task that cannot go on until other tasks of the
 tracker close waits on them: **WAITS #10** on its pill. **Waits on…** among the
 statuses its card offers asks for their numbers; a session sets the task it
 works on to wait on its own, one on review only on your word, and an epic's
 lead an open task of its epic. A waiting task keeps its stage and stands in the
-Backlog, no session takes or moves it, and its epic does not close while it
-waits. Its card and tab name what it waits on, each number a link to its task,
-the tab as small plates with their important fields and their stage or state,
-and a press on its pill opens the first. Once the last of them closes or is
-removed, it is open again on its stage: the epic's lead hears of it, and with
-no lead to hear it the task stands in In Progress as **MAY GO ON** until a
-session takes it or you open its tab. **Lift the wait** in its card opens it
-sooner, and **Waits on…** there changes what it waits on.
+Backlog, one of an epic in the epic's section, no session takes or moves it,
+and its epic does not close while it waits. Its card and tab name what it waits
+on, each number a link to its task, the tab as small plates with their
+important fields and their stage or state, and a press on the pill of its row
+opens the first. Once the last of them closes or is removed, it is open again
+on its stage: the epic's lead hears of it, and with no lead to hear it the task
+stands in In Progress as **MAY GO ON** until a session takes it or you open its
+tab. **Lift the wait** in its card opens it sooner, and **Waits on…** there
+changes what it waits on.
 
 **Five blocks.** The Tracker tab of a project with a tracker holds five blocks,
 in this order and each moved and folded as any other. In a project with no
@@ -445,66 +478,67 @@ ring in its heading adds the closed ones under them; its + makes a new release.
 you may go on with after a wait, the epics and releases waiting at a gate, and
 the epics with a question you have to answer, those waiting for you first; its
 heading counts them and how many wait, and the person in it keeps only those
-waiting. **Backlog** lists the open and the waiting tasks, **Deferred** the
-deferred ones and **Archive** the closed ones, each with the epics among the
-tasks by number, a task of an epic under its epic. In the Backlog and In
-Progress an epic's section stands its tasks in groups, **In progress** (under
-way or waiting for you), **Pending** (open and waiting, the deferred ones last)
-and **Done** (done and dropped, archived too), each under a row with its count
-that folds it. All three are folded at first, and the window remembers each
-fold in each block; a search, a tag ticked in the funnel or the person of In
-Progress shows the tasks it finds whatever is folded. A task or an epic wears
-its state only where the heading over it does not say it already. The Archive
-has no groups. While a task's tab or page is shown, a fold over it, its group's
-or its epic's, keeps that task in sight in its frame; the fold stays as it was.
-A row under the title shows the stages as small cells, as **Compact** does, the
-current one's name after them, and **on its own** after that; a release shows
-its count of tasks after its cells. The session holding a task or leading an
-epic is named in its card, not on its row. The + of the Backlog makes an open
-task, the + of the Deferred a deferred one; the Archive has none. The funnel in
-the heading of these three ticks which tasks it shows: by tag, each with its
-count, and by kind. The magnifier opens a line that finds a task by its number,
-the words of its title or the values of its fields. While the filter hides
-tasks the heading says how many, and an × in the heading shows them all again.
-A tag pressed on a row, in a card or in a tab keeps only that tag's tasks. The
-tasks are not dragged: the **Epic** line in a task's card and tab moves it into
-another epic or out of any. A task you create scrolls into view; if the filter
-hides it, a line under the heading says so and **Show** brings the usual filter
-back. Every block wears the band and the ground of a section of the Agents
-panel in the same colour. An epic stands in its block as a section inside
-another there: in the block's colour a step on, its ground a step stronger, no
-line round it; its tasks are rows on that ground, one right under another, as
-sessions in a section. A release stands in the **Releases** block the same way.
-A line round anything in the tracker's blocks is the blue frame of where you
-are. The words of a row lean toward the colour of what it stands on, as a row's
-in a section of the Agents panel: its block's colour, its epic's, or, in a
-release's section, that of the **Releases** block. Nothing quiet on a coloured
-plate keeps the grey: the pills **OPEN**, **WAITS**, **DEFERRED** and
-**CANCELLED**, the cards and their buttons lean to the plate's colour too,
-here, in a task's tab and at the top of the Conversation.
+waiting. **Backlog** lists the open and the waiting tasks and **Deferred** the
+deferred ones, by number, and **Archive** the closed ones, the last closed
+first; the epics stand among the tasks, a task of an epic under its epic. In
+the Backlog and In Progress an epic's section stands its tasks in groups, **In
+progress** (under way or waiting for you), **Pending** (open and waiting, the
+deferred ones last) and **Done** (done and dropped, archived too), each under a
+row with its count that folds it. All three are folded at first, and the window
+remembers each fold in each block; a search, a tag ticked in the funnel or the
+person of In Progress shows the tasks it finds whatever is folded. A task or an
+epic wears its state only where the heading over it does not say it already.
+The Archive has no groups. While a task's tab or page is shown, a fold over it,
+its group's or its epic's, keeps that task in sight in its frame; the fold
+stays as it was. A row under the title shows the stages as small cells, as
+**Compact** does, the current one's name after them, and **on its own** after
+that; a release shows its count of tasks after its cells. The session holding a
+task or leading an epic is named in its card, not on its row. The + of the
+Backlog makes an open task, the + of the Deferred a deferred one; the Archive
+has none. The funnel in the heading of these three ticks which tasks it shows:
+by tag, each with its count, and by kind. The magnifier opens a line that finds
+a task by its number, the words of its title or the values of its fields. While
+the filter hides tasks the heading says how many, and an × in the heading shows
+them all again. A tag pressed on a row, in a card or in a tab keeps only that
+tag's tasks. The tasks are not dragged: the **Epic** line in a task's card and
+tab moves it into another epic or out of any. A task you create scrolls into
+view; if the filter hides it, a line under the heading says so and **Show**
+brings the usual filter back. Every block wears the band and the ground of a
+section of the Agents panel in the same colour. An epic stands in its block as
+a section inside another there: in the block's colour a step on, its ground a
+step stronger, no line round it; its tasks are rows on that ground, one right
+under another, as sessions in a section. A release stands in the **Releases**
+block the same way. A line round anything in the tracker's blocks is the blue
+frame of where you are. The words of a row lean toward the colour of what it
+stands on, as a row's in a section of the Agents panel: its block's colour, its
+epic's, or, in a release's section, that of the **Releases** block. Nothing
+quiet on a coloured plate keeps the grey: the pills **OPEN**, **WAITS**,
+**DEFERRED** and **CANCELLED**, the cards and their buttons lean to the plate's
+colour too, here, in a task's tab and at the top of the Conversation.
 
 **A task's page.** A click on a task, an epic or a release in any block, or on
-its banner, opens it at its one place in the centre. One a session in
-the window holds or leads shows that session's Conversation first; a click
-again, with the Conversation shown, opens the item's tab beside it, and the
-tab stays on the clicks after that. A task of an epic nobody holds opens beside
-the console of the session leading the epic, or on the epic's page, its tab
-beside the epic's. Anything else has a page of its own, its tab first, and the
-files opened from it stand beside it. A link such as `#13` in a feed or in the
+its banner, opens it at its one place in the centre. One a session in the
+window holds or leads shows that session's Conversation first; a click again,
+with the Conversation shown, opens the item's tab beside it, and the tab stays
+on the clicks after that. A task of an epic nobody holds opens beside the
+console of the session leading the epic. Anything else, an epic nobody leads
+too, opens in a tab on the page of its project, whose **Project** row lights up
+in the **Agents** block, so you see which project it is of; the files opened
+from it stand beside it. A click on that row shows the project's own tab, and
+the tabs of its tasks stay. A link such as `#13` in a feed or in the
 Conversation opens the item's tab at once. A tab closed beside a session stays
-closed while the session holds the item, over a restart too, and the tab on its
-left is shown, or the Conversation; a click on the item with the Conversation
-shown, its link or its line over the Conversation opens it again. The close on
-a page's first tab closes the page with its tabs and takes it out of
-Control-Tab: the centre goes back to what it showed before, or to the
-Overview. When a session takes the item, its page joins the session's, files
-and all, and the centre goes along to the item's tab; when the session lets it
-go, its tab leaves the session's page, and if you were on that tab, the centre
-takes you to the item's own
-place. A task moved into another epic moves to that epic's page. The rows of
-the items the centre is at stand in a blue frame, as a session's row does among
-the agents: an epic's or a release's round its whole section. A task of an epic
-in that frame wears its own only while its tab is shown. The window remembers the page over a restart.
+closed while the session holds the item, over a restart too; a click on the
+item with the Conversation shown, its link or its line over the Conversation
+opens it again. A tab closed gives way to the one on its left, or to the
+Conversation, on a project's page to the project's own tab. When a session
+takes the item, its tab leaves the project's page, the files stay there, and if
+you were reading it the centre goes along to its tab beside the session. When
+the session lets it go, its tab leaves the session, and if you were on that
+tab, the centre takes you to it beside the session leading its epic, or on the
+project's page. The rows of the items the centre is at stand in a blue frame,
+as a session's row does among the agents: an epic's or a release's round its
+whole section. A task of an epic in that frame wears its own only while its tab
+is shown. The window remembers the tabs over a restart.
 
 **Stages.** A task goes through the stages of a workflow, and the session
 working on it moves along them with `set_stage`, told at each stage what to do
@@ -529,35 +563,38 @@ skip, puts there the proposal to skip it or the options for you, and waits;
 only Trial it skips with a reason when there is nothing to look at. One working
 **On its own** passes the gates in between and waits only at the last. In the
 panel a task's pill says its status alone and its stages stand as cells under
-the title, an epic at a gate says WAITS FOR YOU, and a task's tab shows its stages as
-pills right under its title, its pill saying the status alone: passed with a
-tick, skipped with a cross and the reason in a tooltip, the current one solid
-and those ahead in a contour. A task or epic waiting at a gate offers
+the title, an epic at a gate says WAITS FOR YOU, and a task's tab shows its
+stages as pills right under its title, its pill saying the status alone: passed
+with a tick, skipped with a cross and the reason in a tooltip, the current one
+solid and those ahead in a contour. A task or epic waiting at a gate offers
 **Accept** in its card and its tab, which lets the session go on, **Accept and
 skip “Plan”** where the next stage is an optional one, and **Return ▾**, which
 sends it back to the current stage or an earlier one, in the tab with what you
 have typed in its comment field. When the session advises you to accept,
-**Accept** stands with a star, its reason in a tooltip. A task's gate opens on your words too, as the
-quiet line under **Accept** says: end a line of your last words in the
-session's console or in the task's feed with "accept" and the gate's name, as
-in "accept design", or the words of your language, «проектирование принимаю» in
-Russian, and the session goes on. A bare "accept" accepts nothing: the name
-says which gate you accept. Each line is read by itself, so the next line may
-say something else, "take #143" for another task. Saqlume reads the words
-itself, not the session: a question, "looks fine" or words after them on their
-line accept nothing. Before them, write the changes you want first, as in
-"option A, accept design"; after them, the stages ahead to skip, as in "accept
-requirements, skip design": gates, or an optional stage the task went to by
-mistake. The stage's name may be inflected, and its key will do too. When your
-words speak of accepting but do not count, the feed offers **Accept “Design”**
-right under them, which does what **Accept** does. On the last stage,
-**Accept** is your word that the work is done, and so are your words with a
-line ending with "accept task": the session closes the task and cleans up after
-itself. No session closes a task before its last stage; you may, at any
-stage, after a question. When you close, drop or return a task, its session
-hears what the workflow says to do then. A task made before the tracker had
-stages keeps the old rules until a session moves it onto a stage. The standard
-workflow comes in English and Russian, in the app's language.
+**Accept** stands with a star, its reason in a tooltip. A task's gate opens on
+your words too, as the quiet line under **Accept** says: end a line of your
+last words in the session's console or in the task's feed with "accept" and the
+gate's name, as in "accept design", or the words of your language,
+«проектирование принимаю» in Russian, and the session goes on. When several
+tasks wait at the same gate, name yours: "#12 accept design". A bare "accept"
+accepts nothing: the name says which gate you accept. Each line is read by
+itself, so the next line may say something else, such as "take #143" for
+another task. On the same line put that after a comma: "accept design, take
+#143". Saqlume reads the words itself, not the session: a question, "looks
+fine" or other words after them on their line accept nothing. Before them,
+write the changes you want first, as in "option A, accept design"; after them,
+the stages ahead to skip, as in "accept requirements, skip design": gates, or
+an optional stage the task went to by mistake. The stage's name may be
+inflected, and its key will do too. When your words speak of accepting but do
+not count, the feed offers **Accept “Design”** right under them, which does
+what **Accept** does. On the last stage, **Accept** is your word that the work
+is done, and so are your words with a line ending with "accept task": the
+session closes the task and cleans up after itself. No session closes a task
+before its last stage; you may, after a question. When you close, drop or
+return a task, its session hears what the workflow says to do then. A task made
+before the tracker had stages keeps the old rules until a session moves it onto
+a stage. The standard workflow comes in English and Russian, in the app's
+language.
 
 **Limits of a stage.** A stage may limit its rounds and its time: mark its
 heading `rounds: 3` and `limit: 4h` (or `45m`, `1h30m`), as the standard Review
@@ -565,32 +602,33 @@ is marked, `## Review {id: review, rounds: 3, limit: 4h, findings}`. A round is
 each entry into the stage and each start of it over again, as after fixing what
 a review found. On a stage marked `findings`, as the standard Review is, a
 round ends with its result, and the app writes it, not the session. The session
-commits its work and calls `start_review`; the app runs a reviewer and then a
-judge unseen, each a fresh `codex` or `claude` in its own clone of the commit,
-with none of the history of the work. The reviewer's brief holds the task's
-request, your words in the task and its epic, your answers, the documents you
-accepted at the gates and the range of commits to look at; a round after the
-first is on the delta from the last round's brief. It lies in the task's
-folder, `briefs/<N>/`, with a fingerprint the reviewer's report begins with.
-The judge's brief holds that report, the reviewer's whole brief, the summary of
-the task and the numbers and titles of the tracker's tasks, and the judge's
-report ends with a table of its verdicts. Both reports go into the task, and
-the result into its feed as «Review, round 2 (codex): 4 defects: 1 important, 3
-minor; 1 not a defect»; a press on it opens each finding with the judge's
-verdict, the point of the bar, its severity and the fate the judge advises. The
-session hears of the result and fixes what is to be fixed; where it decides a
-fate otherwise than the judge, it says why with `post_review`, and the finding
-shows both. While the review goes, the task's tab shows a bar under its stages:
-who reviews or judges and for how long, **Log** and **Stop**. Its row says that
-the review goes on, and the session does not stand as waiting for you. An agent
-that is not installed or not logged in, whose limit is spent, that crashed,
-gave no answer in 90 minutes or wrote a report that does not read, the next one
-of the list stands in for. With nobody left the review waits: it begins again
-by itself when a spent limit resets, and otherwise on your **Try again**, which
-a banner calls you to. Where the bar says nothing of a finding, the app asks
-you «Is it a defect when …?» itself, and the option you press corrects the
-result. A design is reviewed the same way before its gate. Who reviews and who
-judges a stage's `### Who reviews {agents}` section says, a line each, in
+commits its work and calls `start_review`; the app runs a reviewer and then, if
+it found anything, a judge, unseen, each a fresh `codex` or `claude` in its own
+clone of the commit, with none of the history of the work. The reviewer's brief
+holds the task's request, your words in the task and its epic, your answers,
+the documents you accepted at the gates and the range of commits to look at; a
+round after the first is on the delta from the last round's brief. It lies in
+the task's folder, `briefs/<N>/`, with a fingerprint the reviewer's report
+begins with. The judge's brief holds that report, the reviewer's whole brief,
+the summary of the task and the numbers and titles of the tracker's tasks, and
+the judge's report ends with a table of its verdicts. Their reports go into the
+task, and the result into its feed as «Review, round 2 (codex): 4 defects: 1
+important, 3 minor; 1 not a defect»; a press on it opens each finding with the
+judge's verdict, the point of the bar, its severity and the fate the judge
+advises. The session hears of the result and fixes what is to be fixed; where
+it decides a fate otherwise than the judge, it says why with `post_review`, and
+the finding shows both. While the review goes, the task's tab shows a bar under
+its stages: who reviews or judges and for how long, **Log** and **Stop**. Its
+row says that the review goes on, and the session does not stand as waiting for
+you. An agent that is not installed or not logged in, whose limit is spent,
+that crashed, gave no answer in 90 minutes or wrote a report that does not
+read, the next one of the list stands in for. With nobody left the review
+waits: it begins again by itself when a spent limit resets, and otherwise on
+your **Try again**, which a banner calls you to. Where the bar says nothing of
+a finding, the app asks you «Is it a defect when …?» itself; only a press on an
+option answers it, and the answer corrects the result. A design is reviewed the
+same way before its gate, again only if its approach changes. Who reviews and
+who judges a stage's `### Who reviews {agents}` section says, a line each, in
 order: `reviewer: codex, claude opus high`, each `<vendor> [model [effort]]`,
 `-` for the program's own model; a reviewer of the author's own vendor is
 tried last. `writes:` in your own file names the folders beside its clone an
@@ -611,32 +649,32 @@ accept review": the session does not advise it. An acceptance you gave before
 the defect was found, of the stage or of the whole task, does not cover it, nor
 does leave to skip the stage, and the tracker waits for your word again. The
 time runs while the session holding the task is busy, its background jobs
-included. The app keeps the count, not the session: a round past the limit is
-refused, and the task waits for you on review, its card saying the stage used
-its rounds. When the time runs out, the session finishes what it is doing but
-starts no new round, and the task waits for you while it works: **Stop** tells
-the session to stop and wait, and **Continue ▾** gives the stage **One more
-round** (half an hour more with it where the stage has a time limit), **30 more
-minutes** when its time ran out, or counts it **Anew**. The half hour is added
-to the stage's limit, or, when the session finishing what it was doing has
-already worked past that limit, to the time the stage has worked. A
-notification tells you when a stage's time runs out. A session that sees it
-will not finish within the limits calls you itself, and **Continue** lets it go
-on. Ending a line of your last words in the task's feed or the session's
-console with «continue» (in Russian «продолжай» or «продолжи») works as the
-first item of **Continue ▾**: one more round, 30 more minutes, or, when the
-session called you itself, just going on, as the quiet line under **Continue**
-says. **Anew** is the button's alone, and **Return ▾** counts the stage anew
-too. Accepting a gate and going on past a limit are two words. When a session
-calls you at a gate, they count in either order, even in one line («accept
-trial, continue»). Said before the stage after the gate stops, «continue»
-counts for nothing: a trial you accepted stays accepted when the stage after
-it, one not marked `findings`, is out of rounds, and you say «continue» once it
-stops. Out of rounds, the standard Review lets the task in without a stop and
-begins no round. When a session calls you at a gate, **Accept stage** stands
-beside **Continue**: accepting the stage answers the call too. The counts are
-shown after the current stage in the task's tab and on its card, as round 2 of
-3 · 40 min of 2 h.
+included, and while the app's review goes. The app keeps the count, not the
+session: a round past the limit is refused, and the task waits for you on
+review, its card saying the stage used its rounds. When the time runs out, the
+session finishes what it is doing but starts no new round, and the task waits
+for you while it works: **Stop** tells the session to stop and wait, and
+**Continue ▾** gives the stage **One more round** (half an hour more with it
+where the stage has a time limit), **30 more minutes** when its time ran out,
+or counts it **Anew**. The half hour is added to the stage's limit, or, when
+the session finishing what it was doing has already worked past that limit, to
+the time the stage has worked. A notification tells you when a stage's time
+runs out. A session that sees it will not finish within the limits calls you
+itself, and **Continue** lets it go on. Ending a line of your last words in the
+task's feed or the session's console with «continue» (in Russian «продолжай» or
+«продолжи») works as the first item of **Continue ▾**: one more round, 30 more
+minutes, or, when the session called you itself, just going on, as the quiet
+line under **Continue** says. **Anew** is the button's alone, and **Return ▾**
+counts the stage anew too. Accepting a gate and going on past a limit are two
+words. When a session calls you at a gate, they count in either order, even in
+one line («accept trial, continue»). Said before the stage after the gate
+stops, «continue» counts for nothing: a trial you accepted stays accepted when
+the stage after it, one not marked `findings`, is out of rounds, and you say
+«continue» once it stops. Out of rounds, the standard Review lets the task in
+without a stop and begins no round. When a session calls you at a gate,
+**Accept** stands beside **Continue**: accepting the stage answers the call
+too. The counts are shown after the current stage in the task's tab and on its
+card, as round 2 of 3 · 40 min of 2 h.
 
 **Your own workflow.** **Tracker workflow** in Settings changes the workflow
 for every project, and the **Tracker** card on a project's page for that one
@@ -661,25 +699,26 @@ so, and your words may use either this form or the name; in an addition the
 mark works without `replace` too. In an addition, name a stage by its `id`, as
 the starting file does: the workflow beneath may be in the other language, and
 a name will not be found there. The comment at the top of the file shows each
-of these but `accept:` as a heading to copy. What the file says nothing about
-comes from the workflow beneath it, which is yours under a project's addition,
-if you have one, and the standard otherwise, so what you change there reaches
-the addition by itself. The comments in a workflow file, in an addition and in
-a full copy, are not seen by agents. **Make a full copy**, shown while you have
-no file of your own, writes a whole file instead, which replaces the workflow
-beneath it and which you keep up yourself. **Edit**, **Make an addition** and
-**Make a full copy** open the file in the code editor. **View the standard**
-shows the standard in a tab of the window, and **Restore the standard…**
-deletes your file. **View what applies** writes out the workflow as the
-sessions get it, additions put together, each project's to a file of its own,
-and shows it in a tab as well; editing that file changes nothing. When the
-project's dialog shows a file in a tab, the dialog closes so that the tab can
-be seen. A file that does not read, or an addition that breaks a rule of the
-workflow, such as leaving a task without a gate at its last stage, is not used:
-the workflow beneath it applies, and the window says which of its lines is
-wrong. When saqlume brings a newer standard, the window offers to show it and
-to replace your full copy with it; an addition has nothing to replace, since
-the new standard reaches it by itself.
+of these but `accept:`, `{brief}`, `{judge}` and `{agents}` as a heading to
+copy. What the file says nothing about comes from the workflow beneath it,
+which is yours under a project's addition, if you have one, and the standard
+otherwise, so what you change there reaches the addition by itself. The
+comments in a workflow file, in an addition and in a full copy, are not seen by
+agents. **Make a full copy**, shown while you have no file of your own, writes
+a whole file instead, which replaces the workflow beneath it and which you keep
+up yourself. **Edit**, **Make an addition** and **Make a full copy** open the
+file in the code editor. **View the standard** shows the standard in a tab of
+the window, and **Restore the standard…** deletes your file; on a project's
+page, **Back to the shared one…** drops the project's. **View what applies**
+writes out the workflow as the sessions get it, additions put together, each
+project's to a file of its own, and shows it in a tab as well; editing that
+file changes nothing. When the project's dialog shows a file in a tab, the
+dialog closes so that the tab can be seen. A file that does not read, or an
+addition that breaks a rule of the workflow, such as leaving a task without a
+gate at its last stage, is not used: the workflow beneath it applies, and the
+window says which of its lines is wrong. When saqlume brings a newer standard,
+the window offers to show it and to replace your full copy with it; an addition
+has nothing to replace, since the new standard reaches it by itself.
 
 **Your own task types.** A project whose tasks are not features and bugs, such
 as a blog whose tasks are posts, gives them a type of its own, with its own
@@ -903,7 +942,8 @@ spaces, and a field has at most 10 of them. The value stays as it was,
 `!2409, api!3362`, and each number in it is a link of its own. A number stands
 apart from the words round it, so that `api!3362` is no `!3362` and `TT-3279a`
 no link. A whole address in a `text` field is a link with nothing declared. A
-line that has `{n}` but does not read stays in the hint, with a warning.
+line with a web address and `{n}` that does not read stays in the hint, with a
+warning.
 
 **An epic's fields.** An epic has no type, so its fields are declared where its
 stages are: sections `### … {field: …}` under `# Epic` of
@@ -915,7 +955,7 @@ sets them with `set_fields` and `epic`.
 The window shows a task's fields wherever the task stands. The fields marked
 `important` that have a value stand after the number on the task's tab, in the
 order they are declared: `#41 TT-3279 !2409`, and between the number and the
-title on its plates over a Conversation and on an epic's page, and in the
+title on its plates over a Conversation and in an epic's tab, and in the
 heading of its own tab. They stand under the task's title in every block too,
 the Archive included, above its tags: «Wed 23.12 · Russian, English», a day
 with its weekday, and with its year when it is not this year's. The card under
@@ -928,11 +968,11 @@ the value for text, sent with Return or when you leave it and taken back with
 Esc. A link opens its page in the browser, in a row and a card too, and a value
 with links has a pencil after it for the edit; the tab of an archived task,
 which has no card, gives such a value whole. An empty field shows its sign with
-a + for you to fill in; a tab that only shows, of an archived task or of one
-another session holds, hides its empty fields. A value that does not do, such
-as a day not of the calendar or an option the type's file no longer has, stands
-as written in a quiet colour with a warning sign, its tip says why, and the
-next edit replaces it.
+a + for you to fill in, whichever session holds the task; the tab of an
+archived task hides its empty fields. A value that does not do, such as a day
+not of the calendar or an option the type's file no longer has, stands as
+written in a quiet colour with a warning sign, its tip says why, and the next
+edit replaces it.
 
 The search of a block looks at the fields too, and so does a session's search
 of the archive and the deferred tasks. `#12` finds number 12 alone; `12` finds
@@ -977,12 +1017,12 @@ session holds, all at once or none, and may give `add_task` the values of a new
 task's fields. A field the type lacks, a value the field does not take and a
 field marked `owner` are refused, and nothing is written. With the values it
 read given as `expected`, a field you changed in the meantime is refused too,
-so that the session does not undo your choice. Each field a session sets leaves
-a note in the task's conversation of who set it and to what. What you set
-writes nothing in the conversation, but the session holding the task hears of
-it. A new type leaves the task's values in its header: the fields the new type
-lacks are not shown and come back with the old type. A closed task's row in the
-archive keeps its values, so the Archive shows them and stands by them.
+so that the session does not undo your choice. Each field `set_fields` changes
+leaves a note in the task's conversation of who set it and to what. What you
+set writes nothing in the conversation, but the session holding the task hears
+of it. A new type leaves the task's values in its header: the fields the new
+type lacks are not shown and come back with the old type. A closed task's row
+in the archive keeps its values, so the Archive shows them and stands by them.
 
 **A project's page.** The **Project** tab has the project's short name, a
 button for a new session, and the project's folder with links to the Finder, to
@@ -1014,7 +1054,7 @@ progress**, **Pending** and **Done** fold by a click. Tasks done and epics
 closed stay at the foot of the tab for a day. A click on a plate opens its own
 tab at once, not its session's Conversation. The three tabs with signs at the
 right of the bar of tabs turn the view of them all: in full, compact or in a
-line. An epic's page has its own three, beside its **Tasks** and
+line. An epic's tab has its own three, beside its **Tasks** and
 **Conversation**, and each epic keeps its own view.
 
 **How the work goes.** The **Analytics** tab of a project's page shows how its
@@ -1032,69 +1072,69 @@ kind, how long a usual one took from its first take to its close, and how much
 of that it waited for you. **Reviewers** sets the models that reviewed side by
 side, once there are two. A click on a number lists its tasks, and its findings
 where it counts findings; a task in the list opens. **Over time** draws the
-same as charts by day, week or month, with the changes marked on each: a new
-model of the reviewer, the judge or the author, three results in a row, a rule
-added to a stage, a point new to the bar. The pointer on a point says what it
-came of, a click lists its tasks, and **Before and after** in a change's row
+main ones as charts by day, week or month, with the changes marked on each: a
+new model of the reviewer, the judge or the author, three results in a row, a
+rule added to a stage, a point new to the bar. The pointer on a point says what
+it came of, a click lists its tasks, and **Before and after** in a change's row
 counts the numbers from that change, beside as long before it. Under what
 reached you stand the rules of each stage and your words before returns and
 changes asked. **To a rule** puts the words in a field to edit into a rule, and
 **Add** writes it: one line under **Owner's notes** of that stage in the
-project's workflow file, which sessions get with the stage's text from then on.
-**Not needed** stops showing them. Each rule shows when it was added and how
-many returns came after it, and **Remove** takes it out. A project without a
-file of its own gets an addition that holds the rule; a project whose file does
-not apply takes no rule until the file is fixed. A stage has at most ten rules
-of up to 500 characters each. Results of review gather from this version on, and
-changes asked at a gate are told apart from it too; before it, only steps back
-count.
+project's workflow file, or of the type's file when the stage is its own, which
+sessions get with the stage's text from then on. **Not needed** stops showing
+them. Each rule shows when it was added and how many returns came after it, and
+**Remove** takes it out. A project without a file of its own gets an addition
+that holds the rule; a project whose file does not apply takes no rule until
+the file is fixed. A stage has at most ten rules of up to 500 characters each.
+Results of review gather from this version on, and changes asked at a gate are
+told apart from it too; before it, only steps back count.
 
 **Releases.** With the standard workflow, a task that is done goes into the
 next release: the first one done makes it, and the **Releases** block shows it
 first as **Next release**, with its count of tasks and its stage. A task made
-before the tracker had stages goes into none, and a dropped task leaves an open
-release. A release goes through stages of its own, Changes, Version, Verify,
-Build, Trial, Acceptance and Publish, led by a session that ▶ on it starts, as
-on an epic; two more tools are the lead's: `take_release` makes it the lead,
-and `set_release` gives the release its version as its title and, on the last
-stage, closes it. Once the lead has moved it onto a stage, the release gathers
-no more tasks, and the next task done makes a new next release; until it has a
-version, a started release is called by its number, as Release 9. The gate
-before Publish holds in either mode: its **Accept** lists the tasks of the
-release, and your press accepts those very tasks. Your words accept it too, «#7
-accept release» in its card or in the lead's console, but only the tasks it was
-handed over with: once one has moved in or out since, they accept nothing, and
-the lead hands the release over again. A task moved into the release or out of
-it after your acceptance, or deleted with its epic or on its own, takes it
-back, and the release waits for you again. A task of it that is not done holds
-the release: it is not accepted, published or closed, and its card offers
-**Move the unfinished to the next** instead. Closed, the release goes into the
-archive with the list of what it shipped. **Release: next ▾** in a task's card,
-the rocket on its tab's bar, moves the task into another open release, into a
-**New release…** named by a version or a word, such as hotfix 0.5.1, or out of
-any; set before the task is done, it sends the task there rather than into the
-next. A change that ships in several packages goes into the release of each:
-**Add to release** puts the task into another open release beside its own, a
-done task its closed release shipped too. The button then names every release
-of the task, the menu ticks them, and each open one has its own **Take out of
-…**; a closed release keeps its tasks. A release's tab lists its tasks, each
-with **Take out of the release** and **To release ▾**, and says where else a
-task is, «also in 0.5.0». A task for a bug in a shipped version can say so with
-**Found in release ▾**, the magnifier on the tab's bar, a list of the closed
-releases, newest first. A session sorts releases too, where the project's rules
-split them, by package or by date: `add_release` adds a release, and
-`move_task` moves a task, done or not, into another open release or out of any;
-with `add` it puts the task beside its releases, and a task in more than one
-names the release it leaves with `from`. Its move is noted with the session's
-name in the conversation of each open release the task left or entered and,
-while the task is not closed, in its own; those releases' leads hear of it. The
-lead hands its release over naming the tasks it summed up. A move after that
-stales the handing over, and neither your words nor the button accept the
-release until its lead hands it over again: you accept the composition the lead
-saw. `{releases: none}` on the workflow's Release heading, or no Release
-section at all, turns releases off: no task goes into one, and the releases
-already open stay in the block marked releases off and take no change until
-they are on again.
+before the tracker had stages and never moved onto one goes into none, and a
+dropped task leaves an open release. A release goes through stages of its own,
+Changes, Version, Verify, Build, Trial, Acceptance and Publish, led by a
+session that ▶ on it starts, as on an epic; two more tools are the lead's:
+`take_release` makes it the lead, and `set_release` gives the release its
+version as its title and, on the last stage, closes it. Once the lead has moved
+it onto a stage, the release gathers no more tasks, and the next task done
+makes a new next release; until it has a version, a started release is called
+by its number, as Release 9. The gate before Publish holds in either mode: its
+**Accept** lists the tasks of the release, and your press accepts those very
+tasks. Your words accept it too, «#7 accept release» in its card or in the
+lead's console, but only the tasks it was handed over with: once one has moved
+in or out since, they accept nothing, and the lead hands the release over
+again. A task moved into the release or out of it after your acceptance, or
+deleted with its epic or on its own, takes it back, and the release waits for
+you again. A task of it that is not done holds the release: it is not accepted,
+published or closed, and its card offers **Move the unfinished to the next**
+instead. Closed, the release goes into the archive with the list of what it
+shipped. **Release: next ▾** in a task's card, the rocket on its tab's bar,
+moves the task into another open release, into a **New release…** named by a
+version or a word, such as hotfix 0.5.1, or out of any; set before the task is
+done, it sends the task there rather than into the next. A change that ships in
+several packages goes into the release of each: **Add to release** puts the
+task into another open release beside its own, a done task its closed release
+shipped too. The button then names every release of the task, the menu ticks
+them, and each open one has its own **Take out of …**; a closed release keeps
+its tasks. A release's tab lists its tasks, each with **Take out of the
+release** and **To release ▾**, and says where else a task is, «also in 0.5.0».
+A task for a bug in a shipped version can say so with **Found in release ▾**,
+the magnifier on the tab's bar, a list of the closed releases, newest first. A
+session sorts releases too, where the project's rules split them, by package or
+by date: `add_release` adds a release, and `move_task` moves a task, done or
+not, into another open release or out of any; with `add` it puts the task
+beside its releases, and a task in more than one names the release it leaves
+with `from`. Its move is noted with the session's name in the conversation of
+each open release the task left or entered and, while the task is not closed,
+in its own; those releases' leads hear of it. The lead hands its release over
+naming the tasks it summed up. A move after that stales the handing over, and
+neither your words nor the button accept the release until its lead hands it
+over again: you accept the composition the lead saw. `{releases: none}` on the
+workflow's Release heading, or a full copy with no Release section, turns
+releases off: no task goes into one, and the releases already open stay in the
+block marked releases off and take no change until they are on again.
 
 ▶ on an epic starts a session in the project's folder that leads the epic, and
 asks how it works: **With me** (it waits for your word at every gate of the
@@ -1103,91 +1143,92 @@ between, and each task's work still waits for you). The lead writes into the
 epic's feed what it decided or is doing, so the epic keeps the story once the
 session is gone. What you type into its console, other than its `/` and `!`
 commands, is kept beside the epic, and **Your words** in the bar shows it. The
-epic's ⋯ switches between the two and releases the session. **Close the epic**
-in the same menu waits until none of its tasks is open or at work, and closes
-the tasks still on review with the epic. At the epic's Summary your verdict is
-**Accept** or the phrase its lead names ("#12 accept epic"), as on a task: the
-lead closes the epic, its tasks on review with it, and then cleans up after
-itself and its tasks; with no lead live the epic closes at once. The lead's
-work ends with the epic's close, not before: until then it keeps its session
-and offers you no command that ends or clears it. A session whose last open
-task, epic or release is closed, by you or by the session on your verdict, is
-ending, and so is an epic's lead once you press **End the session** in its ⋯.
-saqlume tells it so with the close. If the two of you agreed on what it takes
-next, it takes that and goes on. Otherwise it cleans up after itself as its
-project's rules say and calls saqlume's `ready_to_end`. A session with no open
-work calls it too, once it has done what you asked and nothing is left to ask
-you. Its row then says **finished**, and its Conversation asks over the prompt:
-**End the session?** Nothing ends until you answer. **End it** deletes the
-session the way the red bin on its row does, with no second question. **Keep
-it** leaves the session in the panel, and so does writing to it; one with no
-task is then not asked about again until you write to it. The mouse answers at
-once; from the empty prompt, ↑ moves the keys to the question and Escape takes
-them back. While words of yours stand unsent in the prompt, **End it** cannot
-be pressed. A session that does not say it has wrapped up is not asked about;
-while a lead wraps up, the ⋯ offers **End the session now**, which unloads it
-at once and keeps its conversation. A lead already open in the window is opened
-instead. ▶ on a task outside an epic sends it **To the current session** or
-**To a new session…**, which asks how it works, as ▶ on an epic does; the ⋯ of
-the task's card switches between the two, and a task of an epic works the way
-its epic does. An epic or a task outside an epic working on its own says **on
-its own** on its row, after its stages. A session started on a task or an epic
-is named after the project's folder and the number, as `saqlume#12`; one that
-takes it under another name suggests `/rename saqlume#12` to you, unless it is
-at work on something else too. A project may name its sessions its own way: see
-**Session names** above. What you write in a task's or an epic's conversation
-reaches the session that works on it: typed into its console when the window
-shows it, otherwise as a note the session gets before its next command.
+epic's ⋯ switches between the two and releases the session. **Close the epic**,
+the tick on its card, waits until each of its tasks is done, dropped or on
+review, and closes those on review with the epic. At the epic's Summary your
+verdict is **Accept** or the phrase its lead names ("#12 accept epic"), as on a
+task: the lead closes the epic, its tasks on review with it, and then cleans up
+after itself and its tasks; with no lead live the epic closes at once. The
+lead's work ends with the epic's close, not before: until then it keeps its
+session and offers you no command that ends or clears it. A session whose last
+open task, epic or release is closed, by you or by the session on your verdict,
+is ending, and so is an epic's lead once you press **End the session** in its
+⋯. saqlume tells it so with the close. If the two of you agreed on what it
+takes next, it takes that and goes on. Otherwise it cleans up after itself as
+its project's rules say and calls saqlume's `ready_to_end`. A session with no
+open work calls it too, once it has done what you asked and nothing is left to
+ask you. Its row then says **finished**, and its Conversation asks over the
+prompt: **End the session?** Nothing ends until you answer. **End it** deletes
+the session the way the red bin on its row does, with no second question.
+**Keep it** leaves the session in the panel, and so does writing to it; one
+with no task is then not asked about again until you write to it. The mouse
+answers at once; from the empty prompt, ↑ moves the keys to the question and
+Escape takes them back. While words of yours stand unsent in the prompt, **End
+it** cannot be pressed. A session that does not say it has wrapped up is not
+asked about; while a lead wraps up, the ⋯ offers **End the session now**, which
+unloads it at once and keeps its conversation. A lead already open in the
+window is opened instead. ▶ on a task outside an epic sends it **To the current
+session** or **To a new session…**, which asks how it works, as ▶ on an epic
+does; the ⋯ of the task's card switches between the two, and a task of an epic
+works the way its epic does. An epic or a task outside an epic working on its
+own says **on its own** on its row, after its stages. A session started on a
+task or an epic is named after the project's folder and the number, as
+`saqlume#12`; one that takes it under another name suggests
+`/rename saqlume#12` to you, unless it is at work on something else too. A
+project may name its sessions its own way: see **Session names** above. What
+you write in a task's or an epic's conversation reaches the session that works
+on it: typed into its console when the window shows it, otherwise as a note the
+session gets before its next command.
 
-**Routines.** A routine is a task the tracker runs on a schedule, once at a
-time you pick, or when you press ▶: a look at the mail for new issues every
-half hour, the models run at night, a check of the release tomorrow at nine,
-the app started in a terminal. It has no number: its address is its key,
-`@check-mail`, small Latin letters, digits and dashes, which names its folder,
-`.tracker/routines/check-mail/`. A key written so in a task's feed or a
-conversation is a link to its tab. They stand in the **Routines** tab of the
-right panel, a block for each kind: **By Hand**, **One-Time** and **Periodic**,
-and those closed in **Archive**. The **+** of a block makes a routine of its
-kind, with its key, filled from the title until you type your own, when it
-runs, what it runs and its limit, each picked from what the form offers; a
-press on them in its tab changes them later. A key another routine has, open or
-closed, is taken. A periodic one runs every so many minutes, hours or days, the
-next run counted from the end of the last and at least 5 minutes after it; at a
-time of day on the days of the week you mark; once a month, on the day you
-pick, at a time of day. One of one run runs on the date and at the time you
-pick, which is to be ahead. A month without that day has its run on its last
-day, so the 31st is the last day of every month. A routine of one run that
-found nothing is done and goes into the archive; one that found something, met
-its condition or failed stops and waits for you, and **New time** in its tab
-gives it another run. A time a run asks for never moves a routine of one run:
-it is said in the run's line, for you to see. A time of day is in the time zone
-the Mac had when the task was given one. With **Only when you're away from the
-Mac** ticked under **When**, a run that comes due waits until you are away
-(**Heavy runs**, below). It runs a command, typed or a file picked with
-**Choose file…**, an agent's session with the agent, login and model you pick,
-or a command and then a session with what the command found. A run longer than
-its limit, 2 hours unless you pick another, is stopped and fails; a session's
-time waiting for you does not count. A block lists each routine with its sign,
-a person for one run by hand, two arrows in a circle for one that repeats and
-an alarm clock for one of one run, its key and its rule on one line, the key
-first, its next run, its last run, **not run yet** for one of one run that has
-not run, and a pill: **RUNNING**, **RUN PAUSED**, **WAITING FOR YOU**,
-**AWAITING IDLE**, **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or
-**OVERDUE**. The routines whose pill says **PAUSED** stand last, under **Paused
-· N**, folded until you press it; one paused while its run goes keeps its place
-and the run's pill until the run ends. ▶ on the row of one that repeats or is
-run by hand runs it now. In another tab, or among the Agents, a block goes by
-its whole name, **Periodic Routines** or **Routine Archive**, and the tasks'
-**Archive** is **Task Archive** outside Tracker. A task's tab holds the rule,
-what it runs, the limit and the next run, which a press moves once, with a
-reason, while no run goes; **Run now**, **Pause** and **Resume** for the
-schedule, **Pause the run** and **Go on** for the run itself, and **Close** as
-done or dropped. **Runs** above the conversation lists the latest runs, each
-with when, how long, its end and its report; a press opens the run's log, or
-the console of its session while it lives. A closed routine goes into the
-routines' own archive, `.tracker/routines/archive.jsonl`, and its tab keeps the
-same list, read only, with **Reopen**; a run whose log is no longer kept says
-**log deleted**. saqlume's helper keeps the schedule, so commands run while the
+**Routines.** A routine is a task the tracker runs on a schedule or by hand: a
+look at the mail for new issues every half hour, the models run every night, a
+check of the release tomorrow at nine, the app started in a terminal. It has no
+number: its address is its key, `@check-mail`, small Latin letters, digits and
+dashes, which names its folder, `.tracker/routines/check-mail/`. A key written
+so in a task's feed or a conversation is a link to its tab. They stand in the
+**Routines** tab of the right panel, a block for each kind: **By Hand**,
+**One-Time** and **Periodic**, and those closed in **Archive**. The **+** of a
+block makes a routine of its kind, with its key, filled from the title until
+you type your own, when it runs, what it runs and its limit, each picked from
+what the form offers; a press in its tab changes all but the key later. A key
+another routine has, open or closed, is taken. A periodic one runs every so
+many minutes, hours or days, the next run counted from the end of the last and
+at least 5 minutes after it; at a time of day on the days of the week you mark;
+once a month, on the day you pick, at a time of day. One of one run runs on the
+date and at the time you pick, which is to be ahead. A month without that day
+has its run on its last day, so the 31st is the last day of every month. A
+routine of one run that found nothing is done and goes into the archive; one
+that found something, met its condition or failed stops and waits for you, and
+**New time** in its tab gives it another run. A time a run asks for never moves
+a routine of one run: it is said in the run's line, for you to see. A time of
+day is in the time zone the Mac had when the task was given one. With **Only
+when you're away from the Mac** ticked under **When**, a run that comes due
+waits until you are away (**While you are away**, below). It runs a command,
+typed or a file picked with **Choose file…**, an agent's session with the
+agent, login and model you pick, or a command and then, when it ends with
+`found` (below), a session with what it found. A run longer than its limit, 2
+hours unless you pick another, is stopped and fails; a session's time waiting
+for you does not count. A block lists each routine with its sign, a person for
+one run by hand, two arrows in a circle for one that repeats and an alarm clock
+for one of one run, its key and its rule on one line, the key first, its next
+run, its last run, **not run yet** for one of one run that has not run, and a
+pill: **RUNNING**, **RUN PAUSED**, **WAITING FOR YOU**, **AWAITING IDLE**,
+**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The routines
+whose pill says **PAUSED** stand last, under **Paused · N**, folded until you
+press it; one paused while its run goes keeps its place and the run's pill
+until the run ends. ▶ on the row of one that repeats or is run by hand runs it
+now. In another tab, or among the Agents, a block goes by its whole name,
+**Periodic Routines** or **Routine Archive**, and the tasks' **Archive** is
+**Task Archive** outside Tracker. A task's tab holds the rule, what it runs,
+the limit and the next run, which a press moves once, with a reason, while no
+run goes; **Run now**, **Pause** and **Resume** for the schedule, **Pause the
+run** and **Go on** for the run itself, and **Close** as done or dropped.
+**Runs** above the conversation lists the latest runs, each with when, how
+long, its end and its report; a press opens the run's log, or the console of
+its session while it lives. A closed routine goes into the routines' own
+archive, `.tracker/routines/archive.jsonl`, and its tab keeps the same list,
+read only, with **Reopen**; a run whose log is no longer kept says **log
+deleted**. saqlume's helper keeps the schedule, so commands run while the
 window is closed, and a session waits until the window is open and the Mac has
 been awake for a minute: a Mac with its lid shut wakes for moments, too short
 for a session. **Run now** waits for no such minute. Runs missed while the Mac
@@ -1200,21 +1241,21 @@ logs, the last 30 a task, lie in
 **By hand.** A routine run by hand has no time and no pause: it goes when you
 press ▶ on its row or **Run now** in its tab, or when a session or a script
 asks for it, and however a run ends, it stays ready for the next. When it runs
-a command, **Where** in its tab says where the command goes: **In the
-background**, as any other routine's, **In the lower terminal**, under this
-project's Conversation open in the centre, or **In its own terminal**, one of
-the window's that goes by the routine's title. With no such Conversation in the
-centre, or its terminal busy, the lower one gives way to the routine's own. ▶
-shows the terminal with the keys in it, and while the command goes, the button
-on the row brings it back; a run a session or a script asked for opens its
-terminal out of sight. A command in a terminal reads what you type, has the
-local network and all the folders your terminals have, and needs saqlume's
-window open. It has no limit and no log. Ctrl-C ends the run with no failure,
-and so does closing the terminal; a failure has no banner while you look at its
-terminal. The aliases and functions of your shell's files are not there: read
-the file in the command itself, `. ~/.nvm/nvm.sh; nvm use`, or put it in a
-script. A command moved from the background to a terminal by a session waits
-for your **Allow**.
+a command alone, **Where** in its settings, opened by a press on the command in
+its tab, says where the command goes: **In the background**, as any other
+routine's, **In the lower terminal**, under this project's Conversation open in
+the centre, or **In its own terminal**, one of the window's that goes by the
+routine's title. With no such Conversation in the centre, or its terminal busy,
+the lower one gives way to the routine's own. ▶ shows the terminal with the
+keys in it, and while the command goes, the button on the row brings it back; a
+run a session or a script asked for opens its terminal out of sight. A command
+in a terminal reads what you type, has the local network and all the folders
+your terminals have, and needs saqlume's window open. It has no limit and no
+log. Ctrl-C ends the run with no failure, and so does closing the terminal; a
+failure has no banner while you look at its terminal. The aliases and functions
+of your shell's files are not there: read the file in the command itself,
+`. ~/.nvm/nvm.sh; nvm use`, or put it in a script. A command moved from the
+background to a terminal by a session waits for your **Allow**.
 
 A command in the background runs in the project's folder through your shell,
 with the PATH your terminal has. The helper runs it, so macOS gives it neither
@@ -1223,34 +1264,37 @@ let the task run an agent's session, or run it by hand in a terminal. A command
 a session set, or one changed in the file rather than in the window, does not
 run until **Allow** in its tab. The command gets `SAQLUME_ROUTINE_KEY`, the
 routine's key, `SAQLUME_ROUTINE_RUN`, the run's id, `check-mail-12`,
-`SAQLUME_ROUTINE_STATE`, a copy of `state.json` it may rewrite with JSON of up
-to 64 KiB, and `SAQLUME_ROUTINE_RESULT`, the path of its result file. A nonzero
-exit or a signal is a failure, and zero without a result file is nothing new.
-The result file holds lines of `key: value`: `outcome: nothing`, `found` or
-`stopped`, the last when the condition is met and the runs stop; `report:` one
-line; `next:` a time and `reason:` why, to move the next run once. Any other
-key or value fails the run as `bad result`. The report is the file's, or else
-the last line the command printed.
+`SAQLUME_ROUTINE_STATE`, the path of a copy of `state.json`, not there until
+the first is written, which it may rewrite with JSON of up to 64 KiB, kept even
+when the command fails, and `SAQLUME_ROUTINE_RESULT`, the path of its result
+file. A nonzero exit or a signal is a failure, and zero without a result file
+is nothing new. The result file holds lines of `key: value`:
+`outcome: nothing`, `found` or `stopped`, the last when the condition is met
+and the runs stop; `report:` one line; `next:` a time with its zone, as
+`2027-01-02T09:00:00+05:00`, from a minute to 90 days ahead, and `reason:` why,
+to move the next run once. Any other key or value fails the run as
+`bad result`. The report is the file's, or else the last line the command
+printed.
 
 A session gets the run in its prompt, takes it with `take_task` and ends it
 with `finish_run`: nothing, found or the condition met, a one-line report, its
 full report for the log, the task's memory and, if it says so, the next run.
-Tasks it finds it adds with `add_task`, marked with the routine's key, after
-looking among those its runs added before. A session that found nothing is
-removed once its turn is over, its row gone from the list, so empty runs do not
-pile up; once you write to it, in its prompt or its Conversation, it stays
-yours. One that found something or met the condition stays for you. Claude Code
-runs in the background and only in a folder it already trusts: start a session
-there once from the window. With no login picked for the task, its session
-takes the one the project's sessions use; when they use different ones, the one
-you last started Claude Code with there from saqlume, or else the latest
-session's. A session that cannot sign in, or whose first turn breaks off, is
-ended and its run fails within about a minute, saying why; for a login, pick
-another in the task's settings or sign in to that one again. A session that
-ended its turn without taking its run is asked once more, and one whose turn
-the Mac's sleep cut is told to go on. A Codex session that took its run and
-whose turn broke off looks like one whose turn ended, and the run waits for
-you.
+When the routine's text says to add tasks for what it finds, it does so with
+`add_task`, marked with the routine's key, after looking among those its runs
+added before. A session that found nothing is removed once its turn is over,
+its row gone from the list, so empty runs do not pile up; once you write to it,
+in its prompt or its Conversation, it stays yours. One that found something or
+met the condition stays for you. Claude Code runs in the background and only in
+a folder it already trusts: start a session there once from the window. With no
+login picked for the task, its session takes the one the project's sessions
+use; when they use different ones, the one you last started Claude Code with
+there from saqlume, or else the latest session's. A session that cannot sign
+in, or whose first turn breaks off, is ended and its run fails within about a
+minute, saying why; for a login, pick another in the task's settings or sign in
+to that one again. A session that ended its turn without taking its run is
+asked once more, and one whose turn the Mac's sleep cut is told to go on. A
+Codex session that took its run and whose turn broke off looks like one whose
+turn ended, and the run waits for you.
 
 A run that found something, met its condition or failed says so in a banner,
 and so does a task overdue for half an hour; a press opens the task's tab,
@@ -1280,8 +1324,8 @@ task runs, its runner, command or script, is accepted only in the task's tab,
 through **Allow**, which shows the command and the script before it allows
 them. An edit written over a task that changed since can only be rejected, and
 a new edit takes the place of the one waiting. When your words ask for it, the
-session decides the edit itself with `set_edit`, quoting them, but not one of
-what the task runs.
+session decides the edit itself with `set_edit`, quoting them, but cannot
+accept one of what the task runs.
 
 **Old names.** Routines were called periodic tasks before, and what a build
 before wrote or set under that name goes on working. When the helper first
@@ -1292,9 +1336,11 @@ helper starts, each once its run is over. A command gets every
 `SAQLUME_ROUTINE_*` variable under its old name too, `SAQLUME_PERIODIC_*`, so a
 script that reads the old names, and a command given before that runs
 `$SAQLUME_PERIODIC_FOLDER/run.sh`, run as they did. `saqlume-run-periodic`
-stands beside `saqlume-run-routine`, and a session started before the update
-that asks with `run_periodic` is heard. A saqlume from before the update, run
-again, no longer shows the routines in its block: their files and history stay.
+stands beside `saqlume-run-routine`, and `run_periodic` beside `run_routine`.
+Only the number is gone: all of them take the key, and `SAQLUME_ROUTINE_KEY`
+stands in place of `SAQLUME_PERIODIC_TASK`. A saqlume from before the update,
+run again, no longer shows the routines in its block: their files and history
+stay.
 
 **Routines apart from tasks.** Before, a routine took a number from the tasks'
 count and its folder lay among the tasks'. When the helper starts, or first
@@ -1306,150 +1352,154 @@ the window go from its number to its key. A run going on goes on: its session
 ends it by the number its prompt gave. A saqlume from before the move, run
 again, sees none of the routines moved.
 
-A status bar runs along the bottom of the window. On its left stand the name
-and state of the session the centre shows, and last how full its context is
-before Claude Code compacts it; then, where its project's tracker has a
-remote, whether it is saved (**Saving the tracker**, above); on its right how
-much of your Claude limits
-each of your logins has used and of your Codex limits (see below), the
-incidents, your agents, keep awake, the closed lid, the helper's link, memory,
-the processor and heat. Keep awake opens the menu that chooses when the Mac may
-sleep, the same choice as **Settings → Stay awake**; memory, the processor and
-heat open the charts. Right-click the bar to show or hide each of its parts,
-grouped under **Session**, **Account** and **Machine**.
+**Status bar.** A status bar runs along the bottom of the window. On its left
+stand the name and state of the session the centre shows, and last how full its
+context is before Claude Code compacts it; then, where its project's tracker
+has a remote, whether it is saved (**Saving the tracker**, above); on its right
+how much of your Claude limits each of your logins has used and of your Codex
+limits (see below), the incidents, your agents, keep awake, the closed lid, the
+helper's link, memory, the processor and heat. Keep awake opens the menu that
+chooses when the Mac may sleep, the same choice as **Settings → Stay awake**;
+memory, the processor and heat open the charts. Right-click the bar to show or
+hide each of its parts, grouped under **Session**, **Account** and **Machine**.
 
-**Tools → Claude and Codex Versions…** opens a terminal that lists the
-versions of Claude Code and Codex on your Mac and which sessions still run the
-old ones. It offers to update Claude Code and Codex and to delete the versions
-nothing uses, and asks before each step. When the script is done, the terminal
-closes at a press of any key, and stays open if the script fails. While old
-versions lie unused, a line at the top of **Health** says how much space they
-take; a press on it opens the same terminal.
+**Versions of Claude Code and Codex.** **Tools → Claude and Codex Versions…**
+opens a terminal that lists the versions of Claude Code and Codex on your Mac
+and which sessions still run the old ones. It offers to update Claude Code and
+Codex and to delete the versions nothing uses, and asks before each step. When
+the script is done, the terminal closes at a press of any key, and stays open
+if the script fails. While old versions lie unused, a line at the top of
+**Health** says how much space they take; a press on it opens the same
+terminal.
 
-A Claude Code conversation that no terminal shows — one running in the
-background, or one Claude Code unloaded — opens in a console in the centre when
-you press its row or its banner. The console runs Claude Code's own
-`claude attach`, so the conversation looks and answers as it does in a
-terminal. Leaving the conversation closes its console, and the window shows
-**Overview**: ← at an empty prompt, which goes to Claude Code's list of
-conversations, and Ctrl-C both do. The conversation carries on in the
-background, and a press on its row opens it again. A console whose terminal
-below runs a command stays: after ← it goes back to its conversation within a
-second. The consoles you are not looking at keep running, and
-going back to one is instant; up to ten stay open, and an eleventh lets go of
-the one you looked at least recently. Closing the window keeps them all.
-Quitting saqlume lets every console go the way Ctrl+Z does: the conversations
-carry on in the background, and a press on a row opens one again.
+**The console in the centre.** A Claude Code conversation that no terminal
+shows — one running in the background, or one Claude Code unloaded — opens in a
+console in the centre when you press its row or its banner. The console runs
+Claude Code's own `claude attach`, so the conversation looks and answers as it
+does in a terminal. Leaving the conversation closes its console, and the window
+goes back to what it showed before, or to **Overview**: ← at an empty prompt,
+which goes to Claude Code's list of conversations, and Ctrl-C both do. The
+conversation carries on in the background, and a press on its row opens it
+again. A console whose terminal below runs a command stays: after ← it goes
+back to its conversation within a second. The consoles you are not looking at
+keep running, and going back to one is instant; up to ten stay open, and an
+eleventh lets go of the one you looked at least recently. Closing the window
+keeps them all. Quitting saqlume lets every console go the way Ctrl+Z does: the
+conversations carry on in the background, and a press on a row opens one again.
 
-Under a conversation's console there is a terminal for its project, below a
-grey strip that says **Terminal**. Press ⌘J or **View → Terminal**: your login
-shell opens in the session's folder and takes the keyboard. With the shell open
-and the console in focus, ⌘J moves the focus to the shell; once more, and the
-shell hides. A press on the strip opens or closes the terminal; the open one
-also closes with × at the right end of its handle. Drag the strip to make the
-terminal taller or shorter; the closed strip opens where you let it go, and the
-open one dragged nearly to the bottom closes. Each session remembers whether
-its terminal was open and how tall. After a restart every terminal is closed
-and keeps its height: its shell starts when you open it, under what the
-terminal showed before and a faint line saying when that was. Each session has
-its own history: ↑ brings back the commands typed in this session's terminal,
-and a new session starts with none. Every command also goes into the project's
-history, which every session of the repository and its worktrees shares. ⌘↑ at
-the prompt shows it by the cursor, filtered by what you have typed, and the
-letters you type go on to the shell. A command that starts with `cd` is shown
-leading from the folder the shell stands in to the one it led to, and loses its
-`cd` where you are there already; it also goes into the history of the project
-it leads to. Ctrl-R stays the shell's own search through the session's history.
-A faint line above the first prompt says which key opens which history, and
-says so when the session's own history is empty. It names ⌥⌘R too, which opens
-the folder the shell stands in in Finder; while the project's history is empty,
-that is all it names. A choice takes the place of the line and runs nothing
-until you press Return. zsh, bash and fish keep their histories this way, and
-the project's history gets only what the shell would keep itself. A line that
-starts with a space stays out only where the shell leaves such lines out of its
-own history: zsh with `setopt hist_ignore_space`, bash with
-`HISTCONTROL=ignorespace`, fish always. Neither is on in a new Mac's zsh or
-bash. Any other shell keeps its usual history, and ⌘↑ opens nothing there.
-`exit` closes the terminal, and the next press starts a new shell. While a
-command runs in it, the console is not let go to make room for an eleventh, and
-quitting saqlume or **Stop watching** its session asks you first, naming each
-session and what it runs; **Cancel** is the default.
+**The terminal under a conversation.** Under a conversation's console there is
+a terminal for its project, below a grey strip that says **Terminal**. Press ⌘J
+or **View → Terminal**: your login shell opens in the session's folder and
+takes the keyboard. With the shell open and the console in focus, ⌘J moves the
+focus to the shell; once more, and the shell hides. A press on the strip opens
+or closes the terminal; the open one also closes with × at the right end of its
+handle. Drag the strip to make the terminal taller or shorter; the closed strip
+opens where you let it go, and the open one dragged nearly to the bottom
+closes. Each session remembers whether its terminal was open and how tall.
+After a restart every terminal is closed and keeps its height: its shell starts
+when you open it, under what the terminal showed before and a faint line saying
+when that was. Each session has its own history: ↑ brings back the commands
+typed in this session's terminal, and a new session starts with none. Every
+command also goes into the project's history, which every session of the
+repository and its worktrees shares. ⌘↑ at the prompt shows it by the cursor,
+filtered by what you have typed, and the letters you type go on to the shell. A
+command that starts with `cd` is shown leading from the folder the shell stands
+in to the one it led to, and loses its `cd` where you are there already; it
+also goes into the history of the project it leads to. Ctrl-R stays the shell's
+own search through the session's history. A faint line above the first prompt
+says which key opens which history, and says so when the session's own history
+is empty. It names ⌥⌘R too, which opens the folder the shell stands in in
+Finder; while the project's history is empty, that is all it names. A choice
+takes the place of the line and runs nothing until you press Return. zsh, bash
+and fish keep their histories this way, and the project's history gets only
+what the shell would keep itself. A line that starts with a space stays out
+only where the shell leaves such lines out of its own history: zsh with
+`setopt hist_ignore_space`, bash with `HISTCONTROL=ignorespace`, fish always.
+Neither is on in a new Mac's zsh or bash. Any other shell keeps its usual
+history, and ⌘↑ opens nothing there. `exit` closes the terminal, and the next
+press starts a new shell. While a command runs in it, the console is not let go
+to make room for an eleventh, and quitting saqlume or **Stop watching** its
+session asks you first, naming each session and what it runs; **Cancel** is the
+default.
 
-**File → New Terminal** (⌘T) opens a terminal with no agent in it: your login
-shell, in your home folder, in the centre of the window. It gets a row under
-**Terminals** in the Agents block, and **+** in its card opens another one in
-the folder its shell stands in.
+**A terminal with no agent.** **File → New Terminal** (⌘T) opens a terminal
+with no agent in it: your login shell, in your home folder, in the centre of
+the window. It gets a row under **Terminals** in the Agents block, and **+** in
+its card opens another one in the folder its shell stands in.
 
-Beside a session's **Console** stands its **Conversation**: your prompts and
-the agent's answers one after another, with the goal and the steps the session
-reports about itself through saqlume's `set_summary` tool. A text the agent
-writes before calling a tool stands there too, in quiet ink: the turn's last
-text is white, and so is the one right before it when that one is longer. It is
-a tab of its own over the centre, always there for an agent's session, with no
-close. The **Console** tab is indigo, the **Conversation** tab orange, and a
-task's tab wears the colour of the block its task stands in, In Progress,
-Backlog, Deferred, Releases or Archive, whether a session holds it or not, grey
-while the block has none. A task done or dropped wears the Archive's colour at
-once, even while its epic is open. A tab is filled while shown and its name
-alone in a muted colour otherwise; a line in the shown tab's colour runs under
-the tabs. The right button on the **Console** or the **Conversation** tab
-offers the palette, and the colour picked holds for every session of the
-window; a task's tab takes its colour from its block's. The Conversation's
-colour is worn by its filters and the line under them too, a task's by the line
-under its page's heading. A little room parts the Conversation from the tasks'
-tabs, and those from the files. A click on it, or ⌘Y (**View → Conversation**),
-shows the Conversation over the whole console; a click on **Console**, or ⌘Y
-again, brings the console back with the keyboard, and nothing else switches
-between the two. Over a file shown, ⌘Y shows the Conversation. The right button
-on the tab opens its menu. At the foot of the Conversation stands a prompt of
-its own: Return sends what you write there to the session, Shift-Return starts
-a new line. ⌘V there pastes a picture — a screenshot, or pictures copied in the
-Finder — and a picture dropped from the Finder goes in too: each waits over the
-words as a thumbnail with its ×, and goes to the agent as a picture before
-them. A message's pictures stand on the page over its words, as in a task's
-feed, whether you sent it from the window or from the agent's own console; a
-click opens one beside the console. What the session does not take comes back
-into the prompt with a note under it. A prompt you send from the window, by the
-prompt or a suggestion, stands at the end of the page at once, dimmed until the
-session's hook brings it; if the agent has been quiet for half a minute and it
-still has not come, its mark turns red and **not delivered** stands in place of
-its time. Under the pointer, the red mark says what the window knows: the
-prompt has not appeared in the conversation, why is not known, and you can send
-it again. A command (`/…` or `!…`) stands there too, but one that has not come
-goes quietly instead: Claude Code's own commands never reach the Conversation.
-While the session waits for your permission, the question stands last on the
-page: **Waiting for permission:** and the tool's name, and under it what the
-tool is about to do, a command or a file; a click on it shows the console. For
-Claude Code's own tools (commands, files, the web) the answers stand under it
-as in the terminal: **1. Yes**, **2. Yes, and don't ask again: …**, **3. No**,
-and a click on one answers; the one you chose is marked with ✓. When the
-terminal answers first, the answers go; a click that comes after it is told the
-question was answered in the terminal. A question it cannot show whole, with
-more than its line says among them (a command to run out of the sandbox), and
-one of Codex, of an MCP tool or of a subagent, you answer in the console. So is
-the edit of a file that gives the session new powers or runs code by itself,
-such as an agent's settings, hooks and skills, git's folder and config, a
-shell's profile, a launch agent or `.ssh`: the window shows only its path, and
-the console shows the diff. Questions the session asks with options come as a
-card under the page, several of them on tabs, as in Claude Code: ↑ and ↓ move
-the pointer, Return and Space choose, ←, → and Tab go over the tabs, Return in
-your own answer goes on to the next question, and **Submit** on the last tab,
-or ⌘Return, answers. In a question of several choices your own answer goes
-beside the choices marked. Esc takes the question back from the session, as Esc
-in the terminal does: the turn stops and the session waits for your prompt.
-While the card stands, the prompt is hidden and keeps what you wrote, and the
-suggestions take no clicks. Codex asks without stopping, so its question does
-not take the prompt: it stands as a line over it, **Codex asks: …**, and a
-click opens the same card. There Esc only folds it back, with what you marked,
-and you may answer some of the questions and leave the rest. The question goes
-when Codex ends its turn. If you have opened it in Codex's console, or begun a
-line there, answer in the console: saqlume types nothing over it. When the
-console asks a question of its own where its input line stood, as Claude Code
-does when it resumes a long conversation, or Codex with a numbered list, a line
-over the prompt says **The console is waiting for an answer to its question**,
-and a click on it shows the console. An answer or a decision on a task you
-press meanwhile waits for it, and so does a prompt you send to Claude Code, and
-the line says so, a prompt standing quiet under it till it goes: they are typed
+**Conversation.** Beside a session's **Console** stands its **Conversation**:
+your prompts and the agent's answers one after another, with the goal and the
+steps the session reports about itself through saqlume's `set_summary` tool. A
+text the agent writes before calling a tool stands there too, in quiet ink: the
+turn's last text is in the usual colour, and so is the one right before it when
+that one is longer. It is a tab of its own over the centre, always there for an
+agent's session, with no close. The **Console** tab is indigo, the
+**Conversation** tab orange, and a task's tab wears the colour of the block its
+task stands in, In Progress, Backlog, Deferred, Releases or Archive, whether a
+session holds it or not, grey while the block has none. A task done or dropped
+wears the Archive's colour at once, even while its epic is open. A tab is
+filled while shown and its name alone in a muted colour otherwise; a line in
+the shown tab's colour runs under the tabs. The right button on the **Console**
+or the **Conversation** tab offers the palette, and the colour picked holds for
+every session of the window; a task's tab takes its colour from its block's.
+The Conversation's colour is worn by its filters and the line under them too, a
+task's by the line under its page's heading. A little room parts the
+Conversation from the tasks' tabs, and those from the files. A click on it, or
+⌘Y (**View → Conversation**), shows the Conversation over the whole console; a
+click on **Console**, or ⌘Y again, brings the console back with the keyboard,
+and nothing else switches between the two. Over a file shown, ⌘Y shows the
+Conversation. The right button on the tab opens its menu. At the foot of the
+Conversation stands a prompt of its own: Return sends what you write there to
+the session, Shift-Return starts a new line. What you send waits three seconds
+first, and Esc takes back all still in that wait; **Settings → Conversation**
+changes the wait. ⌘V there pastes a picture — a screenshot, or pictures copied
+in the Finder — and a picture dropped from the Finder goes in too: each waits
+over the words as a thumbnail with its ×, and goes to the agent as a picture
+before them. A message's pictures stand on the page over its words, as in a
+task's feed, whether you sent it from the window or from the agent's own
+console; a click opens one beside the console. What the session does not take
+comes back into the prompt with a note under it. A prompt you send from the
+window, by the prompt or a suggestion, stands at the end of the page at once,
+dimmed until the session's hook brings it; if the agent has been quiet for half
+a minute and it still has not come, its mark turns red and **not delivered**
+stands in place of its time. Under the pointer, the red mark says what the
+window knows: the prompt has not appeared in the conversation, why is not
+known, and you can send it again. A command (`/…` or `!…`) stands there too,
+but one that has not come goes quietly instead: Claude Code's own commands
+never reach the Conversation. While the session waits for your permission, the
+question stands last on the page: **Waiting for permission:** and the tool's
+name, and under it what the tool is about to do, a command or a file; a click
+on it shows the console. For Claude Code's own tools (commands, files, the web)
+the answers stand under it as in the terminal: **Yes** first, **No** last, and
+between them what Claude Code offers, such as **Yes, and don't ask again: …**.
+A click on one answers; the one you chose is marked with ✓. When the terminal
+answers first, the answers go; a click that comes after it is told the question
+was answered in the terminal. A question it cannot show whole, with more than
+its line says among them (a command to run out of the sandbox), and one of
+Codex, of an MCP tool or of a subagent, you answer in the console. So is the
+edit of a file that gives the session new powers or runs code by itself, such
+as an agent's settings, hooks and skills, git's folder and config, a shell's
+profile, a launch agent or `.ssh`: the window shows only its path, and the
+console shows the diff. Questions the session asks with options come as a card
+under the page, several of them on tabs, as in Claude Code: ↑ and ↓ move the
+pointer, Return and Space choose, ←, → and Tab go over the tabs, Return in your
+own answer goes on to the next question, and **Submit** on the last tab, or
+⌘Return, answers. In a question of several choices your own answer goes beside
+the choices marked. Esc takes the question back from the session, as Esc in the
+terminal does: the turn stops and the session waits for your prompt. While the
+card stands, the prompt is hidden and keeps what you wrote, and the suggestions
+take no clicks. Codex asks without stopping, so its question does not take the
+prompt: it stands as a line over it, **Codex asks: …**, and a click opens the
+same card. There Esc only folds it back, with what you marked, and you may
+answer some of the questions and leave the rest. The question goes when Codex
+ends its turn. If you have opened it in Codex's console, or begun a line there,
+answer in the console: saqlume types nothing over it. When the console asks a
+question of its own where its input line stood, as Claude Code does when it
+resumes a long conversation, or Codex with a numbered list, a line over the
+prompt says **The console is waiting for an answer to its question**, and a
+click on it shows the console. An answer or a decision on a task you press
+meanwhile waits for it, and so does a prompt you send to Claude Code, and the
+line says so, a prompt standing quiet under it till it goes: they are typed
 into the session once you answer the console and a compaction you chose there
 has ended. A session Claude Code unloaded comes up in seconds, or in minutes on
 a busy Mac: what you send it meanwhile — prompts, suggestions, tasks from the
@@ -1467,8 +1517,8 @@ Return and ⌘G go to the next one, Shift-Return and ⇧⌘G to the one before, 
 Esc closes the search with the match selected. ⌘G and ⇧⌘G go on in the open
 Conversation from the console too, which keeps the keys. In the Conversation
 and in a task the search goes from the bottom up: the first match is the lowest
-one, and the next is above it. Conversations are kept on disk
-([Privacy](#privacy)).
+one on the screen, or else the nearest above, and the next is above it.
+Conversations are kept on disk ([Privacy](#privacy)).
 
 What goes up past the top of the page stays in a header over it, so you always
 see what the part on the screen belongs to: the goal, the step, the last two of
@@ -1480,51 +1530,55 @@ with ` / `. A click on a line brings its entry into sight, a Command-click on a
 task's number in it opens the task, and its words select and copy like the
 page's. With everything in sight there is no header.
 
-At the top of the Conversation, over its page, stand the tracker's tasks, epics
-and releases the session holds, as in the project's **In progress** tab, in the
-colours of their blocks and in the order of their numbers. An epic or a release
-is a section: its number and title on its band, an epic's state and progress at
-the band's right. Under an epic's band stand all its tasks, whichever session
-holds them: **In progress**, open until you click it, then **Pending** and
-**Done**, folded until you click them; what you fold and unfold is kept for the
-session. A task in an epic's section stands as a section inside another on the
-Agents panel: in its epic's colour a step on, as a nested section takes its
-parent's, with a line of that colour round it, which the panel does not draw;
-one of no epic stands on a plate of that colour, as a section at the top. A
-click anywhere on a plate or a band opens its tab. Their words lean toward the
-colour they stand on, as a row's in a section of the Agents panel. On a plate
-stand its kind sign, its number and title, and on the right the pill of its
-state, solid in the state's colour. Under the title its stages stand a pill
-each: a stage passed with a green tick, one skipped with a red cross and the
-pointer on it saying why, the stage now solid, those ahead in a contour; a task
-that waits for you has its stage now in the calling colour. At the foot stand
-the tasks and epics the session held when they closed, under **Done**: all of
-them, however long ago, the first done at the top. That section is open at
-first, and folded it stays so for the session. With nothing else over the
-Conversation they stand there at once, with no **Done** over them and never
-folded. The done tasks of an epic shown are in its own **Done** instead, and
-one dropped is in the Archive alone. At the right of the bar of tabs, while the
-Conversation is shown, stand three tabs with signs, one for each view: **In
-full**, as above; **Compact**, each task in one line: the stages as small cells
-at the right with the stage now named, and a pill only when it says more than
-that the task is at work, a title too long for the line cut and the pointer on
-it showing the whole of it; and **In a line**, the tasks one after another on
-short plates, each its number, its important fields and its stage now, a done
-one its state in the stage's place, the pointer on the number showing the
-title. A routine whose run the session does has no stages: its plate has the
-pill of its row, **RUNNING** or **WAITING FOR YOU** say, in all three. **In
-progress** and an epic's tab have the same three. A session starts in full
-while its tasks are of no epic, and compact with an epic, unless you ask for
-another (**Settings on request** below); the view you press is kept for the
-session. A task the session let go of and another closed is not under **Done**.
-A file the Conversation names by its name alone is looked for in the folders of
-the tasks the session holds, then of those it let go of and those it closed;
-when several have it, a Command-click on it offers a menu of them. At the end
-of a turn the agent may leave suggestions, messages you might send it next.
-Under the console they stand on the **Terminal** strip: a click sends one as it
-is, and a Command-click puts it into the console's prompt for you to finish. In
-the Conversation they stand under the agent's answer: a click sends one at
-once, after what you have written in the Conversation's prompt, and a
+**The tracker over the Conversation.** At the top of the Conversation, over its
+page, stand the tracker's tasks, epics and releases the session holds, as in
+the project's **In progress** tab, in the colours of their blocks and in the
+order of their numbers. An epic or a release is a section: its number and title
+on its band, an epic's state and progress at the band's right. Under an epic's
+band stand all its tasks, whichever session holds them: **In progress**, open
+until you click it, then **Pending** and **Done**, folded until you click them;
+what you fold and unfold is kept for the session. A task in an epic's section
+stands as a section inside another on the Agents panel: in its epic's colour a
+step on, as a nested section takes its parent's, with a line of that colour
+round it, which the panel does not draw; one of no epic stands on a plate of
+that colour, as a section at the top. A click anywhere on a plate or a band
+opens its tab. Their words lean toward the colour they stand on, as a row's in
+a section of the Agents panel. On a plate stand its kind sign, its number and
+title, and on the right the pill of its state, solid in the state's colour.
+Under the title its stages stand a pill each: a stage passed with a green tick,
+one skipped with a red cross and the pointer on it saying why, the stage now
+solid, those ahead in a contour; a task that waits for you has its stage now in
+the calling colour. At the foot stand the tasks and epics the session held when
+they closed, under **Done**: all of them, however long ago, the first done at
+the top. That section is open at first, and folded it stays so for the session.
+With nothing else over the Conversation they stand there at once, with no
+**Done** over them and never folded. The done tasks of an epic shown are in its
+own **Done** instead, and one dropped is in the Archive alone. At the right of
+the bar of tabs, while the Conversation is shown, stand three tabs with signs,
+one for each view: **In full**, as above; **Compact**, each task in one line:
+the stages as small cells at the right with the stage now named, and a pill
+only when it says more than that the task is at work, a title too long for the
+line cut and the pointer on it showing the whole of it; and **In a line**, the
+tasks one after another on short plates, each its number, its important fields
+and its stage now, a done one its state in the stage's place, the pointer on
+the number showing the title. A routine whose run the session does has no
+stages: its plate has the pill of its row, **RUNNING** or **WAITING FOR YOU**
+say, in all three. **In progress** and an epic's tab have the same three. A
+session starts in full while its tasks are of no epic, and compact with an
+epic, unless you ask for another (**Settings you ask for** below); the view you
+press is kept for the session. The plates take up to half of the Conversation
+and scroll beyond that; drag the line under them to give them more room or
+less, and double-click it to go back. While you drag, faint lines show where
+you left it in your other sessions. Each session keeps its own height, after a
+restart too. A task the session let go of and another closed is not under
+**Done**. A file the Conversation names by its name alone is looked for in the
+folders of the tasks the session holds, then of those it let go of and those it
+closed; when several have it, a Command-click on it offers a menu of them. At
+the end of a turn the agent may leave suggestions, messages you might send it
+next. Under the console they stand on the **Terminal** strip: a click sends one
+as it is, and a Command-click puts it into the console's prompt for you to
+finish. In the Conversation they stand under the agent's answer: a click sends
+one, after what you have written in the Conversation's prompt, and a
 Command-click puts it into that prompt. A draft the session left for you to
 finish (marked ✎ in the Conversation) a click only puts in. A command (`/…` or
 `!…`) goes to the agent alone: while one is in the Conversation's prompt or on
@@ -1545,23 +1599,22 @@ suggestion opens the task, except in a command run with `!`. An address or a
 path in a suggestion opens nothing: the click is the suggestion's. A session
 that keeps working is reminded to update its step.
 
-To start a new Claude Code session, press **+** in the heading of the
-**Agents** block on the left, or ⌘N (**File → New Session…**), and pick a
-folder. **+** on a folder's heading in the Agents block starts in that
-folder: a project's folder (a git checkout, a `.tracker`, or a build file
+**A new session.** To start a new Claude Code session, press **+** in the
+heading of the **Agents** block on the left, or ⌘N (**File → New Session…**),
+and pick a folder. **+** on a folder's heading in the Agents block starts in
+that folder: a project's folder (a git checkout, a `.tracker`, or a build file
 such as `package.json`) goes straight to the new session's dialog, and any
-other opens the picker there. **File → New Session in Folder** lists the
-last ten folders you started a session in from the window, and starts in
-them the same way. **+** on a tag's section does the same with the tag's
-folder, and a new session started there goes under that tag.
-If Claude Code does not trust the folder yet, the dialog says so: at the launch
-Claude Code asks in the console whether to trust it, and without that trust
-the session does not start. **Trust this folder** under the warning writes
-Claude Code's trust of the folder into its own file ahead of the launch, as
-accepting its trust prompt there would. Claude
-Code looks for a trust no higher than the root of the git repository a folder
-is in, so a new repository inside a trusted folder needs its own. The home
-folder has no such button: Claude Code never keeps its trust.
+other opens the picker there. **File → New Session in Folder** lists the last
+ten folders you started a session in from the window, and starts in them the
+same way. **+** on a tag's section does the same with the tag's folder, and a
+new session started there goes under that tag. If Claude Code does not trust
+the folder yet, the dialog says so: at the launch Claude Code asks in the
+console whether to trust it, and without that trust the session does not start.
+**Trust this folder** under the warning writes Claude Code's trust of the
+folder into its own file ahead of the launch, as accepting its trust prompt
+there would. Claude Code looks for a trust no higher than the root of the git
+repository a folder is in, so a new repository inside a trusted folder needs
+its own. The home folder has no such button: Claude Code never keeps its trust.
 A session working in a folder other than its heading's has a **+** of its own:
 it skips the picker and starts in that session's folder, under its login. The
 folder sign on a section's heading, and in the card of a session's row, opens
@@ -1574,95 +1627,98 @@ its own or beside the projects of the window in front, is Zed's own setting
 `default_open_behavior`. **Settings → Code editor** picks which editor, or has
 saqlume ask each time.
 
-The sessions stand in sections by folder. Tags of your own group them further
-within a folder, «regression» or «next sprint», say: **Put under a tag** on a
-session's row puts one on it, takes it off, or starts a **New tag…**, and
-**Settings → Agent tags** renames and deletes them. Arrows on a section's
-heading move it above or below its neighbours, and the crossed-out eye hides
-the section until one of its sessions calls you. A folder becomes a section
-once two sessions work in it. The pin in a section's card keeps the section
-with one session or none. A lone session under another folder's heading has
-**Make it a section** in its card: it pins the folder of its project, and the
-session moves into a section of its own.
+**Sections and tags.** The sessions stand in sections by folder. Tags of your
+own group them further within a folder, «regression» or «next sprint», say:
+**Put under a tag** on a session's row puts one on it, takes it off, or starts
+a **New tag…**, and **Settings → Agent tags** renames and deletes them. Drag a
+section by its heading to put it above or below its neighbours; the crossed-out
+eye hides the section until one of its sessions calls you. A folder becomes a
+section once two sessions work in it. The pin in a section's card keeps the
+section with one session or none. A lone session under another folder's heading
+has **Make it a section** in its card: it pins the folder of its project, and
+the session moves into a section of its own.
 
-A project's section starts with a **Project** row: a folder you pinned, or one
-where a session works that is the main checkout of a repository or keeps a
-tracker. The row wears GitHub's or GitLab's mark when the repository's `origin`
-is there and shows the project's page in the centre: its name, its folder and
-**New session**, and for a project with a tracker two more tabs, **In
-Progress** and **Analytics**. While the page is shown, the right panel shows
-that project, even with no session in it. In a pinned section with no session,
-the **Project** row is the only one.
+**The project's row.** A project's section starts with a **Project** row: a
+folder you pinned, or one where a session works that is the main checkout of a
+repository or keeps a tracker. The row wears GitHub's or GitLab's mark when the
+repository's `origin` is there and shows the project's page in the centre: its
+name, its folder and **New session**, and for a project with a tracker two more
+tabs, **In Progress** and **Analytics**. While the page is shown, the right
+panel shows that project, even with no session in it. In a pinned section with
+no session, the **Project** row is the only one.
 
-A section of the **Agents** block can wear a colour of its own, so that you
-find a project by eye: its ground, the band under its heading, and its name and
-buttons. A section is grey until you pick one; a section inside another takes
-its parent's, a shade lighter on the dark theme and darker on the light one.
-The circle on a section's heading opens the palette: grey and twelve colours in
-the first row, and the same twelve muted in the second, each under its own. The
-colour you pick stays, and **As it was** at the end of the row takes your pick
-away. Any other block can wear a colour of the palette too, picked in the card
-the ⋯ at the end of its heading opens: it is grey until you pick one, and the
-robot gives it the colour of the section the session in the centre stands in.
-**Charts**, **Alerts** and **Processes** can follow the machine instead: with
-the triangle under the robot, the block turns red while a critical incident is
-open, orange while a warning incident is, and grey while none is or while the
-machine is not watched: the helper is silent or monitoring is off. The
-incidents in the status bar wear the same colours. A hook waiting for you does
-not change it.
+**Colours of sections and blocks.** A section of the **Agents** block can wear
+a colour of its own, so that you find a project by eye: its ground, the band
+under its heading, and its name and buttons. A section is grey until you pick
+one; a section inside another takes its parent's, a shade lighter on the dark
+theme and darker on the light one. The circle on a section's heading opens the
+palette: grey and twelve colours in the first row, and the same twelve muted in
+the second, each under its own. The colour you pick stays, and **As it was** at
+the end of the row takes your pick away. Any other block can wear a colour of
+the palette too, picked in the card the ⋯ at the end of its heading opens: it
+is grey until you pick one, and the robot gives it the colour of the section
+the session in the centre stands in. **Charts**, **Alerts** and **Processes**
+can follow the machine instead: with the triangle under the robot, the block
+turns red while a critical incident is open, orange while a warning incident
+is, and grey while none is or while the machine is not watched: the helper is
+silent or monitoring is off. The incidents in the status bar wear the same
+colours. A hook waiting for you does not change it.
 
-Then a small dialog asks for the session's name. It starts as the folder's
-name, with -2, -3 and so on when a session of that folder already has it, and
-is selected, so you can type your own over it. **Start** runs
-`claude --bg --name=<name>` in that folder in a console in the centre of the
-window. If Claude Code asks whether you trust the folder, answer it in that
-same console. Once the session goes to the background, the same console shows
-it, as it shows any conversation. If the launch fails, Claude Code's own words
-stay on the screen, with **Try again** and **Close** under them; **Close**
-brings back what the centre showed before.
+**The new session's name.** Once the folder is picked, a small dialog asks for
+the session's name. It starts as the folder's name, or the short one the
+project gives its sessions (**Session names** above), with -2, -3 and so on
+when a session of that folder already has it, and is selected, so you can type
+your own over it. **Start** runs `claude --bg --name=<name>` in that folder in
+a console in the centre of the window. If Claude Code asks whether you trust
+the folder, answer it in that same console. Once the session goes to the
+background, the same console shows it, as it shows any conversation. If the
+launch fails, Claude Code's own words stay on the screen, with **Try again**
+and **Close** under them; **Close** brings back what the centre showed before.
 
-A Claude Code session started from saqlume wears saqlume's own theme, so its
-text, grey lines, prompt ground and selection are the colours the window draws
-the Conversation in. Before the launch saqlume writes `saqlume.json` into the
-`themes` folder of Claude Code's configuration — `~/.claude/themes`, or the one
-under `CLAUDE_CONFIG_DIR` — and adds `--settings '{"theme":"custom:saqlume"}'`
-to the command. When the window switches between dark and light, saqlume
-rewrites that file, and every session wearing it turns with the window a moment
-later, without a restart. Your own theme setting stays as it is, and sessions
-you start yourself keep it; `/theme` lists saqlume's as well. If the file
-cannot be written, the session starts in your own theme.
+**The theme of a new session.** A Claude Code session started from saqlume
+wears saqlume's own theme, so its text, grey lines, prompt ground and selection
+are the colours the window draws the Conversation in. Before the launch saqlume
+writes `saqlume.json` into the `themes` folder of Claude Code's configuration —
+`~/.claude/themes`, or the one under `CLAUDE_CONFIG_DIR` — and adds
+`--settings '{"theme":"custom:saqlume"}'` to the command. When the window
+switches between dark and light, saqlume rewrites that file, and every session
+wearing it turns with the window a moment later, without a restart. Your own
+theme setting stays as it is, and sessions you start yourself keep it; `/theme`
+lists saqlume's as well. If the file cannot be written, the session starts in
+your own theme.
 
-If you have several Claude Code logins, the dialog shows them too. It picks
-the login the folder's sessions use; when they use different ones, it picks
-none, and **Start** waits for your choice. A folder with no sessions gets the
-login it was last started with from saqlume. The first time, saqlume takes
-your `~/.claude-auth-*` folders and the shared login; **Settings → Launch**
-adds, removes and hides them, and its **Add login…** opens the picker in the
-folder that holds your logins.
+**Several logins.** If you have several Claude Code logins, the new session's
+dialog shows them too. It picks the login the folder's sessions use; when they
+use different ones, it picks none, and **Start** waits for your choice. A
+folder with no sessions gets the login it was last started with from saqlume.
+The first time, saqlume takes your `~/.claude-auth-*` folders and the shared
+login; **Settings → Launch** adds, removes and hides them, and its **Add
+login…** opens the picker in the folder that holds your logins.
 
-When Codex is installed too, the dialog asks which agent to start and offers
-the one you started last; **+** on a session's row starts the same agent as
-that session. Codex has one login, so the dialog asks none for it. It has no
-background mode and no flag for a name: **Start** opens a terminal of the
-window in that folder, runs `codex` there and makes the session saqlume's. Once
-Codex shows its prompt and waits for you, saqlume types `/rename <name>` into
-it and presses Return; a line you had typed there by then is cleared first.
-If Codex shows no prompt within a minute — held at its folder or update
-screen, say — saqlume types nothing: the row then goes by the name in yellow,
-and its card offers `/rename <name>` to type into the terminal or to copy.
-That terminal has no row under **Terminals**: the Codex session's row stands
-for it and is highlighted while the centre shows it. Leaving Codex — Ctrl-C,
-`/quit`, or ← to its list of agents — closes the terminal, and the window shows
-**Overview**; the conversation goes on in Codex's server, and its row remains
-in the panel: as it is while the server keeps it, about half an hour, and grey
-and unloaded after that, as an unloaded Claude Code conversation is. A press on
-the row opens it again. If Codex ends with an error, its terminal stays with
-the error on the screen and comes back under **Terminals**.
+**A new Codex session.** When Codex is installed too, the new session's dialog
+asks which agent to start and offers the one you started last; **+** on a
+session's row starts the same agent as that session. Codex has one login, so
+the dialog asks none for it. It has no background mode and no flag for a name:
+**Start** opens a terminal of the window in that folder, runs `codex` there and
+makes the session saqlume's. Once Codex shows its prompt and waits for you,
+saqlume types `/rename <name>` into it and presses Return; a line you had typed
+there by then is cleared first. If Codex shows no prompt within a minute — held
+at its folder or update screen, say — saqlume types nothing: the row then goes
+by the name in yellow, and its card offers `/rename <name>` to type into the
+terminal or to copy. That terminal has no row under **Terminals**: the Codex
+session's row stands for it and is highlighted while the centre shows it.
+Leaving Codex — Ctrl-C, `/quit`, or ← to its list of agents — closes the
+terminal, and the window goes back to what it showed before; the conversation
+goes on in Codex's server, and its row remains in the panel: as it is while the
+server keeps it, about half an hour, and grey and unloaded after that, as an
+unloaded Claude Code conversation is. A press on the row opens it again. If
+Codex ends with an error, its terminal stays with the error on the screen and
+comes back under **Terminals**.
 
-The robot in the status bar shows what your agents are doing: it sleeps while
-none of them is at work, its lamp is lit while one is, its antenna bends when
-one waits for you, and it rings when one is calling you. A press on it opens
-the session that has shown it the longest.
+**The robot.** The robot in the status bar shows what your agents are doing: it
+sleeps while none of them is at work, its lamp is lit while one is, its antenna
+bends when one waits for you, and it rings when one is calling you. A press on
+it opens the session that has shown it the longest.
 
 ## What it does
 
@@ -1731,32 +1787,31 @@ the session that has shown it the longest.
   conversation for good. Codex unloads such a conversation by itself, half an
   hour after its last window closed; its row then turns grey and unloaded and
   keeps the bin. A Codex conversation saqlume never showed as a row has no row
-  at all, unloaded or not. The row of a Codex window has the bin alone: it
-  asks once, closes the window and deletes the conversation with
+  at all, unloaded or not. The row of a Codex window has the bin alone: it asks
+  once, closes the window and deletes the conversation with
   `codex delete --force <id>`. A window whose conversation Codex has not saved
-  yet — it saves none before its name or its first turn — the bin just
-  closes. Codex cannot unload a conversation at once, so a Codex window has no
-  stop square.
-  On a running conversation, and on a Codex window in a terminal of saqlume's
-  window, they work only while the centre shows that session: on any other row
-  they are dimmed, and the tooltip says to open it in the centre first. A
-  conversation in another program's terminal keeps both on every row: the
-  centre cannot show it. The question opens with a plate that names the
+  yet — it saves none before its name or its first turn — the bin just closes.
+  Codex cannot unload a conversation at once, so a Codex window has no stop
+  square. On a running conversation, and on a Codex window in a terminal of
+  saqlume's window, they work only while the centre shows that session: on any
+  other row they are dimmed, and the tooltip says to open it in the centre
+  first. A conversation in another program's terminal keeps both on every row:
+  the centre cannot show it. The question opens with a plate that names the
   session as its row does — its sign, name, state, folder and job, or `codex`
   for a Codex window.
 - **Shows the phones adb sees**, in a panel block of its own, and moves one
-  onto Wi-Fi with a single press: it restarts adb on the phone in TCP mode,
-  reads the phone's own Wi-Fi address, and connects to it. The address a phone
-  answered at is remembered, so when the adb server disappears — which it does
-  — you can reconnect without reaching for the cable. A phone is called by the
-  name it goes by, such as «Galaxy A55 5G», rather than a model code like
-  `SM_A556E`, and its card under the pointer adds the maker, the model and the
-  Android it runs. saqlume never starts an adb server by itself and
-  never kills one: a server started in the wrong place holds the port while
-  being unable to reach the phone, and killing a server takes every running
-  `adb logcat` with it. Raising one is a button, and it is the only thing here
-  that needs the `adb` binary at all — the rest is a conversation with the
-  server nothing else can disturb.
+  onto Wi-Fi with a single press: it reads the phone's own Wi-Fi address,
+  restarts adb on the phone in TCP mode, and connects to that address. The
+  address a phone answered at is remembered, so when the adb server
+  disappears — which it does — you can reconnect without reaching for the
+  cable. A phone is called by the name it goes by, such as «Galaxy A55 5G»,
+  rather than a model code like `SM_A556E`, and its card under the pointer adds
+  the maker, the model and the Android it runs. saqlume never starts an adb
+  server by itself and never kills one: a server started in the wrong place
+  holds the port while being unable to reach the phone, and killing a server
+  takes every running `adb logcat` with it. Raising one is a button, and it is
+  the only thing here that needs the `adb` binary at all — the rest is a
+  conversation with the server nothing else can disturb.
 - **Shows the iPhones and iPads macOS sees**, in the same block, below the
   phones adb sees. A row carries the name you gave the device, a mark for how
   it is attached — the cable or Wi-Fi sync — and, under the pointer, its UDID,
@@ -1768,11 +1823,11 @@ the session that has shown it the longest.
   UDID until it is. A device that has said its name stays in the list when it
   is not attached, dimmed: on Wi-Fi sync it can come and go by the minute, and
   a row that went with it moved everything below. The card of the dimmed row,
-  under the pointer, offers a bin that forgets the device; one that is still
-  about comes back by its UDID and gets its name back from the next cable.
-  Besides the preparing below, that is the only press for these rows: Wi-Fi
-  sync is a checkbox in Finder, ticked once for the life of a phone, and iOS
-  has no counterpart to `adb tcpip`.
+  under the pointer, offers an eraser that forgets the device; one that is
+  still about comes back by its UDID and gets its name back from the next
+  cable. No press here moves one of these onto Wi-Fi: Wi-Fi sync is a checkbox
+  in Finder, ticked once for the life of a phone, and iOS has no counterpart to
+  `adb tcpip`.
 
   Where that checkbox is: attach the device with a cable, open Finder, and pick
   the device in the sidebar under **Locations**. It stands there once the
@@ -1806,18 +1861,19 @@ the session that has shown it the longest.
   same service. A phone Flutter would refuse wears a lock (not paired) or an
   outlined error (Developer Mode not confirmed) instead of its link, and the
   card under the pointer says which, or that Xcode finds it ready. On the
-  first, the card offers a **pair** button when Xcode reaches the phone: it
-  pairs the phone with Xcode, and the phone may ask whether to trust this Mac —
-  unlock it and answer. On the second, the card offers a **prepare for
-  debugging** button: it does what Xcode does before a build, in about three
-  seconds. These are the two presses here that reach the phone itself. A phone
-  Xcode finds ready can still be missing from `flutter devices`: Flutter takes
-  its list from another Xcode tool, `xcdevice`, and the two can disagree for
-  minutes after the Mac or the phone changes networks. saqlume asks that tool
-  as well, and such a phone wears the outlined error while its card says it is
-  not in Xcode's device list right now. It passes by itself. Without Xcode none
-  of this is asked and the rows are as described above: saqlume looks for Xcode
-  by its files and starts nothing.
+  first, the card offers a **Pair with this Mac** button when Xcode reaches the
+  phone: it pairs the phone with Xcode, and the phone may ask whether to trust
+  this Mac — unlock it and answer. On the second, again when Xcode reaches the
+  phone, it offers **Prepare for debugging**: that does what Xcode does before
+  a build, in about three seconds. These are the two presses here that reach
+  the phone itself. A phone Xcode finds ready can still be missing from
+  `flutter devices`: Flutter takes its list from another Xcode tool,
+  `xcdevice`, and the two can disagree for minutes after the Mac or the phone
+  changes networks. saqlume asks that tool as well, and such a phone wears the
+  outlined error while its card says it is not in Xcode's device list right
+  now. It passes by itself. Without Xcode none of this is asked and the rows
+  are as described above: saqlume looks for Xcode by its files and starts
+  nothing.
 - **Shows the name to run on.** The card under the pointer of every device that
   can be run on carries what `flutter run -d` wants: for an Android phone the
   name the adb server lists it under — its serial on the cable, its address on
@@ -1847,7 +1903,8 @@ kitty answers nothing until it is told to listen, and it listens only where it
 is told. Put this in `~/.config/kitty/kitty.conf` and restart it:
 
 ```
-allow_remote_control socket-only listen_on unix:/tmp/mykitty
+allow_remote_control socket-only
+listen_on unix:/tmp/mykitty
 ```
 
 `socket-only` rather than `yes`: only something that can reach the socket may
@@ -1905,12 +1962,12 @@ An agent run with a folder of settings of its own (`CLAUDE_CONFIG_DIR`,
 reads its own folder alone. Run a session in such a folder with no hooks of
 saqlume's, and saqlume says so once in a notification and by a row in
 **Alerts**; the × on the row means "do not offer". The folder gets a row of its
-own in Settings under its agent, where **Install** puts the hooks, the status
-line and saqlume's server there. saqlume puts no hooks into that folder without
-the press; hooks of its own that already stand there it keeps in repair by
-itself, as it does the usual ones. When Codex's `hooks.json` there is a link to
-another folder's file, saqlume does not change it: the row says where the link
-leads and has no buttons.
+own in Settings under its agent, where **Install** puts the hooks, saqlume's
+server and, for Claude Code, the status line there. saqlume puts no hooks into
+that folder without the press; hooks of its own that already stand there it
+keeps in repair by itself, as it does the usual ones. When Codex's `hooks.json`
+there is a link to another folder's file, saqlume does not change it: the row
+says where the link leads and has no buttons.
 
 agy keeps its hooks under a name, and saqlume writes one name of its own into
 `~/.gemini/config/hooks.json`; every other name in that file is left exactly as
@@ -1948,24 +2005,26 @@ from the status line": that press puts saqlume's command in.
 
 Codex has no such line: after each answer it writes its limits into the
 conversation's file under `~/.codex/sessions`, and saqlume reads from those
-files of running Codex sessions the five-hour and weekly limits and nothing
-else. They stand after the Claude logins, after Codex's sign and without a
-login's name, as `7d 34%` on a plan with a week alone; the colours, the fading
-and the hover are the same as for Claude, and a right-click on the bar hides
-them apart from Claude's. saqlume keeps them across a restart.
+files of running Codex sessions the five-hour and weekly limits and how full
+the context is. The limits stand after the Claude logins, after Codex's sign
+and without a login's name, as `7d 34%` on a plan with a week alone; the
+colours, the fading and the hover are the same as for Claude, and a right-click
+on the bar hides them apart from Claude's. saqlume keeps them across a restart.
 
 Sessions say the numbers only while they work, so saqlume also asks for them
 itself: for each login of **Settings → Launch** that is not hidden, and for
 Codex. While the window is in sight, it starts your own `claude` and `codex`
 for a second or two at launch, once in 14 minutes, right after a limit resets,
-and when you come back to the window after more than five minutes. The program
-asks its server under its own login, as its `/usage` does; saqlume neither
-reads nor keeps the login, starts no conversation and spends none of the
-limits. A window that is minimized or wholly covered asks nothing; on Linux
-that takes GTK 3.24.41 or newer, an older one does not tell saqlume. Hidden from the bar, the limits are not asked for either, and **Ask
-Claude and Codex for the limits** in **Settings → Launch** turns it off. A
-question that brings no numbers, as without a network, changes nothing and is
-asked again later, after longer and longer waits.
+and when you come back to the window more than five minutes after the last
+asking. The program asks its server under its own login, as its `/usage` does;
+saqlume neither reads nor keeps the login, starts no conversation and spends
+none of the limits. A window that is minimized or wholly covered asks nothing;
+on Linux that takes GTK 3.24.41 or newer, an older one does not tell saqlume.
+With all of Claude's or Codex's limits hidden from the bar, saqlume does not
+ask for them either, and **Ask Claude and Codex for the limits** in **Settings
+→ Launch** turns it off. A question that brings no numbers, as without a
+network, changes nothing and is asked again later, after longer and longer
+waits.
 
 Only the asking brings a model's own weekly limit: it stands in the bar from
 75%, as `Fable 82%`, and on the card always. The card also says what is left of
@@ -2007,8 +2066,10 @@ not on this Mac says so instead, with **Remove** if hooks stand: they start
 working once the agent is installed.
 
 Installing writes saqlume's entries into `~/.claude/settings.json`, the Codex
-configuration and `~/.gemini/config/hooks.json`. Entries that are not saqlume's
-are left exactly as they were, and the previous file is kept as a backup.
+configuration and `~/.gemini/config/hooks.json`, and turns Codex's hooks on
+where its configuration has them off. Entries that are not saqlume's are left
+exactly as they were, and the file as it stood before saqlume first changed it
+is kept as a backup.
 
 The same **Install** adds saqlume's MCP server, `saqlume-mcp`, to Codex and to
 Claude Code, and **Remove** takes it out with the hooks. The server is
@@ -2021,6 +2082,10 @@ no server. A server named `saqlume` that is not saqlume's is left as it
 stands, and the row says so. saqlume writes no permission rules for the
 server's tools: whether an agent may use them without asking you is your
 choice, made in the agent.
+
+On a new installation saqlume adds the server to Claude Code by itself, once,
+with the same command: when the window first opens, or before the first session
+you start if Claude Code came later. If you take it out, it stays out.
 
 ## saqlume's sessions
 
@@ -2036,15 +2101,16 @@ agent; saqlume forgets it once its row has been gone for 30 days.
 
 A session is saqlume's in saqlume's own terminal, so two kinds can become one:
 a background job of Claude Code that no other terminal shows, and a Codex
-session running in a terminal of saqlume's window. On any other row **Make it
-saqlume's** is dead, and its tooltip says what to do first: close the job in
-the other terminal, send the session to the background, or start Codex in a
-terminal of saqlume, or continue it there with `codex resume`. A press on the
-row of a Codex conversation that no window shows opens it in a new terminal of
-saqlume, and that makes it saqlume's. A press on the row of a job that is not
-saqlume's and that no terminal shows asks first, since saqlume can show it only
-in its own console and that makes it saqlume's. A press on a row of saqlume's
-opens its job in saqlume's console, not in another terminal; a Codex
+session that runs in a terminal of saqlume's window or that no window shows. On
+any other row **Make it saqlume's** is dead, and its tooltip says what to do
+first: close the job in the other terminal, send the session to the background,
+or start Codex in a terminal of saqlume, or continue it there with
+`codex resume`. A press on the row of a Codex conversation that is not
+saqlume's and that no window shows asks first, then opens it in a new terminal
+of saqlume, and that makes it saqlume's. A press on the row of a job that is
+not saqlume's and that no terminal shows asks first too, since saqlume can show
+it only in its own console and that makes it saqlume's. A press on a row of
+saqlume's opens its job in saqlume's console, not in another terminal; a Codex
 conversation of saqlume's that another program's terminal shows goes on in a
 terminal of saqlume, with `codex resume`. A console that shows a job that is
 not saqlume's closes, and the job runs on.
@@ -2052,24 +2118,35 @@ not saqlume's closes, and the job runs on.
 A row that is not saqlume's is hatched, in the panel and in the window, and
 sits at the bottom of its section, under saqlume's own. Claude Code's list of
 conversations (`claude agents`) is not a session: its row is hatched while it
-runs in a terminal where no saqlume console runs, and it stands last.
+runs in a terminal where no saqlume console runs, and it stands under saqlume's
+own sessions.
 
 Only saqlume's sessions get the requests below and the five tools of the MCP
 server that act on the window. Every Claude Code session starts the server. A
 session that is not saqlume's gets from it only the phone lease (see **Phone
 lease** below), the tracker's twenty-six tools (`describe_tracker`, which reads
 the project's task tracker, and the twenty-five that write to it, see **Task
-tracker** above), `describe_queues`, `set_queue` and `set_landing` (see
-**Project queues** below), `set_summary`, its goal, step and suggestions, and
-`ready_to_end`, its word that it has wrapped up, and the agent's `/mcp` there
-shows thirty-four tools. To one of saqlume's own it gives a few lines of
-instructions and forty-two tools: `capture_screen`, `describe_app`,
-`run_in_app`, `describe_run`, `stop_run` and `describe_load` (see **Heavy
-runs** below), `describe_settings` and `set_setting` (see **Settings you ask
-for** below), the three of the lease, the three of the queues, the twenty-six
-of the tracker, `set_summary` and `ready_to_end`. A session you make saqlume's
-while it runs is told that its list of tools changed; an agent that does not
-follow such a change sees the tools once its session restarts.
+tracker** above), `describe_queues`, `set_queue`, `set_landing` and
+`show_queue` (see **Project queues** below), `set_summary`, its goal, step and
+suggestions, and `ready_to_end`, its word that it has wrapped up, and the
+agent's `/mcp` there shows thirty-five tools. To one of saqlume's own it gives
+a few lines of instructions and forty-three tools: `capture_screen`,
+`describe_app`, `run_in_app`, `describe_run`, `stop_run` and `describe_load`
+(see **Heavy runs** below), `describe_settings` and `set_setting` (see
+**Settings you ask for** below), the three of the lease, the four of the
+queues, the twenty-six of the tracker, `set_summary` and `ready_to_end`. A
+session you make saqlume's while it runs is told that its list of tools
+changed; an agent that does not follow such a change sees the tools once its
+session restarts.
+
+Every session of Claude Code and Codex can read this README through the server,
+by topics and in the window's language. Ask a session of saqlume's "what can
+you do?", and it tells of itself and of saqlume in one answer; ask any session
+how something in saqlume works, and it answers from here. A session that is not
+saqlume's speaks of saqlume only when you ask about it. Claude Code reads the
+help as a resource of the server, `saqlume://help`, and does not ask your
+permission for that; in Codex it is one more tool, `describe_help`, marked as
+one that only reads.
 
 Codex starts the server for each conversation it loads and does not say which
 one until a tool is called. So in Codex every conversation gets the
@@ -2090,18 +2167,18 @@ Three MCP tools work it, for every session, saqlume's or not:
   in the queue. The place stays until the phone comes to the session, the
   session ends or gives the place up with `drop_device`, however long the
   leases ahead of it run; a session of saqlume's that its agent unloaded for
-  idling has not ended. Taking a phone you hold extends the lease. While
-  another session waits for it, only a call with `for` does, and by an hour at
-  most in all, at once or in parts: `extend_until` in the answer says how far.
-  So a session need not take more time than its next step wants. When someone
-  else has the phone, the answer lists the other running devices of its kind in
-  `others` (simulators for a simulator, emulators for an emulator), each free
-  or with its holder and how many wait for it. A session that holds something
-  else already is told so in `you_hold` and asked to give back what it does not
-  use. A simulator or an emulator that is shut down has to be started before it
-  can be leased, and the answer says so. `device` can be left out when exactly
-  one phone is connected; a phone is known by whatever name adb or Xcode gives
-  it.
+  idling has not ended. Taking a phone you hold starts its time anew. While
+  another session waits for it, only a call with `for` extends the lease, and
+  by an hour at most in all, at once or in parts: `extend_until` in the answer
+  says how far. So a session need not take more time than its next step wants.
+  When someone else has the phone, the answer lists the other running devices
+  of its kind in `others` (simulators for a simulator, emulators for an
+  emulator), each free or with its holder and how many wait for it. A session
+  that holds something else already is told so in `you_hold` and asked to give
+  back what it does not use. A simulator or an emulator that is shut down has
+  to be started before it can be leased, and the answer says so. `device` can
+  be left out when exactly one phone is connected; a phone is known by whatever
+  name adb or Xcode gives it.
 - `drop_device` gives the phone back. Given a phone the session waits for
   rather than holds, it takes the session's place in the queue instead
   (`unqueued`). An agent never ends another session's lease.
@@ -2162,9 +2239,10 @@ name when no other simulator or iPhone goes by that name, and the lease is kept
 under the UDID. A booted simulator has a row in the **Devices** block with the
 emulator's sign, and a press on the row brings Simulator to the front. A
 stopped simulator keeps a dimmed row while it is leased or pinned, and the
-triangle in its card boots it and opens it in Simulator. In a command,
-`booted` means the one booted simulator; with several booted, the guard asks
-for the UDID of anything but an install.
+triangle in its card boots it and opens it in Simulator. In a command, `booted`
+means the one booted simulator; with several booted, name the UDID: the guard
+then lets `booted` through only for an install or uninstall that no one else's
+lease stands in the way of.
 
 **Install** also adds a guard to the hooks of Claude Code and Codex. Before a
 Bash command that touches a phone (`adb install`, `adb shell`, `flutter run`,
@@ -2243,9 +2321,8 @@ the device, the programs. Quiet sessions share one row, **9 more sessions**,
 which unfolds too. Simulators and emulators nobody holds, what closed sessions
 left running, build daemons several sessions use, the commands of routines,
 your terminals and saqlume itself have rows of their own. The last row,
-**outside saqlume**, is the rest of the machine in one sum; a session you did
-not start from saqlume is in it. A number that cannot be told is a dash, not a
-zero.
+**outside saqlume**, is the rest of the machine in one sum; a session that is
+not saqlume's is in it. A number that cannot be told is a dash, not a zero.
 
 The card of a row has what can be done with it. A session, a run, a program or
 a routine's command can be stopped, after a question; a background session of
@@ -2328,9 +2405,10 @@ A session that forgets the queue is reminded of it. When a command of one of
 saqlume's own sessions, in Claude Code or Codex, would start a heavy run past
 the queue, saqlume does not let it start and tells the session how to run it
 through the queue; the session repeats the command so by itself. Whole test
-suites and application builds count as heavy until saqlume has measured them:
-one that is over in the queue in less than two minutes goes freely from then
-on, and any other command noticed heavy past the queue is refused the next
+suites and application builds of tools it knows, such as `flutter test`,
+`npm test` or `xcodebuild test`, count as heavy until saqlume has measured
+them: one that is over in the queue in less than two minutes goes freely from
+then on, and any other command noticed heavy past the queue is refused the next
 time. What is measured in one worktree of a project holds for all of them. A
 test run whose files come from a substitution, as in
 `flutter test $(cat list)`, is refused as well: with an empty list it would run
@@ -2374,11 +2452,13 @@ turn.
 **How many go at once.** Two, until you say otherwise. Tell one of saqlume's
 sessions "let three heavy runs go at once", and it changes the number; if a run
 is waiting, it starts right away. Each run is given an equal share of the Mac's
-cores and of half its memory, so with more runs each one has less. A run under
-way keeps the share it began with, and its card in the Runs block says which. A
-smaller number stops nothing: the runs under way finish, and the next one
-starts once fewer go than you allow. The number is one of saqlume's settings,
-see **Settings you ask for** below.
+cores and of half its memory, so with more runs each one has less. It reads the
+share from `SAQLUME_RUN_CPUS` and `SAQLUME_RUN_MEMORY_MB` and has to keep to it
+itself: saqlume does not hold it to that. A run under way keeps the share it
+began with, and its card in the Runs block says which. A smaller number stops
+nothing: the runs under way finish, and the next one starts once fewer go than
+you allow. The number is one of saqlume's settings, see **Settings you ask
+for** below.
 
 **When the Mac is busy, or free.** That number is the usual one. While
 something else keeps the Mac busy, such as an emulator, a simulator or another
@@ -2405,19 +2485,22 @@ runs waiting. Two things serve any project for this. A routine with **Only when
 you're away from the Mac** ticked starts only while you are away: the screen is
 locked, your user is not the one at the console, the lid is closed with no
 external display, or there has been no input for longer than the Mac's own idle
-time, the shorter of display sleep and the screen saver. It also waits while
-the Mac is on battery or hot. A run that is due shows **AWAITING IDLE** and
-when it came due. While such a run goes or waits on the mains and cool, saqlume
-keeps the Mac from idle sleep in the modes that keep it awake for agents.
-Second, a run can stand in the queue as idle:
+time, the shorter of display sleep and the screen saver. With both set to never
+in macOS idle time does not count, and the first three signs are left. A sign
+the system does not answer about does not count either: in doubt you are here.
+That you are back saqlume sees at its next reading, with no delay. It also
+waits while the Mac is on battery or hot. A run that is due shows **AWAITING
+IDLE** and when it came due. While such a run goes or waits on the mains and
+cool, saqlume keeps the Mac from idle sleep in the modes that keep it awake for
+agents. Second, a run can stand in the queue as idle:
 `saqlume-run --class idle -- <command>`, or `SAQLUME_RUN_CLASS=idle`. An idle
 run waits behind every other run, and when another run waits with no place
 free, the idle one is paused and gives its place up. The Runs block tags it
 "idle", lists idle runs that wait under their own line and says "making room"
 beside one that cannot be paused and is stopped instead. A routine's command
 stands in the queue only when its heavy steps call `saqlume-run` themselves;
-then it stands as its task, `#N`, its away runs are idle and **Run now** is
-not.
+then it stands by its key, `@check-mail`, its away runs are idle and **Run
+now** is not.
 
 What a run does when you come back while it goes is your choice, in
 **Settings** under **Runs for when you're away, once you're back**, and a
@@ -2578,8 +2661,9 @@ The command prints one JSON object:
 ```
 
 - `saqlume_queue`, `running` and `waiting` are required, and so are `id` and
-  `title` of a job. Leave out whatever else you do not know; a key saqlume does
-  not know is passed over.
+  `title` of a job, `name` and `busy` of a place, `agent` and `id` of a
+  session. An `id` is a string, even when it is a number. Leave out whatever
+  else you do not know; a key saqlume does not know is passed over.
 - `waiting` goes in the order the jobs will run. If jobs you cannot list may
   stand before them, say `"more_waiting": true`, and they are shown without
   numbers. If a later one may go first, say `"in_order": false`: they are shown
@@ -2600,7 +2684,8 @@ the last jobs, pale. Any other code but 0 is an error, and the block shows the
 last line of stderr. So end with 75 when there is no network, and with another
 code when a key is refused or a setting is wrong.
 
-A whole command for a queue that is a folder of files:
+A whole script for a queue that is a folder of files. Save it, say as
+`~/queue.py`; the command is then `python3 ~/queue.py`:
 
 ```python
 #!/usr/bin/env python3
@@ -2698,7 +2783,7 @@ the journal of your actions and the check of the limits. So are:
   switched yourself stays as you left it;
 - how tasks are drawn at first, in full, compact or in a line, apart for a
   **Conversation** with tasks alone, for one with an epic, for **In Progress**
-  and for an epic's page. A view you pressed yourself stays;
+  and for an epic's tab. A view you pressed yourself stays;
 - the colours of blocks, of the sections of the **Agents** block and of a
   project's queues, the same you pick in their menus: "make the notes section
   green";
@@ -2720,8 +2805,7 @@ them are:
   to finish when a phone is asked for;
 - routines: the shortest interval, the limit of a run, how many runs and logs
   are kept;
-- the tracker: how much time **Continue** adds, how long a review may be
-  silent;
+- the tracker: how much time **Continue** adds, how long a reviewer may take;
 - sessions: how long a silent one is remembered, when it is reminded of its
   line;
 - sleep: the charge the lid is let go at and the one it is held at again;
@@ -2730,8 +2814,8 @@ them are:
 - the window: the size of the consoles' font, which the Conversation, the
   tracker and documents follow, how long a tooltip and a card wait, how narrow
   and wide the sides and the window may be, how much of the terminal, of the
-  lists and of the drafts is kept, how many consoles stay open, how long a
-  time the charts show, up to a week;
+  lists and of the drafts is kept, how many consoles stay open, how long a time
+  the charts show, up to a week;
 - agents: how many requests may wait for you, how many commands and pictures
   are kept.
 
@@ -2746,8 +2830,8 @@ two.
 
 A shorter time to keep something deletes what is older for good, so the session
 first tells you what will go. When you raise the charge the lid is let go at
-above what the battery has now, a shut Mac goes to sleep two minutes later, and
-the notification comes first.
+above what the battery has now, a shut Mac that is not charging goes to sleep
+two minutes later, and the notification comes first.
 
 Some settings go together. Name one, and saqlume works out the other, and the
 session tells you what it was and what it became. Say "let the lid go at 30%",
@@ -2820,19 +2904,19 @@ recording, no control of other apps and no local network. saqlume lends one
 of its own sessions two things, and only these. A session that is not
 saqlume's is refused both.
 
-**A picture of the screen.** An agent can ask for a picture of the main
-display, the one with the menu bar, or of one app's window, to see how a
-change it made looks. It names the app, and part of the window's title when
-the app has several windows; it is given no list of your windows and cannot
-ask for a part of the screen. saqlume takes the picture with its own Screen
-Recording permission, which you grant in **System Settings → Privacy &
+**A picture of the screen.** On macOS 14 or newer an agent can ask for a
+picture of the main display, the one with the menu bar, or of one app's window,
+to see how a change it made looks. It names the app, and part of the window's
+title when the app has several windows; it is given no list of your windows and
+cannot ask for a part of the screen. saqlume takes the picture with its own
+Screen Recording permission, which you grant in **System Settings → Privacy &
 Security → Screen & System Audio Recording**. **Settings → Agent requests →
 Screen pictures** says whether saqlume has it, and its **Grant** button opens
 that pane; saqlume sees the grant once you quit and reopen it. Without it an
 agent's request asks you nothing: the plaque says the permission is missing,
 and its **Open Settings** opens the same pane. The pictures stay on this Mac,
-the newest 20 of them, in `~/Library/Application Support/Saqlume/captures/`, but they
-show whatever was on the screen or in the window.
+the newest 20 of them, in `~/Library/Application Support/Saqlume/captures/`,
+but they show whatever was on the screen or in the window.
 
 **Settings → Agent requests → Screen pictures** chooses: **Ask each time**,
 the default, **Always allow** or **Always deny**. Under **Ask each time** the plaque
@@ -2892,28 +2976,32 @@ ask one of its privacy questions, such as “saqlume” would like to access dat
 from other apps, in saqlume's name rather than the agent's. That happens when
 the agent, or the Claude Code daemon that runs background sessions, was started
 from one of saqlume's consoles: macOS counts what it runs as saqlume's, as it
-counts what a terminal runs as the terminal's. Beside the question saqlume shows
-its plaque, as for an agent's request: at the top of the window, or in the top
-right corner of the screen while the window is hidden. The plaque says what
-macOS asks for, the whole command, such as `rm -rf ~/Library/Containers/…`, and
-whose session runs it; a press on the plaque opens the session. A command in no
-agent session gets a plaque too, with no session on it. The plaque asks nothing:
-it goes once macOS's question is answered, and **Got it** puts it away sooner.
-The answer is yours: **Don't Allow** refuses the command, which then fails with
-“Operation not permitted”; **Allow** lets that one command through, and the next
-one asks again. **Full Disk Access** for saqlume, in **System Settings → Privacy
-& Security**, ends the questions, and every agent session then has that access
-too. saqlume learns of a question and of its answer from the system log, which
-macOS opens to administrators only: on another account there is no plaque.
+counts what a terminal runs as the terminal's. Beside the question saqlume
+shows its plaque, as for an agent's request: at the top of the window, or in
+the top right corner of the screen while the window is hidden. The plaque says
+what macOS asks for, the command, such as `rm -rf ~/Library/Containers/…` (a
+very long one is cut short), and whose session runs it; a press on the plaque
+opens the session. A command in no agent session gets a plaque too, with no
+session on it. The plaque asks nothing: it goes once macOS's question is
+answered, and **Got it** puts it away sooner. The answer is yours: **Don't
+Allow** refuses the command, which then fails with “Operation not permitted”;
+**Allow** lets that one command through, and the next one asks again. **Full
+Disk Access** for saqlume, in **System Settings → Privacy & Security**, ends
+the questions, and every agent session then has that access too. saqlume learns
+of a question and of its answer from the system log, which macOS opens to
+administrators only: on another account there is no plaque.
 
 ## Privacy
 
-saqlume does not open transcripts, and keeps no environment variables and no
-full command lines. Of a process it keeps the identity, the executable path,
-the working directory's last component, and its resource use. What you and an
-agent said it keeps only for the Conversation, as listed below. There are six
-exceptions in all, and the first five stay on this Mac, out of the diagnostics
-export, the log you save from **Help** and Telegram:
+saqlume reads the transcripts of Claude Code and Codex on this Mac, and takes
+from them only what it needs for the Conversation, the sessions' names and
+states, the usage figures and, for Claude Code, the check that it answered what
+you wrote in the middle of its turn. It keeps no transcripts. Of a process it
+watches it keeps the identity, the executable path, the working directory's
+last component, and its resource use, not its environment or its full command
+line. What you and an agent said, and the commands you ran, it keeps as told
+here. What follows stays on this Mac, out of the diagnostics export, the log
+you save from **Help** and Telegram:
 
 - each session's goal, step and suggestions, which the agent writes itself, and
   when you last wrote to it, in `summaries.json`; a session that has said
@@ -2928,10 +3016,27 @@ export, the log you save from **Help** and Telegram:
   that asked;
 - the newest 20 pictures show whatever the screen or the window showed, other
   apps and a console's text included;
+- the journal of settings, `settings-changes.jsonl`, keeps the words of yours a
+  session changed a setting on, up to 500 characters, and the session's name;
+- the project's history, in `history/`, keeps the commands you ran in the
+  terminals under the conversations, as ⌘↑ shows them;
+- where you allowed a queue, or landings, in words, saqlume keeps your whole
+  message and the session's name in `queues/` until you take them away; the
+  project's other sessions can read up to 2,000 characters of it through
+  `describe_queues`;
 - the action log keeps each suggestion you pressed, its text and the session's
   name with it, as described next.
 
-The sixth is a session's name in an incident, below.
+Other things leave this Mac once you connect a place for them: a remote for the
+tracker, or Telegram. The tracker, in the project's folder, holds your
+requests, what you write to the session working on a task, in its console too,
+what the agents write there, signed with the session's name, and the pictures;
+once the tracker has a remote, saving it sends all that there (**Saving the
+tracker**, above). Telegram, once you turn it on, gets the alerts, which may
+name a session, and the news of your limits; its bot answers your commands with
+the agents' folder names and states. And when a commit's card stays open over a
+repository on GitHub or GitLab, saqlume asks that site which pull requests the
+commit is in, with the login of your `gh` or `glab` if you have one.
 
 **The action log.** What you press and open in the window goes into a file, so
 that you or a session can look up later what came before a bug, and whether a
@@ -2978,21 +3083,22 @@ the transcript; for Codex, from the name its own index holds for the thread the
 session shows. Since Codex 0.157.1 a session hands its threads to a shared
 server and holds none itself; saqlume then finds the thread from the session's
 events, the thread locks the server holds, and three columns of Codex's table
-of threads: identifier, directory and origin. None of this opens a transcript.
-saqlume stores the name in three places only. An incident about one session
-names it, and the name goes with the incident into the history, the export and
-Telegram. The run journal names the session that asked for a command, the
-action log the one whose suggestion you pressed, and both stay on this Mac.
+of threads: identifier, directory and origin. saqlume keeps the name in several
+places. An incident about one session names it, and the name goes with the
+incident into the history and Telegram. The run journal names the session that
+asked for a command, the journal of settings the one that changed a setting,
+the action log the one whose suggestion you pressed, the database the one that
+started a process still running, and all four stay on this Mac.
 
-The login word beside a Claude Code session is the one thing read from a
-session's environment: a single variable, cut down to the last part of the
-directory it names. It is not stored either.
+From a session's environment saqlume reads a few variables, to tell sessions
+and logins apart. The login word beside a Claude Code session is the last part
+of a directory named there, and it is stored with that login's limits.
 
 The plaque about a question macOS asks in saqlume's name
-([Agent requests](#agent-requests)) shows the whole command line of the
-command that made it ask. The helper reads it while the question is on the
-screen and hands it to the window, which shows it on the plaque until the
-question is answered. saqlume does not store it.
+([Agent requests](#agent-requests)) shows the command line of the command that
+made it ask. The helper reads it while the question is on the screen and hands
+it to the window, which shows it on the plaque until the question is answered.
+saqlume does not store it.
 
 The question of permission at the end of the Conversation shows the tool's
 name and one line of what it is about to do: a command, a path, an address
@@ -3005,14 +3111,15 @@ clicked, and a rule you keep is written by Claude Code.
 
 When saqlume asks for the limits, it is `claude` and `codex` that go to their
 servers, under their own logins; saqlume does not read a login's token. It
-keeps the numbers alone. Claude Code gets a settings folder of its own for
-this, one a login, in `limit-polls/`: there it writes its own file, with your
-account's name and email in it, as in `~/.claude.json`. saqlume does not read
-those out, show them or send them anywhere, and deletes a folder not used for
-30 days.
+keeps only the figures, by login, with the models' names and the currency that
+come with them. Claude Code gets a settings folder of its own for this, one a
+login, in `limit-polls/`: there it writes its own file, with your account's
+name and email in it, as in `~/.claude.json`. saqlume does not read those out,
+show them or send them anywhere, and deletes a folder not used for 30 days.
 
-Everything saqlume keeps is in one place, apart from the log of what went
-wrong in the app ([Reporting a problem](#reporting-a-problem)):
+Everything saqlume keeps is in one place, apart from the trackers (each in its
+project's `.tracker/`), the cache and the log of what went wrong in the app
+([Reporting a problem](#reporting-a-problem)):
 
 ```text
 ~/Library/Application Support/Saqlume/
@@ -3024,7 +3131,10 @@ to it. The Telegram token and the control binding live in the Keychain, not in
 that directory and not in the database. The window keeps its own memory in the
 app's preferences: its layout, the logins you start sessions with, and the
 folders you last started them in, each with its login. **Move local data to the
-Trash**, when you remove saqlume, forgets them as well, and takes the log too.
+Trash**, when you remove saqlume, forgets them as well, and takes the log too;
+the trackers stay in your projects. The cache is in
+`~/Library/Caches/com.saqlume.Saqlume.helper/`: copies of archived tasks, logs
+of routines and copies of projects cloned for reviews.
 
 **Settings → Diagnostics → Preview export** shows every file and every field an
 export would contain before anything is written, and the export only proceeds
@@ -3060,14 +3170,16 @@ you send it.
 
 ## Telegram
 
-Telegram sends rule alerts and says when a limit of Claude or Codex runs out or
-resets. It is entirely optional. macOS notifications separately tell you when
-an agent is waiting for you, and say the same about the limits.
+Telegram sends rule alerts and says when a limit of Claude or Codex is running
+out and when it resets; of the five-hour one's reset it tells only if you had
+used it up. It is entirely optional. macOS notifications separately tell you
+when an agent is waiting for you, and say the same about the limits.
 
 1. Create a bot with [@BotFather](https://t.me/botfather) and copy its token.
-2. **Settings → Telegram → Save token**. The token goes to the Keychain.
-3. **Link a chat**, then send the code to your bot from the chat you want to
-   use.
+2. **Settings → Telegram → Save token**. The token goes to the Keychain. Then
+   turn on **Send notifications to Telegram** there.
+3. **Link a chat**, then send the command it shows to your bot, in a private
+   chat with it: groups do not work.
 
 Only the chat you linked can command saqlume, and every message it receives is
 checked against that binding. Notifications are short: what fired, on what, and
@@ -3105,4 +3217,6 @@ helper registered: **Unregister helper** takes it off again.
 
 It is recoverable on purpose: the data goes to the Trash rather than being
 deleted, so you can put it back until you empty it. Removing the app itself is
-dragging `saqlume.app` to the Trash — saqlume does not delete itself.
+dragging `saqlume.app` to the Trash — saqlume does not delete itself. The
+cache, `~/Library/Caches/com.saqlume.Saqlume.helper/`, stays too: delete it
+yourself.

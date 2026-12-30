@@ -24,7 +24,6 @@ import 'package:saqlume/tracker/tracker_model.dart'
         TrackerNumber,
         TrackerTypeKey,
         trackerChangesTabPath,
-        trackerPageKey,
         trackerTabPath;
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/tab_blocks.dart';
@@ -2185,6 +2184,48 @@ void main() {
         );
       });
 
+      // Task 629: the line under the plates, dragged.
+      test("the height of a row's header stays through all else told of it, "
+          'a write and a read', () {
+        final layout = WindowLayout.initial
+            .withHeaderLinesOf(a, 12)
+            .withHeldViewOf(a, HeldView.line)
+            .withHistoryDrawerOf(
+              a,
+              const HistoryDrawerPlace(full: true, filter: HistoryFilter.tasks),
+            )
+            .withOffersOf(a, const OffersPlace(open: true))
+            .withHeldDoneFolded(a, folded: true);
+        expect(layout.headerLinesOf(a), 12);
+        expect(layout.headerLinesOf(b), isNull);
+        final read = WindowLayout.decode(layout.encode())!;
+        expect(read.sessionPanes, layout.sessionPanes);
+        expect(read.headerLinesOf(a), 12);
+
+        final again = read.withHeaderLinesOf(a, null);
+        expect(again.headerLinesOf(a), isNull);
+        expect(again.heldViewOf(a), HeldView.line);
+        expect(again.historyDrawerOf(a).full, isTrue);
+        expect(again.offersOf(a).open, isTrue);
+        expect(again.isHeldDoneFolded(a), isTrue);
+        expect(
+          WindowLayout.initial
+              .withHeaderLinesOf(a, 12)
+              .withHeaderLinesOf(a, null)
+              .sessionPanes,
+          isEmpty,
+        );
+      });
+
+      test('a height that is no count of rows is none', () {
+        for (final said in <Object>[0, -3, 'high', 2.5]) {
+          expect(
+            SessionPanes.fromJson({'header_lines': said}).headerLines,
+            isNull,
+          );
+        }
+      });
+
       test('a view this build does not know is none', () {
         final read = WindowLayout.decode(
           '{"session_panes": {"$a": {"held_view": "folded"}, '
@@ -2654,96 +2695,145 @@ void main() {
     });
   });
 
-  /// `docs/records/2026-10-22-terminals-without-an-agent-design.md`,
-  /// «Память».
-  /// A tracker item's page in the centre, kept through a restart with the
-  /// tabs over it (the owner's task 125,
-  /// `docs/records/2026-12-05-tracker-tab-rework-design.md`).
-  group("a tracker item's page in the centre", () {
-    final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
+  /// The page an item of the tracker had of its own (the owner's task 125)
+  /// is a tab of its project's page since task 623: what an earlier build
+  /// stored of it is read so.
+  group("an item's own page stored before task 623", () {
+    const home = '/Users/owner';
+    const project = '$home/dev/app';
+    const page = 'project-page:~/dev/app';
+    const a = '$project/a.md', b = '$project/b.md';
+    final item = trackerTabPath(project, TrackerNumber(13));
+    final other = trackerTabPath(project, TrackerNumber(9));
+    String own(String item) => item.replaceFirst('tracker:', 'tracker-page:');
+    WindowLayout read(Map<String, Object?> stored) => WindowLayout.decode(
+      jsonEncode({...layout().toJson(), ...stored}),
+      home: home,
+    )!;
 
-    test('is remembered with its tabs', () {
-      final written = layout()
-          .showing(DashboardSection.alerts, item: item)
-          .withFileOpened(trackerPageKey(item), '/Users/owner/dev/app/a.md');
-      final read = WindowLayout.decode(written.encode())!;
-      expect(read.centreItem, item);
-      expect(read.centre, DashboardSection.alerts);
-      expect(read.fileTabs[trackerPageKey(item)]?.files, [
-        '/Users/owner/dev/app/a.md',
-      ]);
-      expect(read.encode(), written.encode());
+    test('in the centre: its project there, on its tab', () {
+      final layout = read({'centre': 'alerts', 'centre_item': item});
+      expect(layout.centreProject, '~/dev/app');
+      expect(layout.centre, DashboardSection.alerts);
+      expect(layout.fileTabs, {
+        page: FileTabs(files: [item], shown: item),
+      });
+      // Written, it is a layout of this build.
+      expect(layout.encode(), isNot(contains('centre_item')));
+      expect(layout.encode(), isNot(contains('tracker-page:')));
+      final again = WindowLayout.decode(layout.encode(), home: home)!;
+      expect(again.encode(), layout.encode());
     });
 
-    // Task 452: an earlier build lets go of a tab it does not know.
-    test("a tab of a task's changes comes back where it stood", () {
-      final changes = trackerChangesTabPath('/Users/owner/dev/app', 13);
-      const spot = '?part=2-3&file=lib%2Fa.dart';
-      final written = layout()
-          .withFileOpened('job:975e0f1b', changes)
-          .withFilePlace('job:975e0f1b', changes, 42, anchor: spot);
-      final tabs = WindowLayout.decode(written.encode())!
-          .fileTabs['job:975e0f1b']!;
-      expect(tabs.files, [changes]);
-      expect(tabs.shown, changes);
-      expect((tabs.places[changes], tabs.anchors[changes]), (42, spot));
+    test('a file read on it is read still, the item beside it', () {
+      final layout = read({
+        'centre_item': item,
+        'file_tabs': {
+          page: {
+            'files': [b],
+            'shown': b,
+          },
+          own(item): {
+            'files': [a, b],
+            'shown': a,
+          },
+        },
+      });
+      expect(layout.fileTabs, {
+        page: FileTabs(files: [b, item, a], shown: a),
+      });
     });
 
-    test('a console, a terminal or a page takes its place', () {
-      final shown = layout()
-          .withTerminals(const [(id: 't0000000a', folder: '/a', routine: null)])
-          .showing(DashboardSection.overview, item: item);
-      expect(shown.showing(DashboardSection.alerts).centreItem, isNull);
+    test('pages left for elsewhere: tabs of the project, what it showed '
+        'kept', () {
+      final layout = read({
+        'centre_job': '975e0f1b',
+        'file_tabs': {
+          page: {
+            'files': [b],
+            'shown': b,
+          },
+          own(item): {
+            'files': [a],
+            'shown': a,
+          },
+          own(other): {
+            'files': [a],
+          },
+        },
+      });
+      expect(layout.centreJob, '975e0f1b');
+      expect(layout.centreProject, isNull);
+      expect(layout.fileTabs, {
+        page: FileTabs(files: [b, item, a, other], shown: b),
+      });
+    });
+
+    test('a file open on both is read as where it was read', () {
+      Map<String, Object?> tabs(int place, {bool source = false}) => {
+        'files': [a],
+        'shown': a,
+        'places': {a: place},
+        if (source) 'sources': [a],
+      };
+      final stored = {page: tabs(3), own(item): tabs(7, source: true)};
+      final onItem = read({'centre_item': item, 'file_tabs': stored})
+          .fileTabs[page]!;
+      expect(onItem.places, {a: 7});
+      expect(onItem.sources, {a});
+      final elsewhere = read({'file_tabs': stored}).fileTabs[page]!;
+      expect(elsewhere.places, {a: 3});
+      expect(elsewhere.sources, isEmpty);
+    });
+
+    test('a routine by its key is carried over as a task is', () {
+      const routine = 'tracker:$project@mail';
+      final layout = read({
+        'centre_item': routine,
+        'file_tabs': {
+          own(routine): {
+            'files': [a],
+          },
+        },
+      });
+      expect(layout.centreProject, '~/dev/app');
       expect(
-        shown
-            .showing(DashboardSection.overview, job: '975e0f1b', item: item)
-            .centreItem,
+        layout.fileTabs[page],
+        const FileTabs(files: [routine, a], shown: routine),
+      );
+    });
+
+    test('a path of another shape, or one under a console, is no centre', () {
+      expect(read({'centre_item': '/etc/passwd'}).centreProject, isNull);
+      expect(
+        read({'centre_job': '975e0f1b', 'centre_item': item}).centreProject,
         isNull,
       );
       expect(
-        shown
-            .showing(
-              DashboardSection.overview,
-              terminal: 't0000000a',
-              item: item,
-            )
-            .centreItem,
-        isNull,
+        read({
+          'file_tabs': {
+            'tracker-page:/etc/passwd': {
+              'files': [a],
+            },
+          },
+        }).fileTabs,
+        isEmpty,
       );
-      expect(shown.foldedRight().centreItem, item);
     });
+  });
 
-    // Task 238, requirement 9: the page goes with the tabs open on it.
-    test('closed, it lets its tabs go, and only its own', () {
-      final other = trackerTabPath('/Users/owner/dev/app', TrackerNumber(9));
-      final written = layout()
-          .withFileOpened(trackerPageKey(item), '/Users/owner/dev/app/a.md')
-          .withFileOpened(trackerPageKey(other), '/Users/owner/dev/app/b.md');
-      final closed = written.withItemPageClosed(item);
-      expect(closed.fileTabs[trackerPageKey(item)], isNull);
-      expect(
-        closed.fileTabs[trackerPageKey(other)],
-        written.fileTabs[trackerPageKey(other)],
-      );
-      expect(identical(closed.withItemPageClosed(item), closed), isTrue);
-    });
-
-    test('a path of another shape is never the centre', () {
-      expect(
-        layout()
-            .showing(DashboardSection.overview, item: '/etc/passwd')
-            .centreItem,
-        isNull,
-      );
-      final read = WindowLayout.decode(
-        jsonEncode({'centre_item': '/etc/passwd'}),
-      )!;
-      expect(read.centreItem, isNull);
-      final under = WindowLayout.decode(
-        jsonEncode({'centre_job': '975e0f1b', 'centre_item': item}),
-      )!;
-      expect(under.centreItem, isNull);
-    });
+  // Task 452: an earlier build lets go of a tab it does not know.
+  test("a tab of a task's changes comes back where it stood", () {
+    final changes = trackerChangesTabPath('/Users/owner/dev/app', 13);
+    const spot = '?part=2-3&file=lib%2Fa.dart';
+    final written = layout()
+        .withFileOpened('job:975e0f1b', changes)
+        .withFilePlace('job:975e0f1b', changes, 42, anchor: spot);
+    final tabs = WindowLayout.decode(written.encode())!
+        .fileTabs['job:975e0f1b']!;
+    expect(tabs.files, [changes]);
+    expect(tabs.shown, changes);
+    expect((tabs.places[changes], tabs.anchors[changes]), (42, spot));
   });
 
   /// Task 41: a project's page in the centre, kept through a restart.
@@ -2761,8 +2851,7 @@ void main() {
       expect(read.encode(), written.encode());
     });
 
-    test('a console, a terminal, an item or a page takes its place', () {
-      final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
+    test('a console, a terminal or a page takes its place', () {
       final shown = layout()
           .withTerminals(const [(id: 't0000000a', folder: '/a', routine: null)])
           .showing(DashboardSection.overview, project: folder);
@@ -2778,7 +2867,6 @@ void main() {
           terminal: 't0000000a',
           project: folder,
         ),
-        shown.showing(DashboardSection.overview, item: item, project: folder),
       ]) {
         expect(over.centreProject, isNull);
       }
@@ -2786,10 +2874,8 @@ void main() {
     });
 
     test('read under anything else, it is not the centre', () {
-      final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
       for (final stored in [
         {'centre_job': '975e0f1b', 'centre_project': folder},
-        {'centre_item': item, 'centre_project': folder},
         {'centre_project': ''},
       ]) {
         expect(
@@ -4584,27 +4670,24 @@ void main() {
       );
     });
 
-    // The first review of task 426, finding 6.
-    test("a routine's own page goes to its key with its files, and the "
-        'centre that showed it', () {
+    // The first review of task 426, finding 6; on its project's page since
+    // task 623.
+    test("a routine's tab on its project's page goes to its key where it "
+        'stands, shown as it was', () {
       const from = 'tracker:/p#84', to = 'tracker:/p@mail';
-      final page = trackerPageKey(from), onto = trackerPageKey(to);
+      const page = 'project-page:/p';
       final opened = WindowLayout.initial
           .withFileOpened(page, a)
+          .withFileOpened(page, from)
           .withFileOpened(page, b)
-          .withFileShown(page, b)
-          .showing(DashboardSection.overview, item: from);
+          .withFileShown(page, from)
+          .showing(DashboardSection.overview, project: '/p');
       final renamed = opened.withTrackerTabsRenamed({from: to});
-      expect(renamed.fileTabs.containsKey(page), isFalse);
-      expect(renamed.fileTabs[onto]!.files, [a, b]);
-      expect(renamed.fileTabs[onto]!.shown, b);
-      expect(renamed.centreItem, to);
-      // A page at the key already keeps its own.
-      const c = '/p/docs/c.md';
-      final both = opened.withFileOpened(onto, c);
-      final kept = both.withTrackerTabsRenamed({from: to});
-      expect(kept.fileTabs[onto]!.files, [c]);
-      expect(kept.fileTabs.containsKey(page), isFalse);
+      expect(
+        renamed.fileTabs[page],
+        const FileTabs(files: [a, to, b], shown: to),
+      );
+      expect(renamed.centreProject, '/p');
     });
 
     test('closing a file not shown keeps what is shown', () {
@@ -4976,9 +5059,10 @@ void main() {
       );
 
       expect(identical(read.withNewItemTabsKept((_) => true), read), isTrue);
+      // On the bar both stand before the file.
       expect(
         read.withNewItemTabsKept((path) => path == made).fileTabs[job],
-        const FileTabs(files: [made, a], shown: a),
+        const FileTabs(files: [made, a], shown: made),
       );
       expect(read.withNewItemTabsKept((_) => false).fileTabs[job]?.files, [a]);
     });
@@ -5107,36 +5191,37 @@ void main() {
       });
 
       // Task 576, requirement 3: what is open stays open.
-      test(
-        'the item whose page the centre stands on opens beside the '
-        'console of the session that took it, whatever tab is shown there',
-        () {
-          final page = trackerPageKey(t4);
-          final centre = WindowLayout.initial
-              .showing(DashboardSection.overview, item: t4)
-              .withFileOpened(page, t13);
-          final held = centre.withTasksHeld({
-            job: [t4],
-          });
-          expect(
-            held.fileTabs[job],
-            const FileTabs(files: [t4, t13], held: [t4]),
-          );
-          expect(held.fileTabs[page], isNull);
-        },
-      );
-
-      test('the page of an item left for elsewhere opens no tab, its files '
-          'go to the console', () {
-        final page = trackerPageKey(t13);
-        final left = WindowLayout.initial
+      test("the item read on its project's page opens beside the console of "
+          'the session that took it, the files stay', () {
+        const page = 'project-page:/q';
+        final centre = WindowLayout.initial
+            .showing(DashboardSection.overview, project: '/q')
             .withFileOpened(page, b)
-            .showing(DashboardSection.settings);
-        final held = left.withTasksHeld({
-          job: [t13],
-        });
-        expect(held.fileTabs[job], const FileTabs(files: [b], held: [t13]));
-        expect(held.fileTabs[page], isNull);
+            .withFileOpened(page, t4);
+        WindowLayout taken({bool stays = false}) => centre.withTasksHeld(
+          {
+            job: [t4],
+          },
+          read: (key: page, path: t4, stays: stays),
+        );
+        final held = taken();
+        expect(held.fileTabs[job], const FileTabs(files: [t4], held: [t4]));
+        expect(held.fileTabs[page]?.files, [b]);
+        // Its session has no console here: it is read on (task 623).
+        final stays = taken(stays: true);
+        expect(stays.fileTabs[job], const FileTabs(files: [], held: [t4]));
+        expect(stays.fileTabs[page], centre.fileTabs[page]);
+      });
+
+      test("an item on its project's page, not read, opens no tab", () {
+        const page = 'project-page:/p';
+        final held = WindowLayout.initial
+            .withFileOpened(page, t13)
+            .showing(DashboardSection.settings)
+            .withTasksHeld({
+              job: [t13],
+            });
+        expect(held.fileTabs[job], const FileTabs(files: [], held: [t13]));
       });
 
       test('a tab like any beside another console stays there, none opens '
@@ -5204,47 +5289,17 @@ void main() {
         );
       });
 
-      // «Сессия берёт пункт»: its page goes into the session's (task 125).
-      test("a task taken brings its own page's tabs and leaves an epic's "
-          'page', () {
-        final page = trackerPageKey(t13);
-        final epic = trackerPageKey(t4);
+      test("a task's tab moves to its project's page, not shown", () {
+        const to = 'project-page:/p';
         final opened = WindowLayout.initial
-            .withFileOpened(job, a)
-            .withFileOpened(page, b)
-            .withFileLook(page, b, MdLook.source)
-            .withFilePlace(page, b, 7)
-            .withFileOpened(epic, t13)
-            .withFileOpened(epic, t9);
-        final held = opened.withTasksHeld({
-          job: [t13],
-        });
-        expect(
-          held.fileTabs[job],
-          const FileTabs(
-            files: [t13, a, b],
-            shown: a,
-            held: [t13],
-            sources: {b},
-            places: {b: 7},
-          ),
-        );
-        expect(held.fileTabs[page], isNull);
-        expect(held.fileTabs[epic], FileTabs(files: [t9], shown: t9));
-      });
-
-      test("a task's tab moves to another epic's page, not shown", () {
-        final from = trackerPageKey(t4);
-        final to = trackerPageKey('tracker:/q#5');
-        final opened = WindowLayout.initial
-            .withFileOpened(from, t13)
-            .withFileOpened(from, t9)
+            .withFileOpened(job, t13)
+            .withFileOpened(job, t9)
             .withFileOpened(to, a);
-        final moved = opened.withTrackerTabMoved(from, t13, to);
-        expect(moved.fileTabs[from], const FileTabs(files: [t9], shown: t9));
+        final moved = opened.withTrackerTabMoved(job, t13, to);
+        expect(moved.fileTabs[job], const FileTabs(files: [t9], shown: t9));
         expect(moved.fileTabs[to], FileTabs(files: [a, t13], shown: a));
         expect(
-          identical(moved.withTrackerTabMoved(from, t13, to), moved),
+          identical(moved.withTrackerTabMoved(job, t13, to), moved),
           isTrue,
         );
       });
@@ -5536,6 +5591,29 @@ void main() {
             a,
           ]);
           expect(identical(closed.withFileMoved(job, t9, 2), closed), isTrue);
+        });
+
+        // The review of task 623: the order they were opened in is not the
+        // order they stand in.
+        test('a tab shown and closed gives way to the one on its left on the '
+            'bar', () {
+          const c = 'tracker:/p#5', d = 'tracker:/p#6';
+          final tabs = held
+              .withFileOpened(job, c)
+              .withFileOpened(job, b)
+              .withFileOpened(job, d);
+          expect(tabs.fileTabs[job]!.barOrder, [t13, t9, c, d, a, b]);
+          String? left(String path) => tabs
+              .withFileShown(job, path)
+              .withFileClosed(job, path)
+              .fileTabs[job]!
+              .shown;
+          expect(left(d), c);
+          expect(left(a), d);
+          expect(left(b), a);
+          expect(left(c), isNull, reason: 'the first after those held');
+          expect(left(t9), t13);
+          expect(left(t13), isNull);
         });
 
         test('a row with its held tabs closed survives a restart', () {

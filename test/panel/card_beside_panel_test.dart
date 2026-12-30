@@ -618,6 +618,9 @@ class _Host implements PanelHost {
   final List<String> activations = [];
 
   @override
+  void showProject(String folder) {}
+
+  @override
   void openSection(
     DashboardSection section, {
     DashboardAnchor? anchor,

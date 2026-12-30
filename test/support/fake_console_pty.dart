@@ -162,6 +162,10 @@ final class FakeConsoleWorld {
   /// there is none to ask, and a launch wears the user's own.
   Future<String?> Function(Brightness brightness)? claudeTheme;
 
+  /// What a launch waits for Saqlume's server in Claude Code's list by, when
+  /// set.
+  Future<void> Function()? claudeServer;
+
   /// job → what `claude rm` comes to; removed for a job not named.
   Map<String, JobRemoval> removals = {};
 
@@ -274,6 +278,7 @@ final class FakeConsoleWorld {
       return unloads[job] ?? const JobUnloaded();
     },
     claudeTheme: claudeTheme,
+    claudeServer: claudeServer,
     removeThread: (thread) async {
       removedThreads.add(thread);
       if (removalGate case final gate?) await gate;

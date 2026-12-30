@@ -139,7 +139,10 @@ Future<void> main() async {
   }
   // The layout before the first frame, for the same reason: a window that
   // came up in the first layout and rearranged itself would flash too.
-  final window = await WindowController.load(const NativeWindowMemory());
+  final window = await WindowController.load(
+    const NativeWindowMemory(),
+    home: home,
+  );
   final claude = AgentLocator(
     home: home,
     shell: HostCommands.current.shell(environment),
@@ -321,9 +324,7 @@ Future<void> main() async {
         ? DashboardSection.overview
         : window.layout.centre,
     centreJob: centreJob,
-    // An item's page of the tracker, as a console, over the page (task 125).
-    centreItem: stored == null ? window.layout.centreItem : null,
-    // A project's page, as an item's (task 41).
+    // A project's page, as a console, over the page (task 41).
     centreProject: stored == null ? window.layout.centreProject : null,
     // Until the helper has said anything at all, Claude Code's own list of
     // its background jobs stands in for the rows.
@@ -546,6 +547,7 @@ Future<void> main() async {
             claudeTheme: claudeThemes == null
                 ? null
                 : (brightness) async => claudeThemes.install(brightness),
+            claudeServer: controller.addPendingClaudeServer,
             removeThread: (thread) => removeCodexThread(
               thread,
               patience: window.layout.values.time(WindowNumber.removalWait),

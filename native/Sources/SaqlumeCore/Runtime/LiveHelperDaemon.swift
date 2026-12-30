@@ -238,6 +238,9 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// nil where no one may speak to the codex of this Mac, as in a case.
     let codexTurns: (any CodexTurnStopping)?
     let embeddedHookURL: URL?
+    /// The folder of the help on Saqlume (`HelpBook`); nil where none was
+    /// built in, as in a helper run from the package's own build.
+    let helpFolder: @Sendable () -> URL?
     let hookEditor: any HookConfigurationEditing
     /// Which folders of settings of their own are the owner's to hear of, by
     /// the helper's data: a case's own lie in a temporary one.
@@ -455,6 +458,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         presenceFacts: (any PresenceFactsReading)? = nil,
         codexTurns: (any CodexTurnStopping)? = nil,
         embeddedHookURL: URL? = nil,
+        helpFolder: @escaping @Sendable () -> URL? = { consoleApplicationHelpFolder() },
         hookEditor: any HookConfigurationEditing = HookConfigurationEditor(),
         agentFolderRules: @escaping @Sendable (URL) -> AgentFolderRules = { AgentFolderRules(data: $0) },
         hookPrewarm: @escaping StableHookManager.Prewarm = {
@@ -545,6 +549,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.presenceFacts = presenceFacts
         self.codexTurns = codexTurns
         self.embeddedHookURL = embeddedHookURL
+        self.helpFolder = helpFolder
         self.hookEditor = hookEditor
         self.agentFolderRules = agentFolderRules
         self.hookPrewarm = hookPrewarm
@@ -1848,6 +1853,20 @@ func consoleApplicationExecutable() -> String? {
     guard let (macOS, plist) = consoleApplicationInfo(),
           let name = plist["CFBundleExecutable"] as? String else { return nil }
     return macOS.appendingPathComponent(name).path
+    #endif
+}
+
+/// Where the app keeps the help on Saqlume (task 624): `Resources/help` of the
+/// bundle, put there by `scripts/build_native.sh`; on Linux `data/help` beside
+/// the window's program, by `linux/CMakeLists.txt`.
+func consoleApplicationHelpFolder() -> URL? {
+    #if os(Linux)
+    return HelperPlaces.current.window.map {
+        URL(fileURLWithPath: $0).deletingLastPathComponent().appendingPathComponent("data/help", isDirectory: true)
+    }
+    #else
+    return consoleApplicationInfo()?.macOS.deletingLastPathComponent()
+        .appendingPathComponent("Resources/help", isDirectory: true)
     #endif
 }
 

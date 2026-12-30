@@ -29,12 +29,16 @@ import 'history_drawer_place.dart';
 /// written before them. And the offer the owner chose, gone for a moment
 /// while another stands in for it, with its stage ([offersChosen],
 /// [offersChosenStage], task 283).
+///
+/// And how high the plates over its Conversation may stand
+/// ([headerLines], task 629).
 @immutable
 final class SessionPanes {
   const SessionPanes({
     this.historyFilter,
     this.historyFull,
     this.heldView,
+    this.headerLines,
     this.epicsShown = const {},
     this.workingFolded = const {},
     this.doneFolded = false,
@@ -56,6 +60,13 @@ final class SessionPanes {
   /// The view of the tasks held at the top of the Conversation, as
   /// the owner turned it (`WindowLayout.heldViewOf`); none, not turned.
   final HeldView? heldView;
+
+  /// The most the plates at the top of the Conversation take, in rows of
+  /// the console's type, as the owner dragged the line under them
+  /// (`WindowLayout.headerLinesOf`), whatever the window's height: as the
+  /// bottom terminal keeps its own (`BottomPlace.lines`). None, not
+  /// dragged: as high as they need, half of the Conversation at most.
+  final int? headerLines;
 
   /// The epics at the top of the Conversation whose group is open, by the
   /// group, each by its tab's path ([trackerTabPath]): a session may hold
@@ -99,6 +110,7 @@ final class SessionPanes {
       historyFilter == null &&
       historyFull == null &&
       heldView == null &&
+      headerLines == null &&
       epicsShown.isEmpty &&
       workingFolded.isEmpty &&
       !doneFolded &&
@@ -120,10 +132,27 @@ final class SessionPanes {
     historyFilter: historyFilter ?? this.historyFilter,
     historyFull: historyFull ?? this.historyFull,
     heldView: heldView ?? this.heldView,
+    headerLines: headerLines,
     epicsShown: epicsShown ?? this.epicsShown,
     workingFolded: workingFolded ?? this.workingFolded,
     doneFolded: doneFolded ?? this.doneFolded,
     leftProjects: leftProjects ?? this.leftProjects,
+    offersOpen: offersOpen,
+    offersShown: offersShown,
+    offersChosen: offersChosen,
+    offersChosenStage: offersChosenStage,
+  );
+
+  /// [lines] as the most the plates take; none, as high as they need again.
+  SessionPanes withHeaderLines(int? lines) => SessionPanes(
+    historyFilter: historyFilter,
+    historyFull: historyFull,
+    heldView: heldView,
+    headerLines: lines,
+    epicsShown: epicsShown,
+    workingFolded: workingFolded,
+    doneFolded: doneFolded,
+    leftProjects: leftProjects,
     offersOpen: offersOpen,
     offersShown: offersShown,
     offersChosen: offersChosen,
@@ -169,6 +198,7 @@ final class SessionPanes {
     'history_filter': ?historyFilter?.name,
     'history_full': ?historyFull,
     'held_view': ?heldView?.name,
+    'header_lines': ?headerLines,
     if (epicsShown.isNotEmpty)
       'epics_shown': {
         for (final group in TrackerEpicGroup.values)
@@ -233,6 +263,10 @@ final class SessionPanes {
       heldView: HeldView.values
           .where((known) => known.name == view)
           .firstOrNull,
+      headerLines: switch (value['header_lines']) {
+        final int lines when lines > 0 => lines,
+        _ => null,
+      },
       epicsShown: Map.unmodifiable({
         if (value['epics_shown'] case final Map stored)
           for (final group in TrackerEpicGroup.values)
@@ -267,6 +301,7 @@ final class SessionPanes {
       other.historyFilter == historyFilter &&
       other.historyFull == historyFull &&
       other.heldView == heldView &&
+      other.headerLines == headerLines &&
       other.epicsShown.length == epicsShown.length &&
       epicsShown.entries.every(
         (entry) => setEquals(other.epicsShown[entry.key], entry.value),
@@ -284,6 +319,7 @@ final class SessionPanes {
     historyFilter,
     historyFull,
     heldView,
+    headerLines,
     Object.hashAllUnordered([
       for (final MapEntry(:key, :value) in epicsShown.entries)
         Object.hash(key, Object.hashAllUnordered(value)),
@@ -300,7 +336,7 @@ final class SessionPanes {
   @override
   String toString() =>
       'SessionPanes(history: $historyFilter, full: $historyFull, '
-      'held: $heldView, epics: $epicsShown, '
+      'held: $heldView, header: $headerLines, epics: $epicsShown, '
       'working folded: $workingFolded, '
       'done folded: $doneFolded, left: $leftProjects, '
       'offers open: $offersOpen, shown: $offersShown, '

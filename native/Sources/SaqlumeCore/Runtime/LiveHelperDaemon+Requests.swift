@@ -501,9 +501,10 @@ extension LiveHelperDaemon {
             // Reading files and hashing seven megabytes of bridge, so it goes the
             // same way installation does: off the actor, where a wait would stall
             // sampling, IPC and Telegram for its whole length.
-            let answer = try await Self.offActor(foundation?.hookManager) { [agentFolders] manager in
-                HookStates(
-                    hooks: AgentVendor.installationOrder.map(manager.state(vendor:)),
+            let answer = try await Self.offActor(foundation?.hookManager) { [agentFolders, baseDirectory] manager in
+                let hooks = AgentVendor.installationOrder.map(manager.state(vendor:))
+                return HookStates(
+                    hooks: hooks,
                     folders: agentFolders.present.map { folder in
                         var state = manager.on(folder).state(vendor: folder.vendor)
                         state.folder = folder.path
@@ -512,7 +513,9 @@ extension LiveHelperDaemon {
                         state.linkedTo = folder.hooksLinkedTo
                         return state
                     },
-                    mcpServer: manager.publishedMCPPath()
+                    mcpServer: manager.publishedMCPPath(),
+                    claudeServerPending: InitialHookSetup.claudeServerPending(
+                        in: baseDirectory, state: hooks.first { $0.vendor == .claude }?.mcp)
                 )
             }
             return try response(type: "hook_states", value: answer ?? HookStates(hooks: []))
@@ -532,7 +535,9 @@ extension LiveHelperDaemon {
             try await Self.offActor(foundation?.hookManager) { manager in
                 if let folder { try manager.remove(from: folder) } else { try manager.remove(vendor: vendor) }
             }
-            // What the owner took out is not offered to them again.
+            // What the owner took out is not offered to them again, nor Claude's
+            // server added for them.
+            if folder == nil, vendor == .claude { InitialHookSetup.settleClaudeServer(in: baseDirectory) }
             if let folder { agentFolders.settle(folder, declined: true) }
             return HelperRouteResponse(type: "hook_removed", payload: ["vendor": .string(vendor.rawValue)])
         case let .settleHookFolder(vendor, path, word):
@@ -789,6 +794,8 @@ extension LiveHelperDaemon {
             return try await removeQueue(project: project, name: name, context: context)
         case let .answerQueueProposal(id, allow):
             return try await answerQueueProposal(id, allow: allow, context: context)
+        case let .describeHelp(asked):
+            return try await describeHelp(asked, context: context)
         case let .describeSettings(asked):
             return try await describeSettings(asked, context: context)
         case let .setSetting(asked):
@@ -1012,6 +1019,7 @@ extension LiveHelperDaemon {
             // The hooks first (task 110): a secret store that is locked or
             // missing must not leave them standing.
             await initialHookSetup?.value
+            InitialHookSetup.settleClaudeServer(in: baseDirectory)
             for vendor in AgentVendor.installationOrder {
                 try await Self.offActor(foundation?.hookManager) { try $0.remove(vendor: vendor) }
             }

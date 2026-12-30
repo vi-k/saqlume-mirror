@@ -238,7 +238,7 @@ final class _NoTasks implements Listenable {
 
 /// The words of a tracker's task in the palette's sky as is, a tracker's
 /// task's ([trackerTaskPaint]), a feature's sign's: the title on the
-/// task's page and its row among the tabs of Control-Tab. The top of the
+/// task's page and in the form of a new one. The top of the
 /// Conversation drew its tasks in it too, till they became plates in their
 /// blocks' colours (task 237). «небесный цвет задачи не совпадает с цветом
 /// значка», «дай посмотреть на А» (the owner's task 126, 2026-12-05): till

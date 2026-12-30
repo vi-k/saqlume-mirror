@@ -1225,6 +1225,62 @@ extension AgentDeskRouteTests {
         }
         XCTAssertEqual(session["id"], .string(row.id))
         XCTAssertEqual(strangerCode, "foreign_session", "a thread no window shows is nobody's own")
+        // The help by the thread that asks, and through the tool Codex has.
+        let ofOwn = try await running.daemon.handle(.describeHelp(HelpQuestion()), context: named)
+        let ofStranger = try await running.daemon.handle(.describeHelp(HelpQuestion()), context: stranger)
+        XCTAssertTrue(String(describing: ofOwn.payload["text"]).contains("describe_help {topic: <key>}"))
+        XCTAssertTrue(String(describing: ofStranger.payload["text"]).contains("Answer of yourself alone"))
+        await running.runtime.shutdown()
+    }
+
+    /// The help on Saqlume (task 624), asked with no topic: an own session is
+    /// told to speak of both and what to say of Saqlume, one that is not the
+    /// owner's to speak of itself alone. Any session reads the topics.
+    func testTheHelpSaysWhatToTellByWhoseSessionAsks() async throws {
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true), processes: [[Self.agent, Self.script]],
+            preferredLanguages: ["ru-RU"])
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        let script = RequestContext(callerIdentity: Self.script.identity)
+        func read(_ topic: String?, _ context: RequestContext = script) async throws -> String {
+            let answer = try await running.daemon.handle(.describeHelp(HelpQuestion(topic: topic)), context: context)
+            guard case let .string(text)? = answer.payload["text"] else { return "" }
+            return text
+        }
+
+        let foreign = try await read(nil)
+        let foreignOverview = try await read("overview")
+        XCTAssertTrue(foreign.contains("Answer of yourself alone"))
+        XCTAssertFalse(foreign.contains("**Следит за агентами.**"))
+        XCTAssertTrue(foreignOverview.contains("**Следит за агентами.**"))
+        XCTAssertTrue(foreignOverview.contains("- explorer: Explorer"))
+
+        try await Self.makeFirstSessionOwn(running.daemon)
+        for topic in [nil, "start"] {
+            let own = try await read(topic)
+            XCTAssertTrue(own.hasPrefix(HelpAnswer.ownStart))
+            XCTAssertTrue(own.hasSuffix(foreignOverview))
+        }
+        let topic = try await read("keeps-the-mac-awake", .unknown)
+        XCTAssertTrue(topic.hasPrefix("# Не даёт Mac заснуть"), String(topic.prefix(80)))
+        let code = await Self.failureCode {
+            try await running.daemon.handle(.describeHelp(HelpQuestion(topic: "none")), context: script)
+        }
+        XCTAssertEqual(code, "help_no_topic")
+        await running.runtime.shutdown()
+    }
+
+    func testAHelperBuiltWithNoHelpSaysSo() async throws {
+        let fixture = try DaemonFixture(settings: Settings(sleepMode: .off, monitoringEnabled: false))
+        fixture.helpFolder = nil
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        let code = await Self.failureCode {
+            try await running.daemon.handle(.describeHelp(HelpQuestion(topic: "overview")))
+        }
+        XCTAssertEqual(code, "help_missing")
         await running.runtime.shutdown()
     }
 
@@ -1373,6 +1429,53 @@ extension AgentDeskRouteTests {
         )
 
         XCTAssertEqual(Self.standing(caller), ["standing": .string("foreign"), "settling": .bool(true)])
+        await running.runtime.shutdown()
+    }
+
+    /// A cycle knows a new session from its start and says whose it is only
+    /// with the rows it publishes, half a second later. On 2026-12-30 a
+    /// `claude -p` an own session started asked in between, was told foreign
+    /// and not settling, and kept a foreign session's instructions for good:
+    /// asked what it can do, it said nothing of saqlume (task 624).
+    func testDescribeCallerSaysASessionWithNoRowYetIsSettling() async throws {
+        let shell = Self.process(
+            pid: 6_363, parentPID: Self.agent.identity.pid, startedAgo: 2, path: "/bin/zsh", basename: "zsh"
+        )
+        let inner = Self.process(
+            pid: 6_364, parentPID: 6_363, startedAgo: 2,
+            path: "/private/home/.local/share/claude/versions/2.1.300", basename: "claude"
+        )
+        let mcp = Self.process(
+            pid: 6_365, parentPID: 6_364, startedAgo: 1, path: "/usr/bin/saqlume-mcp", basename: "saqlume-mcp"
+        )
+        let fixture = try DaemonFixture(
+            settings: Settings(sleepMode: .off, monitoringEnabled: true),
+            processes: [[Self.agent, Self.script]]
+        )
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.makeFirstSessionOwn(running.daemon)
+        let beforeRows = await running.daemon.shared.snapshot()
+        let before = try XCTUnwrap(beforeRows)
+        fixture.processProvider.list([Self.agent, Self.script, shell, inner, mcp])
+        await running.daemon.runSamplingCycle()
+        let afterRows = await running.daemon.shared.snapshot()
+        let after = try XCTUnwrap(afterRows)
+
+        await running.daemon.publish(before)
+        let early = try await running.daemon.handle(
+            .describeCaller, context: RequestContext(callerIdentity: mcp.identity)
+        )
+        await running.daemon.publish(after)
+        let placed = try await running.daemon.handle(
+            .describeCaller, context: RequestContext(callerIdentity: mcp.identity)
+        )
+
+        XCTAssertEqual(early.payload["standing"], .string("foreign"))
+        XCTAssertEqual(early.payload["settling"], .bool(true))
+        XCTAssertEqual(placed.payload["standing"], .string("own"))
+        XCTAssertNil(placed.payload["settling"])
         await running.runtime.shutdown()
     }
 

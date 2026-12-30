@@ -27,7 +27,7 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart' show TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_model.dart' show trackerChangesTabPath;
 import 'package:saqlume/tracker/tracker_task_view.dart'
-    show trackerTabLabel, trackerTabNumber, trackerTabShortLabel, trackerTabTip;
+    show trackerTabLabel, trackerTabNumber, trackerTabTip;
 import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -52,7 +52,6 @@ void main() {
   final closed = <String>[];
   final looks = <MdLook>[];
   final browsed = <String>[];
-  var pagesClosed = 0;
 
   Future<void> show(
     WidgetTester tester,
@@ -66,8 +65,6 @@ void main() {
     Set<String> fleeting = const {},
     String? page,
     List<FileTabsPage> pages = const [],
-    String? item,
-    bool pageCloses = false,
     Map<DrawerKind, DrawerColour>? chosen,
     Map<CompactBlockKind, DrawerColour>? blocks,
     double textScale = 1,
@@ -81,7 +78,6 @@ void main() {
     looks.clear();
     pressed.clear();
     closed.clear();
-    pagesClosed = 0;
     tester.view
       ..physicalSize = Size(width, 200)
       ..devicePixelRatio = 1;
@@ -111,16 +107,11 @@ void main() {
                   tabs: tabs,
                   page: page,
                   pages: pages,
-                  item: item,
                   tracker: tracker,
                   fleeting: fleeting,
                   onShow: pressed.add,
                   onMove: (path, to) => moved.add((path, to)),
                   onClose: closed.add,
-                  // As the centre gives it: an item's page or a project's.
-                  onClosePage: item != null || pageCloses
-                      ? () => pagesClosed++
-                      : null,
                   onEdit: (_) {},
                   onReveal: (_) {},
                   onBrowse: browsed.add,
@@ -635,24 +626,6 @@ void main() {
     expect(words('Workflow'), scheme.onSurface);
     // Its page under it: the console's ground, as no line.
     expect(lineColour(), ground);
-
-    // An item's page: its tab its block's colour, grey with none read or
-    // chosen (task 238), no black, and its line under the tabs.
-    await show(tester, const FileTabs(files: []), page: '#10 Payments');
-    final plain = fill(page);
-    await show(
-      tester,
-      const FileTabs(files: []),
-      page: '#10',
-      item: 'tracker:/Users/owner/work#10',
-    );
-    final grey = drawerLineColours(
-      Theme.of(tester.element(page)).brightness,
-      defaultSectionPaint,
-    );
-    expect(fill(page), isNot(plain));
-    expect(fill(page), Color.alphaBlend(grey.fill, ground));
-    expect(lineColour(), grey.line);
   });
 
   // «правая кнопка на табе Беседы должна вызывать контекстное меню Беседы»
@@ -1023,18 +996,16 @@ void main() {
           _release(5),
         ], workflow: fielded);
         final words = lookupAppLocalizations(const Locale('en'));
-        String short(int number) =>
-            trackerTabShortLabel(words, book, task(number));
         String whole(int number) => trackerTabLabel(words, book, task(number));
-        expect(short(41), '#41 TT-3279 !2409');
-        expect(short(52), '#52 Ruslan TT-3406 !2461');
-        expect(short(53), '#53 !2470', reason: 'an empty field takes no room');
-        expect(short(60), '#60', reason: 'a field not important');
-        expect(short(61), '#61 soon', reason: 'a bad value as written');
-        expect(short(38), 'Epic #38 TT-3000');
-        expect(short(5), 'Release #5');
         expect(whole(41), '#41 TT-3279 !2409 Task 41');
-        expect(whole(60), '#60 Task 60');
+        expect(whole(52), '#52 Ruslan TT-3406 !2461 Task 52');
+        expect(
+          whole(53),
+          '#53 !2470 Task 53',
+          reason: 'an empty field takes no room',
+        );
+        expect(whole(61), '#61 soon Task 61', reason: 'a bad value as written');
+        expect(whole(60), '#60 Task 60', reason: 'a field not important');
         expect(whole(38), '#38 TT-3000 Epic 38');
         expect(
           trackerTabTip(words, book, task(41)),
@@ -1122,40 +1093,6 @@ void main() {
               tracker: book,
             );
             expect(cut(tester, label), isFalse, reason: '$label at $width');
-          }
-        }
-      });
-
-      testWidgets("are cut on the item's own page, first on the bar, and "
-          'leave the others their room', (tester) async {
-        final long = List.generate(30, (i) => 'TT-${3000 + i}').join(', ');
-        final book = await trackerOf(tester, [
-          typed(599, 'feature', {'tickets': long}),
-        ], workflow: fielded);
-        final words = lookupAppLocalizations(const Locale('en'));
-        for (final others in [const <String>[], files]) {
-          for (var width = 1000.0; width >= 260; width -= 7) {
-            await show(
-              tester,
-              FileTabs(files: others),
-              width: width,
-              page: trackerTabShortLabel(words, book, task(599)),
-              item: task(599),
-              tracker: book,
-            );
-            final reason = '${others.length} others at $width';
-            expect(tester.takeException(), isNull, reason: reason);
-            expect(cut(tester, '#599'), isFalse, reason: reason);
-            final close = tester.getRect(closeOf('#599'));
-            expect(close.right, lessThanOrEqualTo(width), reason: reason);
-            if (others.isEmpty) continue;
-            expect(
-              tester
-                  .getSize(find.byKey(const ValueKey('file-tabs-strip')))
-                  .width,
-              greaterThanOrEqualTo(FileTabsBar.least),
-              reason: reason,
-            );
           }
         }
       });
@@ -1355,9 +1292,8 @@ void main() {
 
       await show(
         tester,
-        const FileTabs(files: []),
-        page: '#180',
-        item: task(180),
+        FileTabs(files: [task(180)], shown: task(180)),
+        page: 'Project',
         tracker: book,
         blocks: blocks,
       );
@@ -1729,16 +1665,17 @@ void main() {
       );
     });
 
-    testWidgets("an item's page has its own tab first with a close, in its "
-        "block's colour", (tester) async {
+    // Task 623: an item no session holds is a tab of its project's page,
+    // whose own first tab has no close (task 293).
+    testWidgets("an item on its project's page has its close, in its block's "
+        'colour, the page none', (tester) async {
       final book = await trackerOf(tester, [
         {..._item(180), 'status': 'deferred'},
       ]);
       await show(
         tester,
-        const FileTabs(files: []),
-        page: '#180',
-        item: task(180),
+        FileTabs(files: [task(180)], shown: task(180)),
+        page: 'Project',
         tracker: book,
         blocks: blocks,
       );
@@ -1749,28 +1686,10 @@ void main() {
         drawerLineColours(Brightness.light, mutedSky).line,
       );
       expect(find.byTooltip('#180 Task 180'), findsOneWidget);
+      expect(closeOf('Project'), findsNothing);
       await tester.tap(closeOf('#180'), kind: PointerDeviceKind.mouse);
       await tester.pump();
-      expect(pagesClosed, 1);
-      expect(pressed, isEmpty);
-      // A section's page has none.
-      await show(tester, const FileTabs(files: []), page: 'Workflow');
-      expect(closeOf('Workflow'), findsNothing);
-    });
-
-    // Task 41: a project's page goes by its first tab's close as well.
-    testWidgets("a project's page has a close on its first tab", (
-      tester,
-    ) async {
-      await show(
-        tester,
-        const FileTabs(files: []),
-        page: 'Project',
-        pageCloses: true,
-      );
-      await tester.tap(closeOf('Project'), kind: PointerDeviceKind.mouse);
-      await tester.pump();
-      expect(pagesClosed, 1);
+      expect(closed, [task(180)]);
       expect(pressed, isEmpty);
     });
 

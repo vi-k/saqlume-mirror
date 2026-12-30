@@ -681,9 +681,14 @@ final class ConsoleConductor extends ChangeNotifier {
 
   /// A new terminal in [folder] that runs [command] at its first prompt,
   /// its shell started out of sight: a periodic run's codex (task 84), as
-  /// [wakeTerminal] wakes a thread.
-  ShellTerminal openUnseen(String folder, String command) {
-    final terminal = openTerminal(folder);
+  /// [wakeTerminal] wakes a thread. Where [after] is given, the shell starts
+  /// once it is over ([BottomTerminal.startsAfter]).
+  ShellTerminal openUnseen(
+    String folder,
+    String command, {
+    Future<void>? after,
+  }) {
+    final terminal = openTerminal(folder)..shell.startsAfter = after;
     _runtime.note('terminal ${terminal.id}: opened unseen');
     runUnseen(terminal, command);
     return terminal;

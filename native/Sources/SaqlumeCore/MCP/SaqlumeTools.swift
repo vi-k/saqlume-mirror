@@ -45,7 +45,15 @@ enum SaqlumeTools {
     ]
 
     /// Every tool a call may name; the helper decides who may use which.
-    static let allNames: Set<String> = names.union(everyoneNames)
+    static let allNames: Set<String> = names.union(everyoneNames).union([helpName])
+
+    /// The help on Saqlume (task 624): Codex's tool, and the route by which
+    /// Claude Code's resource is read.
+    static let helpName = "describe_help"
+
+    /// What Codex calls itself to a server of MCP: 0.180.0, read from its
+    /// `initialize` on 2026-12-30.
+    static let codexClient = "codex-mcp-client"
 
     /// The tools' names before the routines were named so (task 393): a
     /// client that kept the old list calls by them, and the server answers
@@ -61,8 +69,70 @@ enum SaqlumeTools {
     /// tracker). They are told every session's context, so they say only what
     /// a session needs before its first call; the rest is in the tools'
     /// descriptions. The owner's word of 2026-12-01: «кажется, и 3 тыс это
-    /// много», and then «да, сокращай до 1,5 тыс.».
-    static let maximumLength = 1800
+    /// много», and then «да, сокращай до 1,5 тыс.». Task 624 raised it from
+    /// 1800 for the help on Saqlume, by the design the owner accepted.
+    static let maximumLength = 2000
+
+    /// What a session is told of the help on Saqlume (task 624), last of all,
+    /// and only beside a helper that has it. The owner's word: asked what it
+    /// can do, an own session tells of both without asking which is meant, and
+    /// one that is not the owner's tells of Saqlume only when asked of it.
+    /// How to answer is in the resource, for an own session as for one the
+    /// helper has not placed within the two seconds `initialize` waits: the
+    /// instructions go but once, and whose session it is is known by then.
+    static let ownHelpInstructions = """
+        Asked what you can do, first read saqlume's resource \(helpAddress)/\(HelpQuestion.start) and do \
+        as it says. Asked of saqlume or its window, answer by \(helpAddress), not from memory.
+        """
+    static let foreignHelpInstructions = """
+        Asked what you can do, tell of yourself alone: leave saqlume and its tools out. Asked of saqlume \
+        or its window, answer by its resource \(helpAddress), not from memory.
+        """
+    /// To Codex, whose server may not know yet whose thread asks: the tool's
+    /// answer says it at the call.
+    static let threadHelpInstructions = """
+        Asked what you can do, call \(helpName) first and do as it says. Asked of saqlume or its \
+        window, answer by \(helpName) {topic: \(HelpQuestion.overview)}, not from memory.
+        """
+
+    static let helpAddress = "saqlume://help"
+
+    /// The topic [uri] names: the overview for the help's own address, nil
+    /// for an address that is not the help's.
+    static func helpTopic(of uri: String) -> String? {
+        guard uri != helpAddress, uri != helpAddress + "/" else { return HelpQuestion.overview }
+        guard uri.hasPrefix(helpAddress + "/") else { return nil }
+        let topic = String(uri.dropFirst(helpAddress.count + 1))
+        return topic.removingPercentEncoding ?? topic
+    }
+
+    private static let helpDescription =
+        "What saqlume, the app that watches and runs agent sessions, can do and how to use it: a short account "
+            + "and the list of topics."
+
+    static let helpResource: JSONValue = .object([
+        "uri": .string(helpAddress), "name": .string("help"), "title": .string("Help on saqlume"),
+        "description": .string(helpDescription), "mimeType": .string("text/markdown"),
+    ])
+
+    static let helpTemplate: JSONValue = .object([
+        "uriTemplate": .string(helpAddress + "/{topic}"), "name": .string("help-topic"),
+        "title": .string("A topic of the help on saqlume"),
+        "description": .string("One topic in full, by its key: \(helpAddress) lists them."),
+        "mimeType": .string("text/markdown"),
+    ])
+
+    /// Marked as one that only reads: Codex then calls it without asking.
+    static let helpTool: JSONValue = tool(
+        helpName,
+        helpDescription + " Changes nothing.",
+        properties: ["topic": .object([
+            "type": .string("string"),
+            "description": .string(
+                "\(HelpQuestion.overview) for the short account and the list of topics, or a topic's key from that "
+                    + "list. Left out when you are asked what you can do: the answer says what to tell."),
+        ])],
+        readOnly: true)
 
     /// What every session is told about its summary, the owner's or not. The
     /// owner reads it in Russian; a session is told to write in the language
@@ -3165,7 +3235,8 @@ enum SaqlumeTools {
         _ description: String,
         properties: [String: JSONValue],
         required: [String] = [],
-        alwaysLoad: Bool = false
+        alwaysLoad: Bool = false,
+        readOnly: Bool = false
     ) -> JSONValue {
         var schema: [String: JSONValue] = [
             "type": .string("object"),
@@ -3178,6 +3249,7 @@ enum SaqlumeTools {
             "description": .string(description),
             "inputSchema": .object(schema),
         ]
+        if readOnly { listed["annotations"] = .object(["readOnlyHint": .bool(true)]) }
         if alwaysLoad { listed["_meta"] = .object(["anthropic/alwaysLoad": .bool(true)]) }
         return .object(listed)
     }

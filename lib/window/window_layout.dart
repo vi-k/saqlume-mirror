@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import '../app/dashboard_section.dart';
+import '../app/formatting.dart' show formatHomePath;
 import '../changes/picture_view.dart';
 import '../console/console_launch.dart';
 import '../console/drawer_colour.dart';
@@ -26,13 +27,7 @@ import '../panel/blocks/section_colours.dart';
 import '../tracker/tracker_filter.dart'
     show TrackerEpicGroup, TrackerShelf, trackerPeriodsOf;
 import '../tracker/tracker_model.dart'
-    show
-        TrackerDatePeriod,
-        TrackerTypeKey,
-        trackerNewTabOf,
-        trackerPageKey,
-        trackerPageOf,
-        trackerTabOf;
+    show TrackerDatePeriod, TrackerTypeKey, trackerNewTabOf, trackerTabOf;
 import 'file_tabs.dart';
 import 'guest_blocks.dart';
 import 'history_drawer_place.dart';
@@ -50,6 +45,7 @@ export 'file_tabs.dart'
         isFileTabsKey,
         isPagePlace,
         isPageTabsKey,
+        isProjectPageKey,
         projectPageKey;
 export 'history_drawer_place.dart';
 export 'project_page_layout.dart';
@@ -103,7 +99,6 @@ final class WindowLayout {
     String? centreJob,
     String? centreTerminal,
     KeptThread? centreThread,
-    String? centreItem,
     String? centreProject,
     List<KeptTerminal> terminals = const [],
     List<String> unmarkedLaunches = const [],
@@ -160,11 +155,7 @@ final class WindowLayout {
       centreJob: centreJob,
       centreTerminal: centreTerminal,
       centreThread: centreThread,
-      centreItem: centreJob == null && centreTerminal == null
-          ? centreItem
-          : null,
-      centreProject:
-          centreJob == null && centreTerminal == null && centreItem == null
+      centreProject: centreJob == null && centreTerminal == null
           ? centreProject
           : null,
       terminals: terminals,
@@ -223,7 +214,6 @@ final class WindowLayout {
     required this.centreJob,
     required this.centreTerminal,
     required this.centreThread,
-    required this.centreItem,
     required this.centreProject,
     required this.terminals,
     required this.unmarkedLaunches,
@@ -330,15 +320,9 @@ final class WindowLayout {
   /// безопасно закрыть и позже восстановить».
   final KeptThread? centreThread;
 
-  /// The tracker item whose page the centre showed last, by its tab's path
-  /// ([trackerTabPath]); null when it showed anything else. Its page stands
-  /// over [centre] as a console does (task 125, see
-  /// `docs/records/2026-12-05-tracker-tab-rework-design.md`).
-  final String? centreItem;
-
   /// The project whose page the centre showed last, by its folder as the
   /// snapshot writes it; null when it showed anything else. Its page stands
-  /// over [centre] as an item's does (task 41).
+  /// over [centre] as a console does (task 41).
   final String? centreProject;
 
   /// The files open beside each row's console, by the row's key
@@ -1010,7 +994,6 @@ final class WindowLayout {
     DashboardSection centre, {
     String? job,
     String? terminal,
-    String? item,
     String? project,
   }) => copyWith(
     centre: centre,
@@ -1027,15 +1010,8 @@ final class WindowLayout {
             terminals.every((kept) => kept.id != terminal)
         ? centreThread
         : null,
-    centreItem: () => job == null && terminal == null && item != null
-        ? (trackerTabOf(item) == null ? null : item)
-        : null,
     centreProject: () =>
-        job == null &&
-            terminal == null &&
-            item == null &&
-            project != null &&
-            project.isNotEmpty
+        job == null && terminal == null && project != null && project.isNotEmpty
         ? project
         : null,
   );
@@ -1122,6 +1098,7 @@ final class WindowLayout {
             : drawer.filter,
         historyFull: said ? drawer.full : null,
         heldView: sessionPanes[key]?.heldView,
+        headerLines: sessionPanes[key]?.headerLines,
         epicsShown: sessionPanes[key]?.epicsShown ?? const {},
         workingFolded: sessionPanes[key]?.workingFolded ?? const {},
         doneFolded: sessionPanes[key]?.doneFolded ?? false,
@@ -1148,6 +1125,7 @@ final class WindowLayout {
         historyFilter: panes.historyFilter,
         historyFull: panes.historyFull,
         heldView: view,
+        headerLines: panes.headerLines,
         epicsShown: panes.epicsShown,
         workingFolded: panes.workingFolded,
         doneFolded: panes.doneFolded,
@@ -1159,6 +1137,18 @@ final class WindowLayout {
       ),
     );
   }
+
+  /// The most the plates at the top of the Conversation of the row [key]
+  /// take, in rows of the console's type, as the owner dragged the line
+  /// under them ([SessionPanes.headerLines], task 629); none for a row
+  /// where they did not.
+  int? headerLinesOf(String key) => sessionPanes[key]?.headerLines;
+
+  /// [lines] as that; none, as high as the plates need again.
+  WindowLayout withHeaderLinesOf(String key, int? lines) => _withPanes(
+    key,
+    (sessionPanes[key] ?? const SessionPanes()).withHeaderLines(lines),
+  );
 
   /// Whether [group] of the epic of [path] is open at the top of the
   /// Conversation of the row [key] ([SessionPanes.isEpicShown], task 567).
@@ -1228,6 +1218,7 @@ final class WindowLayout {
         historyFilter: panes.historyFilter,
         historyFull: panes.historyFull,
         heldView: panes.heldView,
+        headerLines: panes.headerLines,
         epicsShown: panes.epicsShown,
         workingFolded: panes.workingFolded,
         doneFolded: panes.doneFolded,
@@ -1679,22 +1670,25 @@ final class WindowLayout {
   }
 
   /// The file [path] of the row [key] closed. Shown, it leaves the one on
-  /// its left shown, the console when it was the first, or the first after
-  /// the items held, which stand beside the console (task 507). An item the
-  /// row's session holds stays held ([FileTabs.held]), its tab closed till it
-  /// is opened again or let go: task 238, requirement 8, «Пока сессия держит
-  /// пункт, закрытая вкладка сама не возвращается».
+  /// its left on the bar shown ([FileTabs.barOrder], as its cross does: the
+  /// review of task 623), the console when it was the first, or the first
+  /// after the items held, which stand beside the console (task 507). An
+  /// item the row's session holds stays held ([FileTabs.held]), its tab
+  /// closed till it is opened again or let go: task 238, requirement 8, «Пока
+  /// сессия держит пункт, закрытая вкладка сама не возвращается».
   WindowLayout withFileClosed(String key, String path) {
     final tabs = fileTabs[key];
     final at = tabs?.files.indexOf(path) ?? -1;
     if (tabs == null || at < 0) return this;
     final files = [...tabs.files]..removeAt(at);
     final held = tabs.held.contains(path);
+    final order = tabs.barOrder;
+    final place = order.indexOf(path);
     final shown = tabs.shown != path
         ? tabs.shown
-        : at == 0 || (tabs.held.contains(files[at - 1]) && !held)
+        : place == 0 || (tabs.held.contains(order[place - 1]) && !held)
         ? null
-        : files[at - 1];
+        : order[place - 1];
     return _withFileTabs(
       key,
       files.isEmpty && tabs.held.isEmpty
@@ -1762,19 +1756,18 @@ final class WindowLayout {
   /// of its own: «сейчас когда сессия береёт эпик/задачи, их вкладки
   /// открываются. пусть не открываются» (the owner, 2026-12-27, task 576).
   /// What was open stays open: its tab beside this console, held by another
-  /// row, or on an epic's page, the page of its own the centre stands on, and
-  /// the tab [read] on any other page. One no longer held leaves the row: its
+  /// row, and the tab [read] on a page. One no longer held leaves the row: its
   /// tab goes, and the console is shown if it was. One in [unsure], whose
   /// holder the window cannot judge yet, stays as it is held, open or closed,
   /// unless another row holds it now. A tab closed while held does not come
   /// back here: task 238, requirement 8.
   ///
-  /// One taken brings the tabs of its own page ([trackerPageKey]) beside it,
-  /// and that page goes, and its tab leaves an epic's page it stood on: an
-  /// item has one place. So does the tab [read] on a project's or a section's
-  /// page, the centre going with it; one not read stays there, and opens none
-  /// at the console. A tab [read] that [ItemRead.stays] is not taken off its
-  /// page. The tab shown stays shown. The same layout when nothing changes.
+  /// The tab [read] on a project's or a section's page leaves it once taken,
+  /// the centre going with it; the files read there stay. One not read opens
+  /// none at the console, and leaves a project's page by the window's word
+  /// (`TrackerHeldTabs`, task 623). A tab [read] that [ItemRead.stays] is not
+  /// taken off its page. The tab shown stays shown. The same layout when
+  /// nothing changes.
   ///
   /// Task 62 of the tracker: «если задач несколько, то все в порядке взятия
   /// в работу»; task 125, `docs/records/2026-12-05-tracker-tab-rework-design.md`,
@@ -1791,16 +1784,14 @@ final class WindowLayout {
     // The items open now where a session taking them brings them from, read
     // before any row changes: the order of the rows is no matter.
     final open = {
-      ?centreItem,
       ?leaves?.path,
-      for (final MapEntry(:key, value: tabs) in fileTabs.entries)
+      for (final tabs in fileTabs.values)
         for (final path in tabs.files)
-          if (trackerPageOf(key) != null || tabs.held.contains(path)) path,
+          if (tabs.held.contains(path)) path,
     };
     var layout = this;
     final fresh = <String>{};
     for (final key in {...fileTabs.keys, ...heldNow.keys}) {
-      if (trackerPageOf(key) != null) continue;
       final tabs = layout.fileTabs[key];
       final was = tabs?.held ?? const <String>[];
       final now = heldNow[key] ?? const <String>[];
@@ -1825,9 +1816,6 @@ final class WindowLayout {
           if (!was.contains(path)) path,
       ];
       fresh.addAll(come);
-      final pages = [
-        for (final path in come) ?layout.fileTabs[trackerPageKey(path)],
-      ];
       // The ones held open stand first, a tab closed while held staying
       // closed, and of those new the ones open already.
       final files = <String>{
@@ -1835,10 +1823,7 @@ final class WindowLayout {
           if (come.contains(path) && open.contains(path) ||
               (tabs?.files.contains(path) ?? false))
             path,
-        for (final path in [
-          ...?tabs?.files,
-          for (final page in pages) ...page.files,
-        ])
+        for (final path in tabs?.files ?? const <String>[])
           if (!let.contains(path)) path,
       };
       final shown = tabs?.shown;
@@ -1851,68 +1836,39 @@ final class WindowLayout {
                 shown: let.contains(shown) ? null : shown,
                 held: List.unmodifiable(held),
                 sources: Set.unmodifiable({
-                  for (final path in [
-                    ...?tabs?.sources,
-                    for (final page in pages) ...page.sources,
-                  ])
+                  for (final path in tabs?.sources ?? const <String>{})
                     if (!let.contains(path)) path,
                 }),
                 changes: Set.unmodifiable({
-                  for (final path in [
-                    ...?tabs?.changes,
-                    for (final page in pages) ...page.changes,
-                  ])
+                  for (final path in tabs?.changes ?? const <String>{})
                     if (!let.contains(path)) path,
                 }),
                 places: Map.unmodifiable({
-                  for (final MapEntry(:key, :value) in [
-                    ...?tabs?.places.entries,
-                    for (final page in pages) ...page.places.entries,
-                  ])
-                    if (!let.contains(key)) key: value,
+                  if (tabs != null)
+                    for (final MapEntry(:key, :value) in tabs.places.entries)
+                      if (!let.contains(key)) key: value,
                 }),
                 anchors: Map.unmodifiable({
-                  for (final MapEntry(:key, :value) in [
-                    ...?tabs?.anchors.entries,
-                    for (final page in pages) ...page.anchors.entries,
-                  ])
-                    if (!let.contains(key)) key: value,
+                  if (tabs != null)
+                    for (final MapEntry(:key, :value) in tabs.anchors.entries)
+                      if (!let.contains(key)) key: value,
                 }),
                 panels: Map.unmodifiable({
-                  for (final MapEntry(:key, :value) in [
-                    ...?tabs?.panels.entries,
-                    for (final page in pages) ...page.panels.entries,
-                  ])
-                    if (!let.contains(key)) key: value,
+                  if (tabs != null)
+                    for (final MapEntry(:key, :value) in tabs.panels.entries)
+                      if (!let.contains(key)) key: value,
                 }),
               ),
       );
     }
-    for (final path in fresh) {
-      layout = layout._withFileTabs(trackerPageKey(path), null);
-      for (final key in layout.fileTabs.keys.toList()) {
-        final reads = read?.key == key && read?.path == path;
-        if (reads ? leaves != null : trackerPageOf(key) != null) {
-          layout = layout.withFileClosed(key, path);
-        }
-      }
-    }
-    return layout;
+    return leaves != null && fresh.contains(leaves.path)
+        ? layout.withFileClosed(leaves.key, leaves.path)
+        : layout;
   }
-
-  /// The page of the tracker's item [path] closed, the tabs open on it
-  /// with it: task 238, requirement 9. Which page the centre shows then is
-  /// the window's to say.
-  WindowLayout withItemPageClosed(String path) =>
-      _withFileTabs(trackerPageKey(path), null);
 
   /// The tracker's tabs at the paths [moves] names, each from its old path
   /// to its new, in every row it is open in: a routine's from its number to
   /// its key (task 426). A tab at the new path already keeps its own.
-  ///
-  /// So does the item's own page, with the files open on it, and the centre
-  /// that showed it (the first review of task 426, finding 6): a page at the
-  /// old path would be one of an item gone, and close with its files.
   WindowLayout withTrackerTabsRenamed(Map<String, String> moves) {
     var next = this;
     for (final key in fileTabs.keys) {
@@ -1920,23 +1876,11 @@ final class WindowLayout {
         next = next.withFileRenamed(key, from, to);
       }
     }
-    for (final MapEntry(key: from, value: to) in moves.entries) {
-      if (trackerTabOf(from) == null || trackerTabOf(to) == null) continue;
-      final page = trackerPageKey(from), onto = trackerPageKey(to);
-      if (next.fileTabs[page] case final tabs?) {
-        next = next._withFileTabs(page, null);
-        if (!next.fileTabs.containsKey(onto)) {
-          next = next._withFileTabs(onto, tabs);
-        }
-      }
-      if (next.centreItem == from) next = next.showing(next.centre, item: to);
-    }
     return next;
   }
 
   /// The tracker's tab [path] moved from the row or page [from] to [to],
-  /// last there, not shown: a task gone to another epic (task 125). The
-  /// same layout when [from] has no such tab.
+  /// last there, not shown. The same layout when [from] has no such tab.
   WindowLayout withTrackerTabMoved(String from, String path, String to) {
     if (!(fileTabs[from]?.files.contains(path) ?? false)) return this;
     final layout = withFileClosed(from, path);
@@ -1959,9 +1903,8 @@ final class WindowLayout {
 
   /// The tracker's tabs of the row [from] gone to the places [moves] names
   /// for them, by path, as [withTrackerTabMoved] moves one: last there, a
-  /// tab there already not doubled. One whose place is its item's own page
-  /// leaves only: that page's first tab is its own. The tab [shown], if it
-  /// moved, is shown at its place, its own page on its own tab. Task 234:
+  /// tab there already not doubled. The tab [shown], if it moved, is shown at
+  /// its place. Task 234:
   /// the tabs of a row that left the window, and the centre's with them,
   /// in one change.
   WindowLayout withTrackerTabsLeft(
@@ -1971,15 +1914,10 @@ final class WindowLayout {
   }) {
     var layout = this;
     for (final MapEntry(key: path, value: to) in moves.entries) {
-      layout = trackerPageOf(to) == path
-          ? layout.withFileClosed(from, path)
-          : layout.withTrackerTabMoved(from, path, to);
+      layout = layout.withTrackerTabMoved(from, path, to);
     }
     if (moves[shown] case final to? when shown != null) {
-      layout = layout.withFileShown(
-        to,
-        trackerPageOf(to) == shown ? null : shown,
-      );
+      layout = layout.withFileShown(to, shown);
     }
     return layout;
   }
@@ -2322,7 +2260,6 @@ final class WindowLayout {
     String? Function()? centreJob,
     String? Function()? centreTerminal,
     KeptThread? Function()? centreThread,
-    String? Function()? centreItem,
     String? Function()? centreProject,
     List<KeptTerminal>? terminals,
     List<String>? unmarkedLaunches,
@@ -2381,7 +2318,6 @@ final class WindowLayout {
           ? this.centreTerminal
           : centreTerminal(),
       centreThread: centreThread == null ? this.centreThread : centreThread(),
-      centreItem: centreItem == null ? this.centreItem : centreItem(),
       centreProject: centreProject == null
           ? this.centreProject
           : centreProject(),
@@ -2445,7 +2381,6 @@ final class WindowLayout {
     'centre_terminal': ?centreTerminal,
     if (centreThread case (:final folder, :final thread))
       'centre_thread': {'folder': folder, 'thread': thread},
-    'centre_item': ?centreItem,
     'centre_project': ?centreProject,
     if (terminals.isNotEmpty)
       'terminals': [
@@ -2582,11 +2517,12 @@ final class WindowLayout {
 
   /// What the memory held, or nothing when it held nothing this build can
   /// read. Never throws: a window that cannot come up because of what it wrote
-  /// last time has no way to be told otherwise.
-  static WindowLayout? decode(String? text) {
+  /// last time has no way to be told otherwise. A folder in it is written from
+  /// [home] ([withItemPages]).
+  static WindowLayout? decode(String? text, {String home = ''}) {
     if (text == null || text.isEmpty) return null;
     try {
-      return fromJson(jsonDecode(text));
+      return fromJson(jsonDecode(text), home: home);
     } on FormatException {
       return null;
     }
@@ -2603,7 +2539,7 @@ final class WindowLayout {
   /// kept of the console's panel, its width, is not read. A page or a tab
   /// this build has not — the World's, which left for an app of its own (task
   /// 557) — reads as Overview and as Health.
-  static WindowLayout? fromJson(Object? value) {
+  static WindowLayout? fromJson(Object? value, {String home = ''}) {
     if (value is! Map) return null;
     final placed = <CompactBlockKind>{};
     List<CompactBlockKind> blocks(Object? names) {
@@ -2734,6 +2670,14 @@ final class WindowLayout {
         (folder: folder, thread: thread),
       _ => null,
     };
+    final overSection =
+        centreJob == null && storedTerminal == null && centreThread == null;
+    // The item whose own page a build before task 623 showed; the page of
+    // its project is in the centre now, on the item's tab.
+    final centreItem = switch (value['centre_item']) {
+      final String item when overSection && trackerTabOf(item) != null => item,
+      _ => null,
+    };
     final arranged = arrangedBlocks(left, tabs);
     final values =
         WindowValues.fromJson(value['window_values']) ?? const WindowValues();
@@ -2748,7 +2692,12 @@ final class WindowLayout {
       guestUnder: guestUnderFromJson(value['guest_under']),
       changesAt: null,
       sessionHeading: SessionHeading.fromJson(value['session_heading']),
-      fileTabs: fileTabsFromJson(value['file_tabs']),
+      fileTabs: withItemPages(
+        fileTabsFromJson(value['file_tabs']),
+        value['file_tabs'],
+        home: home,
+        centre: centreItem,
+      ),
       historyDrawer: HistoryDrawerPlace.fromJson(value['history_drawer']),
       sessionPanes: sessionPanesFromJson(value['session_panes']),
       drawerColours: drawerColoursFromJson(value['drawer_colours']),
@@ -2792,25 +2741,13 @@ final class WindowLayout {
           ? storedTerminal as String
           : null,
       centreThread: centreThread,
-      // An item's page under nothing else; a path of another shape is
-      // someone else's file.
-      centreItem: switch (value['centre_item']) {
-        final String item
-            when centreJob == null &&
-                storedTerminal == null &&
-                centreThread == null &&
-                trackerTabOf(item) != null =>
-          item,
-        _ => null,
-      },
-      // A project's page under nothing else, an item's page included.
-      centreProject: switch ((value['centre_project'], value['centre_item'])) {
-        (final String folder, final item)
-            when folder.isNotEmpty &&
-                centreJob == null &&
-                storedTerminal == null &&
-                centreThread == null &&
-                (item is! String || trackerTabOf(item) == null) =>
+      // A project's page under nothing else.
+      centreProject: switch ((centreItem, value['centre_project'])) {
+        (final item?, _) => formatHomePath(
+          trackerTabOf(item)!.project,
+          home: home,
+        ),
+        (_, final String folder) when folder.isNotEmpty && overSection =>
           folder,
         _ => null,
       },

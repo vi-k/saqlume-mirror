@@ -28,6 +28,9 @@ enum MCPFrame {
     static let invalidRequest = -32600
     static let methodNotFound = -32601
     static let invalidParams = -32602
+    static let internalError = -32603
+    /// MCP's own, for `resources/read`.
+    static let resourceNotFound = -32002
 
     static func read(_ line: Data) throws(MCPLineError) -> MCPMessage {
         guard let value = try? decoder.decode(JSONValue.self, from: line) else {

@@ -28,8 +28,7 @@ import 'package:saqlume/console/project_history.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/session_end_card.dart' show SessionEndCard;
 import 'package:saqlume/console/session_heading.dart';
-import 'package:saqlume/console/session_words.dart'
-    show SessionStatusLine, heldTaskWords;
+import 'package:saqlume/console/session_words.dart' show SessionStatusLine;
 import 'package:saqlume/console/shell_terminal.dart';
 import 'package:saqlume/console/shell_view.dart';
 import 'package:saqlume/core/ipc/routine_calls.dart';
@@ -64,19 +63,13 @@ import 'package:saqlume/project/git_presence.dart';
 import 'package:saqlume/project/git_watch.dart';
 import 'package:saqlume/shared/charts/machine_lanes.dart' show thermalFairWords;
 import 'package:saqlume/shared/charts/metric_chart.dart';
+import 'package:saqlume/tracker/tracker_analytics_view.dart';
 import 'package:saqlume/tracker/tracker_board.dart';
 import 'package:saqlume/tracker/tracker_model.dart'
-    show
-        TrackerMode,
-        TrackerNumber,
-        trackerNewTabPath,
-        trackerPageKey,
-        trackerTabPath;
+    show TrackerMode, TrackerNumber, trackerNewTabPath, trackerTabPath;
 import 'package:saqlume/tracker/tracker_new_view.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
 import 'package:saqlume/tracker/tracker_push.dart';
-import 'package:saqlume/tracker/tracker_row_parts.dart'
-    show trackerRoutineColour;
 import 'package:saqlume/tracker/tracker_saving.dart';
 import 'package:saqlume/tracker/tracker_saving_git.dart';
 import 'package:saqlume/tracker/tracker_saving_note.dart';
@@ -475,7 +468,7 @@ void main() {
 
     // Task 62 of the tracker: «показывать её вкладкой на ряду с консолью,
     // сразу справа от неё. без крестика»; let go, it leaves the console, and
-    // the owner on it goes with it to its own page (task 125: «если активна
+    // the owner on it goes with it to its project's page (tasks 125 and 623: «если активна
     // вкладка Задачи и сессия закрывает задачу, то уходит выделение сессии,
     // а в центре остаётся страница с одной этой задачей»; the tab no longer
     // closes with the session: «при завершении сессией задачи вкладка
@@ -483,13 +476,26 @@ void main() {
     group("a session's task", () {
       late String project;
       late String task;
+      late String page;
       const job = 'job:aaaa0001';
 
       setUp(() {
         project = room.resolveSymbolicLinksSync();
         Directory('$project/.tracker').createSync();
         task = trackerTabPath(project, TrackerNumber(13));
+        page = projectPageKey(project);
       });
+
+      /// The project's page in the centre, on the task's tab.
+      WindowLayout reading() => WindowLayout.initial
+          .showing(DashboardSection.overview, project: project)
+          .withFileOpened(page, task);
+
+      /// The tab shown of the project's page, while it is in the centre.
+      String? read(WindowCase opened) =>
+          opened.controller.centreProject == project
+          ? opened.window.layout.fileTabs[page]?.shown
+          : null;
 
       Map<String, Object?> listOf(
         int revision, {
@@ -632,12 +638,12 @@ void main() {
         expect(opened.window.trackerHere.value, isEmpty);
         // The console was shown, and stays.
         expect(opened.controller.centreJob, 'aaaa0001');
-        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.centreProject, isNull);
         await opened.consoles.conductor.releaseAll();
       });
 
       testWidgets('let go while the owner is on it: the centre goes to its '
-          'own page', (tester) async {
+          "project's page", (tester) async {
         final opened = await openOn(
           tester,
           WindowLayout.initial.showing(
@@ -654,43 +660,40 @@ void main() {
         helper.publish(snapshot(2, later(5)));
         await tester.pumpAndSettle();
         expect(opened.window.layout.fileTabs[job], isNull);
-        expect(opened.controller.centreItem, task);
+        expect(read(opened), task);
         expect(opened.controller.centreJob, isNull);
-        expect(opened.window.layout.centreItem, task);
+        expect(opened.window.layout.centreProject, project);
         expect(opened.window.trackerHere.value, {task});
-        expect(opened.window.trackerShown.value, task, reason: 'its page');
+        expect(opened.window.trackerShown.value, task, reason: 'on the page');
 
         // The session gone, the page stays.
         helper.publish(snapshot(2, later(120))..['agents'] = <Object?>[]);
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, task);
+        expect(read(opened), task);
         await opened.consoles.conductor.releaseAll();
       });
 
-      testWidgets("taken while its page is shown: the centre goes to the "
-          "session's console, on its tab, its files beside it", (tester) async {
+      testWidgets("taken while it is read in its project: the centre goes to "
+          "the session's console, on its tab, the files stay", (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
         final opened = await openOn(
           tester,
-          WindowLayout.initial
-              .showing(DashboardSection.overview, item: task)
-              .withFileOpened(trackerPageKey(task), notes)
-              .withFileShown(trackerPageKey(task), null),
+          reading().withFileOpened(page, notes).withFileShown(page, task),
         );
-        expect(opened.controller.centreItem, task);
+        expect(read(opened), task);
         expect(opened.window.trackerHere.value, {task});
 
         helper.reply('tracker_list', listOf(2, holder: 'claude conv-1'));
         helper.publish(snapshot(2, later(5)));
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.centreProject, isNull);
         expect(opened.controller.centreJob, 'aaaa0001');
         expect(
           opened.window.layout.fileTabs[job],
-          FileTabs(files: [task, notes], shown: task, held: [task]),
+          FileTabs(files: [task], shown: task, held: [task]),
         );
-        expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
+        expect(opened.window.layout.fileTabs[page], FileTabs(files: [notes]));
         // On its tab, not on the Conversation: the window follows the item
         // as a link does, not as a press (task 238, requirement 10).
         expect(opened.window.layout.historyDrawerOf(job).full, isFalse);
@@ -794,80 +797,64 @@ void main() {
         await opened.consoles.conductor.releaseAll();
       });
 
-      // Task 238, requirement 9: «Страница вместе с открытыми на ней
-      // вкладками уходит из стека Ctrl-Tab. Центр показывает то, что было
-      // перед ней в стеке ... Нажатие на пункт открывает её снова и снова
-      // ставит в стек».
-      testWidgets("its page closed leaves Control-Tab's round with its tabs, "
+      testWidgets("its tab closed in its project leaves Control-Tab's round, "
           'and a press brings it back', (tester) async {
-        final notes = '${room.path}/notes.md';
-        File(notes).writeAsStringSync('# Notes\n');
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial
-              .showing(DashboardSection.overview, item: task)
-              .withFileOpened(trackerPageKey(task), notes)
-              .withFileShown(trackerPageKey(task), null),
+        final opened = await openOn(tester, reading());
+        await tester.tap(
+          find.descendant(
+            of: find
+                .ancestor(
+                  of: find.descendant(
+                    of: find.byType(FileTabsBar),
+                    matching: find.text('#13'),
+                  ),
+                  matching: find.byType(InkWell),
+                )
+                .first,
+            matching: find.byType(BlockAction),
+          ),
+          kind: PointerDeviceKind.mouse,
         );
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreProject, project);
+        expect(opened.window.layout.fileTabs[page], isNull);
         await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
         await tester.pumpAndSettle();
         await controlTab(tester);
-        expect(opened.controller.centreItem, task);
+        expect(opened.controller.centreProject, project, reason: 'its page');
+        expect(read(opened), isNull);
 
-        final close = find.descendant(
-          of: find.byKey(const ValueKey('file-tab-page')),
-          matching: find.byType(BlockAction),
-        );
-        await tester.tap(close, kind: PointerDeviceKind.mouse);
+        await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, isNull);
-        expect(opened.controller.centreJob, 'aaaa0001', reason: 'before it');
-        expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
-        // The session's Conversation, its other tab (task 293), not the page.
-        await controlTab(tester);
-        expect(opened.controller.centreItem, isNull);
-        expect(opened.window.layout.historyDrawerOf('job:aaaa0001').full, true);
-
         await hostAsks(tester, 'openItem', {'item': task});
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, task);
-        expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
+        expect(read(opened), task);
         await controlTab(tester);
-        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.centreJob, 'aaaa0001');
         await controlTab(tester);
-        expect(opened.controller.centreItem, task);
-
-        // Alone in the round, closed: Overview.
+        expect(read(opened), task);
         await opened.consoles.conductor.releaseAll();
-        await tester.pumpAndSettle();
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-      // The review of task 293: a press opens the page itself, but the
-      // file left over it was shown for a moment, and went into the round.
-      testWidgets("its page opened over a file left on it: Control-Tab goes "
-          'back where the press came from', (tester) async {
+      // The review of task 293: a press opens the item itself, but the file
+      // the page was left on was shown for a moment, and went into the round.
+      testWidgets("opened over a file its project's page was left on: "
+          'Control-Tab goes back where the press came from', (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
         final opened = await openOn(
           tester,
           WindowLayout.initial
               .showing(DashboardSection.overview, job: 'aaaa0001')
-              .withFileOpened(trackerPageKey(task), notes),
-        );
-        expect(
-          opened.window.layout.fileTabs[trackerPageKey(task)]?.shown,
-          notes,
+              .withFileOpened(page, notes),
         );
         await hostAsks(tester, 'openItem', {'item': task});
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, task);
-        expect(
-          opened.window.layout.fileTabs[trackerPageKey(task)]?.shown,
-          isNull,
-        );
+        expect(read(opened), task);
+        expect(opened.window.layout.fileTabs[page]?.files, [notes, task]);
 
         await controlTab(tester);
-        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.centreProject, isNull);
         expect(opened.controller.centreJob, 'aaaa0001');
         await opened.consoles.conductor.releaseAll();
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -921,68 +908,69 @@ void main() {
         await opened.consoles.conductor.releaseAll();
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-      testWidgets("its page closed with nothing before it: Overview", (
-        tester,
-      ) async {
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.settings, item: task),
+      testWidgets("its tab closed with none on its left: the tab of the "
+          "project's own shown last", (tester) async {
+        final opened = await openOn(tester, reading());
+        opened.window.changeProjectPage(
+          project,
+          (page) => page.copyWith(tab: ProjectPageTab.analytics),
         );
-        expect(opened.controller.centreItem, task);
+        await tester.pumpAndSettle();
+        expect(read(opened), task);
         await tester.tap(
           find.descendant(
-            of: find.byKey(const ValueKey('file-tab-page')),
+            of: find
+                .ancestor(
+                  of: find.descendant(
+                    of: find.byType(FileTabsBar),
+                    matching: find.text('#13'),
+                  ),
+                  matching: find.byType(InkWell),
+                )
+                .first,
             matching: find.byType(BlockAction),
           ),
           kind: PointerDeviceKind.mouse,
         );
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, isNull);
-        expect(opened.controller.section, DashboardSection.overview);
+        expect(opened.controller.centreProject, project);
+        expect(read(opened), isNull);
+        expect(find.byType(TrackerAnalyticsView), findsOneWidget);
       });
 
       // Task 166: «нужен общий стек и для сессий, и для задач». The task's
       // page is a stop of Control-Tab as the console is, and comes back on
       // the tab it showed.
-      testWidgets("Control-Tab goes between the task's page and a session's "
+      testWidgets("Control-Tab goes between the project's page and a session's "
           'console, the page on its file', (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
         final opened = await openOn(
           tester,
-          WindowLayout.initial
-              .showing(DashboardSection.overview, item: task)
-              .withFileOpened(trackerPageKey(task), notes),
+          reading().withFileOpened(page, notes),
         );
-        expect(opened.controller.centreItem, task);
+        expect(read(opened), notes);
         await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
         await tester.pumpAndSettle();
         expect(opened.controller.centreJob, 'aaaa0001');
 
         await controlTab(tester);
-        expect(opened.controller.centreItem, task);
+        expect(read(opened), notes, reason: 'the tab it showed');
         expect(opened.controller.centreJob, isNull);
-        expect(
-          opened.window.layout.fileTabs[trackerPageKey(task)]?.shown,
-          notes,
-          reason: 'the tab it showed',
-        );
         await controlTab(tester);
         expect(opened.controller.centreJob, 'aaaa0001');
-        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.centreProject, isNull);
         await opened.consoles.conductor.releaseAll();
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-      // Task 166, the owner at its trial: «задачи небесными, сессии своим
-      // цветом, значок реальный из панели».
-      testWidgets("Control-Tab's list writes the task in a task's sky and "
-          "the session in its section's colour, with the panel's mark", (
+      // Task 166, the owner at its trial: «сессии своим цветом, значок
+      // реальный из панели»; a task no session holds is a tab of its
+      // project's page there as in the bar (task 623).
+      testWidgets("Control-Tab's list names the task as a tab of its project "
+          "and the session in its section's colour, with the panel's mark", (
         tester,
       ) async {
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
+        final opened = await openOn(tester, reading());
         await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
         await tester.pumpAndSettle();
 
@@ -999,16 +987,18 @@ void main() {
         final list = tester.widget<StopSwitcher>(find.byType(StopSwitcher));
         final context = tester.element(find.byType(StopSwitcher));
         final brightness = Theme.of(context).brightness;
-        // A row on each tab (task 293): the console's, the page, the
-        // Conversation never shown last, each tab named as its bar names it.
-        final [session, page, conversation] = list.rows;
+        // A row on each tab (task 293): the console's, the task's, then
+        // those never shown, each tab named as its bar names it.
+        final [session, shown, ...] = list.rows;
+        final conversation = list.rows.singleWhere(
+          (row) => row.tab == AppLocalizations.of(context)!.viewHistory,
+        );
         final words = AppLocalizations.of(context)!;
         expect(session.tab, words.fileTabConsole);
-        expect(page.tab, isNull);
+        expect(shown.name, project.split('/').last);
+        expect(shown.tab, startsWith('#13'));
+        expect((shown.sign as AgentMark).sign, AgentSign.folder);
         expect(conversation.name, session.name);
-        expect(conversation.tab, words.viewHistory);
-        expect(page.name, startsWith('#13'));
-        expect(page.colour, heldTaskWords(brightness));
         expect(session.colour, sessionNameColour(context, 'conv-1'));
         // The working cup in the colour of work, as the session's row in
         // the Agents block wears it; the list drew a grey cup for every
@@ -1017,51 +1007,15 @@ void main() {
         expect(mark.sign, AgentSign.cup);
         expect(mark.color, markMoving(brightness));
         // The name is written in its colour.
-        final name = tester.widget<Text>(
-          find.descendant(
-            of: find.byType(StopSwitcher),
-            matching: find.text(page.name),
-          ),
-        );
-        expect(name.style?.color, heldTaskWords(brightness));
-        await tester.sendKeyUpEvent(
-          LogicalKeyboardKey.controlLeft,
-          platform: 'macos',
-        );
-        await tester.pump();
-        await opened.consoles.conductor.releaseAll();
-      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
-
-      // A periodic task wears its violet alarm clock where a task wears its
-      // kind (task 324): in Control-Tab's list.
-      testWidgets("Control-Tab's list wears a periodic task's alarm clock", (
-        tester,
-      ) async {
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-          routine: true,
-        );
-        await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
-        await tester.pumpAndSettle();
-
-        await tester.sendKeyDownEvent(
-          LogicalKeyboardKey.controlLeft,
-          platform: 'macos',
-        );
-        await tester.sendKeyDownEvent(
-          LogicalKeyboardKey.tab,
-          platform: 'macos',
-        );
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.tab, platform: 'macos');
-        await tester.pump(const Duration(milliseconds: 250));
-        final list = tester.widget<StopSwitcher>(find.byType(StopSwitcher));
-        final context = tester.element(find.byType(StopSwitcher));
-        final page = list.rows.singleWhere((row) => row.name.startsWith('#13'));
-        final mark = page.sign as AgentMark;
-        // A repeating one's arrows (task 393).
-        expect(mark.sign, AgentSign.repeat);
-        expect(mark.color, trackerRoutineColour(Theme.of(context).brightness));
+        final name = tester
+            .widgetList<Text>(
+              find.descendant(
+                of: find.byType(StopSwitcher),
+                matching: find.text(session.name),
+              ),
+            )
+            .first;
+        expect(name.style?.color, session.colour);
         await tester.sendKeyUpEvent(
           LogicalKeyboardKey.controlLeft,
           platform: 'macos',
@@ -1156,12 +1110,9 @@ void main() {
         await opened.consoles.conductor.releaseAll();
       });
 
-      testWidgets("taken by a session, the task's page leaves Control-Tab's "
-          'round: its place is the console', (tester) async {
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
+      testWidgets("taken by a session, the task's tab in its project leaves "
+          "Control-Tab's round: its place is the console", (tester) async {
+        final opened = await openOn(tester, reading());
         await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
         await tester.pumpAndSettle();
 
@@ -1170,21 +1121,19 @@ void main() {
         await tester.pumpAndSettle();
         expect(opened.window.layout.fileTabs[job]?.held, [task]);
 
+        expect(opened.window.layout.fileTabs[page], isNull);
         await controlTab(tester);
         expect(opened.controller.centreJob, 'aaaa0001');
-        expect(opened.controller.centreItem, isNull);
+        expect(opened.controller.centreProject, isNull);
         await opened.consoles.conductor.releaseAll();
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // The review of task 166: taken and let go while the centre stood
-      // elsewhere, the task's page came back to the round unshown. Its
-      // place went to the console, and it comes back the way it left: shown.
+      // elsewhere, the task came back to the round unshown. Its place went
+      // to the console, and it comes back the way it left: shown.
       testWidgets("a task taken and let go out of sight is back in "
-          "Control-Tab's round only once its page is shown", (tester) async {
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
+          "Control-Tab's round only once it is shown", (tester) async {
+        final opened = await openOn(tester, reading());
         await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
         await tester.pumpAndSettle();
         opened.controller.openSection(DashboardSection.settings);
@@ -1212,9 +1161,9 @@ void main() {
         final names = [
           for (final row
               in tester.widget<StopSwitcher>(find.byType(StopSwitcher)).rows)
-            row.name,
+            row.tab,
         ];
-        expect(names.where((name) => name.startsWith('#13')), isEmpty);
+        expect(names.nonNulls.where((name) => name.startsWith('#13')), isEmpty);
         await tester.sendKeyUpEvent(
           LogicalKeyboardKey.controlLeft,
           platform: 'macos',
@@ -1223,194 +1172,136 @@ void main() {
         await opened.consoles.conductor.releaseAll();
       }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-      // Task 270: the page of a task deleted goes, as its tab over a
-      // console closes ([closeGoneTrackerTabs]), and the centre shows what
-      // was before it.
-      testWidgets('its page closes once the task is deleted', (tester) async {
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
-        expect(opened.controller.centreItem, task);
+      // Task 270: the tab of a task deleted closes in its project as over a
+      // console ([closeGoneTrackerTabs]), and leaves shown what its cross
+      // does: the tab on its left on the bar, where the files stand after
+      // the items whatever was opened first (the review of task 623).
+      for (final (what, others, left) in [
+        ('alone', const <String>[], null),
+        ('a file opened before it', const ['notes'], null),
+        ('an item and a file opened before it', const ['12', 'notes'], '12'),
+      ]) {
+        testWidgets('its tab in its project closes once the task is deleted, '
+            '$what: ${left == null ? "the project's own" : 'the item'} '
+            'shown', (tester) async {
+          final notes = '${room.path}/notes.md';
+          File(notes).writeAsStringSync('# Notes\n');
+          String tab(String name) => name == 'notes'
+              ? notes
+              : trackerTabPath(project, TrackerNumber(int.parse(name)));
+          var layout = WindowLayout.initial.showing(
+            DashboardSection.overview,
+            project: project,
+          );
+          for (final other in others) {
+            layout = layout.withFileOpened(page, tab(other));
+          }
+          final opened = await openOn(
+            tester,
+            layout.withFileOpened(page, task),
+          );
+          expect(read(opened), task);
 
-        helper.reply('tracker_list', listOf(2)..['items'] = const <Object?>[]);
-        helper.publish(snapshot(2, later(5)));
-        await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, isNull);
-        expect(opened.controller.section, DashboardSection.overview);
-        expect(opened.window.layout.centreItem, isNull);
-        await opened.consoles.conductor.releaseAll();
-      });
+          final list = listOf(2);
+          final item = (list['items']! as List).single as Map<String, Object?>;
+          helper.reply(
+            'tracker_list',
+            list
+              ..['items'] = [
+                {...item, 'number': 12, 'folder': '12-task'},
+              ],
+          );
+          helper.publish(snapshot(2, later(5)));
+          await tester.pumpAndSettle();
+          expect(opened.controller.centreProject, project);
+          expect(
+            opened.window.layout.fileTabs[page],
+            others.isEmpty
+                ? null
+                : FileTabs(
+                    files: [for (final other in others) tab(other)],
+                    shown: left == null ? null : tab(left),
+                  ),
+          );
+          await opened.consoles.conductor.releaseAll();
+        });
+      }
 
-      // Task 270: a new item's words on the page keep it: its first tab's
-      // close asks before it drops them, and here no one is asked.
-      testWidgets("its page with a new item's words stays once the task is "
+      // Task 270: a new item's words beside it outlive it.
+      testWidgets("a new item's words beside it stay once the task is "
           'deleted', (tester) async {
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
+        final opened = await openOn(tester, reading());
         final tracker = tester
             .widget<FileTabsBar>(find.byType(FileTabsBar))
             .tracker!;
         final draft = trackerNewTabPath(project, tracker.newDraftId());
-        opened.window.openFileTab(trackerPageKey(task), draft);
+        opened.window.openFileTab(page, draft);
         await tester.pumpAndSettle();
         tracker.keepNewDraft(draft, title: 'Pay by card', body: '');
 
         helper.reply('tracker_list', listOf(2)..['items'] = const <Object?>[]);
         helper.publish(snapshot(2, later(5)));
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, task);
+        expect(opened.window.layout.fileTabs[page]?.files, [draft]);
+        expect(read(opened), draft);
         expect(tracker.newDraft(draft)?.title, 'Pay by card');
         await opened.consoles.conductor.releaseAll();
       });
 
-      // Task 270: one gone into the archive keeps its page, which shows it
+      // Task 270: one gone into the archive keeps its tab, which shows it
       // from there, and so does one the list is without while the archive
       // of its version is not read whole yet.
-      testWidgets('its page stays once the task goes into the archive', (
+      testWidgets('its tab stays once the task goes into the archive', (
         tester,
       ) async {
         archiveHas13(const {'v2'});
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
-        expect(opened.controller.centreItem, task);
+        final opened = await openOn(tester, reading());
+        expect(read(opened), task);
 
         helper.hold('tracker_archive');
         helper.reply('tracker_list', archived(2, 'v2'));
         helper.publish(snapshot(2, later(5)));
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, task, reason: 'not read yet');
+        expect(read(opened), task, reason: 'not read yet');
 
         helper.letGo('tracker_archive');
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, task, reason: 'in the archive');
+        expect(read(opened), task, reason: 'in the archive');
         await opened.consoles.conductor.releaseAll();
       });
 
       // Task 270: deleted from the archive, as its own page's bin does
-      // (task 157), the page goes too.
-      testWidgets('its page closes once the task is let out of the archive', (
+      // (task 157), the tab goes too.
+      testWidgets('its tab closes once the task is let out of the archive', (
         tester,
       ) async {
         archiveHas13(const {'v2'});
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
+        final opened = await openOn(tester, reading());
         helper.reply('tracker_list', archived(2, 'v2'));
         helper.publish(snapshot(2, later(5)));
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, task);
+        expect(read(opened), task);
 
         helper.reply('tracker_list', archived(3, 'v3'));
         helper.publish(snapshot(3, later(10)));
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, isNull);
-        expect(opened.controller.section, DashboardSection.overview);
+        expect(opened.controller.centreProject, project);
+        expect(opened.window.layout.fileTabs[page], isNull);
         await opened.consoles.conductor.releaseAll();
       });
-
-      testWidgets("a task of a project with no tracker left is no stop of "
-          'Control-Tab', (tester) async {
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
-        await hostAsks(tester, 'openConsole', {'job': 'aaaa0001'});
-        await tester.pumpAndSettle();
-        Directory('$project/.tracker').deleteSync();
-        helper.reply('tracker_list', listOf(2)..['exists'] = false);
-        helper.publish(snapshot(2, later(5)));
-        await tester.pumpAndSettle();
-
-        await controlTab(tester);
-        expect(opened.controller.centreJob, 'aaaa0001');
-        expect(opened.controller.centreItem, isNull);
-        await opened.consoles.conductor.releaseAll();
-      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
       // The review of task 125: a codex conversation no terminal of the
       // window runs takes the task. The centre does not resume it to follow
       // the task: a resume is a press's to start; and the conductor telling
       // of a terminal it opens does not send the centre after it again.
+      // Requirement 3 of task 576: «Консоли сессии в окне нет — центр
+      // остаётся, где был».
       testWidgets('taken by a codex conversation the window runs no terminal '
-          'of: the centre stays, nothing resumed', (tester) async {
+          'of: it stays while it is read, nothing resumed', (tester) async {
         const thread = '01a163dc-9f7e-7c63-b187-b82275ddc239';
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial.showing(DashboardSection.overview, item: task),
-        );
+        final opened = await openOn(tester, reading());
         final conductor = opened.consoles.conductor;
-        expect(conductor.shellTerminals, isEmpty);
-        expect(opened.controller.centreItem, task);
-
-        helper.reply('tracker_list', listOf(2, holder: 'codex $thread'));
-        helper.publish({
-          ...snapshot(2, later(5)),
-          'agents': [
-            agentSessionJson(
-              id: 'external',
-              name: 'outside',
-              vendor: 'codex',
-              threadId: thread,
-              cwd: project,
-              tty: '/dev/ttys055',
-            ),
-          ],
-        });
-        await tester.pumpAndSettle();
-        expect(
-          opened.window.layout.fileTabs['thread:$thread']?.held,
-          contains(task),
-        );
-        expect(conductor.shellTerminals, isEmpty);
-        expect(opened.controller.centreItem, task);
-        await conductor.releaseAll();
-      });
-
-      // The review of task 576, finding 3: read on its epic's page, the task
-      // left the screen for a conversation the centre does not go to.
-      // Requirement 3: «Консоли сессии в окне нет — центр остаётся, где
-      // был».
-      testWidgets("read on its epic's page and taken by a codex conversation "
-          'the window runs no terminal of: it stays while it is read', (
-        tester,
-      ) async {
-        const thread = '01a163dc-9f7e-7c63-b187-b82275ddc239';
-        final epic = trackerTabPath(project, TrackerNumber(10));
-        final page = trackerPageKey(epic);
-        final opened = await openOn(
-          tester,
-          WindowLayout.initial
-              .showing(DashboardSection.overview, item: epic)
-              .withFileOpened(page, task),
-        );
-        Map<String, Object?> inEpic(int revision, {String? holder}) {
-          final list = listOf(revision, holder: holder);
-          final item = (list['items']! as List).single as Map<String, Object?>;
-          return list
-            ..['items'] = [
-              {
-                ...item,
-                'number': 10,
-                'folder': '10-epic',
-                'is_epic': true,
-                'title': 'Epic',
-                'status': 'open',
-                'session': null,
-              },
-              {...item, 'epic': 10, 'folder': '10-epic/13-task'},
-            ];
-        }
-
-        helper.reply('tracker_list', inEpic(2));
-        helper.publish(snapshot(2, later(5)));
-        await tester.pumpAndSettle();
-        expect(opened.window.layout.fileTabs[page]?.shown, task);
+        expect(read(opened), task);
 
         final outside = {
           'agents': [
@@ -1424,26 +1315,30 @@ void main() {
             ),
           ],
         };
-        helper.reply('tracker_list', inEpic(3, holder: 'codex $thread'));
-        for (final seconds in [10, 15]) {
-          helper.publish({...snapshot(3, later(seconds)), ...outside});
+        helper.reply('tracker_list', listOf(2, holder: 'codex $thread'));
+        for (final seconds in [5, 10]) {
+          helper.publish({...snapshot(2, later(seconds)), ...outside});
           await tester.pumpAndSettle();
           expect(
             opened.window.layout.fileTabs['thread:$thread']?.held,
             contains(task),
           );
-          expect(opened.controller.centreItem, epic);
-          expect(opened.window.layout.fileTabs[page]?.shown, task);
+          expect(conductor.shellTerminals, isEmpty);
+          expect(read(opened), task);
         }
 
-        // Read no longer, it goes to its one place, open there.
+        // Read no longer, it leaves for its one place, opened there by the
+        // owner alone (task 576).
         opened.window.showFileTab(page, null);
-        helper.publish({...snapshot(3, later(20)), ...outside});
+        helper.publish({...snapshot(2, later(20)), ...outside});
         await tester.pumpAndSettle();
         expect(opened.window.layout.fileTabs[page], isNull);
-        expect(opened.window.layout.fileTabs['thread:$thread']?.files, [task]);
-        expect(opened.controller.centreItem, epic);
-        await opened.consoles.conductor.releaseAll();
+        expect(
+          opened.window.layout.fileTabs['thread:$thread'],
+          FileTabs(files: const [], held: [task]),
+        );
+        expect(opened.controller.centreProject, project);
+        await conductor.releaseAll();
       });
 
       // The review of task 576, finding 1: an item made on the project's
@@ -1451,7 +1346,6 @@ void main() {
       // centre with no tab at its console.
       testWidgets("read on the project's page: the centre goes with it to the "
           "console of the session that took it", (tester) async {
-        final page = projectPageKey(project);
         final opened = await openOn(
           tester,
           WindowLayout.initial.withFileOpened(page, task),
@@ -1473,10 +1367,10 @@ void main() {
       });
 
       // Made there, sent to a session and left for elsewhere, it opens no
-      // tab by itself: «пусть не открываются» (task 576).
-      testWidgets("on the project's page and not read: it stays there, none "
+      // tab by itself: «пусть не открываются» (task 576); its place is the
+      // session's now, and it leaves the page (task 623).
+      testWidgets("on the project's page and not read: it closes there, none "
           "opens at the session's console", (tester) async {
-        final page = projectPageKey(project);
         final opened = await openOn(
           tester,
           WindowLayout.initial
@@ -1490,44 +1384,36 @@ void main() {
           opened.window.layout.fileTabs[job],
           FileTabs(files: const [], held: [task]),
         );
-        expect(opened.window.layout.fileTabs[page]?.files, [task]);
+        expect(opened.window.layout.fileTabs[page], isNull);
+        expect(opened.controller.centreJob, 'aaaa0001');
         await opened.consoles.conductor.releaseAll();
       });
 
-      // The review of task 125: a file read on the item's page goes with
-      // the item to the session's console, and the centre with them.
-      testWidgets("taken while a file is read on its page: the centre goes "
-          "to the session's console, the file still read", (tester) async {
+      testWidgets("taken while a file is read beside it: its tab closes, the "
+          'file still read', (tester) async {
         final notes = '${room.path}/notes.md';
         File(notes).writeAsStringSync('# Notes\n');
         final opened = await openOn(
           tester,
-          WindowLayout.initial
-              .showing(DashboardSection.overview, item: task)
-              .withFileOpened(trackerPageKey(task), notes),
+          reading().withFileOpened(page, notes),
         );
-        expect(opened.controller.centreItem, task);
-        expect(
-          opened.window.layout.fileTabs[trackerPageKey(task)]?.shown,
-          notes,
-        );
-
         helper.reply('tracker_list', listOf(2, holder: 'claude conv-1'));
         helper.publish(snapshot(2, later(5)));
         await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, isNull);
-        expect(opened.controller.centreJob, 'aaaa0001');
-        expect(opened.window.layout.fileTabs[job]?.held, [task]);
-        expect(opened.window.layout.fileTabs[job]?.shown, notes);
-        expect(opened.window.layout.fileTabs[trackerPageKey(task)], isNull);
+        expect(read(opened), notes);
+        expect(opened.window.layout.fileTabs[page]?.files, [notes]);
+        expect(
+          opened.window.layout.fileTabs[job],
+          FileTabs(files: const [], held: [task]),
+        );
         await opened.consoles.conductor.releaseAll();
       });
 
       // The review of task 125: a task of the epic a session leads, open
       // beside its console, moved to an epic no session leads: its tab goes
-      // to that epic's page, and the centre on it with it.
+      // to its project's page, and the centre on it with it.
       testWidgets("moved out of the epic a session leads: its tab leaves the "
-          "console for the new epic's page", (tester) async {
+          "console for its project's page", (tester) async {
         Map<String, Object?> item(
           int number, {
           bool epic = false,
@@ -1559,7 +1445,6 @@ void main() {
           'notes': null,
         };
         final ten = trackerTabPath(project, TrackerNumber(10));
-        final eleven = trackerTabPath(project, TrackerNumber(11));
         helper.reply('tracker_list', listIn(1, 10));
         final opened = await openWindow(
           tester,
@@ -1586,68 +1471,267 @@ void main() {
         expect(opened.window.layout.fileTabs[job]?.files, isEmpty);
         expect(opened.window.layout.fileTabs[job]?.held, [ten]);
         expect(
-          opened.window.layout.fileTabs[trackerPageKey(eleven)],
+          opened.window.layout.fileTabs[page],
           FileTabs(files: [task], shown: task),
         );
-        expect(opened.controller.centreItem, eleven);
+        expect(read(opened), task);
         await opened.consoles.conductor.releaseAll();
       });
 
-      // «при смене на другой эпик автоматически открывать страницу этого
-      // эпика и задачу на ней» (the owner, task 125).
-      testWidgets("moved to another epic: its tab goes to that epic's page, "
-          'the centre with it', (tester) async {
-        Map<String, Object?> item(int number, {bool epic = false, int? of}) => {
-          'number': number,
-          'folder': '$number-item',
-          'is_epic': epic,
-          'epic': of,
-          'title': 'Item $number',
-          'status': 'open',
-          'order': number * 1024,
-          'created': '2026-12-02 10:00',
-          'closed': null,
-        };
-        Map<String, Object?> listIn(int revision, int epic) => {
-          'project': project,
-          'exists': true,
-          'revision': revision,
-          'git': 'ok',
-          'items': [
-            item(10, epic: true),
-            item(11, epic: true),
-            item(13, of: epic),
-          ],
-          'aliases': <String, Object?>{},
-          'notes': null,
-        };
-        final ten = trackerTabPath(project, TrackerNumber(10));
-        final eleven = trackerTabPath(project, TrackerNumber(11));
-        helper.reply('tracker_list', listIn(1, 10));
-        final opened = await openWindow(
-          tester,
-          helper,
-          layout: WindowLayout.initial
-              .showing(DashboardSection.overview, item: ten)
-              .withFileOpened(trackerPageKey(ten), task),
-          snapshot: snapshot(1, fixedCapturedAt),
-        );
-        await tester.pumpAndSettle();
-        expect(opened.controller.centreItem, ten);
+      /// Epics 10 and 11, the second led by [lead], and the task in [epic].
+      Map<String, Object?> epicsAt(int revision, int epic, {String? lead}) {
+        final list = listOf(revision);
+        final item = (list['items']! as List).single as Map<String, Object?>;
+        return list
+          ..['items'] = [
+            for (final number in [10, 11])
+              {
+                ...item,
+                'number': number,
+                'folder': '$number-epic',
+                'is_epic': true,
+                'title': 'Epic $number',
+                if (number == 11 && lead != null) ...{
+                  'status': 'working',
+                  'session': lead,
+                },
+              },
+            {...item, 'epic': epic, 'folder': '$epic-epic/13-task'},
+          ];
+      }
 
-        helper.reply('tracker_list', listIn(2, 11));
+      testWidgets('moved into the epic a session leads: the centre goes with '
+          'it to the console', (tester) async {
+        final opened = await openOn(tester, reading());
+        const lead = 'claude conv-1';
+        helper.reply('tracker_list', epicsAt(2, 10, lead: lead));
         helper.publish(snapshot(2, later(5)));
         await tester.pumpAndSettle();
-        expect(opened.window.layout.fileTabs[trackerPageKey(ten)], isNull);
-        expect(
-          opened.window.layout.fileTabs[trackerPageKey(eleven)],
-          FileTabs(files: [task], shown: task),
+        expect(read(opened), task);
+
+        helper.reply('tracker_list', epicsAt(3, 11, lead: lead));
+        helper.publish(snapshot(3, later(10)));
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreJob, 'aaaa0001');
+        expect(opened.window.layout.fileTabs[job]?.shown, task);
+        expect(opened.window.layout.fileTabs[page], isNull);
+        await opened.consoles.conductor.releaseAll();
+      });
+
+      // The review of task 623: a second tab of the task stayed beside the
+      // console, the session selected in Agents over an item it leads no
+      // more.
+      for (final (what, after) in [
+        ('let go', () => epicsAt(3, 11)),
+        ('deleted', () => listOf(3)),
+      ]) {
+        for (final onTask in [true, false]) {
+          testWidgets('its epic $what by the session leading it while '
+              '${onTask ? 'the task' : 'the console'} is shown: its tab '
+              'leaves the console', (tester) async {
+            final opened = await openOn(
+              tester,
+              WindowLayout.initial.showing(
+                DashboardSection.overview,
+                job: 'aaaa0001',
+              ),
+            );
+            helper.reply('tracker_list', epicsAt(2, 11, lead: 'claude conv-1'));
+            helper.publish(snapshot(2, later(5)));
+            await tester.pumpAndSettle();
+            await hostAsks(tester, 'openItem', {'item': task});
+            await tester.pumpAndSettle();
+            opened.window.showFileTab(job, onTask ? task : null);
+            await tester.pumpAndSettle();
+            expect(opened.window.layout.fileTabs[job]?.files, [task]);
+            expect(opened.window.layout.fileTabs[page], isNull);
+
+            helper.reply('tracker_list', after());
+            helper.publish(snapshot(3, later(10)));
+            await tester.pumpAndSettle();
+            expect(opened.window.layout.fileTabs[job], isNull);
+            expect(
+              opened.window.layout.fileTabs[page],
+              onTask ? FileTabs(files: [task], shown: task) : null,
+            );
+            expect(read(opened), onTask ? task : null);
+            expect(opened.controller.centreJob, onTask ? isNull : 'aaaa0001');
+            await opened.consoles.conductor.releaseAll();
+          });
+        }
+      }
+
+      // The review of task 623: its place is beside the same console still,
+      // and the console stood there instead of what the owner was reading.
+      for (final (what, words) in [
+        ('let go', const {'status': 'open'}),
+        (
+          'closed',
+          const {
+            'status': 'done',
+            'closed': '2026-12-03T10:00:00+05:00',
+            'held_by': 'claude conv-1',
+          },
+        ),
+      ]) {
+        testWidgets('$what by the session that leads its epic while it is '
+            'read: it stays shown beside the console', (tester) async {
+          const lead = 'claude conv-1';
+          final epic = trackerTabPath(project, TrackerNumber(11));
+          Map<String, Object?> withTask(
+            int revision,
+            Map<String, Object?> words,
+          ) {
+            final list = epicsAt(revision, 11, lead: lead);
+            final items = list['items']! as List<Object?>;
+            return list
+              ..['items'] = [
+                ...items.take(2),
+                {...items.last! as Map<String, Object?>, ...words},
+              ];
+          }
+
+          final opened = await openOn(
+            tester,
+            WindowLayout.initial.showing(
+              DashboardSection.overview,
+              job: 'aaaa0001',
+            ),
+          );
+          helper.reply(
+            'tracker_list',
+            withTask(2, const {'status': 'working', 'session': lead}),
+          );
+          helper.publish(snapshot(2, later(5)));
+          await tester.pumpAndSettle();
+          opened.window.openFileTab(job, task);
+          await tester.pumpAndSettle();
+          expect(opened.window.layout.fileTabs[job]?.held, [epic, task]);
+
+          helper.reply('tracker_list', withTask(3, words));
+          helper.publish(snapshot(3, later(10)));
+          await tester.pumpAndSettle();
+          expect(
+            opened.window.layout.fileTabs[job],
+            FileTabs(files: [task], shown: task, held: [epic]),
+          );
+          expect(opened.controller.centreJob, 'aaaa0001');
+          expect(opened.window.layout.fileTabs[page], isNull);
+          await opened.consoles.conductor.releaseAll();
+        });
+      }
+
+      // Requirement 5 of task 623: an epic taken takes its tasks.
+      for (final onEpic in [true, false]) {
+        testWidgets(
+          'its epic taken while ${onEpic ? 'the epic is read' : 'a '
+                    'section is shown'}: both leave the project',
+          (tester) async {
+            final epic = trackerTabPath(project, TrackerNumber(11));
+            final shape = WindowLayout.initial
+                .withFileOpened(page, task)
+                .withFileOpened(page, epic);
+            final opened = await openOn(
+              tester,
+              onEpic
+                  ? shape.showing(DashboardSection.overview, project: project)
+                  : shape,
+            );
+            helper.reply('tracker_list', epicsAt(2, 11));
+            helper.publish(snapshot(2, later(5)));
+            await tester.pumpAndSettle();
+            expect(opened.window.layout.fileTabs[page]?.files, [task, epic]);
+
+            helper.reply('tracker_list', epicsAt(3, 11, lead: 'claude conv-1'));
+            helper.publish(snapshot(3, later(10)));
+            await tester.pumpAndSettle();
+            expect(opened.window.layout.fileTabs[page], isNull);
+            expect(
+              opened.window.layout.fileTabs[job],
+              onEpic
+                  ? FileTabs(files: [epic], shown: epic, held: [epic])
+                  : FileTabs(files: const [], held: [epic]),
+            );
+            expect(opened.controller.centreJob, onEpic ? 'aaaa0001' : null);
+            await opened.consoles.conductor.releaseAll();
+          },
         );
-        expect(opened.controller.centreItem, eleven);
-        // The epic's page, its task shown on it: both are here, the task
-        // shown (task 245).
-        expect(opened.window.trackerHere.value, {eleven, task});
-        expect(opened.window.trackerShown.value, task);
+      }
+
+      // Task 623: «открыв #600, я не понял, какой это проект. слева
+      // в агентах ничего не выделено» (the owner, 2026-12-29).
+      testWidgets('no session holds it: it opens on the page of its project, '
+          'one tab however often, its project selected in Agents', (
+        tester,
+      ) async {
+        final opened = await openOn(
+          tester,
+          WindowLayout.initial.showing(
+            DashboardSection.overview,
+            job: 'aaaa0001',
+          ),
+        );
+        for (var time = 0; time < 2; time++) {
+          await hostAsks(tester, 'openItem', {'item': task});
+          await tester.pumpAndSettle();
+          expect(read(opened), task);
+          expect(opened.window.layout.fileTabs[page]?.files, [task]);
+          expect(opened.window.trackerHere.value, {task});
+          expect(
+            tester.widget<AgentsBlock>(find.byType(AgentsBlock)).projectShown,
+            project,
+          );
+          opened.controller.openSection(DashboardSection.overview);
+          await tester.pumpAndSettle();
+        }
+        await opened.consoles.conductor.releaseAll();
+      });
+
+      // Requirement 3: `tez#41` goes to the page of tez.
+      testWidgets("an item of another project opens on that project's page", (
+        tester,
+      ) async {
+        final opened = await openOn(tester, reading());
+        final links = tester
+            .widget<CentrePages>(find.byType(CentrePages))
+            .links;
+        links.trackerItem!('/work/tez', TrackerNumber(41));
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreProject, '/work/tez');
+        final there = trackerTabPath('/work/tez', TrackerNumber(41));
+        expect(
+          opened.window.layout.fileTabs[projectPageKey('/work/tez')],
+          FileTabs(files: [there], shown: there),
+        );
+        expect(opened.window.layout.fileTabs[page]?.files, [task]);
+      });
+
+      // Requirement 6: the project's row shows what is the project's own.
+      testWidgets("the project's row shows a tab of its own, the task's kept", (
+        tester,
+      ) async {
+        final opened = await openOn(tester, reading());
+        tester.widget<AgentsBlock>(find.byType(AgentsBlock)).onShowProject!(
+          project,
+        );
+        await tester.pumpAndSettle();
+        expect(opened.controller.centreProject, project);
+        expect(read(opened), isNull);
+        expect(opened.window.layout.fileTabs[page]?.files, [task]);
+      });
+
+      // The page of a working copy keeps the main folder's tracker: the
+      // item's one place is the main folder's page.
+      testWidgets("on the page of another folder: it goes to its project's", (
+        tester,
+      ) async {
+        final elsewhere = projectPageKey('$project/copy');
+        final opened = await openOn(
+          tester,
+          WindowLayout.initial.withFileOpened(elsewhere, task),
+        );
+        expect(opened.window.layout.fileTabs[elsewhere], isNull);
+        expect(opened.window.layout.fileTabs[page]?.files, [task]);
       });
 
       // The review of task 134: a session leading two epics has the tasks
@@ -9164,6 +9248,7 @@ void main() {
       List<Map<String, Object?>> agents = const [],
       bool untilNamed = true,
       WindowValues? values,
+      Future<void> Function(FakeConsoleWorld world)? beforeShell,
     }) async {
       final world = FakeConsoleWorld();
       addTearDown(world.cleanUp);
@@ -9201,6 +9286,7 @@ void main() {
       side.host.newSession(from);
       await tester.pumpAndSettle();
       await start(tester);
+      await beforeShell?.call(world);
       final terminal = opened.consoles.conductor.shellTerminals.single;
       for (
         var turn = 0;
@@ -9299,6 +9385,31 @@ void main() {
         reason: 'named once',
       );
       expect(markedOwn(), hasLength(1));
+      await it.opened.consoles.conductor.releaseAll();
+    });
+
+    // The review of task 624: the helper's first start was still putting
+    // its server of MCP into Codex's settings, and the first conversation
+    // went without the help. The shell waits too: a line the owner typed
+    // meanwhile would be wiped by `codex` (the review of task 628).
+    testWidgets('waits for the first word of the hooks, its shell too', (
+      tester,
+    ) async {
+      helper.hold('describe_hooks');
+      final it = await launchCodex(
+        tester,
+        beforeShell: (world) async {
+          await tester.pump(const Duration(seconds: 3));
+          expect(world.spawns, isEmpty);
+          helper.letGo('describe_hooks');
+          await tester.pump(const Duration(seconds: 1));
+        },
+      );
+      expect(it.opened.controller.centreTerminal, it.terminal.id);
+      it.pty.say('\x1b]133;A\x07% \x1b]133;B\x07');
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(typed(it.pty), endsWith('codex\r'));
       await it.opened.consoles.conductor.releaseAll();
     });
 
@@ -10194,8 +10305,15 @@ void main() {
         expect(controller.centreTerminal, isNull);
         expect(controller.holdsCodexWindow(it.terminal.shell.tty), isFalse);
         if (tab) {
-          expect(controller.centreItem, task);
-          expect(controller.centreProject, isNull);
+          expect(
+            it
+                .opened
+                .window
+                .layout
+                .fileTabs[projectPageKey(controller.centreProject!)]
+                ?.shown,
+            task,
+          );
         } else if (inCentre) {
           expect(controller.centreProject, folder);
         } else {
@@ -12314,10 +12432,10 @@ void main() {
     await terminals.releaseAll();
   });
 
-  /// The page of a routine the centre showed by its number goes on showing
-  /// it by its key once the helper moved it apart, with the files open on it
-  /// (task 426, the first review, finding 6).
-  testWidgets('a routine moved apart stays on its page in the centre, at its '
+  /// A routine the centre showed by its number stays shown by its key once
+  /// the helper moved it apart, with the files beside it (task 426, the first
+  /// review, finding 6).
+  testWidgets('a routine moved apart stays shown in its project, at its '
       'key', (tester) async {
     const project = '/p';
     const from = 'tracker:/p#84', to = 'tracker:/p@mail';
@@ -12326,10 +12444,10 @@ void main() {
       tester,
       helper,
       layout: WindowLayout.initial
-          .withFileOpened(trackerPageKey(from), file)
-          .showing(DashboardSection.overview, item: from),
+          .withFileOpened(projectPageKey(project), file)
+          .withFileOpened(projectPageKey(project), from)
+          .showing(DashboardSection.overview, project: project),
     );
-    expect(opened.controller.centreItem, from);
 
     helper.publish(
       snapshotJson()
@@ -12342,10 +12460,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(opened.controller.centreItem, to);
-    expect(opened.window.layout.centreItem, to);
-    expect(opened.window.layout.fileTabs[trackerPageKey(to)]?.files, [file]);
-    expect(opened.window.layout.fileTabs[trackerPageKey(from)], isNull);
+    expect(opened.controller.centreProject, project);
+    expect(
+      opened.window.layout.fileTabs[projectPageKey(project)],
+      const FileTabs(files: [file, to], shown: to),
+    );
   });
 
   /// A banner of a codex thread no window shows hands the window its row:

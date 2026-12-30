@@ -97,6 +97,12 @@ newer="$(grep -o 'Name: Qt_6\.[0-9.]*' <<<"${versions}" | sed 's/Name: //' | sor
 [[ -z "${newer}" ]] || die "lib/saqlume-page asks for ${newer}: it would not start on an older Qt 6 (QT_NO_VERSION_TAGGING in linux/page/CMakeLists.txt)"
 printf '  lib/saqlume-page on libQt6WebEngineWidgets.so.6, no minor Qt version asked\n'
 
+step "the help an agent answers by is in it"
+for page in README.md README.ru.md README.linux.md README.linux.ru.md; do
+  [[ -s "${BUNDLE}/data/help/${page}" ]] || die "no data/help/${page} in the bundle"
+done
+printf '  data/help with four READMEs\n'
+
 step "glibc no newer than ${GLIBC_LIMIT}"
 # What each part asks of the system's glibc: the versions it needs, from
 # its .gnu.version_r. The helper is static and asks for none.

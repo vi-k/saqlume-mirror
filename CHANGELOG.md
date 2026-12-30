@@ -10,15 +10,26 @@ and this project uses
 
 ### Added
 
+- **Ask an agent what saqlume can do.** In a session of saqlume's "what can you
+  do?" gets one answer about the agent and about saqlume, and any session of
+  Claude Code or Codex answers questions about saqlume from its README, by
+  topics and in the window's language. The README now begins with **In short**.
+  A new installation adds saqlume's MCP server to Claude Code by itself, once,
+  so that the first session can already answer.
 - **A task's number in a suggestion is a link.** In the Conversation a
   Command-click on `#12`, `tez#41` or a routine's `@key` in one of a session's
   suggestions opens the task or the routine, in the earlier suggestions too.
   On its other words the click puts the suggestion into the prompt, and a plain
   click anywhere on it sends it, as before.
+- **The header of a Conversation is as high as you make it.** Drag the line
+  under the plates of a session's tasks to give them more room or less;
+  double-click it to have them as high as they need again. While you drag,
+  faint lines show where you left it in your other sessions, as the terminal's
+  strip does. Each session keeps its own height, after a restart too.
 - **The views of tasks are tabs.** **In full**, **Compact** and **In a line**
   stand side by side with new signs, the one shown lit, where one button went
-  round them: over a Conversation, on a project's **In Progress** and on an
-  epic's page. **In a line** is on all three now, and **In Progress** and each
+  round them: over a Conversation, on a project's **In Progress** and in an
+  epic's tab. **In a line** is on all three now, and **In Progress** and each
   epic keep a view of their own. A session sets for you which view each of the
   three starts with, a Conversation with an epic apart from one with tasks
   alone: ask it. With hundreds of tasks a press shows at once: those in sight
@@ -841,6 +852,12 @@ and this project uses
 
 ### Changed
 
+- **A task no session holds opens on its project's page.** A task, an epic or a
+  release that no session in the window has taken opens in a tab there, and the
+  **Project** row lights up in the **Agents** block, so you see which project
+  it is of. It had a page of its own, with nothing lit on the left. Taken, it
+  goes to its session, and let go, it comes back. The tabs you had open on such
+  pages are on the pages of their projects after the update.
 - **What went up stays in sight in the Conversation.** The goal, the step, your
   prompts and the agent's answers that go up past the top of the page stay in a
   header over it, in the order they came, so you see what the part on the
@@ -1068,9 +1085,12 @@ and this project uses
   empty line under one line of text. A task's comment field and **What needs
   doing** of a new task look the same, from one line up to eight; **Create**
   stands right under the lower rule. A picker's question stands between teal
-  rules, the question after `?` in plain teal, its choices marked ○● or
-  ☐☑, **Your own answer** an item with a mark of its own (in a question of
-  several choices it goes beside the choices marked, after them), and the
+  rules, the question after `?` in plain teal, its choices marked ○●
+  or, where several may be chosen, with a square: filled in teal with a tick
+  once chosen, a thin frame until then. The tab of a question wears the same
+  square, filled once it has an answer. **Your own answer** is an item with
+  a mark of its own (in a question of several choices it goes beside the
+  choices marked, after them), and the
   item under `❯` lit as **Submit** is when it has the keys. The tab shown is
   filled; **Submit** lists «question: answer» over its button and sends
   with a question left unanswered too, or all of them, as Claude Code's own
@@ -1378,6 +1398,10 @@ and this project uses
 
 ### Fixed
 
+- **A task you read stays in sight as its session lets it go.** When the
+  session that leads an epic closed or let go of a task of it you were reading,
+  its console came instead of the task. And when it closed or let go of the
+  epic itself, the tab of a task of it stayed beside its console.
 - **On Linux a Ctrl-click on a suggestion puts it into the prompt.** In the
   Conversation it did nothing, though the suggestion lit up under the pointer.
 - **A message that opens with an HTML tag is yours.**

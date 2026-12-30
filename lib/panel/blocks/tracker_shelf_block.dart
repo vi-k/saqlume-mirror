@@ -322,8 +322,8 @@ class _TrackerShelfBlockState extends State<TrackerShelfBlock> {
                         // console the centre shows.
                         onSend: widget.shown.send,
                         // At its place in the centre: beside the console
-                        // holding it, on its epic's page or on its own
-                        // (task 125); the holding session's Conversation
+                        // holding it or on the page of its project (tasks
+                        // 125 and 623); the holding session's Conversation
                         // first (task 238).
                         onOpen: (number) =>
                             widget.links?.pressNumber(main, number),

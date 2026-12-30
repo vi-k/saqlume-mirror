@@ -76,6 +76,9 @@ class HistoryDrawer extends StatefulWidget {
     this.onConversationPlace,
     this.trackerTasks,
     this.heldTasks,
+    this.headerLines,
+    this.onHeaderLines,
+    this.headersBeside,
     this.offers,
     this.offersPlace = const OffersPlace(),
     this.onOffersPlace,
@@ -159,6 +162,14 @@ class HistoryDrawer extends StatefulWidget {
   /// page ([HistorySlot.held]) and whose files its page names by
   /// their names alone ([ConversationView.heldTasks]).
   final HeldTasks? heldTasks;
+
+  /// How high their plates may stand, as the owner dragged the line under
+  /// them; told as they do; and the same of the window's other sessions
+  /// ([HistorySlot.headerLines], [HistorySlot.onHeaderLines],
+  /// [HistorySlot.headersBeside]).
+  final int? headerLines;
+  final ValueChanged<int?>? onHeaderLines;
+  final Iterable<int> Function()? headersBeside;
 
   /// The offers waiting for the owner on the tasks the session holds or
   /// leads, listed under History's own prompt ([ConversationOffers], task
@@ -576,6 +587,9 @@ class _HistoryDrawerState extends State<HistoryDrawer> {
           ground: consoleTheme(brightness).background,
           page: !full ? null : _withEnding(_page(context, session)),
           header: _header,
+          headerLines: widget.headerLines,
+          onHeaderLines: widget.onHeaderLines,
+          headersBeside: widget.headersBeside,
           // In the window's language, as the page's under the error: sent
           // to the session as the owner's own words.
           windowWays:

@@ -13,6 +13,7 @@ import 'package:saqlume/console/drawer_colour.dart';
 import 'package:saqlume/console/drawer_line.dart';
 import 'package:saqlume/console/held_sends.dart';
 import 'package:saqlume/console/picker_card.dart';
+import 'package:saqlume/console/picker_check.dart';
 import 'package:saqlume/console/picker_drafts.dart';
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/model/agent_session.dart';
@@ -97,6 +98,11 @@ void main() {
 
   Finder option(int question, int at) =>
       find.byKey(ValueKey('picker-option-$question-$at'));
+  // A check of several in [row], on or not.
+  Finder check(Finder row, {required bool on}) => find.descendant(
+    of: row,
+    matching: find.byWidgetPredicate((it) => it is PickerCheck && it.on == on),
+  );
   final answer = find.byKey(const ValueKey('picker-answer'));
   Finder tab(Object at) => find.byKey(ValueKey('picker-tab-$at'));
   bool answerable(WidgetTester tester) =>
@@ -115,6 +121,32 @@ void main() {
     expect(find.byKey(const ValueKey('picker-card')), findsNothing);
   });
 
+  testWidgets('a check of several is said as one, on or not: it is drawn, '
+      'with no character to read (task 628)', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await show(tester, [
+      const PickerQuestion(
+        question: 'Which colours?',
+        multiSelect: true,
+        options: [
+          PickerOption(label: 'Red'),
+          PickerOption(label: 'Green'),
+        ],
+      ),
+    ]);
+    await tester.tap(option(0, 0));
+    await tester.pump();
+    expect(
+      tester.getSemantics(find.text('Red')),
+      isSemantics(hasCheckedState: true, isChecked: true),
+    );
+    expect(
+      tester.getSemantics(find.text('Green')),
+      isSemantics(hasCheckedState: true, isChecked: false),
+    );
+    semantics.dispose();
+  });
+
   // «пикер беседы надо сделать похожим на пикер Claude. сейчас у нас
   // показываются все вопросы сразу, а в claude они идут вкладками» (the
   // owner's task 74, 2026-12-03).
@@ -127,16 +159,24 @@ void main() {
         )
         .map((text) => text.data)
         .join();
-    expect(words(0), '☐ Colour');
-    expect(words(1), '☐ Вопрос 2', reason: 'no header, its number');
+    expect(words(0), 'Colour');
+    expect(words(1), 'Вопрос 2', reason: 'no header, its number');
     expect(words('send'), '✔ Отправить');
+    expect(check(tab(0), on: false), findsOneWidget);
+    expect(check(tab(1), on: false), findsOneWidget);
+    expect(
+      find.descendant(of: tab('send'), matching: find.byType(PickerCheck)),
+      findsNothing,
+    );
     expect(option(0, 0), findsOneWidget);
     expect(option(1, 0), findsNothing, reason: 'one question at a time');
     expect(answer, findsNothing);
 
     await tester.tap(option(0, 1));
     await tester.pump();
-    expect(words(0), '☒ Colour');
+    expect(words(0), 'Colour');
+    expect(check(tab(0), on: true), findsOneWidget, reason: 'answered');
+    expect(check(tab(1), on: false), findsOneWidget);
     expect(option(0, 0), findsNothing);
     expect(option(1, 0), findsOneWidget, reason: 'on to the next');
     await tester.tap(tab(0));
@@ -347,16 +387,13 @@ void main() {
     await tester.pump();
     for (final at in [0, 2]) {
       expect(
-        find.descendant(of: option(0, at), matching: find.text('☑')),
+        check(option(0, at), on: true),
         findsOneWidget,
         reason: 'mark $at kept',
       );
     }
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('picker-own-row-0')),
-        matching: find.text('☑'),
-      ),
+      check(find.byKey(const ValueKey('picker-own-row-0')), on: true),
       findsOneWidget,
     );
     // A mark turned after the words leaves them.
@@ -408,13 +445,11 @@ void main() {
     expect(find.byKey(const ValueKey('picker-card')), findsNothing);
     waiting.complete(null);
     await tester.pump();
-    Finder marked(Finder row, String mark) =>
-        find.descendant(of: row, matching: find.text(mark));
-    expect(marked(option(0, 0), '☑'), findsOneWidget);
-    expect(marked(option(0, 1), '☐'), findsOneWidget);
-    expect(marked(option(0, 2), '☑'), findsOneWidget);
+    expect(check(option(0, 0), on: true), findsOneWidget);
+    expect(check(option(0, 1), on: false), findsOneWidget);
+    expect(check(option(0, 2), on: true), findsOneWidget);
     expect(
-      marked(find.byKey(const ValueKey('picker-own-row-0')), '☑'),
+      check(find.byKey(const ValueKey('picker-own-row-0')), on: true),
       findsOneWidget,
     );
     expect(find.text('Teal'), findsOneWidget);
@@ -1038,15 +1073,13 @@ void main() {
     testWidgets('Space and Enter turn a mark of several; ↓ from the field '
         'of one such question to Submit under it', (tester) async {
       final sent = await keyed(tester, [colours]);
-      Finder marked(int at, String mark) =>
-          find.descendant(of: option(0, at), matching: find.text(mark));
       await press(tester, LogicalKeyboardKey.space);
-      expect(marked(0, '☑'), findsOneWidget);
+      expect(check(option(0, 0), on: true), findsOneWidget);
       await press(tester, LogicalKeyboardKey.enter);
-      expect(marked(0, '☐'), findsOneWidget);
+      expect(check(option(0, 0), on: false), findsOneWidget);
       await press(tester, LogicalKeyboardKey.arrowDown);
       await press(tester, LogicalKeyboardKey.enter);
-      expect(marked(1, '☑'), findsOneWidget);
+      expect(check(option(0, 1), on: true), findsOneWidget);
       expect(_keysOn(), 'picker-list', reason: 'it stays on the question');
       // Submit under the field, not lit till the keys come.
       expect(tester.widget<TrackerActionWord>(answer).lit, isFalse);
@@ -1096,10 +1129,7 @@ void main() {
         await press(tester, LogicalKeyboardKey.arrowDown);
         expect(pointerOn(option(0, 1)), findsOneWidget);
         await press(tester, LogicalKeyboardKey.space);
-        expect(
-          find.descendant(of: option(0, 1), matching: find.text('☑')),
-          findsOneWidget,
-        );
+        expect(check(option(0, 1), on: true), findsOneWidget);
       });
     }
 

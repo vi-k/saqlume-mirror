@@ -133,6 +133,14 @@ endif()
 install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/agent-versions.sh"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
+# The help on saqlume an agent answers by (task 624): the helper finds it
+# beside the window's program.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../README.md"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../README.ru.md"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../README.linux.md"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../README.linux.ru.md"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/help" COMPONENT Runtime)
+
 # The icon the window puts into the applications menu at its start, under
 # the application id (task 114, design §3).
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../assets/branding/app-icon.svg"

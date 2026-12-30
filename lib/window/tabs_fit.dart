@@ -16,7 +16,7 @@ enum TabsGroup {
   /// The other items the session holds: tasks and releases.
   tasks,
 
-  /// The other items open: on an item's page, beside a console, a task
+  /// The other items open: on a project's page, beside a console, a task
   /// done, a new item's draft.
   items,
 

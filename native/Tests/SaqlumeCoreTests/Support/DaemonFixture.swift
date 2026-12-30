@@ -357,6 +357,9 @@ final class DaemonFixture: @unchecked Sendable {
     }
 
     var databaseURL: URL { root.appendingPathComponent("saqlume.sqlite3") }
+    /// Where the help on Saqlume is read from: the repository's own READMEs.
+    var helpFolder: URL? = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     var embeddedHookURL: URL { root.appendingPathComponent("embedded-hook") }
 
     /// The daemon this fixture composes, with none of its stages started.
@@ -427,6 +430,7 @@ final class DaemonFixture: @unchecked Sendable {
             presenceFacts: presence,
             codexTurns: codexTurns,
             embeddedHookURL: embeddedHookURL,
+            helpFolder: { [helpFolder] in helpFolder },
             hookEditor: hookConfigurationEditor ?? hookEditor,
             // The cases' folders are temporary ones, which nobody is told of.
             agentFolderRules: { [root] in

@@ -156,7 +156,6 @@ class CentrePages extends StatefulWidget {
     this.windowInSight,
     this.quitAsking,
     this.onQuitGo,
-    this.onCloseItem,
     this.bases,
     this.ender,
   });
@@ -204,11 +203,6 @@ class CentrePages extends StatefulWidget {
   /// does. See [QuitPlaque].
   final QuitAsking? quitAsking;
   final void Function(QuitPlace place)? onQuitGo;
-
-  /// The close of the first tab of the page of the tracker's item whose
-  /// tab's path it is given (task 238, requirement 9): the window lets the
-  /// page go with its tabs, out of its stops, and shows what was before.
-  final ValueChanged<String>? onCloseItem;
 
   @override
   State<CentrePages> createState() => _CentrePagesState();
@@ -740,40 +734,14 @@ class _CentrePagesState extends State<CentrePages> {
     }());
   }
 
-  /// The close of the first tab of the page of the item [path] (task 238,
-  /// requirement 9): the page goes with its tabs ([close], the window's),
-  /// but a new item's tab on it that holds words asks first, as its own
-  /// close does ([trackerNewTabMayClose]); one refused keeps the page.
-  void _closePage(String path, ValueChanged<String> close) {
-    final tracker = widget.tracker;
-    final tabs = widget.window.layout.fileTabs[trackerPageKey(path)];
-    final asking = [
-      if (tracker != null)
-        for (final tab in tabs?.files ?? const <String>[])
-          if (!trackerNewTabClosesAtOnce(tracker, tab)) tab,
-    ];
-    if (tracker == null || asking.isEmpty) {
-      close(path);
-      return;
-    }
-    unawaited(() async {
-      for (final tab in asking) {
-        if (!mounted || !await trackerNewTabMayClose(context, tracker, tab)) {
-          return;
-        }
-      }
-      if (mounted) close(path);
-    }());
-  }
-
   /// Closes the tab [path] of the row [key]. Shown, it leaves shown its
   /// neighbour on the left as the bar stands ([FileTabsBar.orderOf]: the
   /// epics first, whatever order they were taken in). The first tab after
   /// the items held, which stand beside the console, leaves the console
   /// (task 507). With none on its left, a file leaves the console, and a
-  /// tracker's tab the row's Conversation, or on an item's page the item
-  /// itself (task 238, requirement 8: «Показывается соседняя слева, а если
-  /// её нет — Беседа»).
+  /// tracker's tab the row's Conversation (task 238, requirement 8:
+  /// «Показывается соседняя слева, а если её нет — Беседа»), or on a
+  /// project's page the tab of its own shown last (task 623).
   void _closeTabNow(String key, String path) {
     final before = widget.window.layout.fileTabs[key];
     widget.window.closeFileTab(key, path);
@@ -785,9 +753,7 @@ class _CentrePagesState extends State<CentrePages> {
     if (left != null) {
       final first = held.contains(left) && !held.contains(path);
       widget.window.showFileTab(key, first ? null : left);
-    } else if (isTrackerTab(path) &&
-        trackerPageOf(key) == null &&
-        _centreRow(key) != null) {
+    } else if (isTrackerTab(path) && _centreRow(key) != null) {
       _showConversation(key);
     } else {
       widget.window.showFileTab(key, null);
@@ -908,7 +874,8 @@ class _CentrePagesState extends State<CentrePages> {
   /// row's Conversation first, unless the centre shows it or the item's
   /// tab there already. Otherwise, and on that Conversation, it goes as a
   /// link does ([_openItem]): the item's tab beside the Conversation, a
-  /// task of an epic no one holds beside its lead's console, or a page.
+  /// task of an epic no one holds beside its lead's console, or on the page
+  /// of its project.
   void _pressItem(String project, TrackerRef item, {ActBy? by}) {
     // A routine's key is the owner's word: the journal names no routine.
     act(Act(OwnerAction.itemOpen, by: by, item: item.number));
@@ -918,10 +885,11 @@ class _CentrePagesState extends State<CentrePages> {
       path,
       layout,
       widget.tracker,
+      home: widget.links.home,
       away: rowsAway(controller, conductor, layout),
     );
     final held =
-        trackerPageOf(key) == null &&
+        !isPageTabsKey(key) &&
         (layout.fileTabs[key]?.held.contains(path) ?? false);
     if (held && !_showsConversationOrTab(key, path) && _showRow(key)) {
       _showConversation(key);
@@ -956,33 +924,28 @@ class _CentrePagesState extends State<CentrePages> {
   /// `#N` ([ConsoleLinks.trackerItem]), as the window follows an item taken,
   /// and as a press goes past the Conversation ([_pressItem]). Beside the
   /// console of the session in the window that holds or leads it, on its
-  /// tab, a tab closed there opened again; a task of an epic at its epic's
-  /// place, its tab beside the epic's; otherwise on a page of its own.
+  /// tab, a tab closed there opened again; a task of an epic beside the
+  /// console of the epic's lead; otherwise, and where that console cannot be
+  /// shown, on the page of its project (task 623).
   void _openItemNow(String project, TrackerRef item) {
     final path = trackerTabPath(project, item);
     final layout = widget.window.layout;
-    var key = trackerPlaceOf(
+    final home = widget.links.home;
+    final key = trackerPlaceOf(
       path,
       layout,
       widget.tracker,
+      home: home,
       away: rowsAway(controller, conductor, layout),
     );
-    if (trackerPageOf(key) == null) {
-      if (_showRow(key)) {
-        _open(key, path);
-        return;
-      }
-      // A console that cannot be shown: the item's own page.
-      key = trackerPageKey(path);
-    }
-    final page = trackerPageOf(key)!;
-    controller.showItem(page);
-    if (page == path) {
-      widget.window.showFileTab(key, null);
-      _reveals.ask();
-    } else {
+    if (!isPageTabsKey(key) && _showRow(key)) {
       _open(key, path);
+      return;
     }
+    // The tab first: the page would be seen on the tab it was left on.
+    final folder = formatHomePath(project, home: home);
+    _open(projectPageKey(folder), path);
+    controller.showProject(folder);
   }
 
   /// Shows the console of the row [key] in the centre: a job's, the
@@ -1746,15 +1709,13 @@ class _CentrePagesState extends State<CentrePages> {
     required bool full,
   }) {
     final tracker = widget.tracker;
-    final item = centreItemShown(controller, conductor);
     final whole = _projectShown;
     final row = _centreRow(key) != null;
     final held = row && full ? _heldOf(key) : null;
     return (
       row: row,
       page: centrePageShown(controller, conductor),
-      item: item,
-      items: FileTabsBar.itemsShown(context, tabs, item, tracker),
+      items: FileTabsBar.itemsShown(context, tabs, tracker),
       project: centreProjectShown(controller, conductor),
       tracked: whole,
       working: whole == null
@@ -1785,20 +1746,10 @@ class _CentrePagesState extends State<CentrePages> {
           : null,
       tabs: tabs,
       reveals: _reveals,
-      // An item's page has the item's tab first, named as a tab of it is
-      // (task 125): by its number (task 238, requirement 7).
-      page: switch ((
-        centreItemShown(controller, conductor),
-        centreProjectShown(controller, conductor),
-      )) {
-        (final item?, _) => trackerTabShortLabel(
-          AppLocalizations.of(context)!,
-          widget.tracker,
-          item,
-        ),
+      page: switch (centreProjectShown(controller, conductor)) {
         // A project's page by the word of its row (task 41).
-        (null, _?) => AppLocalizations.of(context)!.agentsProjectRow,
-        (null, null) => centrePageShown(
+        _? => AppLocalizations.of(context)!.agentsProjectRow,
+        null => centrePageShown(
           controller,
           conductor,
         )?.label(AppLocalizations.of(context)!),
@@ -1807,7 +1758,6 @@ class _CentrePagesState extends State<CentrePages> {
       pageAction:
           _projectAction(context) ??
           (row != null && drawer.full ? _heldAction(context, key) : null),
-      item: centreItemShown(controller, conductor),
       tracker: widget.tracker,
       fleeting: _fleeting(key),
       conversation: row != null,
@@ -1831,16 +1781,6 @@ class _CentrePagesState extends State<CentrePages> {
       },
       onMove: (path, to) => widget.window.moveFileTab(key, path, to),
       onClose: (path) => _closeTab(key, path),
-      // An item's page closes with its first tab; a project's does not:
-      // «у таба страницы проекта убрать крестик - страницу проекта нельзя
-      // закрыть» (the owner, task 293).
-      onClosePage: switch ((
-        centreItemShown(controller, conductor),
-        widget.onCloseItem,
-      )) {
-        (final item?, final close?) => () => _closePage(item, close),
-        _ => null,
-      },
       onEdit: (path) {
         final file = _onDisk(path, folder: false);
         if (file != null) unawaited(widget.links.editFile(file));
@@ -2129,6 +2069,26 @@ class _CentrePagesState extends State<CentrePages> {
     return beside.toList();
   }
 
+  /// How high the owner dragged the plates over the Conversations of the
+  /// sessions but [key]'s, where plates stand now: of the sessions
+  /// [_beside] counts, by its rules. One never dragged has no height the
+  /// window knows: it is as high as its plates.
+  Iterable<int> _headersBeside(String key) {
+    final rows = controller.agentRows;
+    final muted = controller.settings.mutedSessions.toSet();
+    final keys = {
+      for (final row in rows)
+        if (row.state != AgentSessionState.unloaded && !muted.contains(row.id))
+          ?rowTabsKey(row, rows, conductor.shellTerminals),
+    }..remove(key);
+    return [
+      for (final other in keys)
+        if (widget.window.layout.headerLinesOf(other) case final lines?
+            when _heldOf(other)?.said.isNotEmpty ?? false)
+          lines,
+    ];
+  }
+
   /// The centre in two steps, each built again only when what it shows
   /// changed (#615). The frame, here, hears whole only what changes by
   /// itself, a press or a console come and gone; of the controller and the
@@ -2175,7 +2135,6 @@ class _CentrePagesState extends State<CentrePages> {
       folder: absoluteFolder(row?.cwd, home: widget.links.home),
       terminal: _terminalShown(controller, conductor),
       console: _consoleShown(controller, conductor),
-      item: controller.centreItem,
       project: controller.centreProject,
       // A project's page has other tabs once it has a tracker.
       tracked: _projectShown,
@@ -2253,7 +2212,6 @@ class _CentrePagesState extends State<CentrePages> {
         if (files != null &&
             (tabs != null ||
                 row != null ||
-                centreItemShown(controller, conductor) != null ||
                 centreProjectShown(controller, conductor) != null))
           _fileTabs(context, files, tabs ?? const FileTabs(files: [])),
         Expanded(
@@ -2557,6 +2515,13 @@ class _CentrePagesState extends State<CentrePages> {
         // The tasks it closed and let go of are its
         // too (task 182): one held none now has some.
         heldTasks: key == null ? null : _heldOf(key),
+        headerLines: key == null
+            ? null
+            : widget.window.layout.headerLinesOf(key),
+        onHeaderLines: key == null
+            ? null
+            : (lines) => widget.window.setHeaderLinesOf(key, lines),
+        headersBeside: key == null ? null : () => _headersBeside(key),
         // The offers waiting on the items it holds
         // or leads, under its prompt (task 219).
         offers: switch (widget.tracker) {
@@ -2785,18 +2750,15 @@ class _CentrePagesState extends State<CentrePages> {
     final terminal = _terminalShown(controller, conductor);
     if (console == null || terminal != null) {
       // No session's console: the panel's project is a codex's in the terminal
-      // shown, the project of an item's page (task 125: «страница задачи из
+      // shown, the project of its page (task 125: «страница задачи из
       // бэклога теряет проект. трекер пустой»), or none. A console shown
       // tells it itself, its job and folder being known.
       final codex = codexInCentre(controller, conductor);
-      final item = controller.centreItem;
       final project = controller.centreProject;
       // A project's page tells its folder whole (task 41), as the console
       // of a session of it would.
       final page = terminal == null
-          ? (item != null
-                ? trackerTabOf(item)?.project
-                : absoluteFolder(project, home: widget.links.home))
+          ? absoluteFolder(project, home: widget.links.home)
           : null;
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => widget.shownProject.show(
@@ -2836,23 +2798,6 @@ class _CentrePagesState extends State<CentrePages> {
         onPut: key == null ? null : () => _uncover(key),
         onCloseLaunch: _closeLaunch,
         takesKeys: takesKeys,
-      );
-    }
-    if ((controller.centreItem, widget.tracker)
-        case (final path?, final tracker?) when trackerTabOf(path) != null) {
-      final item = trackerTabOf(path)!;
-      final key = trackerPageKey(path);
-      return _taskCards(
-        tracker,
-        project: item.project,
-        tabs: key,
-        page: _itemPage(
-          tracker,
-          item.project,
-          item.ref,
-          key: ValueKey(key),
-          onOpenFile: (file) => _openBeside(key, file),
-        ),
       );
     }
     if (controller.centreProject case final folder?) {
@@ -3041,7 +2986,6 @@ DashboardSection? centrePageShown(
 ) =>
     _terminalShown(controller, conductor) == null &&
         _consoleShown(controller, conductor) == null &&
-        controller.centreItem == null &&
         controller.centreProject == null
     ? controller.section
     : null;
@@ -3057,26 +3001,14 @@ String? centreFilesKey(AppController controller, ConsoleConductor conductor) =>
       final page? => pageFilesKey(page),
       null =>
         centreTabsKey(controller, conductor) ??
-            switch (centreItemShown(controller, conductor)) {
-              final item? => trackerPageKey(item),
-              null => switch (centreProjectShown(controller, conductor)) {
-                final folder? => projectPageKey(folder),
-                null => null,
-              },
+            switch (centreProjectShown(controller, conductor)) {
+              final folder? => projectPageKey(folder),
+              null => null,
             },
     };
 
-/// The tracker item whose page the centre shows, by its tab's path: its
-/// page stands over the section as a console does, with no terminal and no
-/// console over it (task 125). Null otherwise.
-String? centreItemShown(AppController controller, ConsoleConductor conductor) =>
-    _terminalShown(controller, conductor) == null &&
-        _consoleShown(controller, conductor) == null
-    ? controller.centreItem
-    : null;
-
 /// The project whose page the centre shows, by its folder as the snapshot
-/// writes it: over the section as an item's page, with no terminal and no
+/// writes it: over the section as a console, with no terminal and no
 /// console over it (task 41). Null otherwise.
 String? centreProjectShown(
   AppController controller,
@@ -3141,7 +3073,7 @@ bool fileTabsLive(
     'thread' => threads.contains(id) || rows.any((row) => row.threadId == id),
     'terminal' => terminals.contains(id),
     // A page is no row to go missing: its tabs stay till they are closed;
-    // a tracker item's page as well (task 125).
+    // a tracker item's tab as well (task 125).
     'page' || 'tracker-page' || 'project-page' => true,
     _ => false,
   };
@@ -3338,14 +3270,16 @@ const windowName = 'saqlume · coding agent console';
 /// neither, by its job. Never by the title the viewer sets itself: a spinner
 /// turns in front of it. A console that `←` took to Claude Code's list shows
 /// no conversation, and says so. A launch has no job yet, and is named by
-/// its folder. A terminal of the window is named as its row is. A tracker
-/// item's page, as its tab is, by [tracker] when there is one.
+/// its folder. A terminal of the window is named as its row is. A project's
+/// page, by the project's name, and after it the tracker's item its tab
+/// shows, by [tracker] when there is one (task 623).
 String centreTitle(
   AppController controller,
   ConsoleConductor conductor,
   AppLocalizations words, {
+  required WindowLayout layout,
   TrackerBook? tracker,
-}) => switch (_centreShows(controller, conductor, words, tracker)) {
+}) => switch (_centreShows(controller, conductor, words, layout, tracker)) {
   final shows? => '$windowName — $shows',
   null => windowName,
 };
@@ -3356,6 +3290,7 @@ String? _centreShows(
   AppController controller,
   ConsoleConductor conductor,
   AppLocalizations words,
+  WindowLayout layout,
   TrackerBook? tracker,
 ) {
   if (controller.centreTerminal case final id?) {
@@ -3369,14 +3304,14 @@ String? _centreShows(
     final name = _lastPart(conductor.shown?.launch?.folder);
     return name ?? controller.section.label(words);
   }
-  if (controller.centreItem case final item?
-      when controller.centreJob == null) {
-    return trackerTabLabel(words, tracker, item);
-  }
   // A project's page by the project's name (task 41).
   if (controller.centreProject case final folder?
       when controller.centreJob == null) {
-    return _lastPart(folder) ?? folder;
+    final name = _lastPart(folder) ?? folder;
+    final shown = layout.fileTabs[projectPageKey(folder)]?.shown;
+    return shown == null || trackerTabOf(shown) == null
+        ? name
+        : '$name · ${trackerTabLabel(words, tracker, shown)}';
   }
   if (controller.centreJob == null) return controller.section.label(words);
   final job = controller.centreConsole.job;

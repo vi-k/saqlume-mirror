@@ -40,7 +40,6 @@ import '../console/other_copy.dart' show shellWord;
 import '../console/picker_card.dart' show PickerCard;
 import '../console/project_history.dart';
 import '../console/prompt_pictures.dart';
-import '../console/session_words.dart' show heldTaskWords;
 import '../console/shell_terminal.dart';
 import '../core/model/agent_session.dart';
 import '../core/model/own_rules.dart';
@@ -95,18 +94,10 @@ import '../shared/side_divider.dart';
 import '../shared/window_measure.dart' show measuredTheme;
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart'
-    show
-        isChangesTab,
-        isTrackerTab,
-        trackerChangesTabOf,
-        trackerPageKey,
-        trackerPageOf,
-        trackerTabOf;
-import '../tracker/tracker_new_view.dart' show trackerNewTabClosesAtOnce;
+    show isChangesTab, isTrackerTab, trackerChangesTabOf, trackerTabOf;
 import '../tracker/tracker_offers.dart'
     show TrackerImportRefused, trackerRefusalSaid;
 import '../tracker/tracker_remove.dart';
-import '../tracker/tracker_row_parts.dart' show trackerItemMark;
 import '../tracker/tracker_saving.dart';
 import '../tracker/tracker_task_view.dart';
 import 'agent_versions.dart';
@@ -266,6 +257,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _showLaunch,
     _rowLeaves,
     _ender.of,
+    (folder) => widget.window.showFileTab(projectPageKey(folder), null),
   );
 
   /// Follows the checkout of the console the centre shows, for the number on
@@ -634,22 +626,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     // The tab of a new tracker item comes back with the draft the quit
     // wrote (task 336); one that waits for none goes, as it went before.
     widget.window.keepNewItemTabs((path) => _tracker.newDraft(path) != null);
-    // A routine the helper moved apart takes its tabs to its key (task 426),
-    // and the centre that showed its page shows it at its key.
-    _tracker.onRoutinesMoved = (moves) {
-      widget.window.renameTrackerTabs(moves);
-      if (moves[widget.controller.centreItem] case final to?) {
-        widget.controller.showItem(to);
-      }
-    };
+    // A routine the helper moved apart takes its tabs to its key (task 426).
+    _tracker.onRoutinesMoved = widget.window.renameTrackerTabs;
     conversationPromptDrafts.disk = widget.consoles.promptDrafts;
     widget.links.editor = _consoleEditor;
-    _trackerTabs = TrackerTabsFollower(
-      book: _tracker,
-      window: widget.window,
-      pages: _itemPagesOpen,
-      onPageGone: _closeGonePage,
-    );
+    _trackerTabs = TrackerTabsFollower(book: _tracker, window: widget.window);
     // Before anyone looks for a row on a console's terminal, the tabs too.
     widget.consoles.addListener(_reportTtyLeaders);
     _heldTabs = TrackerHeldTabs(
@@ -889,7 +870,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       controller.section,
       job: job == null ? null : controller.centreConsole.job ?? job,
       terminal: controller.centreTerminal,
-      item: controller.centreItem,
       project: controller.centreProject,
     );
     _retitle();
@@ -954,7 +934,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           job,
         ].nonNulls.map(_host.removingIn).nonNulls.firstOrNull;
         if (removing != null) {
-          widget.controller.showProject(removing);
+          _host.showProject(removing);
         } else {
           _showBefore(leaving: job == null ? null : ConsoleStop(job));
         }
@@ -1084,8 +1064,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   /// What the centre shows, as Control-Tab counts it: a console, a
-  /// terminal, a tracker item's page or a section's page (task 166), on the
-  /// tab of it shown (task 293). A launch is no stop.
+  /// terminal, a project's page or a section's page (task 166), on the tab
+  /// of it shown (task 293). A launch is no stop.
   CentreStop? get _centreStop {
     final place = _centrePlace;
     // The key by the place the controller names, not by the console the
@@ -1101,7 +1081,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     if (controller.centreTerminal case final id?) return TerminalStop(id);
     if (controller.centreJob case final job?) return ConsoleStop(job);
     if (controller.centreLaunches) return null;
-    if (controller.centreItem case final path?) return ItemStop(path);
     if (controller.centreProject case final folder?) {
       return ProjectStop(folder);
     }
@@ -1167,12 +1146,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final place = _centrePlace;
     if (place == null) return const ActScene(centre: ActOf.launch);
     final path = widget.window.layout.fileTabs[_tabsKeyOf(place)]?.shown;
-    final (centre, item) = switch (place) {
-      ConsoleStop() => (ActOf.console, null),
-      TerminalStop() => (ActOf.terminal, null),
-      ItemStop(:final path) => (ActOf.item, trackerTabOf(path)?.ref.number),
-      ProjectStop() => (ActOf.project, null),
-      SectionStop(:final section) => (section as Enum, null),
+    final centre = switch (place) {
+      ConsoleStop() => ActOf.console,
+      TerminalStop() => ActOf.terminal,
+      ProjectStop() => ActOf.project,
+      SectionStop(:final section) => section as Enum,
     };
     final opened = path == null ? null : trackerTabOf(path);
     return ActScene(
@@ -1187,8 +1165,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           },
       item:
           opened?.ref.number ??
-          (path == null ? null : trackerChangesTabOf(path)?.number) ??
-          item,
+          (path == null ? null : trackerChangesTabOf(path)?.number),
       tab: path == null
           ? _ownTabAct(_tabShown(place))
           : opened != null
@@ -1233,7 +1210,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           what: switch (to) {
             ConsoleStop() => ActOf.console,
             TerminalStop() => ActOf.terminal,
-            ItemStop() => ActOf.item,
             ProjectStop() => ActOf.project,
             SectionStop(:final section) => section,
           },
@@ -1251,16 +1227,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             TerminalStop(:final id) => id,
             _ => null,
           },
-          item: switch (to) {
-            ItemStop(:final path) when to.tab == null => trackerTabOf(
-              path,
-            )?.ref.number,
-            _ =>
-              path == null
-                  ? null
-                  : trackerTabOf(path)?.ref.number ??
-                        trackerChangesTabOf(path)?.number,
-          },
+          item: path == null
+              ? null
+              : trackerTabOf(path)?.ref.number ??
+                    trackerChangesTabOf(path)?.number,
         ),
       );
     }
@@ -1285,7 +1255,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       },
       null => 'terminal:$id',
     },
-    ItemStop(:final path) => trackerPageKey(path),
     ProjectStop(:final folder) => projectPageKey(folder),
     SectionStop(:final section) => pageFilesKey(section),
   };
@@ -1351,8 +1320,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// console on and its terminals, codex's among them, in the order they
   /// were opened, then the pages the centre has shown that are still there
   /// (task 166), each place on every tab it has open ([_tabsOf], task 293).
-  /// A page is open once shown; an item's page closed by its close leaves
-  /// the stops at once ([_closeItemPage], task 238).
+  /// A page is open once shown.
   ///
   /// A session the owner does not watch is passed by, its console or the
   /// terminal it runs in: his word of 2026-10-27, «Ctrl-Tab пусть
@@ -1456,7 +1424,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   /// Control-Tab's stack kept to what the window still has, as soon as
-  /// something closes or a session takes a task's page: [RecentStops.keep].
+  /// something closes or a session takes a task: [RecentStops.keep].
   /// The list, if it stands, shows the round as it is now.
   void _keepStops() {
     if (SchedulerBinding.instance.schedulerPhase ==
@@ -1588,28 +1556,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
             tab: tabName(stop),
             where: terminal?.facts?.project ?? lastPart(terminal?.folder),
           );
-        // The sign of its type in its colour, as its tracker row has it, a
-        // periodic task's alarm clock (task 324), open or closed; its name
-        // in a tracker task's sky, as its tab's.
-        case ItemStop(:final path):
-          final tab = trackerTabOf(path);
-          return (
-            stop: stop,
-            sign:
-                trackerItemMark(
-                  trackerTabAnyItem(_tracker, path),
-                  switch (tab) {
-                    final tab? => _tracker.list(tab.project)?.workflow,
-                    null => null,
-                  },
-                  brightness,
-                ) ??
-                AgentMark(AgentSign.checklist, color: still),
-            name: trackerTabLabel(words, _tracker, path),
-            colour: heldTaskWords(brightness),
-            tab: tabName(stop),
-            where: lastPart(tab?.project),
-          );
         // The sign of a folder's section, as its heading has it, and the
         // folder's name (task 41).
         case ProjectStop(:final folder):
@@ -1653,9 +1599,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       case TerminalStop(:final id):
         _host.showTerminal(id);
       // The page on the stop's tab: not as a press on its row, which shows
-      // the item's own tab.
-      case ItemStop(:final path):
-        widget.controller.showItem(path);
+      // a tab of its own ([PanelHost.showProject]).
       case ProjectStop(:final folder):
         widget.controller.showProject(folder);
       // On the stop's tab, a file open over it too: not as ⌘1 to ⌘3, which
@@ -1747,32 +1691,12 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   CentreStop? _underPage;
 
   /// Whether the window still has [stop]'s place: a console on its job,
-  /// watched or not, the terminal, a section, or an item's page, while the
-  /// item's place is its own page and its project has a tracker. A task
-  /// taken by a session is at its console, and a task of an epic at the
-  /// epic's page: the item has one place (task 125), and Control-Tab's
-  /// stops are that place's tabs.
+  /// watched or not, the terminal, a project's folder, or a section.
   bool _placeOpen(CentreStop stop) => switch (stop) {
     ConsoleStop(:final job) => widget.consoles.consoles.any(
       (console) => console.job == job,
     ),
     TerminalStop(:final id) => widget.consoles.terminal(id) != null,
-    ItemStop(:final path) => switch (trackerTabOf(path)) {
-      final tab? =>
-        _tracker.hasFolder(tab.project) &&
-            trackerPlaceOf(
-                  path,
-                  widget.window.layout,
-                  _tracker,
-                  away: rowsAway(
-                    widget.controller,
-                    widget.consoles,
-                    widget.window.layout,
-                  ),
-                ) ==
-                trackerPageKey(path),
-      null => false,
-    },
     // While its folder is there to start a session in.
     ProjectStop(:final folder) => switch (absoluteFolder(
       folder,
@@ -1783,49 +1707,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     },
     SectionStop() => true,
   };
-
-  /// The page of the tracker's item [path] closed by its first tab's close
-  /// (task 238, requirement 9): it goes with its tabs and out of
-  /// Control-Tab's stops, and the centre shows what was before it, Overview
-  /// when nothing is. A press on the item opens it again, a stop again.
-  void _closeItemPage(String path) {
-    final stop = ItemStop(path);
-    final shown = widget.controller.centreItem == path;
-    widget.window.closeItemPage(path);
-    _recent.forget(stop);
-    _pagesShown.remove(stop);
-    if (shown) _showBefore(leaving: stop);
-  }
-
-  /// The items whose own pages the window has: the one in the centre, those
-  /// Control-Tab goes to, and those with tabs left on them.
-  Set<String> _itemPagesOpen() => {
-    ?widget.controller.centreItem,
-    for (final page in _pagesShown)
-      if (page case ItemStop(:final path)) path,
-    for (final key in widget.window.layout.fileTabs.keys) ?trackerPageOf(key),
-  };
-
-  /// The page of the tracker's item [path], deleted, goes as its first
-  /// tab's close takes it ([_closeItemPage]), as its tab over a console
-  /// closes by itself (task 270). A new item's words typed on it keep it:
-  /// that close asks first ([trackerNewTabMayClose]), and here no one is
-  /// asked.
-  void _closeGonePage(String path) {
-    if (SchedulerBinding.instance.schedulerPhase ==
-        SchedulerPhase.persistentCallbacks) {
-      SchedulerBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _closeGonePage(path);
-      });
-      return;
-    }
-    final tabs = widget.window.layout.fileTabs[trackerPageKey(path)];
-    if (tabs != null &&
-        tabs.files.any((tab) => !trackerNewTabClosesAtOnce(_tracker, tab))) {
-      return;
-    }
-    _closeItemPage(path);
-  }
 
   /// The stops of the sessions the owner never turned, on the tab each opens
   /// on now: the setting may have changed since they were shown, and going
@@ -2126,7 +2007,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         'codex',
         if (launch.model case final model?) ...['-m', shellWord(model)],
       ].join(' ');
-      widget.consoles.openUnseen(launch.folder, command)
+      widget.consoles.openUnseen(
+          launch.folder,
+          command,
+          after: widget.controller.hooksComing,
+        )
         ..launching = CodexLaunch(
           name: launch.name,
           at: clock.now(),
@@ -2171,6 +2056,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// the window, in the centre, as a press on a conversation's row resumes
   /// one. The terminal remembers the launch until [_settleCodexLaunches] has
   /// marked its row Saqlume's and named its conversation.
+  ///
+  /// On a new installation the helper may still be putting its server of MCP
+  /// into Codex's settings, which Codex reads as it starts: the shell starts
+  /// once that is done ([AppController.hooksComing]).
   void _launchCodex(NewSessionLaunch launch) {
     widget.launches.rememberCodex(launch.folder);
     final terminal = widget.consoles.openTerminal(launch.folder)
@@ -2182,7 +2071,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         prompt: launch.prompt,
       )
       ..forCodex = true;
-    terminal.shell.runAtPrompt('codex');
+    terminal.shell
+      ..startsAfter = widget.controller.hooksComing
+      ..runAtPrompt('codex');
     widget.controller.showTerminal(terminal.id);
     _watchCodex();
   }
@@ -3283,14 +3174,16 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// it; the one the centre shows, the centre with it, on it, in the same
   /// change of the layout, the field typed in focused again
   /// ([TrackerBook.refocus]). One whose place the centre cannot show by
-  /// itself, a codex conversation no terminal runs, goes to its page.
-  /// Control-Tab's stop of each is at its new place, a page among them
-  /// (requirement 7). Says whether the centre went with a tab.
+  /// itself, a codex conversation no terminal runs, goes to the page of its
+  /// project. Control-Tab's stop of each is at its new place, a page among
+  /// them (requirement 7). A tab shown with no place elsewhere, a task's
+  /// changes, takes the centre nowhere. Says whether the centre went with a
+  /// tab.
   bool _rowLeaves(String key) {
     final controller = widget.controller;
     final layout = widget.window.layout;
     final tabs = layout.fileTabs[key];
-    if (tabs == null || trackerPageOf(key) != null) return false;
+    if (tabs == null || isPageTabsKey(key)) return false;
     // By the place the controller names: the console of a job deleted may
     // have gone from the conductor already.
     final here = switch (_centrePlace) {
@@ -3298,10 +3191,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       final TerminalStop place => _tabsKeyOf(place),
       _ => null,
     };
-    final shown = switch (tabs.shown) {
-      final path? when here == key && isTrackerTab(path) => path,
-      _ => null,
-    };
+    final read = here == key ? tabs.shown : null;
     final home = widget.consoles.home;
     final moves = {
       ...trackerTabsLeaving(
@@ -3310,14 +3200,15 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         _tracker,
         home: home,
         away: rowsAway(controller, widget.consoles, layout),
-        shown: shown,
+        shown: read,
       ),
     };
     if (moves.isEmpty) return false;
+    final shown = moves.containsKey(read) ? read : null;
     if (shown != null && _stopAt(moves[shown]!, shown) == null) {
       bool all(String _) => true;
       moves[shown] = trackerTabOf(shown) != null
-          ? trackerPlaceOf(shown, layout, _tracker, away: all)
+          ? trackerPlaceOf(shown, layout, _tracker, home: home, away: all)
           : trackerNewPlaceOf(shown, layout, _tracker, home: home, away: all);
     }
     for (final MapEntry(key: path, value: to) in moves.entries) {
@@ -3344,28 +3235,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           section: section,
           job: job,
           terminal: null,
-          item: null,
           project: null,
         ),
         TerminalStop(:final id) => (
           section: section,
           job: null,
           terminal: id,
-          item: null,
-          project: null,
-        ),
-        ItemStop(:final path) => (
-          section: section,
-          job: null,
-          terminal: null,
-          item: path,
           project: null,
         ),
         ProjectStop(:final folder) => (
           section: section,
           job: null,
           terminal: null,
-          item: null,
           project: folder,
         ),
         SectionStop() => null,
@@ -3376,13 +3257,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   /// Control-Tab's stop of the tab [path] at the place [key]: beside a
-  /// session's console or a terminal, on an item's page, its own page on its
-  /// own tab, or on a project's page; none for a codex conversation no
+  /// session's console or a terminal, or on a project's page; none for a codex conversation no
   /// terminal of the window runs, nor for a section's page.
   CentreStop? _stopAt(String key, String path) {
-    if (trackerPageOf(key) case final page?) {
-      return page == path ? ItemStop(path) : ItemStop(page, tab: path);
-    }
     final colon = key.indexOf(':');
     if (colon < 0) return null;
     final id = key.substring(colon + 1);
@@ -3637,6 +3514,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       controller,
       widget.consoles,
       words,
+      layout: widget.window.layout,
       tracker: _tracker,
     );
     if (title == _toldTitle) return;
@@ -3711,6 +3589,8 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _keepStops();
     // A tab put over the centre's terminal, or taken off it.
     _tellTerminals();
+    // A tracker's item shown on the page of its project (task 623).
+    _retitle();
     _tellKeys();
     // How many of them is the settings file's to say.
     _tellRecentFolders();
@@ -4693,7 +4573,6 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           windowInSight: _windowInSight,
           quitAsking: _quitAsking,
           onQuitGo: _goToQuitPlace,
-          onCloseItem: _closeItemPage,
           ender: _ender,
         ),
       ),

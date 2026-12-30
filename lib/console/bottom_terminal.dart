@@ -289,6 +289,12 @@ final class BottomTerminal extends ChangeNotifier {
   /// See [runAtPrompt].
   String? _toRun;
 
+  /// What [start] waits for before the shell runs, set before it: codex is
+  /// to find its settings whole (task 624). There is no line to type into
+  /// till then, so the command that waits ([runAtPrompt]) wipes none of the
+  /// owner's.
+  Future<void>? startsAfter;
+
   /// The answer to [_askedLine], while fish has not given it.
   Completer<String>? _lineAsked;
 
@@ -616,6 +622,14 @@ final class BottomTerminal extends ChangeNotifier {
     _asleep = false;
     _state = const BottomStarting();
     notifyListeners();
+    if (startsAfter case final before?) {
+      startsAfter = null;
+      terminal.resize(columns, rows);
+      await before;
+      // The view may have been laid out anew meanwhile.
+      columns = terminal.viewWidth;
+      rows = terminal.viewHeight;
+    }
     final there = folder ?? await _runtime.folderOf(job) ?? _runtime.home;
     // Let go while the folder was asked: nothing was started.
     if (_leaving || _disposed) return;

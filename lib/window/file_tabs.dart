@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart';
 
 import '../app/dashboard_section.dart';
+import '../app/formatting.dart' show formatHomePath;
 import '../console/console_launch.dart';
 import '../console/console_link.dart' show consoleLinkInTab;
 import '../console/shell_place.dart' show isTerminalId;
 import '../markdown/md_doc.dart';
 import '../tracker/tracker_model.dart'
-    show isChangesTab, isTrackerTab, trackerPageOf, trackerTabOf;
+    show isChangesTab, isTrackerTab, trackerTabOf;
 import 'panel_tab.dart';
 
 /// The files open beside a row's console, in the order they were opened,
@@ -42,6 +43,21 @@ final class FileTabs {
     for (final path in held)
       if (files.contains(path)) path,
   ];
+
+  /// [files] in their order on the bar: the items held open, the tracker's
+  /// other tabs, the files. The bar puts the epics held before the tasks
+  /// held besides (`FileTabsBar.orderOf`), which only the tracker's list
+  /// tells apart.
+  List<String> get barOrder {
+    final first = heldOpen;
+    return [
+      ...first,
+      for (final path in files)
+        if (isTrackerTab(path) && !first.contains(path)) path,
+      for (final path in files)
+        if (!isTrackerTab(path) && !first.contains(path)) path,
+    ];
+  }
 
   /// The files shown as [MdLook.source]; the others, and every tab new, as
   /// [MdLook.text].
@@ -139,8 +155,6 @@ bool isFileTabsKey(String key) {
     'thread' => isThreadId(id),
     'terminal' => isTerminalId(id),
     'page' => DashboardSection.values.any((section) => section.name == id),
-    // A tracker item's page (task 125).
-    'tracker-page' => trackerPageOf(key) != null,
     // A project's page (task 41), by its folder.
     'project-page' => id.isNotEmpty,
     _ => false,
@@ -153,11 +167,12 @@ bool isFileTabsKey(String key) {
 typedef ItemRead = ({String key, String path, bool stays});
 
 /// Whether [key], of [isFileTabsKey]'s shape, is a page's of the centre, a
-/// section's, an item's or a project's, with no console under its tabs.
+/// section's or a project's, with no console under its tabs.
 bool isPageTabsKey(String key) =>
-    key.startsWith('page:') ||
-    key.startsWith('project-page:') ||
-    trackerPageOf(key) != null;
+    key.startsWith('page:') || isProjectPageKey(key);
+
+/// Whether [key] is a project's page's ([projectPageKey]).
+bool isProjectPageKey(String key) => key.startsWith('project-page:');
 
 /// The key the files open over the page of the project in [folder] go by,
 /// as [isFileTabsKey] reads it: `project-page:<folder>` (task 41).
@@ -178,94 +193,161 @@ Map<String, FileTabs> fileTabsFromJson(Object? value) {
   if (value is! Map) return const {};
   for (final MapEntry(:key, value: stored) in value.entries) {
     if (key is! String || !isFileTabsKey(key) || stored is! Map) continue;
-    final files = <String>[];
-    final said = stored['shown'];
-    // The archive's and the deferred tasks' tabs gave way to the tracker
-    // block (task 82): one shown gives way to the tab before it, none
-    // before it to the one after it.
-    final gone = said is String && _goneTrackerTab(said);
-    String? instead;
-    var passed = false;
-    // A new tracker item's tab (`tracker-new:`) stays: its draft waits on
-    // the disk over the quit (task 336), and the window lets go of one
-    // that waits for none (`withNewItemTabsKept`).
-    if (stored['files'] case final List paths) {
-      for (final path in paths) {
-        if (gone && path == said) {
-          passed = true;
-          instead ??= files.lastOrNull;
-          continue;
-        }
-        if (path is String &&
-            (path.startsWith('/') && consoleLinkInTab(path) ||
-                isTrackerTab(path)) &&
-            !files.contains(path)) {
-          files.add(path);
-          if (passed) instead ??= path;
-        }
-      }
-    }
-    final shown = gone ? instead : said;
-    // Only a task's tab is held, open or closed (task 238), and those held
-    // open stand first.
-    final held = <String>{
-      if (stored['held'] case final List paths)
-        for (final path in paths)
-          if (path is String && trackerTabOf(path) != null) path,
-    };
-    if (files.isEmpty && held.isEmpty) continue;
-    read[key] = FileTabs(
-      files: List.unmodifiable([
-        for (final path in held)
-          if (files.contains(path)) path,
-        for (final path in files)
-          if (!held.contains(path)) path,
-      ]),
-      shown: shown is String && files.contains(shown) ? shown : null,
-      held: List.unmodifiable(held),
-      // The builds of 2026-11-10 wrote the tabs shown as text under
-      // `texts`, when a tab opened as its source; they are let go, and every
-      // tab is text, as one opens now.
-      sources: Set.unmodifiable({
-        if (stored['sources'] case final List sources)
-          for (final source in sources)
-            if (source is String && files.contains(source)) source,
-      }),
-      // Written since task 27; a build before it lets it go.
-      changes: Set.unmodifiable({
-        if (stored['changes'] case final List changes)
-          for (final path in changes)
-            if (path is String && files.contains(path)) path,
-      }),
-      places: Map.unmodifiable({
-        if (stored['places'] case final Map places)
-          for (final MapEntry(key: path, value: place) in places.entries)
-            if (path is String &&
-                files.contains(path) &&
-                place is int &&
-                place >= 0)
-              path: place,
-      }),
-      // Written since task 394; a build before it lets it go.
-      anchors: Map.unmodifiable({
-        if (stored['anchors'] case final Map anchors)
-          for (final MapEntry(key: path, value: anchor) in anchors.entries)
-            if (path is String &&
-                files.contains(path) &&
-                anchor is String &&
-                isPagePlace(anchor))
-              path: anchor,
-      }),
-      // Written since task 483; a build before it lets it go.
-      panels: Map.unmodifiable({
-        if (stored['panels'] case final Map panels)
-          for (final MapEntry(key: path, value: memory) in panels.entries)
-            if (path is String && files.contains(path) && isChangesTab(path))
-              path: ?tabMemoryFromJson(memory),
-      }),
-    );
+    if (_fileTabsOf(stored) case final tabs?) read[key] = tabs;
   }
   return Map.unmodifiable(read);
+}
+
+/// The tabs one row of [fileTabsFromJson] keeps; null with no file and
+/// nothing held.
+FileTabs? _fileTabsOf(Map<Object?, Object?> stored) {
+  final files = <String>[];
+  final said = stored['shown'];
+  // The archive's and the deferred tasks' tabs gave way to the tracker
+  // block (task 82): one shown gives way to the tab before it, none
+  // before it to the one after it.
+  final gone = said is String && _goneTrackerTab(said);
+  String? instead;
+  var passed = false;
+  // A new tracker item's tab (`tracker-new:`) stays: its draft waits on
+  // the disk over the quit (task 336), and the window lets go of one
+  // that waits for none (`withNewItemTabsKept`).
+  if (stored['files'] case final List paths) {
+    for (final path in paths) {
+      if (gone && path == said) {
+        passed = true;
+        instead ??= files.lastOrNull;
+        continue;
+      }
+      if (path is String &&
+          (path.startsWith('/') && consoleLinkInTab(path) ||
+              isTrackerTab(path)) &&
+          !files.contains(path)) {
+        files.add(path);
+        if (passed) instead ??= path;
+      }
+    }
+  }
+  final shown = gone ? instead : said;
+  // Only a task's tab is held, open or closed (task 238), and those held
+  // open stand first.
+  final held = <String>{
+    if (stored['held'] case final List paths)
+      for (final path in paths)
+        if (path is String && trackerTabOf(path) != null) path,
+  };
+  if (files.isEmpty && held.isEmpty) return null;
+  return FileTabs(
+    files: List.unmodifiable([
+      for (final path in held)
+        if (files.contains(path)) path,
+      for (final path in files)
+        if (!held.contains(path)) path,
+    ]),
+    shown: shown is String && files.contains(shown) ? shown : null,
+    held: List.unmodifiable(held),
+    // The builds of 2026-11-10 wrote the tabs shown as text under
+    // `texts`, when a tab opened as its source; they are let go, and every
+    // tab is text, as one opens now.
+    sources: Set.unmodifiable({
+      if (stored['sources'] case final List sources)
+        for (final source in sources)
+          if (source is String && files.contains(source)) source,
+    }),
+    // Written since task 27; a build before it lets it go.
+    changes: Set.unmodifiable({
+      if (stored['changes'] case final List changes)
+        for (final path in changes)
+          if (path is String && files.contains(path)) path,
+    }),
+    places: Map.unmodifiable({
+      if (stored['places'] case final Map places)
+        for (final MapEntry(key: path, value: place) in places.entries)
+          if (path is String &&
+              files.contains(path) &&
+              place is int &&
+              place >= 0)
+            path: place,
+    }),
+    // Written since task 394; a build before it lets it go.
+    anchors: Map.unmodifiable({
+      if (stored['anchors'] case final Map anchors)
+        for (final MapEntry(key: path, value: anchor) in anchors.entries)
+          if (path is String &&
+              files.contains(path) &&
+              anchor is String &&
+              isPagePlace(anchor))
+            path: anchor,
+    }),
+    // Written since task 483; a build before it lets it go.
+    panels: Map.unmodifiable({
+      if (stored['panels'] case final Map panels)
+        for (final MapEntry(key: path, value: memory) in panels.entries)
+          if (path is String && files.contains(path) && isChangesTab(path))
+            path: ?tabMemoryFromJson(memory),
+    }),
+  );
+}
+
+/// [tabs] with the pages an item of the tracker had of its own before task
+/// 623, stored under `tracker-page:<project>#<N>` in [stored]: each is now a
+/// tab of the page of its project ([projectPageKey]), the item and then what
+/// was open on its page after the tabs already there, each once. A file keeps
+/// the look and the place it had on the project's page; the tab [centre]
+/// showed, its own page's, for the owner read it there. [centre] is the item
+/// whose page stood in the centre, by its tab's path, and its project's page
+/// shows what that page did; another page leaves shown what was.
+Map<String, FileTabs> withItemPages(
+  Map<String, FileTabs> tabs,
+  Object? stored, {
+  required String home,
+  String? centre,
+}) {
+  const page = 'tracker-page:';
+  final pages = <String, FileTabs>{
+    if (stored is Map)
+      for (final MapEntry(:key, :value) in stored.entries)
+        if (key is String && key.startsWith(page) && value is Map)
+          if ('tracker:${key.substring(page.length)}' case final item
+              when trackerTabOf(item) != null)
+            item: ?_fileTabsOf(value),
+  };
+  if (centre != null) {
+    pages.putIfAbsent(centre, () => const FileTabs(files: []));
+  }
+  if (pages.isEmpty) return tabs;
+  final next = {...tabs};
+  for (final MapEntry(key: item, value: own) in pages.entries) {
+    final project = trackerTabOf(item)!.project;
+    final key = projectPageKey(formatHomePath(project, home: home));
+    final there = next[key] ?? const FileTabs(files: []);
+    final shown = item == centre ? own.shown ?? item : null;
+    bool taken(String path) => path == shown || !there.files.contains(path);
+    Map<String, T> joined<T>(Map<String, T> of, Map<String, T> on) =>
+        Map.unmodifiable({
+          for (final MapEntry(key: path, :value) in of.entries)
+            if (path != shown || !own.files.contains(path)) path: value,
+          for (final MapEntry(key: path, :value) in on.entries)
+            if (taken(path)) path: value,
+        });
+    Set<String> looked(Set<String> of, Set<String> on) => Set.unmodifiable({
+      for (final path in of)
+        if (path != shown || !own.files.contains(path)) path,
+      for (final path in on)
+        if (taken(path)) path,
+    });
+    next[key] = FileTabs(
+      files: List.unmodifiable({...there.files, item, ...own.files}),
+      shown: shown ?? there.shown,
+      held: there.held,
+      sources: looked(there.sources, own.sources),
+      changes: looked(there.changes, own.changes),
+      places: joined(there.places, own.places),
+      anchors: joined(there.anchors, own.anchors),
+      panels: joined(there.panels, own.panels),
+    );
+  }
+  return Map.unmodifiable(next);
 }
 
 /// Whether [place] is a place in an html page's address, as its tab keeps

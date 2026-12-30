@@ -2974,60 +2974,10 @@ void main() {
     expect(controller.section, DashboardSection.overview);
   });
 
-  /// `2026-10-22-terminals-without-an-agent-design.md`, «Конец»: a
-  /// terminal takes the centre over what it showed, and its end goes back to
-  /// that conversation, even past another terminal shown in between.
-  /// The owner's task 125: an item's page over the section, as a console.
-  test("a tracker item's page takes the centre; anything else shown takes "
-      'it off', () {
-    final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
-    final controller = AppController(
-      client: HelperClient(
-        transport: helper,
-        delay: helper.waitBeforeReconnect,
-      ),
-      section: DashboardSection.alerts,
-      centreJob: '975e0f1b',
-    );
-    addTearDown(controller.dispose);
-    var told = 0;
-    controller.addListener(() => told += 1);
-
-    controller.showItem(item);
-    expect(controller.centreItem, item);
-    expect(controller.centreJob, isNull);
-    expect(controller.section, DashboardSection.alerts);
-    expect(told, 1);
-    controller.showItem(item);
-    expect(told, 1);
-    controller.showItem('/etc/passwd');
-    expect(controller.centreItem, item);
-
-    controller.showConsole('975e0f1b');
-    expect(controller.centreItem, isNull);
-    controller.showItem(item);
-    controller.showTerminal('t0000000a');
-    expect(controller.centreItem, isNull);
-    controller.showItem(item);
-    controller.openSection(DashboardSection.overview);
-    expect(controller.centreItem, isNull);
-
-    final restored = AppController(
-      client: HelperClient(
-        transport: helper,
-        delay: helper.waitBeforeReconnect,
-      ),
-      centreItem: item,
-    );
-    addTearDown(restored.dispose);
-    expect(restored.centreItem, item);
-  });
-
-  /// Task 41: a project's page over the section, as an item's.
+  /// Task 41: a project's page over the section, as a console.
   test("a project's page takes the centre, and anything else takes it "
       'off', () {
     const folder = '~/dev/app';
-    final item = trackerTabPath('/Users/owner/dev/app', TrackerNumber(13));
     final controller = AppController(
       client: HelperClient(
         transport: helper,
@@ -3048,10 +2998,6 @@ void main() {
     controller.showProject(folder);
     expect(told, 1);
 
-    controller.showItem(item);
-    expect(controller.centreProject, isNull);
-    controller.showProject(folder);
-    expect(controller.centreItem, isNull);
     controller.showConsole('975e0f1b');
     expect(controller.centreProject, isNull);
     controller.showProject(folder);
@@ -3061,14 +3007,13 @@ void main() {
     controller.openSection(DashboardSection.overview);
     expect(controller.centreProject, isNull);
 
-    AppController restore({String? job, String? item}) {
+    AppController restore({String? job}) {
       final restored = AppController(
         client: HelperClient(
           transport: helper,
           delay: helper.waitBeforeReconnect,
         ),
         centreJob: job,
-        centreItem: item,
         centreProject: folder,
       );
       addTearDown(restored.dispose);
@@ -3077,7 +3022,6 @@ void main() {
 
     expect(restore().centreProject, folder);
     expect(restore(job: '975e0f1b').centreProject, isNull);
-    expect(restore(item: item).centreProject, isNull);
   });
 
   test('a terminal takes the centre and its end goes back to the '
@@ -3331,14 +3275,6 @@ void main() {
     expect(controller.centreProject, '/Users/owner/work/panel');
     expect(controller.centreLaunches, isFalse);
 
-    final path = trackerTabPath('/Users/owner/work/panel', TrackerNumber(12));
-    controller.showItem(path);
-    controller
-      ..showLaunching()
-      ..closeLaunch();
-    expect(controller.centreItem, path);
-    expect(controller.centreProject, isNull);
-
     const terminal = (
       id: 't1',
       name: 'zsh',
@@ -3354,7 +3290,7 @@ void main() {
     expect(controller.centreTerminal, isNull);
     controller.closeLaunch();
     expect(controller.centreTerminal, 't1');
-    expect(controller.centreItem, isNull);
+    expect(controller.centreProject, isNull);
 
     // A terminal closed meanwhile is not come back to.
     controller
@@ -7707,9 +7643,9 @@ void main() {
       late List<List<String>> ran;
       late ProcessResult answer;
 
-      Future<AppController> withClaude(String mcp) async {
+      Future<AppController> withClaude(String mcp, {int exitCode = 0}) async {
         ran = [];
-        answer = ProcessResult(1, 0, '', '');
+        answer = ProcessResult(1, exitCode, '', '');
         helper.reply('describe_hooks', claudeWith(mcp));
         helper.reply('install_hook', const {'vendor': 'claude'});
         helper.reply('remove_hook', const {'vendor': 'claude'});
@@ -7870,6 +7806,116 @@ void main() {
           expect(ran, isEmpty, reason: mcp);
           expect(controller.helperLeftovers, isNull, reason: mcp);
         }
+      });
+
+      // Task 624: a new installation's first session has the server without a
+      // press.
+      group('on a new installation', () {
+        setUp(
+          () => serverPlace = {
+            'mcp_server': '/srv/published/saqlume-mcp',
+            'claude_server_pending': true,
+          },
+        );
+
+        test('is added at the connection, by the published path', () async {
+          final controller = await withClaude('missing');
+
+          expect(ran.single.take(2), ['mcp', 'add-json']);
+          expect(jsonDecode(ran.single.last), {
+            'type': 'stdio',
+            'command': '/srv/published/saqlume-mcp',
+          });
+          expect(controller.hooks.first.mcp, McpServerState.installed);
+        });
+
+        test('is added once for two calls that come together', () async {
+          final controller = await withClaude('missing');
+          ran.clear();
+          helper.reply('describe_hooks', claudeWith('missing'));
+          await controller.refreshHooks();
+
+          await Future.wait([
+            controller.addPendingClaudeServer(),
+            controller.addPendingClaudeServer(),
+          ]);
+
+          expect(ran, hasLength(1));
+        });
+
+        test('refused, says nothing and is tried by the next launch', () async {
+          final controller = await withClaude('missing', exitCode: 1);
+          expect(ran, hasLength(1));
+          expect(controller.operationError, isNull);
+
+          answer = ProcessResult(1, 0, '', '');
+          await controller.addPendingClaudeServer();
+
+          expect(ran, hasLength(2));
+          expect(controller.hooks.first.mcp, McpServerState.installed);
+        });
+
+        // The review of task 624: the helper answers of the hooks only when
+        // its first start has put them in, and the launch went without.
+        test('a launch before the first word of the hooks waits', () async {
+          helper.hold('describe_hooks');
+          final controller = await withClaude('missing');
+          var ready = false;
+          final launch = controller.addPendingClaudeServer().then((_) {
+            ready = true;
+          });
+          await pumpEventQueue();
+          expect(ready, isFalse);
+          expect(ran, isEmpty);
+
+          helper.letGo('describe_hooks');
+          await launch;
+
+          expect(ran.single.take(2), ['mcp', 'add-json']);
+          expect(controller.hooks.first.mcp, McpServerState.installed);
+        });
+
+        test('a helper that says nothing holds one launch, not long', () {
+          fakeAsync((async) {
+            helper.hold('describe_hooks');
+            late AppController controller;
+            unawaited(withClaude('missing').then((made) => controller = made));
+            async.elapse(const Duration(seconds: 1));
+            var launched = 0;
+            void launch() => unawaited(
+              controller.addPendingClaudeServer().then((_) {
+                launched++;
+              }),
+            );
+
+            launch();
+            async.elapse(
+              AppController.hooksWordLimit - const Duration(seconds: 1),
+            );
+            expect(launched, 0);
+            async.elapse(const Duration(seconds: 1));
+            expect(launched, 1);
+
+            launch();
+            async.flushMicrotasks();
+            expect(launched, 2);
+            expect(ran, isEmpty);
+          });
+        });
+
+        test('is not added when the helper has none published', () async {
+          serverPlace['mcp_server'] = null;
+          await withClaude('missing');
+
+          expect(ran, isEmpty);
+        });
+      });
+
+      test('nothing is added where the helper does not ask for it', () async {
+        final controller = await withClaude('missing');
+        await controller.addPendingClaudeServer();
+
+        expect(ran, isEmpty);
       });
 
       test('another vendor does not run claude', () async {

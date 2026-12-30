@@ -1130,14 +1130,11 @@ final class TrackerBook extends ChangeNotifier {
   }
 
   /// Forgets where every tab [open] does not name was read and what was
-  /// open there ([opened]), unless [read] names it, and the draft of a new
-  /// task or epic there, on the disk too. A task's draft is not thrown
+  /// open there ([opened]), and the draft of a new task or epic there, on the
+  /// disk too. A task's draft is not thrown
   /// away: it goes to the disk and waits for its tab (the owner's task 209).
-  void keepDraftsOf(
-    bool Function(String tab) open, {
-    bool Function(String tab)? read,
-  }) {
-    bool gone(String tab) => !open(tab) && !(read?.call(tab) ?? false);
+  void keepDraftsOf(bool Function(String tab) open) {
+    bool gone(String tab) => !open(tab);
     _spots.removeWhere((tab, _) => gone(tab));
     _wordsShown.removeWhere(gone);
     _opened.removeWhere((tab, _) => gone(tab));

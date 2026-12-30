@@ -180,6 +180,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case changeSetting = "change_setting"
     case settleWindowSettings = "settle_window_settings"
     case answerSettingAsk = "answer_setting_ask"
+    case describeHelp = "describe_help"
 
     /// The route a request of this kind is read as: itself, or the route
     /// of a name kept from before.
@@ -260,7 +261,9 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .setQueue, .setLanding, .describeQueues, .removeQueue, .answerQueueProposal,
              .showQueue, .removeOutsideQueue,
              // And of the settings, whose file it writes.
-             .describeSettings, .setSetting:
+             .describeSettings, .setSetting,
+             // Finds its caller too, and reads the help's files.
+             .describeHelp:
             true
         // The wrapper's own connection carries nothing but its request, its
         // word about the lock and its events, in that order: they keep the
@@ -1137,6 +1140,8 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session reads Saqlume's settings, and changes one on the owner's
     /// words (task 558).
     case describeSettings(SettingsQuestion)
+    /// A session reads the help on Saqlume (task 624).
+    case describeHelp(HelpQuestion)
     case setSetting(SettingChangeRequest)
     /// The owner's press in the window: one setting to one value, or back to
     /// its default (task 559).
@@ -1313,6 +1318,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .changeSetting: .changeSetting
         case .settleWindowSettings: .settleWindowSettings
         case .answerSettingAsk: .answerSettingAsk
+        case .describeHelp: .describeHelp
         }
     }
 }

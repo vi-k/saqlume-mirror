@@ -139,16 +139,25 @@ struct HookStates: Codable, Equatable, Sendable {
     /// its `folder` named (task 590).
     let folders: [HookState]
 
-    init(hooks: [HookState], folders: [HookState] = [], mcpServer: String? = nil) {
+    /// The window is asked to add the server to Claude Code unasked by the
+    /// owner: a new installation where it has not stood yet (task 624). On
+    /// the wire only when so.
+    let claudeServerPending: Bool
+
+    init(
+        hooks: [HookState], folders: [HookState] = [], mcpServer: String? = nil, claudeServerPending: Bool = false
+    ) {
         self.hooks = hooks
         self.folders = folders
         self.mcpServer = mcpServer
+        self.claudeServerPending = claudeServerPending
     }
 
     private enum CodingKeys: String, CodingKey {
         case hooks
         case folders
         case mcpServer
+        case claudeServerPending
     }
 
     init(from decoder: Decoder) throws {
@@ -156,6 +165,7 @@ struct HookStates: Codable, Equatable, Sendable {
         hooks = try container.decode([HookState].self, forKey: .hooks)
         folders = try container.decodeIfPresent([HookState].self, forKey: .folders) ?? []
         mcpServer = try container.decodeIfPresent(String.self, forKey: .mcpServer)
+        claudeServerPending = try container.decodeIfPresent(Bool.self, forKey: .claudeServerPending) ?? false
     }
 
     func encode(to encoder: Encoder) throws {
@@ -165,6 +175,7 @@ struct HookStates: Codable, Equatable, Sendable {
         // `encode`, not `encodeIfPresent`: a helper with nothing published
         // says so with `null`, unlike one that knows nothing of the key.
         try container.encode(mcpServer, forKey: .mcpServer)
+        if claudeServerPending { try container.encode(true, forKey: .claudeServerPending) }
     }
 }
 

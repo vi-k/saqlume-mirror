@@ -25,6 +25,7 @@ import 'package:saqlume/console/drawer_colour.dart'
     show DrawerColour, DrawerKind, consolePaint, historyPaint;
 import 'package:saqlume/console/drawer_line.dart'
     show DrawerLine, drawerLineColours;
+import 'package:saqlume/console/drawer_line.dart' show DrawerGuide;
 import 'package:saqlume/console/held_plates.dart' show HeldTaskPlate;
 import 'package:saqlume/console/held_sends.dart' show heldSendDelay;
 import 'package:saqlume/console/held_view_tabs.dart';
@@ -113,7 +114,6 @@ void main() {
     WindowController? window,
     Widget? aside,
     TrackerBook Function(AppController controller)? tracker,
-    ValueChanged<String>? onCloseItem,
     PanelHost Function(AppController controller)? host,
     ShownProject? shownProject,
     FileBases? bases,
@@ -142,7 +142,6 @@ void main() {
         window: window,
         aside: aside,
         tracker: book,
-        onCloseItem: onCloseItem,
         host: host?.call(controller),
         shownProject: shownProject,
         bases: bases,
@@ -320,7 +319,12 @@ void main() {
     final consoles = windowConsoles();
     final controller = await open(tester, consoles: consoles);
     final words = lookupAppLocalizations(const Locale('en'));
-    String title() => centreTitle(controller, consoles.conductor, words);
+    String title() => centreTitle(
+      controller,
+      consoles.conductor,
+      words,
+      layout: WindowLayout.initial,
+    );
     controller.openSection(DashboardSection.alerts);
     await tester.pumpAndSettle();
     expect(title(), 'saqlume · coding agent console — Alerts');
@@ -355,7 +359,12 @@ void main() {
         ),
       );
       final words = lookupAppLocalizations(const Locale('en'));
-      String title() => centreTitle(controller, consoles.conductor, words);
+      String title() => centreTitle(
+        controller,
+        consoles.conductor,
+        words,
+        layout: WindowLayout.initial,
+      );
 
       expect(title(), 'saqlume · coding agent console — Overview');
 
@@ -3355,53 +3364,60 @@ void main() {
       });
 
     // «сейчас нет кнопки запуска задачи в самостоятельном окне задачи»
-    // (the owner's task 157): the page of a task with no console beside it
-    // has its card's buttons, and ▶ starts a new session at once, there
+    // (the owner's task 157): a task read with no console beside it has its
+    // card's buttons, and ▶ starts a new session at once, there
     // being no current one to take it.
-    testWidgets("a task's own page has its card's buttons, ▶ starting a "
-        'new session at once', (tester) async {
-      const project = '/Users/owner/dev/app';
-      replyTracker(project);
-      final started = <NewSessionStart>[];
-      late TrackerBook book;
-      final shownProject = ShownProject();
-      addTearDown(shownProject.dispose);
-      final controller = await open(
-        tester,
-        window: window,
-        shownProject: shownProject,
-        tracker: (controller) =>
-            book = TrackerBook(controller)
-              ..sessions = fakeSessions(started: started),
-      );
-      await tester.runAsync(() => book.watch(project));
-      controller.showItem(trackerTabPath(project, TrackerNumber(13)));
-      await tester.pumpAndSettle();
+    testWidgets(
+      "a task on its project's page has its card's buttons, ▶ starting a "
+      'new session at once',
+      (tester) async {
+        const project = '/Users/owner/dev/app';
+        replyTracker(project);
+        final started = <NewSessionStart>[];
+        late TrackerBook book;
+        final shownProject = ShownProject();
+        addTearDown(shownProject.dispose);
+        final controller = await open(
+          tester,
+          window: window,
+          shownProject: shownProject,
+          tracker: (controller) =>
+              book = TrackerBook(controller)
+                ..sessions = fakeSessions(started: started),
+        );
+        await tester.runAsync(() => book.watch(project));
+        window.openFileTab(
+          projectPageKey('~/dev/app'),
+          trackerTabPath(project, TrackerNumber(13)),
+        );
+        controller.showProject('~/dev/app');
+        await tester.pumpAndSettle();
 
-      final work = find.byKey(const ValueKey('tracker-heading-work'));
-      expect(
-        find.descendant(
+        final work = find.byKey(const ValueKey('tracker-heading-work'));
+        expect(
+          find.descendant(
+            of: work,
+            matching: find.byKey(const ValueKey('tracker-card-remove-13')),
+          ),
+          findsOne,
+        );
+        final play = find.descendant(
           of: work,
-          matching: find.byKey(const ValueKey('tracker-card-remove-13')),
-        ),
-        findsOne,
-      );
-      final play = find.descendant(
-        of: work,
-        matching: find.byKey(const ValueKey('tracker-play-13')),
-      );
-      expect(play, findsOne);
-      await tester.tap(play);
-      await tester.pumpAndSettle();
-      expect(
-        find.text(words.trackerToCurrentSession),
-        findsNothing,
-        reason: 'no menu',
-      );
-      final start = started.single as NewSessionForTracker;
-      expect(start.folder, project);
-      expect(start.prompt, words.trackerDoTaskPrompt(13, 'The feed'));
-    });
+          matching: find.byKey(const ValueKey('tracker-play-13')),
+        );
+        expect(play, findsOne);
+        await tester.tap(play);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(words.trackerToCurrentSession),
+          findsNothing,
+          reason: 'no menu',
+        );
+        final start = started.single as NewSessionForTracker;
+        expect(start.folder, project);
+        expect(start.prompt, words.trackerDoTaskPrompt(13, 'The feed'));
+      },
+    );
 
     // The review of task 157's design, finding 1: the console shown tells
     // the panel its «To the current session» a frame after it is
@@ -4303,7 +4319,11 @@ void main() {
       await tester.tap(plate(89));
       await tester.runAsync(pumpEventQueue);
       await tester.pumpAndSettle();
-      expect(controller.centreItem, trackerTabPath(project, TrackerNumber(89)));
+      expect(controller.centreProject, '~/dev/app');
+      expect(
+        window.layout.fileTabs[projectPageKey('~/dev/app')]?.shown,
+        trackerTabPath(project, TrackerNumber(89)),
+      );
     });
 
     /// The first review of task 182, finding 5: 122 closed tasks in a
@@ -4612,6 +4632,89 @@ void main() {
       await tester.pumpAndSettle();
       expect(heldKey('held-33-plate'), findsNothing);
       expect(heldKey('held-89-plate'), findsOne);
+    });
+
+    /// «хочу, что бы можно было менять размер шапки в Беседе, как сейчас
+    /// у Терминала. и также с полосой-подсказкой» (the owner's task 629,
+    /// 2026-12-30).
+    testWidgets("the plates' line is dragged for the session shown alone, "
+        'and shows where the others the owner watches have theirs', (
+      tester,
+    ) async {
+      await leadsEpic(tester);
+      helper.publish(
+        snapshotJson(
+          agents: [
+            agentSessionJson(
+              id: 'it',
+              vendor: 'claude',
+              jobId: '975e0f1b',
+              conversationId: 'CONV-IT',
+            ),
+            for (final (id, job) in [
+              ('other', 'aaaaaaaa'),
+              ('quiet', 'cccccccc'),
+              ('bare', 'dddddddd'),
+              ('untouched', 'eeeeeeee'),
+            ])
+              agentSessionJson(id: id, jobId: job, cwd: epicProject),
+          ],
+          unloadedSessions: [unloadedSessionJson(jobId: 'bbbbbbbb')],
+          settings: settingsJson(mutedSessions: ['quiet']),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final task = trackerTabPath(epicProject, const TrackerNumber(32));
+      window
+        ..holdTrackerTabs({
+          'job:975e0f1b': [
+            trackerTabPath(epicProject, const TrackerNumber(30)),
+            trackerTabPath(epicProject, const TrackerNumber(31)),
+          ],
+          for (final job in ['aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'eeeeeeee'])
+            'job:$job': [task],
+        })
+        ..setHeaderLinesOf('job:aaaaaaaa', 5)
+        ..setHeaderLinesOf('job:bbbbbbbb', 6)
+        ..setHeaderLinesOf('job:cccccccc', 7)
+        // No task of its own: no plates, no line.
+        ..setHeaderLinesOf('job:dddddddd', 8);
+      await tester.pumpAndSettle();
+
+      final header = heldKey('session-words-scroll');
+      final rule = heldKey('history-summary-rule');
+      final before = tester.getSize(header).height;
+      final row = consoleCell().height;
+      final gesture = await tester.startGesture(
+        tester.getCenter(rule),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveBy(const Offset(0, -10));
+      await gesture.moveBy(const Offset(0, -40));
+      await tester.pump();
+      final guides = find.byWidgetPredicate(
+        (widget) => widget is DrawerGuide && widget.name == 'header',
+      );
+      expect(guides, findsOneWidget);
+      expect(
+        tester.getRect(guides).top - tester.getRect(header).top,
+        moreOrLessEquals(5 * row),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(guides, findsNothing);
+
+      final after = tester.getSize(header).height;
+      expect(after, moreOrLessEquals(before - 50, epsilon: row / 2));
+      final kept = WindowLayout.decode(window.layout.encode())!;
+      expect(kept.headerLinesOf('job:975e0f1b'), (after / row).round());
+      expect(kept.headerLinesOf('job:aaaaaaaa'), 5);
+      expect(kept.headerLinesOf('job:eeeeeeee'), isNull);
+
+      // Another view of the plates leaves the height.
+      window.setHeldViewOf('job:975e0f1b', HeldView.full);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(header).height, moreOrLessEquals(after));
     });
 
     testWidgets('its tasks at work are open till folded, kept for the '
@@ -4937,11 +5040,20 @@ void main() {
     /// 2026-12-03), Settings showing no console. See
     /// `docs/records/2026-12-03-workflow-view-tab-design.md`.
     /// A tracker item pressed shows it at its one place (the owner's task
-    /// 125): «при нажатии на задачу (не работающую) надо открыть отдельную
-    /// страницу с вкладкой этой задачи»; «для задач внутри эпиков ...
-    /// открывать страницу эпика и на ней задачу».
-    group("a tracker item's page", () {
+    /// 125), and one no session of the window holds on the page of its
+    /// project: «открывать все такие безхозные задачи и эпики сразу
+    /// в проекте» (task 623).
+    group("a tracker item's place", () {
       const project = '/Users/owner/dev/app';
+      const folder = '~/dev/app';
+      final page = projectPageKey(folder);
+
+      /// The tab of its project's page the centre shows.
+      String? read(AppController controller) =>
+          controller.centreProject == folder
+          ? window.layout.fileTabs[page]?.shown
+          : null;
+
       const job = 'job:975e0f1b';
       Map<String, Object?> itemOf(
         int number,
@@ -4972,7 +5084,6 @@ void main() {
         List<Map<String, Object?>> items, {
         bool console = false,
         List<Map<String, Object?>>? archive,
-        ValueChanged<String>? onCloseItem,
         List<Map<String, Object?>> routines = const [],
       }) async {
         if (archive != null) {
@@ -5010,7 +5121,6 @@ void main() {
           consoles: consoles,
           window: window,
           tracker: (controller) => book = TrackerBook(controller),
-          onCloseItem: onCloseItem,
           snapshot: snapshotJson(
             agents: [
               agentSessionJson(id: 'it', jobId: '975e0f1b'),
@@ -5027,12 +5137,12 @@ void main() {
         return (controller, consoles);
       }
 
-      Finder firstTab(String words) => find.descendant(
-        of: find.byKey(const ValueKey('file-tab-page')),
+      Finder onBar(String words) => find.descendant(
+        of: find.byType(FileTabsBar),
         matching: find.text(words),
       );
 
-      testWidgets('a task of no session: a page of its own, its tab first', (
+      testWidgets("a task of no session: on its project's page, on its tab", (
         tester,
       ) async {
         final (controller, consoles) = await withTracker(tester, [
@@ -5043,15 +5153,22 @@ void main() {
         consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
 
-        expect(controller.centreItem, path);
+        expect(controller.centreProject, folder);
         expect(centrePageShown(controller, consoles.conductor), isNull);
+        expect(centreFilesKey(controller, consoles.conductor), page);
         expect(
-          centreFilesKey(controller, consoles.conductor),
-          trackerPageKey(path),
+          window.layout.fileTabs[page],
+          FileTabs(files: [path], shown: path),
         );
-        expect(firstTab('#13'), findsOneWidget);
+        expect(onBar('#13'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('file-tab-page')),
+            matching: find.text(words.agentsProjectRow),
+          ),
+          findsOneWidget,
+        );
         expect(find.byType(TrackerTaskView), findsOneWidget);
-        expect(find.byKey(ValueKey(trackerPageKey(path))), findsOneWidget);
         expect(
           find.byKey(DashboardSection.overview.key).hitTestable(),
           findsNothing,
@@ -5060,13 +5177,25 @@ void main() {
         // теряет проект. трекер пустой» (the owner, task 125).
         final centre = tester.widget<CentrePages>(find.byType(CentrePages));
         expect(centre.shownProject.project, project);
+        // The window's name says both; on the page's own tab, the project.
+        String title() => centreTitle(
+          controller,
+          consoles.conductor,
+          words,
+          layout: window.layout,
+          tracker: tester.widget<FileTabsBar>(find.byType(FileTabsBar)).tracker,
+        );
+        expect(title(), '$windowName — app · #13 Feed');
+        window.showFileTab(page, null);
+        await tester.pumpAndSettle();
+        expect(title(), '$windowName — app');
       });
 
       // Task 539: the groups folded are the project's page's to keep, for its
       // tab «In progress» too; the tab shown is the epic's own, and so is the
       // view since task 619.
       // «давай у эпиков запоминать для каждого» (the owner, 2026-12-29).
-      testWidgets('each epic keeps the view chosen on its own page', (
+      testWidgets('each epic keeps the view chosen on its own tab', (
         tester,
       ) async {
         final (_, consoles) = await withTracker(tester, [
@@ -5097,11 +5226,11 @@ void main() {
         expect(await viewOn(20), HeldView.full);
       });
 
-      testWidgets("an epic's page shares the folds of its tasks with its "
+      testWidgets("an epic's tab shares the folds of its tasks with its "
           "project's, not their view, and keeps the tab it was left on", (
         tester,
       ) async {
-        final (controller, consoles) = await withTracker(tester, [
+        final (_, consoles) = await withTracker(tester, [
           itemOf(10, 'Payments', epic: true),
           itemOf(13, 'Card', inEpic: 10, status: 'working'),
           itemOf(14, 'Refund', inEpic: 10),
@@ -5128,17 +5257,18 @@ void main() {
         expect(key('held-13-plate'), findsOneWidget);
         expect(key('held-14-plate'), findsNothing);
 
-        controller.showProject(project);
-        window.changeProjectPage(
-          project,
-          (page) => page.copyWith(tab: ProjectPageTab.working),
-        );
+        window
+          ..showFileTab(page, null)
+          ..changeProjectPage(
+            project,
+            (page) => page.copyWith(tab: ProjectPageTab.working),
+          );
         await tester.pumpAndSettle();
-        final page = tester
+        final working = tester
             .widget<TrackerWorkingView>(find.byType(TrackerWorkingView))
             .page;
-        expect(page.workingView, isNull);
-        expect(page.isFolded(TrackerEpicGroup.pending, 10), isTrue);
+        expect(working.workingView, isNull);
+        expect(working.isFolded(TrackerEpicGroup.pending, 10), isTrue);
         expect(
           tester.widget<HeldTaskPlate>(find.byType(HeldTaskPlate).first).view,
           HeldView.compact,
@@ -5166,14 +5296,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(TrackerFeed), findsOneWidget);
         expect(window.layout.trackerEpicTalkOf(project, 10), isTrue);
-        controller.showProject(project);
+        window.showFileTab(page, null);
         await tester.pumpAndSettle();
         consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
         expect(find.byType(TrackerFeed), findsOneWidget);
       });
 
-      testWidgets("a task of an epic: on its epic's page, beside the epic", (
+      testWidgets("a task of an epic: on the project's page, beside the epic", (
         tester,
       ) async {
         final (controller, consoles) = await withTracker(tester, [
@@ -5187,13 +5317,12 @@ void main() {
         consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
 
-        expect(controller.centreItem, epic);
+        expect(controller.centreProject, folder);
         expect(
-          window.layout.fileTabs[trackerPageKey(epic)],
+          window.layout.fileTabs[page],
           FileTabs(files: [task], shown: task),
         );
-        expect(firstTab('Epic #10'), findsOneWidget);
-        // The task shown on the epic's page.
+        expect(onBar('Epic #10'), findsNothing);
         expect(
           find.byWidgetPredicate(
             (widget) =>
@@ -5205,12 +5334,11 @@ void main() {
         // The epic pressed: its own tab, the task's beside it.
         consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
-        expect(controller.centreItem, epic);
         expect(
-          window.layout.fileTabs[trackerPageKey(epic)],
-          FileTabs(files: [task]),
+          window.layout.fileTabs[page],
+          FileTabs(files: [task, epic], shown: epic),
         );
-        expect(find.byKey(ValueKey(trackerPageKey(epic))), findsOneWidget);
+        expect(onBar('Epic #10'), findsOneWidget);
         // No console to give the keys back to: the epic's first field, its
         // folder's name, took them and stood selected whole. «при открытии
         // задачи из эпика и потом при переключении на эпик - в эпике
@@ -5236,16 +5364,15 @@ void main() {
         final other = trackerTabPath(project, TrackerNumber(14));
         consoles.links.pressItem!(project, TrackerNumber(14));
         await tester.pumpAndSettle();
-        expect(controller.centreItem, epic);
+        expect(controller.centreProject, folder);
         expect(
-          window.layout.fileTabs[trackerPageKey(epic)],
-          FileTabs(files: [task, other], shown: other),
+          window.layout.fileTabs[page],
+          FileTabs(files: [task, epic, other], shown: other),
         );
       });
 
-      // The review of task 125: a task gone to the archive keeps its
-      // epic's place.
-      testWidgets("an epic's task in the archive opens on the epic's page", (
+      // The review of task 125: a task gone to the archive keeps its place.
+      testWidgets("an epic's task in the archive opens on the project's page", (
         tester,
       ) async {
         final (controller, consoles) = await withTracker(
@@ -5263,18 +5390,10 @@ void main() {
             },
           ],
         );
-        final epic = trackerTabPath(project, TrackerNumber(10));
         final old = trackerTabPath(project, TrackerNumber(14));
-        consoles.links.trackerItem!(project, TrackerNumber(10));
-        await tester.pumpAndSettle();
-
         consoles.links.trackerItem!(project, TrackerNumber(14));
         await tester.pumpAndSettle();
-        expect(controller.centreItem, epic);
-        expect(
-          window.layout.fileTabs[trackerPageKey(epic)],
-          FileTabs(files: [old], shown: old),
-        );
+        expect(read(controller), old);
       });
 
       testWidgets('a task the console in the window holds: on its tab there', (
@@ -5296,9 +5415,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(controller.centreJob, '975e0f1b');
-        expect(controller.centreItem, isNull);
+        expect(controller.centreProject, isNull);
         expect(window.layout.fileTabs[job]?.shown, path);
-        expect(window.layout.fileTabs[trackerPageKey(path)], isNull);
+        expect(window.layout.fileTabs[page], isNull);
       });
 
       testWidgets("a console shown takes the item's place, its tabs kept", (
@@ -5312,20 +5431,19 @@ void main() {
         await tester.pumpAndSettle();
         await cmdClick(tester, consoles, a);
         expect(
-          window.layout.fileTabs[trackerPageKey(path)],
-          FileTabs(files: [a], shown: a),
+          window.layout.fileTabs[page],
+          FileTabs(files: [path, a], shown: a),
         );
 
         await show(tester, controller, consoles, '975e0f1b');
-        expect(controller.centreItem, isNull);
+        expect(controller.centreProject, isNull);
         expect(find.byType(ConsoleView), findsOneWidget);
 
-        // Back: the page with its file, as it was.
+        // Back: the item, its file beside it as it was.
         consoles.links.trackerItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
-        expect(controller.centreItem, path);
-        expect(window.layout.fileTabs[trackerPageKey(path)]?.files, [a]);
-        expect(window.layout.fileTabs[trackerPageKey(path)]?.shown, isNull);
+        expect(read(controller), path);
+        expect(window.layout.fileTabs[page]?.files, [path, a]);
       });
 
       /// Whether the centre shows the Conversation of [key]: its tab, no
@@ -5436,8 +5554,9 @@ void main() {
         expect(window.layout.historyDrawerOf(job).full, isFalse);
       });
 
-      // Requirement 4: an item no session of the window holds, its page.
-      testWidgets('a press on an item no session holds: its page', (
+      // Requirement 4: an item no session of the window holds, the page of
+      // its project (task 623).
+      testWidgets("a press on an item no session holds: its project's page", (
         tester,
       ) async {
         final (controller, consoles) = await withTracker(tester, [
@@ -5446,16 +5565,15 @@ void main() {
         final path = trackerTabPath(project, TrackerNumber(13));
         consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
-        expect(controller.centreItem, path);
+        expect(read(controller), path);
         expect(controller.centreJob, isNull);
       });
 
       // The design's case «сессия без консоли — страница»: a session whose
       // row has no console in the window, a `claude` outside it, pins its
-      // task nowhere, and a press on the task opens its page.
-      testWidgets("a press on an item of a session with no console: its page", (
-        tester,
-      ) async {
+      // task nowhere, and a press on the task opens its project's page.
+      testWidgets("a press on an item of a session with no console: its "
+          "project's page", (tester) async {
         final (controller, consoles) = await withTracker(tester, [
           {
             ...itemOf(13, 'Feed', status: 'working'),
@@ -5498,9 +5616,9 @@ void main() {
 
         consoles.links.pressItem!(project, TrackerNumber(13));
         await tester.pumpAndSettle();
-        expect(controller.centreItem, path);
+        expect(read(controller), path);
         expect(controller.centreJob, isNull);
-        expect(firstTab('#13'), findsOneWidget);
+        expect(onBar('#13'), findsOneWidget);
       });
 
       // The design's case «шапка Беседы перечисляет закрытый пункт»: of two
@@ -5525,10 +5643,6 @@ void main() {
         await tester.pumpAndSettle();
         expect(window.layout.fileTabs[job]?.files, [feed]);
         expect(window.layout.fileTabs[job]?.held, [feed, card]);
-        Finder onBar(String label) => find.descendant(
-          of: find.byType(FileTabsBar),
-          matching: find.text(label),
-        );
         expect(onBar('#13'), findsOneWidget);
         expect(onBar('#14'), findsNothing);
 
@@ -6072,53 +6186,13 @@ void main() {
         }
       });
 
-      testWidgets("on an item's page, a tab of an item closed first on the "
-          "bar: the page's item", (tester) async {
+      // Task 623: an item is a tab like any of its project's page, closed
+      // with no question; a new item's words beside it stay.
+      testWidgets("on its project's page an item's tab closes as any there, "
+          'a draft of words beside it kept', (tester) async {
         final (controller, consoles) = await withTracker(tester, [
           itemOf(10, 'Payments', epic: true),
-          itemOf(13, 'Card', inEpic: 10),
         ]);
-        final epic = trackerTabPath(project, TrackerNumber(10));
-        final task = trackerTabPath(project, TrackerNumber(13));
-        consoles.links.trackerItem!(project, TrackerNumber(10));
-        await tester.pumpAndSettle();
-        await cmdClick(tester, consoles, a);
-        consoles.links.trackerItem!(project, TrackerNumber(13));
-        await tester.pumpAndSettle();
-        final page = trackerPageKey(epic);
-        expect(window.layout.fileTabs[page]?.files, [a, task]);
-        expect(window.layout.fileTabs[page]?.shown, task);
-
-        await tester.tap(_closeOfTab('#13'), kind: PointerDeviceKind.mouse);
-        await tester.pumpAndSettle();
-        expect(controller.centreItem, epic);
-        expect(window.layout.fileTabs[page]?.files, [a]);
-        expect(window.layout.fileTabs[page]?.shown, isNull);
-      });
-
-      // Requirement 9: the page's first tab has its close, the window's to
-      // do.
-      testWidgets("an item's page's first tab closes the page", (tester) async {
-        final closed = <String>[];
-        final (_, consoles) = await withTracker(tester, [
-          itemOf(13, 'Feed'),
-        ], onCloseItem: closed.add);
-        final path = trackerTabPath(project, TrackerNumber(13));
-        consoles.links.trackerItem!(project, TrackerNumber(13));
-        await tester.pumpAndSettle();
-        await tester.tap(_closeOfTab('#13'), kind: PointerDeviceKind.mouse);
-        await tester.pumpAndSettle();
-        expect(closed, [path]);
-      });
-
-      // Requirement 9 and its design: a draft with words on the page asks
-      // first, as its own close does; «Отказ — страница остаётся».
-      testWidgets("an item's page with a draft of words asks before it "
-          'closes', (tester) async {
-        final closed = <String>[];
-        final (_, consoles) = await withTracker(tester, [
-          itemOf(10, 'Payments', epic: true),
-        ], onCloseItem: closed.add);
         final epic = trackerTabPath(project, TrackerNumber(10));
         consoles.links.trackerItem!(project, TrackerNumber(10));
         await tester.pumpAndSettle();
@@ -6126,34 +6200,27 @@ void main() {
             .widget<FileTabsBar>(find.byType(FileTabsBar))
             .tracker!;
         final draft = trackerNewTabPath(project, book.newDraftId(), epic: 10);
-        window.openFileTab(trackerPageKey(epic), draft);
+        window.openFileTab(page, draft);
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('tracker-new-title')),
           'Pay by card',
         );
         await tester.pump();
-
-        Future<void> closePage() async {
-          await tester.tap(
-            _closeOfTab('Epic #10'),
-            kind: PointerDeviceKind.mouse,
-          );
-          await tester.pumpAndSettle();
-        }
-
-        await closePage();
-        expect(find.text(words.trackerNewDiscardAsk), findsOneWidget);
-        await tester.tap(find.text(words.stopCancel));
+        window.showFileTab(page, epic);
         await tester.pumpAndSettle();
-        expect(closed, isEmpty);
+        // The page itself does not close (task 293).
+        expect(_closeOfTab(words.agentsProjectRow), findsNothing);
+
+        await tester.tap(
+          _closeOfTab('Epic #10'),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(words.trackerNewDiscardAsk), findsNothing);
+        expect(controller.centreProject, folder);
+        expect(window.layout.fileTabs[page], FileTabs(files: [draft]));
         expect(book.newDraft(draft)?.title, 'Pay by card');
-
-        await closePage();
-        await tester.tap(find.byKey(const Key('tracker-new-discard')));
-        await tester.pumpAndSettle();
-        expect(closed, [epic]);
-        expect(book.newDraft(draft), isNull);
       });
     });
 
@@ -6191,7 +6258,12 @@ void main() {
         expect(find.text(folder), findsOneWidget);
         expect(shownProject.project, '/Users/owner/dev/app');
         expect(
-          centreTitle(controller, consoles.conductor, words),
+          centreTitle(
+            controller,
+            consoles.conductor,
+            words,
+            layout: window.layout,
+          ),
           '$windowName — app',
         );
         expect(

@@ -112,7 +112,8 @@ extension HelperRouteKind {
              .routineReturnAnswer,
              // An agent's read of the queue: a field it cannot name is a
              // question misread.
-             .describeLoad, .setQueue, .setLanding, .showQueue, .describeQueues, .describeSettings, .setSetting:
+             .describeLoad, .setQueue, .setLanding, .showQueue, .describeQueues, .describeSettings, .setSetting,
+             .describeHelp:
             false
         case .updateSettings, .queryHistory, .queryHostSeries, .queryIncidents,
              .describeHooks, .installHook, .removeHook, .settleHookFolder,
@@ -187,6 +188,8 @@ extension HelperRouteKind {
         case .showQueue: true
         // And Saqlume's settings (task 558).
         case .describeSettings, .setSetting: true
+        // And the help on Saqlume (task 624).
+        case .describeHelp: true
         default: false
         }
     }
@@ -696,6 +699,9 @@ extension HelperRouteRequest {
         case .answerQueueProposal:
             try requireKeys(payload, kind: kind, required: ["id", "allow"])
             return .answerQueueProposal(id: try string(payload["id"], maximum: 128), allow: try flag(payload["allow"]))
+        case .describeHelp:
+            try requireKeys(payload, kind: kind, required: [], optional: ["topic"])
+            return .describeHelp(HelpQuestion(topic: try nullable(payload["topic"]) { try string($0, maximum: 200) }))
         case .describeSettings:
             try requireKeys(payload, kind: kind, required: [], optional: ["keys", "changes"])
             return .describeSettings(SettingsQuestion(

@@ -138,8 +138,20 @@ final class MCPServerTests: XCTestCase {
             XCTAssertTrue(told.contains("set_summary"))
             XCTAssertTrue(told.contains("pass them as suggestions"))
         }
-        // The owner's word of 2026-12-01: «да, сокращай до 1,5 тыс.».
-        XCTAssertLessThanOrEqual(SaqlumeTools.maximumLength, 1800)
+        // The owner's word of 2026-12-01: «да, сокращай до 1,5 тыс.»; task
+        // 624 raised it for the help, by the design they accepted.
+        XCTAssertLessThanOrEqual(SaqlumeTools.maximumLength, 2000)
+        for (told, help) in [
+            (SaqlumeTools.instructions, SaqlumeTools.ownHelpInstructions),
+            (SaqlumeTools.threadInstructions, SaqlumeTools.threadHelpInstructions),
+            (SaqlumeTools.foreignInstructions, SaqlumeTools.foreignHelpInstructions),
+            (SaqlumeTools.foreignInstructions, SaqlumeTools.ownHelpInstructions),
+            // Codex, its server not told for one yet.
+            (SaqlumeTools.instructions, SaqlumeTools.threadHelpInstructions),
+            (SaqlumeTools.foreignInstructions, SaqlumeTools.threadHelpInstructions),
+        ] {
+            XCTAssertLessThanOrEqual((told + "\n\n" + help).count, SaqlumeTools.maximumLength)
+        }
     }
 
     /// An own session and Codex's threads are told how a heavy run queues for
@@ -821,7 +833,9 @@ final class MCPServerTests: XCTestCase {
         let result = try await resultOf(server.handle(initialize()))
 
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(1))
-        XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
+        XCTAssertEqual(
+            result["instructions"] as? String,
+            SaqlumeTools.foreignInstructions + "\n\n" + SaqlumeTools.ownHelpInstructions)
         XCTAssertLessThanOrEqual(clock.slept.max() ?? .zero, .seconds(2))
         XCTAssertFalse(clock.slept.isEmpty)
     }
@@ -840,7 +854,9 @@ final class MCPServerTests: XCTestCase {
         let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"]
         let next = await server.nextPoll()
 
-        XCTAssertEqual(result["instructions"] as? String, SaqlumeTools.foreignInstructions)
+        XCTAssertEqual(
+            result["instructions"] as? String,
+            SaqlumeTools.foreignInstructions + "\n\n" + SaqlumeTools.ownHelpInstructions)
         XCTAssertEqual(
             (tools as? [[String: Any]])?.map { $0["name"] as? String },
             ["take_device", "drop_device", "describe_devices", "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task", "set_offer", "ask_owner", "set_question", "add_epic", "move_task", "set_type", "set_request", "put_file", "take_release", "set_release", "post_review", "finish_run", "run_routine", "propose_edit", "set_edit", "set_summary", "ready_to_end"]
@@ -1506,7 +1522,7 @@ final class MCPServerTests: XCTestCase {
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
             .string("task_folder"), .string("line_comments"), .string("session_folder"),
             .string("session_waiting"), .string("project_queues"), .string("owner_settings"),
-            .string("epic_fields"),
+            .string("epic_fields"), .string("saqlume_help"),
         ]))
     }
 
@@ -1786,6 +1802,153 @@ final class MCPServerTests: XCTestCase {
             _ = await server.handle(call(4, "set_fields", ["task": .number(4), "fields": fields]))
             XCTAssertEqual(helper.asked.last?.arguments["task"], .number(4))
         }
+    }
+
+    /// The seventeenth group (task 624), the help on Saqlume: a resource to
+    /// Claude Code, which reads one without asking, a tool to Codex, which
+    /// names the thread in a call alone; each session is told of it in words
+    /// of its own, and beside an older helper of none of it.
+    func testTheHelpGoesByAResourceToClaudeAndByAToolToCodex() async throws {
+        let whole = SaqlumeTools.instructions.replacingOccurrences(of: SaqlumeTools.settingsInstructions, with: "")
+        let threads = SaqlumeTools.threadInstructions.replacingOccurrences(of: SaqlumeTools.settingsInstructions, with: "")
+        for (caller, base, help) in [
+            (ownCaller, whole, SaqlumeTools.ownHelpInstructions),
+            (foreignCaller, SaqlumeTools.foreignInstructions, SaqlumeTools.foreignHelpInstructions),
+            (settlingCaller, SaqlumeTools.foreignInstructions, SaqlumeTools.ownHelpInstructions),
+            (threadsCaller, threads, SaqlumeTools.threadHelpInstructions),
+        ] {
+            for known in [true, false] {
+                let helper = FakeHelperLine()
+                helper.answer("describe_caller", known ? helpingCaller(caller) : caller)
+                helper.answer("describe_help", .object(["text": .string("Explorer: the files.")]))
+                let server = MCPServer(helper: helper, clock: PauseClock())
+                let result = try await resultOf(server.handle(initialize()))
+                XCTAssertEqual(result["instructions"] as? String, known ? base + "\n\n" + help : base)
+                let isThreads = caller == threadsCaller
+                let capabilities = try XCTUnwrap(result["capabilities"] as? [String: Any])
+                XCTAssertEqual(capabilities["resources"] != nil, known && !isThreads)
+                let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"] as? [[String: Any]]
+                let tool = tools?.first { $0["name"] as? String == "describe_help" }
+                XCTAssertEqual(tool != nil, known && isThreads)
+                guard known else {
+                    let lines = await server.handle(request(3, "resources/list"))
+                    let refused = try XCTUnwrap(lines.map(object).first)
+                    XCTAssertEqual((refused["error"] as? [String: Any])?["code"] as? Int, MCPFrame.methodNotFound)
+                    continue
+                }
+                if isThreads {
+                    XCTAssertEqual((tool?["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true)
+                    let answer = try await resultOf(server.handle(call(
+                        3, "describe_help", ["topic": .string("explorer")],
+                        meta: ["threadId": "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"])))
+                    XCTAssertEqual(text(of: answer), "Explorer: the files.")
+                    XCTAssertEqual(helper.asked.last?.arguments, [
+                        "topic": .string("explorer"), "thread": .string("019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"),
+                    ])
+                    continue
+                }
+                let listed = try await resultOf(server.handle(request(3, "resources/list")))["resources"] as? [[String: Any]]
+                XCTAssertEqual(listed?.map { $0["uri"] as? String }, ["saqlume://help"])
+                let templates = try await resultOf(server.handle(request(4, "resources/templates/list")))
+                XCTAssertEqual(
+                    (templates["resourceTemplates"] as? [[String: Any]])?.map { $0["uriTemplate"] as? String },
+                    ["saqlume://help/{topic}"])
+                for (uri, topic) in [
+                    ("saqlume://help", "overview"), ("saqlume://help/start", "start"), ("saqlume://help/explorer", "explorer"),
+                ] {
+                    let read = try await resultOf(server.handle(readResource(uri)))
+                    let contents = try XCTUnwrap((read["contents"] as? [[String: Any]])?.first)
+                    XCTAssertEqual(contents["uri"] as? String, uri)
+                    XCTAssertEqual(contents["text"] as? String, "Explorer: the files.")
+                    XCTAssertEqual(helper.asked.last?.route, "describe_help")
+                    XCTAssertEqual(helper.asked.last?.arguments, ["topic": .string(topic)])
+                }
+            }
+        }
+    }
+
+    /// A server of Codex's threads the helper has not told for one yet, being
+    /// younger than its last cycle, or silent at the start: Codex reads the
+    /// instructions and the tools but once, so both name the tool from the
+    /// first, and the thread goes with its call. The review of task 624: they
+    /// named the resource, and the first poll took it away.
+    func testCodexIsToldOfTheToolBeforeTheHelperKnowsItsServer() async throws {
+        for caller in [settlingCaller, ownCaller, nil] {
+            let helper = FakeHelperLine()
+            if let caller { helper.answer("describe_caller", helpingCaller(caller)) }
+            helper.answer("describe_help", .object(["text": .string("Explorer: the files.")]))
+            // Patience runs out at once for the silent helper alone: an answer
+            // there is, is not raced.
+            let silence = InstantClock(immediate: caller == nil)
+            let server = MCPServer(helper: helper, clock: caller == nil ? silence : PauseClock())
+            let result = try await resultOf(server.handle(initialize(client: "codex-mcp-client")))
+            silence.immediate = false
+            let told = try XCTUnwrap(result["instructions"] as? String)
+            XCTAssertTrue(told.contains(SaqlumeTools.threadHelpInstructions), told)
+            XCTAssertFalse(told.contains(SaqlumeTools.helpAddress), told)
+            XCTAssertNil((result["capabilities"] as? [String: Any])?["resources"])
+            let tools = try await resultOf(server.handle(request(2, "tools/list")))["tools"] as? [[String: Any]]
+            XCTAssertEqual(tools?.filter { $0["name"] as? String == "describe_help" }.count, 1)
+
+            for polled in [false, true] {
+                if polled {
+                    helper.answer("describe_caller", helpingCaller(threadsCaller))
+                    _ = await server.handle(notification("notifications/initialized"))
+                    _ = await server.poll()
+                }
+                let thread = "019a1b2c-3d4e-7f60-8a9b-0c1d2e3f4a5b"
+                let answer = try await resultOf(server.handle(call(3, "describe_help", [:], meta: ["threadId": thread])))
+                XCTAssertEqual(text(of: answer), "Explorer: the files.")
+                XCTAssertEqual(helper.asked.last?.arguments, ["thread": .string(thread)])
+            }
+        }
+    }
+
+    /// The resource a session was told of is read to its end, whatever the
+    /// helper says of the caller later.
+    func testTheResourceToldOfStaysThoughTheCallerTurnsOutToServeThreads() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", helpingCaller(settlingCaller))
+        helper.answer("describe_help", .object(["text": .string("Explorer: the files.")]))
+        let server = MCPServer(helper: helper, clock: PauseClock())
+        let result = try await resultOf(server.handle(initialize()))
+        XCTAssertNotNil((result["capabilities"] as? [String: Any])?["resources"])
+        helper.answer("describe_caller", helpingCaller(threadsCaller))
+        _ = await server.handle(notification("notifications/initialized"))
+        _ = await server.poll()
+
+        let read = try await resultOf(server.handle(readResource("saqlume://help/start")))
+
+        XCTAssertEqual((read["contents"] as? [[String: Any]])?.first?["text"] as? String, "Explorer: the files.")
+    }
+
+    /// An address that is not the help's never reaches the helper, and what
+    /// the helper refuses is said in its words.
+    func testAHelpThatIsNotThereIsSaid() async throws {
+        let helper = FakeHelperLine()
+        helper.answer("describe_caller", helpingCaller(ownCaller))
+        helper.refuse("describe_help", code: "help_no_topic", message: "Its topics: explorer.")
+        let server = MCPServer(helper: helper, clock: StillClock())
+        _ = await server.handle(initialize())
+        for (uri, words) in [("file:///etc/passwd", "saqlume://help"), ("saqlume://help/none", "Its topics: explorer.")] {
+            let lines = await server.handle(readResource(uri))
+            let said = try XCTUnwrap(lines.map(object).first)
+            let error = try XCTUnwrap(said["error"] as? [String: Any])
+            XCTAssertEqual(error["code"] as? Int, MCPFrame.resourceNotFound)
+            XCTAssertTrue(try XCTUnwrap(error["message"] as? String).contains(words))
+        }
+        XCTAssertEqual(helper.asked.filter { $0.route == "describe_help" }.count, 1)
+    }
+
+    /// [caller] beside a helper that has the help.
+    private func helpingCaller(_ caller: JSONValue) -> JSONValue {
+        guard case var .object(fields) = caller else { return caller }
+        fields["tracker_fields"] = .array(TrackerFields.help.map(JSONValue.string))
+        return .object(fields)
+    }
+
+    private func readResource(_ uri: String) -> Data {
+        line(["jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": ["uri": uri]])
     }
 
     /// The queues of the project stand after all the session is told, and a
@@ -2674,7 +2837,7 @@ final class MCPServerTests: XCTestCase {
         "session": .object(["id": .string("session-1"), "vendor": .string("claude")]),
     ])
 
-    private func initialize(version: String = "2025-06-18") -> Data {
+    private func initialize(version: String = "2025-06-18", client: String = "test") -> Data {
         line([
             "jsonrpc": "2.0",
             "id": 1,
@@ -2682,7 +2845,7 @@ final class MCPServerTests: XCTestCase {
             "params": [
                 "protocolVersion": version,
                 "capabilities": [:] as [String: Any],
-                "clientInfo": ["name": "test", "version": "1"],
+                "clientInfo": ["name": client, "version": "1"],
             ],
         ])
     }

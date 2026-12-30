@@ -116,7 +116,7 @@ Future<WindowCase> openWindow(
     // state.json is not asked after: the case has no `~/.claude`.
     section: shape.centre,
     centreJob: shape.centreJob,
-    centreItem: shape.centreItem,
+    centreProject: shape.centreProject,
     runs: runs,
     outside: outside,
     captures: captures,

@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saqlume/app/action_log.dart' show actionLog;
 import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/app/localized_app.dart' show saqlumeDarkTheme;
 import 'package:saqlume/console/bottom_memory.dart';
@@ -167,6 +168,11 @@ final class _Rig {
   /// [history] set ([HistorySlot.held]).
   HeldTasks? held;
 
+  /// How high their plates may stand, as the window keeps it, and those of
+  /// its other sessions ([HistorySlot.headerLines]).
+  final headerLines = ValueNotifier<int?>(null);
+  var headersBeside = const <int>[];
+
   /// History's own prompt at its foot over the whole agent
   /// ([HistorySlot.prompt]), a stand-in that takes the keys by
   /// [promptKeys].
@@ -208,6 +214,7 @@ final class _Rig {
       addTearDown(window.dispose);
       addTearDown(shownProject.dispose);
       addTearDown(promptKeys.dispose);
+      addTearDown(headerLines.dispose);
     }
     _windowTorn = true;
     Widget centre = ListenableBuilder(
@@ -250,10 +257,14 @@ final class _Rig {
     }
     if (history) {
       final inner = centre;
-      centre = StatefulBuilder(
-        builder: (context, _) => HistorySlot(
+      centre = ValueListenableBuilder(
+        valueListenable: headerLines,
+        builder: (context, lines, _) => HistorySlot(
           full: historyFull,
           held: held,
+          headerLines: lines,
+          onHeaderLines: (lines) => headerLines.value = lines,
+          headersBeside: () => headersBeside,
           chosen: historyChosen,
           rule: historyRule,
           prompt: historyPrompt
@@ -449,6 +460,40 @@ final class _Board extends ChangeNotifier implements HeldTasks {
     padding: padding,
     child: Text(said, key: words),
   );
+}
+
+/// Plates [height] points high, [presses] counting the presses on them.
+final class _Plates extends ChangeNotifier implements HeldTasks {
+  _Plates(this._height);
+
+  double _height;
+  var presses = 0;
+
+  /// None at 0.
+  set height(double height) {
+    _height = height;
+    notifyListeners();
+  }
+
+  @override
+  String get said => _height == 0 ? '' : '#629 the header';
+
+  @override
+  List<MdTaskFolder> get folders => const [];
+
+  @override
+  Future<void>? get foldersPending => null;
+
+  @override
+  Widget board(BuildContext context, {required EdgeInsets padding}) =>
+      GestureDetector(
+        onTap: () => presses++,
+        child: ListenableBuilder(
+          listenable: this,
+          builder: (context, _) =>
+              Container(color: Colors.amber, height: _height),
+        ),
+      );
 }
 
 /// A picker that asks one question, with the owner's own answer under it.
@@ -4630,6 +4675,261 @@ void main() {
       await rig.conductor
           .existingBottomOf(rig.conductor.shown!)
           ?.release(quitting: true);
+    });
+
+    // «хочу, что бы можно было менять размер шапки в Беседе, как сейчас
+    // у Терминала. и также с полосой-подсказкой» (the owner's task 629,
+    // 2026-12-30).
+    group('the line under the plates', () {
+      final header = find.byKey(const ValueKey('session-words-scroll'));
+      final rule = find.byKey(const ValueKey('history-summary-rule'));
+      final grip = find.byKey(const ValueKey('history-header-grip'));
+      final page = find.byKey(const Key('fake-history-page'));
+      final over = find.byKey(const ValueKey('history-over'));
+      final prompt = find.byKey(const Key('fake-history-prompt'));
+      final guides = find.byWidgetPredicate(
+        (widget) => widget is DrawerGuide && widget.name == 'header',
+      );
+      const size = Size(800, 600);
+
+      Future<_Rig> rigOf(
+        WidgetTester tester,
+        _Plates plates, {
+        int? lines,
+        Size size = size,
+      }) async {
+        final rig = _Rig()
+          ..history = true
+          ..historyFull = true
+          ..historyPrompt = true
+          ..held = plates
+          ..headerLines.value = lines
+          ..session = AgentSession.fromJson(
+            agentSessionJson(name: 'panel', jobId: 'aaaaaaaa'),
+          );
+        addTearDown(plates.dispose);
+        await rig.pump(tester, size: size);
+        await rig.open(tester, 'aaaaaaaa');
+        return rig;
+      }
+
+      double heightOf(WidgetTester tester) => tester.getSize(header).height;
+
+      // Past the least time between two presses, whose timer else outlives
+      // the case.
+      Future<TestGesture> press(WidgetTester tester) async {
+        final gesture = await tester.startGesture(
+          tester.getCenter(rule),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        return gesture;
+      }
+
+      Future<void> drag(WidgetTester tester, double by) async {
+        final gesture = await press(tester);
+        await gesture.moveBy(Offset(0, by.sign * 10));
+        await gesture.moveBy(Offset(0, by - by.sign * 10));
+        await tester.pump();
+        await gesture.up();
+        await tester.pump();
+      }
+
+      testWidgets('dragged, it moves at once, and the height is kept in rows '
+          'of the console', (tester) async {
+        final said = actionsHeard();
+        final rig = await rigOf(tester, _Plates(1000));
+        final row = consoleCell().height;
+        final history = tester.getSize(over).height;
+        expect(heightOf(tester), history / 2, reason: 'half, not dragged');
+
+        final gesture = await press(tester);
+        await gesture.moveBy(const Offset(0, -10));
+        await gesture.moveBy(const Offset(0, -90));
+        await tester.pump();
+        final up = heightOf(tester);
+        expect(up, moreOrLessEquals(history / 2 - 100, epsilon: row / 2));
+        expect(rig.headerLines.value, isNull, reason: 'kept once let go');
+        await gesture.up();
+        await tester.pump();
+        expect(heightOf(tester), moreOrLessEquals(up));
+        expect(rig.headerLines.value, (up / row).round());
+
+        await drag(tester, 160);
+        final down = heightOf(tester);
+        expect(down, moreOrLessEquals(up + 160, epsilon: row / 2));
+        expect(down, greaterThan(history / 2), reason: 'past the half');
+        expect(tester.getRect(page).top, tester.getRect(rule).bottom);
+
+        await actionLog.flush();
+        expect(
+          [for (final line in said) (line['event'], line['what'], line['by'])],
+          [
+            ('panel_resize', 'tasks', 'drag'),
+            ('panel_resize', 'tasks', 'drag'),
+          ],
+        );
+      });
+
+      testWidgets('it stops at one plate, and over the prompt and some rows '
+          'of the page', (tester) async {
+        final rig = await rigOf(tester, _Plates(1000));
+        final row = consoleCell().height;
+        await drag(tester, -2000);
+        final least = heightOf(tester);
+        expect(least, inInclusiveRange(34, 34 + row));
+
+        await drag(tester, 2000);
+        expect(tester.getSize(page).height, inInclusiveRange(5 * row, 6 * row));
+        expect(tester.getRect(prompt).height, 30);
+        expect(tester.takeException(), isNull);
+        expect(rig.headerLines.value, isNotNull);
+      });
+
+      testWidgets('a lower window takes from the plates, not from the prompt, '
+          'and gives back', (tester) async {
+        final rig = await rigOf(tester, _Plates(1000), lines: 25);
+        final row = consoleCell().height;
+        expect(heightOf(tester), moreOrLessEquals(25 * row));
+        await rig.pump(tester, size: const Size(800, 300));
+        expect(tester.getRect(prompt).height, 30);
+        expect(tester.getRect(prompt).bottom, tester.getRect(over).bottom);
+        expect(tester.getSize(page).height, moreOrLessEquals(5 * row));
+        // A drag that leaves the line where it is keeps the larger height.
+        await drag(tester, 40);
+        expect(rig.headerLines.value, 25);
+        // Too low for all of it: one plate, and the page gives way.
+        await rig.pump(tester, size: const Size(800, 140));
+        expect(tester.takeException(), isNull);
+        expect(heightOf(tester), moreOrLessEquals(34));
+        expect(tester.getRect(prompt).height, 30);
+        await rig.pump(tester, size: size);
+        expect(heightOf(tester), moreOrLessEquals(25 * row));
+      });
+
+      testWidgets('fewer plates than the height kept leave no room under '
+          'them, and a drag begins at the line in sight', (tester) async {
+        final plates = _Plates(100);
+        final rig = await rigOf(tester, plates, lines: 25);
+        final row = consoleCell().height;
+        expect(heightOf(tester), 100);
+        await drag(tester, 60);
+        expect(rig.headerLines.value, 25, reason: 'no lower than the last');
+        expect(heightOf(tester), 100);
+
+        plates.height = 1000;
+        await tester.pump();
+        expect(heightOf(tester), moreOrLessEquals(25 * row));
+        plates.height = 100;
+        await tester.pump();
+        await drag(tester, -40);
+        expect(heightOf(tester), moreOrLessEquals(60, epsilon: row / 2));
+      });
+
+      testWidgets('a press does nothing, and two give the plates the height '
+          'they need', (tester) async {
+        final rig = await rigOf(tester, _Plates(1000), lines: 8);
+        final history = tester.getSize(over).height;
+        await tester.tap(grip, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(rig.headerLines.value, 8);
+
+        await tester.tap(grip, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tap(grip, kind: PointerDeviceKind.mouse);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(rig.headerLines.value, isNull);
+        expect(heightOf(tester), history / 2);
+      });
+
+      testWidgets('while it is dragged, a faint line stands where the owner '
+          'left it in each other session', (tester) async {
+        final rig = await rigOf(tester, _Plates(1000));
+        final row = consoleCell().height;
+        rig.headersBeside = [6, 12, 100];
+        expect(guides, findsNothing);
+        final gesture = await press(tester);
+        await gesture.moveBy(const Offset(0, -10));
+        await gesture.moveBy(const Offset(0, -30));
+        await tester.pump();
+        final top = tester.getRect(over).top;
+        final tops = [
+          for (final each in guides.evaluate())
+            tester.getRect(find.byWidget(each.widget)).top - top,
+        ]..sort();
+        expect(tops, hasLength(3));
+        expect(tops[0], moreOrLessEquals(6 * row));
+        expect(tops[1], moreOrLessEquals(12 * row));
+        // One of a higher window: where the line can stand in this one.
+        expect(tops[2], lessThan(tester.getRect(prompt).top - top - 5 * row));
+        expect(
+          tester.widget<DrawerGuide>(guides.first).colour,
+          _Rig.historyRule,
+        );
+        await gesture.up();
+        await tester.pump();
+        expect(guides, findsNothing);
+      });
+
+      testWidgets('with no plates there is nothing to drag, and a drag they '
+          'went under is over', (tester) async {
+        final plates = _Plates(1000);
+        final rig = await rigOf(tester, plates);
+        rig.headersBeside = [6];
+        final gesture = await press(tester);
+        await gesture.moveBy(const Offset(0, -10));
+        await gesture.moveBy(const Offset(0, -60));
+        await tester.pump();
+        expect(guides, findsOneWidget);
+        plates.height = 0;
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(guides, findsNothing);
+        expect(grip, findsNothing);
+        expect(rule, findsNothing);
+        expect(tester.getRect(page).top, tester.getRect(over).top);
+        await gesture.up();
+        plates.height = 1000;
+        await tester.pump();
+        expect(guides, findsNothing);
+        expect(heightOf(tester), tester.getSize(over).height / 2);
+        expect(rig.headerLines.value, isNull);
+
+        // Pressed and not moved yet as they go.
+        final still = await press(tester);
+        plates.height = 0;
+        await tester.pump();
+        await still.up();
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('the plates over it and the page under it keep their '
+          'presses', (tester) async {
+        final plates = _Plates(1000);
+        final rig = await rigOf(tester, plates);
+        final line = tester.getRect(rule);
+        await tester.tapAt(
+          Offset(400, line.top - 6),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(plates.presses, 1);
+        expect(
+          tester.getRect(grip).bottom,
+          line.bottom,
+          reason: 'nothing of the page is the line\'s',
+        );
+        // The trackpad's two fingers scroll the plates there.
+        final pad = await tester.startGesture(
+          line.center,
+          kind: PointerDeviceKind.trackpad,
+        );
+        await pad.panZoomUpdate(line.center, pan: const Offset(0, -80));
+        await tester.pump();
+        await pad.panZoomEnd();
+        await tester.pump();
+        expect(rig.headerLines.value, isNull);
+      });
     });
 
     testWidgets('a session that says nothing has no field', (tester) async {

@@ -7874,7 +7874,7 @@
   },
   "fileTabEpicNumbered": "Epic #{number}",
   "@fileTabEpicNumbered": {
-    "description": "The tab over the window's centre of an epic, beside the console of the session leading it or first on its own page: its page. It has a close; its tooltip names its number, title and stage. {number} is the epic's number.",
+    "description": "The tab over the window's centre of an epic, beside the console of the session leading it or on the page of its project: the item itself. It has a close; its tooltip names its number, title and stage. {number} is the epic's number.",
     "placeholders": {
       "number": {
         "type": "int"
@@ -7883,7 +7883,7 @@
   },
   "fileTabReleaseNumbered": "Release #{number}",
   "@fileTabReleaseNumbered": {
-    "description": "The tab over the window's centre of a release, beside the console of the session leading it or first on its own page: its page. It has a close; its tooltip names its number, name and stage. {number} is the release's number.",
+    "description": "The tab over the window's centre of a release, beside the console of the session leading it or on the page of its project: the item itself. It has a close; its tooltip names its number, name and stage. {number} is the release's number.",
     "placeholders": {
       "number": {
         "type": "int"

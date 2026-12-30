@@ -70,6 +70,9 @@ final class BundleWiringTests: XCTestCase {
         // «Tools → Claude and Codex Versions…» and the Health tab run the
         // script of the versions from the bundle.
         XCTAssertTrue(script.contains("${CONTENTS_DIR}/Resources/agent-versions.sh"))
+        // The help on saqlume an agent answers by (task 624), where the
+        // helper reads it.
+        XCTAssertTrue(script.contains("README.ru.md\" \"${CONTENTS_DIR}/Resources/help/\""))
         XCTAssertTrue(script.contains("chmod 755"))
         // The helper and the hook carry what the app carries. A release app is
         // universal, and a helper that is not turns an Intel Mac into a window
@@ -112,6 +115,8 @@ final class BundleWiringTests: XCTestCase {
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Library/LaunchAgents/com.saqlume.Saqlume.helper.plist",
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/install-lid-grant.sh",
             "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/agent-versions.sh",
+            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/help/README.md",
+            "$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Resources/help/README.ru.md",
         ] {
             XCTAssertTrue(outputs.contains(output), "missing output: \(output)")
         }

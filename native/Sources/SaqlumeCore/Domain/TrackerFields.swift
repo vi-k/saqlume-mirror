@@ -156,6 +156,11 @@ enum TrackerFields {
     /// The tools whose calls carry a field of the sixteenth group, by field.
     static let epicFieldFields: [String: Set<String>] = ["epic": ["set_fields"]]
 
+    /// The seventeenth group (task 624): the help on Saqlume, the route
+    /// `describe_help`. A server offers it — a resource to Claude Code, a
+    /// tool to Codex — and speaks of it only when the helper names it.
+    static let help = ["saqlume_help"]
+
     /// The longest outcome of a stage, in characters.
     static let longestOutcome = 500
 }

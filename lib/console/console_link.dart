@@ -995,7 +995,7 @@ final class ConsoleLinks {
 
   /// The window's place for the tracker item [number] of [project], set while
   /// the window is up: its tab shown there at once (task 125): beside the
-  /// console holding it, on its epic's page, or on a page of its own. Its
+  /// console holding it, or on the page of its project (task 623). Its
   /// link `#N` in a feed or the Conversation goes so, «человек уже читает,
   /// и ему нужна сама задача» (task 238, requirements 10 and 11).
   void Function(String project, TrackerRef item)? trackerItem;

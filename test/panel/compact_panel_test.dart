@@ -24599,6 +24599,12 @@ class _RecordingHost implements PanelHost {
   var consoleShowsJob = true;
   var terminalFound = false;
 
+  /// The folder of each project whose page was asked for.
+  final List<String> projects = [];
+
+  @override
+  void showProject(String folder) => projects.add(folder);
+
   @override
   void openSection(
     DashboardSection section, {

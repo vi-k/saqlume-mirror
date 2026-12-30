@@ -49,8 +49,11 @@ final class WindowController extends ChangeNotifier {
 
   /// Read once, before the first frame, so the window comes up the way it was
   /// left. A memory that fails, or holds nothing this build can read, gives
-  /// the first layout.
-  static Future<WindowController> load(WindowMemory memory) async {
+  /// the first layout. [home] is what the folders in it are written from.
+  static Future<WindowController> load(
+    WindowMemory memory, {
+    String home = '',
+  }) async {
     String? stored;
     var remembers = true;
     try {
@@ -60,7 +63,7 @@ final class WindowController extends ChangeNotifier {
     }
     return WindowController(
       memory: memory,
-      layout: WindowLayout.decode(stored),
+      layout: WindowLayout.decode(stored, home: home),
       remembers: remembers,
     );
   }
@@ -218,6 +221,11 @@ final class WindowController extends ChangeNotifier {
   /// of its Conversation, turned by its button (task 237).
   void setHeldViewOf(String key, HeldView view) =>
       _change(_layout.withHeldViewOf(key, view));
+
+  /// How high the plates at the top of that Conversation may stand: see
+  /// [WindowLayout.headerLinesOf].
+  void setHeaderLinesOf(String key, int? lines) =>
+      _change(_layout.withHeaderLinesOf(key, lines));
 
   /// What the session of the row [key] closed folded, or open again: see
   /// [WindowLayout.isHeldDoneFolded].
@@ -451,16 +459,9 @@ final class WindowController extends ChangeNotifier {
     DashboardSection centre, {
     String? job,
     String? terminal,
-    String? item,
     String? project,
   }) => _change(
-    _layout.showing(
-      centre,
-      job: job,
-      terminal: terminal,
-      item: item,
-      project: project,
-    ),
+    _layout.showing(centre, job: job, terminal: terminal, project: project),
   );
 
   /// The window's terminals as they are now, and what the centre's resumes
@@ -528,7 +529,6 @@ final class WindowController extends ChangeNotifier {
       DashboardSection section,
       String? job,
       String? terminal,
-      String? item,
       String? project,
     })?
     centre,
@@ -538,14 +538,12 @@ final class WindowController extends ChangeNotifier {
       :final section,
       :final job,
       :final terminal,
-      :final item,
       :final project,
     )) {
       next = next.showing(
         section,
         job: job,
         terminal: terminal,
-        item: item,
         project: project,
       );
     }
@@ -555,10 +553,6 @@ final class WindowController extends ChangeNotifier {
   /// The file [path] of the row [key] closed.
   void closeFileTab(String key, String path) =>
       _change(_layout.withFileClosed(key, path));
-
-  /// The page of the tracker's item [path] closed, with its tabs: see
-  /// [WindowLayout.withItemPageClosed].
-  void closeItemPage(String path) => _change(_layout.withItemPageClosed(path));
 
   /// The tracker's tasks each row's session holds now, pinned beside its
   /// console: see [WindowLayout.withTasksHeld]. Asked on every snapshot, so

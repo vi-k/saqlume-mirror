@@ -455,6 +455,46 @@ final class InitialHookInstallationTests: XCTestCase {
         )
     }
 
+    /// A new installation asks the window to add the server to Claude Code
+    /// (task 624), until a server of the name stands there, ours or another's,
+    /// or the owner takes the hooks out; and never again after.
+    func testTheWindowIsAskedForClaudesServerUntilOneStandsOrTheHooksAreTakenOut() async throws {
+        for ending in ["ours", "another's", "removed"] {
+            let fixture = try fixture()
+            try shipMCP("embedded-mcp", in: fixture)
+            let daemon = try await start(fixture)
+            let first = try await hookStates(daemon)
+            XCTAssertTrue(first.claudeServerPending, ending)
+            let again = try await hookStates(daemon)
+            XCTAssertTrue(again.claudeServerPending, "asked until it is done")
+            let list = home(fixture).appendingPathComponent(".claude.json")
+            func lists(_ command: String?) throws {
+                let servers = command.map { ["saqlume": ["type": "stdio", "command": $0]] } ?? [:]
+                try JSONSerialization.data(withJSONObject: ["mcpServers": servers]).write(to: list)
+            }
+            switch ending {
+            case "ours": try lists(XCTUnwrap(first.mcpServer))
+            case "another's": try lists("/elsewhere/saqlume-mcp")
+            default: _ = try await daemon.handle(.removeHook(.claude))
+            }
+            let settled = try await hookStates(daemon)
+            XCTAssertFalse(settled.claudeServerPending, ending)
+            if ending != "removed" { try lists(nil) }
+            let later = try await hookStates(daemon)
+            XCTAssertFalse(later.claudeServerPending, "taken out by the owner, it stays out")
+            XCTAssertEqual(later.hooks.first { $0.vendor == .claude }?.mcp, .missing)
+        }
+    }
+
+    func testAnOlderInstallationIsNotAskedForClaudesServer() async throws {
+        let fixture = try fixture()
+        try FileManager.default.createDirectory(at: data(fixture), withIntermediateDirectories: true)
+        try Data().write(to: data(fixture).appendingPathComponent(InitialHookSetup.markerName))
+        let daemon = try await start(fixture)
+        let found = try await hookStates(daemon)
+        XCTAssertFalse(found.claudeServerPending)
+    }
+
     /// The load desk's wrapper travels with the MCP server (task 148): the
     /// first launch publishes it, and a running helper whose bundle changed
     /// publishes the new one, at the path scripts know.
@@ -541,6 +581,10 @@ final class InitialHookInstallationTests: XCTestCase {
     ) async throws {
         let actual = try await states(daemon)
         XCTAssertEqual(actual, expected, file: file, line: line)
+    }
+
+    private func hookStates(_ daemon: LiveHelperDaemon) async throws -> HookStates {
+        try await ProtocolCodec.decodeDomain(HookStates.self, from: daemon.handle(.describeHooks).payload)
     }
 
     private func states(_ daemon: LiveHelperDaemon) async throws -> [HookInstallationState] {

@@ -20,6 +20,7 @@ import 'drawer_colour.dart';
 import 'drawer_line.dart';
 import 'field_choice.dart';
 import 'held_sends.dart';
+import 'picker_check.dart';
 import 'picker_drafts.dart';
 import 'prompt_rule.dart';
 
@@ -33,7 +34,7 @@ import 'prompt_rule.dart';
 /// the page's ground, between two rules in the teal of the picker's
 /// questions on the page (the owner's task 209, 2026-12-08): the question
 /// after `?`, its options a line each ([PickerRow]), ○● for one choice and
-/// ☐☑ for several, a description quieter under each, and last the field
+/// [PickerCheck] for several, a description quieter under each, and last the field
 /// for an answer of the owner's own words, an item too, marked while it
 /// holds words. `❯` stands before the item the keys are on, the item lit
 /// as «Submit» is with the keys.
@@ -48,7 +49,7 @@ import 'prompt_rule.dart';
 /// Several questions stand on tabs ([ConsoleTabs]): «сейчас у нас
 /// показываются все вопросы сразу, а в claude они идут вкладками» (the
 /// owner's task 74, 2026-12-03). A tab a question, its header or its
-/// number marked ☐ or ☒ as it has an answer, and the last «Submit», where
+/// number after a [PickerCheck], on once it has an answer, and the last «Submit», where
 /// each question stands with its answer on a line, «question: answer»,
 /// over the button «Submit». The button takes the keys as its tab opens,
 /// lit, and sends with a question or all of them unanswered, as the
@@ -1060,9 +1061,13 @@ class _PickerCardState extends State<PickerCard> {
                     fill: ink.question,
                     labels: [
                       for (final (index, question) in _questions.indexed)
-                        '${_answer(index) == null ? '☐' : '☒'} '
-                            '${question.header ?? words.pickerQuestionTab(index + 1)}',
+                        question.header ?? words.pickerQuestionTab(index + 1),
                       '✔ ${words.pickerSendTab}',
+                    ],
+                    checks: [
+                      for (var index = 0; index < _questions.length; index++)
+                        _answer(index) != null,
+                      null,
                     ],
                     keys: [
                       for (var index = 0; index < _questions.length; index++)
@@ -1157,8 +1162,8 @@ class _PickerCardState extends State<PickerCard> {
     // while «Submit» has them.
     final pointing = !_sendKeys.hasFocus;
     final at = _at[index].clamp(0, count);
-    String mark(bool on) =>
-        question.multiSelect ? (on ? '☑' : '☐') : (on ? '●' : '○');
+    // Of several, a check drawn in place of the character.
+    String? mark(bool on) => question.multiSelect ? null : (on ? '●' : '○');
     final own = _own[index];
     return [
       // On its tab, of several.
@@ -1202,6 +1207,7 @@ class _PickerCardState extends State<PickerCard> {
             grid: ink.grid,
             pointer: pointing && at == option,
             mark: mark(_picked[index].contains(option)),
+            on: _picked[index].contains(option),
             label: item.label,
             description: item.description,
             onTap: () => _click(index, option),
@@ -1214,6 +1220,7 @@ class _PickerCardState extends State<PickerCard> {
           grid: ink.grid,
           pointer: pointing && at == count,
           mark: mark(own.text.trim().isNotEmpty),
+          on: own.text.trim().isNotEmpty,
           field: FieldChoice(
             controller: own,
             child: _ownField(index, ink, words, lit: pointing && at == count),
@@ -1400,8 +1407,8 @@ final class _Ink {
 }
 
 /// An item of a picker's question on the console's grid: `❯` in the first
-/// two cells while the [pointer] is on it, its [mark] in the next two, and
-/// its [label] with its [description] quieter under it, or the [field] of
+/// two cells while the [pointer] is on it, its [mark] in the next two, a
+/// [PickerCheck] that is [on] or not where it has none, and its [label] with its [description] quieter under it, or the [field] of
 /// the owner's own words. Under the pointer the label is lit, as «Submit»
 /// is with the keys ([trackerLitGround]); its words keep their colour. A
 /// press on it does what Enter does ([onTap]).
@@ -1411,6 +1418,7 @@ final class PickerRow extends StatelessWidget {
     required this.grid,
     required this.pointer,
     required this.mark,
+    this.on = false,
     this.label,
     this.description,
     this.field,
@@ -1419,7 +1427,8 @@ final class PickerRow extends StatelessWidget {
 
   final TrackerGrid grid;
   final bool pointer;
-  final String mark;
+  final String? mark;
+  final bool on;
   final String? label;
   final String? description;
   final Widget? field;
@@ -1449,16 +1458,25 @@ final class PickerRow extends StatelessWidget {
             softWrap: false,
           ),
         ),
-        SizedBox(
-          width: lead,
-          child: Text(
-            mark,
-            style: grid.sign(type),
-            strutStyle: grid.strut,
-            maxLines: 1,
-            softWrap: false,
+        if (mark case final mark?)
+          SizedBox(
+            width: lead,
+            child: Text(
+              mark,
+              style: grid.sign(type),
+              strutStyle: grid.strut,
+              maxLines: 1,
+              softWrap: false,
+            ),
+          )
+        else
+          PickerCheck(
+            grid: grid,
+            on: on,
+            fill: teal,
+            tick: console.background,
+            edge: quiet.color!,
           ),
-        ),
         Expanded(
           child:
               field ??
