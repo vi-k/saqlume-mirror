@@ -91,4 +91,3 @@ macos/Runner/Configs/Signing.local.xcconfig
 /tool/delivery_model/build/
 /tool/picker_model/build/
 /tool/event_model/build/
-/.tracker
