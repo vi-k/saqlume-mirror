@@ -536,8 +536,7 @@ String turnEndBanner(AppLocalizations words, String kind) {
 AgentSessionState agentSessionShownState(AgentSession session) =>
     session.compactingSince != null ||
         session.agentCompactingSince != null ||
-        session.reviewing ||
-        session.waitsOwn
+        session.goesOnUnasked
     ? AgentSessionState.working
     : session.state;
 
@@ -566,6 +565,11 @@ String agentSessionStateLabel(AppLocalizations words, AgentSession session) {
   // A turn ended on the review the app runs says the review, in the colour
   // of work, and not a wait for the owner (task 390).
   if (session.reviewing) return words.agentStateReviewing;
+  // And one that goes on by itself after an error, unloaded or not, says
+  // after what (task 642).
+  if (session.resuming case final resuming?) {
+    return resumingLabel(words, resuming.reason);
+  }
   // So does one that said it waits for something of its own (task 529).
   if (session.waitsOwn) return words.agentStateWaitsOwn;
   final state = agentStateLabel(words, session.state, name: session.stateName);
@@ -574,6 +578,19 @@ String agentSessionStateLabel(AppLocalizations words, AgentSession session) {
       ? state
       : '$state · ${turnFailureLabel(words, failure)}';
 }
+
+/// What a session that goes on by itself waits for, with no time: the limits
+/// reset earlier or later than they say («зачем вообще писать о времени», the
+/// owner on task 642, 2026-12-31).
+String resumingLabel(AppLocalizations words, ResumeReason? reason) =>
+    switch (reason) {
+      ResumeReason.limit => words.agentResumesAfterLimit,
+      ResumeReason.connection => words.agentResumesAfterConnection,
+      ResumeReason.overload => words.agentResumesAfterOverload,
+      ResumeReason.youngLogin => words.agentResumesAfterYoungLogin,
+      ResumeReason.newLogin => words.agentResumesAfterNewLogin,
+      null => words.agentResumes,
+    };
 
 /// Where the state came from, and how much of it is the agent's own word.
 ///

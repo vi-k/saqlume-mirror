@@ -175,11 +175,15 @@ protocol ClaudeJobReading: Sendable {
     /// when asked. Nothing when the job names no conversation or it has no
     /// transcript.
     func conversationSource(of job: ClaudeJob) -> ConversationSource?
+
+    /// Where that transcript is.
+    func transcript(of job: ClaudeJob) -> URL?
 }
 
 extension ClaudeJobReading {
     func forgottenName(of job: ClaudeJob) -> String? { nil }
     func conversationSource(of job: ClaudeJob) -> ConversationSource? { nil }
+    func transcript(of job: ClaudeJob) -> URL? { nil }
 }
 
 struct NoClaudeJobReader: ClaudeJobReading {

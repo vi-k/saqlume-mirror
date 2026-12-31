@@ -19,6 +19,7 @@ import '../launch/launch_login.dart';
 import '../launch/new_session_rules.dart';
 import '../tracker/tracker_holding.dart';
 import '../window/code_editors.dart';
+import '../window/session_decisions.dart' show SessionDecision;
 
 /// What a side of the window asks of whatever holds it.
 ///
@@ -110,6 +111,10 @@ abstract interface class PanelHost {
   /// Conversation whether to end it (`SessionEnder`, task 583): its row and
   /// its card say so.
   bool hasFinished(AgentSession session);
+
+  /// What [session] waits for the owner's decision on (task 643): its row
+  /// says how many, its card what.
+  List<SessionDecision> decisionsOf(AgentSession session);
 
   /// «Выгрузить» on a row at work: Claude Code stops the job and keeps its
   /// conversation.
@@ -240,6 +245,7 @@ final class WindowPanelHost implements PanelHost {
     this._hasFinished = _unfinished,
     this._showOwnTab = _keepsTab,
     this._goBack,
+    this._decisionsOf = _nothingToDecide,
   ]);
 
   final AppController _controller;
@@ -262,6 +268,11 @@ final class WindowPanelHost implements PanelHost {
   final bool Function(AgentSession session) _hasFinished;
 
   static bool _unfinished(AgentSession session) => false;
+
+  final List<SessionDecision> Function(AgentSession session) _decisionsOf;
+
+  static List<SessionDecision> _nothingToDecide(AgentSession session) =>
+      const [];
 
   /// Told the folder of a project whose page is to show a tab of its own
   /// ([showProject]): the tabs are the window's layout's.
@@ -296,6 +307,10 @@ final class WindowPanelHost implements PanelHost {
 
   @override
   bool hasFinished(AgentSession session) => _hasFinished(session);
+
+  @override
+  List<SessionDecision> decisionsOf(AgentSession session) =>
+      _decisionsOf(session);
 
   @override
   void showLaunch(String id) => _showLaunch(id);

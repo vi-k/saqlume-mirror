@@ -23,6 +23,10 @@ void main() {
         sleepMode: SleepMode.agentsOnly,
         updateChecksEnabled: true,
       ),
+      'goesOnAfterErrors': const Settings(
+        sleepMode: SleepMode.agentsOnly,
+        goesOnAfterErrors: false,
+      ),
       'language': const Settings(
         sleepMode: SleepMode.agentsOnly,
         language: AppLanguage.ru,

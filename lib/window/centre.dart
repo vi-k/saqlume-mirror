@@ -105,6 +105,7 @@ import 'history_drawer.dart';
 import 'html_page_view.dart';
 import 'image_file_view.dart';
 import 'quit_plaque.dart';
+import 'session_decisions.dart' show sessionOffersOf;
 import 'session_end_place.dart';
 import 'session_ender.dart';
 import 'shown_project.dart';
@@ -522,16 +523,13 @@ class _CentrePagesState extends State<CentrePages> {
           .firstOrNull;
       final folder = absoluteFolder(row?.cwd, home: widget.links.home);
       return trackerSessionOffersKnown(listOf: book.list, held: held) &&
-          trackerSessionOffers(
-            listOf: book.list,
+          sessionOffersOf(
+            book,
+            key: key,
             held: held,
-            heardLive: (item) => trackerHeardLive(item, book.sessions),
-            editsIn: switch (folder) {
-              final folder? => book.list(folder),
-              null => null,
-            },
-            proposed: (holder) =>
-                trackerHolderTabs(holder, rows, terminals)?.key == key,
+            folder: folder,
+            rows: rows,
+            terminals: terminals,
           ).isEmpty;
     }
 
@@ -2561,16 +2559,9 @@ class _CentrePagesState extends State<CentrePages> {
             AppLocalizations.of(context)!,
             _openItem,
             session: key,
-            // Its edits of periodic tasks, held
-            // or not (task 334).
             folder: folder,
-            proposed: (holder) =>
-                trackerHolderTabs(
-                  holder,
-                  controller.agentRows,
-                  widget.conductor.shellTerminals,
-                )?.key ==
-                key,
+            rows: () => controller.agentRows,
+            terminals: () => widget.conductor.shellTerminals,
           ),
           _ => null,
         },
@@ -4196,8 +4187,9 @@ final class _SessionOffers implements SessionOffers {
     this.words,
     this.onOpenItem, {
     required this.session,
-    this.folder,
-    this.proposed,
+    required this.folder,
+    required this.rows,
+    required this.terminals,
   });
 
   final TrackerBook book;
@@ -4211,9 +4203,10 @@ final class _SessionOffers implements SessionOffers {
   /// proposed edits of (task 334); none for a row with no folder.
   final String? folder;
 
-  /// Whether the session a periodic task's edit names (`claude <id>`) is
-  /// this row's.
-  final bool Function(String holder)? proposed;
+  /// The panel's rows and the window's terminals now, by which the session a
+  /// periodic task's edit names is this row's.
+  final List<AgentSession> Function() rows;
+  final Iterable<ShellTerminal> Function() terminals;
 
   /// The row's key.
   @override
@@ -4225,20 +4218,18 @@ final class _SessionOffers implements SessionOffers {
   /// Asks [notes] for the feeds of those not read, or changed.
   @override
   List<SessionOffer> get offers {
-    final offers = trackerSessionOffers(
-      listOf: book.list,
+    final offers = sessionOffersOf(
+      book,
+      key: session,
       held: paths,
+      folder: folder,
+      rows: rows(),
+      terminals: terminals(),
       notes: notes,
-      heardLive: (item) => trackerHeardLive(item, book.sessions),
       nameOf: (item) => switch (item.session) {
         final holder? => book.sessions?.name(holder),
         null => null,
       },
-      editsIn: switch (folder) {
-        final folder? => book.list(folder),
-        null => null,
-      },
-      proposed: proposed,
     );
     notes.want(offers, listOf: book.list);
     return offers;

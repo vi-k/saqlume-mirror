@@ -36,6 +36,7 @@ void main() {
   Future<({List<String> asked, WindowLayout left})> run(
     WindowLayout layout, {
     String? opened,
+    bool unloaded = false,
   }) async {
     final helper = FakeHelper()
       ..replyBy(
@@ -82,6 +83,7 @@ void main() {
           ),
           agentSessionJson(id: 'other', jobId: 'aaaaaaaa'),
         ],
+        unloadedSessions: [if (unloaded) unloadedSessionJson(cwd: project)],
       ),
     );
     await pumpEventQueue();
@@ -128,5 +130,14 @@ void main() {
     expect(seen.left.sessionPanes[key]!.leftProjects, {project});
     final next = await run(WindowLayout.decode(seen.left.encode())!);
     expect(next.asked, contains(project));
+  });
+
+  // Its edit of a periodic task waits for the owner, held or not, and its
+  // row says so before the project is opened (task 643).
+  test('so is the project of an unloaded session that held nothing', () async {
+    expect(
+      (await run(WindowLayout.initial, unloaded: true)).asked,
+      contains(project),
+    );
   });
 }

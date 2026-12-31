@@ -26,6 +26,7 @@ enum HelperSettings {
         choice("runs.when_owner_returns", .awayReturn, \.awayReturn),
         flag("telegram.on", .telegramEnabled, \.telegramEnabled),
         minutes("telegram.repeat_every", .telegramUpdateSeconds, \.telegramUpdateSeconds, longest: 1_440),
+        flag("sessions.go_on_after_errors", .goesOnAfterErrors, \.goesOnAfterErrors),
         flag("updates.check", .updateChecksEnabled, \.updateChecksEnabled),
         choice("app.language", .language, \.language),
         choice("app.theme", .theme, \.theme),

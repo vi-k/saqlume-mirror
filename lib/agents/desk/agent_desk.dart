@@ -216,6 +216,8 @@ final class AgentDesk {
         answer = await _routineSay(call.arguments);
       case 'session_say':
         answer = await _sessionSay(call.arguments);
+      case 'session_go_on':
+        answer = await _sessionGoOn(call.arguments);
       case 'routine_terminal':
         answer = await _routineTerminal(call.arguments);
       case 'routine_terminal_end':
@@ -368,6 +370,29 @@ final class AgentDesk {
     _note(
       'agent desk: session ${order.holder} '
       '${told ? 'told' : 'took no words'}',
+    );
+    if (!told) return (result: null, error: 'request_failed');
+    return (result: const <String, Object?>{}, error: null);
+  }
+
+  /// `session_go_on`: `{}` once the words went with Enter; refused, the
+  /// helper asks again a minute later.
+  Future<({Map<String, Object?>? result, String? error})> _sessionGoOn(
+    Map<String, Object?> arguments,
+  ) async {
+    final SessionGoOnOrder order;
+    try {
+      order = SessionGoOnOrder.fromCall(arguments);
+    } on FormatException catch (error) {
+      _note('agent desk: a session to go on unread: ${error.message}');
+      return (result: null, error: 'request_failed');
+    }
+    final window = _routine();
+    if (window == null) return (result: null, error: 'no_window');
+    final told = await window.goOn(order);
+    _note(
+      'agent desk: session ${order.holder}, stopped by an error, '
+      '${told ? 'told to go on' : 'took no words'}',
     );
     if (!told) return (result: null, error: 'request_failed');
     return (result: const <String, Object?>{}, error: null);

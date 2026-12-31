@@ -363,6 +363,10 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// nothing is kept. Set with [reviewing].
     private(set) var changes: Int? = nil
 
+    /// What the session waits for before it goes on by itself after an error
+    /// (task 642). Set with [reviewing], only while it waits.
+    private(set) var resuming: ResumeMark? = nil
+
     /// What the session said it waits for (`set_summary`'s `waiting`, task
     /// 529): nothing when it said none, or nothing is left to wake it.
     let waiting: WaitMark?
@@ -493,22 +497,21 @@ struct AgentSession: Codable, Equatable, Sendable {
     /// So does one of [unheard], whom the result of its review does not reach:
     /// with nothing else to call the owner to, a question among it.
     /// With how the [changes] of its conversation grew, by their names in the
-    /// store (`ChangeOwner`).
+    /// store (`ChangeOwner`), and with what it waits for in [resuming] before
+    /// it goes on after the error its turn ended on, unless it asks something.
     func marked(
-        reviewing holders: Set<String>, unheard: Set<String> = [], changes marks: [String: Int] = [:]
+        reviewing holders: Set<String>, unheard: Set<String> = [], changes marks: [String: Int] = [:],
+        resuming: [String: ResumeMark] = [:]
     ) -> AgentSession {
         let ids = switch vendor {
         case .claude: [conversationId]
         case .codex: [threadId, conversationId, previousThreadId]
         case .agy: [String?]()
         }
-        func named(in holders: Set<String>) -> Bool {
-            ids.contains { id in
-                id.map { holders.contains("\(vendor.rawValue) \($0.lowercased())") } ?? false
-            }
-        }
-        let asksNothing = askingSince == nil && picker == nil && permissionAsk == nil && turnFailure == nil
-            && waiting?.for != SessionWait.Whom.owner.rawValue
+        let names = ids.compactMap { id in id.map { "\(vendor.rawValue) \($0.lowercased())" } }
+        func named(in holders: Set<String>) -> Bool { names.contains(where: holders.contains) }
+        let noQuestion = askingSince == nil && picker == nil && permissionAsk == nil
+        let asksNothing = noQuestion && turnFailure == nil && waiting?.for != SessionWait.Whom.owner.rawValue
         var marked = self
         marked.reviewing =
             asksNothing && state == AgentSessionState.waitingInput.rawValue && named(in: holders) ? true : nil
@@ -516,6 +519,11 @@ struct AgentSession: Codable, Equatable, Sendable {
             asksNothing && askedMidTurnSince == nil && AgentSessionState(rawValue: state)?.ear == .console
                 && named(in: unheard) ? true : nil
         marked.changes = conversation?.changes(in: marks)
+        marked.resuming = noQuestion && AgentSessionState(rawValue: state)?.ear == .console
+            ? names.lazy.compactMap { resuming[$0] }.first : nil
+        // Not for a thread the row's window has left.
+        if let left = previousThreadId, marked.resuming != nil,
+           resuming["\(vendor.rawValue) \(left.lowercased())"] == marked.resuming { marked.resuming = nil }
         return marked
     }
 

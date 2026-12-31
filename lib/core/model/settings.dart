@@ -186,6 +186,7 @@ class Settings {
     this.monitoringEnabled = true,
     this.telegramEnabled = false,
     this.updateChecksEnabled = false,
+    this.goesOnAfterErrors = true,
     this.language = AppLanguage.system,
     this.theme = AppTheme.system,
     this.telegramUpdateInterval = defaultTelegramUpdateInterval,
@@ -234,6 +235,10 @@ class Settings {
   final bool monitoringEnabled;
   final bool telegramEnabled;
   final bool updateChecksEnabled;
+
+  /// Whether a session whose turn an error ended goes on by itself once the
+  /// error is over (task 642).
+  final bool goesOnAfterErrors;
 
   final AppLanguage language;
 
@@ -359,6 +364,7 @@ class Settings {
     monitoringEnabled: _flag(json, 'monitoring_enabled', orElse: true),
     telegramEnabled: _flag(json, 'telegram_enabled', orElse: false),
     updateChecksEnabled: _flag(json, 'update_checks_enabled', orElse: false),
+    goesOnAfterErrors: _flag(json, 'goes_on_after_errors', orElse: true),
     language: _language(json),
     theme: _theme(json),
     telegramUpdateInterval: _updateInterval(json),
@@ -390,6 +396,7 @@ class Settings {
     bool? monitoringEnabled,
     bool? telegramEnabled,
     bool? updateChecksEnabled,
+    bool? goesOnAfterErrors,
     AppLanguage? language,
     AppTheme? theme,
     Duration? telegramUpdateInterval,
@@ -417,6 +424,7 @@ class Settings {
     monitoringEnabled: monitoringEnabled ?? this.monitoringEnabled,
     telegramEnabled: telegramEnabled ?? this.telegramEnabled,
     updateChecksEnabled: updateChecksEnabled ?? this.updateChecksEnabled,
+    goesOnAfterErrors: goesOnAfterErrors ?? this.goesOnAfterErrors,
     language: language ?? this.language,
     theme: theme ?? this.theme,
     telegramUpdateInterval:
@@ -459,6 +467,7 @@ class Settings {
       other.monitoringEnabled == monitoringEnabled &&
       other.telegramEnabled == telegramEnabled &&
       other.updateChecksEnabled == updateChecksEnabled &&
+      other.goesOnAfterErrors == goesOnAfterErrors &&
       other.language == language &&
       other.theme == theme &&
       other.telegramUpdateInterval == telegramUpdateInterval &&
@@ -487,7 +496,7 @@ class Settings {
     lidHoldTimeLimit,
     monitoringEnabled,
     telegramEnabled,
-    updateChecksEnabled,
+    Object.hash(updateChecksEnabled, goesOnAfterErrors),
     language,
     theme,
     telegramUpdateInterval,

@@ -485,6 +485,12 @@ lit, and Esc takes back the decisions and prompts you sent this session that
 have not gone yet: each waits three seconds first. With none waiting, it folds
 the list and gives the keys back to the prompt.
 
+The session's row in **Agents** shows the same number, before its load, on an
+orange plate, and its card names what waits: `question #12, acceptance #14`. The
+agent's own question or request for permission adds one. The number stays after
+you have looked at the session and goes once you have decided; on a session you
+no longer watch it is grey.
+
 **Tasks waiting on others.** A task that cannot go on until other tasks of the
 tracker close waits on them: **WAITS #10** on its pill. **Waits on…** among the
 statuses its card offers asks for their numbers; a session sets the task it
@@ -2064,11 +2070,13 @@ asking. The program asks its server under its own login, as its `/usage` does;
 saqlume neither reads nor keeps the login, starts no conversation and spends
 none of the limits. A window that is minimized or wholly covered asks nothing;
 on Linux that takes GTK 3.24.41 or newer, an older one does not tell saqlume.
-With all of Claude's or Codex's limits hidden from the bar, saqlume does not
-ask for them either, and **Ask Claude and Codex for the limits** in **Settings
-→ Launch** turns it off. A question that brings no numbers, as without a
-network, changes nothing and is asked again later, after longer and longer
-waits.
+The exception is a login whose limits one of saqlume's sessions waits for to go
+on: it is asked for once in five minutes, in sight or not and shown in the bar
+or not. With all of Claude's or Codex's limits hidden from the bar, saqlume
+does not ask for them either, and **Ask Claude and Codex for the limits** in
+**Settings → Launch** turns it off. A question that brings no numbers, as
+without a network, changes nothing and is asked again later, after longer and
+longer waits.
 
 Only the asking brings a model's own weekly limit: it stands in the bar from
 75%, as `Fable 82%`, and on the card always. The card also says what is left of
@@ -2198,6 +2206,34 @@ one until a tool is called. So in Codex every conversation gets the
 instructions and the tools, and one of the five window tools that is called
 from a conversation that is not saqlume's answers `foreign_session`. A
 conversation you make saqlume's while it runs can use the tools at once.
+
+An error that passes by itself may cut a turn of one of saqlume's sessions
+short. Once the error is over, the session goes on by itself: saqlume writes to
+it in its own name, as in "Saqlume: the limit has reset. Go on from where you
+stopped." It does so:
+
+- after a usage limit, once the limit has reset, sooner or later than it said,
+  or once you put the session under a login that has room;
+- after a lost connection, a server that failed or a sleep of the Mac in the
+  middle of an answer, once the server answers again;
+- after "overloaded", in a minute, then in three and in ten;
+- after "Login reached its time limit" in a Claude Code that has only just
+  started, within a minute.
+
+Until then its row says what it waits for, as in **will go on automatically
+once the limits reset**, and does not call you. An unloaded session is brought
+back for it. What the window shows does not change, and a prompt you have begun
+is left alone: the session goes on once the prompt is empty. Several sessions
+under one login go on one by one, 20 seconds apart. With the window closed they
+wait for it to open.
+
+The wait ends when you write to the session yourself. After three tries in a
+row that end in an error with no work done, the session calls you; a limit that
+still holds does not count. An error that does not pass by itself calls at
+once, as before. Runs of routines go by their own rules, and saqlume cannot
+write to a session in another program's terminal. **Go on after errors** in
+**Settings → Conversation** turns all this off; you can also ask a session to
+do it.
 
 ## Phone lease
 
@@ -2821,9 +2857,9 @@ or in Codex, what should be otherwise. It finds the setting by its description,
 changes it and tells you what it was, what it is now and what that does. The
 change applies at once. This works for how many heavy runs go at once, for what
 a routine's run does once you are back, for sleep, Telegram, the language, the
-theme, the check for updates, the length of the panel's list of processes and
-how readily each incident calls. All but the first you can change in the window
-too.
+theme, the check for updates, whether a session goes on by itself after an
+error, the length of the panel's list of processes and how readily each
+incident calls. All but the first you can change in the window too.
 
 The look and the ways of the window are asked for in the same manner: the font
 of the consoles and its weights, the signs of the sessions, what the status bar
@@ -3080,6 +3116,9 @@ you save from **Help** and Telegram:
   message and the session's name in `queues/` until you take them away; the
   project's other sessions can read up to 2,000 characters of it through
   `describe_queues`;
+- the sessions that wait to go on after an error are in `resumes.json`: which
+  one, since when, after what kind of error and under which login, without the
+  error's words, until the session goes on;
 - the action log keeps each suggestion you pressed, its text and the session's
   name with it, as described next.
 
@@ -3100,6 +3139,11 @@ whenever you press **Check now**. GitHub sees that saqlume asks, the number of
 your version and your network address, and nothing else about you or your Mac:
 no account, no cookies, not even the language of the system. When it last asked
 and what it found stay on this Mac, in `updates.json`.
+
+While a session waits for a lost connection, saqlume asks `api.anthropic.com`
+for Claude Code or `chatgpt.com` for Codex whether the server answers: a few
+times in the first minute, then once a minute. The request carries no login, no
+cookies and nothing of the conversation; the server sees your network address.
 
 **The action log.** What you press and open in the window goes into a file, so
 that you or a session can look up later what came before a bug, and whether a

@@ -542,20 +542,20 @@ with set_release.
 If the owner asks for a change to the project, offer to run it as a task
 before your first edit. Look for one in the tracker (describe_tracker: open
 and deferred): found, offer to take it; not found, to add one. Ask and end
-the turn with no file changed; reading and looking into it is fine. Pass the
-answers in suggestions: "Add a task", for an open one "Take #N", for a
-deferred one "#N back into the plan", and "Do it without a task". This offer
-needs no judge.
+the turn with no file changed; looking into it is fine. Give the
+answers in suggestions in the owner's manner, their words, their capitals or
+none: add a task; take #N; for a deferred one only "#N back into the plan"; do
+it without a task. No judge is needed.
 
 Do a trifle at once, unasked: a typo, a word of text, a comment. What changes
 behaviour or looks is no trifle, even one line; if it turns out to be more,
 stop and offer a task.
 
 Offer none for questions and talk. If the owner told you to add or take one,
-do not ask again. If they agree to add one: add_task and take_task; to take an
-open one: take_task; to put a deferred one back: set_task open with their words
-in quote, then take_task. Then go by its stages. If they decline, do it
-without a task and do not ask about this work again; about other work, ask.
+do not ask again. If they agree to add one: add_task and take_task; to take one:
+take_task; to put one back: set_task open with their words in quote, then
+take_task. Then go by its stages. If they decline, do it without a task and do
+not ask about this work again; about other work, ask.
 """#
 
     private static let russianIntro = #"""
@@ -981,11 +981,11 @@ move_task {task, release, add: true}. Задачу, правка которой 
 
 # Без задачи
 Если владелец просит изменить проект, до первой правки предложи ему вести это
-задачей. Поищи её в трекере (describe_tracker: открытые и отложенные): нашёл —
+задачей. Поищи в трекере (describe_tracker: открытые и отложенные): нашёл —
 предложи взять, не нашёл — завести. Спроси и кончи ход, файлов не меняя;
-читать и разбираться можно. В suggestions дай ответы: «Заведи задачу», для
-открытой «Возьми #N», для отложенной «#N верни в план», и «Делай без задачи».
-Судья для этого предложения не нужен.
+читать и разбираться можно. Ответы дай в suggestions в манере владельца,
+его словами, с прописной или со строчной: завести задачу; взять #N; отложенную —
+только «#N верни в план»; делать без задачи. Судья не нужен.
 
 Пустяк делай сразу, не спрашивая: опечатку, слово в тексте, комментарий. Что
 меняет поведение или вид, не пустяк, даже одна строка; оказалось больше —
@@ -993,8 +993,8 @@ move_task {task, release, add: true}. Задачу, правка которой 
 
 На вопросы и разговор задачу не предлагай. Владелец сам велел завести или
 взять — не переспрашивай. Согласился завести — add_task и take_task;
-взять открытую — take_task; вернуть отложенную — set_task open с его словами
-в quote, потом take_task. Дальше по этапам. Отказался — делай без задачи
-и об этой работе больше не спрашивай, о другой спроси.
+взять — take_task; вернуть — set_task open с его словами в quote, потом
+take_task. Дальше по этапам. Отказался — делай без задачи и об этой
+работе не спрашивай, о другой спроси.
 """#
 }

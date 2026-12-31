@@ -33,6 +33,7 @@ import 'package:saqlume/tracker/tracker_holding.dart';
 import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/consent_plaque.dart';
 import 'package:saqlume/window/consent_request.dart';
+import 'package:saqlume/window/session_decisions.dart';
 
 import '../support/centre_app.dart';
 import '../support/fake_helper.dart';
@@ -1809,6 +1810,9 @@ class _RecordingHost implements PanelHost {
 
   @override
   bool hasFinished(AgentSession session) => false;
+
+  @override
+  List<SessionDecision> decisionsOf(Object session) => const [];
 
   @override
   Future<JobRemoval> removeJob(String jobId, {String? project}) async =>

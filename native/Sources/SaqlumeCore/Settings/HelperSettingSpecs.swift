@@ -43,6 +43,15 @@ extension SettingCatalog {
             kind: { _ in .choice(AwayReturn.allCases.map(\.rawValue)) },
             byDefault: { _ in .text(AwayReturn.lower.rawValue) }),
         SettingSpec(
+            key: "sessions.go_on_after_errors",
+            brief: "whether a session an error stopped goes on by itself",
+            what: "Whether a session whose turn an error ended goes on by itself once the error is over: the usage "
+                + "limit reset, the connection is back, the server has room, or it was put under another login. "
+                + "Saqlume types into it, in its own name, to go on from where it stopped. Off, those waiting so "
+                + "call the owner at once; on, errors from before are left alone.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .flag }, byDefault: { _ in .flag(true) }),
+        SettingSpec(
             key: "telegram.on",
             brief: "whether alerts go to the owner's Telegram",
             what: "Whether Saqlume sends its alerts to the owner's Telegram and answers its bot there. It needs a bot "

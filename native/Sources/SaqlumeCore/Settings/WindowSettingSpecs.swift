@@ -65,13 +65,15 @@ extension SettingCatalog {
             key: "limits.check",
             brief: "whether the limits of Claude and Codex are asked for",
             what: "Whether Saqlume asks the CLIs of Claude and Codex, while its window is in sight, how much of each "
-                + "login's limits is used. Off, it knows only what the sessions themselves say.",
+                + "login's limits is used; out of sight too for a login whose limits a session waits for "
+                + "(sessions.go_on_after_errors). Off, it knows only what the sessions themselves say.",
             unit: nil, applies: .atOnce,
             kind: { _ in .flag }, byDefault: { _ in .flag(true) },
             idle: { values, _ in
                 guard case let .list(items)? = values.value(of: "status_bar.right"),
                       items.contains("-claude_limits"), items.contains("-codex_limits") else { return nil }
-                return "status_bar.right hides the limits of both, and hidden ones are not asked for"
+                return "status_bar.right hides the limits of both, and hidden ones are asked for only while a "
+                    + "session waits for them"
             }),
         SettingSpec(
             key: "status_bar.session",

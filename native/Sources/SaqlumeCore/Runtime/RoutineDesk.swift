@@ -1306,6 +1306,15 @@ actor RoutineDesk {
     var runsCommands: Bool { !running.isEmpty }
     var goingRuns: Set<RunKey> { Set(running.keys) }
 
+    /// The sessions a run goes in or failed in, `claude <conversation>`, in
+    /// lower case: this desk tells the first to go on itself, and has ended
+    /// the others.
+    func runHolders() -> Set<String> {
+        Set(pointer.values.flatMap(\.values).flatMap { entry in
+            [entry.session] + entry.runs.filter { $0.outcome == .failed }.map(\.session)
+        }.compactMap { $0?.lowercased() })
+    }
+
     /// The root of each command going and its task's title, those taken up
     /// from the helper before among them: they are not under this helper, so
     /// nothing else names them (task 606).

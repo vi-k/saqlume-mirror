@@ -36,8 +36,11 @@ bool sessionFinished(
     return false;
   }
   if (!_turnOver(row, ready)) return false;
-  // It said in that turn that it waits, for the owner or its own work.
-  if (row.waiting != null || row.reviewing) return false;
+  // It said in that turn that it waits, for the owner or its own work, or
+  // it goes on by itself after an error.
+  if (row.waiting != null || row.reviewing || row.resuming != null) {
+    return false;
+  }
   if (holds && !ending.asked) return false;
   if (!_removable(row) || heldSends.of(row.id).isNotEmpty) return false;
   // Words of the window's still on their way into its console.

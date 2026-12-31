@@ -83,6 +83,10 @@ final class DaemonFixture: @unchecked Sendable {
     /// so no case starts the `claude` of the machine running it.
     let limits = FixtureLimits()
 
+    /// The agents' servers, which answer nobody unless a case says otherwise,
+    /// so no case goes to the network.
+    let resumeServers = FixtureResumeServers()
+
     /// The commands the owner ran with `!` in the sessions of this case. None
     /// unless a case says otherwise, so no case reads the conversations of the
     /// machine running it.
@@ -496,6 +500,7 @@ final class DaemonFixture: @unchecked Sendable {
             helperStallThreshold: helperStallThreshold,
             reviewCommands: QuietReviewCommands(root: root.appendingPathComponent("review-runs").path),
             limitsProbe: limits,
+            resumeServers: resumeServers,
             windowStartsRuns: windowStartsRuns,
             ownerChoosesCaptures: ownerChoosesCaptures
         )
@@ -1463,6 +1468,7 @@ final class FixtureClaudeJobReader: ClaudeJobReading, @unchecked Sendable {
     private var jobs: [ClaudeJob] = []
     private var forgotten: [String: String] = [:]
     private var transcripts: [String: [ConversationEntry]] = [:]
+    private var files: [String: URL] = [:]
 
     private var gate: (entered: DispatchSemaphore, open: DispatchSemaphore)?
 
@@ -1471,6 +1477,10 @@ final class FixtureClaudeJobReader: ClaudeJobReading, @unchecked Sendable {
     func set(forgotten: [String: String]) { lock.withLock { self.forgotten = forgotten } }
     /// The conversations the jobs' transcripts hold, by job.
     func set(transcripts: [String: [ConversationEntry]]) { lock.withLock { self.transcripts = transcripts } }
+
+    /// Where the jobs' transcripts are, by job.
+    func set(files: [String: URL]) { lock.withLock { self.files = files } }
+    func transcript(of job: ClaudeJob) -> URL? { lock.withLock { files[job.id] } }
 
     /// Holds the next listing of the jobs until the case opens it, as
     /// `FixtureProcessProvider.holdNextScan()` holds a scan.
@@ -1572,8 +1582,10 @@ final class FixtureCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendab
     private(set) var atEvents: [Bool] = []
 
     /// A turn of [threadID] ended on [text] at [at].
-    func failed(_ text: String, at: Date, threadID: String) {
-        lock.withLock { waiting[threadID.lowercased(), default: []].append(.init(text: text, at: at)) }
+    func failed(_ text: String, at: Date, threadID: String, info: CodexErrorInfo? = nil) {
+        lock.withLock {
+            waiting[threadID.lowercased(), default: []].append(.init(text: text, at: at, info: info))
+        }
     }
 
     func newFailures(threadID: String, after floor: Date?, atEvent: Bool) -> [CodexTurnFailure] {
@@ -1581,6 +1593,25 @@ final class FixtureCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendab
             atEvents.append(atEvent)
             let said = waiting.removeValue(forKey: threadID.lowercased()) ?? []
             return said.filter { failure in floor.map { failure.at > $0 } ?? true }
+        }
+    }
+}
+
+/// Whether the agents' servers answer, as a case says.
+final class FixtureResumeServers: ResumeServerAsking, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answering: Set<String> = []
+    private var log: [String] = []
+
+    /// Every agent whose server was asked, in order.
+    var asked: [String] { lock.withLock { log } }
+
+    func answer(for agent: String) { lock.withLock { _ = answering.insert(agent) } }
+
+    func answers(_ agent: String) async -> Bool {
+        lock.withLock {
+            log.append(agent)
+            return answering.contains(agent)
         }
     }
 }

@@ -342,6 +342,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     /// Who asks the programs for their logins' limits (task 385): nil, the
     /// machine's `LimitsProbe`. Named here so a case starts neither.
     let limitsProbe: (any LimitsAsking)?
+    /// Whether an agent's server answers (task 642).
+    let resumeServers: any ResumeServerAsking
 
     /// Whether the window starts commands as itself: the Mac's does, Linux's
     /// does not (task 111). Named here so a case of the run routes checks
@@ -517,6 +519,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         helperStallThreshold: TimeInterval = LiveHelperDaemon.longestTurnNotWorthTelling,
         reviewCommands: (any ReviewCommandPort)? = nil,
         limitsProbe: (any LimitsAsking)? = nil,
+        resumeServers: any ResumeServerAsking = ResumeServerProbe(),
         windowStartsRuns: Bool = !LiveHelperDaemon.isLinux,
         ownerChoosesCaptures: Bool = LiveHelperDaemon.isLinux
     ) {
@@ -592,6 +595,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.helperStallThreshold = helperStallThreshold
         self.reviewCommands = reviewCommands
         self.limitsProbe = limitsProbe
+        self.resumeServers = resumeServers
         self.windowStartsRuns = windowStartsRuns
         self.ownerChoosesCaptures = ownerChoosesCaptures
     }
@@ -827,6 +831,8 @@ public actor LiveHelperDaemon: HelperRequestHandling {
     var loadRunWatch = LoadRunWatchState()
     /// The watch of places held for nothing between cycles (task 552).
     var placeWatch = PlaceWatchState()
+    /// The sessions that go on by themselves after an error (task 642).
+    var resumeState = ResumeState()
 
     /// Which processes are build daemons, for the watch of heavy runs and for
     /// the list of processes, read once a cycle.

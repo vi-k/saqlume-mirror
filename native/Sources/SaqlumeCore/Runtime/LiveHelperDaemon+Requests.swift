@@ -152,6 +152,7 @@ extension LiveHelperDaemon {
             guard sessions?.acceptHookEvent(event) == true else {
                 throw LiveHelperDaemonError.stageUnavailable
             }
+            noteResume(of: event)
             if let run = event.run {
                 heavyRunCalls.note(run, vendor: event.vendor, sessionID: event.sessionID, at: event.timestamp)
             } else if event.event == "SessionEnd" {

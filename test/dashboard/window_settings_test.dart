@@ -98,6 +98,18 @@ void main() {
     expect(find.byKey(const Key('chart-row-charts1')), findsOneWidget);
   });
 
+  testWidgets('Conversation turns the going on after errors off, on until '
+      'then', (tester) async {
+    final opened = await openSettings(tester);
+    final tile = find.byKey(const Key('setting-go-on-after-errors'));
+    await reveal(tester, tile);
+    expect(tester.widget<DesktopSwitchTile>(tile).value, isTrue);
+    await tester.tap(find.descendant(of: tile, matching: find.byType(Switch)));
+    await tester.pump();
+    expect(opened.controller.settings.goesOnAfterErrors, isFalse);
+    expect(tester.widget<DesktopSwitchTile>(tile).value, isFalse);
+  });
+
   /// «сразу, через 1, 2, 3 сек» (the owner's task 317): the choice is the
   /// window's, three seconds until he makes it.
   testWidgets('Conversation offers at once and one to three seconds, and a '

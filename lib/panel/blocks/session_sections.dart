@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart' show Theme;
 
 import '../../core/model/settings.dart' show SectionColourEntry;
+import '../../window/session_decisions.dart' show SessionDecision;
 import '../compact_block.dart' show RowCardActions;
 import 'agent_sections.dart' show agentsTerminalsFold;
 import 'section_colours.dart';
@@ -14,12 +15,14 @@ typedef SessionSection = ({SectionPaint paint, int depth});
 /// What a session's card needs from the Agents block when it opens outside
 /// it: the buttons the session's row hands its card, none where the row has
 /// none, the folder every session on screen works under, which the card
-/// writes quieter, and whether the session has finished
-/// (`PanelHost.hasFinished`). See [SessionCardsOf].
+/// writes quieter, whether the session has finished
+/// (`PanelHost.hasFinished`), and what it waits for the owner's decision on
+/// (`PanelHost.decisionsOf`). See [SessionCardsOf].
 typedef SessionCardParts = ({
   RowCardActions? actions,
   String commonRoot,
   bool finished,
+  List<SessionDecision> decisions,
 });
 
 /// The section every session stands in, by the session's id, as the Agents

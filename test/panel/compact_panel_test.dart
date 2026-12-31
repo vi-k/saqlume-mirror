@@ -64,8 +64,12 @@ import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_card.dart'
     show TrackerReleaseCard, TrackerTaskCard;
 import 'package:saqlume/tracker/tracker_holding.dart';
+import 'package:saqlume/tracker/tracker_model.dart'
+    show TrackerNumber, TrackerRoutineKey, trackerTabPath;
+import 'package:saqlume/tracker/tracker_pill.dart' show TrackerPill;
 import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/edit_menu.dart';
+import 'package:saqlume/window/session_decisions.dart';
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -13953,6 +13957,143 @@ void main() {
       );
     });
 
+    // Task 643: how many of the owner's decisions a session waits for, on
+    // its row, and which, on its card.
+    const item = TrackerNumber(642);
+    const question = SessionDecision(SessionDecisionKind.question, item);
+    final sign = find.byKey(const Key('row-decisions-j'));
+
+    Future<void> openWaiting(
+      WidgetTester tester,
+      List<SessionDecision> decisions, {
+      Map<String, Object?>? of,
+    }) => open(
+      tester,
+      snapshot: of ?? snapshot(),
+      host: _RecordingHost()..decisions['j'] = decisions,
+    );
+
+    testWidgets('one that waits for decisions says how many before its load, '
+        'its row as high as without', (tester) async {
+      await openWaiting(tester, const []);
+      expect(sign, findsNothing);
+      final height = tester.getSize(_row('panel')).height;
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await openWaiting(tester, const [question]);
+      expect(
+        find.descendant(of: sign, matching: find.text('1')),
+        findsOneWidget,
+      );
+      expect(tester.getSize(_row('panel')).height, height);
+      expect(
+        tester.getTopRight(sign).dx,
+        lessThan(tester.getTopLeft(find.byKey(const Key('row-load-j'))).dx),
+      );
+      expect(
+        tester.widget<TrackerPill>(sign).colour,
+        markCalling(Theme.of(tester.element(sign)).brightness),
+      );
+      expect(
+        find.bySemanticsLabel(RegExp('waits for 1 decision')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the number follows the tabs pinned beside the sessions, '
+        'with no word of the helper', (tester) async {
+      final host = _RecordingHost();
+      await open(
+        tester,
+        snapshot: snapshot(),
+        host: host,
+        tracker: TrackerBook.new,
+      );
+      expect(sign, findsNothing);
+      host.decisions['j'] = const [question];
+      tester
+          .widget<CompactPanel>(find.byType(CompactPanel))
+          .sources!
+          .window
+          .holdTrackerTabs({
+            'job:bb0b8993': [trackerTabPath('/p', item)],
+          });
+      await tester.pump();
+      expect(sign, findsOneWidget);
+    });
+
+    testWidgets('a hundred and more are 99+', (tester) async {
+      await openWaiting(tester, List.filled(100, question));
+      expect(
+        find.descendant(of: sign, matching: find.text('99+')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('in a panel as narrow as it goes the number stays whole', (
+      tester,
+    ) async {
+      await openWaiting(tester, List.filled(100, question));
+      final wide = tester.getSize(sign);
+      tester.view.physicalSize = const Size(210, 880);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(sign), wide);
+    });
+
+    testWidgets('it stands before «finished» too', (tester) async {
+      await open(
+        tester,
+        snapshot: finished(),
+        host: _RecordingHost()
+          ..finishedRows.add('j')
+          ..decisions['j'] = const [question],
+      );
+      expect(sign, findsOneWidget);
+      expect(find.byKey(const Key('row-finished-j')), findsOneWidget);
+    });
+
+    testWidgets('on a row the owner stopped watching it does not call', (
+      tester,
+    ) async {
+      await openWaiting(tester, const [
+        question,
+      ], of: snapshot()..['settings'] = settingsJson(mutedSessions: ['j']));
+      expect(
+        tester.widget<TrackerPill>(sign).colour,
+        isNot(markCalling(Theme.of(tester.element(sign)).brightness)),
+      );
+    });
+
+    testWidgets('the card says what they are, the same of one item once, '
+        'past four by their number', (tester) async {
+      await openWaiting(tester, const [
+        SessionDecision(SessionDecisionKind.asked),
+        question,
+        question,
+        SessionDecision(SessionDecisionKind.finding, item),
+        SessionDecision(SessionDecisionKind.acceptance, TrackerNumber(640)),
+        SessionDecision(SessionDecisionKind.edit, TrackerRoutineKey('nightly')),
+        SessionDecision(SessionDecisionKind.finding, TrackerNumber(640)),
+      ]);
+      await card(tester);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('agent-card-decisions')))
+            .data,
+        "waits for a decision: the agent's question, questions #642 ×2, "
+        'offer #642, acceptance #640 and 2 more',
+      );
+    });
+
+    testWidgets('the card of one that waits for none says nothing of it', (
+      tester,
+    ) async {
+      await openWaiting(tester, const []);
+      await card(tester);
+      expect(find.byKey(const ValueKey('agent-card-decisions')), findsNothing);
+    });
+
     testWidgets('a lead the owner ended finished no item', (tester) async {
       final host = _RecordingHost()..finishedRows.add('j');
       await open(
@@ -24715,6 +24856,13 @@ class _RecordingHost implements PanelHost {
 
   @override
   bool hasFinished(AgentSession session) => finishedRows.contains(session.id);
+
+  /// What each row waits for the owner on, by id.
+  final decisions = <String, List<SessionDecision>>{};
+
+  @override
+  List<SessionDecision> decisionsOf(AgentSession session) =>
+      decisions[session.id] ?? const [];
 
   @override
   Future<JobRemoval> removeJob(String jobId, {String? project}) async {

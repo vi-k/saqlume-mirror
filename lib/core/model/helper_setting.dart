@@ -63,6 +63,12 @@ final class HelperSetting<T extends Object> {
     (settings, value) => settings.copyWith(updateChecksEnabled: value),
   );
 
+  static final goesOnAfterErrors = HelperSetting<bool>._(
+    'sessions.go_on_after_errors',
+    _itself,
+    (settings, value) => settings.copyWith(goesOnAfterErrors: value),
+  );
+
   static final language = HelperSetting<AppLanguage>._(
     'app.language',
     _name,

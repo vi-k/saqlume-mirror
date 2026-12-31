@@ -25,6 +25,7 @@ import '../l10n/app_localizations.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show wholeCommands;
 import '../shared/window_measure.dart';
+import '../window/session_decisions.dart';
 import 'blocks/agent_marks.dart';
 import 'blocks/agents_block.dart';
 import 'blocks/load_desk_rows.dart' show loadCores, loadMemory, loadShareMemory;
@@ -315,6 +316,37 @@ TextSpan sentenceAround(
   );
 }
 
+/// What [decisions] are of, in words, for the card: `question #642, acceptance
+/// #640`. The same of one item are said once with their number; past four
+/// the rest are counted.
+String sessionDecisionsSaid(
+  AppLocalizations words,
+  List<SessionDecision> decisions,
+) {
+  final counts = <SessionDecision, int>{};
+  for (final decision in decisions) {
+    counts.update(decision, (count) => count + 1, ifAbsent: () => 1);
+  }
+  final said = [
+    for (final MapEntry(key: decision, value: count) in counts.entries.take(4))
+      switch ((decision.kind, decision.item?.written ?? '')) {
+        (SessionDecisionKind.asked, _) => words.sessionDecisionAsked,
+        (SessionDecisionKind.permission, _) => words.sessionDecisionPermission,
+        (SessionDecisionKind.question, final item) =>
+          words.sessionDecisionQuestion(count, item),
+        (SessionDecisionKind.finding, final item) =>
+          words.sessionDecisionFinding(count, item),
+        (SessionDecisionKind.acceptance, final item) =>
+          words.sessionDecisionAcceptance(item),
+        (SessionDecisionKind.edit, final item) => words.sessionDecisionEdit(
+          item,
+        ),
+      },
+  ].join(', ');
+  final rest = counts.values.skip(4).fold(0, (sum, count) => sum + count);
+  return rest == 0 ? said : words.sessionDecisionsMore(said, rest);
+}
+
 /// Everything the panel knows about one session, and the things the owner does
 /// to it, whose buttons the panel stands along the card's edge.
 ///
@@ -332,6 +364,7 @@ class AgentHoverCard extends StatelessWidget {
     this.ground,
     this.link,
     this.finished = false,
+    this.decisions = const [],
   });
 
   final AgentSession session;
@@ -340,6 +373,10 @@ class AgentHoverCard extends StatelessWidget {
   /// Whether the session has finished (`PanelHost.hasFinished`): the card
   /// says where to end it or keep it.
   final bool finished;
+
+  /// What it waits for the owner's decision on (`PanelHost.decisionsOf`):
+  /// the card says of what its row says how many.
+  final List<SessionDecision> decisions;
 
   /// The way to the row of the session this one was started from: its name
   /// as [sessionNameSpan] says it.
@@ -733,6 +770,12 @@ class AgentHoverCard extends StatelessWidget {
           final colour? => quiet?.copyWith(color: colour),
           null => quiet,
         },
+      ),
+    if (decisions.isNotEmpty)
+      Text(
+        words.sessionDecisions(sessionDecisionsSaid(words, decisions)),
+        key: const ValueKey('agent-card-decisions'),
+        style: quiet?.copyWith(color: callingWords(theme.brightness)),
       ),
     if (session.conversationStartedAt case final since?)
       _life(

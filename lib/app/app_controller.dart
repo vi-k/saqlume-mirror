@@ -6198,10 +6198,10 @@ final class AppController extends ChangeNotifier {
         // session is work too, as the panel's robot in its window says. So
         // is a turn ended on the review the app runs (task 390), whatever
         // the agent's last word: its row wears the robot at work. And one
-        // waiting for something of its own (task 529).
+        // waiting for something of its own (task 529), or to go on by itself
+        // (task 642).
         StatusAgents.working =>
-          session.reviewing ||
-              session.waitsOwn ||
+          session.goesOnUnasked ||
               switch (session.state) {
                 AgentSessionState.working ||
                 AgentSessionState.runningSubagents ||

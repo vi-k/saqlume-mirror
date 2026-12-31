@@ -43,6 +43,7 @@ void main() {
       sent(HelperSetting.telegram, true),
       sent(HelperSetting.telegramRepeat, const Duration(minutes: 5)),
       sent(HelperSetting.updateChecks, true),
+      sent(HelperSetting.goesOnAfterErrors, false),
       for (final language in AppLanguage.values)
         sent(HelperSetting.language, language),
       for (final theme in AppTheme.values) sent(HelperSetting.theme, theme),
@@ -93,6 +94,10 @@ void main() {
       (
         HelperSetting.updateChecks.laid(plain, true),
         settingsJson()..['update_checks_enabled'] = true,
+      ),
+      (
+        HelperSetting.goesOnAfterErrors.laid(plain, false),
+        settingsJson()..['goes_on_after_errors'] = false,
       ),
       (
         HelperSetting.language.laid(plain, AppLanguage.ru),

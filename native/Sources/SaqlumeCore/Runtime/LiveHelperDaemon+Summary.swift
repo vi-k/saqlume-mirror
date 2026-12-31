@@ -548,6 +548,7 @@ extension LiveHelperDaemon {
             failure.text, kind: .failure, inTheSecondOf: failure.at, vendor: .codex, sessionID: threadID
         ) {
             sessionConversations.add(.failure, text: failure.text, vendor: .codex, sessionID: threadID, at: failure.at)
+            noteResume(ofCodex: threadID, failure)
         }
         guard let last = failures.last else { return }
         _ = sessions?.acceptHookEvent(HookEvent(

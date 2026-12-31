@@ -23,6 +23,8 @@ import '../../project/worktree_list.dart' show RepoHost;
 import '../../shared/folder_labels.dart';
 import '../../shared/path_cut_text.dart';
 import '../../shared/window_measure.dart';
+import '../../tracker/tracker_pill.dart' show TrackerPill;
+import '../../window/session_decisions.dart' show SessionDecision;
 import '../block_arrangement.dart';
 import '../block_menu.dart';
 import '../compact_block.dart';
@@ -109,6 +111,7 @@ class AgentsBlock extends StatefulWidget {
     this.windowTerminals,
     this.fallback = false,
     this.hasFinished = _unfinished,
+    this.decisionsOf = _nothingToDecide,
     this.onAcknowledge,
     this.onSetTracking,
     this.onMakeOwn,
@@ -305,6 +308,13 @@ class AgentsBlock extends StatefulWidget {
   final bool Function(AgentSession session) hasFinished;
 
   static bool _unfinished(AgentSession session) => false;
+
+  /// What a session waits for the owner's decision on
+  /// (`PanelHost.decisionsOf`): its row says how many, before its load.
+  final List<SessionDecision> Function(AgentSession session) decisionsOf;
+
+  static List<SessionDecision> _nothingToDecide(AgentSession session) =>
+      const [];
 
   /// The owner has seen that this session waits for him.
   final void Function(String sessionId)? onAcknowledge;
@@ -580,6 +590,7 @@ class _SessionHeldCardsState extends State<SessionHeldCards>
       actions: _handedOver(row),
       commonRoot: commonDirectoryRoot([for (final row in rows) ?row.cwd]),
       finished: widget.host.hasFinished(row),
+      decisions: widget.host.decisionsOf(row),
     );
   }
 
@@ -1450,6 +1461,41 @@ class _AgentsBlockState extends State<AgentsBlock>
         style: quiet,
         overflow: TextOverflow.ellipsis,
       ),
+    );
+  }
+
+  /// [rest] of the right edge of [session]'s row with the number of
+  /// decisions it waits for before it, on the plate the tracker says «to
+  /// decide» on: the owner's pick, «#643 А» (2026-12-31). The number stands
+  /// for one too, and stays while the owner has seen the row and answered
+  /// nothing. On a row they stopped watching it is in the row's own quiet
+  /// colour, [muted].
+  Widget? _withDecisions(
+    AgentSession session,
+    ThemeData theme,
+    Widget? rest, {
+    required Color? muted,
+  }) {
+    final count = widget.decisionsOf(session).length;
+    if (count == 0) return rest;
+    final sign = Semantics(
+      label: AppLocalizations.of(context)!.sessionDecisionsCount(count),
+      excludeSemantics: true,
+      child: TrackerPill(
+        key: Key('row-decisions-${session.id}'),
+        words: count > 99 ? '99+' : '$count',
+        colour: muted ?? markCalling(theme.brightness),
+        onPlate: true,
+      ),
+    );
+    if (rest == null) return sign;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        sign,
+        const SizedBox(width: 6),
+        Flexible(child: rest),
+      ],
     );
   }
 
@@ -2670,23 +2716,30 @@ class _AgentsBlockState extends State<AgentsBlock>
               style: quiet,
               overflow: TextOverflow.ellipsis,
             )
-          // One whose work is over, which the owner may end (tasks 530 and
-          // 583).
-          : widget.hasFinished(session)
-          ? Text(
-              words.sessionFinished,
-              key: Key('row-finished-${session.id}'),
-              style: quiet,
-              overflow: TextOverflow.ellipsis,
-            )
-          // A conversation with no process has no number to show and says
-          // nothing: «слово "выгружена" не надо. об этом будет говорить
-          // отсутствие какого-либо текста» (the owner, 2026-11-09). How long
-          // ago it was unloaded stood here from 2026-10-24, and the word
-          // before that; the card says both.
-          : session.unloaded != null
-          ? null
-          : _load(session, quiet),
+          // How many decisions of the owner's it waits for (task 643),
+          // before what stands there without them.
+          : _withDecisions(
+              session,
+              theme,
+              muted: isMuted ? still : null,
+              // One whose work is over, which the owner may end (tasks 530
+              // and 583).
+              widget.hasFinished(session)
+                  ? Text(
+                      words.sessionFinished,
+                      key: Key('row-finished-${session.id}'),
+                      style: quiet,
+                      overflow: TextOverflow.ellipsis,
+                    )
+                  // A conversation with no process has no number to show and says
+                  // nothing: «слово "выгружена" не надо. об этом будет говорить
+                  // отсутствие какого-либо текста» (the owner, 2026-11-09). How long
+                  // ago it was unloaded stood here from 2026-10-24, and the word
+                  // before that; the card says both.
+                  : session.unloaded != null
+                  ? null
+                  : _load(session, quiet),
+            ),
       // The buttons are the card's, beside the side, and the row says under
       // the pointer what it says without it. The pointer walks to the card
       // along a path that keeps it open, so the way to a button does not
@@ -2828,8 +2881,9 @@ AgentMark? sessionMark(
       // went empty at such a row, the owner's word of 2026-12-18:
       // «почему-то стали пропадать значки у некоторых сессий».
       // One that said it waits for something of its own wears it too. Either
-      // calls once the limit it set has passed (task 529).
-      : (session.reviewing || session.waitsOwn) && !unseen
+      // calls once the limit it set has passed (task 529). So does one that
+      // goes on by itself after an error (task 642).
+      : session.goesOnUnasked && !unseen
       ? _workingMark(session, theme, isMuted: isMuted, still: still)
       // A wait after a turn an API error ended: the calling and the waiting
       // robot in red, their eyes crossed out — the owner's word of
@@ -3768,7 +3822,7 @@ bool isCalling(AgentSession session, {required Set<String> muted}) =>
 /// cup in a window while a job holds it. A state this build cannot name wears
 /// the cup too.
 bool isAtWork(AgentSession session) =>
-    session.reviewing || session.waitsOwn || _stateAtWork(session.state);
+    session.goesOnUnasked || _stateAtWork(session.state);
 
 /// Whether [state] is at work as the mark column reads it.
 bool _stateAtWork(AgentSessionState state) => switch (state) {

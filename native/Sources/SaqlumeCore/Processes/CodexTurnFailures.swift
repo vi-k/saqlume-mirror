@@ -5,6 +5,8 @@ import Foundation
 struct CodexTurnFailure: Equatable, Sendable {
     let text: String
     let at: Date
+    /// What codex names the error, where it does.
+    var info: CodexErrorInfo? = nil
 }
 
 /// The errors codex turns ended on, for the session's History, where Claude
@@ -37,8 +39,8 @@ extension CodexTurnFailureReading {
 /// (`DarwinOwnerShellCommands`): each file read on from where the last
 /// reading stopped, after its last whole line, a file seen for the first
 /// time from its last [firstLook] bytes. Only a `task_complete` line is
-/// taken apart, and of it only the error's words and the line's moment are
-/// kept.
+/// taken apart, and of it only the error's words, its name and the line's
+/// moment are kept.
 ///
 /// codex 0.164 to 0.177 writes the turn's end as one line:
 ///
@@ -149,6 +151,6 @@ final class DarwinCodexTurnFailures: CodexTurnFailureReading, @unchecked Sendabl
               let text = (error["message"] as? String).flatMap({ SessionSummary.answerText($0) }),
               let at = (object["timestamp"] as? String).flatMap(DarwinOwnerShellCommands.moment)
         else { return nil }
-        return CodexTurnFailure(text: text, at: at)
+        return CodexTurnFailure(text: text, at: at, info: CodexErrorInfo(json: error["codex_error_info"]))
     }
 }

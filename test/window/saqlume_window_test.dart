@@ -85,6 +85,7 @@ import 'package:saqlume/window/centre.dart';
 import 'package:saqlume/window/code_editors.dart';
 import 'package:saqlume/window/file_tabs_bar.dart';
 import 'package:saqlume/window/heat_sign.dart';
+import 'package:saqlume/window/history_drawer.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/routines_tab_offer.dart';
 import 'package:saqlume/window/saqlume_window.dart';
@@ -935,6 +936,83 @@ void main() {
         // The console was shown, and stays.
         expect(opened.controller.centreJob, 'aaaa0001');
         expect(opened.controller.centreProject, isNull);
+        await opened.consoles.conductor.releaseAll();
+      });
+
+      /// [listOf] with 13 held and its offers in [states].
+      Map<String, Object?> waiting(int revision, List<String> states) {
+        final list = listOf(revision, holder: 'claude conv-1');
+        (list['items']! as List).cast<Map<String, Object?>>().single
+          ..['stamp'] = 's$revision'
+          ..['offers'] = [
+            for (final (index, state) in states.indexed)
+              {'number': index + 1, 'state': state},
+          ];
+        return list;
+      }
+
+      // Its row hears the tabs alone, while the centre shows none of it.
+      testWidgets('a task pinned beside it brings its decisions to its row', (
+        tester,
+      ) async {
+        final opened = await openOn(
+          tester,
+          WindowLayout.initial.showing(DashboardSection.settings),
+        );
+        final id = opened.controller.agentRows.single.id;
+        final sign = find.byKey(Key('row-decisions-$id'));
+        helper.reply(
+          'tracker_list',
+          waiting(2, ['open', 'open'])..update('items', (items) {
+            (items! as List).cast<Map<String, Object?>>().single
+              ..remove('session')
+              ..['status'] = 'open';
+            return items;
+          }),
+        );
+        helper.publish(snapshot(2, later(5)));
+        await tester.pumpAndSettle();
+        expect(sign, findsNothing);
+        opened.window.holdTrackerTabs({
+          job: [task],
+        });
+        await tester.pump();
+        expect(sign, findsOneWidget);
+      });
+
+      // Task 643: the number on its row follows the trackers and the tabs
+      // they pin, with no other word of the helper's, and is the number its
+      // Conversation says.
+      testWidgets("the decisions on it are counted on the session's row, and "
+          'go once decided', (tester) async {
+        final opened = await openOn(
+          tester,
+          WindowLayout.initial.showing(
+            DashboardSection.overview,
+            job: 'aaaa0001',
+          ),
+        );
+        final id = opened.controller.agentRows.single.id;
+        final sign = find.byKey(Key('row-decisions-$id'));
+        expect(sign, findsNothing);
+
+        helper.reply('tracker_list', waiting(3, ['open', 'open']));
+        helper.publish(snapshot(3, later(10)));
+        await tester.pumpAndSettle();
+        expect(opened.window.layout.fileTabs[job]?.held, [task]);
+        expect(
+          find.descendant(of: sign, matching: find.text('2')),
+          findsOneWidget,
+        );
+        final line = tester
+            .widget<HistoryDrawer>(find.byType(HistoryDrawer))
+            .offers;
+        expect(line?.offers, hasLength(2));
+
+        helper.reply('tracker_list', waiting(4, ['drop', 'task']));
+        helper.publish(snapshot(4, later(15)));
+        await tester.pumpAndSettle();
+        expect(sign, findsNothing);
         await opened.consoles.conductor.releaseAll();
       });
 

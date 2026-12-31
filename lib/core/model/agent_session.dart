@@ -171,6 +171,7 @@ class AgentSession {
     this.own,
     this.reviewing = false,
     this.reviewUnheard = false,
+    this.resuming,
     this.waiting,
     this.attention,
     this.model,
@@ -376,6 +377,11 @@ class AgentSession {
   /// session, whose turn is over (task 632): the owner is called to it.
   final bool reviewUnheard;
 
+  /// What the session waits for before it goes on by itself, its turn ended
+  /// by an error whose end the helper can see (task 642): it does not call
+  /// meanwhile. On an unloaded conversation's row too.
+  final SessionResuming? resuming;
+
   /// What the session says it waits for (`waiting` of its `set_summary`,
   /// task 529), while the helper holds it true. A word beside the state, not
   /// in place of it.
@@ -392,6 +398,12 @@ class AgentSession {
   /// Whether what it waits for has not come by the limit it set: a call of
   /// its own, under the wait's beginning.
   bool get isWaitOverdue => waitsOwn && waiting!.overdue;
+
+  /// Whether the session does something that is not the owner's to answer,
+  /// though its turn is over: the app reviews its task, it waits for its own,
+  /// or goes on by itself once an error is over.
+  bool get goesOnUnasked =>
+      reviewing || waitsOwn || resuming != null && unloaded == null;
 
   /// Whether the owner has seen this episode. Nothing while the agent is
   /// neither waiting nor holding a job that has asked for him. See
@@ -720,6 +732,7 @@ class AgentSession {
     own: own,
     reviewing: reviewing,
     reviewUnheard: reviewUnheard,
+    resuming: resuming,
     waiting: waiting,
     attention: attention,
     model: model,
@@ -776,8 +789,7 @@ class AgentSession {
 
   /// Whether the agent has stopped and the next move is the owner's.
   bool get isWaitingForOwner =>
-      !reviewing &&
-      !waitsOwn &&
+      !goesOnUnasked &&
       (state == AgentSessionState.waitingInput ||
           state == AgentSessionState.waitingPermission);
 
@@ -847,6 +859,7 @@ class AgentSession {
     own: json['own'] is bool ? json['own']! as bool : null,
     reviewing: json['reviewing'] == true,
     reviewUnheard: json['review_unheard'] == true,
+    resuming: SessionResuming.fromJson(json['resuming']),
     waiting: SessionWaiting.fromJson(json['waiting']),
     attention: _attention(json['attention']),
     model: optionalString(json, 'model'),
@@ -920,6 +933,7 @@ class AgentSession {
       other.own == own &&
       other.reviewing == reviewing &&
       other.reviewUnheard == reviewUnheard &&
+      other.resuming == resuming &&
       other.waiting == waiting &&
       other.attention == attention &&
       other.model == model &&
@@ -986,6 +1000,7 @@ class AgentSession {
     own,
     reviewing,
     reviewUnheard,
+    resuming,
     waiting,
     attention,
     model,
@@ -1047,6 +1062,53 @@ final class CompactionSpan {
 
   @override
   int get hashCode => Object.hash(startedAt, endedAt);
+}
+
+/// What a session waits for before it goes on by itself after an error
+/// (task 642).
+enum ResumeReason {
+  limit('limit'),
+  connection('connection'),
+  overload('overload'),
+  youngLogin('young_login'),
+  newLogin('new_login');
+
+  const ResumeReason(this.wire);
+
+  final String wire;
+}
+
+/// That a session goes on by itself, and after what.
+final class SessionResuming {
+  const SessionResuming({required this.episode, required this.reason});
+
+  /// The error's own name: the window types the helper's words only while
+  /// the row carries the one it was asked about.
+  final String episode;
+
+  /// Null for one this build does not know.
+  final ResumeReason? reason;
+
+  /// The helper's mark, or nothing when it is not whole.
+  static SessionResuming? fromJson(Object? json) => switch (json) {
+    {'episode': final String episode, 'why': final String why} =>
+      SessionResuming(
+        episode: episode,
+        reason: ResumeReason.values
+            .where((reason) => reason.wire == why)
+            .firstOrNull,
+      ),
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is SessionResuming &&
+      other.episode == episode &&
+      other.reason == reason;
+
+  @override
+  int get hashCode => Object.hash(episode, reason);
 }
 
 /// What a session says it waits for: the owner, or something of its own
@@ -1508,6 +1570,7 @@ class UnloadedSession {
     this.own,
     this.conversation,
     this.changes,
+    this.resuming,
     this.ending,
     this.readyToEndAt,
   });
@@ -1585,6 +1648,10 @@ class UnloadedSession {
   /// [AgentSession.changes] is.
   final int? changes;
 
+  /// What it waits for before it goes on by itself, as
+  /// [AgentSession.resuming] is.
+  final SessionResuming? resuming;
+
   /// As a session row's summary says them ([SessionSummary.ending]): one
   /// unloaded after it finished waits for the owner to read its answer.
   final SessionEnding? ending;
@@ -1619,6 +1686,7 @@ class UnloadedSession {
         own: own,
         conversation: conversation,
         changes: changes,
+        resuming: resuming,
         ending: ending,
         readyToEndAt: readyToEndAt,
       );
@@ -1642,6 +1710,7 @@ class UnloadedSession {
     own: own,
     conversation: conversation,
     changes: changes,
+    resuming: resuming,
     unloaded: this,
   );
 
@@ -1666,6 +1735,7 @@ class UnloadedSession {
         own: json['own'] is bool ? json['own']! as bool : null,
         conversation: ConversationMark.fromJson(json['conversation']),
         changes: json['changes'] == null ? null : requiredInt(json, 'changes'),
+        resuming: SessionResuming.fromJson(json['resuming']),
         ending: SessionEnding.fromJson(json['ending']),
         readyToEndAt: json['ready_to_end_at'] == null
             ? null
@@ -1692,6 +1762,7 @@ class UnloadedSession {
       other.own == own &&
       other.conversation == conversation &&
       other.changes == changes &&
+      other.resuming == resuming &&
       other.ending == ending &&
       other.readyToEndAt == readyToEndAt;
 
@@ -1714,6 +1785,7 @@ class UnloadedSession {
     own,
     conversation,
     changes,
+    resuming,
     ending,
     readyToEndAt,
   );

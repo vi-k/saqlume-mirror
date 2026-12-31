@@ -161,6 +161,30 @@
   "@agentStateWaitsOwn": {
     "description": "State of a session that said it waits for something of its own, a build or a check, and not for the owner (task 529)."
   },
+  "agentResumes": "will go on automatically",
+  "@agentResumes": {
+    "description": "State of a session whose turn an error ended and that Saqlume tells to go on by itself once the error is over; this one when the window does not know after what (task 642)."
+  },
+  "agentResumesAfterLimit": "will go on automatically once the limits reset",
+  "@agentResumesAfterLimit": {
+    "description": "As agentResumes, after a usage limit. No time: the limits may reset earlier or later than said."
+  },
+  "agentResumesAfterConnection": "will go on automatically once the connection is back",
+  "@agentResumesAfterConnection": {
+    "description": "As agentResumes, after a lost connection."
+  },
+  "agentResumesAfterOverload": "will go on automatically once the server has room",
+  "@agentResumesAfterOverload": {
+    "description": "As agentResumes, after an overloaded server."
+  },
+  "agentResumesAfterYoungLogin": "will go on automatically within a minute",
+  "@agentResumesAfterYoungLogin": {
+    "description": "As agentResumes, after Claude Code took its login for one that ran out just as it started."
+  },
+  "agentResumesAfterNewLogin": "will go on automatically under the new login",
+  "@agentResumesAfterNewLogin": {
+    "description": "As agentResumes, once the session was put under another login."
+  },
   "agentStateReviewing": "review goes on",
   "@agentStateReviewing": {
     "description": "A session's state while the app runs the review of the task it holds, in place of «waiting for input»: it ended its turn on start_review (task 390)."
@@ -5657,6 +5681,66 @@
   "@sessionWordsNow": {
     "description": "In a session's card, the label before what the session does right now, in its own words (its set_summary); and what VoiceOver says of the sign ◇ of a step in the header over the page of the Conversation."
   },
+  "sessionDecisions": "waits for a decision: {what}",
+  "@sessionDecisions": {
+    "description": "On an agent's card under its state, in the colour that calls the owner: what the session waits for the owner's decision on, a list of sessionDecisionQuestion and the like.",
+    "placeholders": {
+      "what": {"type": "String"}
+    }
+  },
+  "sessionDecisionsMore": "{what} and {count} more",
+  "@sessionDecisionsMore": {
+    "description": "The list in sessionDecisions when it is longer than four: {what} is the first four, {count} how many decisions are left out.",
+    "placeholders": {
+      "what": {"type": "String"},
+      "count": {"type": "int"}
+    }
+  },
+  "sessionDecisionsCount": "{count, plural, =1{waits for 1 decision} other{waits for {count} decisions}}",
+  "@sessionDecisionsCount": {
+    "description": "For a screen reader: the number on an agent's row, how many of the owner's decisions its session waits for.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "sessionDecisionAsked": "the agent's question",
+  "@sessionDecisionAsked": {
+    "description": "In sessionDecisions: the agent itself asks the owner something in its console or its Conversation."
+  },
+  "sessionDecisionPermission": "a permission",
+  "@sessionDecisionPermission": {
+    "description": "In sessionDecisions: the agent asks the owner to allow what it is about to do."
+  },
+  "sessionDecisionQuestion": "{count, plural, =1{question {item}} other{questions {item} ×{count}}}",
+  "@sessionDecisionQuestion": {
+    "description": "In sessionDecisions: {count} questions the owner has not answered on the tracker's {item}, as #12.",
+    "placeholders": {
+      "count": {"type": "int"},
+      "item": {"type": "String"}
+    }
+  },
+  "sessionDecisionFinding": "{count, plural, =1{offer {item}} other{offers {item} ×{count}}}",
+  "@sessionDecisionFinding": {
+    "description": "In sessionDecisions: {count} findings offered to the owner on the tracker's {item}, as #12.",
+    "placeholders": {
+      "count": {"type": "int"},
+      "item": {"type": "String"}
+    }
+  },
+  "sessionDecisionAcceptance": "acceptance {item}",
+  "@sessionDecisionAcceptance": {
+    "description": "In sessionDecisions: the stage the tracker's {item}, as #12, was handed over at waits to be accepted.",
+    "placeholders": {
+      "item": {"type": "String"}
+    }
+  },
+  "sessionDecisionEdit": "edit {item}",
+  "@sessionDecisionEdit": {
+    "description": "In sessionDecisions: a session's edit of the periodic task {item}, as @key, waits to be accepted.",
+    "placeholders": {
+      "item": {"type": "String"}
+    }
+  },
   "sessionFinished": "finished",
   "@sessionFinished": {
     "description": "At the right of an agent's row in place of its load: its work is over, and its row is about to go by itself."
@@ -6399,7 +6483,7 @@
   "@settingsLaunchPollLimits": {
     "description": "The switch under the logins on the Launch card of Settings: whether saqlume itself asks for the limits shown in the status bar."
   },
-  "settingsLaunchPollLimitsMeans": "While the window is in sight, {minutes, plural, one{once a minute} other{once in {minutes} minutes}} saqlume starts claude for each login shown, and codex, for a second or two. It spends none of the limits.",
+  "settingsLaunchPollLimitsMeans": "While the window is in sight, {minutes, plural, one{once a minute} other{once in {minutes} minutes}} saqlume starts claude for each login shown, and codex, for a second or two. It spends none of the limits. For a session that waits for its limits it asks once in five minutes, in sight or not.",
   "@settingsLaunchPollLimitsMeans": {
     "description": "Under settingsLaunchPollLimits: what it does and how often, a setting. claude and codex are the programs' names.",
     "placeholders": {"minutes": {"type": "int"}}
@@ -7056,6 +7140,14 @@
   "settingsConversationDescription": "How long the window holds what you send from a Conversation — a prompt, a picker's answer, a decision on an offer — before it goes. Meanwhile Esc takes it back.",
   "@settingsConversationDescription": {
     "description": "Description of the Settings section «Conversation»: the choice of how long a send is held."
+  },
+  "settingsGoOnAfterErrors": "Go on after errors",
+  "@settingsGoOnAfterErrors": {
+    "description": "Switch in Settings → Conversation: a session an error stopped goes on by itself once the error is over (task 642)."
+  },
+  "settingsGoOnAfterErrorsExplanation": "Once the limit resets, the connection is back or the login is changed, the session goes on without your “continue”.",
+  "@settingsGoOnAfterErrorsExplanation": {
+    "description": "What the switch settingsGoOnAfterErrors does, under it."
   },
   "settingsSendDelayNow": "At once",
   "@settingsSendDelayNow": {

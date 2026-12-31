@@ -100,6 +100,7 @@ extension LiveHelperDaemon {
         await tickTrackerStageClocks()
         await gateAwayRuns()
         await tickRoutineTasks()
+        await tickResumes()
         await tickReviewTasks()
         await reviewWokenTrackerHolders()
         giveBackLentGrants()
@@ -2580,7 +2581,8 @@ extension LiveHelperDaemon {
             routine: trackerState.routineSummary
         )
         .marking(
-            reviewing: trackerState.reviewHolders, unheard: trackerState.reviewUnheard, changes: sessionChanges.marks)
+            reviewing: trackerState.reviewHolders, unheard: trackerState.reviewUnheard, changes: sessionChanges.marks,
+            resuming: resumeMarks)
         .showing(loadDesk: loadDeskShown?.measured(by: loadRunsShown))
         .showing(queues: queuesShown, proposals: queueProposalsShown)
         .showing(outsideQueues: outsideQueues.map(OutsideQueueShown.init))

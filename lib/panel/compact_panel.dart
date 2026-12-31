@@ -51,6 +51,7 @@ import '../shared/whole_commands.dart' show CopiedAsWritten;
 import '../shared/window_measure.dart';
 import '../tracker/tracker_filter.dart' show TrackerShelf;
 import '../window/panel_tab.dart';
+import '../window/session_decisions.dart' show SessionDecision;
 import '../window/tab_blocks.dart' show lastInTab;
 import '../window/window_layout.dart';
 import 'block_arrangement.dart';
@@ -1189,28 +1190,31 @@ class _CompactPanelState extends State<CompactPanel>
   /// before.
   Widget _card() {
     if (_hoveredAgent != null) {
-      return AppSelector(
-        select: (_) => _sessionCardFacts(),
-        builder: (context, facts) {
-          final session = facts.session;
-          if (session == null) return const SizedBox.shrink();
-          final rename = session.renameCommand;
-          return AgentHoverCard(
-            session: session,
-            tint: _cardTint,
-            ground: _cardGround,
-            now: facts.now,
-            commonRoot: facts.commonRoot,
-            onTypeRename: rename != null && facts.types
-                ? acted(
-                    Act(OwnerAction.sessionRename, session: session),
-                    () => unawaited(activateSession(session, typing: rename)),
-                  )
-                : null,
-            link: _sessionLink,
-            finished: facts.finished,
-          );
-        },
+      return _followingDecisions(
+        (_) => AppSelector(
+          select: (_) => _sessionCardFacts(),
+          builder: (context, facts) {
+            final session = facts.session;
+            if (session == null) return const SizedBox.shrink();
+            final rename = session.renameCommand;
+            return AgentHoverCard(
+              session: session,
+              tint: _cardTint,
+              ground: _cardGround,
+              now: facts.now,
+              commonRoot: facts.commonRoot,
+              onTypeRename: rename != null && facts.types
+                  ? acted(
+                      Act(OwnerAction.sessionRename, session: session),
+                      () => unawaited(activateSession(session, typing: rename)),
+                    )
+                  : null,
+              link: _sessionLink,
+              finished: facts.finished,
+              decisions: facts.decisions.value,
+            );
+          },
+        ),
       );
     }
     if (_hoveredIncident case final incident?) {
@@ -1282,14 +1286,15 @@ class _CompactPanelState extends State<CompactPanel>
   /// What the card of the session with row [id] says of the controller: the
   /// session as the newest snapshot has it ([_cardSession]), the time of that
   /// snapshot, the folder all the sessions' folders are in, whether its name
-  /// can be typed into the terminal it runs in, and whether it has finished
-  /// ([PanelHost.hasFinished]).
+  /// can be typed into the terminal it runs in, whether it has finished
+  /// ([PanelHost.hasFinished]), and what it waits for the owner on.
   ({
     AgentSession? session,
     DateTime? now,
     String commonRoot,
     bool types,
     bool finished,
+    Same<List<SessionDecision>> decisions,
   })
   _sessionCardFacts() {
     final controller = widget.controller;
@@ -1306,6 +1311,9 @@ class _CompactPanelState extends State<CompactPanel>
           (typesInConsole(session, controller.consoleTerminals) ||
               typesInTerminal(session, controller.windowTerminals)),
       finished: session != null && widget.host.hasFinished(session),
+      decisions: Same(
+        session == null ? const [] : widget.host.decisionsOf(session),
+      ),
     );
   }
 
@@ -2443,15 +2451,22 @@ class _CompactPanelState extends State<CompactPanel>
     widget.host.closeTerminal(id);
   }
 
-  /// [build] again each time the window's trackers change; once with none.
-  Widget _followingTrackers(WidgetBuilder build) =>
-      switch (widget.sources?.tracker) {
-        final tracker? => ListenableBuilder(
-          listenable: tracker,
-          builder: (context, _) => build(context),
-        ),
-        null => Builder(builder: build),
-      };
+  /// The tabs beside the sessions, which name the items each holds: its row
+  /// counts the decisions on them (task 643). They follow the trackers a
+  /// frame later (`TrackerHeldTabs`).
+  late final Listenable? _heldTabs = widget.sources?.window.watch(
+    (layout) => layout.fileTabs,
+  );
+
+  /// [build] again as what the sessions wait for the owner on may have
+  /// changed ([PanelHost.decisionsOf]), past the controller's word.
+  Widget _followingDecisions(WidgetBuilder build) {
+    final tracker = widget.sources?.tracker;
+    return ListenableBuilder(
+      listenable: Listenable.merge([tracker, _heldTabs]),
+      builder: (context, _) => build(context),
+    );
+  }
 
   /// The folder [folder] whole, as the snapshot writes it with `~`.
   static String? _wholeFolder(String folder) =>
@@ -2644,7 +2659,7 @@ class _CompactPanelState extends State<CompactPanel>
         ),
       // Built again as the trackers change: a folder with a tracker is a
       // project's, and its section has a project's row (task 41).
-      CompactBlockKind.agents => _followingTrackers(
+      CompactBlockKind.agents => _followingDecisions(
         (context) => AgentsBlock(
           // The helper's rows and the window's launches it has not shown yet.
           agents: widget.controller.agentRows,
@@ -2664,6 +2679,7 @@ class _CompactPanelState extends State<CompactPanel>
           consoleTty: widget.controller.centreShows.tty,
           consoleRow: widget.controller.centreShows.row,
           hasFinished: widget.host.hasFinished,
+          decisionsOf: widget.host.decisionsOf,
           consoleTerminals: widget.controller.consoleTerminals,
           windowTerminals: widget.controller.windowTerminals,
           // The two things the owner does to a row go to the helper.

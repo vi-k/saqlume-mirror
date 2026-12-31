@@ -93,6 +93,10 @@ struct UnloadedSession: Codable, Equatable, Sendable {
     /// (`Snapshot.marking(reviewing:changes:)`).
     var changes: Int?
 
+    /// What it waits for before it goes on by itself, as a session row's
+    /// (`AgentSession.resuming`).
+    var resuming: ResumeMark?
+
     init(
         id: String,
         vendor: AgentVendor = .claude,
@@ -153,14 +157,17 @@ struct UnloadedSession: Codable, Equatable, Sendable {
             conversation: conversation, ending: ending, readyToEndAt: readyToEndAt
         )
         made.changes = changes
+        made.resuming = resuming
         return made
     }
 
     /// The same conversation with how what it changed grew, by the names in
     /// the store (`ChangeOwner`).
-    func marked(changes marks: [String: Int]) -> UnloadedSession {
+    func marked(changes marks: [String: Int], resuming: [String: ResumeMark] = [:]) -> UnloadedSession {
         var marked = self
         marked.changes = conversation?.changes(in: marks)
+        marked.resuming = (vendor == .codex ? threadId ?? conversationId : conversationId)
+            .flatMap { resuming["\(vendor.rawValue) \($0.lowercased())"] }
         return marked
     }
 

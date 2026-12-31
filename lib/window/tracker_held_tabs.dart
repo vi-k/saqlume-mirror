@@ -372,8 +372,9 @@ final class TrackerHeldTabs {
     }
   }
 
-  /// Starts keeping current the tracker of each project a live session of
-  /// [rows] works in, of each task of [held], and of each of [left], where
+  /// Starts keeping current the tracker of each project a session of [rows]
+  /// works in, an unloaded one too, whose row counts what waits for the owner
+  /// (task 643), of each task of [held], and of each of [left], where
   /// a session held an item once ([SessionPanes.leftProjects]): those with
   /// a tracker folder the helper may keep ([TrackerBook.canKeep]), each
   /// once, as the panel keeps the project it shows. Not by the
@@ -387,8 +388,7 @@ final class TrackerHeldTabs {
     final home = consoles.home;
     final folders = {
       for (final row in rows)
-        if (row.unloaded == null)
-          ?absoluteFolder(row.project ?? row.cwd, home: home),
+        ?absoluteFolder(row.project ?? row.cwd, home: home),
       for (final path in held) ?trackerTabOf(path)?.project,
       ...left,
     };

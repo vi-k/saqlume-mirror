@@ -7,6 +7,8 @@ import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/launch/limits_poller.dart';
 
+import '../support/snapshot_fixtures.dart';
+
 const LimitsTarget _c1 = (vendor: AgentVendor.claude, storage: '/o/.claude-c1');
 const LimitsTarget _c2 = (vendor: AgentVendor.claude, storage: '/o/.claude-c2');
 
@@ -20,6 +22,7 @@ final class _Bench {
       values: () => values,
       visible: visible,
       targets: () => this.targets,
+      awaited: () => awaited,
       limits: (target) => known[target],
       ask: (target) async {
         expect(_open, isFalse, reason: 'one question at a time');
@@ -38,6 +41,7 @@ final class _Bench {
   WindowValues values = const WindowValues();
   late final LimitsPoller poller;
   List<LimitsTarget>? targets;
+  Set<LimitsTarget> awaited = {};
   final known = <LimitsTarget, LoginRateLimits>{};
   final asked = <(LimitsTarget, Duration)>[];
   bool answers = true;
@@ -255,6 +259,87 @@ void main() {
       bench.poller.changed();
       expect(bench.times(_c2), [_second, _minute * 21]);
       bench.close();
+    });
+  });
+
+  group('a login a session waits for the limits of (task 642)', () {
+    test('is asked a minute later, then every five, out of sight and not '
+        'shown; the others are not', () {
+      _run((time) {
+        final bench = _Bench(time, visible: false)..pass(_minute);
+        bench
+          ..awaited = {_c2}
+          ..poller.changed();
+        for (var tick = 0; tick < 12 * 12; tick++) {
+          bench.pass(_second * 5);
+          bench.poller.changed();
+        }
+        expect(bench.asked, [
+          (_c2, _minute * 2),
+          (_c2, _minute * 7),
+          (_c2, _minute * 12),
+        ]);
+        bench
+          ..awaited = {}
+          ..poller.changed();
+        expect(time.pendingTimers, isEmpty);
+        bench.pass(_minute * 30);
+        expect(bench.asked, hasLength(3));
+        bench.close();
+      });
+    });
+
+    test('is asked so in sight too, and goes back to its usual time', () {
+      _run((time) {
+        final bench = _Bench(time)..pass(_minute * 3);
+        bench
+          ..awaited = {_c1}
+          ..poller.changed()
+          ..pass(_minute * 7);
+        expect(bench.times(), [Duration.zero, _minute * 4, _minute * 9]);
+        bench
+          ..awaited = {}
+          ..poller.changed()
+          ..pass(_minute * 14);
+        expect(bench.times().skip(3), [_minute * 23]);
+        bench.close();
+      });
+    });
+
+    test('that does not answer is asked by the same patience', () {
+      _run((time) {
+        final bench = _Bench(time, targets: [], visible: false)
+          ..answers = false
+          ..awaited = {_c1}
+          ..poller.changed()
+          ..pass(_minute * 9);
+        expect(bench.times(), [
+          _minute,
+          _minute * 2 + _second,
+          _minute * 4 + _second * 2,
+          _minute * 8 + _second * 3,
+        ]);
+        bench.close();
+      });
+    });
+
+    test('is the one the session is under', () {
+      AgentSession row(String vendor, String? slot, {String why = 'limit'}) =>
+          AgentSession.fromJson({
+            ...agentSessionJson(vendor: vendor, state: 'waitingInput'),
+            'account_slot': slot,
+            'resuming': {'episode': 'e1', 'why': why},
+          });
+      const c1 = LaunchLogin(directory: '/o/.claude-c1', hidden: true);
+      Set<LimitsTarget> of(List<AgentSession> rows) =>
+          awaitedLimits(rows: rows, logins: [c1, LaunchLogin.shared]);
+      expect(of([row('claude', 'c1'), row('claude', 'c1')]), {_c1});
+      expect(of([row('claude', null)]), {
+        (vendor: AgentVendor.claude, storage: ''),
+      });
+      expect(of([row('codex', null)]), {codexLimits});
+      expect(of([row('claude', 'c9')]), isEmpty);
+      expect(of([row('claude', 'c1', why: 'connection')]), isEmpty);
     });
   });
 

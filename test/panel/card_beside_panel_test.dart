@@ -21,6 +21,7 @@ import 'package:saqlume/panel/hover_card.dart';
 import 'package:saqlume/panel/panel_host.dart';
 import 'package:saqlume/tracker/tracker_holding.dart';
 import 'package:saqlume/window/code_editors.dart';
+import 'package:saqlume/window/session_decisions.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../support/fake_helper.dart';
@@ -669,6 +670,9 @@ class _Host implements PanelHost {
 
   @override
   bool hasFinished(Object session) => false;
+
+  @override
+  List<SessionDecision> decisionsOf(Object session) => const [];
 
   @override
   Future<JobRemoval> removeJob(String jobId, {String? project}) async =>

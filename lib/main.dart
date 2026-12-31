@@ -598,6 +598,11 @@ LimitsPoller _limitsPoller(
         codex: bar.shows(StatusBarItem.codexLimits),
       );
     },
+    // The owner's «not asked for» holds here too: what is left is the time
+    // the limits said themselves.
+    awaited: () => launches.memory.pollLimits
+        ? awaitedLimits(rows: controller.agentRows, logins: launches.logins)
+        : const {},
     limits: (target) => limitsOf(
       target,
       claude: controller.snapshot?.rateLimits ?? const [],

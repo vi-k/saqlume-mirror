@@ -444,6 +444,7 @@ enum ActOf {
   forget,
   forgetProject,
   foundIn,
+  goOnAfterErrors,
   heldItem,
   helperRegister,
   helperUnregister,

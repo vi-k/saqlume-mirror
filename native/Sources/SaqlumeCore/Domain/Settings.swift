@@ -167,6 +167,10 @@ struct Settings: Codable, Equatable, Sendable {
     var telegramEnabled: Bool
     var updateChecksEnabled: Bool
 
+    /// Whether a session whose turn an error ended goes on by itself once the
+    /// error is over (task 642).
+    var goesOnAfterErrors: Bool
+
     /// What language Saqlume writes in.
     ///
     /// A setting of the application rather than of the notifications alone: the
@@ -352,6 +356,7 @@ struct Settings: Codable, Equatable, Sendable {
         monitoringEnabled: Bool = true,
         telegramEnabled: Bool = false,
         updateChecksEnabled: Bool = false,
+        goesOnAfterErrors: Bool = true,
         language: AppLanguage = .system,
         theme: AppTheme = .system,
         telegramUpdateSeconds: TimeInterval = Settings.defaultTelegramUpdateSeconds,
@@ -382,6 +387,7 @@ struct Settings: Codable, Equatable, Sendable {
         self.monitoringEnabled = monitoringEnabled
         self.telegramEnabled = telegramEnabled
         self.updateChecksEnabled = updateChecksEnabled
+        self.goesOnAfterErrors = goesOnAfterErrors
         self.language = language
         self.theme = theme
         // Negative is not a shorter wait, it is nonsense: clamped where the rule's
@@ -753,6 +759,7 @@ struct Settings: Codable, Equatable, Sendable {
         case monitoringEnabled
         case telegramEnabled
         case updateChecksEnabled
+        case goesOnAfterErrors
         case language
         case theme
         case telegramUpdateSeconds
@@ -803,6 +810,8 @@ struct Settings: Codable, Equatable, Sendable {
             ?? false
         updateChecksEnabled = try container.decodeIfPresent(Bool.self, forKey: .updateChecksEnabled)
             ?? false
+        goesOnAfterErrors = try container.decodeIfPresent(Bool.self, forKey: .goesOnAfterErrors)
+            ?? true
         // Absent means the owner never chose, which is exactly what `system` says.
         // Settings already on disk name no language, and so do settings from a
         // panel that predates the choice.

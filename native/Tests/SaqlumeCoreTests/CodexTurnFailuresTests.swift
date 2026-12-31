@@ -40,7 +40,8 @@ final class CodexTurnFailuresTests: XCTestCase {
         XCTAssertEqual(reader.newFailures(threadID: thread, after: nil), [
             CodexTurnFailure(
                 text: "Selected model is at capacity. Please try a different model.",
-                at: moment("2026-10-26T15:55:03.462Z")
+                at: moment("2026-10-26T15:55:03.462Z"),
+                info: CodexErrorInfo(kind: "server_overloaded")
             ),
         ])
         // Said once: the next reading starts where this one stopped.
@@ -63,7 +64,10 @@ final class CodexTurnFailuresTests: XCTestCase {
         try append(String(next[cut...]) + "\n")
         XCTAssertEqual(
             reader.newFailures(threadID: thread, after: nil),
-            [CodexTurnFailure(text: Self.limit, at: moment("2026-12-09T07:14:44.843Z"))]
+            [CodexTurnFailure(
+                text: Self.limit, at: moment("2026-12-09T07:14:44.843Z"),
+                info: CodexErrorInfo(kind: "usage_limit_exceeded")
+            )]
         )
     }
 

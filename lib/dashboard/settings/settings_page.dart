@@ -396,7 +396,26 @@ class SettingsPage extends StatelessWidget {
         _Section(
           title: words.settingsConversationTitle,
           description: words.settingsConversationDescription,
-          children: [SendDelayChoice(window: window)],
+          children: [
+            SendDelayChoice(window: window),
+            const SizedBox(height: 12),
+            DesktopSwitchTile(
+              key: const Key('setting-go-on-after-errors'),
+              contentPadding: EdgeInsets.zero,
+              title: Text(words.settingsGoOnAfterErrors),
+              subtitle: Text(words.settingsGoOnAfterErrorsExplanation),
+              value: settings.goesOnAfterErrors,
+              act: (v) => Act(
+                OwnerAction.settingChange,
+                what: ActOf.goOnAfterErrors,
+                on: v,
+              ),
+              onChanged: (enabled) => _controller.changeSetting(
+                HelperSetting.goesOnAfterErrors,
+                enabled,
+              ),
+            ),
+          ],
         ),
         _GroupHeading(words.settingsGroupAppearance),
         _Section(

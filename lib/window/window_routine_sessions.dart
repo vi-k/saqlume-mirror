@@ -8,6 +8,7 @@ import '../launch/new_session_rules.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_model.dart';
 import 'run_session_teller.dart';
+import 'session_resumer.dart';
 import 'window_routine_terminals.dart';
 
 /// The window's answers to the helper's calls of a periodic run (task 84):
@@ -23,6 +24,7 @@ final class WindowRoutineSessions implements RoutineCalls {
     required this._rows,
     required this._launch,
     required this._teller,
+    required this._resumer,
     required this._terminals,
   });
 
@@ -35,6 +37,7 @@ final class WindowRoutineSessions implements RoutineCalls {
   final void Function(NewSessionLaunch launch) _launch;
 
   final RunSessionTeller _teller;
+  final SessionResumer _resumer;
 
   /// Where the runs of commands go that the owner wants in a terminal.
   final WindowRoutineTerminals _terminals;
@@ -92,6 +95,9 @@ final class WindowRoutineSessions implements RoutineCalls {
 
   @override
   Future<bool> tell(SessionSayOrder order) => _teller.tell(order);
+
+  @override
+  Future<bool> goOn(SessionGoOnOrder order) => _resumer.goOn(order);
 
   @override
   Future<String?> terminal(RoutineTerminalOrder order) =>

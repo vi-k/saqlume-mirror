@@ -16,6 +16,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/HeavyRunMemory.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/KeptEpisode.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/MachineRoom.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ProjectQueueState.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ResumeBook.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ResumeCause.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RunQuiet.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/SaqlumeFolder.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/ScalarComponents.swift
@@ -386,6 +388,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Limits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+LoadRuns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+OwnSessions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Resume.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Review.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Routine.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Permission.swift
@@ -425,6 +428,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ObservedTelegramCredentialStore
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectExclude.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectGit.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ProjectRepositories.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ResumeServerProbe.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReviewCommands.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReviewDesk.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/RoutineCommandRunner.swift

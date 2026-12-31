@@ -170,6 +170,32 @@ final class SessionSayOrder {
   final ({int pid, int startTime})? process;
 }
 
+/// `app_call session_go_on`: [text] typed into the session [holder], whose
+/// turn an error ended that is over (task 642), its console brought up unseen
+/// if need be.
+final class SessionGoOnOrder {
+  const SessionGoOnOrder({
+    required this.holder,
+    required this.episode,
+    required this.text,
+  });
+
+  /// The order [arguments] give; a [FormatException] for anything else.
+  factory SessionGoOnOrder.fromCall(Map<String, Object?> arguments) =>
+      SessionGoOnOrder(
+        holder: _text(arguments, 'holder'),
+        episode: _text(arguments, 'episode'),
+        text: _text(arguments, 'text'),
+      );
+
+  /// `claude <id>` or `codex <thread>`.
+  final String holder;
+
+  /// The error it stopped on ([SessionResuming.episode]).
+  final String episode;
+  final String text;
+}
+
 /// `app_call routine_terminal`: the command of run [run] goes in a terminal
 /// of the window (task 522). The window types the line of its keeper there;
 /// the helper hears of the start from the keeper.
@@ -278,6 +304,10 @@ abstract interface class RoutineCalls {
   /// Types [order]'s words into a session whose turn is over, as [say] does;
   /// a job or subagents under it do not stand in the way.
   Future<bool> tell(SessionSayOrder order);
+
+  /// Types [order]'s words into a session an error stopped; false when they
+  /// did not go, or it waits for that error no more.
+  Future<bool> goOn(SessionGoOnOrder order);
 
   /// Types the line of [order]'s run into a terminal; null once it is there,
   /// or the word of why not: `no_folder`.

@@ -926,6 +926,9 @@ final class RoutineDeskTests: XCTestCase {
         await desk.tick(facts)
         XCTAssertEqual(runs().map(\.why), ["login failed"])
         XCTAssertEqual(runs().map(\.session), ["claude abc"])
+        await desk.refresh(project: project)
+        let holders = await desk.runHolders()
+        XCTAssertEqual(holders, ["claude abc"], "nobody else brings it back (task 642)")
         XCTAssertEqual(runs().map(\.report), ["2 новых письма"], "what the command found stays")
         XCTAssertEqual(window.ends.map(\.holder), ["claude abc"])
         XCTAssertEqual(window.ends.map(\.process), [session.process])
@@ -1334,6 +1337,8 @@ final class RoutineDeskTests: XCTestCase {
             "runs: 1", "run: mail-1 schedule \(stamp(begun)) \(stamp(begun)) agent \(stamp(begun))",
             "session: claude abc",
         ])
+        let holders = await desk.runHolders()
+        XCTAssertEqual(holders, ["claude abc"])
         let end = RoutineEnd(outcome: .nothing, report: "тихо", session: "claude abc", at: start)
         let done = try await desk.sessionFinished(project: project, routineKey: .of("mail"), run: "mail-1", end: end, state: nil)
         XCTAssertTrue(done)

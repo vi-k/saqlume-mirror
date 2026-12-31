@@ -30,7 +30,8 @@ void main() {
       4,
       "an open card's buttons and a section's card, which know alone what "
           'they read; the checkout followed, which builds nothing; the '
-          "trackers' blocks",
+          "sessions' block and a session's card, which count the decisions "
+          'on the items of any project',
     ),
     'lib/panel/session_presses.dart': (1, 'a question while it is open'),
     'lib/shared/dialogs/device_shutdown_dialog.dart': (

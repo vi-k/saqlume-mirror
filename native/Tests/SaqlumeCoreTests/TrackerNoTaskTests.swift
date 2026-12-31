@@ -19,13 +19,54 @@ final class TrackerNoTaskTests: XCTestCase {
     func testTheStandardSaysItInBothLanguages() throws {
         let en = try XCTUnwrap(TrackerWorkflowStandard.workflow(.en).noTask)
         let ru = try XCTUnwrap(TrackerWorkflowStandard.workflow(.ru).noTask)
-        for word in ["before your first edit", "describe_tracker", "Add a task", "Do it without a task", "trifle"] {
+        for word in ["before your first edit", "describe_tracker", "suggestions", "trifle"] {
             XCTAssertTrue(en.contains(word), word)
         }
-        for word in ["до первой правки", "describe_tracker", "Заведи задачу", "Делай без задачи", "Пустяк"] {
+        for word in ["до первой правки", "describe_tracker", "suggestions", "Пустяк"] {
             XCTAssertTrue(ru.contains(word), word)
         }
-        for text in [en, ru] { XCTAssertLessThanOrEqual(text.count, TrackerNoTask.longest) }
+    }
+
+    /// An addition is cut to `longest` with the standard's text before it, so
+    /// a standard that grows takes the last words of an addition that fitted
+    /// (task 657). These are the lengths of the first text, of task 612.
+    func testTheStandardLeavesAnAdditionItsRoom() throws {
+        for (language, length) in [(AppLanguage.Resolved.en, 1_027), (.ru, 951)] {
+            let base = TrackerWorkflowStandard.workflow(language)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(base.noTask).count, length, "\(language)")
+            // The longest that fitted: the rest, less the empty line between.
+            let room = TrackerNoTask.longest - length - 2
+            let own = String(repeating: "a", count: room - 4) + " end"
+            let workflow = try over(base, "# Without a task\n" + own + "\n")
+            XCTAssertTrue(try XCTUnwrap(workflow.noTask).hasSuffix(own), "\(language)")
+            XCTAssertEqual(workflow.warnings, [], "\(language)")
+        }
+    }
+
+    /// The answers are named by what they mean, and the session writes them as
+    /// the owner writes: given ready, they stood out among its other
+    /// suggestions, capitals over an owner who uses none (task 657). The words
+    /// for a deferred task alone are an example, one the desk counts.
+    func testTheAnswersAreInTheOwnersManner() throws {
+        let en = try XCTUnwrap(TrackerWorkflowStandard.workflow(.en).noTask)
+        let ru = try XCTUnwrap(TrackerWorkflowStandard.workflow(.ru).noTask)
+        for ready in ["\"Add a task\"", "\"Take #N\"", "\"Do it without a task\""] {
+            XCTAssertFalse(en.contains(ready), ready)
+        }
+        for ready in ["«Заведи задачу»", "«Возьми #N»", "«Делай без задачи»"] {
+            XCTAssertFalse(ru.contains(ready), ready)
+        }
+        for (text, manner, back) in [
+            (en, "their words, their capitals or none", "#N back into the plan"),
+            (ru, "его словами, с прописной или со строчной", "#N верни в план"),
+        ] {
+            let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            XCTAssertTrue(line.contains(manner), manner)
+            XCTAssertTrue(line.contains(back), back)
+            let said = back.replacingOccurrences(of: "#N", with: "#7")
+            XCTAssertEqual(TrackerDesk.plainOrder(said), [7])
+            XCTAssertEqual(TrackerDesk.plainOrder(said.uppercased()), [7])
+        }
     }
 
     func testAFullFileSaysItsOwn() throws {

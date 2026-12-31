@@ -342,6 +342,31 @@ void main() {
       expect(window.told, hasLength(2), reason: 'no words, nothing asked');
     });
 
+    test('session_go_on asks the window to tell a session an error stopped '
+        'to go on', () async {
+      final window = _Routine();
+      deskWith(routine: window);
+      const say = {
+        'holder': 'claude abc',
+        'episode': 'e1',
+        'text': 'Saqlume: the limit has reset.',
+      };
+      expect(await helper.callTheWindow('session_go_on', say), {});
+      final order = window.wentOn.single;
+      expect(order.holder, 'claude abc');
+      expect(order.episode, 'e1');
+      expect(order.text, 'Saqlume: the limit has reset.');
+      window.saying = false;
+      expect(await helper.callTheWindow('session_go_on', say), {
+        'error': 'request_failed',
+      });
+      expect(
+        await helper.callTheWindow('session_go_on', {...say, 'episode': ''}),
+        {'error': 'request_failed'},
+      );
+      expect(window.wentOn, hasLength(2), reason: 'no error, nothing asked');
+    });
+
     test('with no window up both are no_window', () async {
       deskWith();
       expect(await helper.callTheWindow('routine_launch', launch), {
@@ -1107,6 +1132,14 @@ final class _Routine implements RoutineCalls {
   @override
   Future<bool> tell(SessionSayOrder order) async {
     told.add(order);
+    return saying;
+  }
+
+  final wentOn = <SessionGoOnOrder>[];
+
+  @override
+  Future<bool> goOn(SessionGoOnOrder order) async {
+    wentOn.add(order);
     return saying;
   }
 

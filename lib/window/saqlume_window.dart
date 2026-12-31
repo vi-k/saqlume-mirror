@@ -106,6 +106,7 @@ import '../tracker/tracker_offers.dart'
     show TrackerImportRefused, trackerRefusalSaid;
 import '../tracker/tracker_remove.dart';
 import '../tracker/tracker_saving.dart';
+import '../tracker/tracker_sessions.dart';
 import '../tracker/tracker_task_view.dart';
 import 'agent_versions.dart';
 import 'centre.dart';
@@ -126,8 +127,10 @@ import 'quit_plaque.dart';
 import 'recent_stops.dart';
 import 'routines_tab_offer.dart';
 import 'run_session_teller.dart';
+import 'session_decisions.dart';
 import 'session_ender.dart';
 import 'session_opening.dart';
+import 'session_resumer.dart';
 import 'shown_project.dart';
 import 'sleeper_waker.dart';
 import 'source_tab_offer.dart';
@@ -267,7 +270,31 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _ender.of,
     (folder) => widget.window.showFileTab(projectPageKey(folder), null),
     (project) => _showBefore(leaving: _centrePlace, project: project),
+    _decisionsOf,
   );
+
+  /// What the session of [row] waits for the owner's decision on, for its
+  /// row and its card (task 643): from the lists the trackers' book has
+  /// read, no feed asked for. A row with no key holds no tabs, and its
+  /// Conversation lists no offers.
+  List<SessionDecision> _decisionsOf(AgentSession row) {
+    final rows = widget.controller.agentRows;
+    final terminals = widget.consoles.shellTerminals;
+    final key = rowTabsKey(row, rows, terminals);
+    return sessionDecisions(
+      row,
+      key == null
+          ? const []
+          : sessionOffersOf(
+              _tracker,
+              key: key,
+              held: widget.window.layout.fileTabs[key]?.held ?? const [],
+              folder: absoluteFolder(row.cwd, home: widget.consoles.home),
+              rows: rows,
+              terminals: terminals,
+            ),
+    );
+  }
 
   /// Follows the checkout of the console the centre shows, for the number on
   /// the Source Control button. The Git block keeps a watch of its own, for
@@ -306,6 +333,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     rows: _rows,
     launch: launchUnasked,
     teller: RunSessionTeller(sessions: () => _tracker.sessions, wake: _wakeRun),
+    resumer: SessionResumer(
+      rows: () => widget.controller.agentRows,
+      inputOf: _inputOf,
+      wake: _wakeStopped,
+    ),
     terminals: _routineTerminals,
   );
 
@@ -399,6 +431,33 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     ).wake;
   }
 
+  /// The console of the session of [row] an error stopped (task 642),
+  /// brought up unseen if it is not there. Not codex's in a terminal outside
+  /// the window.
+  SleeperWake? _wakeStopped(String holder, AgentSession row) {
+    if (row.unloaded != null) return _rouseSleeper(holder, row);
+    if (row.jobId case final job?) return _wakeJob(holder, job);
+    if (!row.isThreadRow) return null;
+    return wakeInConsoles(
+      widget.consoles,
+      TrackerOwed(
+        holder: holder,
+        serial: 0,
+        threadId: row.threadId,
+        cwd: row.cwd,
+      ),
+    ).wake;
+  }
+
+  /// The window's way into the session of [row].
+  TrackerSessionInput? _inputOf(AgentSession row) => windowRowInput(
+    row,
+    widget.controller,
+    widget.consoles,
+    _host,
+    widget.native,
+  );
+
   /// The file tabs under a tracker folder the helper renamed, moved after it.
   late final TrackerTabsFollower _trackerTabs;
 
@@ -430,13 +489,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// (tasks 530 and 583).
   late final SessionEnder _ender = SessionEnder(
     rows: () => widget.controller.agentRows,
-    inputOf: (row) => windowRowInput(
-      row,
-      widget.controller,
-      widget.consoles,
-      _host,
-      widget.native,
-    ),
+    inputOf: _inputOf,
     holds: (row) => _host.trackerHolding?.heldBy(row).isNotEmpty ?? false,
     tellKept: (row) async {
       final session = row.vendor == AgentVendor.codex
