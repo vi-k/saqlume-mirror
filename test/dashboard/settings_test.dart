@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -47,6 +48,20 @@ void main() {
       ..reply('setMenuWords', null)
       ..reply('unregisterHelper', 'not_registered')
       ..reply('trashLocalData', null)
+      ..reply('describeRemoval', {
+        'app': '/Applications/saqlume.app',
+        'folders': [
+          for (final folder in [
+            'Application Support/Saqlume',
+            'Logs/Saqlume',
+            'Caches/com.saqlume.Saqlume.helper',
+          ])
+            '${Platform.environment['HOME']}/Library/$folder',
+        ],
+      })
+      ..reply('trashApp', null)
+      ..reply('setMainAppLoginEnabled', 'not_registered')
+      ..reply('selectInFinder', true)
       ..reply('quit', null);
   });
 
@@ -1897,6 +1912,231 @@ void main() {
     );
   });
 
+  Object? quitArguments() =>
+      host.calls.lastWhere((call) => call.method == 'quit').arguments;
+
+  /// Presses «Remove saqlume from this Mac» and answers its window, up to
+  /// the helper's stop: [helperGoes] is what goes on from there.
+  Future<AppController> startRemoval(
+    WidgetTester tester, {
+    bool data = false,
+    Map<String, Object?> removed = const {},
+    ClaudeThemeShelf? claudeThemes,
+  }) async {
+    helper
+      ..reply('prepare_uninstall', {
+        'integrations': ['codex_hook'],
+        'data_directory_basename': 'saqlume',
+        'service_management_owned_by_ui': true,
+      })
+      ..reply('remove_integrations', removed);
+    final controller = await openSettings(tester, claudeThemes: claudeThemes);
+    await reveal(tester, find.text('Remove saqlume from this Mac'));
+    await tester.tap(find.text('Remove saqlume from this Mac'));
+    await tester.pumpAndSettle();
+    if (data) {
+      await tester.tap(find.text('Move data and caches to the Trash'));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    return controller;
+  }
+
+  Future<void> helperGoes(WidgetTester tester) async {
+    await helper.breakConnection();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+  }
+
+  /// The host's steps of a removal, in order.
+  List<String> removalSteps() => [
+    for (final call in host.calls)
+      if (const {
+        'unregisterHelper',
+        'trashLocalData',
+        'trashApp',
+        'setMainAppLoginEnabled',
+        'selectInFinder',
+        'quit',
+      }.contains(call.method))
+        call.method,
+  ];
+
+  testWidgets('a folder beside the data that stayed is said before the app '
+      'goes, with all else that is left', (tester) async {
+    host.reply('trashLocalData', {
+      'stayed': ['${Platform.environment['HOME']}/Library/Logs/Saqlume'],
+    });
+    await startRemoval(
+      tester,
+      data: true,
+      removed: {
+        'hooks_left': ['/elsewhere/.codex'],
+      },
+    );
+    await helperGoes(tester);
+
+    expect(
+      find.textContaining(
+        'These did not go to the Trash: ~/Library/Logs/Saqlume.',
+      ),
+      findsOneWidget,
+    );
+    expect(removalSteps(), ['unregisterHelper', 'trashLocalData']);
+
+    await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+    await tester.pumpAndSettle();
+    expect(removalSteps().skip(2), ['trashApp', 'quit']);
+  });
+
+  /// The quit that ends a removal asks nothing, so what it would lose is
+  /// said before the owner agrees; and a second press while codex is asked
+  /// opens no second window (the review of task 640, finding 1).
+  testWidgets('the removal names the text the quit would lose before the '
+      'owner agrees', (tester) async {
+    helper.reply('prepare_uninstall', {
+      'integrations': ['codex_hook'],
+      'data_directory_basename': 'saqlume',
+      'service_management_owned_by_ui': true,
+    });
+    final controller = await openSettings(tester);
+    final answers = <Completer<List<String>>>[];
+    controller.unsentTexts = () {
+      answers.add(Completer());
+      return answers.last.future;
+    };
+    final button = find.widgetWithText(
+      OutlinedButton,
+      'Remove saqlume from this Mac',
+    );
+    await reveal(tester, button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(answers, hasLength(1));
+
+    answers.single.complete(['docs', 'site']);
+    await tester.pumpAndSettle();
+    expect(find.text('Unsent text will be lost: docs, site.'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(removalSteps(), isEmpty);
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    answers.last.complete([]);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Unsent text'), findsNothing);
+    expect(find.widgetWithText(FilledButton, 'Remove'), findsOneWidget);
+  });
+
+  testWidgets('an app macOS would not move is left to the owner, shown in '
+      'the Finder, and opens at login no more', (tester) async {
+    host.fail('trashApp', PlatformException(code: 'trash_failed'));
+    await startRemoval(tester);
+    await helperGoes(tester);
+
+    expect(find.text('Drag saqlume to the Trash to finish'), findsOneWidget);
+    expect(find.text('/Applications/saqlume.app'), findsOneWidget);
+    expect(removalSteps(), [
+      'unregisterHelper',
+      'trashApp',
+      'setMainAppLoginEnabled',
+    ]);
+
+    await tester.tap(find.text('Show in Finder and quit'));
+    await tester.pumpAndSettle();
+    expect(removalSteps().skip(3), ['selectInFinder', 'quit']);
+    expect(
+      host.calls
+          .firstWhere((call) => call.method == 'setMainAppLoginEnabled')
+          .arguments,
+      {'enabled': false},
+    );
+    expect(
+      host.calls
+          .firstWhere((call) => call.method == 'selectInFinder')
+          .arguments,
+      {'path': '/Applications/saqlume.app'},
+    );
+  });
+
+  testWidgets('from a disk image the removal says the app stays, and tries '
+      'nothing with it', (tester) async {
+    host.reply('describeRemoval', {'folders': <String>[]});
+    helper.reply('prepare_uninstall', {
+      'integrations': ['codex_hook'],
+      'data_directory_basename': 'saqlume',
+      'service_management_owned_by_ui': true,
+    });
+    helper.reply('remove_integrations', <String, Object?>{});
+    await openSettings(tester);
+    await reveal(tester, find.text('Remove saqlume from this Mac'));
+    await tester.tap(find.text('Remove saqlume from this Mac'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('itself, to the Trash'), findsNothing);
+    expect(find.textContaining('it is open from a disk image'), findsOneWidget);
+    expect(
+      find.text('Open terminals will close, and saqlume will quit.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+    await tester.pumpAndSettle();
+    await helperGoes(tester);
+    expect(removalSteps(), [
+      'unregisterHelper',
+      'setMainAppLoginEnabled',
+      'quit',
+    ]);
+  });
+
+  /// The removal outlives its card: its windows are the app's own, and the
+  /// page the owner comes back to starts no second one.
+  testWidgets('a removal goes on when the owner leaves the settings', (
+    tester,
+  ) async {
+    host.fail('trashApp', PlatformException(code: 'trash_failed'));
+    final controller = await startRemoval(
+      tester,
+      removed: {
+        'hooks_left': ['/elsewhere/.codex'],
+      },
+    );
+    controller.openSection(DashboardSection.overview);
+    await tester.pumpAndSettle();
+    expect(find.text('Remove saqlume from this Mac'), findsNothing);
+    controller.openSection(DashboardSection.settings);
+    await tester.pumpAndSettle();
+    await reveal(tester, find.text('Remove saqlume from this Mac'));
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Remove saqlume from this Mac'),
+          )
+          .onPressed,
+      isNull,
+    );
+    controller.openSection(DashboardSection.overview);
+    await tester.pumpAndSettle();
+
+    await helperGoes(tester);
+    expect(find.textContaining('/elsewhere/.codex'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Drag saqlume to the Trash to finish'), findsOneWidget);
+    await tester.tap(find.text('Show in Finder and quit'));
+    await tester.pumpAndSettle();
+    expect(removalSteps().last, 'quit');
+    expect(controller.isUninstalling, isFalse);
+  });
+
   testWidgets('removes integrations, stops the helper, then takes the data', (
     tester,
   ) async {
@@ -1924,16 +2164,25 @@ void main() {
     expect(find.text('· the Antigravity hook'), findsOneWidget);
     expect(find.textContaining('autostart'), findsNothing);
     expect(
+      find.text('· itself, to the Trash: /Applications/saqlume.app'),
+      findsOneWidget,
+    );
+    expect(
       find.text(
-        PlacesSystem.current == PlacesSystem.linux
-            ? '${Places.current.shownDataParent(Platform.environment['HOME']!)}'
-                  '/saqlume'
-            : '~/Library/Application Support/saqlume',
+        'Open terminals will close, and saqlume will quit. Until you empty '
+        'the Trash, you can put saqlume back.',
       ),
       findsOneWidget,
     );
+    for (final folder in [
+      '~/Library/Application Support/Saqlume',
+      '~/Library/Logs/Saqlume',
+      '~/Library/Caches/com.saqlume.Saqlume.helper',
+    ]) {
+      expect(find.text(folder), findsOneWidget);
+    }
 
-    await tester.tap(find.text('Move local data to the Trash'));
+    await tester.tap(find.text('Move data and caches to the Trash'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await tester.pumpAndSettle();
@@ -1958,19 +2207,11 @@ void main() {
         'unregisterHelper',
         'the window lets go',
         'trashLocalData',
+        'trashApp',
         'quit',
       ]),
     );
-    // Unregistering does not stick while the bundle is still there. The bundle
-    // carries a LaunchAgent with `RunAtLoad`, macOS picks embedded background
-    // items up when the app runs, and the approval from before is still on
-    // file — so opening it once brings the helper straight back, silently.
-    // The app quits with its data gone, so the dialog says it, not a last
-    // sentence nobody would read.
-    expect(
-      find.textContaining('opening it registers the helper again'),
-      findsNothing,
-    );
+    expect(quitArguments(), {'asked': true});
   });
 
   /// Task 421: the Mac keeps its words — launchd, the Keychain, the Mac and
@@ -1995,7 +2236,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Remove saqlume from this Mac?'), findsOneWidget);
     expect(
-      find.textContaining('Move the application to the Trash then'),
+      find.text('· itself, to the Trash: /Applications/saqlume.app'),
       findsOneWidget,
     );
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
@@ -2540,56 +2781,16 @@ void main() {
     expect(find.textContaining('Claude Code theme'), findsNothing);
   });
 
-  testWidgets('the data box says the app quits and the bundle is to go too', (
+  testWidgets('a removal that keeps the data takes the app all the same', (
     tester,
   ) async {
-    helper.reply('prepare_uninstall', {
-      'integrations': ['codex_hook'],
-      'data_directory_basename': 'saqlume',
-      'service_management_owned_by_ui': true,
-    });
-    await openSettings(tester);
+    await startRemoval(tester);
+    expect(removalSteps(), isEmpty, reason: 'the helper is still there');
+    await helperGoes(tester);
 
-    await reveal(tester, find.text('Remove saqlume from this Mac'));
-    await tester.tap(find.text('Remove saqlume from this Mac'));
-    await tester.pumpAndSettle();
-
-    expect(
-      find.textContaining('Open terminals close first, and saqlume quits'),
-      findsOneWidget,
-    );
-    expect(
-      find.textContaining('opening it registers the helper again'),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('a removal that keeps the data leaves the app and says the '
-      'last sentence', (tester) async {
-    helper.reply('prepare_uninstall', {
-      'integrations': ['codex_hook'],
-      'data_directory_basename': 'saqlume',
-      'service_management_owned_by_ui': true,
-    });
-    await openSettings(tester);
-
-    await reveal(tester, find.text('Remove saqlume from this Mac'));
-    await tester.tap(find.text('Remove saqlume from this Mac'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
-    await tester.pumpAndSettle();
-    await helper.breakConnection();
-    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-    await tester.pumpAndSettle();
-
-    final methods = host.calls.map((call) => call.method);
-    expect(methods, contains('unregisterHelper'));
-    expect(methods, isNot(contains('trashLocalData')));
-    expect(methods, isNot(contains('quit')));
-    expect(
-      find.textContaining('opening it registers the helper again'),
-      findsOneWidget,
-    );
+    expect(removalSteps(), ['unregisterHelper', 'trashApp', 'quit']);
+    expect(quitArguments(), {'asked': true});
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('data the host would not move leaves the app where it was', (
@@ -2612,7 +2813,7 @@ void main() {
     await reveal(tester, find.text('Remove saqlume from this Mac'));
     await tester.tap(find.text('Remove saqlume from this Mac'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Move local data to the Trash'));
+    await tester.tap(find.text('Move data and caches to the Trash'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await tester.pumpAndSettle();
@@ -2622,6 +2823,7 @@ void main() {
 
     final methods = host.calls.map((call) => call.method);
     expect(methods, contains('trashLocalData'));
+    expect(methods, isNot(contains('trashApp')));
     expect(methods, isNot(contains('quit')));
     expect(
       find.textContaining('could not move its data folder'),
@@ -2647,7 +2849,7 @@ void main() {
     await reveal(tester, find.text('Remove saqlume from this Mac'));
     await tester.tap(find.text('Remove saqlume from this Mac'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Move local data to the Trash'));
+    await tester.tap(find.text('Move data and caches to the Trash'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
     await tester.pumpAndSettle();
@@ -2663,9 +2865,9 @@ void main() {
       reason: 'nothing was removed, so there is nothing to take away',
     );
     expect(
-      find.textContaining('opening it registers the helper again'),
-      findsNothing,
-      reason: 'the removal did not happen and must not be reported as done',
+      host.calls.map((call) => call.method),
+      isNot(anyOf(contains('trashApp'), contains('quit'))),
+      reason: 'the app stays, to try the removal with again',
     );
     expect(find.text('The Codex hook could not be removed.'), findsOneWidget);
   });

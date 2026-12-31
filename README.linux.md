@@ -8,7 +8,7 @@ installing and running it on Linux. What saqlume does and how its window works
 is in [README.md](README.md), which comes in the same archive; its
 **Installing** section is about the Mac and does not apply here.
 
-Pre-release, version `0.5.0`.
+This describes version `0.6.0`.
 
 ## What it needs
 
@@ -90,8 +90,6 @@ afterwards.
 
 ## How it differs from the Mac
 
-- **No menu bar icon.** Plasma's panel has no place for it: everything is in
-  the window.
 - **Only saqlume's own sessions.** On the Mac saqlume sees every agent session
   on the machine. On Linux the panel shows the sessions started in saqlume's
   own consoles; sessions in other terminals are not shown, though they too keep

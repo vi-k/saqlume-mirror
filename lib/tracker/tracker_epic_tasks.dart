@@ -304,7 +304,9 @@ class TrackerPlates {
     style: trackerPlateType(theme, 12).copyWith(color: colour),
   );
 
-  /// A row that folds what stands under it; its words are not chosen.
+  /// A row that folds what stands under it; its words are not chosen. It has
+  /// no room of its own: what lays it keeps as much over it as under it (task
+  /// 656).
   Widget fold(
     String says,
     Color colour, {
@@ -316,24 +318,21 @@ class TrackerPlates {
     key: key,
     act: act,
     onPressed: onPressed,
-    child: Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Row(
-        children: [
-          BlockFoldMark(folded: folded, color: colour),
-          const SizedBox(width: 4),
-          Expanded(
-            child: SelectionContainer.disabled(
-              child: Text(
-                says,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: trackerPlateType(theme, 12).copyWith(color: colour),
-              ),
+    child: Row(
+      children: [
+        BlockFoldMark(folded: folded, color: colour),
+        const SizedBox(width: 4),
+        Expanded(
+          child: SelectionContainer.disabled(
+            child: Text(
+              says,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: trackerPlateType(theme, 12).copyWith(color: colour),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     ),
   );
 

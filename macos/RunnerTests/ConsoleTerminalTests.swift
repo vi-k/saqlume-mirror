@@ -368,6 +368,39 @@ final class ConsoleQuitTests: XCTestCase {
     XCTAssertEqual(world.approvals, 0)
   }
 
+  /// The removal's window asked already, and the app is in the Trash: Dart
+  /// is asked what runs, for only then does it take Codex's drafts, and the
+  /// owner is not (task 640).
+  func testAQuitAlreadyAnsweredTakesTheDraftsAndAsksTheOwnerNothing() {
+    let world = World()
+    world.question = .asks(Self.busy)
+    world.owner = false
+    world.quit.askNothing()
+
+    XCTAssertEqual(world.quit.shouldTerminate(), .terminateLater)
+    XCTAssertEqual(world.questions, 1)
+    XCTAssertEqual(world.confirms.count, 0)
+    XCTAssertEqual(world.asks, 1)
+    world.dartsAnswer?()
+    XCTAssertEqual(world.replies, [true])
+  }
+
+  /// A Cmd-Q that has not heard Dart yet when the removal quits: the word
+  /// holds for it too.
+  func testTheWordHoldsForAQuitUnderWay() {
+    let world = World()
+    world.question = .silent
+    world.owner = false
+    XCTAssertEqual(world.quit.shouldTerminate(), .terminateLater)
+    world.quit.askNothing()
+    XCTAssertEqual(world.quit.shouldTerminate(), .terminateLater)
+
+    world.dartsQuestionAnswer?(Self.busy)
+    XCTAssertEqual(world.confirms.count, 0)
+    world.dartsAnswer?()
+    XCTAssertEqual(world.replies, [true])
+  }
+
   /// What was typed is there with or without consoles, and the last of it is
   /// written only when the window is asked.
   func testNoConsoleAsksNoQuestionAndWaitsForTheDraftsToBeWritten() {

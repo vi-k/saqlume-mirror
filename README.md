@@ -22,7 +22,7 @@ process tree only after you confirm it.
 It runs entirely on your machine. There is no account, no server, and no
 network listener.
 
-Pre-release, version `0.5.0`.
+This describes version `0.6.0`.
 
 ## In short
 
@@ -1610,7 +1610,7 @@ say, in all three. **In progress** and an epic's tab have the same three. A
 session starts in full while its tasks are of no epic, and compact with an
 epic, unless you ask for another (**Settings you ask for** below); the view you
 press is kept for the session. The plates take up to half of the Conversation
-and scroll beyond that; drag the line under them, or the one under the summary
+and scroll beyond that; drag the line under them, or the one under the header
 below them, to give them more room or less, and double-click it to go back.
 While you drag, faint lines show where to bring it for the height the plates
 have in your other sessions. Each session keeps its own height, after a restart
@@ -2826,10 +2826,10 @@ how readily each incident calls. All but the first you can change in the window
 too.
 
 The look and the ways of the window are asked for in the same manner: the font
-of the consoles and its weights, the signs of the sessions and whether they
-move, what the status bar shows and in what order, the rows of the **Charts**
-block, how long a message waits before it is sent, the editor files open in,
-the journal of your actions and the check of the limits. So are:
+of the consoles and its weights, the signs of the sessions, what the status bar
+shows and in what order, the rows of the **Charts** block, how long a message
+waits before it is sent, the editor files open in, the journal of your actions
+and the check of the limits. So are:
 
 - the size of the window's text, from 11 to 18 points, usually 13: the rows,
   the signs, the menus and the dialogs go with it, while the consoles,
@@ -3193,9 +3193,9 @@ the helper through (`0600`). The helper checks the identity of whoever connects
 to it. The Telegram token and the control binding live in the Keychain, not in
 that directory and not in the database. The window keeps its own memory in the
 app's preferences: its layout, the logins you start sessions with, and the
-folders you last started them in, each with its login. **Move local data to the
-Trash**, when you remove saqlume, forgets them as well, and takes the log too;
-the trackers stay in your projects. The cache is in
+folders you last started them in, each with its login. **Move data and caches
+to the Trash**, when you remove saqlume, forgets them as well, and takes the
+log too; the trackers stay in your projects. The cache is in
 `~/Library/Caches/com.saqlume.Saqlume.helper/`: copies of archived tasks, logs
 of routines and copies of projects cloned for reviews.
 
@@ -3270,8 +3270,9 @@ it is about to do and asks whether the recorded data should go too. Once you
 confirm, in this order: saqlume's entries come back out of the agents' hook
 configuration and the Telegram token and binding out of the Keychain, the
 helper is told to stop, and only once the socket has gone quiet — the answer
-arrives before the process is actually gone — is the helper unregistered. The
-data directory is moved to the Trash last, and only if you asked for it.
+arrives before the process is actually gone — is the helper unregistered. Then
+the data, the log and the caches go to the Trash, only if you asked for it, and
+last of all `saqlume.app` itself. Open terminals close, and saqlume quits.
 saqlume's Claude Code theme, `saqlume.json`, leaves Claude Code's `themes`
 folder right after the hooks; your own themes there stay. If the file will not
 go, the removal does not stop: saqlume names it, and you can delete it
@@ -3285,8 +3286,13 @@ Login Items, or it did not start — nothing is taken away, and the notice says
 what to do. Cancelling the second dialog, the one with the list, leaves the
 helper registered: **Unregister helper** takes it off again.
 
-It is recoverable on purpose: the data goes to the Trash rather than being
-deleted, so you can put it back until you empty it. Removing the app itself is
-dragging `saqlume.app` to the Trash — saqlume does not delete itself. The
-cache, `~/Library/Caches/com.saqlume.Saqlume.helper/`, stays too: delete it
-yourself.
+It is recoverable on purpose: the app and the data go to the Trash rather than
+being deleted, so you can put them back until you empty it. What the window
+remembers in the app's preferences does not come back once you move the data.
+
+If something would not go — a hook in a file saqlume cannot change, a cache
+folder — a window lists it before saqlume quits. macOS may also refuse to move
+the app: saqlume then says so and shows it in the Finder, for you to drag to
+the Trash. Do not open it before that: it would register the helper again. An
+app opened from the disk image cannot move itself: eject the image, and drag
+the copy to the Trash if you made one.

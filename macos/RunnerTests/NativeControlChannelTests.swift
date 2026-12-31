@@ -448,6 +448,108 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(unwritten.trashed, [unwritten.dataDirectory])
   }
 
+  /// The caches go with the data, after the journal (task 640).
+  func testTheCachesGoToTheTrashWithTheData() throws {
+    let (world, logs, helper, window) = try worldWithFolders()
+
+    XCTAssertNil(world.call("trashLocalData"))
+    XCTAssertEqual(world.trashed, [world.dataDirectory, logs, helper, window])
+  }
+
+  /// One that would not go stops nothing, and the window hears which.
+  func testACacheThatStaysIsNamedAndStopsNothing() throws {
+    let (world, logs, helper, window) = try worldWithFolders()
+    world.trashRefuses = [helper.lastPathComponent]
+
+    let said = try XCTUnwrap(world.call("trashLocalData") as? [String: [String]])
+
+    XCTAssertEqual(said, ["stayed": [helper.path]])
+    XCTAssertEqual(world.trashed, [world.dataDirectory, logs, window])
+    XCTAssertEqual(world.windowForgotten, 1, "the data went")
+  }
+
+  func testDataThatStaysKeepsTheCachesToo() throws {
+    let (world, _, _, _) = try worldWithFolders()
+    world.trashRefuses = [world.dataDirectory.lastPathComponent]
+
+    XCTAssertEqual((world.call("trashLocalData") as? FlutterError)?.code, "trash_failed")
+    XCTAssertEqual(world.trashed, [])
+  }
+
+  /// What the removal's window says before anything goes: the app's place and
+  /// the folders there are.
+  func testARemovalIsDescribedBeforeItBegins() throws {
+    let (world, logs, helper, window) = try worldWithFolders()
+
+    let said = try XCTUnwrap(world.call("describeRemoval") as? [String: Any])
+
+    XCTAssertEqual(said["app"] as? String, "/Applications/saqlume.app")
+    XCTAssertEqual(
+      said["folders"] as? [String], [world.dataDirectory, logs, helper, window].map(\.path))
+    XCTAssertEqual(world.trashed, [])
+
+    try FileManager.default.removeItem(at: helper)
+    let less = try XCTUnwrap(world.call("describeRemoval") as? [String: Any])
+    XCTAssertEqual(less["folders"] as? [String], [world.dataDirectory, logs, window].map(\.path))
+
+    // From a disk image the app cannot go, and none is promised.
+    world.runsFromReadOnlyVolume = true
+    let fromImage = try XCTUnwrap(world.call("describeRemoval") as? [String: Any])
+    XCTAssertNil(fromImage["app"])
+  }
+
+  func testTheAppGoesToTheTrash() {
+    let world = World()
+    XCTAssertNil(world.call("trashApp"))
+    XCTAssertEqual(world.trashed, [world.appBundle])
+  }
+
+  func testTheAppStaysWhereItCannotOrMustNotGo() {
+    let running = World()
+    running.helperSocketExists = true
+    XCTAssertEqual((running.call("trashApp") as? FlutterError)?.code, "helper_still_running")
+
+    let image = World()
+    image.runsFromReadOnlyVolume = true
+    XCTAssertEqual((image.call("trashApp") as? FlutterError)?.code, "app_cannot_move")
+
+    let another = World()
+    another.servesTheAccountsOwnInstallation = false
+    XCTAssertEqual((another.call("trashApp") as? FlutterError)?.code, "not_this_installation")
+
+    let refused = World()
+    refused.trashFailure = NSError(domain: NSCocoaErrorDomain, code: 513)
+    XCTAssertEqual((refused.call("trashApp") as? FlutterError)?.code, "trash_failed")
+
+    XCTAssertEqual([running, image, another, refused].flatMap(\.trashed), [])
+  }
+
+  /// The quit says whether the owner has answered already.
+  func testTheQuitCarriesWhetherItWasAsked() {
+    let world = World()
+    XCTAssertNil(world.call("quit"))
+    XCTAssertNil(world.call("quit", ["asked": true]))
+    world.waitUntil("the quit") { world.quits.count == 2 }
+    XCTAssertEqual(world.quits, [false, true])
+  }
+
+  /// The world with a journal and both caches on the disk, in that order.
+  private func worldWithFolders() throws -> (World, URL, URL, URL) {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("saqlume-removal-\(UUID().uuidString)", isDirectory: true)
+    let folders = ["logs", "cache.helper", "cache"].map {
+      root.appendingPathComponent($0, isDirectory: true)
+    }
+    for folder in folders {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+    let world = World()
+    world.logDirectory = folders[0]
+    world.cacheDirectories = [folders[1], folders[2]]
+    return (world, folders[0], folders[1], folders[2])
+  }
+
   func testAFailedTrashIsReportedRatherThanPassedOffAsDone() throws {
     let world = World()
     world.helperSocketExists = false
@@ -1503,9 +1605,16 @@ private final class World {
   /// None unless a case gives one: the cases of the data alone see the data
   /// alone go.
   var logDirectory: URL?
+  var cacheDirectories: [URL] = []
+  let appBundle = URL(fileURLWithPath: "/Applications/saqlume.app")
+  var runsFromReadOnlyVolume = false
+  /// How the channel quit: whether the owner had answered already.
+  var quits: [Bool] = []
 
   var helperSocketExists = false
   var trashFailure: Error?
+  /// The folders the Trash refuses, by name.
+  var trashRefuses: Set<String> = []
   var trashed: [URL] = []
   var loginItemsSettingsOpenings = 0
   var posted: [OwnerNotification] = []
@@ -1578,10 +1687,16 @@ private final class World {
     mainAppService: mainApp,
     dataDirectory: dataDirectory,
     logDirectory: logDirectory,
+    cacheDirectories: cacheDirectories,
+    appBundle: appBundle,
+    runsFromReadOnlyVolume: { [unowned self] in runsFromReadOnlyVolume },
     servesTheAccountsOwnInstallation: servesTheAccountsOwnInstallation,
     helperSocketExists: { [unowned self] in helperSocketExists },
     moveToTrash: { [unowned self] url in
       if let trashFailure { throw trashFailure }
+      if trashRefuses.contains(url.lastPathComponent) {
+        throw NSError(domain: NSCocoaErrorDomain, code: 513)
+      }
       trashed.append(url)
     },
     showLoginItemsSettings: { [unowned self] in loginItemsSettingsOpenings += 1 },
@@ -1669,7 +1784,8 @@ private final class World {
     setTrackerMenu: { [unowned self] title in trackerMenu.append(title) },
     applyMenuBarWords: { [unowned self] words in menuBarWords.append(words) },
     windowInSight: { [unowned self] in windowInSight },
-    selectInFinder: { [unowned self] url in selectedInFinder.append(url) })
+    selectInFinder: { [unowned self] url in selectedInFinder.append(url) },
+    quit: { [unowned self] asked in quits.append(asked) })
 
   func call(_ method: String, _ arguments: Any? = nil) -> Any? {
     var captured: Any?

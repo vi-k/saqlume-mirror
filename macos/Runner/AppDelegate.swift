@@ -516,6 +516,20 @@ class AppDelegate: FlutterAppDelegate {
     return home.appendingPathComponent("Library/Logs/Saqlume", isDirectory: true)
   }
 
+  /// What saqlume keeps to be quicker, and a removal takes with the data: the
+  /// helper's cache, as `LiveHelperDaemon.trackerSnapshotCache` names it, and
+  /// the window's own, which WebKit fills. The account's own, whatever home
+  /// the environment names.
+  static func cacheFolders(
+    bundle: String = Bundle.main.bundleIdentifier ?? "com.saqlume.Saqlume"
+  ) -> [URL] {
+    guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+    else { return [] }
+    return ["com.saqlume.Saqlume.helper", bundle].map {
+      caches.appendingPathComponent($0, isDirectory: true)
+    }
+  }
+
   /// The name the save panel offers: the app, the word and the moment, so
   /// two saved on one day stand apart.
   static func errorLogName(at moment: Date = Date()) -> String {
@@ -734,19 +748,25 @@ class AppDelegate: FlutterAppDelegate {
       .appendingPathComponent("run", isDirectory: true)
       .appendingPathComponent("helper.sock")
 
+    let accountsOwn = HelperInstallation.isTheAccountsOwn(baseDirectory: dataDirectory)
+
     let channel = NativeControlChannel(
       helperService: SystemLoginService(
         service: SMAppService.agent(plistName: NativeControlChannel.helperPlistName)),
       mainAppService: SystemLoginService(service: SMAppService.mainApp),
       dataDirectory: dataDirectory,
       logDirectory: Self.errorLogFolder(),
+      cacheDirectories: accountsOwn ? Self.cacheFolders() : [],
+      runsFromReadOnlyVolume: {
+        let volume = try? Bundle.main.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey])
+        return volume?.volumeIsReadOnly ?? false
+      },
       // The same question the helper asks about its own copies, asked here for
       // the same reason: an application pointed at another home is not the one
       // this account installed, and it must not change what starts at login.
       // `dataDirectory` above follows the environment; `SMAppService` follows
       // nothing, so only this answer covers it.
-      servesTheAccountsOwnInstallation: HelperInstallation.isTheAccountsOwn(
-        baseDirectory: dataDirectory),
+      servesTheAccountsOwnInstallation: accountsOwn,
       helperSocketExists: { HelperSocket.isAnswering(at: socketURL) },
       moveToTrash: { url in
         try FileManager.default.trashItem(at: url, resultingItemURL: nil)
@@ -832,7 +852,11 @@ class AppDelegate: FlutterAppDelegate {
       },
       setTrackerMenu: { [weak self] title in self?.viewMenu?.setTracker(title: title) },
       applyMenuBarWords: { [weak self] words in self?.menuBarWords.apply(words) },
-      windowInSight: { [weak self] in ConsentCorner.isShown(self?.mainFlutterWindow) })
+      windowInSight: { [weak self] in ConsentCorner.isShown(self?.mainFlutterWindow) },
+      quit: { [weak self] asked in
+        if asked { self?.quit.askNothing() }
+        NSApp.terminate(nil)
+      })
     nativeControl = channel
 
     FlutterMethodChannel(

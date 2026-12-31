@@ -313,6 +313,9 @@ final class NativeControlChannel {
     mainAppService: LoginService,
     dataDirectory: URL,
     logDirectory: URL? = nil,
+    cacheDirectories: [URL] = [],
+    appBundle: URL = Bundle.main.bundleURL,
+    runsFromReadOnlyVolume: @escaping () -> Bool = { false },
     servesTheAccountsOwnInstallation: Bool,
     helperSocketExists: @escaping () -> Bool,
     moveToTrash: @escaping (URL) throws -> Void,
@@ -369,12 +372,16 @@ final class NativeControlChannel {
     setTrackerMenu: @escaping (_ title: String?) -> Void = { _ in },
     applyMenuBarWords: @escaping ([String: String]) -> Void = { _ in },
     windowInSight: @escaping () -> Bool = { true },
-    selectInFinder: @escaping (URL) -> Void = NativeControlChannel.selectInFinder
+    selectInFinder: @escaping (URL) -> Void = NativeControlChannel.selectInFinder,
+    quit: @escaping (_ asked: Bool) -> Void = { _ in NSApp.terminate(nil) }
   ) {
     self.helperService = helperService
     self.mainAppService = mainAppService
     self.dataDirectory = dataDirectory
     self.logDirectory = logDirectory
+    self.cacheDirectories = cacheDirectories
+    self.appBundle = appBundle
+    self.runsFromReadOnlyVolume = runsFromReadOnlyVolume
     self.helperSocketExists = helperSocketExists
     self.moveToTrash = moveToTrash
     self.showLoginItemsSettings = showLoginItemsSettings
@@ -423,6 +430,7 @@ final class NativeControlChannel {
     self.applyMenuBarWords = applyMenuBarWords
     self.windowInSight = windowInSight
     self.selectInFinder = selectInFinder
+    self.quit = quit
     self.servesTheAccountsOwnInstallation = servesTheAccountsOwnInstallation
   }
 
@@ -711,6 +719,16 @@ final class NativeControlChannel {
   /// The journal of what went wrong, beside the data in the user's logs
   /// folder: it goes to the Trash with them, fixed the same way.
   private let logDirectory: URL?
+  /// The caches, the helper's and the window's, fixed the same way: they go
+  /// with the data. None in a copy working out of another home, which would
+  /// take the account's own (task 640).
+  private let cacheDirectories: [URL]
+  /// The app this process runs from: it goes to the Trash last.
+  private let appBundle: URL
+  /// Whether the app stands where nothing can be moved from: a disk image,
+  /// or the copy macOS makes of a quarantined app to run it.
+  private let runsFromReadOnlyVolume: () -> Bool
+  private let quit: (Bool) -> Void
   private let helperSocketExists: () -> Bool
   private let moveToTrash: (URL) throws -> Void
   private let showLoginItemsSettings: () -> Void
@@ -1261,10 +1279,16 @@ final class NativeControlChannel {
       result(nil)
     case "trashLocalData":
       result(trashLocalData())
+    case "describeRemoval":
+      result(describeRemoval())
+    case "trashApp":
+      guard allowedToInstall(result) else { return }
+      result(trashApp())
     case "quit":
+      let asked = call.arguments(named: "asked") as Bool? ?? false
       // Answered first: the quit asks Dart before the app goes.
       result(nil)
-      DispatchQueue.main.async { NSApp.terminate(nil) }
+      DispatchQueue.main.async { [quit] in quit(asked) }
     case "postNotification":
       // All three or none: a banner with a title and no words, or words and no
       // episode to replace, is a caller with a bug rather than a banner to show.
@@ -1598,6 +1622,56 @@ final class NativeControlChannel {
     }
   }
 
+  /// What a removal would take, changing nothing: the app, unless it stands
+  /// where it cannot be moved from, and the folders that go with the data,
+  /// those there are.
+  private func describeRemoval() -> [String: Any] {
+    var said: [String: Any] = [
+      "folders": ([dataDirectory] + besideTheData).map(\.path)
+    ]
+    if appCanGo { said["app"] = appBundle.path }
+    return said
+  }
+
+  /// The folders that go after the data and stop nothing when they stay: the
+  /// journal of what went wrong, then the caches.
+  private var besideTheData: [URL] {
+    ([logDirectory].compactMap { $0 } + cacheDirectories)
+      .filter { FileManager.default.fileExists(atPath: $0.path) }
+  }
+
+  private var appCanGo: Bool { appBundle.pathExtension == "app" && !runsFromReadOnlyVolume() }
+
+  /// The app itself to the Trash, the last of a removal: the process goes on
+  /// from there till its quit. A helper still running would be left without
+  /// the bundle it is part of.
+  private func trashApp() -> Any? {
+    guard !helperSocketExists() else {
+      return FlutterError(
+        code: "helper_still_running",
+        message: "Stop the saqlume helper before removing saqlume.",
+        details: nil)
+    }
+    guard appCanGo else {
+      return FlutterError(
+        code: "app_cannot_move",
+        message: "saqlume runs from where it cannot be moved to the Trash.",
+        details: nil)
+    }
+    do {
+      try moveToTrash(appBundle)
+      return nil
+    } catch {
+      HostErrors.shared.record(.nativeControl, "The app did not go to the Trash.", error: error)
+      return FlutterError(
+        code: "trash_failed",
+        message: "saqlume could not move itself to the Trash.",
+        details: nil)
+    }
+  }
+
+  /// Nothing when all of it went; `stayed`, the paths, when the journal or a
+  /// cache did not.
   private func trashLocalData() -> Any? {
     // The socket is the only source of truth for whether the helper is running.
     // Taking the folder out from under a live helper would lose whatever it has
@@ -1610,15 +1684,17 @@ final class NativeControlChannel {
     }
     do {
       try moveToTrash(dataDirectory)
-      // The journal after the data, and not as a condition of them: a
-      // journal that would not go leaves a removal that did, said here. One
-      // never written has nothing to move.
-      if let logDirectory, FileManager.default.fileExists(atPath: logDirectory.path) {
+      // The journal and the caches after the data, and not as a condition of
+      // them: one that would not go leaves a removal that did, said here and
+      // to the window. One never written has nothing to move.
+      var stayed: [String] = []
+      for folder in besideTheData {
         do {
-          try moveToTrash(logDirectory)
+          try moveToTrash(folder)
         } catch {
+          stayed.append(folder.path)
           HostErrors.shared.record(
-            .nativeControl, "The log folder stayed.", error: error)
+            .nativeControl, "A folder beside the data stayed.", error: error)
         }
       }
       // The window's memory of its shape and its launches goes with the
@@ -1626,7 +1702,7 @@ final class NativeControlChannel {
       // window they had.
       forgetWindow()
       markHelperWithdrawn(false)
-      return nil
+      return stayed.isEmpty ? nil : ["stayed": stayed]
     } catch {
       return FlutterError(
         code: "trash_failed",

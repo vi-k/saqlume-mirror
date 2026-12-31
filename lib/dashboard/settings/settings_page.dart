@@ -859,7 +859,9 @@ class _UninstallDialog extends StatefulWidget {
     required this.plan,
     required this.helperRegistration,
     required this.claudeThemes,
-    this.dataFolders,
+    required this.dataFolders,
+    this.removal,
+    this.unsent = const [],
   });
 
   final UninstallPlan plan;
@@ -868,9 +870,17 @@ class _UninstallDialog extends StatefulWidget {
   /// Saqlume's theme of Claude Code on the disk, as the dialog writes it.
   final List<String> claudeThemes;
 
-  /// Linux: the data folders the Trash takes, the window's first, as the
-  /// host counted them when the removal began (task 431).
-  final List<String>? dataFolders;
+  /// The folders the Trash takes with the data, as the host counted them
+  /// when the removal began: on Linux the window's and the helper's own,
+  /// when it was set up under another XDG_DATA_HOME (task 431); on the Mac
+  /// the data, the journal and the caches (task 640).
+  final List<String> dataFolders;
+
+  /// The Mac's: whether the app goes too, and from where.
+  final Removal? removal;
+
+  /// The windows whose typed text the quit would lose, by name.
+  final List<String> unsent;
 
   @override
   State<_UninstallDialog> createState() => _UninstallDialogState();
@@ -918,37 +928,47 @@ class _UninstallDialogState extends State<_UninstallDialog> {
           ),
         ),
         if (keysAreLinux) Text(words.uninstallDesktopEntriesLinux),
+        if (widget.removal case final removal?) ...[
+          if (removal.app case final app?)
+            Text(words.uninstallItself(app))
+          else ...[
+            const SizedBox(height: 12),
+            Text(words.uninstallFromImage),
+          ],
+          const SizedBox(height: 12),
+          Text(
+            removal.app == null
+                ? words.uninstallQuits
+                : words.uninstallQuitsForTheTrash,
+          ),
+          if (widget.unsent.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              words.quitUnsent(widget.unsent.join(', ')),
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ],
+        ],
         const SizedBox(height: 12),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           value: _deleteLocalData,
           onChanged: (value) =>
               setState(() => _deleteLocalData = value ?? false),
-          title: Text(words.uninstallMoveData),
+          title: Text(
+            widget.removal == null
+                ? words.uninstallMoveData
+                : words.uninstallMoveDataAndCaches,
+          ),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Linux: the folders the Trash takes, as the host counts them —
-              // the window's, and the helper's own when it was set up under
-              // another XDG_DATA_HOME (task 431).
-              if (widget.dataFolders case final folders?)
-                for (final folder in folders)
-                  Text(
-                    homeAsTilde(
-                      folder,
-                      NativeControl.linux?.environment['HOME'] ?? '',
-                    ),
-                  )
-              else
-                Text(
-                  '${Places.current.shownDataParent(Platform.environment['HOME'] ?? '')}'
-                  '/${widget.plan.dataDirectoryBasename}',
-                ),
-              const SizedBox(height: 4),
-              Text(switch (_linuxProgramFolder()) {
-                final folder? => words.uninstallMoveDataQuitsLinux(folder),
-                null => words.uninstallMoveDataQuits,
-              }),
+              for (final folder in widget.dataFolders)
+                Text(homeAsTilde(folder, _home)),
+              if (_linuxProgramFolder() case final folder?) ...[
+                const SizedBox(height: 4),
+                Text(words.uninstallMoveDataQuitsLinux(folder)),
+              ],
             ],
           ),
         ),
@@ -967,6 +987,40 @@ class _UninstallDialogState extends State<_UninstallDialog> {
         'telegram' => words.integrationTelegram,
         _ => integration,
       };
+}
+
+/// The home folder the paths of a removal are written from.
+String get _home =>
+    (NativeControl.linux?.environment ?? Platform.environment)['HOME'] ?? '';
+
+/// macOS did not let the app go to the Trash, with everything else gone: what
+/// is left for the owner, and the app quits once they have read it.
+class _AppStayedDialog extends StatelessWidget {
+  const _AppStayedDialog({required this.app});
+
+  final String app;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    return AppDialog(
+      title: words.uninstallAppStayedTitle,
+      actions: [
+        FilledButton(
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(words.uninstallAppStayedShow),
+        ),
+      ],
+      children: [
+        Text(words.uninstallAppStayed),
+        const SizedBox(height: 6),
+        SelectableText(app),
+        const SizedBox(height: 6),
+        Text(words.uninstallAppStayedWarning),
+      ],
+    );
+  }
 }
 
 /// The folder of the window's program on Linux as the owner reads it, the
@@ -1823,9 +1877,10 @@ class _DiagnosticsCardState extends State<_DiagnosticsCard> {
   }
 }
 
-/// The one card that takes saqlume off the machine. Its own state because the
-/// chain behind it runs for seconds, and for those seconds the button that
-/// starts it must not start it again.
+/// The one card that takes saqlume off the machine. The chain behind it runs
+/// for seconds and outlives the card, which the owner may leave: whether it
+/// runs is the controller's to say ([AppController.isUninstalling]), and its
+/// windows are shown by the app's own navigator.
 class _UninstallCard extends StatefulWidget {
   const _UninstallCard({required this.controller});
 
@@ -1836,14 +1891,14 @@ class _UninstallCard extends StatefulWidget {
 }
 
 class _UninstallCardState extends State<_UninstallCard> {
-  /// Whether the removal chain is running. It takes seconds, and until it is
-  /// over the button that starts it must not start it again.
-  bool _uninstalling = false;
-
   /// The removal is registering the helper the owner took off: said on its
   /// button, where he pressed, and not only on the helper's card higher up
   /// the page (review of task 429, finding 2).
   bool _registering = false;
+
+  /// A press is on its way to its window: what the removal takes and what the
+  /// quit would lose are asked first, and codex may take a second to answer.
+  bool _asking = false;
 
   AppController get _controller => widget.controller;
 
@@ -1856,30 +1911,48 @@ class _UninstallCardState extends State<_UninstallCard> {
           ? words.settingsRemoveDescriptionLinux
           : words.settingsRemoveDescription,
       children: [
-        OutlinedButton(
-          style: OutlinedButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.error,
+        // Built again as the removal begins and ends, not at every word of
+        // the helper.
+        ListenableSelector(
+          listenable: _controller,
+          selector: (controller) => controller.isUninstalling,
+          builder: (context, _, uninstalling, _) => OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            // The chain behind this takes seconds and cannot be run twice at
+            // once: the second pass would talk to a helper the first one is
+            // already taking down.
+            onPressed: acted(
+              const Act(OwnerAction.settingsPress, what: ActOf.uninstall),
+              _asking || uninstalling ? null : _uninstall,
+            ),
+            child: _registering
+                ? _ButtonProgress(
+                    label: words.settingsRegistering,
+                    filled: false,
+                  )
+                : Text(
+                    keysAreLinux
+                        ? words.settingsRemoveButtonLinux
+                        : words.settingsRemoveButton,
+                  ),
           ),
-          // The chain behind this takes seconds and cannot be run twice at
-          // once: the second pass would talk to a helper the first one is
-          // already taking down.
-          onPressed: acted(
-            const Act(OwnerAction.settingsPress, what: ActOf.uninstall),
-            _uninstalling ? null : _uninstall,
-          ),
-          child: _registering
-              ? _ButtonProgress(label: words.settingsRegistering, filled: false)
-              : Text(
-                  keysAreLinux
-                      ? words.settingsRemoveButtonLinux
-                      : words.settingsRemoveButton,
-                ),
         ),
       ],
     );
   }
 
   Future<void> _uninstall() async {
+    setState(() => _asking = true);
+    try {
+      await _askAndRemove();
+    } finally {
+      if (mounted) setState(() => _asking = false);
+    }
+  }
+
+  Future<void> _askAndRemove() async {
     final words = AppLocalizations.of(context)!;
     // The removal goes through the helper, and only a live one says what it
     // set up. One the owner took off is registered for the time being, on
@@ -1894,21 +1967,34 @@ class _UninstallCardState extends State<_UninstallCard> {
         builder: (context) => const _UninstallRegisterDialog(),
       );
       if (go != true || !mounted) return;
-      setState(() => _uninstalling = _registering = true);
-      final registered = await _controller.registerHelperToUninstall();
+      setState(() => _registering = true);
+      var registered = false;
+      await _controller.whileUninstalling(() async {
+        registered = await _controller.registerHelperToUninstall();
+      });
       if (!mounted) return;
-      setState(() => _uninstalling = _registering = false);
+      setState(() => _registering = false);
       if (!registered) return;
     }
     final plan = await _controller.prepareUninstall();
     if (plan == null || !mounted) return;
-    // Linux: counted once, so that what the dialog names is what goes to the
-    // Trash — the uninstall below names the folder it took anew, and one an
+    // Counted once, so that what the dialog names is what goes to the Trash:
+    // on Linux the uninstall below names the folder it took anew, and one an
     // earlier removal left would drop out between them (review of task 431,
     // finding 2).
-    final dataFolders = NativeControl.linux
-        ?.localDataFolders(extra: [?plan.dataDirectory])
-        .taken;
+    final Removal? removal;
+    final List<String> dataFolders;
+    var unsent = const <String>[];
+    if (NativeControl.linux case final linux?) {
+      removal = null;
+      dataFolders = linux.localDataFolders(extra: [?plan.dataDirectory]).taken;
+    } else {
+      removal = await _controller.describeRemoval();
+      if (removal == null || !mounted) return;
+      dataFolders = removal.folders;
+      unsent = await _controller.unsentTexts?.call() ?? const [];
+      if (!mounted) return;
+    }
     final choice = await showAppDialog<_UninstallChoice>(
       dialog: ActOf.uninstall,
       context: context,
@@ -1920,122 +2006,199 @@ class _UninstallCardState extends State<_UninstallCard> {
             for (final path in shelf.present) shelf.shown(path),
         ],
         dataFolders: dataFolders,
+        removal: removal,
+        unsent: unsent,
       ),
     );
     if (choice == null || !mounted) return;
-
+    // From here on nothing asks whether the card is still there: the owner
+    // may leave the page, and the removal still has things to say.
+    final navigator = Navigator.of(context, rootNavigator: true);
     final messenger = ScaffoldMessenger.of(context);
-    setState(() => _uninstalling = true);
-    try {
-      // Every step is a precondition of the next one, so a refusal ends the
-      // removal here. The refusal has already said why, above the card; going
-      // on would end in a sentence telling the owner it is safe to throw the
-      // application away while its hooks are still in place.
-      if (!await _controller.removeIntegrations()) return;
-      // The window's own, as it writes them: no helper takes part. A theme
-      // left behind stops nothing — no session but saqlume's asks for it —
-      // so the removal goes on and says which.
-      if (_controller.claudeThemes case final shelf?) {
-        final left = shelf.remove();
-        if (left.isNotEmpty) {
-          messenger.showSnackBar(
-            SnackBar(
-              content: Text(
-                words.settingsRemoveThemeLeft(left.map(shelf.shown).join(', ')),
-              ),
-            ),
-          );
-        }
-      }
-      if (!await _controller.shutdownHelper()) return;
-      // The helper answers the shutdown before it is gone, and the Trash
-      // refuses to take a directory a live helper is still writing to. The
-      // socket going quiet is the only evidence that the process actually
-      // left — and giving up waiting is news, not a step that passed.
-      if (!await _controller.waitForHelperToStop()) {
-        messenger.showSnackBar(
-          SnackBar(content: Text(words.settingsRemoveHelperStillThere)),
-        );
-        return;
-      }
-      if (!await _controller.removeHelper()) return;
-      // Linux: the window's autostart entry stays with no bundle to take it
-      // away, and would open the window at the next login, which installs
-      // the helper again (task 112). The Mac's login item goes with the app.
-      // The menu's entry and icon, which the window put there itself with
-      // no installer to take them away (task 114, design §5).
-      if (NativeControl.linux case final linux?) {
-        await _controller.setLoginItemEnabled(false);
-        linux.removeFromMenu();
-      }
-      // What could not be taken away, with how to (task 111; on the Mac
-      // Claude's MCP server, task 471).
-      if (_controller.helperLeftovers case final left?) {
-        final said = [
-          if (left.telegram == 'locked')
-            words.settingsRemoveLeftTelegramLocked(HelperLeftovers.tokenEntry),
-          if (left.telegram == 'unavailable')
-            words.settingsRemoveLeftTelegramUnavailable(
-              HelperLeftovers.tokenEntry,
-            ),
-          if (left.hooks.isNotEmpty)
-            words.settingsRemoveLeftHooks(
-              left.hooks
-                  .map(
-                    (folder) => formatHomePath(
-                      folder,
-                      home: Platform.environment['HOME'] ?? '',
-                    ),
-                  )
-                  .join(', '),
-            ),
-          if (left.claudeServer)
-            words.settingsRemoveLeftClaudeServer(HelperLeftovers.claudeRemoval),
-        ].join('\n');
-        if (choice.deleteLocalData && mounted) {
-          // The window quits right after: a bar would go with it unread,
-          // and the token stay in the wallet unsaid (review of task 111,
-          // round 2, finding 2). A dialog waits for the press.
-          await showAppDialog<void>(
-            dialog: ActOf.uninstallLeft,
-            context: context,
-            builder: (context) => AlertDialog(
-              content: SelectableText(said),
-              actions: [
-                FilledButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(MaterialLocalizations.of(context).okButtonLabel),
-                ),
-              ],
-            ),
-          );
-        } else {
-          messenger.showSnackBar(
-            SnackBar(
-              duration: const Duration(minutes: 1),
-              showCloseIcon: true,
-              content: SelectableText(said),
-            ),
-          );
-        }
-      }
-      if (choice.deleteLocalData) {
-        // The app quits from here: a word about the removal would be read
-        // by nobody.
-        await _controller.trashLocalDataAndQuit(
-          extra: dataFolders ?? [?plan.dataDirectory],
-        );
-        return;
-      }
-    } finally {
-      if (mounted) setState(() => _uninstalling = false);
+    await _controller.whileUninstalling(
+      () => _Uninstall(
+        controller: _controller,
+        words: words,
+        navigator: navigator,
+        messenger: messenger,
+        deleteLocalData: choice.deleteLocalData,
+        dataFolders: dataFolders,
+        removal: removal,
+      ).run(),
+    );
+  }
+}
+
+/// The removal itself, once the owner has said yes.
+class _Uninstall {
+  const _Uninstall({
+    required this.controller,
+    required this.words,
+    required this.navigator,
+    required this.messenger,
+    required this.deleteLocalData,
+    required this.dataFolders,
+    required this.removal,
+  });
+
+  final AppController controller;
+  final AppLocalizations words;
+  final NavigatorState navigator;
+  final ScaffoldMessengerState messenger;
+  final bool deleteLocalData;
+  final List<String> dataFolders;
+
+  /// The Mac's, where the app itself goes too; none on Linux.
+  final Removal? removal;
+
+  Future<void> run() async {
+    // Every step is a precondition of the next one, so a refusal ends the
+    // removal here. The refusal has already said why, above the card; going
+    // on would take the application away while its hooks are still in place.
+    if (!await controller.removeIntegrations()) return;
+    // The window's own, as it writes them: no helper takes part. A theme
+    // left behind stops nothing — no session but saqlume's asks for it —
+    // so the removal goes on and says which.
+    final themeLeft = _removeThemes();
+    if (removal == null && themeLeft != null) {
+      messenger.showSnackBar(SnackBar(content: Text(themeLeft)));
     }
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(switch (_linuxProgramFolder()) {
-          final folder? => words.settingsRemovedIntegrationsLinux(folder),
-          null => words.settingsRemovedIntegrations,
-        }),
+    if (!await controller.shutdownHelper()) return;
+    // The helper answers the shutdown before it is gone, and the Trash
+    // refuses to take a directory a live helper is still writing to. The
+    // socket going quiet is the only evidence that the process actually
+    // left — and giving up waiting is news, not a step that passed.
+    if (!await controller.waitForHelperToStop()) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(words.settingsRemoveHelperStillThere)),
+      );
+      return;
+    }
+    if (!await controller.removeHelper()) return;
+    if (removal case final removal?) {
+      await _finishOnMac(removal, themeLeft);
+    } else {
+      await _finishOnLinux();
+    }
+  }
+
+  String? _removeThemes() {
+    final shelf = controller.claudeThemes;
+    final left = shelf?.remove() ?? const [];
+    if (shelf == null || left.isEmpty) return null;
+    return words.settingsRemoveThemeLeft(left.map(shelf.shown).join(', '));
+  }
+
+  /// The data when the owner ticked it, then the app itself, the last to go:
+  /// a refusal before it leaves what to try again with (task 640).
+  Future<void> _finishOnMac(Removal removal, String? themeLeft) async {
+    final stayed = deleteLocalData ? await controller.takeLocalData() : null;
+    // One window with all that is left, waiting for the press: a bar would
+    // go unread with the app, which quits next. Said after a refusal of the
+    // data too, for the hooks are gone by then.
+    final left = [
+      ?themeLeft,
+      ..._leftovers(),
+      if (stayed != null && stayed.isNotEmpty)
+        words.settingsRemoveLeftFolders(_shown(stayed)),
+    ];
+    if (left.isNotEmpty) await _say(left.join('\n'));
+    // The refusal has said why: the data is where it was, and so is the app.
+    if (deleteLocalData && stayed == null) return;
+    final app = removal.app;
+    if (app == null) {
+      // The first window said that the app stays. One left to open at login
+      // would register the helper again.
+      await controller.setLoginItemEnabled(false);
+    } else if (!await controller.trashApp()) {
+      await controller.setLoginItemEnabled(false);
+      if (navigator.mounted) {
+        final show = await showAppDialog<bool>(
+          dialog: ActOf.uninstallAppStayed,
+          context: navigator.context,
+          builder: (context) => _AppStayedDialog(app: app),
+        );
+        if (show ?? false) await const NativeControl().selectInFinder(app);
+      }
+    }
+    await controller.quitAfterRemoval();
+  }
+
+  Future<void> _finishOnLinux() async {
+    // The window's autostart entry stays with no bundle to take it away,
+    // and would open the window at the next login, which installs the
+    // helper again (task 112). The menu's entry and icon, which the window
+    // put there itself with no installer to take them away (task 114,
+    // design §5).
+    await controller.setLoginItemEnabled(false);
+    NativeControl.linux?.removeFromMenu();
+    // What could not be taken away, with how to (task 111).
+    if (_leftovers().join('\n') case final said when said.isNotEmpty) {
+      if (deleteLocalData) {
+        // The window quits right after: a bar would go with it unread,
+        // and the token stay in the wallet unsaid (review of task 111,
+        // round 2, finding 2). A dialog waits for the press.
+        await _say(said);
+      } else {
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(minutes: 1),
+            showCloseIcon: true,
+            content: SelectableText(said),
+          ),
+        );
+      }
+    }
+    if (deleteLocalData) {
+      // The app quits from here: a word about the removal would be read
+      // by nobody.
+      await controller.trashLocalDataAndQuit(extra: dataFolders);
+      return;
+    }
+    if (_linuxProgramFolder() case final folder?) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(words.settingsRemovedIntegrationsLinux(folder))),
+      );
+    }
+  }
+
+  /// What the helper could not take away, a line each with how to.
+  List<String> _leftovers() {
+    final left = controller.helperLeftovers;
+    if (left == null) return const [];
+    return [
+      if (left.telegram == 'locked')
+        words.settingsRemoveLeftTelegramLocked(HelperLeftovers.tokenEntry),
+      if (left.telegram == 'unavailable')
+        words.settingsRemoveLeftTelegramUnavailable(HelperLeftovers.tokenEntry),
+      if (left.hooks.isNotEmpty)
+        words.settingsRemoveLeftHooks(_shown(left.hooks)),
+      if (left.claudeServer)
+        words.settingsRemoveLeftClaudeServer(HelperLeftovers.claudeRemoval),
+    ];
+  }
+
+  static String _shown(List<String> folders) => folders
+      .map(
+        (folder) =>
+            formatHomePath(folder, home: Platform.environment['HOME'] ?? ''),
+      )
+      .join(', ');
+
+  Future<void> _say(String said) async {
+    if (!navigator.mounted) return;
+    await showAppDialog<void>(
+      dialog: ActOf.uninstallLeft,
+      context: navigator.context,
+      builder: (context) => AppDialog(
+        title: words.uninstallLeftTitle,
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(MaterialLocalizations.of(context).okButtonLabel),
+          ),
+        ],
+        children: [SelectableText(said)],
       ),
     );
   }

@@ -2130,7 +2130,7 @@
   "settingsExportFolder": "Export folder",
   "settingsPreviewExport": "Preview export",
   "settingsRemoveTitle": "Remove saqlume",
-  "settingsRemoveDescription": "Removes what saqlume put on this Mac. The application itself stays where you put it.",
+  "settingsRemoveDescription": "Removes what saqlume put on this Mac, and the application itself.",
   "settingsRemoveDescriptionLinux": "Removes what saqlume put on this computer. The application itself stays where you put it.",
   "@settingsRemoveDescriptionLinux": {
     "description": "Linux: settingsRemoveDescription with «this computer» for «this Mac» (task 421)."
@@ -2151,10 +2151,9 @@
       }
     }
   },
-  "settingsRemovedIntegrations": "saqlume removed its integrations. Move the application to the Trash to finish — until you do, opening it registers the helper again, without asking.",
   "settingsRemovedIntegrationsLinux": "saqlume removed its integrations. Delete the program's folder {folder} to finish — until you do, starting saqlume from it sets up the helper again, without asking.",
   "@settingsRemovedIntegrationsLinux": {
-    "description": "Linux: settingsRemovedIntegrations: saqlume is a folder unpacked from an archive, not an app to move to the Trash; {folder} is the folder of the window's program, the home folder written ~ (task 421).",
+    "description": "Linux: said once a removal that keeps the data is over: saqlume is a folder unpacked from an archive, not an app to move to the Trash; {folder} is the folder of the window's program, the home folder written ~ (task 421).",
     "placeholders": {
       "folder": {
         "type": "String"
@@ -2224,13 +2223,28 @@
     }
   },
   "uninstallMoveData": "Move local data to the Trash",
-  "uninstallMoveDataQuits": "Open terminals close first, and saqlume quits once its data is in the Trash. Move the application to the Trash then: opening it registers the helper again, without asking.",
-  "@uninstallMoveDataQuits": {
-    "description": "Under «Move local data to the Trash» in the removal dialog, below the folder: what ticking it does besides. The app quits, so the sentence said after a removal without the data (settingsRemovedIntegrations) is said here instead."
-  },
+  "settingsRemoveLeftFolders": "These did not go to the Trash: {folders}. Delete them yourself.",
+  "@settingsRemoveLeftFolders": {"description": "Mac: after a removal with the data, the log folder or the caches that macOS would not move to the Trash (task 640).", "placeholders": {"folders": {"type": "String"}}},
+  "uninstallItself": "· itself, to the Trash: {path}",
+  "@uninstallItself": {"description": "Mac: a line of the list under «saqlume will remove:», after «· the helper registration»; {path} is where the app stands (task 640).", "placeholders": {"path": {"type": "String"}}},
+  "uninstallFromImage": "The application itself cannot be removed: it is open from a disk image. Eject the image, and if you have a copy, drag it to the Trash.",
+  "@uninstallFromImage": {"description": "Mac: in the removal dialog in place of uninstallItself, when saqlume was opened from the disk image it came in (task 640)."},
+  "uninstallQuits": "Open terminals will close, and saqlume will quit.",
+  "@uninstallQuits": {"description": "Mac: under uninstallFromImage: what the removal does besides (task 640)."},
+  "uninstallQuitsForTheTrash": "Open terminals will close, and saqlume will quit. Until you empty the Trash, you can put saqlume back.",
+  "@uninstallQuitsForTheTrash": {"description": "Mac: under the list of what the removal takes, the app itself last (task 640)."},
+  "uninstallMoveDataAndCaches": "Move data and caches to the Trash",
+  "@uninstallMoveDataAndCaches": {"description": "Mac: the box of the removal dialog; the folders are listed under it. Linux says uninstallMoveData (task 640)."},
+  "uninstallLeftTitle": "Left for you to remove",
+  "@uninstallLeftTitle": {"description": "The window that lists what a removal could not take away, a line each with how to (task 640)."},
+  "uninstallAppStayedTitle": "Drag saqlume to the Trash to finish",
+  "uninstallAppStayed": "Everything else is removed, but macOS would not move the application itself:",
+  "uninstallAppStayedWarning": "Do not open saqlume before that: opening it registers the helper again.",
+  "uninstallAppStayedShow": "Show in Finder and quit",
+  "@uninstallAppStayedShow": {"description": "Mac: the one button of the window under uninstallAppStayedTitle: the Finder shows the app, and saqlume quits (task 640)."},
   "uninstallMoveDataQuitsLinux": "Open terminals close first, and saqlume quits once its data is in the Trash. Then delete the program's folder {folder} yourself: while it is there, starting saqlume from it sets up the helper again, without asking.",
   "@uninstallMoveDataQuitsLinux": {
-    "description": "Linux: uninstallMoveDataQuits: saqlume is a folder unpacked from an archive, not an app to move to the Trash; {folder} is the folder of the window's program, the home folder written ~ (task 421).",
+    "description": "Linux: under uninstallMoveData in the removal dialog, below the folders: what ticking it does besides. saqlume is a folder unpacked from an archive, not an app to move to the Trash; {folder} is the folder of the window's program, the home folder written ~ (task 421).",
     "placeholders": {
       "folder": {
         "type": "String"
@@ -6082,7 +6096,7 @@
   },
   "quitUnsent": "Unsent text will be lost: {list}.",
   "@quitUnsent": {
-    "description": "Part of the Cmd-Q question when codex windows hold typed text that saqlume could not keep over the quit. {list} is the windows' names joined by commas, e.g. «saqlume, docs».",
+    "description": "Part of the Cmd-Q question, and of the removal's window on the Mac, when codex windows hold typed text that saqlume could not keep over the quit. {list} is the windows' names joined by commas, e.g. «saqlume, docs».",
     "placeholders": {
       "list": {
         "type": "String",

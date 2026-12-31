@@ -195,6 +195,44 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(commands.started.count, 1)
     }
 
+    /// saqlume removed: nobody is left to stop a review later, and the review
+    /// itself waits in its task for a helper set up again (task 640).
+    func testRemovingTheAppStopsTheProgramAndLeavesTheReviewToBeginAnew() async throws {
+        let (flow, desk, commands, said) = try await begun()
+        await desk.stopAll(grace: 0)
+        XCTAssertEqual(commands.stopped.count, 1)
+        commands.end(commands.started[0].id, code: 143, answer: nil)
+        try await until { await desk.goingCount == 0 }
+        let run = try await flow.work().run
+        XCTAssertEqual(run.phase, .reviewer, "the stop is not the review's end")
+        XCTAssertEqual(said.texts, [])
+        XCTAssertEqual(commands.started.count, 1)
+
+        await desk.refresh(project: project)
+        try await until { commands.started.count == 2 }
+        XCTAssertEqual(commands.started[1].id, run.id, "the same review, begun anew")
+    }
+
+    /// Only the removal stops it: a helper that stops for any other reason
+    /// leaves the program to the one after it.
+    func testTheHelperStopsItsReviewsForTheRemovalAlone() async throws {
+        for removed in [true, false] {
+            let (_, desk, commands, _) = try await begun()
+            let fixture = try DaemonFixture(processes: [[]])
+            defer { fixture.remove() }
+            let running = try await fixture.start()
+            await running.daemon.standIn(desk)
+            if removed { _ = try await running.daemon.handle(HelperRouteRequest.removeIntegrations) }
+
+            await running.runtime.shutdown()
+
+            XCTAssertEqual(commands.stopped.count, removed ? 1 : 0, "removed: \(removed)")
+            try? fm.removeItem(atPath: project)
+            try? fm.removeItem(atPath: runs)
+            try setUpWithError()
+        }
+    }
+
     // MARK: Sleep and silence
 
     func testAProgramTheMacCutOffGoesOnceMoreThenTheNext() async throws {
@@ -572,4 +610,9 @@ private final class Commands: ReviewCommandPort, @unchecked Sendable {
     func isBusy(project: String, owner: String) -> Bool { false }
     func remember(_ memory: RoutineRunMemory, project: String, owner: String, id: String) {}
     func forget(project: String, owner: String, id: String) { lock.withLock { forgot.append(id) } }
+}
+
+extension LiveHelperDaemon {
+    /// The desk a case watches in the place of the helper's own.
+    fileprivate func standIn(_ desk: ReviewDesk) { trackerState.review = desk }
 }

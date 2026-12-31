@@ -48,8 +48,6 @@ const pairs = {
   'reasonBatteryLow': 'reasonBatteryLowLinux',
   'reasonBatteryLowPast': 'reasonBatteryLowPastLinux',
   'reasonBatteryOnCharger': 'reasonBatteryOnChargerLinux',
-  'uninstallMoveDataQuits': 'uninstallMoveDataQuitsLinux',
-  'settingsRemovedIntegrations': 'settingsRemovedIntegrationsLinux',
   // The lid (task 113); a release Plasma leaves awake has its own
   // `…AwakeLinux` beside each, said only on Linux.
   'sleepLidUnsupported': 'sleepLidUnsupportedLinux',
@@ -66,12 +64,15 @@ const pairs = {
   'trackerRefused': 'trackerNoGitLinux',
 };
 
-/// The Linux keys that say a folder the Mac's text spells out or has not got.
-const withFolder = {
-  'settingsActionLogDescriptionLinux',
+/// The Linux keys with no Mac key beside them: the end of a removal, where
+/// the Mac's app goes to the Trash itself (task 640).
+const linuxOnly = {
   'uninstallMoveDataQuitsLinux',
   'settingsRemovedIntegrationsLinux',
 };
+
+/// The Linux keys that say a folder the Mac's text spells out or has not got.
+const withFolder = {'settingsActionLogDescriptionLinux'};
 
 /// What a Linux text must not name: the Mac and what only the Mac has.
 /// «Mac» as a word of its own, so that «machine» and the helper's code
@@ -151,7 +152,7 @@ void main() {
   final languages = {'en': en, 'ru': ru};
 
   test('every Linux key stands in both languages', () {
-    for (final linux in pairs.values) {
+    for (final linux in {...pairs.values, ...linuxOnly}) {
       for (final MapEntry(key: language, value: arb) in languages.entries) {
         expect(arb[linux], isA<String>(), reason: '$linux in $language');
       }
@@ -159,7 +160,7 @@ void main() {
   });
 
   test('the Linux texts name nothing of the Mac', () {
-    for (final linux in pairs.values) {
+    for (final linux in {...pairs.values, ...linuxOnly}) {
       for (final MapEntry(key: language, value: arb) in languages.entries) {
         expect(
           _forbiddenIn(arb[linux]! as String),

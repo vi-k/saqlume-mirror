@@ -170,7 +170,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
     ];
     final rows = [
       ...open,
-      ..._done(context, done, now, isFirst: open.isEmpty, [
+      ..._done(context, done, now, after: open.lastOrNull, [
         for (final (part: _, :plates) in drawn)
           ?plates.archiveProblem(named: drawn.length > 1),
       ]),
@@ -220,6 +220,11 @@ class _TrackerBoardState extends State<TrackerBoard> {
   static const _apart = 6.0;
   static const _apartEpic = 8.0;
 
+  /// How far the row of what is done stands from what is over it, an epic
+  /// too, and from what is under it: «давай сделаем его таким же, как под
+  /// "Выполненные"» (the owner, 2026-12-31, task 656).
+  static const _apartDone = 10.0;
+
   /// [rows] one under another, a little wider apart than an epic's tasks,
   /// and wider yet round an epic.
   Widget _spaced(List<Widget> rows) => Column(
@@ -256,13 +261,14 @@ class _TrackerBoardState extends State<TrackerBoard> {
   }
 
   /// What is done at the foot, under its row when it has one, and why an
-  /// archive could not be read whole, when it could not.
+  /// archive could not be read whole, when it could not. [after] is the last
+  /// of what stands over it; null when nothing does.
   List<Widget> _done(
     BuildContext context,
     List<({TrackerPlates plates, TrackerDone done})> done,
     DateTime now,
     List<Widget> problems, {
-    required bool isFirst,
+    required Widget? after,
   }) {
     final words = AppLocalizations.of(context)!;
     final hasRow = trackerDoneHasRow(widget.parts, kept: widget.doneKept);
@@ -270,7 +276,11 @@ class _TrackerBoardState extends State<TrackerBoard> {
     return [
       if (hasRow && done.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.only(top: 6, bottom: 4),
+          // With the room [_spaced] keeps round it.
+          padding: EdgeInsets.only(
+            top: _apartDone - (after is HeldItemSection ? _apartEpic : _apart),
+            bottom: _apartDone - _apart,
+          ),
           child: done.first.plates.fold(
             switch (widget.doneKept) {
               null => words.trackerClosedFold(done.length),
@@ -301,7 +311,7 @@ class _TrackerBoardState extends State<TrackerBoard> {
                 index > 0
                     ? each.item.isEpic || done[index - 1].done.item.isEpic
                     : each.item.isEpic &&
-                          !(isFirst && !hasRow && problems.isEmpty),
+                          !(after == null && !hasRow && problems.isEmpty),
               ),
         ], apart: _apart),
     ];

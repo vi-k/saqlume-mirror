@@ -374,6 +374,7 @@ final class ConsoleQuit {
   private let note: (String) -> Void
   private let approved: () -> Void
   private var waiting = false
+  private var askingNothing = false
 
   init(
     hasConsoles: @escaping () -> Bool,
@@ -398,6 +399,13 @@ final class ConsoleQuit {
     self.note = note
     self.approved = approved
   }
+
+  /// The owner has answered already, as saqlume's removal does: its window
+  /// said the terminals would close, and the app is in the Trash by now, where
+  /// a «Cancel» would leave it running. Dart is still asked what runs: only
+  /// then does the window take the drafts out of Codex. A question that waits
+  /// for the owner already is Dart's to answer.
+  func askNothing() { askingNothing = true }
 
   /// The answer to `applicationShouldTerminate`.
   func shouldTerminate() -> NSApplication.TerminateReply {
@@ -442,7 +450,7 @@ final class ConsoleQuit {
       question { [weak self] asked in
         guard let self, !questioned else { return }
         questioned = true
-        guard let asked else { return letGo() }
+        guard let asked, !self.askingNothing else { return letGo() }
         // Heard once: a window that answers twice is heard the first time.
         var confirmed = false
         self.confirm(asked) { [weak self] quit in

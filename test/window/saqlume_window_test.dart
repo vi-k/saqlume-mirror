@@ -8699,6 +8699,50 @@ void main() {
         expect(drafts.of(thread), later);
       });
 
+      /// The question of an earlier Cmd-Q still waits when saqlume is
+      /// removed: it is answered «Quit», or that quit would hold up the
+      /// removal's own (task 640).
+      testWidgets('the removal answers the plaque of a quit that waits, and '
+          'the draft is kept', (tester) async {
+        host.reply('quit', null);
+        final consoles = world();
+        final it = await codexWindow(tester, consoles: consoles);
+        final drafts = it.opened.consoles.conductor.codexDrafts;
+        await hostSays(tester, 'newTerminal', {});
+        final other = it.opened.consoles.conductor.shellTerminals.last;
+        for (var turn = 0; turn < 10 && other.shell.tty == null; turn++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        consoles.children[consoles.ptys.last.pid] = ['flutter'];
+        expect(await hostAsks(tester, 'quitQuestion'), isNotNull);
+        const codec = StandardMethodCodec();
+        Object? answer;
+        unawaited(
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .handlePlatformMessage(
+                'saqlume/window',
+                codec.encodeMethodCall(const MethodCall('quitAsk')),
+                (data) {
+                  answer = data == null ? null : codec.decodeEnvelope(data);
+                },
+              ),
+        );
+        await tester.pump();
+        expect(find.byKey(const Key('quit-plaque')), findsOneWidget);
+
+        await it.opened.controller.quitAfterRemoval();
+        for (var turn = 0; turn < 30 && answer == null; turn++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(answer, isTrue);
+        expect(find.byKey(const Key('quit-plaque')), findsNothing);
+        expect(host.calls.last.method, 'quit');
+        expect(host.calls.last.arguments, {'asked': true});
+
+        await hostAsks(tester, 'beforeQuit');
+        expect(drafts.of(thread), draft);
+      });
+
       testWidgets('a codex that does not hand its draft over at «Выйти» '
           'keeps the one taken at the question', (tester) async {
         final consoles = world();
@@ -8767,6 +8811,8 @@ void main() {
 
         expect(it.pty.written, isNot(contains(codexEditorKey)));
         expect((question! as Map)['message'], words.quitUnsent('myфф'));
+        // The removal's window is told the same: its quit asks nothing.
+        expect(await it.opened.controller.unsentTexts!(), ['myфф']);
         await it.opened.consoles.conductor.releaseAll();
       });
 

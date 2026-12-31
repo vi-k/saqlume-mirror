@@ -92,6 +92,9 @@ enum NativeServiceStatus {
   unknown,
 }
 
+/// What a removal would take from this Mac: [NativeControl.describeRemoval].
+typedef Removal = ({String? app, List<String> folders});
+
 /// What the window's status bar says about the system at a glance.
 enum StatusAppearance {
   /// The helper is not answering, or monitoring is off.
@@ -918,13 +921,45 @@ final class NativeControl {
   /// helper is still answering, and accepts no path but its own. On Linux
   /// [extra] are the helper's data folders the plan named, which may lie
   /// under another `XDG_DATA_HOME`; a folder that stayed is named by
-  /// [LocalDataNotTrashed] (task 431). The Mac has one folder.
-  Future<void> trashLocalData({List<String> extra = const []}) async {
+  /// [LocalDataNotTrashed] (task 431).
+  ///
+  /// The Mac has one folder of data; the journal and the caches go after it,
+  /// and what of them stayed is the answer: it stops nothing (task 640).
+  Future<List<String>> trashLocalData({List<String> extra = const []}) async {
     if (linux case final host?) {
-      return _refused(() => host.trashLocalData(extra: extra));
+      await _refused(() => host.trashLocalData(extra: extra));
+      return const [];
     }
-    await _channel.invokeMethod<void>('trashLocalData');
+    final said = await _channel.invokeMapMethod<String, Object?>(
+      'trashLocalData',
+    );
+    return _paths(said?['stayed']);
   }
+
+  /// What a removal would take from this Mac, asked before the owner is: the
+  /// app, unless it stands where nothing can be moved from — a disk image —
+  /// and the folders that go with the data. Linux counts its own
+  /// ([LinuxHost.localDataFolders]) and takes no app.
+  Future<Removal> describeRemoval() async {
+    final said = await _channel.invokeMapMethod<String, Object?>(
+      'describeRemoval',
+    );
+    return (
+      app: switch (said?['app']) {
+        final String path => path,
+        _ => null,
+      },
+      folders: _paths(said?['folders']),
+    );
+  }
+
+  static List<String> _paths(Object? said) => [
+    if (said case final List<Object?> paths) ...paths.whereType<String>(),
+  ];
+
+  /// Moves the app itself to the Trash, the Mac's last step of a removal
+  /// before [quit]. The host accepts no path but its own.
+  Future<void> trashApp() => _channel.invokeMethod<void>('trashApp');
 
   /// What [trashLocalData] would refuse, asked before the window lets go of
   /// its files: on Linux a folder on another file system than the Trash.
@@ -933,8 +968,10 @@ final class NativeControl {
   }
 
   /// Quits the app, as Cmd-Q does: the host asks the window first, as it
-  /// does for Cmd-Q.
-  Future<void> quit() => _channel.invokeMethod<void>('quit');
+  /// does for Cmd-Q. [asked]: the owner has answered already, and the Mac's
+  /// host asks them nothing of the commands still running.
+  Future<void> quit({bool asked = false}) =>
+      _channel.invokeMethod<void>('quit', asked ? {'asked': true} : null);
 
   /// Shows the owner a banner: an agent has stopped and is waiting for him.
   ///

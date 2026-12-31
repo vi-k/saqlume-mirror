@@ -704,6 +704,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
         widget.controller.outside?.resume();
       },
     );
+    widget.controller
+      ..answerQuitQuestion = (() => _quitAsking.answer(true))
+      ..unsentTexts = _unsentTexts;
     widget.controller.captures?.addListener(_tellConsentPlaque);
     widget.controller.privacyPrompts?.addListener(_tellConsentPlaque);
     widget.controller
@@ -2650,6 +2653,17 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           take(terminal, thread),
     ].wait;
     return (kept: kept, lost: lost);
+  }
+
+  /// What a quit would lose, for the removal's window to say: the quit that
+  /// ends a removal takes the drafts itself and asks nothing (the review of
+  /// task 640, finding 1).
+  Future<List<String>> _unsentTexts() async {
+    if (!mounted) return const [];
+    final drafts = await _takeCodexDrafts(
+      widget.controller.snapshot?.agentRows ?? const [],
+    );
+    return drafts.lost;
   }
 
   /// How long Cmd-Q waits for codex to hand its draft over: codex opens its

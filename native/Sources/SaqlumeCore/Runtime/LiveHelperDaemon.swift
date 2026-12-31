@@ -1643,7 +1643,11 @@ public actor LiveHelperDaemon: HelperRequestHandling {
         await initialHookSetup?.value
         initialHookSetup = nil
         // Past the cycle and the socket: no command begins after it.
+        // Both at once: the window waits for the helper to go.
+        let reviews = isStoppingForUninstall ? trackerState.review : nil
+        async let reviewsStopped: Void? = reviews?.stopAll()
         await removedDesk?.stopAll()
+        await reviewsStopped
         removedDesk = nil
         if !isStoppingForUninstall {
             try? foundation?.logger.log(level: .info, event: "runtime.shutdown", fields: [

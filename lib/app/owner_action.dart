@@ -605,6 +605,7 @@ enum ActOf {
   typeReturn,
   typeSign,
   uninstall,
+  uninstallAppStayed,
   uninstallLeft,
   uninstallRegister,
   untrack,

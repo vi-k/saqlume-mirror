@@ -122,11 +122,18 @@ case "$1" in
     echo "stop $2" >>"$CASE/calls"
     [[ -e "$CASE/deaf" ]] && exit 1
     touch "$CASE/stopped-$2"
+    # The run kills its call right after, and here the job is in its group: on
+    # a Mac of its own the job lives on and cleans up after itself.
+    for _ in {1..200}; do
+      [[ -e "$CASE/ended-$2" ]] && break
+      sleep 0.05
+    done
     exit
     ;;
 esac
 mac="$2" command="$4" number=7
 while ! mkdir "$CASE/job-$number" 2>/dev/null; do number=$((number + 1)); done
+trap 'touch "$CASE/ended-$number"' EXIT
 echo "$mac $number" >>"$CASE/jobs"
 echo "[$number] ждёт свободный мак" >&2
 while [[ -e "$CASE/busy-$mac" ]]; do

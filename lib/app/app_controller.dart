@@ -5478,11 +5478,26 @@ final class AppController extends ChangeNotifier {
   Future<void> showLoginItemsSettings() =>
       _attempt(_native.showLoginItemsSettings);
 
-  /// Moves the data directory to the Trash. The host refuses while the helper
-  /// is still answering, so this belongs after a shutdown, not before it.
-  /// [extra]: the helper's data folders its plan named, on Linux (task 431).
-  Future<bool> trashLocalData({List<String> extra = const []}) =>
-      _command(() => _native.trashLocalData(extra: extra));
+  /// Whether saqlume is being removed. It takes seconds, over which the owner
+  /// may leave the settings and come back: a second removal would talk to a
+  /// helper the first one is taking down.
+  bool get isUninstalling => _uninstalling;
+  var _uninstalling = false;
+
+  /// Runs [removal], or a part of it, as the one under way.
+  Future<void> whileUninstalling(Future<void> Function() removal) async {
+    _uninstalling = true;
+    _notify();
+    try {
+      await removal();
+    } finally {
+      _uninstalling = false;
+      _notify();
+    }
+  }
+
+  /// What a removal would take from this Mac; none when the host refused.
+  Future<Removal?> describeRemoval() => _attempt(_native.describeRemoval);
 
   /// What the window lets go of before the data directory goes: whatever of
   /// it writes there. Set by the window as it comes up.
@@ -5490,6 +5505,16 @@ final class AppController extends ChangeNotifier {
 
   /// What the window takes back when the data stayed after it let go.
   void Function()? _localDataKept;
+
+  /// Answers «Quit» to the window's question of quitting, when one still
+  /// waits from before: the quit it belongs to would hold up the next one.
+  /// Set by the window as it comes up.
+  void Function()? answerQuitQuestion;
+
+  /// The windows whose typed text would be lost if saqlume quit now, by name:
+  /// a removal says them before the owner agrees, for its quit asks nothing.
+  /// Set by the window as it comes up.
+  Future<List<String>> Function()? unsentTexts;
 
   /// [letGo] is what the window does before its data goes to the Trash,
   /// [kept] what it does when the data stayed all the same.
@@ -5511,16 +5536,42 @@ final class AppController extends ChangeNotifier {
   /// The owner's word of 2026-11-01: the terminals close first, then the
   /// window.
   Future<bool> trashLocalDataAndQuit({List<String> extra = const []}) async {
-    if (!await _command(() => _native.checkLocalData(extra: extra))) {
-      return false;
-    }
-    await _letGoOfLocalData?.call();
-    if (!await trashLocalData(extra: extra)) {
-      _localDataKept?.call();
-      return false;
-    }
+    if (await takeLocalData(extra: extra) == null) return false;
     await _attempt(_native.quit);
     return true;
+  }
+
+  /// The data directory to the Trash, the window letting go of it first, as
+  /// [trashLocalDataAndQuit] does without the quit. What stayed of the
+  /// folders beside it, or null when the data itself did. The host refuses
+  /// while the helper is still answering: this comes after a shutdown.
+  /// [extra]: the helper's data folders its plan named, on Linux (task 431).
+  Future<List<String>?> takeLocalData({List<String> extra = const []}) async {
+    if (!await _command(() => _native.checkLocalData(extra: extra))) {
+      return null;
+    }
+    await _letGoOfLocalData?.call();
+    final stayed = await _attempt(() => _native.trashLocalData(extra: extra));
+    if (stayed == null) _localDataKept?.call();
+    return stayed;
+  }
+
+  /// The app itself to the Trash. False when it stayed, which the removal's
+  /// own window says rather than the page's banner: the app quits next.
+  Future<bool> trashApp() async {
+    try {
+      await _native.trashApp();
+      return true;
+    } on Exception {
+      return false;
+    }
+  }
+
+  /// The quit that ends a removal: the owner has said yes to it already, and
+  /// a «Cancel» would leave an app running that is in the Trash.
+  Future<void> quitAfterRemoval() async {
+    answerQuitQuestion?.call();
+    await _attempt(() => _native.quit(asked: true));
   }
 
   @override

@@ -60,7 +60,7 @@ notarize() {
     return 0
   fi
   echo "package_dmg: Apple did not accept $(basename "$1"): ${status:-no answer}, submission ${id:-unknown}" >&2
-  if [[ -n "${id}" && "${status}" == "Invalid" ]]; then
+  if [[ -n "${id}" && ( "${status}" == "Invalid" || "${status}" == "Rejected" ) ]]; then
     xcrun notarytool log "${id}" --keychain-profile "${SAQLUME_NOTARY_PROFILE}" >&2
   elif [[ -n "${answer}" ]]; then
     printf '%s\n' "${answer}" >&2

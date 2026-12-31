@@ -76,6 +76,11 @@ if [[ -e "$DESK/on-verify$2" ]]; then source "$DESK/on-verify$2"; fi
         'the log of one',
       ),
       (
+        'the app rejected by Apple',
+        () => desk.write('answer-app.zip', '{"id":"one","status":"Rejected"}'),
+        'the log of one',
+      ),
+      (
         'no word of Apple in time',
         () =>
             desk.write('answer-app.zip', '{"id":"one","status":"In Progress"}'),

@@ -15,9 +15,9 @@ extension SettingCatalog {
             kind: { _ in .integer(0...10) }, byDefault: { _ in .integer(3) }),
         SettingSpec(
             key: "signs.move",
-            brief: "whether the agents' signs are animated",
-            what: "Whether the agents' signs in Saqlume's window are animated: the little robots or cups that show "
-                + "what a session does.",
+            brief: "kept for now: the agents' signs stand still",
+            what: "Changes nothing in this version: the agents' signs in Saqlume's window, the little robots or cups "
+                + "that show what a session does, stand still, for a moving one drew the whole window anew.",
             unit: nil, applies: .atOnce,
             kind: { _ in .flag }, byDefault: { _ in .flag(true) }),
         SettingSpec(

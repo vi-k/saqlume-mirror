@@ -442,6 +442,54 @@ void main() {
     expect(drawn(tester), ['Item 3', 'Item 5', 'Item 9', 'Item 2']);
   });
 
+  testWidgets('the row of what is done stands as far from what is over it as '
+      'from what is under it, at the foot and in an epic', (tester) async {
+    groupsFolded = false;
+    views = HeldView.values;
+    for (final epic in [2, 5]) {
+      await show(
+        tester,
+        items: {
+          a: [item(3), item(epic, isEpic: true), item(6, epic: epic)],
+        },
+        archive: {
+          a: [
+            row(30, ago: const Duration(days: 2)),
+            row(31, ago: const Duration(days: 2), epic: epic),
+          ],
+        },
+      );
+      for (final _ in views) {
+        final last = epic == 5 ? 'an epic' : 'a task';
+        Rect plate(int number) => tester.getRect(
+          key('held-$number-${view == HeldView.line ? 'line' : 'plate'}'),
+        );
+        (double, double) room(Rect over, String fold, Rect under) {
+          final said = tester.getRect(
+            find.descendant(of: key(fold), matching: find.byType(Text)),
+          );
+          return (said.top - over.bottom, under.top - said.bottom);
+        }
+
+        expect(
+          room(
+            epic == 5 ? tester.getRect(key('held-5-section')) : plate(3),
+            'tracker-working-fold-done',
+            plate(30),
+          ),
+          (10, 10),
+          reason: '$view, after $last',
+        );
+        expect(room(plate(6), 'tracker-working-fold-closed-$epic', plate(31)), (
+          4,
+          4,
+        ), reason: '$view, in an epic');
+        await tester.tap(find.text('turn'));
+        await tester.pumpAndSettle();
+      }
+    }
+  });
+
   testWidgets('what is done stays with no term, and goes with one', (
     tester,
   ) async {

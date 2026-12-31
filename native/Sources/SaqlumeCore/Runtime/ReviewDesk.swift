@@ -437,6 +437,23 @@ actor ReviewDesk {
         if let identity = program.identity { commands.stop(identity) }
     }
 
+    /// saqlume is being removed: every program is stopped, and killed after
+    /// [grace], as the periodic tasks' commands are (`RoutineDesk.stopAll`).
+    /// Its folder may be on its way to the Trash, and it would spend the
+    /// owner's limits for a report nobody takes. The review itself goes on in
+    /// its task: a helper set up again starts its program anew.
+    func stopAll(grace: TimeInterval = 3) async {
+        var told: Set<ProcessIdentity> = []
+        for (key, program) in going {
+            stopping[key] = .gone
+            if let identity = program.identity { told.formUnion(commands.stop(identity, grace: grace)) }
+        }
+        let until = Date().addingTimeInterval(grace + 1)
+        while told.contains(where: commands.running), Date() < until {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     // MARK: - The session
 
     private func tell(project: String, number: Int, tracker: TrackerDesk) async {
