@@ -145,7 +145,7 @@ Widget _numberedRow(
               child: AgentMark(
                 sign,
                 key: ValueKey('held-${task.number}-band-sign'),
-                size: 11,
+                size: _signSize,
                 color: words,
               ),
             ),
@@ -154,7 +154,7 @@ Widget _numberedRow(
         maxLines: 1,
         style: style,
       ),
-      const SizedBox(width: 5),
+      const SizedBox(width: _signGap),
     ],
     SelectionContainer.disabled(
       child: _keyCut(
@@ -243,6 +243,10 @@ String heldWhole(HeldTask task) =>
 const _numberGap = 4.0;
 
 const _numberWeight = FontWeight.w700;
+
+/// The sign on a band before the number, and the room between them.
+const _signSize = 11.0;
+const _signGap = 5.0;
 
 /// The paint of a plate of [block] standing on what is drawn in [on]: an
 /// epic's section, a task's plate; none on the field's ground. Its block's
@@ -454,9 +458,13 @@ class HeldSection extends StatelessWidget {
 /// ([HeldSection]), on the board of the tab «In progress» and of the top of
 /// a session's Conversation (`TrackerBoard`).
 ///
-/// On its band its number and title; in the compact view its stage now, on
-/// no more than [HeldMeasures.stateShare] of the room, the title giving way
-/// first; [beside]; its state's pill; an epic's progress. Under the band in
+/// On its band its number and title; in the compact view and in the line its
+/// stage now, on no more than [HeldMeasures.stateShare] of the room, the
+/// title giving way first, but a release in the compact view all its stages
+/// as a task has them ([_CompactLine]): with no tasks under its band the two
+/// views were one, «в Компактно у выпуска показывать этапы клетками справа,
+/// как у задач» (the owner, 2026-12-31, task 659); [beside]; its state's
+/// pill; an epic's progress. Under the band in
 /// the full view its stages and what its session does now ([step]), then
 /// [rows]. A press on the band, and on the stages and the step under it,
 /// opens it; one with no [rows] opens by all of it. Between its tasks
@@ -480,7 +488,7 @@ class HeldItemSection extends StatelessWidget {
   final String? step;
   final List<Widget> rows;
 
-  /// Whether its stage now stands on the band in the compact view.
+  /// Whether its stages stand on the band in the compact view and the line.
   final bool stagesShown;
 
   @override
@@ -491,6 +499,17 @@ class HeldItemSection extends StatelessWidget {
     final colours = heldSectionColours(theme, paint);
     final stages = task.stages;
     final alone = rows.isEmpty;
+    final style = trackerPlateType(theme, HeldMeasures.bandTitleSize);
+    final sign = switch (task.kind) {
+      HeldKind.epic => AgentSign.peak,
+      HeldKind.release => AgentSign.tag,
+      HeldKind.task => null,
+    };
+    final cells =
+        view == HeldView.compact &&
+        task.kind == HeldKind.release &&
+        stagesShown &&
+        stages != null;
     return HeldSection(
       sectionKey: ValueKey('held-$n-section'),
       bandKey: ValueKey('held-$n-band'),
@@ -500,55 +519,63 @@ class HeldItemSection extends StatelessWidget {
       band: Row(
         children: [
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) => Row(
-                children: [
-                  Flexible(
-                    child: heldNumbered(
-                      task,
-                      style: trackerPlateType(
-                        theme,
-                        HeldMeasures.bandTitleSize,
-                      ),
-                      words: colours.words,
-                      text: colours.words,
-                      wraps: false,
-                      tipped: true,
-                      sign: switch (task.kind) {
-                        HeldKind.epic => AgentSign.peak,
-                        HeldKind.release => AgentSign.tag,
-                        HeldKind.task => null,
-                      },
-                    ),
-                  ),
-                  if (view != HeldView.full &&
-                      stagesShown &&
-                      stages != null) ...[
-                    const SizedBox(width: 6),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth:
-                            constraints.maxWidth * HeldMeasures.stateShare,
-                      ),
-                      child: SelectionContainer.disabled(
-                        child: heldReadStages(
-                          stages,
-                          keyed.stages,
-                          (_) => TrackerStageNow(
-                            key: ValueKey('held-$n-now'),
-                            cycle: stages.cycle,
-                            item: stages.item,
-                            paint: paint,
-                            plate: colours.band,
-                            calling: task.calling,
+            child: cells
+                ? _CompactLine(
+                    keyed,
+                    paint: paint,
+                    plate: colours.band,
+                    text: colours.words,
+                    review: null,
+                    style: style,
+                    sign: sign,
+                    // Orange, as a task's that waits, is pale on the band of
+                    // the light theme (1.6 to 1.9): the cell and the pill
+                    // call, the name is read.
+                    stageName: colours.words,
+                  )
+                : LayoutBuilder(
+                    builder: (context, constraints) => Row(
+                      children: [
+                        Flexible(
+                          child: heldNumbered(
+                            task,
+                            style: style,
+                            words: colours.words,
+                            text: colours.words,
+                            wraps: false,
+                            tipped: true,
+                            sign: sign,
                           ),
                         ),
-                      ),
+                        if (view != HeldView.full &&
+                            stagesShown &&
+                            stages != null) ...[
+                          const SizedBox(width: 6),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth:
+                                  constraints.maxWidth *
+                                  HeldMeasures.stateShare,
+                            ),
+                            child: SelectionContainer.disabled(
+                              child: heldReadStages(
+                                stages,
+                                keyed.stages,
+                                (_) => TrackerStageNow(
+                                  key: ValueKey('held-$n-now'),
+                                  cycle: stages.cycle,
+                                  item: stages.item,
+                                  paint: paint,
+                                  plate: colours.band,
+                                  calling: task.calling,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
-                  ],
-                ],
-              ),
-            ),
+                  ),
           ),
           for (final each in beside) ...[
             const SizedBox(width: 8),
@@ -883,10 +910,10 @@ class HeldTaskPlate extends StatelessWidget {
   }
 }
 
-/// What a task's plate says in the compact view between its sign and its
-/// pill, all in one line: «в задачах в режиме компактно можно обрезать
-/// название, чтобы всё было одной строкой» (the owner, 2026-12-25, task
-/// 500). Its number whole; its title; its stages as cells, the name of the
+/// What a task's plate, and a release's band, says in the compact view
+/// between its sign and its pill, all in one line: «в задачах в режиме
+/// компактно можно обрезать название, чтобы всё было одной строкой» (the
+/// owner, 2026-12-25, task 500). Its number whole; its title; its stages as cells, the name of the
 /// stage now after them, the review the app runs of it and its counts. The
 /// title gives way first, to an ellipsis, while the stages take no more
 /// than [stagesShare] of the line; then the words after the cells are cut.
@@ -900,11 +927,23 @@ class _CompactLine extends StatelessWidget {
     required this.plate,
     required this.text,
     required this.review,
+    this.style,
+    this.sign,
+    this.stageName,
   });
 
   final HeldKeyed keyed;
   final SectionPaint paint;
   final Color plate;
+
+  /// The type of the number and the title: a plate's without it.
+  final TextStyle? style;
+
+  /// The sign before the number, a band's ([heldNumbered]).
+  final AgentSign? sign;
+
+  /// The colour of the name of the stage now ([TrackerStageCells.nameColour]).
+  final Color? stageName;
 
   /// The colour of the title.
   final Color text;
@@ -922,7 +961,7 @@ class _CompactLine extends StatelessWidget {
     final task = keyed.task;
     final theme = Theme.of(context);
     final n = task.number;
-    final style = heldTitleStyle(theme);
+    final style = this.style ?? heldTitleStyle(theme);
     final stages = task.stages;
     final named = heldNumbered(
       task,
@@ -931,6 +970,7 @@ class _CompactLine extends StatelessWidget {
       text: text,
       wraps: false,
       tipped: true,
+      sign: sign,
     );
     if (stages == null) {
       return Align(alignment: Alignment.topLeft, child: named);
@@ -973,6 +1013,7 @@ class _CompactLine extends StatelessWidget {
                     keyPrefix: 'held-$n-cell',
                     reasons: reasons,
                     calling: task.calling,
+                    nameColour: stageName,
                     said: said,
                     tipped: true,
                   ),
@@ -1001,7 +1042,8 @@ class _CompactLine extends StatelessWidget {
       style: style.copyWith(fontWeight: _numberWeight),
     );
     final title = cutLineWidth(context, heldNamed(task), style: style);
-    final beside = width - number - _numberGap - gap;
+    final before = sign == null ? 0 : _signSize + _signGap;
+    final beside = width - before - number - _numberGap - gap;
     return math.max(
       0,
       math.min(

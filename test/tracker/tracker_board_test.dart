@@ -77,6 +77,7 @@ void main() {
   Map<String, Object?> item(
     int number, {
     bool isEpic = false,
+    bool isRelease = false,
     int? epic,
     Map<String, String> fields = const {},
   }) => {
@@ -85,11 +86,13 @@ void main() {
     'number': number,
     'folder': '$number-x',
     'is_epic': isEpic,
+    'is_release': isRelease,
+    if (isRelease) 'marked': true,
     'title': 'Item $number',
-    'status': isEpic ? null : 'working',
+    'status': isEpic || isRelease ? null : 'working',
     'order': number * 1024,
     'session': 'claude me',
-    'stage': ?(isEpic ? null : 'build'),
+    'stage': ?(isEpic || isRelease ? null : 'build'),
   };
 
   Map<String, Object?> row(
@@ -141,6 +144,7 @@ void main() {
     String? routine,
     Map<String, Object?>? run,
     bool asks = false,
+    bool releaseStages = false,
     double width = 900,
   }) async {
     if (archiveFails) {
@@ -185,7 +189,11 @@ void main() {
         'workflow': {
           'origin': 'standard',
           'problems': <Object?>[],
-          'cycles': {'task': cycle(), 'epic': cycle()},
+          'cycles': {
+            'task': cycle(),
+            'epic': cycle(),
+            if (releaseStages) 'release': cycle(),
+          },
           'types': [
             trackerTypeJson(
               'feature',
@@ -1033,5 +1041,49 @@ void main() {
       await tester.tap(text);
       expect(opened, ['a@$long']);
     });
+  });
+
+  // Task 659: a release its session leads, not begun yet, stands here alone:
+  // the page «In progress» has those that wait at a gate.
+  testWidgets('a release at none of its stages yet has their cells in the '
+      'compact view, and no name', (tester) async {
+    view = HeldView.compact;
+    await show(
+      tester,
+      items: {
+        a: [item(3, isRelease: true)],
+      },
+      releaseStages: true,
+    );
+    for (final stage in ['design', 'build']) {
+      final cell = tester.widget<Container>(key('held-3-cell-$stage'));
+      expect((cell.decoration! as BoxDecoration).color, isNull, reason: stage);
+    }
+    expect(key('held-3-cell-now'), findsNothing);
+  });
+
+  // Task 659: the stages of a release stand on its band as cells, and one
+  // whose project has no stages for releases has the band without them.
+  testWidgets('a release of no stages has its title and its state in the '
+      'middle of its band, in each view', (tester) async {
+    for (final each in views) {
+      view = each;
+      await show(
+        tester,
+        items: {
+          a: [item(3, isRelease: true)],
+        },
+      );
+      final band = tester.getRect(key('held-3-band'));
+      expect(key('held-3-cells'), findsNothing, reason: each.name);
+      expect(key('held-3-now'), findsNothing, reason: each.name);
+      for (final part in ['held-3', 'held-3-state']) {
+        expect(
+          tester.getRect(key(part)).center.dy,
+          moreOrLessEquals(band.center.dy, epsilon: 1),
+          reason: '${each.name} $part',
+        );
+      }
+    }
   });
 }

@@ -444,6 +444,7 @@ class TrackerStageCells extends StatelessWidget {
     this.reasons = const {},
     this.calling = false,
     this.nameStyle,
+    this.nameColour,
     this.said,
     this.tipped = false,
   });
@@ -460,6 +461,10 @@ class TrackerStageCells extends StatelessWidget {
   /// 12 points without it; a row of the panel gives its own smaller one,
   /// so that the row does not grow (task 245).
   final TextStyle? nameStyle;
+
+  /// The colour of that name: its cell's without it. A release's band gives
+  /// its words' own, which the calling colour is too pale on (task 659).
+  final Color? nameColour;
 
   /// What is said right after the name of the stage now, before its counts,
   /// as the review the app runs of it (task 500): in the colour of the
@@ -580,7 +585,7 @@ class TrackerStageCells extends StatelessWidget {
         TextSpan(
           text: now.name,
           style: named.copyWith(
-            color: inks.fillNow(calling: calling),
+            color: nameColour ?? inks.fillNow(calling: calling),
             fontWeight: FontWeight.w600,
           ),
         ),

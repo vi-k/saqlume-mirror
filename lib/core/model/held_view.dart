@@ -2,7 +2,8 @@
 /// (`TrackerBoard`, task 237), and an epic's on its tab and on the page of its
 /// project: [full], each task's stages as pills under its title, the epic's
 /// under its band; [compact], a task in one line, the stages as cells after
-/// its title, the epic in its band alone; [line], a task's number and its
+/// its title, the epic in its band alone, a release's stages as cells on its
+/// band (task 659); [line], a task's number and its
 /// stage now, one task after another in a line that wraps. The tabs of the
 /// views turn it (`HeldViewTabs`), in this order.
 ///

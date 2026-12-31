@@ -8,6 +8,13 @@ and this project uses
 
 ## [Unreleased]
 
+### Changed
+
+- **A release shows its stages in the compact view.** They stand as cells at
+  the right of its band, as a task's do, on a project's **In Progress** and
+  over a Conversation; before, **Compact** and **In a line** drew a release
+  the same.
+
 ## [0.6.0] - 2026-12-31
 
 ### Added

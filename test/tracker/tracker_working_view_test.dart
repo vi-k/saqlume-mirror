@@ -18,6 +18,7 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart';
 import 'package:saqlume/panel/blocks/agent_marks.dart';
+import 'package:saqlume/panel/blocks/agents_block.dart' show markCalling;
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_epic_tasks.dart';
@@ -42,7 +43,9 @@ const _epicCycle = [
 ];
 
 const _releaseCycle = [
+  {'id': 'changes', 'name': 'Changes', 'gate': false},
   {'id': 'compose', 'name': 'Compose', 'gate': true},
+  {'id': 'publish', 'name': 'Publish', 'gate': false},
 ];
 
 const _atGate = {'at_gate': 'compose'};
@@ -934,6 +937,133 @@ void main() {
         expect(mark.sign, sign, reason: '${view.name} $n');
       }
     }
+  });
+
+  group('a release (task 659)', () {
+    Finder key(String key) => find.byKey(ValueKey(key));
+    Map<String, Object?> release({String? title}) => item(
+      3,
+      isRelease: true,
+      stage: 'compose',
+      more: {
+        ..._atGate,
+        'entered': ['changes', 'compose'],
+        'title': ?title,
+      },
+    );
+
+    testAtNow('has its stages as cells in the compact view, and its stage '
+        'now alone in the line; an epic that alone in both', (tester) async {
+      for (final view in HeldView.values) {
+        page = page.copyWith(workingView: view);
+        await show(tester, items: [release(), item(10, isEpic: true)]);
+        final compact = view == HeldView.compact;
+        for (final stage in ['changes', 'compose', 'publish']) {
+          expect(
+            key('held-3-cell-$stage'),
+            compact ? findsOneWidget : findsNothing,
+            reason: '${view.name} $stage',
+          );
+        }
+        expect(
+          key('held-3-now'),
+          view == HeldView.line ? findsOneWidget : findsNothing,
+          reason: view.name,
+        );
+        expect(
+          key('held-10-now'),
+          view == HeldView.full ? findsNothing : findsOneWidget,
+          reason: view.name,
+        );
+        expect(key('held-10-cells'), findsNothing, reason: view.name);
+      }
+    });
+
+    testAtNow('has the cells right before its state, whatever its title, '
+        'on a band as high as before', (tester) async {
+      page = page.copyWith(workingView: HeldView.line);
+      await show(tester, items: [release()]);
+      final height = tester.getSize(key('held-3-band')).height;
+
+      page = page.copyWith(workingView: HeldView.compact);
+      for (final (title, width) in [
+        ('1.0', 900.0),
+        ('A release with a long name ' * 6, 900.0),
+        ('A release with a long name ' * 6, 360.0),
+      ]) {
+        await show(
+          tester,
+          items: [release(title: title)],
+          size: Size(width, 600),
+        );
+        final reason = '${title.length} at $width';
+        expect(tester.takeException(), isNull, reason: reason);
+        final band = tester.getRect(key('held-3-band'));
+        final cells = tester.getRect(key('held-3-cells'));
+        final state = tester.getRect(key('held-3-state'));
+        expect(band.height, height, reason: reason);
+        expect(state.left - cells.right, moreOrLessEquals(8), reason: reason);
+        expect(
+          tester.getRect(key('held-3')).right,
+          lessThanOrEqualTo(cells.left),
+          reason: reason,
+        );
+        expect(
+          tester.getRect(key('held-3-number')).width,
+          greaterThan(0),
+          reason: reason,
+        );
+      }
+    });
+
+    testAtNow('waiting, calls by the cell of its stage now, whose name keeps '
+        "the title's colour; a task's name calls too", (tester) async {
+      page = page.copyWith(workingView: HeldView.compact);
+      await show(
+        tester,
+        items: [
+          release(),
+          item(5, status: 'review', stage: 'design'),
+        ],
+      );
+      final calling = markCalling(Brightness.light);
+      Color? cell(String name) =>
+          (tester.widget<Container>(key(name)).decoration! as BoxDecoration)
+              .color;
+      Color? name(int n) {
+        final span =
+            tester.widget<Text>(key('held-$n-cell-now')).textSpan! as TextSpan;
+        return span.children!.first.style!.color;
+      }
+
+      expect(cell('held-3-cell-compose'), calling);
+      expect(name(3), tester.widget<Text>(key('held-3')).style!.color);
+      expect(name(3), isNot(calling));
+      expect(cell('held-5-cell-design'), calling);
+      expect(name(5), calling);
+    });
+
+    testAtNow('opens the card of a stage over its cell, and itself by a '
+        'press there', (tester) async {
+      page = page.copyWith(workingView: HeldView.compact);
+      await show(tester, items: [release()]);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(key('held-3-cell-changes')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(
+        tester.widget<TrackerStageCard>(find.byType(TrackerStageCard)).stage,
+        'changes',
+      );
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(key('held-3-cell-publish'));
+      await tester.pumpAndSettle();
+      expect(opened, [3]);
+    });
   });
 
   testAtNow('what the session does now stands in the full view alone', (
