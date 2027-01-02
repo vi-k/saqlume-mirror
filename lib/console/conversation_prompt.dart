@@ -14,7 +14,9 @@ import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/new_session_rules.dart' show launchedCodexRow, launchedRow;
 import '../markdown/md_glyphs.dart' show timeColour;
-import '../markdown/md_grid_view.dart' show MdGridChosen;
+import '../markdown/md_grid_view.dart' show MdGridChosen, QuotePlace;
+import '../marks/marked_picture.dart';
+import '../marks/marked_words.dart';
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/picture_intake.dart';
 import '../shared/undo_apart.dart';
@@ -38,6 +40,8 @@ import 'pasted_paths.dart';
 import 'prompt_drafts.dart';
 import 'prompt_pictures.dart';
 import 'prompt_rule.dart';
+import 'quoting.dart';
+import 'sent_prompts.dart' show isCommand;
 import 'ways_blocked.dart';
 
 /// What was written in History's own prompt and not sent, with where its
@@ -53,10 +57,26 @@ final conversationPromptDrafts = PromptDraftBook();
 /// it holds the same words.
 final _refusedAway = <String, _Refusal>{};
 
-/// A prompt refused: the [words] it left in the field, and whether the
-/// session [asks] something in its terminal instead of taking them (task
-/// 346).
-typedef _Refusal = ({String words, bool asks});
+/// A prompt refused: the [words] it left in the field, and [why].
+typedef _Refusal = ({String words, _Refused why});
+
+/// Why a prompt did not go.
+enum _Refused {
+  /// Its session did not take it, or never typed it.
+  session,
+
+  /// The session asks something in its terminal instead of taking it (task
+  /// 346).
+  asks,
+
+  /// The frames of its remarks could not be drawn: the picture is too large
+  /// with them, or was not written (task 647).
+  tooLarge,
+  unwritten;
+
+  static _Refused of(MarkRefusal refusal) =>
+      refusal == MarkRefusal.tooLarge ? tooLarge : unwritten;
+}
 
 /// All the owner sent [session] and it has not got yet, back where it was
 /// sent from: what the window holds a few seconds ([heldSends]) and what its
@@ -84,8 +104,11 @@ void wayBackToPrompt(
 }) => _backToDraft(
   conversationPromptDrafts.keyNow(promptDraftKey(session)),
   PromptDraft.atEnd(text.trimRight()),
-  refused: refused,
-  asks: asks,
+  refused: !refused
+      ? null
+      : asks
+      ? _Refused.asks
+      : _Refused.session,
 );
 
 /// [text] back in the prompt of the conversation whose draft goes by [key]
@@ -93,40 +116,45 @@ void wayBackToPrompt(
 void wordsBackToPrompt(String key, String text) => _backToDraft(
   conversationPromptDrafts.keyNow(key),
   PromptDraft.atEnd(text.trimRight()),
-  refused: false,
-  asks: false,
+  refused: null,
 );
 
 /// [sent] put before the draft of [key], where a field showing it hears it
-/// ([PromptDraftBook.listen]); said there as [refused] until it is written
-/// again ([_refusedAway]), the session asking something in its terminal
-/// with [asks].
-void _backToDraft(
-  String key,
-  PromptDraft sent, {
-  required bool refused,
-  required bool asks,
-}) {
+/// ([PromptDraftBook.listen]); said there as [refused], with one, until it is
+/// written again ([_refusedAway]).
+void _backToDraft(String key, PromptDraft sent, {required _Refused? refused}) {
   final book = conversationPromptDrafts;
   // The one the last run kept too: no field may have read it yet (the
   // review of task 572, round 1, finding 1).
-  final draft = book.find(key);
-  final images = List<String>.unmodifiable({...sent.images, ...?draft?.images});
-  final back = draft == null || draft.text.trim().isEmpty
+  final back = _sentBefore(sent, book.find(key));
+  if (refused != null) _refusedAway[key] = (words: back.text, why: refused);
+  book.put(key, back);
+}
+
+/// [sent] before what is written since, [draft]: as it was, its cursor
+/// where it stood, where no words are; the cursor after both else. The
+/// pictures and the frames of both either way.
+PromptDraft _sentBefore(PromptDraft sent, PromptDraft? draft) {
+  if (draft == null) return sent;
+  final joined = sent.words.before(draft.words, _wordsBefore);
+  return draft.text.trim().isEmpty
       ? PromptDraft(
           sent.text,
           base: sent.base,
           extent: sent.extent,
-          images: images,
+          images: joined.images,
+          marked: joined.marked,
         )
-      : PromptDraft.atEnd(_wordsBefore(sent, draft.text), images: images);
-  if (refused) _refusedAway[key] = (words: back.text, asks: asks);
-  book.put(key, back);
+      : PromptDraft.atEnd(
+          joined.text,
+          images: joined.images,
+          marked: joined.marked,
+        );
 }
 
 /// [sent]'s words, then [written] under them; either alone.
-String _wordsBefore(PromptDraft sent, String written) =>
-    switch ((sent.text.trim(), written.trim())) {
+String _wordsBefore(String sent, String written) =>
+    switch ((sent.trim(), written.trim())) {
       (final text, '') => text,
       ('', final written) => written,
       (final text, final written) => '$text\n$written',
@@ -238,25 +266,34 @@ bool _woke(AgentSession was, AgentSession row) =>
 /// [first]'s words, then [then]'s, the cursor after them; either alone
 /// where the other is none or the same words, with its own cursor. The
 /// pictures of both, [first]'s first, each once, whatever the words: two
-/// drafts of the same words, or of none, keep the pictures of both.
+/// drafts of the same words, or of none, keep the pictures of both. Their
+/// frames are numbered on, [then]'s after [first]'s; drafts of the same words
+/// have the same lines, and one's frames go with them.
 PromptDraft? _joinedDrafts(PromptDraft? first, PromptDraft? then) {
   if (first == null) return then;
   if (then == null) return first;
-  final images = List<String>.unmodifiable({...first.images, ...then.images});
   if (then.text == first.text) {
     return PromptDraft(
       then.text,
       base: then.base,
       extent: then.extent,
-      images: images,
+      images: List.unmodifiable({...first.images, ...then.images}),
+      marked: then.marked.isEmpty ? first.marked : then.marked,
     );
   }
-  final text = switch ((first.text.trim(), then.text.trim())) {
-    ('', _) => then.text,
-    (_, '') => first.text,
-    _ => '${first.text.trimRight()}\n${then.text}',
-  };
-  return PromptDraft.atEnd(text, images: images);
+  final joined = first.words.before(
+    then.words,
+    (first, then) => switch ((first.trim(), then.trim())) {
+      ('', _) => then,
+      (_, '') => first,
+      _ => '${first.trimRight()}\n$then',
+    },
+  );
+  return PromptDraft.atEnd(
+    joined.text,
+    images: joined.images,
+    marked: joined.marked,
+  );
 }
 
 /// The pictures a prompt of History's takes at most: as many as a comment
@@ -423,6 +460,10 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// copies, the first first.
   List<String> _images = const [];
 
+  /// Those of them remarks were made on, and those whose remarks were wiped
+  /// ([PromptDraft.marked]).
+  List<MarkedPicture> _marked = const [];
+
   /// The pictures' sizes, read from their files once.
   final _sizes = TrackerPictureSizes();
 
@@ -456,7 +497,26 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// [draft]'s value for the field, its pictures taken as the field's.
   TextEditingValue _took(PromptDraft? draft) {
     _images = draft?.images ?? const [];
+    _marked = draft?.marked ?? const [];
     return _valueOf(draft);
+  }
+
+  /// The remarks of the prompts' drafts; none without a disk for them, in
+  /// tests.
+  MarkedDrafts<String>? get _marks => switch (widget.drafts) {
+    final drafts? => promptMarksIn(
+      conversationPromptDrafts,
+      drafts,
+      most: promptMostPictures,
+    ),
+    null => null,
+  };
+
+  /// Draws the frames anew where the words have other lines than they show:
+  /// one wiped or come back, or the window quit before they were drawn.
+  void _drawMarks() {
+    if (_marked.isEmpty || !_held.words.isStale) return;
+    unawaited(_marks?.refresh(_keptBy));
   }
 
   /// The key [_heard] listens to: [_draftKey] as the field last took it.
@@ -464,6 +524,15 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
 
   /// What the draft of the session shown goes by ([promptDraftKey]).
   String get _draftKey => promptDraftKey(widget.session);
+
+  /// What the field's draft is kept by. A launch's row the window has
+  /// carried on to the helper's row of it ([carryLaunchPrompt]) and the
+  /// field not yet shown it: what is typed meanwhile goes on there, not
+  /// twice (the second review of task 384, finding 1). A launch's key is
+  /// never moved by a field, so the way is the window's alone.
+  String get _keptBy => widget.session.state == AgentSessionState.launching
+      ? conversationPromptDrafts.keyNow(_draftKey)
+      : _draftKey;
 
   /// The draft by [key]: this run's, else the one the last kept on disk.
   PromptDraft? _draftOf(String key) {
@@ -523,9 +592,11 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   static final _processUser = RegExp(r'^process-[a-z]+-(\d+)-');
 
   /// What the field shows of [draft]: its text, and the cursor where it
-  /// stood.
+  /// stood. With none a cursor too: Command-Z goes back to what the field
+  /// held with one alone ([UndoApart]), and a quote may come before the keys
+  /// ever do.
   static TextEditingValue _valueOf(PromptDraft? draft) => draft == null
-      ? TextEditingValue.empty
+      ? const TextEditingValue(selection: TextSelection.collapsed(offset: 0))
       : TextEditingValue(
           text: draft.text,
           selection: TextSelection(
@@ -544,8 +615,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
             base: selection.baseOffset,
             extent: selection.extentOffset,
             images: _images,
+            marked: _marked,
           )
-        : PromptDraft.atEnd(value.text, images: _images);
+        : PromptDraft.atEnd(value.text, images: _images, marked: _marked);
   }
 
   /// What the field held as its prompt was refused or came back: the
@@ -558,12 +630,15 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     _text.addListener(_keep);
     conversationPromptDrafts.listen(_listened = _draftKey, _heard);
     widget.typing?._type = _insert;
-    chosenWays.offerPut(widget.session.id, _putWords);
+    chosenWays
+      ..offerPut(widget.session.id, _putWords)
+      ..offerQuotes(widget.session.id, _quotePlace);
     if (!widget.holds) _offer();
     _tellWrittenSoon();
     widget.chosen?.addListener(_letChoiceGo);
     _refused = _refusalAway();
     _tellRestored();
+    _drawMarks();
     WidgetsBinding.instance.addPostFrameCallback((_) => _takeTyping());
   }
 
@@ -608,9 +683,15 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   void _heard(Object? by) {
     if (identical(by, this) || !mounted) return;
     final draft = conversationPromptDrafts[_draftKey];
-    setState(() => _images = draft?.images ?? const []);
-    _restore(_valueOf(draft));
+    final value = _took(draft);
+    setState(() {});
+    // The pictures alone, as a frame is drawn: what an input method composes
+    // in the same words goes on.
+    if (value.text != _text.text || value.selection != _text.selection) {
+      _restore(value);
+    }
     _tellWritten();
+    _drawMarks();
     if (_refusalAway() case final refusal?) {
       setState(() => _refused = refusal);
     }
@@ -657,7 +738,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     if (old.session.id != id) {
       chosenWays
         ..withdrawPut(old.session.id, _putWords)
-        ..offerPut(id, _putWords);
+        ..offerPut(id, _putWords)
+        ..withdrawQuotes(old.session.id, _quotePlace)
+        ..offerQuotes(id, _quotePlace);
     }
     if (old.session.id != id || old.holds != widget.holds) {
       chosenWays.withdraw(old.session.id, _take);
@@ -681,6 +764,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
       // введённый текст исчез» (the owner, 2026-12-16).
       if (was != _draftKey) {
         _restore(_took(_draftFor(widget.session, from: was)));
+        _drawMarks();
       }
       return;
     }
@@ -689,6 +773,7 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     // The same conversation in another process is written on as it was.
     if (was != _draftKey) _history++;
     _restore(_took(_draftFor(widget.session)));
+    _drawMarks();
     _refused = _refusalAway();
   }
 
@@ -722,7 +807,8 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     if (widget.typing?._type == _insert) widget.typing?._type = null;
     chosenWays
       ..withdraw(widget.session.id, _take)
-      ..withdrawPut(widget.session.id, _putWords);
+      ..withdrawPut(widget.session.id, _putWords)
+      ..withdrawQuotes(widget.session.id, _quotePlace);
     // No offer stays to make them smaller.
     _tooLarge = false;
     _text.dispose();
@@ -734,16 +820,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// pictures, the refusal goes.
   void _keep() {
     final text = _text.text;
-    // A launch's row the window has carried on to the helper's row of it
-    // ([carryLaunchPrompt]) and the field not yet shown it: what is typed
-    // meanwhile goes on there, not twice (the second review of task 384,
-    // finding 1). A launch's key is never moved by a field, so the way is
-    // the window's alone.
-    final key = widget.session.state == AgentSessionState.launching
-        ? conversationPromptDrafts.keyNow(_draftKey)
-        : _draftKey;
-    conversationPromptDrafts.put(key, _held, by: this);
+    conversationPromptDrafts.put(_keptBy, _held, by: this);
     _tellWritten();
+    _drawMarks();
     final empty = text.isEmpty && _images.isEmpty;
     if (_refused case final refused? when refused.words != text || empty) {
       setState(() => _refused = null);
@@ -822,6 +901,23 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     }
     _append(text);
     return WordsPut.taken;
+  }
+
+  /// Where a quote of the page goes ([ChosenWays.offerQuotes]): not into a
+  /// command, which runs all that stands under it, `>` a file to a shell.
+  QuotePlace _quotePlace() => QuotePlace(isCommand(_text.text) ? null : _quote);
+
+  /// [quote] after what is written, the cursor on the line under it. The
+  /// keys come to the field, or stay with the card it is hidden under.
+  void _quote(String quote) {
+    final joined = quotedInto(_text.text, quote);
+    _put(
+      TextEditingValue(
+        text: joined,
+        selection: TextSelection.collapsed(offset: joined.length),
+      ),
+    );
+    if (!widget.holds) widget.focusNode.requestFocus();
   }
 
   /// [text] on a line of its own after what is written, the cursor and the
@@ -1041,17 +1137,27 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   }
 
   /// [path], a picture waiting, let go by its ×: its copy goes at the next
-  /// sweep, unless a draft still holds it.
+  /// sweep, unless a draft still holds it. The lines of the remarks on it
+  /// go with it, the owner's words under them stay.
   void _letGo(String path) {
+    final left = _held.words.without(path);
     setState(() {
-      _images = [
-        for (final image in _images)
-          if (image != path) image,
-      ];
+      _images = left.images;
+      _marked = left.marked;
       _forgetRefusals();
     });
     PromptPictures.letGo([path]);
-    _keep();
+    if (left.text != _text.text) {
+      // Told to the book as the words change.
+      _put(
+        TextEditingValue(
+          text: left.text,
+          selection: TextSelection.collapsed(offset: left.text.length),
+        ),
+      );
+    } else {
+      _keep();
+    }
   }
 
   /// What is written, and the pictures before it, to the session's
@@ -1061,6 +1167,10 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// ([ChosenWays.bindPrompt]) — after a change of session too (task 258).
   /// Left in the field where no console takes it, and back in it where the
   /// console refuses it at its time or never types it.
+  ///
+  /// Sent while the frames of its remarks are not drawn as the words say, it
+  /// waits for that in the book, its words and session its own by then: the
+  /// field is one for all the sessions. Not drawn, it comes back too.
   void _send() {
     final text = _text.text.trim();
     final images = _images;
@@ -1076,15 +1186,21 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
     final id = widget.session.id;
     final deliver = chosenWays.bindPrompt(id);
     if (deliver == null) {
-      setState(() => _refused = (words: _text.text, asks: false));
+      setState(() => _refused = (words: _text.text, why: _Refused.session));
       return;
     }
     final asks = chosenWays.bindAsks(id);
     final key = _draftKey;
-    final was = _held;
+    // As it goes back: its pictures as they were drawn for the sending.
+    var was = _held;
+    final marks = was.words.isStale ? _marks : null;
+    // Out of every draft until it is typed or back: kept a day from now.
+    PromptPictures.sent([for (final picture in was.marked) picture.clean]);
+    _Refused? undrawn;
     final ways = chosenWays.sent(id);
     setState(() {
       _images = const [];
+      _marked = const [];
       _forgetRefusals();
     });
     _text.clear();
@@ -1096,12 +1212,17 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
         kind: HeldKind.prompt,
         text: text,
         images: images,
+        drawing: marks != null,
         busy: chosenWays.bindBusy(id),
         untyped: chosenWays.bindUntyped(id),
         go: () {
           void refused() {
             chosenWays.put(id, ways);
-            _back(key, was, refused: true, asks: asks?.call() ?? false);
+            _back(
+              key,
+              was,
+              refused: asks?.call() ?? false ? _Refused.asks : _Refused.session,
+            );
           }
 
           void takenBack() {
@@ -1111,23 +1232,35 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
 
           if (deliver(
             text,
-            images: images,
+            images: send.images,
             onDropped: refused,
             onTakenBack: takenBack,
             turn: send.turn,
           )) {
             // Kept a day from now: codex reads the file as it sends its
             // turn.
-            PromptPictures.sent(images);
+            PromptPictures.sent(send.images);
           } else {
             refused();
           }
         },
         back: () {
           chosenWays.put(id, ways);
-          _back(key, was);
+          _back(key, was, refused: undrawn);
         },
       ),
+    );
+    if (marks == null) return;
+    unawaited(
+      marks.settle(was.words).then((settled) {
+        was = was.withWords(settled.words);
+        if (settled.refusal case final refusal?) {
+          undrawn = _Refused.of(refusal);
+          heldSends.giveBack(send);
+        } else {
+          heldSends.drawn(send, settled.words.images);
+        }
+      }),
     );
   }
 
@@ -1138,36 +1271,22 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   /// ([PromptDraftBook.listen]). Into a field that is empty it comes as it
   /// was, its cursor where it stood, and the keys go to it.
   ///
-  /// [refused]: the console refused it or never typed it, said over the
-  /// field until it is written again — by a field built again for [key]
-  /// too ([_refusedAway]). Taken back by Esc, it says nothing. [asks]: it
-  /// refused for a question standing in its terminal, and that is said.
-  void _back(
-    String key,
-    PromptDraft sent, {
-    bool refused = false,
-    bool asks = false,
-  }) {
+  /// [refused]: why it did not go, said over the field until it is written
+  /// again — by a field built again for [key] too ([_refusedAway]). Taken
+  /// back by Esc, it says nothing.
+  void _back(String key, PromptDraft sent, {_Refused? refused}) {
     // Sent from a launch's row, it comes back to the helper's row of it
     // ([carryLaunchPrompt]).
     key = conversationPromptDrafts.keyNow(key);
     if (!mounted || _draftKey != key) {
-      return _backToDraft(key, sent, refused: refused, asks: asks);
+      return _backToDraft(key, sent, refused: refused);
     }
-    final empty = _text.text.trim().isEmpty;
-    final back = empty ? sent.text : _wordsBefore(sent, _text.text);
-    setState(() => _images = List.unmodifiable({...sent.images, ..._images}));
-    _put(
-      empty
-          ? _valueOf(sent)
-          : TextEditingValue(
-              text: back,
-              selection: TextSelection.collapsed(offset: back.length),
-            ),
-    );
+    final back = _sentBefore(sent, _held);
+    setState(() => _took(back));
+    _put(_valueOf(back));
     _keep();
-    if (refused) {
-      setState(() => _refused = (words: back, asks: asks));
+    if (refused != null) {
+      setState(() => _refused = (words: back.text, why: refused));
     } else {
       widget.focusNode.requestFocus();
     }
@@ -1389,9 +1508,12 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
           Padding(
             padding: EdgeInsets.only(left: lead),
             child: Text(
-              refused.asks
-                  ? words.conversationPromptAsks
-                  : words.conversationPromptRefused,
+              switch (refused.why) {
+                _Refused.session => words.conversationPromptRefused,
+                _Refused.asks => words.conversationPromptAsks,
+                _Refused.tooLarge => words.conversationPromptImageTooLarge,
+                _Refused.unwritten => words.pictureUnwritten,
+              },
               key: const ValueKey('conversation-prompt-refused'),
               style: type.copyWith(color: console.red),
               strutStyle: grid.strut,

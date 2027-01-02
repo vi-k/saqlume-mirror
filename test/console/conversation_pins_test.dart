@@ -338,6 +338,16 @@ void main() {
       expect(words(said, width: 100).timeOf(0), isEmpty);
     });
 
+    // Task 646: a prompt often starts with what it answers.
+    test('a prompt is named by its own words, not by its quote', () {
+      for (final (text, shown) in [
+        ('> раз\n> два\n\nпочини это', 'почини это'),
+        ('> раз', '│ раз'),
+      ]) {
+        expect(words(talk([(prompt, text)])).wordsOf(0).text, shown);
+      }
+    });
+
     test('a prompt of pictures alone is named', () {
       final said = [
         ConversationEntry(

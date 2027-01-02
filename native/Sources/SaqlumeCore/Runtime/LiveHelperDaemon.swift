@@ -344,6 +344,8 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
     let limitsProbe: (any LimitsAsking)?
     /// Whether an agent's server answers (task 642).
     let resumeServers: any ResumeServerAsking
+    /// Claude Code's notes of the limit in the conversations (task 666).
+    let claudeLimitNotes: any ClaudeLimitNoteReading
 
     /// Whether the window starts commands as itself: the Mac's does, Linux's
     /// does not (task 111). Named here so a case of the run routes checks
@@ -520,6 +522,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         reviewCommands: (any ReviewCommandPort)? = nil,
         limitsProbe: (any LimitsAsking)? = nil,
         resumeServers: any ResumeServerAsking = ResumeServerProbe(),
+        claudeLimitNotes: any ClaudeLimitNoteReading = DarwinClaudeLimitNotes(),
         windowStartsRuns: Bool = !LiveHelperDaemon.isLinux,
         ownerChoosesCaptures: Bool = LiveHelperDaemon.isLinux
     ) {
@@ -596,6 +599,7 @@ struct LiveHelperDaemonDependencies: @unchecked Sendable {
         self.reviewCommands = reviewCommands
         self.limitsProbe = limitsProbe
         self.resumeServers = resumeServers
+        self.claudeLimitNotes = claudeLimitNotes
         self.windowStartsRuns = windowStartsRuns
         self.ownerChoosesCaptures = ownerChoosesCaptures
     }

@@ -34,9 +34,11 @@ import '../highlight/code_tones.dart' show codeLanguageOfPath;
 import '../highlight/tla_symbols.dart' show codeHasSymbols;
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart';
+import '../marks/mark_mode.dart';
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/compact_block.dart';
+import '../shared/button_shape.dart';
 import '../shared/window_measure.dart';
 import '../tracker/tracker_book.dart';
 import '../tracker/tracker_item_block.dart';
@@ -116,6 +118,7 @@ class FileTabsBar extends StatelessWidget {
     this.relativeOf,
     this.home,
     required this.onLook,
+    this.marks,
     this.changes,
     this.reveals,
   });
@@ -195,6 +198,11 @@ class FileTabsBar extends StatelessWidget {
   /// A press on the switch of the file shown: «Исходник», «Текст» or
   /// «Изменения».
   final ValueChanged<MdLook> onLook;
+
+  /// The remarks on the places of the file shown (task 647), turned on and
+  /// off by a button before its looks; null, and no button, where it takes
+  /// none.
+  final MarkMode? marks;
 
   /// Whether the file shown has changes since its last commit, and if so
   /// whether they are shown ([MdLook.changes]): null when it has none.
@@ -428,7 +436,7 @@ class FileTabsBar extends StatelessWidget {
     );
     // The whole width, the tabs from its left edge: the owner's word of
     // 2026-11-10 «табы прижми влево».
-    Widget row(double? longest, {bool tight = false}) {
+    Widget row(double? longest, {bool tight = false, bool signed = false}) {
       // A page's tab cut says its whole name in a tooltip.
       Widget named(String label, Widget tab) =>
           longest == null ? tab : Tooltip(message: label, child: tab);
@@ -486,6 +494,8 @@ class FileTabsBar extends StatelessWidget {
           // файлов». A text file with changes since its last commit has
           // the look of them too, last (task 27). An html file's are its
           // page, as a browser draws it, and its source (task 394).
+          if (marks case final marks?)
+            _MarksButton(marks: marks, file: shown, signed: signed),
           if (looks.isNotEmpty)
             const SizedBox(
               key: ValueKey('file-tabs-look-apart'),
@@ -509,15 +519,25 @@ class FileTabsBar extends StatelessWidget {
       color: scheme.surfaceContainer,
       child: LayoutBuilder(
         builder: (context, box) {
-          final free = _freeOf(context, box.maxWidth, [
-            for (final each in looks) each.label,
-          ]);
+          final labels = [for (final each in looks) each.label];
+          double left({required bool signed}) => _freeOf(
+            context,
+            box.maxWidth,
+            labels,
+            marks: marks == null
+                ? 0
+                : _MarksButton.widthOf(context, signed: signed),
+          );
+          // The button of the remarks is its sign where its words would take
+          // the room the other tabs are read in.
+          final signed = marks != null && left(signed: false) < _readable;
+          final free = left(signed: signed);
           final (:longest, :tight) = _pinned(
             context,
             free,
-            looked: looks.isNotEmpty,
+            looked: looks.isNotEmpty || marks != null,
           );
-          return row(longest, tight: tight);
+          return row(longest, tight: tight, signed: signed);
         },
       ),
     );
@@ -581,6 +601,13 @@ class FileTabsBar extends StatelessWidget {
     );
   }
 
+  /// The room the tabs that do not scroll and those that do are read in, the
+  /// names of the first cut to their least.
+  double get _readable {
+    final pinned = 1 + pages.length + (conversation ? 1 : 0);
+    return pinned * (FileTabsBar.leastWords + _Tab.padding * 2) + _stripLeast;
+  }
+
   /// Whether the tabs of the views stand in the bar: not under a file.
   bool get _viewsShown => pageAction != null && tabs.shown == null;
 
@@ -593,11 +620,17 @@ class FileTabsBar extends StatelessWidget {
   double get _stripLeast =>
       tabs.files.isEmpty ? 0 : FileTabsBar.apart + FileTabsBar.least;
 
-  /// What a bar [width] wide has without the [looks] of the file shown.
-  double _freeOf(BuildContext context, double width, List<String> looks) {
-    if (looks.isEmpty) return width;
+  /// What a bar [width] wide has without the [looks] of the file shown and
+  /// the button of its remarks, [marks] wide.
+  double _freeOf(
+    BuildContext context,
+    double width,
+    List<String> looks, {
+    required double marks,
+  }) {
+    if (looks.isEmpty) return width - marks;
     final measure = _measurer(context);
-    var free = width - FileTabsBar.apart;
+    var free = width - marks - FileTabsBar.apart;
     for (final label in looks) {
       free -= measure(label) + _Tab.padding * 2;
     }
@@ -1377,6 +1410,93 @@ Widget _close(AppLocalizations words, Act action, VoidCallback onPressed) =>
         onPressed: onPressed,
       ),
     );
+
+/// The button that turns the remarks on the places of a file on and off:
+/// filled while they are on.
+class _MarksButton extends StatelessWidget {
+  const _MarksButton({
+    required this.marks,
+    required this.file,
+    required this.signed,
+  });
+
+  final MarkMode marks;
+  final String? file;
+
+  /// Whether it is its sign alone, for want of room for its words.
+  final bool signed;
+
+  static const _padding = 8.0;
+  static const _sign = 14.0;
+
+  /// The room it takes, its words or its sign.
+  static double widthOf(BuildContext context, {required bool signed}) =>
+      (signed
+          ? WindowMeasure.of(context)(_sign)
+          : _measurer(context)(AppLocalizations.of(context)!.markMode)) +
+      _padding * 2 +
+      FileTabsBar.apart * 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return ListenableBuilder(
+      listenable: marks,
+      builder: (context, _) {
+        final colour = marks.on ? scheme.onPrimary : scheme.onSurfaceVariant;
+        return Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: FileTabsBar.apart,
+            vertical: 2,
+          ),
+          child: Tooltip(
+            message: keysAreLinux ? words.markModeTipLinux : words.markModeTip,
+            child: Material(
+              color: marks.on ? scheme.primary : Colors.transparent,
+              shape: buttonShape,
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey('file-marks'),
+                customBorder: buttonShape,
+                canRequestFocus: false,
+                onTap: () {
+                  act(Act(OwnerAction.tabMarks, on: !marks.on, file: file));
+                  marks.toggle();
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: _padding),
+                  child: Center(
+                    widthFactor: 1,
+                    child: signed
+                        ? Semantics(
+                            label: words.markMode,
+                            child: AgentMark(
+                              AgentSign.comment,
+                              size: WindowMeasure.of(context)(_sign),
+                              color: colour,
+                            ),
+                          )
+                        : Text(
+                            words.markMode,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              height: 1,
+                              color: colour,
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
 
 /// A tab of the bar: the one shown on the console's own ground.
 class _Tab extends StatelessWidget {

@@ -19,6 +19,19 @@ void main() {
     expect(chosen == chosen.copyWith(awayReturn: AwayReturn.ask), isFalse);
   });
 
+  test('on what a session defers is read softly (task 665)', () {
+    Settings read(Object? policy) =>
+        Settings.fromJson({'sleep_mode': 'off', 'defer_policy': ?policy});
+    expect(read(null).deferPolicy, TrackerDeferPolicy.itself);
+    expect(read('a_later_build').deferPolicy, TrackerDeferPolicy.itself);
+    final chosen = read('word');
+    expect(chosen.deferPolicy, TrackerDeferPolicy.word);
+    expect(
+      chosen == chosen.copyWith(deferPolicy: TrackerDeferPolicy.order),
+      isFalse,
+    );
+  });
+
   test('both policies are read as the helper writes them', () {
     final settings = Settings.fromJson(const {
       'sleep_mode': 'off',

@@ -14,6 +14,7 @@ import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/right_fold.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/where_it_stands.dart';
 import '../support/window_app.dart';
 
 /// When the window has the commands of other programs' queues asked (task

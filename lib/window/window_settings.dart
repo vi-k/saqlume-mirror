@@ -159,6 +159,13 @@ final class WindowSetting {
         layout.withSessionHeading(layout.sessionHeading.withExactTimes(on)),
   );
 
+  static final limitPace = _flag(
+    'status_bar.limit_pace',
+    (layout) => layout.sessionHeading.limitPace,
+    (layout, on) =>
+        layout.withSessionHeading(layout.sessionHeading.withLimitPace(on)),
+  );
+
   /// `1 processor memory`, `-4 none none`: the row's number, which it carries
   /// wherever it stands, its charts, and `-` before a hidden one.
   static final chartRows = _list(
@@ -213,6 +220,7 @@ final class WindowSetting {
     statusItems,
     hiddenAccounts,
     exactTimes,
+    limitPace,
   ];
 
   static final all = [

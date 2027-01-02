@@ -13,6 +13,7 @@ import '../shared/path_cut_text.dart';
 import '../shared/saqlume_rule.dart';
 import '../shared/sign_beside.dart';
 import '../shared/window_measure.dart';
+import '../window/panel_tab.dart' show PanelTab;
 import 'block_arrangement.dart';
 import 'block_carry.dart';
 import 'block_colour.dart';
@@ -1939,6 +1940,7 @@ class CompactBlock extends StatelessWidget {
                   ? defaultSectionPaint
                   : blockPaint(context, fold.kind),
               fit,
+              from: BlockTab.of(context),
               // The ground of the block, its heading as wide.
               wide: constraints.maxWidth >= _tallBesideName,
             ),
@@ -2011,6 +2013,7 @@ class CompactBlock extends StatelessWidget {
     BlockFold? fold,
     SectionPaint paint,
     FitSlot? fit, {
+    required PanelTab? from,
     required bool wide,
   }) {
     final titleStyle = quieted(
@@ -2085,6 +2088,7 @@ class CompactBlock extends StatelessWidget {
             key: ValueKey('block-carry-${kind.name}'),
             data: CarriedBlock(
               kind,
+              from: from,
               placed: look(elevation: 0, side: padding.left - _frameGap),
             ),
             heading: heading,
@@ -2251,6 +2255,15 @@ class CompactBlock extends StatelessWidget {
     );
   }
 
+  /// [heading], whose right press opens nothing: the menu of the panel under it
+  /// is for the rest of the panel. The owner on 2027-01-02: «правая кнопка
+  /// на заголовке блоков не должна открывать меню».
+  static Widget _noRightPress(Widget heading) => GestureDetector(
+    excludeFromSemantics: true,
+    onSecondaryTap: () {},
+    child: heading,
+  );
+
   /// The [body] and the [rows] under the heading, and the [tail] under them:
   /// in a side, in one window as tall as the side gives them ([FitRows]).
   /// Out of a side, as they are.
@@ -2324,54 +2337,59 @@ class CompactBlock extends StatelessWidget {
     // heading, or on a side too narrow for one more, on the block's own.
     final sign = fold.sign;
     final onSign = !wide && sign != null;
-    Widget heading(MouseCursor? cursor, {required bool tallButton}) => InkWell(
-      key: const ValueKey('block-heading'),
-      onTap: press,
-      mouseCursor: cursor,
-      child: Container(
-        // The band's whole height, so the ink of a press reaches its top
-        // edge: a point under it before, the owner's word of 2026-11-09,
-        // «почему ripple effect ниже на 1pt верхней кромки блоков?». The
-        // words stand where they stood, a point in.
-        height: measure(_sectionHeadingHeight) + 2,
-        padding: EdgeInsets.symmetric(horizontal: inset, vertical: 1),
-        child: Row(
-          children: [
-            // The block's own sign, where a section's folder stands.
-            if (sign != null) ...[
-              SizedBox(
-                width: measure(_markWidth),
-                child: tallButton && onSign
-                    ? _TallButton(fold: fold, color: named?.color, width: 16)
-                    : AgentMark(
-                        sign,
-                        key: const ValueKey('block-sign'),
-                        color: named?.color,
-                        size: _blockSignSize,
-                      ),
+    Widget heading(
+      MouseCursor? cursor, {
+      required bool tallButton,
+    }) => _noRightPress(
+      InkWell(
+        key: const ValueKey('block-heading'),
+        onTap: press,
+        mouseCursor: cursor,
+        child: Container(
+          // The band's whole height, so the ink of a press reaches its top
+          // edge: a point under it before, the owner's word of 2026-11-09,
+          // «почему ripple effect ниже на 1pt верхней кромки блоков?». The
+          // words stand where they stood, a point in.
+          height: measure(_sectionHeadingHeight) + 2,
+          padding: EdgeInsets.symmetric(horizontal: inset, vertical: 1),
+          child: Row(
+            children: [
+              // The block's own sign, where a section's folder stands.
+              if (sign != null) ...[
+                SizedBox(
+                  width: measure(_markWidth),
+                  child: tallButton && onSign
+                      ? _TallButton(fold: fold, color: named?.color, width: 16)
+                      : AgentMark(
+                          sign,
+                          key: const ValueKey('block-sign'),
+                          color: named?.color,
+                          size: _blockSignSize,
+                        ),
+                ),
+                const SizedBox(width: _markGap),
+              ],
+              Expanded(child: _titleWords(named)),
+              // Before the block's own signs: they stand where they stood, and
+              // the name gives the room.
+              if (tallButton && !onSign)
+                _TallButton(fold: fold, color: named?.color),
+              if (titleAction case final action?)
+                HeadingWords(color: named?.color, child: action),
+              // A press of its own, so that it folds where the heading opens a
+              // section.
+              PlainPress(
+                key: const ValueKey('block-fold'),
+                act: null,
+                onPressed: fold.turn,
+                child: BlockFoldMark(
+                  folded: folded,
+                  color: named?.color,
+                  centred: true,
+                ),
               ),
-              const SizedBox(width: _markGap),
             ],
-            Expanded(child: _titleWords(named)),
-            // Before the block's own signs: they stand where they stood, and
-            // the name gives the room.
-            if (tallButton && !onSign)
-              _TallButton(fold: fold, color: named?.color),
-            if (titleAction case final action?)
-              HeadingWords(color: named?.color, child: action),
-            // A press of its own, so that it folds where the heading opens a
-            // section.
-            PlainPress(
-              key: const ValueKey('block-fold'),
-              act: null,
-              onPressed: fold.turn,
-              child: BlockFoldMark(
-                folded: folded,
-                color: named?.color,
-                centred: true,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -2659,37 +2677,39 @@ class CompactBlock extends StatelessWidget {
       ),
     ];
     // [cursor] is the closed hand while a heading that can be carried is held.
-    Widget heading([MouseCursor? cursor]) => InkWell(
-      key: ValueKey('section-heading-${section.id}'),
-      onTap: section.folds ? section.onTap ?? open : null,
-      mouseCursor: cursor,
-      child: Container(
-        // The band's whole height, as the heading of a block: see
-        // [_grounded].
-        height: section.wraps ? null : measure(_sectionHeadingHeight) + 2,
-        constraints: BoxConstraints(
-          minHeight: measure(_sectionHeadingHeight) + 2,
-        ),
-        padding: const EdgeInsets.symmetric(
-          horizontal: _sectionInset,
-          vertical: 1,
-        ),
-        child: Row(
-          children: [
-            ...name,
-            for (final action in section.actions)
-              HeadingWords(color: named?.color, child: action),
-            if (section.folds)
-              _fadedIf(
-                section.faded,
-                BlockFoldMark(
-                  key: Key('section-mark-${section.id}'),
-                  folded: section.folded,
-                  color: named?.color,
-                  centred: true,
+    Widget heading([MouseCursor? cursor]) => _noRightPress(
+      InkWell(
+        key: ValueKey('section-heading-${section.id}'),
+        onTap: section.folds ? section.onTap ?? open : null,
+        mouseCursor: cursor,
+        child: Container(
+          // The band's whole height, as the heading of a block: see
+          // [_grounded].
+          height: section.wraps ? null : measure(_sectionHeadingHeight) + 2,
+          constraints: BoxConstraints(
+            minHeight: measure(_sectionHeadingHeight) + 2,
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: _sectionInset,
+            vertical: 1,
+          ),
+          child: Row(
+            children: [
+              ...name,
+              for (final action in section.actions)
+                HeadingWords(color: named?.color, child: action),
+              if (section.folds)
+                _fadedIf(
+                  section.faded,
+                  BlockFoldMark(
+                    key: Key('section-mark-${section.id}'),
+                    folded: section.folded,
+                    color: named?.color,
+                    centred: true,
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

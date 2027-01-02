@@ -138,6 +138,13 @@ enum TrackerFields {
     /// The mark of the thirteenth group.
     static let waitingMarkKey = "knows_waiting"
 
+    /// The eighteenth group (task 666): `limit` of `waiting`'s `for`. Shown
+    /// and marked by the same rule.
+    static let limitWaits = ["limit_waiting"]
+
+    /// The mark of the eighteenth group.
+    static let limitWaitMarkKey = "knows_limit_waiting"
+
     /// The fourteenth group (task 543): the project's queues, the tools
     /// `set_queue` and `describe_queues`. A server shows them only when the
     /// helper names it: an older helper knows no such routes.

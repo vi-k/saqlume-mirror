@@ -341,6 +341,22 @@ final class TrackerStageJourneyTests: XCTestCase {
         XCTAssertEqual(deferred.visits[0].waits[0].end, .closed)
     }
 
+    /// A session's deferral ends the wait as the owner's does, and its
+    /// putting back opens none (task 665).
+    func testASessionsDeferralEndsTheWaitToo() {
+        for note in ["deferred by s: рано", "deferred by s on the owner's word: #1 отложи"] {
+            let deferred = read([
+                "10:00 note stage design by s",
+                "10:05 note ready for review by s",
+                "10:10 note \(note)",
+                "15:00 note put back in the plan by s: пора",
+                "16:00 owner позже",
+            ])
+            XCTAssertEqual(deferred.visits[0].waited, 5 * 60, note)
+            XCTAssertEqual(deferred.visits[0].waits.map(\.end), [.closed], note)
+        }
+    }
+
     // Codex review of task 102, finding 13: the hour a clock change in
     // autumn repeats reads no wait as negative, and a day no calendar has
     // is no time.

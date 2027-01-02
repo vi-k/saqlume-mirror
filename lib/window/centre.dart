@@ -26,13 +26,14 @@ import '../console/console_session.dart';
 import '../console/console_view.dart';
 import '../console/conversation_offers.dart' show SessionOffers;
 import '../console/conversation_prompt.dart'
-    show ConsoleQuestion, promptDraftKey;
+    show ConsoleQuestion, conversationPromptDrafts, promptDraftKey;
 import '../console/conversation_view.dart' show ConversationTasks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_menu.dart';
 import '../console/held_sends.dart' show heldSends;
 import '../console/held_view_tabs.dart';
 import '../console/offers_place.dart';
+import '../console/prompt_mark_place.dart';
 import '../console/session_words.dart' show HeldTasks;
 import '../console/shell_terminal.dart';
 import '../console/shell_view.dart';
@@ -58,6 +59,7 @@ import '../launch/new_session_rules.dart'
 import '../markdown/md_doc.dart';
 import '../markdown/md_grid_view.dart' show MdTaskFolder;
 import '../markdown/md_view.dart';
+import '../marks/mark_place.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/blocks/agents_block.dart' show panelLabel;
 import '../panel/panel_host.dart';
@@ -74,6 +76,7 @@ import '../tracker/tracker_done.dart' show TrackerDone, trackerDoneLately;
 import '../tracker/tracker_epic_tasks.dart'
     show TrackerPlatesKept, trackerListShown, trackerPlatesShown;
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup;
+import '../tracker/tracker_mark_place.dart';
 import '../tracker/tracker_model.dart';
 import '../tracker/tracker_new_view.dart';
 import '../tracker/tracker_numbers.dart'
@@ -110,6 +113,7 @@ import 'session_end_place.dart';
 import 'session_ender.dart';
 import 'shown_project.dart';
 import 'tab_act.dart';
+import 'tab_marks.dart';
 import 'tracker_held_tabs.dart'
     show
         TrackerClosedTask,
@@ -278,6 +282,54 @@ class _CentrePagesState extends State<CentrePages> {
   /// top, as in the middle of a tall picture (task 517), live with the
   /// window ([MarkdownView.placeLines]).
   final _places = <String, ({int place, int lines})>{};
+
+  /// Where the remarks on the places of the file [path] go, shown in the tabs
+  /// [tabs] of the row [key] (task 647): the tracker's item it was opened
+  /// from, else the session beside it. Null for a file that takes none, and
+  /// with neither.
+  ({String project, TrackerRef? ref, String? draft})? _marksOf(
+    String? key,
+    FileTabs? tabs,
+    String? path,
+  ) {
+    if (key == null || tabs == null || path == null) return null;
+    if (isTrackerTab(path)) return null;
+    // A page's are written on the page, not on its source nor its changes.
+    final page =
+        consoleLinkIsTabPage(path) &&
+        !tabs.sources.contains(path) &&
+        !(tabs.changes.contains(path) && _shownChanges.value?.path == path);
+    if (!page && !consoleLinkIsImage(path)) return null;
+    final asked = switch (tabs.askedBy[path]) {
+      final item? => trackerTabOf(item),
+      null => null,
+    };
+    if (asked != null && widget.tracker != null) {
+      return (project: asked.project, ref: asked.ref, draft: null);
+    }
+    final row = _centreRow(key);
+    if (row == null) return null;
+    return (
+      project: '',
+      ref: null,
+      draft: conversationPromptDrafts.keyNow(promptDraftKey(row)),
+    );
+  }
+
+  /// The place [_marksOf] the tab [path] names.
+  MarkPlace? _markPlace(String? key, FileTabs? tabs, String? path) =>
+      switch (_marksOf(key, tabs, path)) {
+        (:final project, :final ref?, draft: _) => TrackerMarkPlace(
+          widget.tracker!,
+          project,
+          ref,
+        ),
+        (project: _, ref: null, draft: _?) => PromptMarkPlace(
+          _centreRow(key!)!,
+          conductor.promptDrafts,
+        ),
+        _ => null,
+      };
 
   /// How each picture was zoomed and moved, by its path, while the window
   /// lives: a tab shown again opens it there, not fitted anew. Task 24 of
@@ -789,7 +841,10 @@ class _CentrePagesState extends State<CentrePages> {
   /// names one, or at the place [at] it names after the file's name (task
   /// 406): an html page's parameters and section, a Markdown file's heading
   /// by its section; otherwise it goes the old way.
-  bool _openInTab(String path, {int? line, String? at}) {
+  ///
+  /// [from] is the tracker's item whose page has the link
+  /// ([FileTabs.askedBy]).
+  bool _openInTab(String path, {int? line, String? at, String? from}) {
     final key = centreFilesKey(controller, conductor);
     if (key == null) return false;
     final page = consoleLinkIsTabPage(path);
@@ -805,7 +860,7 @@ class _CentrePagesState extends State<CentrePages> {
         ),
       );
     }
-    _open(key, path);
+    _open(key, path, from: from);
     if (page && at != null && isPagePlace(at)) _pageGo(key, path, at);
     return true;
   }
@@ -855,7 +910,8 @@ class _CentrePagesState extends State<CentrePages> {
         setState(() {});
         widget.links.tellOpenFiles();
       }
-      if (shown != path) widget.window.showFileTab(key, path);
+      // Asked for in the Explorer: of no item now.
+      widget.window.openFileTab(key, path);
       look();
       return true;
     }
@@ -1006,8 +1062,9 @@ class _CentrePagesState extends State<CentrePages> {
   /// Opens [path] in a tab of the row [key]; a tab new there, other than
   /// the tracker's own ([isTrackerTab]), is fleeting ([_cameFrom]). The tab
   /// is brought into sight on the bar though it was shown already, scrolled
-  /// away since (task 577).
-  void _open(String key, String path) {
+  /// away since (task 577). [from] is the tracker's item whose page it was
+  /// pressed on ([FileTabs.askedBy]).
+  void _open(String key, String path, {String? from}) {
     _reveals.ask();
     final tabs = widget.window.layout.fileTabs[key];
     if (!isTrackerTab(path) && !(tabs?.files.contains(path) ?? false)) {
@@ -1016,7 +1073,7 @@ class _CentrePagesState extends State<CentrePages> {
     if (isChangesTab(path)) {
       widget.window.openChangesTab(key, path);
     } else {
-      widget.window.openFileTab(key, path);
+      widget.window.openFileTab(key, path, from: from);
     }
   }
 
@@ -1072,11 +1129,11 @@ class _CentrePagesState extends State<CentrePages> {
 
   /// A file a tracker task's tab names, beside the console of the row
   /// [key]: in a tab of its own when one shows it, in its application
-  /// otherwise.
-  void _openBeside(String key, String path) {
+  /// otherwise. [from] is that task's tab; a Conversation has none.
+  void _openBeside(String key, String path, {String? from}) {
     act(Act(OwnerAction.fileOpen, place: ActOf.item, file: path));
     if (consoleLinkInTab(path)) {
-      _open(key, path);
+      _open(key, path, from: from);
     } else {
       unawaited(widget.links.openFile(path));
     }
@@ -1633,6 +1690,9 @@ class _CentrePagesState extends State<CentrePages> {
       });
       return true;
     });
+    widget.window.markModes.keep(
+      (key, path) => _tabs.value[key]?.files.contains(path) ?? false,
+    );
     // The pages of html tabs closed go.
     _htmlPages.keep(_tabs.value);
     // The items a session holds changed: its offers may be none now.
@@ -1738,6 +1798,7 @@ class _CentrePagesState extends State<CentrePages> {
     final held = row && full ? _heldOf(key) : null;
     return (
       row: row,
+      marks: _marksOf(key, tabs, tabs.shown) != null,
       page: centrePageShown(controller, conductor),
       items: FileTabsBar.itemsShown(context, tabs, tracker),
       project: centreProjectShown(controller, conductor),
@@ -1819,6 +1880,9 @@ class _CentrePagesState extends State<CentrePages> {
       onLook: (look) {
         if (shown != null) widget.window.setFileLook(key, shown, look);
       },
+      marks: _marksOf(key, tabs, shown) == null
+          ? null
+          : widget.window.markModes.of(key, shown!),
     );
   }
 
@@ -2305,7 +2369,8 @@ class _CentrePagesState extends State<CentrePages> {
                                 task.project,
                                 task.ref,
                                 key: ValueKey(shown),
-                                onOpenFile: (path) => _openBeside(files, path),
+                                onOpenFile: (path) =>
+                                    _openBeside(files, path, from: shown),
                               ),
                             ),
                             null => const SizedBox.shrink(),
@@ -2370,17 +2435,28 @@ class _CentrePagesState extends State<CentrePages> {
                         else if (consoleLinkIsImage(shown))
                           // A picture is read by its view: the book reads
                           // text alone.
-                          ImageFileView(
+                          TrackerSelector(
                             key: ValueKey(shown),
-                            path: shown,
-                            onStep: files == null
-                                ? null
-                                : (to) => _stepPicture(files, shown, to),
-                            onClose: _escOn(files, shown),
-                            place: _pictureZooms[shown],
-                            onPlace: (zoom) => zoom.isIdentity()
-                                ? _pictureZooms.remove(shown)
-                                : _pictureZooms[shown] = zoom,
+                            select: (_, _) => _marksOf(files, tabs, shown),
+                            builder: (context, of) => TabMarks(
+                              of: of,
+                              make: () => _markPlace(files, tabs, shown),
+                              builder: (context, marks) => ImageFileView(
+                                path: shown,
+                                onStep: files == null
+                                    ? null
+                                    : (to) => _stepPicture(files, shown, to),
+                                onClose: _escOn(files, shown),
+                                place: _pictureZooms[shown],
+                                onPlace: (zoom) => zoom.isIdentity()
+                                    ? _pictureZooms.remove(shown)
+                                    : _pictureZooms[shown] = zoom,
+                                marks: marks,
+                                mode: marks == null
+                                    ? null
+                                    : widget.window.markModes.of(files!, shown),
+                              ),
+                            ),
                           )
                         else if (consoleLinkIsTabPage(shown) &&
                             !tabs!.sources.contains(shown))
@@ -2396,15 +2472,32 @@ class _CentrePagesState extends State<CentrePages> {
                                 changes?.path == shown &&
                                     tabs.changes.contains(shown)
                                 ? _fileView(files, tabs, shown)
-                                : HtmlPageView(
+                                : TrackerSelector(
                                     key: ValueKey(shown),
-                                    path: shown,
-                                    tab: files == null
-                                        ? null
-                                        : htmlTabKey(files, shown),
-                                    place: tabs.places[shown],
-                                    anchor: tabs.anchors[shown],
-                                    onDismiss: _escOn(files, shown),
+                                    select: (_, _) =>
+                                        _marksOf(files, tabs, shown),
+                                    builder: (context, of) => TabMarks(
+                                      of: of,
+                                      make: () =>
+                                          _markPlace(files, tabs, shown),
+                                      builder: (context, marks) => HtmlPageView(
+                                        path: shown,
+                                        tab: files == null
+                                            ? null
+                                            : htmlTabKey(files, shown),
+                                        place: tabs.places[shown],
+                                        anchor: tabs.anchors[shown],
+                                        onDismiss: _escOn(files, shown),
+                                        pages: _htmlPages,
+                                        marks: marks,
+                                        mode: marks == null
+                                            ? null
+                                            : widget.window.markModes.of(
+                                                files!,
+                                                shown,
+                                              ),
+                                      ),
+                                    ),
                                   ),
                           )
                         else

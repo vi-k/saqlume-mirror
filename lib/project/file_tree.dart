@@ -222,6 +222,27 @@ class FileTree extends ChangeNotifier {
     _tell(path);
   }
 
+  /// Opens and closes folders under [root] till those of [open] are, given as
+  /// [openUnder] gives them, by another tree of the same root: nothing is told.
+  void adoptOpen(String root, Iterable<String> open) {
+    if (!_roots.contains(root)) return;
+    final wanted = {
+      for (final path in open) path.isEmpty ? root : '$root/$path',
+    };
+    final now = {
+      for (final path in _open)
+        if (_owns(root, path)) path,
+    };
+    if (setEquals(wanted, now)) return;
+    _open
+      ..removeAll(now.difference(wanted))
+      ..addAll(wanted);
+    for (final folder in wanted) {
+      if (_isShown(folder)) unawaited(_ensureRead(folder));
+    }
+    _changedRows();
+  }
+
   /// Opens or closes [path] and every folder in it that has been read: an
   /// Option-click on a folder.
   void setOpenDeep(String path, {required bool open}) {

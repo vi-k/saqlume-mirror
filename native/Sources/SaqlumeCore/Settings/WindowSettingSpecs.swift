@@ -113,6 +113,14 @@ extension SettingCatalog {
             unit: nil, applies: .atOnce,
             kind: { _ in .flag }, byDefault: { _ in .flag(false) }),
         SettingSpec(
+            key: "status_bar.limit_pace",
+            brief: "whether the status bar says when a limit runs out",
+            what: "Whether a limit in the status bar of Saqlume's window, 75% used or more, says when it runs out at "
+                + "the average pace of its window so far, if that is before its reset. The card of the limits says it "
+                + "either way.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .flag }, byDefault: { _ in .flag(true) }),
+        SettingSpec(
             key: "charts.rows",
             brief: "which charts are shown and in what order",
             what: "The rows of the Charts block in Saqlume's window: which are shown, in what order, and the chart at "

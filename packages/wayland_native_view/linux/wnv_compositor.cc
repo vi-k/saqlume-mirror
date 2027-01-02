@@ -134,6 +134,16 @@ void RenderBridge::NotifyRendered() {
               [](CompositorImpl* owner) { owner->OnRendered(); });
 }
 
+// Saqlume: W6.
+void RenderBridge::NotifyCaptured(const std::string& path, bool written) {
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    captured.emplace_back(path, written);
+  }
+  PostToOwner(shared_from_this(), &captured_pending,
+              [](CompositorImpl* owner) { owner->OnCaptured(); });
+}
+
 Box XdgSurface::EffectiveGeometry() const {
   if (has_geometry) return geometry;
   Box b;
@@ -1535,6 +1545,17 @@ void CompositorImpl::PublishSnapshot() {
 
 void CompositorImpl::OnRendered() {
   if (!destroying && callbacks.frame_available) callbacks.frame_available();
+}
+
+// Saqlume: W6.
+void CompositorImpl::OnCaptured() {
+  std::vector<std::pair<std::string, bool>> captured;
+  {
+    std::lock_guard<std::mutex> lock(bridge->mu);
+    captured.swap(bridge->captured);
+  }
+  if (destroying || !callbacks.captured) return;
+  for (const auto& [path, written] : captured) callbacks.captured(path, written);
 }
 
 void CompositorImpl::OnPresented(uint64_t seq) {

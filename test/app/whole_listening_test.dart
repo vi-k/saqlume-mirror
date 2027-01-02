@@ -41,10 +41,10 @@ void main() {
     'lib/tracker/tracker_rows.dart': (1, 'the rows of a tracker'),
     'lib/tracker/tracker_start_offer.dart': (1, 'the offer of a tracker'),
     'lib/window/saqlume_window.dart': (
-      6,
+      7,
       'the counts of the rail, which select under it; the colours of the '
           'blocks, whose child is kept; the refused import; the list of the '
-          'changes',
+          "changes; the words «empty now» of a panel's menu while it is open",
     ),
     'lib/window/session_end_place.dart': (1, 'a question while it is open'),
     'lib/window/status_bar.dart': (1, 'one row of words'),

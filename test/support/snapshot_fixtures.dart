@@ -192,6 +192,7 @@ Map<String, Object?> settingsJson({
   List<Map<String, Object?>>? sectionColours,
   String agentCapturePolicy = 'ask',
   String agentRunPolicy = 'ask',
+  String deferPolicy = 'itself',
   String awayReturn = 'lower',
 }) => {
   'sleep_mode': sleepMode,
@@ -219,6 +220,7 @@ Map<String, Object?> settingsJson({
   'section_colours': ?sectionColours,
   'agent_capture_policy': agentCapturePolicy,
   'agent_run_policy': agentRunPolicy,
+  'defer_policy': deferPolicy,
   'away_return': awayReturn,
 };
 

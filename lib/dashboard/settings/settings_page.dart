@@ -386,6 +386,40 @@ class SettingsPage extends StatelessWidget {
             ),
           ],
         ),
+        // Right after the workflow: both say what the tracker lets a session
+        // do (task 665).
+        _Section(
+          title: words.settingsDeferTitle,
+          description: words.settingsDeferDescription,
+          children: [
+            RadioGroup<TrackerDeferPolicy>(
+              groupValue: settings.deferPolicy,
+              onChanged: actedOn(
+                (v) => Act(
+                  OwnerAction.settingChange,
+                  what: ActOf.deferPolicy,
+                  to: v,
+                ),
+                (policy) {
+                  if (policy == null) return;
+                  _controller.changeSetting(HelperSetting.deferTasks, policy);
+                },
+              )!,
+              child: Column(
+                children: [
+                  for (final policy in TrackerDeferPolicy.values)
+                    RadioListTile<TrackerDeferPolicy>(
+                      key: Key('setting-defer-${policy.name}'),
+                      value: policy,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(words.deferPolicyName(policy.name)),
+                      subtitle: Text(words.deferPolicyMeans(policy.name)),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
         _Section(
           title: words.settingsCodeEditorTitle,
           description: words.settingsCodeEditorDescription,

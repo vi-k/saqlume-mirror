@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/app/localization_delegates.dart';
+import 'package:saqlume/console/chosen_ways.dart';
 import 'package:saqlume/console/console_metrics.dart';
 import 'package:saqlume/console/console_palette.dart';
 import 'package:saqlume/console/console_session.dart';
@@ -48,6 +49,7 @@ void main() {
     double width = 600,
     AgentSession? shown,
     ConsoleQuestion? question,
+    bool holds = false,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -63,6 +65,7 @@ void main() {
                 session: shown ?? session,
                 focusNode: keys,
                 question: question,
+                holds: holds,
               ),
             ),
           ),
@@ -1002,5 +1005,99 @@ void main() {
       expect(draftOf(other), 'for the other');
       expect(draftOf(one), 'for the first');
     }, variant: macOS);
+
+    // A quote may come before the field ever had the keys, and with no
+    // cursor Command-Z did not know what it held.
+    for (final written in ['', 'смотри']) {
+      testWidgets('takes a quote back to «$written»', (tester) async {
+        if (written.isNotEmpty) {
+          conversationPromptDrafts.put(
+            promptDraftKey(one),
+            PromptDraft.atEnd(written),
+          );
+        }
+        await pump(tester, shown: one);
+        expect(keys.hasFocus, isFalse);
+        await settle(tester);
+        chosenWays.quoteFor(one.id)!.take!('> раз');
+        await tester.pump();
+        expect(held(tester).text, isNot(written));
+        await settle(tester);
+        await undo(tester);
+        expect(held(tester).text, written);
+      }, variant: macOS);
+    }
+  });
+
+  // The owner's task 646.
+  group('a quote of the page', () {
+    TextEditingValue held(WidgetTester tester) =>
+        tester.widget<TextField>(field).controller!.value;
+
+    testWidgets('goes after what is written, the cursor under it', (
+      tester,
+    ) async {
+      await pump(tester);
+      await tester.enterText(field, 'смотри');
+      tester.widget<TextField>(field).controller!.selection =
+          const TextSelection.collapsed(offset: 2);
+      keys.unfocus();
+      await tester.pump();
+      chosenWays.quoteFor('p1')!.take!('> раз');
+      chosenWays.quoteFor('p1')!.take!('> два');
+      await tester.pump();
+      const text = 'смотри\n\n> раз\n\n> два\n\n';
+      expect(held(tester).text, text);
+      expect(
+        held(tester).selection,
+        const TextSelection.collapsed(offset: text.length),
+      );
+      expect(keys.hasPrimaryFocus, isTrue);
+      expect(conversationPromptDrafts[promptDraftKey(session)]?.text, text);
+    });
+
+    testWidgets('is not taken into a command', (tester) async {
+      await pump(tester);
+      for (final (text, takes) in [
+        ('! ls', false),
+        ('/compact', false),
+        ('ls', true),
+        ('', true),
+      ]) {
+        await tester.enterText(field, text);
+        await tester.pump();
+        expect(
+          chosenWays.quoteFor('p1')!.take,
+          takes ? isNotNull : isNull,
+          reason: text,
+        );
+      }
+    });
+
+    testWidgets('goes into a field hidden under a card, the keys left with '
+        'the card', (tester) async {
+      await pump(tester, holds: true);
+      chosenWays.quoteFor('p1')!.take!('> раз');
+      await tester.pump();
+      expect(keys.hasFocus, isFalse);
+      await pump(tester);
+      expect(held(tester).text, '> раз\n\n');
+    });
+
+    testWidgets('goes to the session shown, to none with no field', (
+      tester,
+    ) async {
+      final other = AgentSession.fromJson(
+        agentSessionJson(id: 'p2', vendor: 'claude', conversationId: 'def'),
+      );
+      await pump(tester);
+      await pump(tester, shown: other);
+      expect(chosenWays.quoteFor('p1'), isNull);
+      chosenWays.quoteFor('p2')!.take!('> раз');
+      await tester.pump();
+      expect(held(tester).text, '> раз\n\n');
+      await tester.pumpWidget(const SizedBox());
+      expect(chosenWays.quoteFor('p2'), isNull);
+    });
   });
 }

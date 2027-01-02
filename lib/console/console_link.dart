@@ -990,8 +990,15 @@ final class ConsoleLinks {
   /// given, shown at [line] when the link names one, or at [at], the place
   /// a link names after the file's name, `?…#…` ([consoleLinkPlace]): an
   /// html page's parameters and section, a Markdown file's heading (task
-  /// 406). Never both.
-  bool Function(String path, {int? line, String? at})? tab;
+  /// 406). Never both. [from] is the tab of the tracker's item whose page
+  /// has the link ([askedFrom]), none for a link anywhere else.
+  bool Function(String path, {int? line, String? at, String? from})? tab;
+
+  /// These links as the page of a tracker's item has them, its tab being
+  /// [item]: a file they open in a tab is opened from it (task 647), and a
+  /// remark made there goes to its comment. All else is as here, as it is
+  /// at the time.
+  ConsoleLinks askedFrom(String item) => _LinksOfItem(this, item);
 
   /// The window's place for the tracker item [number] of [project], set while
   /// the window is up: its tab shown there at once (task 125): beside the
@@ -1573,6 +1580,95 @@ final class ConsoleLinks {
     _note('console link: the system did not open the $kind');
     _beep();
   }
+}
+
+/// The links of [_of] on the page of the tracker's item whose tab is [_item]:
+/// see [ConsoleLinks.askedFrom]. What the window sets on [_of] is read there
+/// each time.
+final class _LinksOfItem extends ConsoleLinks {
+  _LinksOfItem(this._of, this._item)
+    : super(
+        opener: _of._opener,
+        home: _of._home,
+        hostNames: _of._hostNames,
+        note: _of._note,
+        exists: _of._exists,
+        read: _of._read,
+        isFolder: _of._isFolder,
+        beep: _of._beep,
+        browse: _of._browse,
+        find: _of._find,
+      );
+
+  final ConsoleLinks _of;
+  final String _item;
+
+  @override
+  bool Function(String path, {int? line, String? at, String? from})? get tab =>
+      switch (_of.tab) {
+        final open? => (path, {line, at, from}) => open(
+          path,
+          line: line,
+          at: at,
+          from: from ?? _item,
+        ),
+        null => null,
+      };
+
+  @override
+  ConsoleFileEditor? get editor => _of.editor;
+
+  @override
+  void Function(String project, TrackerRef item)? get trackerItem =>
+      _of.trackerItem;
+
+  @override
+  void Function(String project, int number, {ChangesNear? at, String? comment})?
+  get taskChanges => _of.taskChanges;
+
+  @override
+  void Function(String key, {int? from, SessionPacket? packet})?
+  get sessionChanges => _of.sessionChanges;
+
+  @override
+  Future<Map<int, int>> Function(String key)? get sessionChangedAfter =>
+      _of.sessionChangedAfter;
+
+  @override
+  String? Function()? get centreSession => _of.centreSession;
+
+  @override
+  void Function(String project, TrackerRef item, {ActBy? by})? get pressItem =>
+      _of.pressItem;
+
+  @override
+  void Function(String project, TrackerRef item)? get followItem =>
+      _of.followItem;
+
+  @override
+  bool Function(String path, {required bool keep, bool changes})? get preview =>
+      _of.preview;
+
+  @override
+  String? Function()? get shownFile => _of.shownFile;
+
+  @override
+  CentreFiles? Function()? get openFiles => _of.openFiles;
+
+  @override
+  ChangesShown? Function()? get changesShown => _of.changesShown;
+
+  @override
+  void Function(String path)? get showOpenFile => _of.showOpenFile;
+
+  @override
+  void Function(String path)? get closeOpenFile => _of.closeOpenFile;
+
+  @override
+  Listenable get openFilesChanged => _of.openFilesChanged;
+
+  @override
+  void tellOpenFiles() => _of.tellOpenFiles();
 }
 
 Future<bool> _noBrowser(String path, {String? at}) async => false;

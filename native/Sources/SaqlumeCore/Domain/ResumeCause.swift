@@ -38,10 +38,11 @@ enum ResumeCause: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// «You've hit your weekly limit», of any limit: a `rate_limit` without
-    /// such words is the server's, not the account's.
+    /// «You've hit your weekly limit», of any limit, or «You're out of extra
+    /// usage»: a `rate_limit` without such words is the server's, unless its
+    /// record says when the limit resets (`ClaudeLimitReset`).
     private static func saysLimit(_ text: String) -> Bool {
-        text.range(of: #"hit your\b.{0,60}\blimit"#, options: .regularExpression) != nil
+        text.range(of: #"hit your\b.{0,60}\blimit|out of (extra )?usage"#, options: .regularExpression) != nil
     }
 
     /// The cause of a codex turn's end, from its `codex_error_info`. The

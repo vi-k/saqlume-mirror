@@ -372,6 +372,17 @@ final class SessionWaitDaemonTests: XCTestCase {
         XCTAssertFalse(both.contains("\n\n"), "one reason for one call")
         XCTAssertTrue(both.contains("suggestions") && both.contains("Тем же вызовом передай и waiting"), both)
 
+        // Under a note of the limit it asks of the work left (task 666).
+        for due in [nil, due] {
+            try due?.put("due", vendor: .claude, sessionID: "s")
+            let limited = SummaryStopGuard(
+                due: due, language: .ru,
+                waits: StubDeviceGuardLine(answer: .object(["ask": .bool(true), "limit": .bool(true)])))
+            let asked = try XCTUnwrap(reason(limited.answer(vendor: .claude, input: input())))
+            XCTAssertTrue(asked.contains("лимит исчерпан") && asked.contains("for — limit"), asked)
+            XCTAssertFalse(asked.contains("\n\n"), "one reason for one call")
+        }
+
         XCTAssertNil(try stopGuard.answer(vendor: .claude, input: input(["stop_hook_active": true])))
         for answer in [JSONValue.object(["ask": .bool(false)]), nil] {
             let silent = SummaryStopGuard(due: due, waits: StubDeviceGuardLine(answer: answer))

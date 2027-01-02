@@ -170,6 +170,10 @@ class BlockTab extends InheritedWidget {
 
   final PanelTab? tab;
 
+  /// The panel [context] is in: null on the left side, and outside any.
+  static PanelTab? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BlockTab>()?.tab;
+
   /// Whether the block of [kind] under [context] stands in its own tab; yes
   /// outside any panel.
   static bool isHome(BuildContext context, CompactBlockKind kind) {

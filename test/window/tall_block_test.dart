@@ -12,6 +12,7 @@ import '../support/action_log_heard.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/where_it_stands.dart';
 import '../support/window_app.dart';
 
 /// A block over the whole height of its side, and the blocks of a project
@@ -230,9 +231,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened.window.layout.tallOn(PanelTab.health), isNull);
     expect(open(tester, health), containsAll([alerts, processes]));
-    expect(foldsAsked(), [
-      {'name': blockFold(alerts), 'folded': false},
-    ]);
+    expect(foldsAsked(), isEmpty, reason: 'the window keeps it');
   });
 
   testWidgets('a screen reader finds the button with no pointer', (
@@ -288,9 +287,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(heading(processes));
       await tester.pumpAndSettle();
-      expect(foldsAsked(), [
-        {'name': blockFold(processes), 'folded': true},
-      ]);
+      expect(foldsAsked(), isEmpty, reason: 'the window keeps it');
       await show(tester, opened, other, PanelTab.source);
       expect(open(tester, [processes]), isEmpty);
     });

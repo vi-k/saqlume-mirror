@@ -9,9 +9,11 @@ import 'package:saqlume/core/model/rate_limits.dart';
 import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
+import 'package:saqlume/panel/card_beside.dart' show cardWidth;
 import 'package:saqlume/panel/hover_card.dart'
     show HoverCardSurface, cardLabelColour, cardQuietColour;
 import 'package:saqlume/shared/charts/metric_chart.dart';
+import 'package:saqlume/shared/shorter_beside.dart';
 import 'package:saqlume/shared/sign_beside.dart';
 import 'package:saqlume/window/status_bar.dart' show statusBarQuiet;
 import 'package:saqlume/window/status_bar_limits.dart';
@@ -214,8 +216,8 @@ void main() {
       expect(limitsNextChange([], now), isNull);
     });
 
-    test('is a model\'s reset or the poll\'s hour when they come '
-        'first', () {
+    test('is a model\'s reset, its forecast\'s before the minute it stands '
+        'past it, or the poll\'s hour when they come first', () {
       const tick = Duration(microseconds: 1);
       final c1 = login(
         'c1',
@@ -223,12 +225,20 @@ void main() {
         checkedAt: now,
         polled: fable(82, resetsAt: DateTime.utc(2026, 12, 3, 18, 20)),
       );
-      final reset = DateTime.utc(2026, 12, 3, 18, 20).add(resetGrace);
-      expect(limitsNextChange([c1], now), reset);
+      final over = DateTime.utc(2026, 12, 3, 18, 20);
+      final reset = over.add(resetGrace);
+      expect(limitsNextChange([c1], now), over);
+      expect(limitsNextChange([c1], over), reset);
       expect(
         limitsNextChange([c1], reset),
         DateTime.utc(2026, 12, 3, 18, 50).add(tick),
       );
+    });
+
+    test('is the end of a forecast that comes first', () {
+      // 88% at 17:40: the rest in half an hour, said as 18:10.
+      final c1 = login('c1', fiveHour: tonight(88));
+      expect(limitsNextChange([c1], now), DateTime.utc(2026, 12, 3, 18, 10));
     });
 
     test('takes the next moment strictly after now', () {
@@ -267,6 +277,9 @@ void main() {
       ThemeData? theme,
       Alignment where = Alignment.center,
       bool present = true,
+      bool pace = true,
+      DateTime? at,
+      double? width,
     }) => tester.pumpWidget(
       MaterialApp(
         theme: theme ?? saqlumeDarkTheme,
@@ -277,7 +290,14 @@ void main() {
           body: Align(
             alignment: where,
             child: present
-                ? StatusBarLimits(login: login, now: now)
+                ? SizedBox(
+                    width: width,
+                    child: StatusBarLimits(
+                      login: login,
+                      now: at ?? now,
+                      pace: pace,
+                    ),
+                  )
                 : const SizedBox(),
           ),
         ),
@@ -286,16 +306,15 @@ void main() {
 
     final item = find.byKey(const ValueKey('status-bar-limits'));
 
-    String said(WidgetTester tester) => tester
-        .widget<Text>(find.descendant(of: item, matching: find.byType(Text)))
-        .textSpan!
-        .toPlainText();
+    /// The item's words, the whole ones first where it has shorter ones too.
+    final words = find.descendant(of: item, matching: find.byType(Text));
+
+    String said(WidgetTester tester) =>
+        tester.widget<Text>(words.first).textSpan!.toPlainText();
 
     /// The colour of the run of the item's words that holds [piece].
     Color? colourOf(WidgetTester tester, String piece) {
-      final text = tester.widget<Text>(
-        find.descendant(of: item, matching: find.byType(Text)),
-      );
+      final text = tester.widget<Text>(words.first);
       Color? found;
       text.textSpan!.visitChildren((span) {
         if (span is TextSpan && (span.text?.contains(piece) ?? false)) {
@@ -453,7 +472,7 @@ void main() {
         'quiet', (tester) async {
       final c1 = login('c1', fiveHour: tonight(80), sevenDay: inTwoDays(92));
       await draw(tester, c1);
-      expect(said(tester), 'c1 5ч 80% · 7д 92%');
+      expect(said(tester), 'c1 5ч 80%, до ~18:35 · 7д 92%');
       final theme = Theme.of(tester.element(item));
       expect(colourOf(tester, '80%'), MetricChart.warmColour);
       expect(colourOf(tester, '92%'), MetricChart.hotColour);
@@ -482,7 +501,7 @@ void main() {
         sevenDay: inTwoDays(89.5),
       );
       await draw(tester, high);
-      expect(said(tester), 'c1 5ч 89% · 7д 90%');
+      expect(said(tester), 'c1 5ч 89%, до ~18:05 · 7д 90%');
       expect(colourOf(tester, '89%'), MetricChart.warmColour);
       expect(colourOf(tester, '90%'), MetricChart.hotColour);
     });
@@ -500,8 +519,10 @@ void main() {
         'аккаунт c1\n'
         '5ч: 32%\n'
         'сброс сегодня в 19:00\n'
+        'к сбросу будет занято примерно 44%\n'
         '7д: 57%\n'
         'сброс 5 дек. в 15:00\n'
+        'к сбросу будет занято примерно 78%\n'
         'обновились в 17:40',
       );
 
@@ -524,8 +545,10 @@ void main() {
         'account c1\n'
         '5h: 32%\n'
         'resets today at 19:00\n'
+        'about 44% used by reset\n'
         '7d: 57%\n'
         'resets Dec 5 at 15:00\n'
+        'about 78% used by reset\n'
         'updated at 17:40',
       );
     });
@@ -572,7 +595,7 @@ void main() {
       final at = tester.getRect(card);
       expect(at.bottom, moreOrLessEquals(tester.getRect(item).top));
       expect(at.center.dx, moreOrLessEquals(tester.getCenter(item).dx));
-      expect(at.width, lessThan(320));
+      expect(at.width, lessThan(400), reason: 'as wide as its words');
 
       // The pointer goes up onto the card, and it stays.
       await pointer.moveTo(at.center);
@@ -595,8 +618,21 @@ void main() {
         'account c1\n'
         '5h: 32% 7d: 57%\n'
         'resets today at 19:00 resets Dec 5 at 15:00\n'
+        '~44% used by reset ~78% used by reset\n'
         'updated at 17:40',
       );
+      await pointer.moveTo(Offset.zero);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+
+    // Task 648: «к сбросу будет занято ~84%» broke over two lines in a card
+    // of the panel's width.
+    testWidgets('its card grows wider than a card of the panel for two '
+        'windows', (tester) async {
+      final c1 = login('c1', fiveHour: tonight(32), sevenDay: inTwoDays(57));
+      await draw(tester, c1);
+      final pointer = await rest(tester);
+      expect(tester.getSize(card).width, greaterThan(cardWidth));
       await pointer.moveTo(Offset.zero);
       await tester.pump(const Duration(milliseconds: 300));
     });
@@ -660,7 +696,8 @@ void main() {
     /// 5-часовой и недельный в одной строке», «c1 замени на "аккаунт c1" как
     /// в карточке агентов» (the owner, 2026-12-04).
     testWidgets('its card stands in a column: the account over its windows '
-        'side by side, each reset under its number', (tester) async {
+        'side by side, each reset under its number and the forecast under '
+        'it', (tester) async {
       final c1 = login('c1', fiveHour: tonight(32), sevenDay: inTwoDays(57));
       await draw(tester, c1);
       final pointer = await rest(tester);
@@ -671,6 +708,8 @@ void main() {
       final week = at('7д: 57%');
       final fiveResets = at('сброс сегодня в 19:00');
       final weekResets = at('сброс 5 дек. в 15:00');
+      final fivePace = at('к сбросу будет занято ~44%');
+      final weekPace = at('к сбросу будет занято ~78%');
       final changed = at('обновились в 17:40');
       expect(five.top, moreOrLessEquals(name.bottom));
       expect(five.left, moreOrLessEquals(name.left));
@@ -681,7 +720,15 @@ void main() {
       expect(weekResets.left, moreOrLessEquals(week.left));
       expect(weekResets.top, moreOrLessEquals(week.bottom));
       expect(changed.left, moreOrLessEquals(name.left));
-      expect(changed.top, moreOrLessEquals(fiveResets.bottom));
+      expect(
+        fivePace.topLeft,
+        within(distance: 0.01, from: fiveResets.bottomLeft),
+      );
+      expect(
+        weekPace.topLeft,
+        within(distance: 0.01, from: weekResets.bottomLeft),
+      );
+      expect(changed.top, moreOrLessEquals(fivePace.bottom));
 
       // The account as the card of an agent names it: the word plain, the
       // login in the cards' yellow.
@@ -708,18 +755,26 @@ void main() {
         tester.widget<Text>(line('сброс сегодня в 19:00')).style?.color,
         cardQuietColour(theme),
       );
-      expect(
-        tester.widget<Text>(line('обновились в 17:40')).style?.color,
-        cardQuietColour(theme),
-      );
+      for (final quiet in [
+        'к сбросу будет занято ~44%',
+        'обновились в 17:40',
+      ]) {
+        expect(
+          tester.widget<Text>(line(quiet)).style?.color,
+          cardQuietColour(theme),
+        );
+      }
 
-      // VoiceOver reads the very lines the card shows; only their order
-      // differs, a number before its reset.
+      // VoiceOver reads the very lines the card shows, «~» as a word; only
+      // their order differs, a number before its reset.
       final shownLines = [
         for (final text in tester.widgetList<Text>(
           find.descendant(of: card, matching: find.byType(Text)),
         ))
-          text.data ?? text.textSpan!.toPlainText(),
+          (text.data ?? text.textSpan!.toPlainText()).replaceFirst(
+            '~',
+            'примерно ',
+          ),
       ]..sort();
       expect(shownLines, spoken(tester).split('\n')..sort());
       await pointer.moveTo(Offset.zero);
@@ -806,8 +861,86 @@ void main() {
         tester,
         login('c1', sevenDay: inTwoDays(61), polled: fable(82)),
       );
-      expect(said(tester), 'c1 7д 61% · Fable 82%');
+      expect(said(tester), 'c1 7д 61% · Fable 82%, до ~пт');
       expect(colourOf(tester, 'Fable'), MetricChart.warmColour);
+    });
+
+    /// «Б. В карточке и в строке, но с возможностью выключить в строке
+    /// для тех, у кого места мало» (the owner, 2027-01-02, task 648).
+    testWidgets('says when a limit runs out from 75%, in the quiet colour, '
+        'and only the soonest', (tester) async {
+      // 74% and 75% of the five hours, both out before the reset.
+      await draw(tester, login('c1', fiveHour: tonight(74)));
+      expect(said(tester), 'c1 5ч 74%');
+      expect(spoken(tester), contains('кончится примерно 18:55'));
+      await draw(tester, login('c1', fiveHour: tonight(76)));
+      expect(said(tester), 'c1 5ч 76%, до ~18:50');
+      expect(
+        colourOf(tester, '18:50'),
+        statusBarQuiet(Theme.of(tester.element(item))),
+      );
+
+      // Fable's goes tomorrow, the week's the day after would be its reset's.
+      await draw(
+        tester,
+        login('c1', sevenDay: inTwoDays(80), polled: fable(90)),
+      );
+      expect(said(tester), 'c1 7д 80% · Fable 90%, до ~пт');
+      await draw(
+        tester,
+        login('c1', sevenDay: inTwoDays(95), polled: fable(90)),
+      );
+      expect(said(tester), 'c1 7д 95%, до ~пт · Fable 90%');
+
+      // It lasts: the card alone says how much.
+      await draw(
+        tester,
+        login('c1', sevenDay: window(76, DateTime.utc(2026, 12, 3, 23))),
+      );
+      expect(said(tester), 'c1 7д 76%');
+      expect(spoken(tester), contains('к сбросу будет занято примерно 78%'));
+    });
+
+    testWidgets('switched off it says no forecast, and its card does', (
+      tester,
+    ) async {
+      await draw(tester, login('c1', fiveHour: tonight(80)), pace: false);
+      expect(said(tester), 'c1 5ч 80%');
+      expect(spoken(tester), contains('кончится примерно 18:35'));
+    });
+
+    testWidgets('says no forecast on numbers that stand faded', (tester) async {
+      await draw(
+        tester,
+        login('c1', sevenDay: inTwoDays(92)),
+        at: DateTime.utc(2026, 12, 3, 18, 41),
+      );
+      expect(said(tester), 'c1 7д 92%');
+      expect(spoken(tester), isNot(contains('кончится')));
+    });
+
+    testWidgets('leaves the forecast out whole where it has no room', (
+      tester,
+    ) async {
+      final c1 = login('c1', fiveHour: tonight(80));
+      await draw(tester, c1);
+      final whole = tester.getSize(item).width;
+      await draw(tester, c1, width: whole - 1);
+      final row = tester.renderObject<RenderShorterBeside>(
+        find.byType(ShorterBeside),
+      );
+      String shown() => [
+        for (final text
+            in find
+                .descendant(of: item, matching: find.byType(Text))
+                .evaluate())
+          if (row.paintsChild(text.findRenderObject()! as RenderBox))
+            (text.widget as Text).textSpan!.toPlainText(),
+      ].join('|');
+      expect(shown(), 'c1 5ч 80%');
+      expect(tester.takeException(), isNull);
+      await draw(tester, c1, width: whole);
+      expect(shown(), 'c1 5ч 80%, до ~18:35');
     });
 
     testWidgets('says nothing of a poll older than an hour', (tester) async {
@@ -854,11 +987,13 @@ void main() {
             at('отсчёт не начат').top,
             moreOrLessEquals(at('5ч: 0%').bottom),
           );
-          expect(at(model).top, moreOrLessEquals(at('отсчёт не начат').bottom));
-          expect(
-            at(r'кредиты: 12.40 $').top,
-            moreOrLessEquals(at(model).bottom),
-          );
+          // The week's forecast, with none under the five hours'.
+          final pace = at('к сбросу будет занято ~83%');
+          expect(pace.top, moreOrLessEquals(at('отсчёт не начат').bottom));
+          expect(at(model).top, moreOrLessEquals(pace.bottom));
+          final out = at('кончится ~завтра');
+          expect(out.top, moreOrLessEquals(at(model).bottom));
+          expect(at(r'кредиты: 12.40 $').top, moreOrLessEquals(out.bottom));
           expect(
             at('кредитов сброса: 1').top,
             moreOrLessEquals(at(r'кредиты: 12.40 $').bottom),
@@ -878,7 +1013,8 @@ void main() {
           expect(
             spoken(tester),
             'аккаунт c1\n5ч: 0%\nотсчёт не начат\n7д: 61%\n'
-            'сброс 5 дек. в 15:00\nFable: 82%\nсброс 5 дек. в 15:00\n'
+            'сброс 5 дек. в 15:00\nк сбросу будет занято примерно 83%\n'
+            'Fable: 82%\nсброс 5 дек. в 15:00\nкончится примерно завтра\n'
             'кредиты: 12.40 \$\nкредитов сброса: 1\nобновились в 17:55',
           );
           await pointer.moveTo(Offset.zero);
@@ -904,7 +1040,8 @@ void main() {
           ),
         );
         final lines = spoken(tester).split('\n');
-        return lines.sublist(3, lines.length - 1).join('|');
+        // After the account, the week, its reset and its forecast.
+        return lines.sublist(4, lines.length - 1).join('|');
       }
 
       expect(await of(const CreditBalance(amount: 250)), 'кредиты: 250');

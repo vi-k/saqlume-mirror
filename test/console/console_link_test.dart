@@ -597,7 +597,7 @@ void main() {
       test('a page goes to a tab of the window', () async {
         final tabbed = <String>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabbed.add(path);
             return true;
           };
@@ -610,9 +610,32 @@ void main() {
         expect(opened, isEmpty);
       });
 
+      /// Task 647: a file opened from a task's page remembers the task.
+      test('a tab is opened from the item whose page has the link', () async {
+        final asked = <(String, int?, String?)>[];
+        final links = linksWith(browserTakes: true);
+        final ofTask = links.askedFrom('tracker:/p#7');
+        expect(ofTask.tab, isNull);
+        // Set after: the window sets it once it is up.
+        links.tab = (path, {line, at, from}) {
+          asked.add((path, line, from));
+          return true;
+        };
+
+        await ofTask.open('wip/preview.html', folder: folder);
+        ofTask.openInTab('/x/notes.md', line: 3);
+        await links.open('wip/preview.html', folder: folder);
+
+        expect(asked, [
+          ('$folder/wip/preview.html', null, 'tracker:/p#7'),
+          ('/x/notes.md', 3, 'tracker:/p#7'),
+          ('$folder/wip/preview.html', null, null),
+        ]);
+      });
+
       test('a page no tab takes goes to the browser', () async {
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) => false;
+          ..tab = (path, {line, at, from}) => false;
 
         await links.open('wip/preview.html', folder: folder);
 
@@ -653,7 +676,7 @@ void main() {
       test('a page\'s link to a file opens as a Command-click', () async {
         final tabbed = <String>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabbed.add(path);
             return true;
           };
@@ -673,7 +696,7 @@ void main() {
       test("a page's link to a place in a file brings the place", () async {
         final tabbed = <(String, int?, String?)>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabbed.add((path, line, at));
             return true;
           };
@@ -701,7 +724,7 @@ void main() {
       test("a page's link to a line of a file brings the line", () async {
         final tabbed = <(String, int?, String?)>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabbed.add((path, line, at));
             return true;
           };
@@ -737,7 +760,7 @@ void main() {
       test('a Command-click brings the place or the line', () async {
         final tabbed = <(String, int?, String?)>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabbed.add((path, line, at));
             return true;
           };
@@ -772,7 +795,7 @@ void main() {
       test('a page\'s link to a file that is gone opens nothing', () async {
         final tabbed = <String>[];
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabbed.add(path);
             return true;
           };
@@ -791,7 +814,7 @@ void main() {
 
       test('a page\'s link to a site or mail is the system\'s', () async {
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) => true;
+          ..tab = (path, {line, at, from}) => true;
 
         await links.openFromPage(Uri.parse('https://example.com/a?b=c'));
         await links.openFromPage(Uri.parse('mailto:a@b.c'));
@@ -806,7 +829,7 @@ void main() {
       test('a page\'s link to a file no tab shows goes on as a '
           'Command-click\'s', () async {
         final links = linksWith(browserTakes: true)
-          ..tab = (path, {line, at}) => false;
+          ..tab = (path, {line, at, from}) => false;
 
         await links.openFromPage(Uri.file('$folder/wip/preview.html'));
         await links.openFromPage(Uri.file('$folder/wip/notes.md'));
@@ -820,7 +843,7 @@ void main() {
       test('an SVG is still the system\'s', () async {
         final links = linksWith(browserTakes: true)
           ..editor = _Editor(text: false)
-          ..tab = (path, {line, at}) => true;
+          ..tab = (path, {line, at, from}) => true;
 
         expect(consoleLinkInTab('/a/b.svg'), isFalse);
         await links.open('wip/logo.SVG', folder: folder);
@@ -1483,7 +1506,7 @@ void main() {
     );
     links.openInTab('/Users/owner/a.md');
     expect(beeps, 1, reason: 'no window yet');
-    links.tab = (path, {line, at}) {
+    links.tab = (path, {line, at, from}) {
       tabs.add(path);
       return true;
     };
@@ -1826,12 +1849,12 @@ void main() {
     });
 
     test('goes to the tab when the window takes it', () async {
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabbed.add(path);
         return true;
       };
       final lines = <int?>[];
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabbed.add(path);
         lines.add(line);
         return true;
@@ -1848,7 +1871,7 @@ void main() {
 
     test('goes the old way when no tab takes it', () async {
       await links.open('docs/a.md', folder: folder);
-      links.tab = (path, {line, at}) => false;
+      links.tab = (path, {line, at, from}) => false;
       await links.open('docs/a.md', folder: folder);
       expect((links.editor! as _Editor).edited, [
         ('$folder/docs/a.md', null, null),
@@ -1858,7 +1881,7 @@ void main() {
 
     test('a folder named x.md is a folder', () async {
       Directory('$folder/notes.md').createSync();
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabbed.add(path);
         return true;
       };
@@ -1868,7 +1891,7 @@ void main() {
     });
 
     test('another file is not asked of the tabs', () async {
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabbed.add(path);
         return true;
       };
@@ -1883,7 +1906,7 @@ void main() {
     test('a picture goes to the tab, another kind the old way', () async {
       File('$folder/shot.png').createSync();
       File('$folder/shot.heic').createSync();
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabbed.add(path);
         return true;
       };
@@ -1901,7 +1924,7 @@ void main() {
     test('a plain text file goes to the tab, not the editor', () async {
       File('$folder/notes.txt').createSync();
       File('$folder/run.log').createSync();
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabbed.add(path);
         return true;
       };
@@ -1917,7 +1940,7 @@ void main() {
     test('a code file goes to the tab, not the editor', () async {
       File('$folder/main.dart').createSync();
       File('$folder/Dockerfile').createSync();
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabbed.add('$path:$line');
         return true;
       };
@@ -1995,7 +2018,7 @@ void main() {
       expect(await links.viewFile(a), isFalse, reason: 'no window yet');
       expect(opened, [Uri.file(a)]);
 
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabbed.add(path);
         return true;
       };

@@ -7,6 +7,7 @@ import 'package:saqlume/changes/task_changes.dart' show ChangesNear;
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_ansi.dart';
 import 'package:saqlume/markdown/md_doc.dart';
+import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_inline.dart';
 import 'package:saqlume/markdown/md_layout.dart';
 import 'package:saqlume/tracker/tracker_folds.dart';
@@ -90,6 +91,88 @@ void main() {
         layout.line(i).text.trimRight(),
     ];
   }
+
+  // Task 646.
+  group('quotes of the feed', () {
+    test('take the words of the entries and nothing the page adds', () {
+      final shown = page(
+        task(
+          [
+            said('owner', 'Какой **цвет**?\n\n![](img-1.png)'),
+            said('session a', 'Синий.', at: '15:12'),
+            said(
+              'owner',
+              '> 2026-11-19 15:12 · session a\n> Синий.\n\nБери.',
+              at: '15:20',
+            ),
+            said('owner', '![](img-2.png)', at: '15:30'),
+          ],
+          files: ['design.md'],
+        ),
+      );
+      final quoted = mdQuoted(
+        MdLayout(
+          MdDoc.parse(shown.text, frames: shown.frames),
+          look: MdLook.text,
+          columns: 40,
+        ),
+        MdSelection(0, shown.text.length),
+      );
+      expect(quoted, isNot(contains(trackerPictureFill)));
+      for (final word in ['> Какой **цвет**?', '> Синий.', '> Бери.']) {
+        expect(quoted.split('\n'), contains(word));
+      }
+      // The words of the entry it answers, without that one's sign.
+      expect(quoted.split('\n'), contains('> > Синий.'));
+      for (final replies in ['Replies', '1 reply', '◇', '⏺', '❯']) {
+        expect(quoted, isNot(contains(replies)));
+      }
+    });
+
+    // A line of code alone opens none, and a longer fence closes by its own
+    // marks: the entry after it stays words.
+    test('code in an entry does not run on into the next', () {
+      for (final code in ['```echo hi```', '````\n```dart\na\n```', '```\na']) {
+        final shown = page(
+          task([said('owner', code), said('session a', 'Синий.', at: '15:12')]),
+        );
+        final doc = MdDoc.parse(shown.text, frames: shown.frames);
+        final at = shown.text.indexOf('Синий.');
+        expect(
+          doc.nodes.lastWhere((node) => node.start <= at).kind,
+          MdNodeKind.paragraph,
+          reason: code,
+        );
+      }
+    });
+
+    test('a reply names itself by its own words', () {
+      String gist(String text) => trackerGist(words, said('owner', text));
+      const head = '> 2026-11-19 15:12 · session a\n> Синий.\n\n';
+      expect(gist('$head> Синий\n\nБери.'), 'Бери.');
+      expect(gist('$head> Синий'), '> Синий');
+    });
+
+    // The helper quotes an entry by its own words, and by all of them in
+    // the replies written before.
+    test('a reply finds the entry that quotes, by either of its starts', () {
+      for (final line in ['Мои слова', '> кусок']) {
+        final of = task([
+          said('owner', 'Другое'),
+          said('owner', '> кусок\n\nМои слова'),
+          said('owner', 'И третье'),
+          said(
+            'session a',
+            '> 2026-11-19 15:10 · owner\n> $line\n\nДа.',
+            at: '15:20',
+          ),
+        ]);
+        expect(trackerRepliesOf(of), {
+          1: [3],
+        }, reason: line);
+      }
+    });
+  });
 
   group('the owner\'s words to the session (task 447)', () {
     TrackerEntry owner(
@@ -1095,6 +1178,26 @@ void main() {
           "put back in the plan by app on the owner's word: #2 верни в план",
           words.trackerNotePlannedQuoting('app', '#2 верни в план'),
           ru.trackerNotePlannedQuoting('app', '#2 верни в план'),
+        ),
+        // Its own decision, and a reason that has the words of a quote (task
+        // 665).
+        (
+          "deferred by app: not on the owner's word: mine",
+          words.trackerNoteDeferredItself(
+            'app',
+            "not on the owner's word: mine",
+          ),
+          ru.trackerNoteDeferredItself('app', "not on the owner's word: mine"),
+        ),
+        (
+          "deferred by app on the owner's word: #2 отложи: рано",
+          words.trackerNoteDeferredQuoting('app', '#2 отложи: рано'),
+          ru.trackerNoteDeferredQuoting('app', '#2 отложи: рано'),
+        ),
+        (
+          'put back in the plan by app: пора',
+          words.trackerNotePlannedItself('app', 'пора'),
+          ru.trackerNotePlannedItself('app', 'пора'),
         ),
       ]) {
         expect(

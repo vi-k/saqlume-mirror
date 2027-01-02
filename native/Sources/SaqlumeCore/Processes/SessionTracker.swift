@@ -3007,7 +3007,7 @@ final class SessionTracker: @unchecked Sendable {
                 && published?.asksForAnAnswer != true && !codexAsks
                 && !(hookBinding?.reportedState == .waitingInput && hookBinding?.failure != nil)
             let readWait = restsOnTheWord ? standingWait : nil
-            let ownersWait = readWait.flatMap { $0.word.whom == .owner ? $0.word : nil }
+            let ownersWait = readWait.flatMap { $0.word.whom != .own ? $0.word : nil }
             // Its own work calls nobody while something is there to wake the
             // session; with nothing left it is as if it said no word.
             let ownWait: HeardWait? = readWait.flatMap { heard in
@@ -3285,13 +3285,13 @@ final class SessionTracker: @unchecked Sendable {
             }
             let waiting: WaitMark? = if let word = ownersWait ?? ownWait?.word, let since = word.since {
                 WaitMark(
-                    for: word.whom.rawValue, what: word.what, since: since.date, until: ownWait?.until,
+                    for: word.whom.onRow.rawValue, what: word.what, since: since.date, until: ownWait?.until,
                     overdue: overdue ? true : nil)
             } else if let word = heardWait?.word, word.carriedAt != nil || state == .working, let since = word.since {
                 // At work under a word that stands: a `Stop` the guard may
                 // still send back, or a turn another hook did. The wait may
                 // go on, and the window keeps its banner.
-                WaitMark(for: word.whom.rawValue, since: since.date, carried: true)
+                WaitMark(for: word.whom.onRow.rawValue, since: since.date, carried: true)
             } else {
                 nil
             }

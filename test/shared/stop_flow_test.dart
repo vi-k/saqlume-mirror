@@ -146,6 +146,89 @@ void main() {
     expect(trail(), ['prepare_stop', 'session-1 muted true', 'confirm_stop']);
   });
 
+  /// The review of task 642, finding 1: nor does it go on by itself after an
+  /// error.
+  testWidgets('a kill of a session that waits ends its wait', (tester) async {
+    helper
+      ..reply('prepare_stop', readyChallenge())
+      ..reply('end_session_wait', {})
+      ..reply(
+        'confirm_stop',
+        stopResult(state: 'completed', remaining: const []),
+      );
+    await openPanel(tester);
+    helper.publish(
+      snapshotJson(
+        agents: [
+          {
+            ...agentSessionJson(vendor: 'claude', conversationId: 'conv-1'),
+            'resuming': {'episode': 'e1', 'why': 'limit'},
+          },
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await pressKill(tester);
+    await tester.tap(
+      find.widgetWithText(FilledButton, 'Kill the session').last,
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      [
+        for (final request in helper.requests)
+          if (request.type == 'end_session_wait') request.payload,
+      ],
+      [
+        {'vendor': 'claude', 'session_id': 'conv-1'},
+      ],
+    );
+  });
+
+  /// The second review of it, finding 1, and the third: the row stands
+  /// unloaded from the press on and says nothing of an error, nor does one
+  /// whose error the window has not heard of yet.
+  testWidgets('unloading a session ends its wait', (tester) async {
+    helper.reply('end_session_wait', {});
+    // The button acts on the one in the centre alone.
+    (await openPanel(tester)).showConsole('975e0f1b');
+    helper.publish(
+      snapshotJson(
+        agents: [
+          agentSessionJson(
+            vendor: 'claude',
+            jobId: '975e0f1b',
+            conversationId: 'conv-1',
+            own: true,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('saqlume').first));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('row-unload-session-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Unload'));
+    await tester.pumpAndSettle();
+
+    expect(
+      [
+        for (final request in helper.requests)
+          if (request.type == 'end_session_wait') request.payload,
+      ],
+      [
+        {'vendor': 'claude', 'session_id': 'conv-1'},
+      ],
+    );
+  });
+
   /// A kill the helper refused signalled nothing, and the session goes on
   /// being watched.
   testWidgets('a refused kill takes the silence back', (tester) async {

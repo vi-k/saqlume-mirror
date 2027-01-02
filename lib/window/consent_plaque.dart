@@ -616,6 +616,11 @@ String _settingMoves(AppLocalizations words, LockedChange change) {
       pictures(now),
       pictures(asked),
     ),
+    DeferPolicyChange(:final now, :final asked) => (
+      words.settingsDeferTitle,
+      words.deferPolicyName(now.name),
+      words.deferPolicyName(asked.name),
+    ),
     MonitoringChange(:final now, :final asked) => (
       words.settingsMonitoringTitle,
       watched(now),
@@ -649,6 +654,7 @@ String _settingLeadsTo(
   AgentPicturesChange(now: AgentRunPolicy.allow) =>
     words.consentPicturesAskAgain,
   AgentPicturesChange() => words.consentPicturesAsk,
+  DeferPolicyChange(:final asked) => words.consentDefer(asked.name),
   MonitoringChange() => words.consentMonitoringLost,
   ArmDelayChange() => words.consentArmDelayGuards,
 };

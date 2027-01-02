@@ -15,6 +15,7 @@ import 'package:saqlume/core/model/held_view.dart';
 import 'package:saqlume/core/model/window_values.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart';
+import 'package:saqlume/marks/mark_mode.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/agent_marks.dart' show AgentMark;
@@ -70,6 +71,7 @@ void main() {
     double textScale = 1,
     Listenable? reveals,
     bool? changes,
+    MarkMode? marks,
     HeldView? view,
     int fontSize = 13,
     Locale locale = const Locale('en'),
@@ -118,6 +120,7 @@ void main() {
                   home: home,
                   onLook: looks.add,
                   changes: changes,
+                  marks: marks,
                   conversation: conversation,
                   conversationShown: conversationShown,
                   onConversation: () => pressed.add(_conversation),
@@ -132,6 +135,83 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  // The owner's task 647: remarks on the places of a picture or a page.
+  group('the button of remarks', () {
+    final button = find.byKey(const ValueKey('file-marks'));
+
+    testWidgets('stands where there is a place for them, and turns them on '
+        'and off', (tester) async {
+      const picture = FileTabs(files: ['/p/a.png'], shown: '/p/a.png');
+      await show(tester, picture, width: 600);
+      expect(button, findsNothing);
+
+      final marks = MarkMode();
+      await show(tester, picture, width: 600, marks: marks);
+      Color? fill() => tester
+          .widget<Material>(
+            find.ancestor(of: button, matching: find.byType(Material)).first,
+          )
+          .color;
+      final primary = Theme.of(tester.element(button)).colorScheme.primary;
+      expect(fill(), isNot(primary));
+      await tester.tap(button);
+      await tester.pump();
+      expect(marks.on, isTrue);
+      expect(fill(), primary);
+      await tester.tap(button);
+      expect(marks.on, isFalse);
+      expect(looks, isEmpty);
+    });
+
+    for (final locale in const [Locale('en'), Locale('ru')]) {
+      for (final fontSize in [13, 18]) {
+        testWidgets('fits a narrow bar whole, before the looks of a page, '
+            '$locale at $fontSize', (tester) async {
+          for (final width in [400.0, 480.0, 900.0]) {
+            for (final path in ['/p/login-screen.png', '/p/settings.html']) {
+              await show(
+                tester,
+                FileTabs(files: [path], shown: path),
+                width: width,
+                marks: MarkMode(),
+                conversation: true,
+                fontSize: fontSize,
+                locale: locale,
+              );
+              final reason = '$path at $width';
+              expect(tester.takeException(), isNull, reason: reason);
+              final box = tester.getRect(button);
+              expect(box.right, lessThanOrEqualTo(width), reason: reason);
+              // Its words whole, or its sign where they have no room.
+              final text = find.descendant(
+                of: button,
+                matching: find.byType(RichText),
+              );
+              final sign = find.descendant(
+                of: button,
+                matching: find.byType(AgentMark),
+              );
+              if (width == 900) expect(sign, findsNothing, reason: reason);
+              if (sign.evaluate().isEmpty) {
+                expect(
+                  tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
+                  isFalse,
+                  reason: reason,
+                );
+              }
+              final page = find.byKey(const ValueKey('file-look-text'));
+              if (path.endsWith('.html')) {
+                expect(box.right, lessThan(tester.getRect(page).left));
+              } else {
+                expect(page, findsNothing);
+              }
+            }
+          }
+        });
+      }
+    }
+  });
 
   // Task 619, and the review of its design: the views took the room of the
   // tabs of the tasks over a Conversation, and of the names of a project's.

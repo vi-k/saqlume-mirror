@@ -118,7 +118,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
     /// asked, not a function beside it.
     func testThePrintFlagIsReadFromARunningProcess() throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
         // The shell's own `read` on a pipe nobody writes to keeps the shell
         // itself running: see testTheModelIsReadFromARunningProcess.
         process.arguments = ["-c", "read line", "sh", "-p", "the prompt"]
@@ -154,7 +154,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         ]
         for (flags, expected) in cases {
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.executableURL = URL(fileURLWithPath: "/bin/bash")
             process.arguments = ["-c", "read line", "claude"] + flags
             process.standardInput = Pipe()
             try process.run()
@@ -324,12 +324,14 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
     /// argument the kernel holds, not the two it stops at for the vendor.
     func testTheModelIsReadFromARunningProcess() throws {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
         // Everything after the command becomes `$0` onward, so the shell
         // carries arguments of our choosing. The command is the shell's own
         // `read`, waiting on a pipe nobody writes to: with `sleep` the shell
         // became `sleep` by exec, and under load it did so before the case
-        // read it.
+        // read it. And bash by its name: on macOS `/bin/sh` becomes it by exec
+        // a moment after the start, and until then the kernel refuses the
+        // arguments (EIO), which reads as a run that named none.
         process.arguments = ["-c", "read line", "sh", "--model", "claude-haiku-4-5-20251001"]
         process.standardInput = Pipe()
         try process.run()
@@ -344,7 +346,7 @@ final class EphemeralArgumentClassifierTests: XCTestCase {
         let arguments = try DarwinEphemeralArgumentReader().arguments(of: identity)
 
         XCTAssertEqual(arguments.model, "claude-haiku-4-5-20251001")
-        XCTAssertEqual(arguments.invocation, "/bin/sh")
+        XCTAssertEqual(arguments.invocation, "/bin/bash")
         XCTAssertEqual(arguments.first, "-c")
         XCTAssertFalse(arguments.namesPrint)
     }

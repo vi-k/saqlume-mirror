@@ -48,6 +48,8 @@ void main() {
         sent(HelperSetting.language, language),
       for (final theme in AppTheme.values) sent(HelperSetting.theme, theme),
       sent(HelperSetting.processRows, 7),
+      for (final policy in TrackerDeferPolicy.values)
+        sent(HelperSetting.deferTasks, policy),
       for (final policy in AgentRunPolicy.values) ...[
         sent(HelperSetting.agentRuns, policy),
         sent(HelperSetting.agentPictures, policy),
@@ -118,6 +120,10 @@ void main() {
       (
         HelperSetting.agentPictures.laid(plain, AgentRunPolicy.deny),
         settingsJson(agentCapturePolicy: 'deny'),
+      ),
+      (
+        HelperSetting.deferTasks.laid(plain, TrackerDeferPolicy.order),
+        settingsJson(deferPolicy: 'order'),
       ),
       (
         HelperSetting.monitoring.laid(plain, false),

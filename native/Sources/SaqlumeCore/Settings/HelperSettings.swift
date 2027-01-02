@@ -17,6 +17,7 @@ struct HelperField: Sendable {
 /// reads it by its handle (`Setting`).
 enum HelperSettings {
     static let armDelay = "consent.arm_delay"
+    static let deferTasks = "agents.defer_tasks"
 
     /// Every one of them.
     static let fields: [HelperField] = [
@@ -33,6 +34,7 @@ enum HelperSettings {
         HelperField(
             key: "processes.rows", stored: .compactProcessRows, get: { .integer($0.compactProcessRows) },
             set: { if case let .integer(rows) = $1 { $0.compactProcessRows = rows } }),
+        choice(deferTasks, .deferPolicy, \.deferPolicy),
         choice("agents.run_commands", .agentRunPolicy, \.agentRunPolicy),
         choice("agents.take_pictures", .agentCapturePolicy, \.agentCapturePolicy),
         flag("agents.watch", .monitoringEnabled, \.monitoringEnabled),

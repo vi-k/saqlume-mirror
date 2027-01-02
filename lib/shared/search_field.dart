@@ -51,7 +51,9 @@ class SearchField extends StatefulWidget {
   final bool takesKeys;
 
   /// What the field holds as it opens: words searched before it was last
-  /// built, which a search may keep past it.
+  /// built, which a search may keep past it. Another one later goes into the
+  /// field too: one search may have a field on either side of the window (task
+  /// 662).
   final String initial;
 
   @override
@@ -76,6 +78,17 @@ class _SearchFieldState extends State<SearchField> {
       _before = FocusManager.instance.primaryFocus;
       _focus.requestFocus();
     });
+  }
+
+  @override
+  void didUpdateWidget(SearchField old) {
+    super.didUpdateWidget(old);
+    final words = widget.initial;
+    if (words == old.initial || words == _text.text) return;
+    _text.value = TextEditingValue(
+      text: words,
+      selection: TextSelection.collapsed(offset: words.length),
+    );
   }
 
   @override

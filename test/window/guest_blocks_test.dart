@@ -6,6 +6,8 @@ import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_layout.dart';
 
+import '../support/where_it_stands.dart';
+
 const _alerts = CompactBlockKind.alerts;
 const _charts = CompactBlockKind.charts;
 const _processes = CompactBlockKind.processes;
@@ -183,8 +185,8 @@ void main() {
       }
     });
 
-    // Task 598: the queues of the project stand last, guests or none.
-    test('put down last in the Queues tab stands over the project\'s', () {
+    // Task 662: a block goes under the project's queues, guests too.
+    test('put down last in the Queues tab stands under the project\'s', () {
       const queues = CompactBlockKind.queues;
       const deviceQueues = CompactBlockKind.deviceQueues;
       const outside = CompactBlockKind.outsideQueues;
@@ -198,10 +200,10 @@ void main() {
         queues,
       ]);
       final put = away.carriedToTab(_loadDesk, PanelTab.queues);
-      const last = [load, deviceQueues, outside, _loadDesk, queues];
+      const last = [load, deviceQueues, outside, queues, _loadDesk];
       expect(put.blocksOf(PanelTab.queues), last);
       expect(bare(written(put)).blocksOf(PanelTab.queues), last);
-      expect(put.guestUnder, {_loadDesk: outside});
+      expect(put.guestUnder, {_loadDesk: queues});
     });
 
     test('put back where a fresh layout has it once its neighbour is gone', () {

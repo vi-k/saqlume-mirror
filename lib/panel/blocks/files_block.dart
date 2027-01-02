@@ -287,6 +287,7 @@ class _FilesBlockState extends State<FilesBlock> {
   void initState() {
     super.initState();
     _git.addListener(_changed);
+    widget.window.addListener(_followOpen);
     _tabs.value;
     unawaited(_askDoubleClick());
   }
@@ -301,6 +302,15 @@ class _FilesBlockState extends State<FilesBlock> {
   void _told(String root, Set<String> open) =>
       widget.window.setExplorerOpen(root, open);
 
+  /// The folders opened or closed in the block of the same root on the other
+  /// side of the window (task 662).
+  void _followOpen() {
+    final root = _tree.roots.firstOrNull;
+    final open = widget.window.layout.explorerOpen[root];
+    // The root is open always: see [_follow].
+    if (root != null && open != null) _tree.adoptOpen(root, {'', ...open});
+  }
+
   void _changed() {
     if (_building || !mounted) return;
     setState(() {});
@@ -309,6 +319,7 @@ class _FilesBlockState extends State<FilesBlock> {
   @override
   void dispose() {
     _tabs.removeListener(_changed);
+    widget.window.removeListener(_followOpen);
     _git.removeListener(_changed);
     if (widget.shared == null) _git.dispose();
     _mainGit

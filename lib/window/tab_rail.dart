@@ -6,7 +6,6 @@ import '../app/action_log.dart';
 import '../core/model/shortcut.dart';
 import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
-import '../panel/block_arrangement.dart';
 import '../panel/block_carry.dart';
 import '../shared/app_buttons.dart' show PlainPress;
 import '../shared/window_measure.dart';
@@ -71,13 +70,13 @@ class TabRail extends StatelessWidget {
   /// Tracker, for a project with no tracker (task 588).
   final Set<PanelTab> shut;
 
-  /// A carried block of [kind] let go over [tab]'s button, which [takesBlock].
-  final void Function(CompactBlockKind kind, PanelTab tab)? onDropBlock;
+  /// A [carried] block let go over [tab]'s button, which [takesBlock].
+  final void Function(CarriedBlock carried, PanelTab tab)? onDropBlock;
 
-  /// Whether [kind] let go over [tab]'s button would stand anywhere else
+  /// Whether [carried] let go over [tab]'s button would stand anywhere else
   /// than it stands: where it would not, the button neither lights nor takes
   /// it. With none, every tab that holds blocks takes every block.
-  final bool Function(CompactBlockKind kind, PanelTab tab)? takesBlock;
+  final bool Function(CarriedBlock carried, PanelTab tab)? takesBlock;
 
   /// A carried block was held over [tab]'s button for
   /// [WindowNumber.tabWait].
@@ -137,11 +136,18 @@ class TabRail extends StatelessWidget {
       // the carry it is under and the time it counts.
       key: ValueKey(('tab-drop', tab)),
       tab: tab,
-      takes: (kind) =>
-          onDropBlock != null && (takesBlock?.call(kind, tab) ?? true),
-      onDrop: (kind) {
-        act(Act(OwnerAction.blockMove, by: ActBy.drag, what: kind, to: tab));
-        onDropBlock?.call(kind, tab);
+      takes: (carried) =>
+          onDropBlock != null && (takesBlock?.call(carried, tab) ?? true),
+      onDrop: (carried) {
+        act(
+          Act(
+            OwnerAction.blockMove,
+            by: ActBy.drag,
+            what: carried.kind,
+            to: tab,
+          ),
+        );
+        onDropBlock?.call(carried, tab);
       },
       onSpring: onSpring == null ? null : () => onSpring!(tab),
       child: button,
@@ -164,8 +170,8 @@ class _TabDrop extends StatefulWidget {
   });
 
   final PanelTab tab;
-  final bool Function(CompactBlockKind kind) takes;
-  final ValueChanged<CompactBlockKind> onDrop;
+  final bool Function(CarriedBlock carried) takes;
+  final ValueChanged<CarriedBlock> onDrop;
   final VoidCallback? onSpring;
   final Widget child;
 
@@ -204,12 +210,12 @@ class _TabDropState extends State<_TabDrop> {
             if (mounted) spring();
           });
         }
-        return widget.takes(details.data.kind);
+        return widget.takes(details.data);
       },
       onLeave: (_) => _stop(),
       onAcceptWithDetails: (details) {
         _stop();
-        widget.onDrop(details.data.kind);
+        widget.onDrop(details.data);
       },
       builder: (context, carried, _) => Stack(
         fit: StackFit.passthrough,

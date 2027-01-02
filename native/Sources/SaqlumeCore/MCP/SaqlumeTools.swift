@@ -1294,7 +1294,7 @@ enum SaqlumeTools {
     private static let setTaskTool = tool(
         "set_task",
         "Moves a task you took to working, review (ready for the owner to look at) or open "
-            + "(released). Give exactly one of task and epic, or release: a release takes only review, "
+            + "(released), and any task out of the plan, deferred, or back into it. Give exactly one of task and epic, or release: a release takes only review, "
             + "which its lead sets at a gate as an epic's does. A task hands over with review on a "
             + "gate of its workflow in interactive mode or on its last stage, else tracker_gate; "
             + "with reason it hands over on any stage in any mode, to call the owner when you are "
@@ -1338,13 +1338,20 @@ enum SaqlumeTools {
             + "One stopped there (your call with reason, a stage's limit) answers continue_word "
             + "instead, the phrase that lets it go on (\"#48 continue\"); your call at a gate both: "
             + "the owner's acceptance answers the call too, and continue lets you work on at the gate. "
-            + "open on a deferred task puts it back into the plan on the owner's order typed into "
-            + "your console since it was deferred, which you quote: one line of theirs that is a "
-            + "plain order, task numbers and words of putting back alone (\"#178 back into the "
-            + "plan\", \"#178 верни в план\"); words in a feed, a question, a condition or any "
-            + "other word are no order, and with none it is refused (tracker_owner_word). The "
-            + "task is then open, nobody holds it, and the epic's lead hears of it; open with quote on a task "
-            + "not deferred is refused (tracker_not_deferred) and changes nothing. "
+            + "deferred puts a task off for later, and open on a deferred task puts it back into the "
+            + "plan, on what the owner's setting agents.defer_tasks asks, which deferring in the "
+            + "answers of take_task and describe_tracker says: itself, your own decision, with reason "
+            + "(else tracker_reason_needed); word, the owner's words about the task, which you quote: a "
+            + "line typed into your console that names it, or their answer to a question in its feed or "
+            + "its epic's; order, a line typed into your console that is a plain order, task numbers and "
+            + "words of deferring or putting back alone (\"#178 defer\", \"#178 отложи\", \"#178 back into "
+            + "the plan\", \"#178 верни в план\"). Words count once said since the task was last deferred "
+            + "or put back; without them it is refused (tracker_owner_word). You may pass both reason and "
+            + "quote: the one the setting asks is read. Defer what nobody should take up now, not what you "
+            + "are stuck on: for that call the owner. A deferred task nobody holds or takes, and it keeps its "
+            + "stage; back in the plan it is open, at the same stage; the epic's lead hears of both. A task "
+            + "another live session holds is not deferred (tracker_taken); open with quote or reason on a "
+            + "task not deferred is refused (tracker_not_deferred) and changes nothing. "
             + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
             + "tracker close: the task you hold at work, on any stage; one on review only on the "
             + "owner's words since you handed it over, which you quote; as an epic's lead, an open "
@@ -1368,15 +1375,15 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "enum": .array([
                     .string("working"), .string("review"), .string("open"), .string("done"),
-                    .string("waiting"),
+                    .string("waiting"), .string("deferred"),
                 ]),
                 "description": .string("The new status."),
             ]),
             "quote": .object([
                 "type": .string("string"),
                 "description": .string(
-                    "With waiting on a task on review: the owner's words it waits on; with open on a "
-                        + "deferred task: the owner's line that puts it back into the plan. Only there, "
+                    "With waiting on a task on review: the owner's words it waits on; with deferred, and "
+                        + "with open on a deferred task: the owner's line that says so. Only there, "
                         + "copied as the owner wrote them. done needs none: the tracker reads the "
                         + "owner's words itself."),
             ]),
@@ -1392,8 +1399,9 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "maxLength": .number(500),
                 "description": .string(
-                    "With review of a task, and only with it: why you are stuck and call the owner, one "
-                        + "line the feed shows them."),
+                    "With review of a task: why you are stuck and call the owner. With deferred, and with "
+                        + "open on a deferred task: why you move it. Only there, one line the feed shows the "
+                        + "owner."),
             ]),
             "recommend": .object([
                 "type": .string("string"),
@@ -2463,6 +2471,10 @@ enum SaqlumeTools {
         required: ["release"]
     )
 
+    /// What `for` of `waiting` says of the limit (task 666).
+    private static let limitWaitWord = " limit: a note that the usage limit is reached told you to wrap up, and work "
+        + "is left that needs only the limit: Saqlume tells you to go on once it resets, and the owner is not called."
+
     /// The word of `waiting` in the summary tool's description.
     private static let waitingWord = " When you end a turn and something will still wake you, pass waiting too."
 
@@ -2515,11 +2527,11 @@ enum SaqlumeTools {
                 "properties": .object([
                     "for": .object([
                         "type": .string("string"),
-                        "enum": .array([.string("owner"), .string("own")]),
+                        "enum": .array([.string("owner"), .string("own"), .string("limit")]),
                         "description": .string(
                             "owner: without the owner's answer or deed the work goes no further, even if something "
                                 + "of yours still runs; ways they may take or leave do not count. own: something "
-                                + "else wakes you, and you need nothing of the owner."
+                                + "else wakes you, and you need nothing of the owner." + limitWaitWord
                         ),
                     ]),
                     "what": .object([
@@ -2974,15 +2986,38 @@ enum SaqlumeTools {
         }
     }
 
-    /// The arguments of a call of [tool] with the mark of the thirteenth
-    /// group when the helper said it [known] it, and without its field when
-    /// it did not (task 529).
+    /// [tools] for a helper from before task 666 (`TrackerFields.limitWaits`):
+    /// `waiting` takes no `limit`.
+    static func withoutLimitWaits(_ tools: [JSONValue]) -> [JSONValue] {
+        tools.map { tool in
+            guard case var .object(listed) = tool, listed["name"] == .string("set_summary"),
+                case var .object(schema)? = listed["inputSchema"],
+                case var .object(properties)? = schema["properties"],
+                case var .object(waiting)? = properties["waiting"],
+                case var .object(fields)? = waiting["properties"],
+                case var .object(whom)? = fields["for"], case let .string(text)? = whom["description"]
+            else { return tool }
+            whom["enum"] = .array([.string("owner"), .string("own")])
+            whom["description"] = .string(text.replacingOccurrences(of: limitWaitWord, with: ""))
+            fields["for"] = .object(whom)
+            waiting["properties"] = .object(fields)
+            properties["waiting"] = .object(waiting)
+            schema["properties"] = .object(properties)
+            listed["inputSchema"] = .object(schema)
+            return .object(listed)
+        }
+    }
+
+    /// The arguments of a call of [tool] with the marks of the thirteenth and
+    /// the eighteenth group when the helper said it knows them, and without
+    /// the field when it does not (task 529).
     static func waitArguments(
-        of tool: String, _ given: [String: JSONValue], known: Bool
+        of tool: String, _ given: [String: JSONValue], known: Bool, limitKnown: Bool
     ) -> [String: JSONValue] {
         var arguments = given
         guard tool == "set_summary" else { return arguments }
         arguments[TrackerFields.waitingMarkKey] = known ? .bool(true) : nil
+        arguments[TrackerFields.limitWaitMarkKey] = known && limitKnown ? .bool(true) : nil
         if !known { arguments["waiting"] = nil }
         return arguments
     }
@@ -3148,8 +3183,10 @@ enum SaqlumeTools {
         case "tracker_not_deferred":
             "Nothing to put back: read the task with describe_tracker, take it with take_task to work on it."
         case "tracker_deferred":
-            "Leave the task alone and tell the owner, unless they typed into your console to put it back "
-                + "into the plan: then set_task open on it with their line in quote."
+            "The refusal says on what you may put a deferred task back into the plan, with set_task open. "
+                + "Without it leave the task alone and tell the owner."
+        case "tracker_reason_needed":
+            "Call set_task again with the same status and reason, one line that says why."
         case "tracker_waiting":
             "Leave the task alone: it opens by itself once the tasks it waits on close, or when the "
                 + "owner lifts the wait. Ask the owner if it cannot wait."
@@ -3165,8 +3202,8 @@ enum SaqlumeTools {
                 + "needed."
         case "tracker_owner_word":
             "Offer it with offer_task on the task you hold, or ask the owner and quote their words. "
-                + "For a deferred task to put back into the plan, quote their plain order typed into your "
-                + "console (\"#178 верни в план\"); for another, ask them to press Into the plan."
+                + "To defer a task or put it back into the plan, quote what the refusal says the owner's "
+                + "setting asks."
         case "tracker_no_verdict":
             "Have a fresh agent judge the finding, then call offer_task again with its verdict and the "
                 + "decision it recommends."

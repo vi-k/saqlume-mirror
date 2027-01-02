@@ -122,6 +122,10 @@ final class TrackerQuestionsFormatTests: XCTestCase {
             "A task of its own? — Yes")
         XCTAssertEqual(
             TrackerFormat.ownersAnswer(in: note("question 1 answered by the owner in words:\nlater"), of: doc), "later")
+        // What they quote in it is not theirs (the review of task 646).
+        XCTAssertEqual(
+            TrackerFormat.ownersAnswer(
+                in: note("question 1 answered by the owner in words:\n> landing on\nlater"), of: doc), "later")
         XCTAssertNil(TrackerFormat.ownersAnswer(
             in: note("question 1 answered by app on the owner's word: Yes\nyes"), of: doc))
     }

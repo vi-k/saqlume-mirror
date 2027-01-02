@@ -27,6 +27,7 @@ import '../console/conversation_view.dart'
         conversationPageInks;
 import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
+import '../console/quoting.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart';
 import '../markdown/md_glyphs.dart';
@@ -152,6 +153,7 @@ class TrackerFeed extends StatefulWidget {
     this.acceptingNear = false,
     this.typedShown = false,
     this.toSession = false,
+    this.quoteTo,
   });
 
   final TrackerTask task;
@@ -205,6 +207,10 @@ class TrackerFeed extends StatefulWidget {
   /// с файлами размести под ней» (the owner's task 115, 2026-12-05).
   final int Function(int columns)? fileRows;
   final WidgetBuilder? files;
+
+  /// Where a piece of the feed is quoted to, the comment's field under it
+  /// ([MdGridView.quoteTo]); none without one.
+  final QuotePlace? Function()? quoteTo;
 
   /// The stages of the task's cycle, whose names its service entries say
   /// ([trackerNoted]); none, they say the stages' keys.
@@ -900,6 +906,7 @@ class TrackerFeedState extends State<TrackerFeed> {
     text: page.text,
     frames: page.frames,
     numbers: widget.numbers,
+    quoteTo: widget.quoteTo,
     look: MdLook.text,
     claudeLinks: true,
     frameInks: conversationPageInks(inks, Theme.of(context).brightness),
@@ -1356,7 +1363,7 @@ class TrackerFeedState extends State<TrackerFeed> {
             name,
             entry.caption.isEmpty && entry.pictures.isNotEmpty
                 ? words.trackerPicture
-                : entry.caption,
+                : withoutQuotes(entry.caption),
           ),
         ),
       if (entry.canEdit)

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../app/action_log.dart';
 import '../core/model/agent_session.dart';
+import '../markdown/md_grid_view.dart' show QuotePlace;
 
 /// Whether [session]'s agent is at work: the ways to go on it gave are all
 /// spent then, «когда агент уйдёт работать, все помечай тусклым» (the
@@ -196,6 +197,22 @@ final class ChosenWays extends ChangeNotifier {
   /// see it (task 610).
   WordsPut putWords(String session, String text) =>
       _puts[session]?.call(text) ?? WordsPut.noPrompt;
+
+  final _quotes = <String, QuotePlace Function()>{};
+
+  /// Says History's prompt of [session] takes quotes of its page as [place]
+  /// says when asked ([quoteFor]): hidden under the picker's card too, into
+  /// its draft (the owner's task 646).
+  void offerQuotes(String session, QuotePlace Function() place) =>
+      _quotes[session] = place;
+
+  /// Lets go of [place] for [session], unless another offered since.
+  void withdrawQuotes(String session, QuotePlace Function() place) {
+    if (_quotes[session] == place) _quotes.remove(session);
+  }
+
+  /// Where a quote of [session]'s page goes; null with no prompt there.
+  QuotePlace? quoteFor(String session) => _quotes[session]?.call();
 
   /// The words History's prompt of [session] holds: empty with pictures
   /// alone, null with neither, or with no prompt to take the ways.

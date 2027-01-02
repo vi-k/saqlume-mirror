@@ -135,6 +135,21 @@ SingleActivator primaryActivator(
   ),
 };
 
+/// Whether [event] is Command-', Control-' on Linux: what quotes the words
+/// chosen on a page. By what the key types, and by its place where that is a
+/// letter of another script: Flutter takes `ъ` to `]` of a Russian layout for
+/// no key of ASCII, as it does letters, and the key of `'` comes as `э`. A
+/// layout that has another sign of ASCII there (Dvorak's `-`) keeps it.
+bool isQuoteKey(KeyEvent event, [HardwareKeyboard? keys]) {
+  final held = heldModifiers(keys);
+  if (!primaryHeld(keys) || otherHeld(keys) || held.shift || held.alt) {
+    return false;
+  }
+  final key = event.logicalKey;
+  return key == LogicalKeyboardKey.quoteSingle ||
+      event.physicalKey == PhysicalKeyboardKey.quote && key.keyId > 0x7f;
+}
+
 /// Whether Command alone, or with Option ([alt]) and Shift as asked, is
 /// held over a console: Control-Shift on Linux, where Shift is part of it
 /// and cannot be asked apart.

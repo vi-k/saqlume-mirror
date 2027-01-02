@@ -93,6 +93,10 @@ final class DeviceLeaseRouteTests: XCTestCase {
                 device: Self.phone, holder: .session(vendor: .claude, sessionID: Self.sessionA), again: true)),
             (.grantNoticeDone, ["id": .string("claude-ab.notice-1")], .grantNoticeDone(id: "claude-ab.notice-1")),
             (.grantNoticeReturn, ["id": .string("claude-ab.notice-1")], .grantNoticeReturn(id: "claude-ab.notice-1")),
+            // Task 642: the owner stopped it.
+            (.endSessionWait, [
+                "vendor": .string("codex"), "session_id": .string(Self.sessionB),
+            ], .endSessionWait(vendor: .codex, sessionID: Self.sessionB)),
             // Task 480: the window ended the session for good.
             (.leaveDeviceQueues, [
                 "vendor": .string("codex"), "session_id": .string(Self.sessionB),

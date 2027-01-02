@@ -23,6 +23,7 @@ final class FileTabs {
     this.places = const {},
     this.anchors = const {},
     this.panels = const {},
+    this.askedBy = const {},
   });
 
   /// The tabs open in their order, those of [held] open first, in its
@@ -89,6 +90,12 @@ final class FileTabs {
   /// `docs/records/2026-12-25-changes-panel-design.md`.
   final Map<String, TabMemory> panels;
 
+  /// The tracker's item each file was opened from, by its tab's path: from a
+  /// link of its feed, its files or its pictures. A remark made on the file
+  /// goes to that item's comment, not to the prompt (task 647). Kept here and
+  /// not with what Esc goes back to, which a tab pinned forgets.
+  final Map<String, String> askedBy;
+
   Map<String, Object?> toJson() => {
     'files': files,
     'shown': ?shown,
@@ -102,6 +109,7 @@ final class FileTabs {
         for (final MapEntry(key: path, value: memory) in panels.entries)
           path: tabMemoryJson(memory),
       },
+    if (askedBy.isNotEmpty) 'askedBy': askedBy,
   };
 
   @override
@@ -114,7 +122,8 @@ final class FileTabs {
       setEquals(other.changes, changes) &&
       mapEquals(other.places, places) &&
       mapEquals(other.anchors, anchors) &&
-      mapEquals(other.panels, panels);
+      mapEquals(other.panels, panels) &&
+      mapEquals(other.askedBy, askedBy);
 
   @override
   int get hashCode => Object.hash(
@@ -132,13 +141,16 @@ final class FileTabs {
     Object.hashAllUnordered([
       for (final MapEntry(:key, :value) in panels.entries) (key, value),
     ]),
+    Object.hashAllUnordered([
+      for (final MapEntry(:key, :value) in askedBy.entries) (key, value),
+    ]),
   );
 
   @override
   String toString() =>
       'FileTabs($files, shown: $shown, held: $held, sources: $sources, '
       'changes: $changes, places: $places, anchors: $anchors, '
-      'panels: $panels)';
+      'panels: $panels, askedBy: $askedBy)';
 }
 
 /// Whether [key] names a row whose console can have files beside it:
@@ -286,6 +298,16 @@ FileTabs? _fileTabsOf(Map<Object?, Object?> stored) {
           if (path is String && files.contains(path) && isChangesTab(path))
             path: ?tabMemoryFromJson(memory),
     }),
+    // Written since task 647; a build before it lets it go.
+    askedBy: Map.unmodifiable({
+      if (stored['askedBy'] case final Map askedBy)
+        for (final MapEntry(key: path, value: item) in askedBy.entries)
+          if (path is String &&
+              files.contains(path) &&
+              item is String &&
+              trackerTabOf(item) != null)
+            path: item,
+    }),
   );
 }
 
@@ -345,6 +367,7 @@ Map<String, FileTabs> withItemPages(
       places: joined(there.places, own.places),
       anchors: joined(there.anchors, own.anchors),
       panels: joined(there.panels, own.panels),
+      askedBy: joined(there.askedBy, own.askedBy),
     );
   }
   return Map.unmodifiable(next);

@@ -1,21 +1,23 @@
 import 'dart:async';
 
 import '../app/app_controller.dart';
+import '../window/panel_tab.dart';
 import '../window/window_controller.dart';
+import '../window/window_layout.dart' show WindowLayout;
 import 'block_arrangement.dart';
 
-/// Whether the owner left the block of [kind] folded: a project's block in
-/// the project in the centre, by the layout of [window]; a block of the
-/// machine by the helper's settings, one for every project. Without a
-/// [window], as for a side drawn alone in a case, every block by the
-/// settings.
+/// Whether the block of [kind] stands folded on [panel], the left side for
+/// null, by the layout of [window] ([WindowLayout.blockShut]). Without a
+/// [window], as for a side drawn alone in a case, by the helper's settings.
 bool blockLeftFolded(
   AppController controller,
   WindowController? window,
   CompactBlockKind kind,
+  PanelTab? panel,
 ) {
   final shared = controller.settings.compactFolded;
-  return window?.layout.blockShut(kind, shared) ?? blockFolded(shared, kind);
+  return window?.layout.blockShut(kind, panel, shared) ??
+      blockFolded(shared, kind);
 }
 
 /// Whether the block of [kind] draws anything where it stands: the main
@@ -66,17 +68,19 @@ CompactBlockKind? tallShown(
     ? named
     : null;
 
-/// The block of [kind] folded, or opened, where [blockLeftFolded] reads it.
-/// The panel draws the helper's fold from the press on, and a refusal takes
-/// it back: see [AppController.setPanelFold].
+/// The block of [kind] folded, or opened, on [panel], where [blockLeftFolded]
+/// reads it. Without a [window] the helper keeps the fold, which the panel
+/// draws from the press on, and a refusal takes it back: see
+/// [AppController.setPanelFold].
 void leaveBlockFolded(
   AppController controller,
   WindowController? window,
-  CompactBlockKind kind, {
+  CompactBlockKind kind,
+  PanelTab? panel, {
   required bool folded,
 }) {
-  if (window != null && blockOfProject(kind)) {
-    window.setBlockShut(kind, shut: folded);
+  if (window != null) {
+    window.setBlockShut(kind, panel, shut: folded);
     return;
   }
   for (final asked in blockFoldsAsked(kind, folded: folded)) {

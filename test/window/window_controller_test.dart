@@ -14,6 +14,7 @@ import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../support/list_memory.dart';
+import '../support/where_it_stands.dart';
 
 Settings panelSaid(List<CompactBlockChoice> blocks) =>
     Settings(sleepMode: SleepMode.agentsOnly, compactBlocks: blocks);
@@ -174,7 +175,12 @@ void main() {
   test('a colour of a block or a queue is owed too', () {
     final window = WindowController(memory: ListMemory())
       ..setBlockColour(CompactBlockKind.git, const DrawerColour.session())
-      ..setQueueFolded('/work/app', 'main', folded: true);
+      ..setQueueFolded(
+        '/work/app',
+        'main',
+        panel: PanelTab.queues,
+        folded: true,
+      );
     expect(window.layout.settingsOwed.keys, ['panel.block_colours']);
     window.setQueueColour('/work/app', 'main', SectionHue.blue);
     expect(window.layout.settingsOwed.keys, [

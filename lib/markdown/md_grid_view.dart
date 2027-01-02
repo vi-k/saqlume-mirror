@@ -334,9 +334,15 @@ class MdGridView extends StatefulWidget {
     this.over,
     this.onLine,
     this.pictures,
+    this.quoteTo,
   }) : look = look == MdLook.changes ? MdLook.source : look;
 
   final String text;
+
+  /// Where what is chosen is quoted to, asked as the menu opens and as the
+  /// key is pressed (the owner's task 646). Null, or null given: there is no
+  /// field to take a quote, and the menu has no «Quote».
+  final QuotePlace? Function()? quoteTo;
 
   /// How the text is drawn: [MdLook.changes] is drawn as the source, its
   /// lines marked by [diff].
@@ -689,6 +695,16 @@ final class _Press {
   int? line;
 }
 
+/// A field that takes quotes of a page ([MdGridView.quoteTo]).
+final class QuotePlace {
+  const QuotePlace(this.take);
+
+  /// Puts a quote, markdown's ([mdQuote]), after what is written there. Null
+  /// while it takes none: what is written is a command, and a quote would be
+  /// a part of it.
+  final void Function(String quote)? take;
+}
+
 /// What a view that takes no keys of its own has chosen, for whoever has
 /// them to copy ([MdGridView.chosen]): History's page under the console,
 /// which keeps them. Its listeners are told when something is chosen where
@@ -709,6 +725,11 @@ final class MdGridChosen extends ChangeNotifier {
   /// nothing chosen: the keys go their own way then — «если нет выделения
   /// в беседе, то передавать Cmd+C в консоль» (the owner, 2026-11-27).
   KeyEventResult? copyOn(KeyEvent event) => _view?._copyOn(event);
+
+  /// Command-' while something is chosen, as in the view itself: it is
+  /// quoted where [MdGridView.quoteTo] says. Null for any other key, with
+  /// nothing chosen, or with no field to take a quote.
+  KeyEventResult? quoteOn(KeyEvent event) => _view?._quoteOn(event);
 
   /// «Edit → Copy» while something is chosen: what Command-C takes. False
   /// with nothing chosen.
@@ -1996,7 +2017,15 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       if (_menu.isOpen) _menu.close();
       return;
     }
-    if (widget.chosen == null && !_focus.hasFocus) _focus.requestFocus();
+    if (widget.chosen == null && !_focus.hasFocus) {
+      _focus.requestFocus();
+      // A field that had the keys gives them up after this, as the press is
+      // outside it, and to the scope, not to the view: neither Command-C
+      // nor Command-' did anything to what the press chose.
+      scheduleMicrotask(() {
+        if (mounted && !_focus.hasFocus) _focus.requestFocus();
+      });
+    }
     if (event.kind != PointerDeviceKind.mouse) return;
     // The menu goes at a press anywhere else, as the owner said on
     // 2026-11-11, «при нажатии в любом другом месте закрывай меню»: the
@@ -2675,6 +2704,17 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     _offerRight(link, global, local);
   }
 
+  /// Opens the right button's menu at [local], its «Quote» as the field
+  /// takes one now ([MdGridView.quoteTo]): what is written there changes
+  /// with no word to the page.
+  void _openMenu(Offset local) {
+    setState(() => _quotePlace = widget.quoteTo?.call());
+    _menu.open(position: local);
+  }
+
+  /// See [_openMenu].
+  QuotePlace? _quotePlace;
+
   /// Opens at [local] the right button's menu for [link], what a press at
   /// [global] found: the file of each task a name alone is in
   /// ([_filesInTasks]), the one file it names ([_folderOf]), what a search
@@ -2692,7 +2732,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
         _file = null;
         _inTasks = inTasks;
       });
-      _menu.open(position: local);
+      _openMenu(local);
       return;
     }
     final file = link == null || link.anchor || link.own
@@ -2717,7 +2757,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
               _file = null;
               _inTasks = null;
             });
-            _menu.open(position: local);
+            _openMenu(local);
           },
         )) {
       return;
@@ -2729,7 +2769,7 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
       _file = file;
       _inTasks = null;
     });
-    _menu.open(position: local);
+    _openMenu(local);
   }
 
   /// The file of [link] in each task it is in, for the right button's
@@ -3141,6 +3181,46 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
     unawaited(Clipboard.setData(ClipboardData(text: text)));
   }
 
+  /// What is chosen goes as a quote where [MdGridView.quoteTo] says, and is
+  /// chosen no more: so the quote is seen taken.
+  void _quote() {
+    final take = widget.quoteTo?.call()?.take;
+    final layout = _grid?.mdLayout;
+    if (take == null || !_chosen || layout == null) return;
+    final quote = switch (_cellsTable) {
+      final table? => mdQuote(mdCopyTable(table, _cells)),
+      null => mdQuoted(layout, _selection!),
+    };
+    if (quote.isEmpty) return;
+    _letChosenGo();
+    take(quote);
+  }
+
+  /// The key whose press quoted, down still: its repeats and its release go
+  /// no further, though nothing is chosen any more.
+  PhysicalKeyboardKey? _quoteTaken;
+
+  /// [MdGridChosen.quoteOn], and the view's own key.
+  KeyEventResult? _quoteOn(KeyEvent event) {
+    if (!mounted) return null;
+    if (event.physicalKey == _quoteTaken && event is! KeyDownEvent) {
+      if (event is KeyUpEvent) _quoteTaken = null;
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent ||
+        !isQuoteKey(event) ||
+        !_chosen ||
+        widget.quoteTo?.call() == null) {
+      return null;
+    }
+    _quoteTaken = event.physicalKey;
+    act(
+      const Act(OwnerAction.quotePress, by: ActBy.key, what: ActOf.selection),
+    );
+    _quote();
+    return KeyEventResult.handled;
+  }
+
   /// Cmd-Shift-C: the words of the cells chosen alone.
   void _copyContent() {
     final table = _cellsTable;
@@ -3383,6 +3463,9 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
         focusNode: _focus,
         autofocus: widget.autofocus && widget.chosen == null,
         canRequestFocus: widget.chosen == null,
+        onKeyEvent: (_, event) =>
+            (widget.chosen == null ? _quoteOn(event) : null) ??
+            KeyEventResult.ignored,
         child: child,
       ),
     ),
@@ -3461,6 +3544,21 @@ class MdGridViewState extends State<MdGridView> with TickerProviderStateMixin {
               ),
               child: Text(words.markdownCopyMarkdown),
             ),
+          // Grey where the field takes none now: a command stands in it.
+          if (_quotePlace case final place? when some) ...[
+            panelMenuDivider(theme),
+            MenuItemButton(
+              style: item,
+              shortcut: primaryActivator(LogicalKeyboardKey.quoteSingle),
+              onPressed: place.take == null
+                  ? null
+                  : acted(
+                      const Act(OwnerAction.quotePress, what: ActOf.selection),
+                      _quote,
+                    ),
+              child: Text(words.markdownQuote),
+            ),
+          ],
         ])
           TapRegion(groupId: widget.tapGroup, child: item),
       ]),

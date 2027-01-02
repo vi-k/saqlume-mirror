@@ -28,6 +28,13 @@ enum AppTheme { system, light, dark }
 /// the cases' own.
 enum AgentRunPolicy { ask, allow, deny }
 
+/// On what a session defers a task of the tracker and puts a deferred one
+/// back into the plan: by its own decision, on the owner's words in plain
+/// language, or on a plain order typed into its console (task 665). The
+/// helper applies it; the owner's own buttons go by none of it. The wire
+/// names are the cases' own.
+enum TrackerDeferPolicy { itself, word, order }
+
 /// One block of the compact panel, as the owner arranged it: what it is and
 /// whether he wants to see it.
 ///
@@ -206,6 +213,7 @@ class Settings {
     this.sectionColours = const [],
     this.agentCapturePolicy = AgentRunPolicy.ask,
     this.agentRunPolicy = AgentRunPolicy.ask,
+    this.deferPolicy = TrackerDeferPolicy.itself,
     this.awayReturn = AwayReturn.lower,
   });
 
@@ -351,6 +359,9 @@ class Settings {
   /// [AgentRunPolicy].
   final AgentRunPolicy agentRunPolicy;
 
+  /// See [TrackerDeferPolicy].
+  final TrackerDeferPolicy deferPolicy;
+
   /// What a run for while the owner is away does once the owner is back; a
   /// periodic task's own word goes before it (task 152).
   final AwayReturn awayReturn;
@@ -384,6 +395,9 @@ class Settings {
     sectionColours: _sectionColours(json),
     agentCapturePolicy: _agentCapturePolicy(json),
     agentRunPolicy: _agentRunPolicy(json),
+    deferPolicy:
+        enumFromWireName(json['defer_policy'], TrackerDeferPolicy.values) ??
+        TrackerDeferPolicy.itself,
     // As the helper reads it: no word, or a newer build's, is the lowered
     // run.
     awayReturn: AwayReturn.fromWire(json['away_return']) ?? AwayReturn.lower,
@@ -416,6 +430,7 @@ class Settings {
     List<SectionColourEntry>? sectionColours,
     AgentRunPolicy? agentCapturePolicy,
     AgentRunPolicy? agentRunPolicy,
+    TrackerDeferPolicy? deferPolicy,
     AwayReturn? awayReturn,
   }) => Settings(
     sleepMode: sleepMode ?? this.sleepMode,
@@ -445,6 +460,7 @@ class Settings {
     sectionColours: sectionColours ?? this.sectionColours,
     agentCapturePolicy: agentCapturePolicy ?? this.agentCapturePolicy,
     agentRunPolicy: agentRunPolicy ?? this.agentRunPolicy,
+    deferPolicy: deferPolicy ?? this.deferPolicy,
     awayReturn: awayReturn ?? this.awayReturn,
   );
 
@@ -487,6 +503,7 @@ class Settings {
       _sameColours(other.sectionColours, sectionColours) &&
       other.agentCapturePolicy == agentCapturePolicy &&
       other.agentRunPolicy == agentRunPolicy &&
+      other.deferPolicy == deferPolicy &&
       other.awayReturn == awayReturn;
 
   @override
@@ -526,7 +543,7 @@ class Settings {
     // Twenty is as many as Object.hash takes.
     Object.hash(Object.hashAll(sectionOrder), Object.hashAll(sectionColours)),
     agentCapturePolicy,
-    Object.hash(agentRunPolicy, awayReturn),
+    Object.hash(agentRunPolicy, deferPolicy, awayReturn),
   );
 }
 

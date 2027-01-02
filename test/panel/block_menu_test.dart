@@ -23,6 +23,7 @@ import 'package:saqlume/window/window_layout.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/where_it_stands.dart';
 import '../support/window_app.dart';
 
 void main() {
@@ -191,6 +192,7 @@ void main() {
       words.blockMenuToTab(words.tabExplorer),
       words.blockMenuToTab(words.tabSourceControl),
       words.blockMenuToTab(words.tabQueues),
+      words.blockMenuOff,
     ]);
     expect(find.text('Hide'), findsNothing);
     expect(find.text(words.blockMenuToTab(words.tabChanges)), findsNothing);
@@ -240,8 +242,8 @@ void main() {
       'that take blocks, never its own and never the changes\'', () {
     List<PanelTab?> places(PanelTab? from, [WindowLayout? layout]) => [
       for (final (tab, _) in otherPanels(
-        from,
         words,
+        stands: (tab) => tab == from,
         takes: (layout ?? WindowLayout.initial).takesBlocks,
       ))
         tab,
@@ -466,9 +468,10 @@ void main() {
 
     expect(opened.controller.section, DashboardSection.settings);
     expect(
-      opened.controller.settings.compactFolded,
-      contains(blockFold(CompactBlockKind.charts)),
+      opened.window.layout.blockShut(CompactBlockKind.charts, null, const []),
+      isTrue,
     );
+    expect(opened.controller.settings.compactFolded, isEmpty);
   });
 
   // «дать выбор цвета всем блокам в панелях, по умолчанию серый, и, как

@@ -12,10 +12,6 @@ import 'blocks/consumers_block.dart' show processRowChoices;
 import 'compact_block.dart';
 import 'hover_card.dart';
 
-/// What a ⋯ item's key names its target by: a tab by its name, the Agents
-/// panel by `left`.
-String _target(PanelTab? tab) => tab?.name ?? 'left';
-
 /// Hands a block's ⋯ to the block's heading: the first [CompactBlock] under
 /// it, and only that one.
 ///
@@ -97,20 +93,19 @@ const blockCardPrefix = 'block:';
 Widget panelMenuDivider(ThemeData theme) =>
     Divider(height: 9, thickness: 1, color: panelRule(theme));
 
-/// The places a block standing in the tab [from] can go to — on the left
-/// with none — each with the words that send it there: the agents' panel,
-/// a null tab, and every tab that [takes] blocks, by name and in the order
-/// of the column, all but its own. The design of 2026-11-06, «Во вкладку
-/// …». The changes take none and are never one; nor is a tab that
-/// needs what the project does not have ([WindowLayout.takesBlocks]).
+/// The places a block can go to, each with the words that send it there: the
+/// agents' panel, a null tab, and every tab that [takes] blocks, by name and in
+/// the order of the column, all but those it [stands] on. The design of
+/// 2026-11-06, «Во вкладку …». The changes take none and are never one; nor is a
+/// tab that needs what the project does not have ([WindowLayout.takesBlocks]).
 List<(PanelTab?, String)> otherPanels(
-  PanelTab? from,
   AppLocalizations words, {
+  required bool Function(PanelTab? tab) stands,
   required bool Function(PanelTab tab) takes,
 }) => [
-  if (from != null) (null, words.blockMenuToAgents),
+  if (!stands(null)) (null, words.blockMenuToAgents),
   for (final tab in PanelTab.values)
-    if (takes(tab) && tab != from)
+    if (takes(tab) && !stands(tab))
       (tab, words.blockMenuToTab(tabName(words, tab))),
 ];
 
@@ -184,23 +179,30 @@ List<Widget> processRowItems(
 }
 
 /// The ⋯ itself: what the block gives of its own ([extra]); and under them
-/// to the agents' panel and to each other tab, the block's own items first
+/// to the agents' panel and to each other tab, and off this panel (task 662),
+/// the block's own items first
 /// by the owner's word of 2026-11-09, «в меню блоков пункты перемещения
 /// вниз, а контекстные пункты наверх»; last, the block's colours
 /// ([blockColourItems]). Up and down left it on the
 /// owner's word of 2026-11-02, «убери в панели у блоков „Выше“ и „Ниже“»:
 /// the mouse carries a block up and down. «Скрыть» left it on his word of
-/// 2026-11-06 23:29: a block not wanted goes to a tab seldom opened.
+/// 2026-11-06 23:29, and came back by the epic of his own panels: the panel's
+/// menu puts a block taken off on it again.
 class BlockMenuButton extends StatelessWidget {
   const BlockMenuButton({
     super.key,
     required this.kind,
+    required this.panel,
     required this.window,
     this.extra,
     this.onOpen,
   });
 
   final CompactBlockKind kind;
+
+  /// Where this block stands, the left side for null: it may stand on others
+  /// too, and the menu is about this one.
+  final PanelTab? panel;
   final WindowController window;
 
   /// The block's own items, over a rule before the rest.
@@ -222,23 +224,35 @@ class BlockMenuButton extends StatelessWidget {
         panelMenuDivider(theme),
       ],
       for (final (tab, says) in otherPanels(
-        window.layout.tabOf(kind),
         words,
+        stands: (tab) => window.layout.standsOn(kind, tab),
         takes: window.layout.takesBlocks,
       ))
         MenuItemButton(
-          key: Key('block-menu-${kind.name}-to-${_target(tab)}'),
+          key: Key('block-menu-${kind.name}-to-${panelId(tab)}'),
           style: item,
           overflowAxis: inCardOverflow,
           onPressed: acted(
             Act(OwnerAction.blockMove, what: kind, to: tab ?? WindowSide.left),
-            () {
-              if (tab == null) return window.carryBlockToLeft(kind);
-              window.sendBlockToTab(kind, tab);
-            },
+            () => window.sendBlock(kind, from: panel, to: tab),
           ),
           child: Text(says),
         ),
+      MenuItemButton(
+        key: Key('block-menu-${kind.name}-off'),
+        style: item,
+        overflowAxis: inCardOverflow,
+        onPressed: acted(
+          Act(
+            OwnerAction.blockToggle,
+            what: kind,
+            place: panel ?? WindowSide.left,
+            on: false,
+          ),
+          () => window.setBlockOn(panel, kind, on: false),
+        ),
+        child: Text(words.blockMenuOff),
+      ),
       if (blockColourItems(context, kind) case final colours
           when colours.isNotEmpty) ...[
         panelMenuDivider(theme),

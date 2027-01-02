@@ -20,6 +20,7 @@ import 'package:saqlume/panel/blocks/queues_block.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/window/kept_queues.dart';
+import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
@@ -126,6 +127,7 @@ void main() {
                     QueuesBlock(
                       shown: shown,
                       window: window,
+                      panel: PanelTab.queues,
                       onShowAll: onShowAll,
                       onAskOutside: onAskOutside,
                       queues: queues,
@@ -855,7 +857,12 @@ void main() {
     testWidgets('folded, it is held by its button and stays folded', (
       tester,
     ) async {
-      window.setQueueFolded('/p/app', 'landing', folded: true);
+      window.setQueueFolded(
+        '/p/app',
+        'landing',
+        panel: PanelTab.queues,
+        folded: true,
+      );
       await pump(tester, queues: [read(queueJson())]);
       await tester.tap(find.byKey(const Key('queue:$id\u0000load-hold')));
       await tester.pump();
@@ -866,7 +873,12 @@ void main() {
     testWidgets('folded, it says what a press on its heading could not do', (
       tester,
     ) async {
-      window.setQueueFolded('/p/app', 'landing', folded: true);
+      window.setQueueFolded(
+        '/p/app',
+        'landing',
+        panel: PanelTab.queues,
+        folded: true,
+      );
       final queue = read(queueJson(holders: [holder()]));
       final presses = LoadDeskPresses(
         shown: () => queue.desk,
@@ -1048,7 +1060,12 @@ void main() {
 
     testWidgets('while another block has the tab they are headings alone, and '
         'a press opens the one pressed', (tester) async {
-      window.setQueueFolded('/p/app', 'b', folded: true);
+      window.setQueueFolded(
+        '/p/app',
+        'b',
+        panel: PanelTab.queues,
+        folded: true,
+      );
       var asked = 0;
       final queues = [read(queueJson(name: 'a')), read(queueJson(name: 'b'))];
       await pump(tester, queues: queues, onShowAll: () => asked++);

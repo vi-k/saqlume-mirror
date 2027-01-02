@@ -20,6 +20,7 @@ final class SessionResumer {
     required this.rows,
     required this.inputOf,
     required this.wake,
+    required this.draftComes,
     this.patience = const Duration(seconds: 40),
     this.pause = const Duration(milliseconds: 250),
   });
@@ -33,6 +34,10 @@ final class SessionResumer {
   /// Brings up a console on the session of a row, or takes the one there,
   /// and holds it; null where the window cannot.
   final SleeperWake? Function(String holder, AgentSession row) wake;
+
+  /// Whether the draft kept for the session of a row is on its way back into
+  /// its prompt: empty yet, it is about to hold the owner's words.
+  final bool Function(AgentSession row) draftComes;
 
   /// How long the prompt is waited for, asked again every [pause]: within
   /// the helper's minute.
@@ -70,7 +75,7 @@ final class SessionResumer {
       final input = inputOf(row);
       if (input != null) {
         if (!_free(row, input)) return null;
-        if (input.ready) return input;
+        if (input.ready && !draftComes(row)) return input;
       }
       if (held?.failure != null || waited >= patience) return null;
       await Future<void>.delayed(pause);

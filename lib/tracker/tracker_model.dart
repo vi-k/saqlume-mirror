@@ -3007,11 +3007,18 @@ final class TrackerReturnToStage extends TrackerChange {
     required this.number,
     required this.stage,
     this.text,
+    this.images = const [],
+    this.files = const [],
   });
 
   final int number;
   final String stage;
   final String? text;
+
+  /// The pictures and the files of the owner's words, as [TrackerComment]
+  /// has them (task 647).
+  final List<String> images;
+  final List<String> files;
 
   @override
   Map<String, Object?> toJson() => {
@@ -3019,6 +3026,8 @@ final class TrackerReturnToStage extends TrackerChange {
     'number': number,
     'stage': stage,
     'text': ?text,
+    if (images.isNotEmpty) 'images': images,
+    if (files.isNotEmpty) 'files': files,
   };
 }
 

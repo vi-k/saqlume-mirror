@@ -24,6 +24,10 @@ enum StatusBarLeave {
 /// others may take the rest, or all of it with no line: an item stands whole or
 /// not at all, so more of them never push the bar past the window's edge.
 ///
+/// Before one of [StatusBarLeave.first] leaves, each of them gives up what it
+/// can do without, down to its least intrinsic width (`ShorterBeside`): a
+/// forecast of one limit puts no other limit out of the bar (task 648).
+///
 /// One left out is laid out, as the row must measure it, but not painted
 /// ([RenderObject.paintsChild] says so), not hit and not read by VoiceOver.
 final class StatusBarRow extends MultiChildRenderObjectWidget {
@@ -130,14 +134,35 @@ final class RenderStatusBarRow extends RenderBox
     final always = width();
     final room = math.max<double>(0, full - always);
     final spare = _hasLine ? room * StatusBarRow.share : room;
-    for (final leave in [StatusBarLeave.last, StatusBarLeave.first]) {
-      for (final (index, of) in _leaves.indexed) {
-        if (of != leave) continue;
-        stands[index] = true;
-        if (StatusBarRow.gap + width() - always <= spare) continue;
-        stands[index] = false;
-        break;
+    // Whether every item that may leave stands.
+    bool fill() {
+      var all = true;
+      for (final leave in [StatusBarLeave.last, StatusBarLeave.first]) {
+        for (final (index, of) in _leaves.indexed) {
+          if (of == leave) stands[index] = false;
+        }
       }
+      for (final leave in [StatusBarLeave.last, StatusBarLeave.first]) {
+        for (final (index, of) in _leaves.indexed) {
+          if (of != leave) continue;
+          stands[index] = true;
+          if (StatusBarRow.gap + width() - always <= spare) continue;
+          stands[index] = false;
+          all = false;
+          break;
+        }
+      }
+      return all;
+    }
+
+    if (!fill()) {
+      for (final (index, item) in items.indexed) {
+        if (_leaves[index] != StatusBarLeave.first) continue;
+        final least = item.getMinIntrinsicWidth(double.infinity);
+        if (least >= item.size.width) continue;
+        item.layout(loose.copyWith(maxWidth: least), parentUsesSize: true);
+      }
+      fill();
     }
 
     _standing = [

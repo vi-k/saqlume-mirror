@@ -187,6 +187,33 @@ enum AgentNotices {
         }
     }
 
+    /// At the end of a turn under Claude Code's note that the limit is reached
+    /// (task 666), asked once a note: a session with work left is told to go
+    /// on after the reset, and the owner is called to any other.
+    static func limitWaitDue(beside: Bool, answered: Bool, in language: AppLanguage.Resolved) -> String {
+        switch language {
+        case .en:
+            (beside ? "In the same call pass waiting too: the" : "Saqlume: your turn ends, and the")
+                + " usage limit is reached. Is work left that needs only the limit? "
+                + (beside ? "The fields of waiting: " : "Call set_summary with waiting: ")
+                + "for: limit if so, even if something of yours will wake you before the reset: saqlume tells you to "
+                + "go on once the limit resets; owner if all is done, or the work goes no further without the "
+                + "owner's answer; what: the work left, or what you need of the owner."
+                + (beside || !answered ? "" : " If set_summary is deferred, load it through tool search first. Then "
+                    + "end the turn again without a word more to the owner: what you said before stands.")
+        case .ru:
+            (beside ? "Тем же вызовом передай и waiting: лимит" : "Saqlume: ход кончается, а лимит")
+                + " исчерпан. Осталась ли работа, которой нужен только лимит? "
+                + (beside ? "Поля waiting: " : "Вызови set_summary с waiting: ")
+                + "for — limit, если осталась, даже если до сброса тебя разбудит что-то своё: saqlume сама велит "
+                + "продолжать, когда лимит сбросится; owner, если всё сделано или без ответа владельца работа дальше "
+                + "не пойдёт; what — какая работа осталась или что нужно от владельца."
+                + (beside || !answered ? "" : " Если set_summary отложен, сперва загрузи его через поиск "
+                    + "инструментов. Затем снова закончи ход, не добавляя владельцу ни слова: сказанное остаётся "
+                    + "в силе.")
+        }
+    }
+
     /// A turn after a session that is ending said `ready_to_end`: the word was
     /// on the turn before, and a session that told the owner something since
     /// says whether it may still go (`SummaryStopGuard.readyTurnMark`, task

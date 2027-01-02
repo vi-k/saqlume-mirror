@@ -90,6 +90,7 @@ final class WindowStatusBar extends StatefulWidget {
     required this.window,
     required this.rule,
     required this.onSession,
+    required this.onPage,
     this.saving,
     this.repository,
   });
@@ -129,6 +130,9 @@ final class WindowStatusBar extends StatefulWidget {
 
   /// Opens the session of this id as a press on its row does.
   final void Function(String id) onSession;
+
+  /// Opens a section's page itself, not a file shown over it.
+  final ValueChanged<DashboardSection> onPage;
 
   /// The saving of the centre's project's tracker ([StatusBarSaving]); none
   /// in the tests of the rest.
@@ -281,19 +285,21 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
     );
   }
 
-  /// The block of [kind] in sight: its tab open, where it stands in one, and
-  /// the block unfolded. The charts by «при нажатии на память, процессор,
-  /// нагрев открывать блок с графиками», the incidents by «при нажатии на
-  /// происшествия в статусе открывать блок происшествий» (the owner,
-  /// 2026-11-11).
-  void _openBlock(CompactBlockKind kind) {
+  /// The block of [kind] in sight, on the panel [WindowLayout.panelToOpen]
+  /// names and unfolded there; [page] when the owner took it off every panel
+  /// (task 662). The charts by «при нажатии на память, процессор, нагрев
+  /// открывать блок с графиками», the incidents by «при нажатии на происшествия
+  /// в статусе открывать блок происшествий» (the owner, 2026-11-11).
+  void _openBlock(CompactBlockKind kind, {required DashboardSection page}) {
     act(Act(OwnerAction.pageOpen, place: ActOf.statusBar, what: kind));
-    if (widget.window.layout.tabOf(kind) case final tab?) {
-      widget.window.openTab(tab);
-    }
+    final window = widget.window;
+    final on = window.layout.panelToOpen(kind);
+    if (on == null) return widget.onPage(page);
+    final (:panel) = on;
+    if (panel != null) window.openTab(panel);
     // Another block tall there would leave it its heading alone.
-    widget.window.makeRoomFor(kind);
-    leaveBlockFolded(widget.controller, widget.window, kind, folded: false);
+    window.makeRoomFor(kind, panel);
+    leaveBlockFolded(widget.controller, window, kind, panel, folded: false);
   }
 
   /// The limits of every login in sight ([limitsInSight]), whichever session
@@ -388,6 +394,7 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
               login: login,
               now: limits.now,
               vendor: vendor,
+              pace: heading.limitPace,
             ),
           ),
           leave: StatusBarLeave.first,
@@ -447,10 +454,11 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
   /// The menu of the right button, left open for the next press: the
   /// session's parts in the owner's order, then whether times keep their
   /// minutes past a day, then the right end's items, in their order too, each
-  /// login of Claude under the limits of them all. What stands has an open
+  /// login of Claude under the limits of them all, and after an account's
+  /// whether a limit says when it runs out. What stands has an open
   /// eye before its words, what is taken off a shut one in grey, and a press
   /// takes it off or puts it back: «в меню сделай открытый глаз/закрытый
-  /// глаз. закрытый серым». The one switch among them has a tick, before
+  /// глаз. закрытый серым». The switches among them have a tick, before
   /// the words as well: «галочка для переключателей пусть будет все-таки
   /// слева» (the owner, 2026-11-11).
   List<Widget> _menuItems(BuildContext context, SessionHeading heading) {
@@ -556,6 +564,18 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
                 indent: 16,
               ),
         ],
+      if (group == StatusBarGroup.account)
+        item(
+          'status-bar-limit-pace',
+          words.statusBarLimitPace,
+          on: heading.limitPace,
+          part: ActOf.limitPace,
+          then: () => heading.withLimitPace(!heading.limitPace),
+          enabled:
+              heading.shows(StatusBarItem.limits) ||
+              heading.shows(StatusBarItem.codexLimits),
+          isSwitch: true,
+        ),
     ];
     return [
       groupHeading(StatusBarGroup.session),
@@ -708,7 +728,8 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
           size: WindowStatusBar._signSize,
           color: statusBarQuiet(theme),
         ),
-        onPress: (_) => _openBlock(CompactBlockKind.alerts),
+        onPress: (_) =>
+            _openBlock(CompactBlockKind.alerts, page: DashboardSection.alerts),
       );
     }
     // On the light bar the sign wears the shades its neighbours there say a
@@ -734,7 +755,8 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
       ),
       text: '$count',
       colour: colour,
-      onPress: (_) => _openBlock(CompactBlockKind.alerts),
+      onPress: (_) =>
+          _openBlock(CompactBlockKind.alerts, page: DashboardSection.alerts),
     );
   }
 
@@ -880,7 +902,8 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
           ? '—'
           : formatMachineCPU(host.memoryUsedBytes * 100 / total),
       colour: colour,
-      onPress: (_) => _openBlock(CompactBlockKind.charts),
+      onPress: (_) =>
+          _openBlock(CompactBlockKind.charts, page: DashboardSection.overview),
     );
   }
 
@@ -903,7 +926,8 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
       ),
       text: load,
       colour: colour,
-      onPress: (_) => _openBlock(CompactBlockKind.charts),
+      onPress: (_) =>
+          _openBlock(CompactBlockKind.charts, page: DashboardSection.overview),
     );
   }
 
@@ -922,7 +946,8 @@ final class _WindowStatusBarState extends State<WindowStatusBar> {
         glass: statusBarQuiet(theme),
         fill: heatColour(theme, host.thermalState),
       ),
-      onPress: (_) => _openBlock(CompactBlockKind.charts),
+      onPress: (_) =>
+          _openBlock(CompactBlockKind.charts, page: DashboardSection.overview),
     );
   }
 }

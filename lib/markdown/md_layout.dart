@@ -868,7 +868,10 @@ final class MdLayout {
             flow.into(line, from, to);
             if (node.quotes > 0 && line.sources.every((at) => at < 0)) {
               final at = from < flow.sources.length ? flow.sources[from] : -1;
-              line.blankAt = at >= 0 ? at : node.content.last.start - 1;
+              // A block of code may hold no line at all: its fences alone.
+              line.blankAt = at >= 0
+                  ? at
+                  : (node.content.lastOrNull?.start ?? node.end) - 1;
             }
             _leave(line, index, first: first);
             first = false;

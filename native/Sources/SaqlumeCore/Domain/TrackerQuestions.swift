@@ -214,14 +214,15 @@ extension TrackerFormat {
         return TrackerQuestionOutcome(question: number, end: end)
     }
 
-    /// The owner's words an answer note carries: their own, or the option
+    /// The owner's words an answer note carries: their own, without the
+    /// lines they quote (`withoutQuotes`), or the option
     /// they pressed with the question it answers, since «yes» alone says
     /// nothing. Nil for any other entry, and for an answer a session closed
     /// on the owner's word: that word is an entry of theirs already.
     static func ownersAnswer(in entry: TrackerEntry, of doc: TrackerDocument) -> String? {
         guard let outcome = questionEnd(in: entry) else { return nil }
         switch outcome.end {
-        case .words(let words): return words
+        case .words(let words): return withoutQuotes(words)
         case .option(_, let option):
             let title = questions(in: doc).first { $0.number == outcome.question }?.title
             return title.map { "\($0) — \(option)" } ?? option

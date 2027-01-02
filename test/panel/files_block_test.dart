@@ -220,10 +220,11 @@ void main() {
   }
 
   /// The blocks [kinds], main or not, one under another as the Explorer
-  /// stands them.
+  /// stands them, on as many [sides] of the window.
   Future<void> pumpBlock(
     WidgetTester tester, {
     List<bool> kinds = const [false],
+    int sides = 1,
     FocusNode? keys,
     WindowValues values = const WindowValues(),
   }) async {
@@ -244,7 +245,15 @@ void main() {
                   height: 600,
                   child: ListView(
                     children: [
-                      for (final main in kinds) filesBlock(main: main),
+                      for (var side = 0; side < sides; side++)
+                        KeyedSubtree(
+                          key: ValueKey(('files-side', side)),
+                          child: Column(
+                            children: [
+                              for (final main in kinds) filesBlock(main: main),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -400,6 +409,28 @@ void main() {
     expect(grown.height, greaterThan(here.height));
     final other = find.byKey(const ValueKey('other'));
     expect(tester.getRect(other).bottom, lessThanOrEqualTo(300.5));
+  }, variant: _macOS);
+
+  // Task 662: a block may stand on both sides of the window.
+  testWidgets('a folder opened in one block opens in the other of the same '
+      'root, and each keeps what the other opened', (tester) async {
+    shownProject.show(project, folder: near);
+    await pumpBlock(tester, sides: 2);
+    Finder at(int side, String name) => find.descendant(
+      of: find.byKey(ValueKey(('files-side', side))),
+      matching: find.text(name),
+    );
+    await tester.tap(at(0, 'lib'));
+    await tester.pumpAndSettle();
+    expect(at(1, 'a.dart'), findsOneWidget);
+    await tester.tap(at(1, 'docs'));
+    await tester.pumpAndSettle();
+    expect(at(0, 'guide.md'), findsOneWidget);
+    expect(window.layout.explorerOpen[near], ['', 'docs', 'lib']);
+    await tester.tap(at(1, 'lib'));
+    await tester.pumpAndSettle();
+    expect(at(0, 'a.dart'), findsNothing);
+    expect(window.layout.explorerOpen[near], ['', 'docs']);
   }, variant: _macOS);
 
   testWidgets('a folder pressed opens, is remembered, and pressed again '

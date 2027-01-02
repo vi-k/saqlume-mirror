@@ -2744,6 +2744,32 @@ final class TrackerDeskTests: XCTestCase {
         XCTAssertNil(three.item(3))
     }
 
+    /// An entry with a quote the owner put into it (task 646) is edited
+    /// whole, the quote a part of what the window sends: it stands once
+    /// after, with a reply's own quote above it too.
+    func testAnEditKeepsTheOwnersQuoteOnce() async throws {
+        let desk = try await createdDesk()
+        try await addTask(desk, "Цитата")
+        let file = "1-tsitata/task.md"
+        let words = "> Готово?\n\nНет."
+        func edit(_ place: Int, _ text: String) async throws -> String {
+            let entry = TrackerFormat.parse(read(file)).entries[place]
+            _ = try await desk.apply(
+                .editEntry(
+                    number: 1, entry: place, at: entry.at, author: entry.author, text: text, keep: [], images: []))
+            return TrackerFormat.parse(read(file)).entries[place].text
+        }
+        _ = try await desk.apply(.comment(number: 1, text: words, images: []))
+        let edited = try await edit(1, words + " Ещё нет.")
+        XCTAssertEqual(edited, "> Готово?\n\nНет. Ещё нет.\n")
+        let asked = TrackerFormat.parse(read(file)).entries[1]
+        _ = try await desk.apply(
+            .reply(number: 1, text: words, images: [], entry: 1, at: asked.at, author: asked.author))
+        let reply = try await edit(2, "> Готово?\n\nДа.")
+        // The reply's quote names the entry by its own words.
+        XCTAssertEqual(reply, "> \(asked.at) · owner\n> Нет. Ещё нет.\n\n> Готово?\n\nДа.\n")
+    }
+
     /// The note of closing shows the owner's whole entry the quote stands
     /// in, on one line, at most 300 characters of it with the quote's end.
     func testTheNoteOfClosingKeepsTheOwnersWordsOnOneLine() {

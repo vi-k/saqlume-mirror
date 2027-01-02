@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show Color;
@@ -71,6 +72,10 @@ abstract interface class PageRun {
   /// The keyboard the page types in: Plasma's layouts, when [names] changed,
   /// and its current one.
   Future<void> setKeyboard(PageKeyboard keyboard, {required bool names});
+
+  /// Writes the frame the tab's texture shows to [path], a PNG: whether it
+  /// was written.
+  Future<bool> capture(String path);
 
   /// The compositor goes, and the program with SIGTERM if it is still there.
   Future<void> dispose();
@@ -261,6 +266,7 @@ class LinuxPages implements PageHost {
       final shown = Completer<bool>();
       _waiting.remove(key)?.complete(false);
       _waiting[key] = shown;
+      _asked = key;
       run.send({'show': key});
       if (!await shown.future) return false;
       // The word came by the pipe, the frame comes by Wayland: the texture
@@ -311,6 +317,45 @@ class LinuxPages implements PageHost {
 
   /// The view of [key] went: its Esc goes with it.
   void hide(String key) => _escs.remove(key);
+
+  @override
+  void run(String key, String script) {
+    if (_opened.contains(key)) _run?.send({'script': key, 'text': script});
+  }
+
+  /// The page last asked to show: the texture shows one at a time.
+  String? _asked;
+
+  /// The frame of the compositor, which the program has to itself: a page
+  /// draws the whole of it. Another page asked for meanwhile may be the one
+  /// on the picture.
+  @override
+  Future<ui.Image?> shoot(String key) async {
+    final run = _run;
+    if (run == null || _asked != key) return null;
+    Directory? folder;
+    try {
+      folder = await Directory.systemTemp.createTemp('saqlume-page-shot');
+      final file = File('${folder.path}/shot.png');
+      if (!await run.capture(file.path)) return null;
+      final codec = await ui.instantiateImageCodec(await file.readAsBytes());
+      final image = (await codec.getNextFrame()).image;
+      codec.dispose();
+      if (identical(run, _run) && _asked == key) return image;
+      image.dispose();
+      return null;
+    } on Exception {
+      return null;
+    } finally {
+      unawaited(
+        folder?.delete(recursive: true).then((_) {}, onError: (Object _) {}),
+      );
+    }
+  }
+
+  /// Flutter has the keys here, and the view's focus gives them to the page.
+  @override
+  void takeKeys(String key) {}
 
   /// A command of the window's «Edit» menu for the page shown: `copy`,
   /// `cut`, `paste`, `selectAll`, `undo`, `redo`.
@@ -427,6 +472,8 @@ class LinuxPages implements PageHost {
         _events?.place(key, at, anchor);
       case {'go': final String address}:
         _events?.open(address);
+      case {'marks': final String key, 'said': final String line}:
+        _events?.marks(key, line);
       case {'esc': final String key}:
         _escs[key]?.call();
     }
@@ -515,6 +562,9 @@ class _CompositorRun implements PageRun {
     }
     if (keyboard.group >= 0) await controller.setLayoutGroup(keyboard.group);
   }
+
+  @override
+  Future<bool> capture(String path) => controller.captureFrame(path);
 
   @override
   Future<void> dispose() => controller.dispose();

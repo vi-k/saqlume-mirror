@@ -28,8 +28,8 @@ final class SettingCatalogTests: XCTestCase {
     func testWhatLimitsTheAgentsIsUnderTheOwnersLock() {
         XCTAssertEqual(
             SettingCatalog.all.filter { $0.lock != .none }.map(\.key),
-            ["agents.run_commands", "agents.take_pictures", "agents.watch", "consent.arm_delay"])
-        XCTAssertEqual(SettingCatalog.all.count, 186)
+            ["agents.defer_tasks", "agents.run_commands", "agents.take_pictures", "agents.watch", "consent.arm_delay"])
+        XCTAssertEqual(SettingCatalog.all.count, 188)
     }
 
     /// A rule without its words would be found by nobody, and words without

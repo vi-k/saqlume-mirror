@@ -68,6 +68,8 @@ struct CompositorCallbacks {
   // Saqlume: W2. Flutter's texture now shows the snapshot |seq|: the clients' commits up to it
   // are on screen.
   std::function<void(uint64_t seq)> presented;
+  // Saqlume: W6. The capture to |path| ended; |written| is false when no file was made of it.
+  std::function<void(const std::string& path, bool written)> captured;
 };
 
 // Receives the nested selection read by Compositor::ReadSelection; |ok| is false when there was

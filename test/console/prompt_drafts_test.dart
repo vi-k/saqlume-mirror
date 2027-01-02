@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Rect;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/console/prompt_drafts.dart';
 import 'package:saqlume/console/prompt_pictures.dart';
+import 'package:saqlume/marks/marked_picture.dart';
 
 // «промпт в Беседе не сохраняется после рестарта saqlume», «можно
 // не сохранять на каждой правке, а только при выходе? и позицию курсора тоже
@@ -28,6 +30,40 @@ void main() {
         'of the same folder, as by the window started again', () {
       drafts.keep(id, draft);
       expect(PromptDrafts(drafts.directory).of(id), draft);
+    });
+
+    // Task 647: remarks on places of a picture.
+    test('the frames of its pictures come back with it, and name their '
+        'clean copies', () {
+      final clean = File('${temporary.path}/clean.png')..writeAsStringSync('');
+      final drawn = File('${temporary.path}/drawn.png')..writeAsStringSync('');
+      final marked = MarkedPicture(
+        source: '/work/login.png',
+        stamp: 'a',
+        clean: clean.path,
+        drawn: drawn.path,
+        shows: const [1],
+        width: 10,
+        height: 10,
+        marks: const [PlaceMark(number: 1, label: 'Frame 1', rect: Rect.zero)],
+      );
+      final draft = PromptDraft.atEnd(
+        'Frame 1',
+        images: [drawn.path],
+        marked: [marked],
+      );
+      drafts.keep(id, draft);
+      expect(drafts.of(id), draft);
+      expect(drafts.cleanPictures, {clean.path});
+      // The words wiped, the frames wait for Command-Z in the window, and
+      // the disk keeps none.
+      final wiped = PromptDraft.atEnd('', marked: [marked]);
+      expect(wiped.isEmpty, isFalse);
+      drafts.keep(id, wiped);
+      expect(fileOf(id).existsSync(), isFalse);
+      final book = PromptDraftBook()..put(id, wiped);
+      expect(book[id], wiped);
+      expect(book.cleanPictures, [clean.path]);
     });
 
     test('a draft with no words drops the one kept', () {

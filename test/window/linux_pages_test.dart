@@ -12,6 +12,8 @@ import 'package:saqlume/window/linux_pages.dart';
 import 'package:saqlume/window/page_host.dart';
 import 'package:wayland_native_view/wayland_native_view.dart';
 
+import '../support/mark_fixtures.dart';
+
 /// saqlume-page as a case sees it: what it was told, and what it says when
 /// the case makes it.
 class FakeRun implements PageRun {
@@ -64,6 +66,17 @@ class FakeRun implements PageRun {
     PageKeyboard keyboard, {
     required bool names,
   }) async => keyboards.add((keyboard, names));
+
+  /// What the compositor shows, written by a capture; nothing where null.
+  List<int>? frame;
+
+  @override
+  Future<bool> capture(String path) async {
+    final frame = this.frame;
+    if (frame == null) return false;
+    File(path).writeAsBytesSync(frame);
+    return true;
+  }
 
   @override
   Future<void> dispose() async => disposed = true;
@@ -203,6 +216,7 @@ void main() {
         open: (_) {},
         press: (_) {},
         place: (key, at, anchor) => placed.add((key, at, anchor)),
+        marks: (_, _) {},
       ));
       await pages.check();
       final shown = pages.show(a, args('/w/a.html'));
@@ -334,9 +348,64 @@ void main() {
     },
   );
 
+  // Task 647: the remarks on a page.
+  test('a script goes to an open page, and its lines to the window', () async {
+    final said = <(String, String)>[];
+    pages.listen((
+      open: (_) {},
+      press: (_) {},
+      place: (_, _, _) {},
+      marks: (key, line) => said.add((key, line)),
+    ));
+    pages.run(a, 'x');
+    await pages.check();
+    unawaited(pages.show(a, args('/w/a.html')));
+    await settle();
+    pages
+      ..run(a, 'one;')
+      ..run(b, 'two;');
+    expect(runs.single.told, ['open', 'show', 'script']);
+    expect(runs.single.sent.last, {'script': a, 'text': 'one;'});
+    runs.single
+      ..say({'marks': a, 'said': '{"kind":"esc"}'})
+      ..say({'marks': a});
+    await settle();
+    expect(said, [(a, '{"kind":"esc"}')]);
+  });
+
+  test('a picture is of the page shown, and leaves no file', () async {
+    Set<String> left() => {
+      for (final one in Directory.systemTemp.listSync())
+        if (one.path.contains('saqlume-page-shot')) one.path,
+    };
+    final before = left();
+    expect(await pages.shoot(a), isNull);
+    await pages.check();
+    unawaited(pages.show(a, args('/w/a.html')));
+    await settle();
+    expect(await pages.shoot(a), isNull, reason: 'no frame was written');
+    runs.single.frame = [1, 2, 3];
+    expect(await pages.shoot(a), isNull, reason: 'no picture');
+    runs.single.frame = await pictureOf(40, 30);
+    final image = (await pages.shoot(a))!;
+    expect((image.width, image.height), (40, 30));
+    image.dispose();
+
+    unawaited(pages.show(b, args('/w/b.html')));
+    await settle();
+    expect(await pages.shoot(a), isNull, reason: 'another page is shown');
+    await settle();
+    expect(left().difference(before), isEmpty);
+  });
+
   test('a link away goes to the window, Esc to the tab shown', () async {
     final opened = <String>[];
-    pages.listen((open: opened.add, press: (_) {}, place: (_, _, _) {}));
+    pages.listen((
+      open: opened.add,
+      press: (_) {},
+      place: (_, _, _) {},
+      marks: (_, _) {},
+    ));
     await pages.check();
     var escs = 0;
     unawaited(pages.show(a, args('/w/a.html'), onEsc: () => escs++));

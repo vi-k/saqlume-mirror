@@ -20,6 +20,18 @@ enum AgentRunPolicy: String, Codable, Equatable, Sendable, CaseIterable {
     case deny
 }
 
+/// On what a session defers a task of the tracker and puts a deferred one
+/// back into the plan (task 665). The owner's own presses go by none of it.
+enum TrackerDeferPolicy: String, Codable, Equatable, Sendable, CaseIterable {
+    /// The session decides, and says why in the task's feed.
+    case itself
+    /// On the owner's words, in plain language, which the session quotes.
+    case word
+    /// On a line of task numbers and words of deferring or putting back
+    /// alone, typed into the session's console.
+    case order
+}
+
 /// One session the owner made Saqlume's, by the key it is known by, and when
 /// a row of it was last seen.
 ///
@@ -341,6 +353,10 @@ struct Settings: Codable, Equatable, Sendable {
     /// See `AgentRunPolicy`.
     var agentRunPolicy: AgentRunPolicy
 
+    /// On what a session defers a task and puts it back into the plan. See
+    /// `TrackerDeferPolicy`.
+    var deferPolicy: TrackerDeferPolicy
+
     /// What a run for while the owner is away does once the owner is back
     /// (task 152); a periodic task's own `on_return` goes before it.
     var awayReturn: AwayReturn
@@ -376,6 +392,7 @@ struct Settings: Codable, Equatable, Sendable {
         sectionColours: [SectionColourEntry] = [],
         agentCapturePolicy: AgentRunPolicy = .ask,
         agentRunPolicy: AgentRunPolicy = .ask,
+        deferPolicy: TrackerDeferPolicy = .itself,
         awayReturn: AwayReturn = .lower,
         ownSessions: [OwnSessionEntry] = []
     ) {
@@ -417,6 +434,7 @@ struct Settings: Codable, Equatable, Sendable {
         self.sectionColours = sectionColours
         self.agentCapturePolicy = agentCapturePolicy
         self.agentRunPolicy = agentRunPolicy
+        self.deferPolicy = deferPolicy
         self.awayReturn = awayReturn
         self.ownSessions = ownSessions
     }
@@ -779,6 +797,7 @@ struct Settings: Codable, Equatable, Sendable {
         case sectionColours
         case agentCapturePolicy
         case agentRunPolicy
+        case deferPolicy
         case awayReturn
         case ownSessions
     }
@@ -926,6 +945,9 @@ struct Settings: Codable, Equatable, Sendable {
         // one answer that lends nothing without him.
         agentRunPolicy = Self.known(AgentRunPolicy.self, in: container, forKey: .agentRunPolicy)
             ?? .ask
+        // Absent is a helper from before the setting, and an unknown word a
+        // newer one's: the default the owner chose (task 665).
+        deferPolicy = Self.known(TrackerDeferPolicy.self, in: container, forKey: .deferPolicy) ?? .itself
         // Absent is a settings file from before a run could go on beside the
         // owner, and an unknown word a newer window's: the lowered run, which
         // loses no work and gives way.

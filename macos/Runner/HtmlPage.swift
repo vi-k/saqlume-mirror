@@ -25,6 +25,14 @@ enum HtmlPage {
     registrar.register(HtmlPageFactory(pages: pages), withId: HtmlPageFactory.viewType)
     let channel = FlutterMethodChannel(name: channelName, binaryMessenger: registrar.messenger)
     channel.setMethodCallHandler { call, result in
+      if call.method == "shoot" {
+        guard let key = (call.arguments as? [String: Any])?["key"] as? String else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        pages.shoot(key) { result($0) }
+        return
+      }
       result(answer(call, pages: pages))
     }
     pages.leave = { [weak channel] url in
@@ -39,13 +47,19 @@ enum HtmlPage {
       arguments["anchor"] = anchor
       channel?.invokeMethod("place", arguments: arguments)
     }
+    pages.marked = { [weak channel] key, line in
+      channel?.invokeMethod("marks", arguments: ["key": key, "said": line])
+    }
     self.channel = channel
   }
 
   /// What the channel answers [call]: `keep` with the keys of the open html
   /// tabs lets the other pages go; `reload` with the keys of some loads
   /// their pages anew, their files written; `go` with a tab's key and a
-  /// place in its file, `?…#…`, sends its page there (task 406).
+  /// place in its file, `?…#…`, sends its page there (task 406); `run` with
+  /// a tab's key and a script runs it in the world of the remarks, and
+  /// `takeKeys` with a key gives its page the keys (task 647). `shoot`
+  /// answers later, and is not here ([HtmlPages.shoot]).
   static func answer(_ call: FlutterMethodCall, pages: HtmlPages) -> Any? {
     if call.method == "go" {
       guard
@@ -53,6 +67,19 @@ enum HtmlPage {
         let key = map["key"] as? String, let at = map["at"] as? String
       else { return FlutterMethodNotImplemented }
       pages.go(key, to: at)
+      return nil
+    }
+    if call.method == "run" {
+      guard
+        let map = call.arguments as? [String: Any],
+        let key = map["key"] as? String, let script = map["script"] as? String
+      else { return FlutterMethodNotImplemented }
+      pages.run(script, in: key)
+      return nil
+    }
+    if call.method == "takeKeys" {
+      guard let key = call.arguments as? String else { return FlutterMethodNotImplemented }
+      pages.takeKeys(key)
       return nil
     }
     guard let keys = call.arguments as? [String] else { return FlutterMethodNotImplemented }
@@ -76,12 +103,21 @@ enum HtmlPage {
   }
 
   /// Whether [event] is a key of the window's own that a page must not keep:
-  /// Control-Tab and Control-Shift-Tab, which turn the centre. A field of the
-  /// page takes them as an edit, and Flutter, which turns the centre, would
-  /// never hear them: the owner on 2026-12-16, «когда курсор в поле,
+  /// Control-Tab and Control-Shift-Tab, which turn the centre, and Command
+  /// with the quote, which turns the remarks on the page (task 647). A field
+  /// of the page takes them as an edit, and Flutter, which turns the centre,
+  /// would never hear them: the owner on 2026-12-16, «когда курсор в поле,
   /// Ctrl-Tab не работает».
   static func isWindowKey(_ event: NSEvent) -> Bool {
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    if flags.contains(.command), flags.isDisjoint(with: [.control, .option, .shift]) {
+      // By what it types, and by its place where that is no Latin letter
+      // (`isQuoteKey` in platform_keys.dart).
+      let typed = event.type == .flagsChanged ? nil : event.charactersIgnoringModifiers
+      if typed == "'" { return true }
+      return event.keyCode == quoteKeyCode
+        && (typed?.unicodeScalars.first?.value ?? 0) > 0x7F
+    }
     return event.keyCode == tabKeyCode && flags.contains(.control)
       && flags.isDisjoint(with: [.command, .option])
   }
@@ -110,6 +146,9 @@ enum HtmlPage {
 
   /// Tab's key code, the same on every layout.
   static let tabKeyCode: UInt16 = 48
+
+  /// The key code of the quote of a Latin layout.
+  static let quoteKeyCode: UInt16 = 39
 
   /// The address of [file] at [anchor], a place in it: its parameters and
   /// its section, `?…#…`, either alone, as the page's `location.search` and
@@ -145,6 +184,20 @@ private final class PlaceHandler: NSObject, WKScriptMessageHandler {
     _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
   ) {
     page?.told(message.body)
+  }
+}
+
+/// Hears the script of the remarks on a page (task 647), from its own world:
+/// the page's scripts neither see it nor have this handler. Weak, as
+/// [PlaceHandler].
+private final class MarksHandler: NSObject, WKScriptMessageHandler {
+  weak var page: PageWebView?
+
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    guard message.frameInfo.isMainFrame, let line = message.body as? String else { return }
+    page?.marked?(line)
   }
 }
 
@@ -224,6 +277,21 @@ class PageWebView: WKWebView {
     });
     """
 
+  /// The world the script of the remarks runs in, apart from the page's own
+  /// scripts (`lib/window/page_marks_script.dart`, task 647), and the name it
+  /// tells under.
+  static let marksWorld = WKContentWorld.world(name: "saqlume-marks")
+  static let marksHandler = "saqlumeMarks"
+
+  /// Says that the page has its elements: the window puts its remarks on it,
+  /// loaded for the first time or anew.
+  static let marksReadyScript = """
+    window.webkit.messageHandlers.\(marksHandler).postMessage('{"kind":"ready"}');
+    """
+
+  /// Told of each line that script says.
+  var marked: ((String) -> Void)?
+
   /// Told of a link to a file not on the disk the page's script sent
   /// ([linkScript]).
   var linked: ((URL) -> Void)?
@@ -240,9 +308,17 @@ class PageWebView: WKWebView {
     configuration.userContentController.addUserScript(
       WKUserScript(
         source: Self.linkScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    let marks = MarksHandler()
+    configuration.userContentController.add(
+      marks, contentWorld: Self.marksWorld, name: Self.marksHandler)
+    configuration.userContentController.addUserScript(
+      WKUserScript(
+        source: Self.marksReadyScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true,
+        in: Self.marksWorld))
     if let start = page?.place { place = (start, page?.anchor) }
     super.init(frame: .zero, configuration: configuration)
     places.page = self
+    marks.page = self
     autoresizingMask = [.width, .height]
     // The tab's ground under the page while it loads: no white flash on the
     // dark theme. Once its content has come, the browser's canvas
@@ -292,6 +368,52 @@ class PageWebView: WKWebView {
       return
     }
     evaluateJavaScript(script)
+  }
+
+  /// Runs [script] in the world of the remarks.
+  func runMarks(_ script: String) {
+    evaluateJavaScript(script, in: nil, in: Self.marksWorld)
+  }
+
+  /// What the page shows now, as pixels of four bytes, red, green, blue and
+  /// alpha, in sRGB: the screen's own colours would come out others in a
+  /// picture. Nil where no picture of it came out.
+  func shoot(_ done: @escaping ([String: Any]?) -> Void) {
+    guard window != nil, bounds.width >= 1, bounds.height >= 1 else {
+      done(nil)
+      return
+    }
+    takeSnapshot(with: WKSnapshotConfiguration()) { image, _ in
+      done(image.flatMap(Self.pixels))
+    }
+  }
+
+  static func pixels(of image: NSImage) -> [String: Any]? {
+    guard
+      let shot = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+      let space = CGColorSpace(name: CGColorSpace.sRGB)
+    else { return nil }
+    let (width, height) = (shot.width, shot.height)
+    var pixels = Data(count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+      guard
+        let context = CGContext(
+          data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+          bytesPerRow: width * 4, space: space,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(shot, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    guard drawn else { return nil }
+    return [
+      "width": width, "height": height, "pixels": FlutterStandardTypedData(bytes: pixels),
+    ]
+  }
+
+  /// The page takes the keys, back from a field of Flutter's over it.
+  func takeKeys() {
+    window?.makeFirstResponder(self)
   }
 
   /// The page has loaded: it scrolls to the place it was at, once.
@@ -379,7 +501,19 @@ class PageWebView: WKWebView {
     return nil
   }
 
+  /// The moment of the key the page was given last, and of the last one it
+  /// gave back: WebKit sends a key the page did not take to [keyDown] a
+  /// second time, for the responders above.
+  private var given: TimeInterval?
+  private var givenBack: TimeInterval?
+
+  /// A key the page gave back goes up to Flutter, which, not taking it
+  /// either, hands it to the window, and the window asks its views for a key
+  /// equivalent: `WKWebView` took the same key for the page again, ten
+  /// thousand times a second, till the focus left it (seen on a probe,
+  /// 2027-01-02, task 647). So the page takes no key it gave back.
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if givenBack == event.timestamp { return false }
     guard HtmlPage.isWindowKey(event), window?.firstResponder === self else {
       return super.performKeyEquivalent(with: event)
     }
@@ -391,6 +525,8 @@ class PageWebView: WKWebView {
     if HtmlPage.isWindowKey(event) {
       nextResponder?.keyDown(with: event)
     } else {
+      if given == event.timestamp { givenBack = event.timestamp }
+      given = event.timestamp
       super.keyDown(with: event)
     }
   }
@@ -475,6 +611,10 @@ final class HtmlPages: NSObject, WKNavigationDelegate, WKUIDelegate {
   /// the window's layout through a restart ([HtmlPage.register]).
   var placed: ((String, Int, String?) -> Void)?
 
+  /// Where a line of the script of the remarks goes, with its tab's key:
+  /// Dart ([PageWebView.marked]).
+  var marked: ((String, String) -> Void)?
+
   /// Where a press of a mouse button in a page goes, at its point in
   /// Flutter's view, from its top left: Dart, which tells Flutter of it as a
   /// press there. Flutter never hears a press that lands in a page, and its
@@ -524,6 +664,7 @@ final class HtmlPages: NSObject, WKNavigationDelegate, WKUIDelegate {
     if let key = page?.key {
       pages[key] = made
       made.placed = { [weak self] place, anchor in self?.placed?(key, place, anchor) }
+      made.marked = { [weak self] line in self?.marked?(key, line) }
     }
     return made
   }
@@ -539,6 +680,24 @@ final class HtmlPages: NSObject, WKNavigationDelegate, WKUIDelegate {
   /// (`PageWebView.go`); a page not made yet is made there by Dart.
   func go(_ key: String, to at: String) {
     pages[key]?.go(to: at)
+  }
+
+  /// The page of [key], when it lives: a script of the remarks run in it, a
+  /// picture of it, the keys given to it (task 647).
+  func run(_ script: String, in key: String) {
+    pages[key]?.runMarks(script)
+  }
+
+  func shoot(_ key: String, _ done: @escaping ([String: Any]?) -> Void) {
+    guard let page = pages[key] else {
+      done(nil)
+      return
+    }
+    page.shoot(done)
+  }
+
+  func takeKeys(_ key: String) {
+    pages[key]?.takeKeys()
   }
 
   /// Loads the pages of [keys] anew, the file and what it reads from the

@@ -10,6 +10,8 @@ struct ResumeState: Sendable {
     var saying: [String: Task<Void, Never>] = [:]
     /// The servers asked now, by agent.
     var asking: [String: Task<Void, Never>] = [:]
+    /// The rows of codex in a terminal of the window, as of the last cycle.
+    var inWindow: Set<String> = []
     var lastLook: (wall: Date, monotonic: TimeInterval)?
     /// On the monotonic clock.
     var wokeAt: TimeInterval?
@@ -64,6 +66,29 @@ extension LiveHelperDaemon {
         shared.settings().goesOnAfterErrors ? resumeState.book?.marks ?? [:] : [:]
     }
 
+    /// The switch moved: heard at once, or one turned off and on again
+    /// between two cycles would leave the old waits.
+    func switchResumes() {
+        guard var book = resumeBook() else { return }
+        book.enable(shared.settings().goesOnAfterErrors, at: dependencies.clock())
+        keep(book)
+    }
+
+    /// The window's word that the owner stopped, unloaded or closed the
+    /// session: `SessionEnd` cannot say so, a change of its login sends it
+    /// too.
+    func endSessionWait(
+        _ vendor: AgentVendor, _ id: String, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        try await requireWindow(context)
+        if var book = resumeBook() {
+            book.stopped(Self.resumeHolder(vendor, id), at: dependencies.clock())
+            keep(book)
+            await publishIncidentSnapshot()
+        }
+        return HelperRouteResponse(type: "end_session_wait", payload: [:])
+    }
+
     // MARK: - What the sessions say
 
     /// An event of a session's own turn, never a subagent's.
@@ -79,24 +104,68 @@ extension LiveHelperDaemon {
                 book.ended(holder, answered: false, at: at)
                 break
             }
+            // The record says of a limit what the hook's words may not.
+            let resetsAt = kind == "rate_limit" ? claudeReset(of: holder, failedAt: at, book) : nil
             book.failed(
-                holder, cause: cause, at: at, episode: UUID().uuidString.lowercased(), row: resumeRows()[holder])
+                holder, cause: resetsAt == nil ? cause : .limit, at: at, resetsAt: resetsAt,
+                episode: UUID().uuidString.lowercased(), row: resumeRows()[holder])
         case "UserPromptSubmit":
-            book.began(holder, ours: event.prompt.map(Self.isWindowsLine) ?? true, at: at)
+            book.began(
+                holder, ours: event.prompt.map(Self.isWindowsLine) ?? true, byOwner: isByOwner(event), at: at)
         case "PostToolUse":
-            guard !book.saved.entries.isEmpty else { return }
+            guard !book.saved.entries.isEmpty || book.note(holder) != nil else { return }
+            // Read on while it is in force: what lets it go stands at a turn's
+            // beginning, and a long turn writes more after it than is read at
+            // the turn's end.
+            if book.note(holder) != nil { readLimitNote(of: holder, &book) }
             book.stepped(holder, at: at)
         case "Stop":
-            guard !book.saved.entries.isEmpty else { return }
-            book.ended(holder, answered: true, at: at)
+            readLimitNote(of: holder, &book)
+            guard !book.saved.entries.isEmpty || book.note(holder) != nil else { return }
+            let summary = sessionSummaries.summary(vendor: event.vendor, ids: [event.sessionID])
+            guard summary?.readyToEndAt == nil else {
+                book.ended(holder, answered: true, at: at)
+                break
+            }
+            book.wrappedUp(
+                holder, word: sessionSummaries.wait(vendor: event.vendor, ids: [event.sessionID])?.word,
+                episode: UUID().uuidString.lowercased(), row: resumeRows()[holder], at: at)
         case "Interrupt":
+            book.spendNote(holder, at: at)
             book.ended(holder, answered: false, at: at)
         case "SessionEnd" where event.stopReason == "clear":
+            book.spendNote(holder, at: at)
             book.ended(holder, answered: false, at: at)
         default:
             return
         }
         keep(book)
+    }
+
+    /// Claude Code's last note of the limit in the conversation of [holder]
+    /// (task 666), read while sessions go on by themselves.
+    private func readLimitNote(of holder: String, _ book: inout ResumeBook) {
+        guard shared.settings().goesOnAfterErrors, ResumeBook.agent(holder) == AgentVendor.claude.rawValue,
+              let url = claudeTranscript(of: holder), let note = dependencies.claudeLimitNotes.last(in: url)
+        else { return }
+        book.noted(holder, note)
+    }
+
+    /// Whether the turn that ends owes a word on the work left under Claude
+    /// Code's note of the limit (task 666), asked once a note: of a session
+    /// whose tool has the word, that would be told to go on after the reset,
+    /// and that has not said it waits for that.
+    func asksOfLimitNote(_ state: SessionWaitState, vendor: AgentVendor, sessionID: String) async -> Bool {
+        guard vendor == .claude, state.knowsLimit == true, state.word?.whom != .limit else { return false }
+        let holder = Self.resumeHolder(vendor, sessionID)
+        let runs = await trackerState.routine?.runHolders() ?? []
+        guard var book = resumeBook() else { return false }
+        readLimitNote(of: holder, &book)
+        defer { keep(book) }
+        guard let note = book.note(holder), note.askedAt == nil,
+              let row = resumeRows(runs: runs)[holder], row.mayGoOn, !row.holdsRun else { return false }
+        book.asksOfNote(holder, at: dependencies.clock())
+        return true
     }
 
     /// The error a codex turn ended on, new to its conversation.
@@ -227,21 +296,19 @@ extension LiveHelperDaemon {
         world.hasNameService = dependencies.nameService.hasNameService() ?? true
         world.sessionsSeen = sessionRegistry.hasCycled && shared.settings().monitoringEnabled
         for entry in rateLimitBook.entries {
-            world.limits[ResumeBook.account(AgentVendor.claude.rawValue, entry.accountSlot)] = Self.polled(entry)
+            world.limits[ResumeBook.account(AgentVendor.claude.rawValue, entry.accountSlot)] = Self.known(entry)
         }
         if let entry = codexRateLimitBook.entry {
-            world.limits[ResumeBook.account(AgentVendor.codex.rawValue, nil)] = Self.polled(entry)
+            world.limits[ResumeBook.account(AgentVendor.codex.rawValue, nil)] = Self.known(entry)
         }
         return world
     }
 
-    private nonisolated static func polled(_ entry: LoginRateLimits) -> ResumeLimits? {
-        entry.polled.map { polled in
-            ResumeLimits(
-                polledAt: polled.at,
-                windows: entry.windows.values.map { .init(used: $0.usedPercentage, resetsAt: $0.resetsAt) }
-                    + polled.models.map { .init(used: $0.usedPercentage, resetsAt: $0.resetsAt) })
-        }
+    private nonisolated static func known(_ entry: LoginRateLimits) -> ResumeLimits {
+        ResumeLimits(
+            polledAt: entry.polled?.at,
+            windows: entry.windows.values.map { .init(used: $0.usedPercentage, resetsAt: $0.resetsAt) }
+                + (entry.polled?.models ?? []).map { .init(used: $0.usedPercentage, resetsAt: $0.resetsAt) })
     }
 
     /// The sessions by holder, those unloaded too.
@@ -265,21 +332,30 @@ extension LiveHelperDaemon {
                     && (row.vendor == .codex || row.jobId != nil),
                 holdsRun: runs.contains(holder),
                 busy: asks || AgentSessionState(rawValue: row.state)?.ear != .console,
-                login: row.accountSlot, startedAt: tracked[row.id]?.ownProcess?.startDate)
+                login: row.accountSlot, startedAt: tracked[row.id]?.ownProcess?.startDate,
+                outOfReach: row.vendor == .codex && row.pid != nil && !resumeState.inWindow.contains(row.id))
         }
         return rows
     }
 
     /// When the limits reset that sessions wait for and that came without
-    /// it: by the error's own record, else by the used up windows of its
-    /// login.
+    /// it: by the error's own record, written after the hook maybe, else by
+    /// the used up windows of its login.
     private func learnResets(_ book: inout ResumeBook, _ world: ResumeWorld) {
         for (holder, entry) in book.saved.entries
-        where entry.cause == .limit && entry.phase == .armed && entry.resetsAt == nil && !entry.newLogin {
+        where entry.resetsAt == nil && !entry.newLogin && (entry.phase == .armed
+            ? [.limit, .overload].contains(entry.cause)
+            // Its last attempt maybe, till its record is there.
+            : entry.phase == .parked && entry.cause == .overload
+                && world.now.timeIntervalSince(entry.failedAt) < ResumeBook.claimedWithin) {
             let vendor = ResumeBook.agent(holder)
             var known: Date?
             if vendor == AgentVendor.claude.rawValue {
-                known = claudeReset(of: holder, since: entry.failedAt.addingTimeInterval(-60))
+                known = claudeReset(of: holder, failedAt: entry.failedAt, book)
+            }
+            if entry.cause == .overload {
+                if let known { book.learned(holder, episode: entry.episode, resetsAt: known) }
+                continue
             }
             let windows = vendor == AgentVendor.claude.rawValue
                 ? rateLimitBook.entries.first { $0.accountSlot == entry.login }?.windows
@@ -289,12 +365,18 @@ extension LiveHelperDaemon {
         }
     }
 
-    private func claudeReset(of holder: String, since moment: Date) -> Date? {
+    /// Of the error at [failedAt] alone: a limit of the turn before, under
+    /// another login maybe, says nothing of this one.
+    private func claudeReset(of holder: String, failedAt: Date, _ book: ResumeBook) -> Date? {
+        let moment = max(failedAt.addingTimeInterval(-60), book.turns[holder] ?? .distantPast)
+        return claudeTranscript(of: holder).flatMap { ClaudeLimitReset.read($0, since: moment) }
+    }
+
+    /// The file of a Claude Code conversation the sessions show.
+    private func claudeTranscript(of holder: String) -> URL? {
         let row = shared.snapshot()?.agents.first {
             $0.vendor == .claude && $0.conversationId.map { Self.resumeHolder(.claude, $0) } == holder
         }
-        guard let job = row?.jobId.flatMap(dependencies.claudeJobs.job(id:)),
-              let url = dependencies.claudeJobs.transcript(of: job) else { return nil }
-        return ClaudeLimitReset.read(url, since: moment)
+        return row?.jobId.flatMap(dependencies.claudeJobs.job(id:)).flatMap(dependencies.claudeJobs.transcript(of:))
     }
 }

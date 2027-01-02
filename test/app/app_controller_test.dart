@@ -864,6 +864,40 @@ void main() {
     expect(sent[4].$2, {'id': 'n2'});
   });
 
+  /// Its owner stopped it: it does not go on by itself after its error
+  /// (the review of task 642, finding 1).
+  test('a session stopped waits for the end of its error no more', () async {
+    helper.reply('end_session_wait', <String, Object?>{});
+    final controller = await connected();
+    final before = helper.requests.length;
+    AgentSession row(Map<String, Object?> more) => AgentSession.fromJson({
+      ...agentSessionJson(vendor: 'claude', conversationId: 'conv-b'),
+      ...more,
+    });
+    await controller.endSessionWait(null);
+    await controller.endSessionWait(row({}));
+    helper.refuse(
+      'end_session_wait',
+      code: 'unknown_type',
+      message: 'No such request.',
+    );
+    await controller.endSessionWait(
+      row({
+        'resuming': {'episode': 'e1', 'why': 'limit'},
+      }),
+    );
+    expect(
+      [
+        for (final request in helper.requests.sublist(before))
+          if (request.type == 'end_session_wait') request.payload,
+      ],
+      [
+        for (var i = 0; i < 2; i++)
+          {'vendor': 'claude', 'session_id': 'conv-b'},
+      ],
+    );
+  });
+
   /// A session the window ends for good leaves the queues for phones (task
   /// 480); a helper that refuses is not waited on.
   test('a session over is taken out of the queues', () async {

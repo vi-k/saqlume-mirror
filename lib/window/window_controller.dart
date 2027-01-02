@@ -13,6 +13,7 @@ import '../core/model/settings.dart';
 import '../core/model/sign_style.dart';
 import '../core/model/window_values.dart';
 import '../markdown/md_doc.dart';
+import '../marks/mark_mode.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/blocks/section_colours.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
@@ -92,35 +93,51 @@ final class WindowController extends ChangeNotifier {
     _change(_layout.seeded(settings.compactBlocks));
   }
 
-  /// A block carried by the mouse and put down on the left, or sent last
-  /// there from the ⋯: see [WindowLayout.carriedToLeft]. The left stands
-  /// always, so nothing has to be opened for it.
-  void carryBlockToLeft(
+  /// A block carried by the mouse from the panel [from] and put down on [to],
+  /// the left side for null: over or under [beside], or last there from a tab's
+  /// button. See [WindowLayout.carried]; nothing is written where it stands
+  /// already.
+  void carryBlock(
     CompactBlockKind kind, {
+    required PanelTab? from,
+    required PanelTab? to,
     CompactBlockKind? beside,
     bool before = false,
-  }) => _change(_layout.carriedToLeft(kind, beside: beside, before: before));
+  }) => _change(
+    _layout.carried(kind, from: from, to: to, beside: beside, before: before),
+  );
 
-  /// A block put down in [tab]: over or under [beside] by the mouse within
-  /// the tab, or last in it from the ⋯ or the tab's button. See
-  /// [WindowLayout.carriedToTab]; nothing is written where it stands already.
-  void carryBlockToTab(
-    CompactBlockKind kind,
-    PanelTab tab, {
-    CompactBlockKind? beside,
-    bool before = false,
-  }) =>
-      _change(_layout.carriedToTab(kind, tab, beside: beside, before: before));
+  /// A block sent last from [from] to [to] by its card or let go on the tab's
+  /// button, and the tab opened, the panel unfolded, at the place the centre
+  /// is; in one write. A block sent into a tab not shown would vanish with no
+  /// sign of where it went, as one sent into a folded side once did. The left
+  /// side, null, stands always.
+  void sendBlock(
+    CompactBlockKind kind, {
+    required PanelTab? from,
+    required PanelTab? to,
+  }) {
+    final next = _layout.sent(kind, from: from, to: to);
+    _change(to == null ? next : next.shownTab(to));
+  }
 
-  /// A block sent last into [tab] from the ⋯ or let go on the tab's button,
-  /// and the tab opened, the panel unfolded, at the place the centre is; in
-  /// one write. A block sent into a tab not shown would vanish with no sign
-  /// of where it went, as one sent into a folded side once did.
-  void sendBlockToTab(CompactBlockKind kind, PanelTab tab) =>
-      _change(_layout.carriedToTab(kind, tab).shownTab(tab));
+  /// A block put on [panel], the left side for null, or taken off it, by the
+  /// panel's menu or the block's card (task 662).
+  void setBlockOn(PanelTab? panel, CompactBlockKind kind, {required bool on}) =>
+      _change(
+        on
+            ? _layout.withBlockOn(panel, kind)
+            : _layout.withBlockOff(panel, kind),
+      );
 
-  void setQueueFolded(String project, String name, {required bool folded}) =>
-      _change(_layout.withQueueFolded(project, name, folded: folded));
+  void setQueueFolded(
+    String project,
+    String name, {
+    required PanelTab? panel,
+    required bool folded,
+  }) => _change(
+    _layout.withQueueFolded(project, name, panel: panel, folded: folded),
+  );
 
   void setQueueColour(String project, String name, SectionHue? hue) => _press(
     WindowSetting.queueColours,
@@ -315,18 +332,23 @@ final class WindowController extends ChangeNotifier {
     _change(next.owing(setting.key, _clock()));
   }
 
-  /// The project's block of [kind] folded or opened in the project in the
-  /// centre ([WindowLayout.withBlockShut]).
-  void setBlockShut(CompactBlockKind kind, {required bool shut}) =>
-      _change(_layout.withBlockShut(kind, shut: shut));
+  /// The block of [kind] folded or opened on [panel], the left side for null
+  /// ([WindowLayout.withBlockShut]).
+  void setBlockShut(
+    CompactBlockKind kind,
+    PanelTab? panel, {
+    required bool shut,
+  }) => _change(_layout.withBlockShut(kind, panel, shut: shut));
 
   /// [kind] over the whole height of [tab], or of the left side for null;
   /// for no [kind], the blocks back ([WindowLayout.withTall]).
   void setTall(PanelTab? tab, CompactBlockKind? kind) =>
       _change(_layout.withTall(tab, kind));
 
-  /// No other block tall where [kind] stands ([WindowLayout.withRoomFor]).
-  void makeRoomFor(CompactBlockKind kind) => _change(_layout.withRoomFor(kind));
+  /// No other block tall on [panel], where [kind] stands
+  /// ([WindowLayout.withRoomFor]).
+  void makeRoomFor(CompactBlockKind kind, PanelTab? panel) =>
+      _change(_layout.withRoomFor(kind, panel));
 
   /// Whether the In progress block keeps only those waiting for the owner
   /// ([WindowLayout.trackerWaitingOnly]).
@@ -476,9 +498,11 @@ final class WindowController extends ChangeNotifier {
   void keepUnmarkedLaunch(String job, {required bool unmarked}) =>
       _change(_layout.withUnmarkedLaunch(job, unmarked: unmarked));
 
-  /// [path] open beside the console of the row [key], and shown.
-  void openFileTab(String key, String path) =>
-      _change(_layout.withFileOpened(key, path));
+  /// [path] open beside the console of the row [key], and shown; opened
+  /// [from] the tab of a tracker's item, or from none
+  /// ([FileTabs.askedBy]).
+  void openFileTab(String key, String path, {String? from}) =>
+      _change(_layout.withFileOpened(key, path, from: from));
 
   /// The tab of changes [path] of the row [key] shown with their list in the
   /// right panel: see [WindowLayout.withChangesOpened].
@@ -506,6 +530,17 @@ final class WindowController extends ChangeNotifier {
   /// not [same]: see [WindowLayout.withFileRenamed].
   void renameFileTab(String key, String from, String to, {bool same = true}) =>
       _change(_layout.withFileRenamed(key, from, to, same: same));
+
+  /// The remarks being made in the tabs (task 647): theirs while the window
+  /// lives.
+  final markModes = MarkModes();
+
+  /// The file [from] of the row [key], its folder moved, at its new path
+  /// [to]: the remark being written on it goes with the tab.
+  void followFileTab(String key, String from, String to) {
+    markModes.move(key, from, to);
+    renameFileTab(key, from, to);
+  }
 
   /// The tracker's tab [path] moved from [from] to [to]: see
   /// [WindowLayout.withTrackerTabMoved].

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'md_doc.dart';
 import 'md_inline.dart';
 import 'md_layout.dart';
+import 'md_text.dart' show mdQuoteBars;
 
 /// What a selection starts on, and so which of what the view draws beside
 /// the words is painted and copied with it: on the [words], neither a
@@ -581,7 +582,130 @@ String mdCopyShown(MdLayout layout, MdSelection selection) {
 /// first character, its marks before it too (`#`, `- `, `>`, a fence), to
 /// its last, those after it; a table's rows whole.
 String mdCopyMarkdown(MdLayout layout, MdSelection selection) {
-  if (selection.isEmpty) return '';
+  final (from, to) = _markdownOf(layout, selection);
+  return layout.doc.text.substring(from, to);
+}
+
+/// What a selection is quoted as ([mdQuote]): the markdown it copies, each
+/// entry of the page ([MdFrame]) by itself, a blank line between two, without
+/// what nobody said there ([MdFrame.unsaid]). Empty when it holds nothing
+/// else.
+String mdQuoted(MdLayout layout, MdSelection selection) {
+  final MdSelection(:start, :end) = selection;
+  final frames = layout.doc.frames;
+  final said = <String>[];
+  // The words from [from] to the next that are not, or to the entry's end.
+  var from = start;
+  void take(int to) {
+    if (to <= from) return;
+    if (_quotedPart(layout, from, math.min(to, end)) case final part
+        when part.isNotEmpty) {
+      said.add(part);
+    }
+  }
+
+  for (final (index, frame) in frames.indexed) {
+    final until = index + 1 < frames.length
+        ? frames[index + 1].start
+        : layout.doc.text.length;
+    if (until <= start) continue;
+    if (frame.start >= end) break;
+    for (final own in frame.unsaid) {
+      if (own.end <= from || own.start >= end) continue;
+      take(own.start);
+      from = own.end;
+    }
+    if (from >= end) break;
+    take(until);
+    from = math.max(from, until);
+  }
+  if (frames.isEmpty) take(end);
+  return mdQuote(said.join('\n\n'));
+}
+
+/// The markdown between [start] and [end], of one entry: as
+/// [mdCopyMarkdown] has it, but a piece of a block of code between its
+/// fences and as far in as its lines stand, a piece of a quote behind its
+/// bars, which a part of a line leaves behind, and one item of a list as its
+/// words: alone it is no list.
+String _quotedPart(MdLayout layout, int start, int end) {
+  final doc = layout.doc;
+  final text = doc.text;
+  final chosen = start;
+  while (start < end && text[start].trim().isEmpty) {
+    start++;
+  }
+  while (end > start && text[end - 1].trim().isEmpty) {
+    end--;
+  }
+  if (start == end) return '';
+  var (from, to) = _markdownOf(layout, MdSelection(start, end));
+  final nodes = _nodesOf(doc, MdSelection(from, to));
+  if (nodes == null) return text.substring(from, to);
+  final first = doc.nodes[nodes.$1], last = doc.nodes[nodes.$2];
+  final line = _lineOf(doc, from);
+  final bars = mdQuoteBars(doc.sourceLines[line], most: first.quotes).end;
+  if (first.kind == MdNodeKind.code && first.start < from) {
+    // The indent of its first line goes with it when it was chosen too, or
+    // when lines follow, which keep theirs.
+    final words = doc.lineStarts[line] + bars;
+    if (words < from &&
+        text.substring(words, from).trim().isEmpty &&
+        (chosen < from || _lineOf(doc, end - 1) > line)) {
+      from = doc.lineStarts[line];
+    }
+  }
+  var part = text.substring(from, to);
+  if (first == last && first.item != null && from == first.start) {
+    part = part
+        .replaceFirstMapped(_itemMark, (mark) => mark[1]!)
+        .replaceAllMapped(_itemIndent, (indent) => indent[1]!);
+  }
+  final into = math.min(from - doc.lineStarts[line], bars);
+  part = '${doc.sourceLines[line].substring(0, into)}$part';
+  if (first.kind == MdNodeKind.code && first.start < from && from < first.end) {
+    part = '${doc.sourceLines[first.firstLine]}\n$part';
+  }
+  if (last.kind == MdNodeKind.code && last.start < to && to < last.end) {
+    final open = doc.sourceLines[last.firstLine];
+    final marks = _fenceMarks.firstMatch(open);
+    if (marks != null) {
+      part = '$part\n${open.substring(0, marks.start)}${marks[0]}';
+    }
+  }
+  return part;
+}
+
+/// What an item of a list starts with, after the bars of its quote, and how
+/// far in its next lines stand.
+final _itemMark = RegExp(
+  r'^((?: {0,3}>[ \t]?)*)[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?',
+);
+final _itemIndent = RegExp(r'(\n(?: {0,3}>[ \t]?)*)[ \t]+');
+
+final _fenceMarks = RegExp('`{3,}|~{3,}');
+
+/// What breaks a line for any who read one: of Dart's, of Swift's and of
+/// JavaScript's. Each line of a quote has its `>`: the tracker takes one
+/// without it for the owner's own words.
+final _lineBreak = RegExp(r'\r\n|[\n\v\f\r\u0085\u2028\u2029]');
+
+/// [markdown] as a quote: a `>` before each of its lines, the spaces they
+/// end with gone, which a page breaks its lines by and a field does not
+/// show. Empty for none.
+String mdQuote(String markdown) {
+  final said = markdown.trim();
+  if (said.isEmpty) return '';
+  return said
+      .split(_lineBreak)
+      .map((line) => line.trimRight())
+      .map((line) => line.isEmpty ? '>' : '> $line')
+      .join('\n');
+}
+
+/// The ends of [mdCopyMarkdown]'s source.
+(int, int) _markdownOf(MdLayout layout, MdSelection selection) {
+  if (selection.isEmpty) return (0, 0);
   final doc = layout.doc;
   var start = selection.start, end = selection.end;
   var changed = true;
@@ -631,7 +755,7 @@ String mdCopyMarkdown(MdLayout layout, MdSelection selection) {
       }
     }
   }
-  return doc.text.substring(start, end);
+  return (start, end);
 }
 
 int _lineOf(MdDoc doc, int source) {

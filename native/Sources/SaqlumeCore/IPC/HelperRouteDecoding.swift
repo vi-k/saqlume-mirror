@@ -52,6 +52,8 @@ extension HelperRouteKind {
              .checkTurnEnd,
              // A field this build cannot name is a note lost or typed twice.
              .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
+             // A field this build cannot name is another session's stop.
+             .endSessionWait,
              // Words the owner reads as the session's own: a field this build
              // cannot name is a word that would go unshown.
              .setSummary,
@@ -763,7 +765,7 @@ extension HelperRouteRequest {
                 payload, kind: kind, required: [],
                 optional: [
                     "overall", "now", "suggestions", "recommended", "drafts", "folder", "waiting",
-                    TrackerFields.waitingMarkKey,
+                    TrackerFields.waitingMarkKey, TrackerFields.limitWaitMarkKey,
                 ]
             )
             let overall = try payload["overall"].map(summaryLine)
@@ -779,7 +781,9 @@ extension HelperRouteRequest {
             let drafts = try payload["drafts"].map { try markedWays($0, of: suggestions) }
             return .setSummary(
                 overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts,
-                folder: folder, waiting: waiting, knowsWaiting: try payload[TrackerFields.waitingMarkKey].map { try flag($0) } ?? false
+                folder: folder, waiting: waiting,
+                knowsWaiting: try payload[TrackerFields.waitingMarkKey].map { try flag($0) } ?? false,
+                knowsLimitWait: try payload[TrackerFields.limitWaitMarkKey].map { try flag($0) } ?? false
             )
         case .readyToEnd:
             try requireEmpty(payload, kind: kind)
@@ -927,6 +931,12 @@ extension HelperRouteRequest {
         case .grantNoticeReturn:
             try requireKeys(payload, kind: kind, required: ["id"])
             return .grantNoticeReturn(id: try noteID(payload["id"]))
+        case .endSessionWait:
+            try requireKeys(payload, kind: kind, required: ["vendor", "session_id"])
+            guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
+                throw HelperRouteValidationError.invalidPayload
+            }
+            return .endSessionWait(vendor: vendor, sessionID: try identifierValue(payload["session_id"]))
         case .leaveDeviceQueues:
             try requireKeys(payload, kind: kind, required: ["vendor", "session_id"], optional: ["process"])
             guard let vendor = AgentVendor(rawValue: try string(payload["vendor"], maximum: 16)) else {
@@ -1217,21 +1227,28 @@ extension HelperRouteRequest {
                 guard case .task = target else { throw HelperRouteValidationError.invalidPayload }
             }
             // reason goes with review of a task: the session calls the owner
-            // on any stage (task 72).
-            let reason = try nullable(payload["reason"], requestReason)
+            // on any stage (task 72); and with the two moves of a task out of
+            // the plan and back (task 665), of which a blank one is none: the
+            // desk says what the owner's setting asks.
+            let planMove = status == .deferred || status == .open
+            let reason = try nullable(payload["reason"]) { value -> String? in
+                if planMove, case let .string(given) = value,
+                   given.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return nil }
+                return try requestReason(value)
+            } ?? nil
             if reason != nil {
-                guard status == .review, case .task = target else {
+                guard [.review, .deferred, .open].contains(status), case .task = target else {
                     throw HelperRouteValidationError.invalidPayload
                 }
             }
-            // quote is read with waiting, and with open on a task: a deferred
-            // one goes back into the plan on the owner's words it quotes
-            // (task 187). The tracker reads the owner's acceptance itself,
+            // quote is read with waiting, and with deferred and open on a
+            // task: it is deferred and put back into the plan on the owner's
+            // words it quotes (tasks 187 and 665). The tracker reads the owner's acceptance itself,
             // and a session started before task 170 may still send one with
             // done, left unread whatever it holds (the codex review of task
             // 170).
             var quoted = status == .waiting
-            if status == .open, case .task = target { quoted = true }
+            if status == .open || status == .deferred, case .task = target { quoted = true }
             let quote = quoted ? try nullable(payload["quote"], skipReason) : nil
             // recommend and recommend_reason go together with review: what
             // the session advises the owner to press, and why (task 267).
@@ -2651,10 +2668,13 @@ extension HelperRouteRequest {
                 number: try itemNumber(change["number"]), stage: try stageName(change["stage"]),
                 since: try waitNumber(change["since"]), action: action)
         case "return_to_stage":
-            try requireKeys(change, kind: kind, required: ["kind", "number", "stage"], optional: ["text"])
+            try requireKeys(
+                change, kind: kind, required: ["kind", "number", "stage"], optional: ["text", "images", "files"])
             return .returnToStage(
                 number: try itemNumber(change["number"]), stage: try stageName(change["stage"]),
-                text: try nullable(change["text"], trackerText))
+                text: try nullable(change["text"], trackerText),
+                images: try nullable(change["images"], commentImages) ?? [],
+                files: try nullable(change["files"], commentImages) ?? [])
         case "line_comments":
             // Task 382. `returning`, a stage's key: the task is returned to
             // it with them.

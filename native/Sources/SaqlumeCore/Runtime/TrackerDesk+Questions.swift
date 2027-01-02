@@ -137,7 +137,7 @@ extension TrackerDesk {
             for entry in lead.entries where (TrackerFormat.moment(entry.at, zone: zone) ?? .distantPast) > since {
                 if entry.author == "owner" {
                     guard !Self.saidTo(entry.text, addressee: item.number, by: names).isDisjoint(with: ours) else { continue }
-                    said.append(TrackerFormat.withoutPictures(Self.unquoted(entry.text)))
+                    said.append(TrackerFormat.withoutPictures(Self.ownWords(entry.text)))
                 } else if let answer = TrackerFormat.ownersAnswer(in: entry, of: lead),
                           !Self.answeredTo(entry, of: lead, by: names).isDisjoint(with: ours) {
                     said.append(answer)
@@ -165,12 +165,20 @@ extension TrackerDesk {
         case .words(let typed): words = typed
         case .onWord, .withdrawn, .lapsed: return []
         }
-        let title = TrackerFormat.questions(in: epic).first { $0.number == outcome.question }?.title ?? ""
-        let addressees = ownersLines(title, by: names).reduce(into: Set<Int>()) { $0.formUnion($1.named.tasks) }
-        var tasks = ownersLines(TrackerFormat.withoutPictures(unquoted(words)), by: names)
+        let addressees = titleTasks(of: outcome, in: epic, by: names)
+        var tasks = ownersLines(TrackerFormat.withoutPictures(ownWords(words)), by: names)
             .reduce(into: Set<Int>()) { $0.formUnion($1.named.tasks) }
         if !everyLineNamesATask(words, by: names) { tasks.formUnion(addressees) }
         return tasks
+    }
+
+    /// The tasks the title of the question [outcome] answers names, which a
+    /// line of the answer naming none is said to.
+    static func titleTasks(
+        of outcome: TrackerQuestionOutcome, in doc: TrackerDocument, by names: TrackerMentions
+    ) -> Set<Int> {
+        let title = TrackerFormat.questions(in: doc).first { $0.number == outcome.question }?.title ?? ""
+        return ownersLines(title, by: names).reduce(into: Set<Int>()) { $0.formUnion($1.named.tasks) }
     }
 
     /// The owner's word [entry] of feed [doc] carries: an entry of theirs,
@@ -179,7 +187,7 @@ extension TrackerDesk {
     static func ownersWord(at place: Int, of doc: TrackerDocument) -> String? {
         let entry = doc.entries[place]
         guard entry.author == "owner" else { return TrackerFormat.ownersAnswer(in: entry, of: doc) }
-        return doc.isPacket(place) ? nil : TrackerFormat.withoutPictures(unquoted(entry.text))
+        return doc.isPacket(place) ? nil : TrackerFormat.withoutPictures(ownWords(entry.text))
     }
 
     /// The owner's answers to the questions of the live items [holder]

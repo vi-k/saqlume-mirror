@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
+import '../window/panel_tab.dart';
 import 'block_arrangement.dart';
 import 'compact_block.dart';
 import 'side_fit.dart';
@@ -17,20 +18,25 @@ typedef BlockLanding = ({CompactBlockKind? beside, bool before});
 final class BlockCarry {
   const BlockCarry({required this.onDrop, required this.fits});
 
-  /// [kind] was put down at [at] on this side.
-  final void Function(CompactBlockKind kind, BlockLanding at) onDrop;
+  /// [carried] was put down at [at] on this side.
+  final void Function(CarriedBlock carried, BlockLanding at) onDrop;
 
-  /// Whether [kind] put down at [at] would stand anywhere else than it
+  /// Whether [carried] put down at [at] would stand anywhere else than it
   /// stands: where it would not, no copy of it shows.
-  final bool Function(CompactBlockKind kind, BlockLanding at) fits;
+  final bool Function(CarriedBlock carried, BlockLanding at) fits;
 }
 
-/// What a carried heading holds: which block it is, and its heading as it
-/// would stand where it is put down.
+/// What a carried heading holds: which block it is, the panel it is taken
+/// [from], and its heading as it would stand where it is put down. The panel
+/// goes with the carry: the tab under the hand may change as it goes, and the
+/// block may stand on others too (task 662).
 final class CarriedBlock {
-  CarriedBlock(this.kind, {required this.placed});
+  CarriedBlock(this.kind, {required this.from, required this.placed});
 
   final CompactBlockKind kind;
+
+  /// The left side is null.
+  final PanelTab? from;
   final Widget placed;
 
   /// How tall the heading carried is, measured as the carry starts: a block
@@ -114,8 +120,7 @@ class _BlockCarriedHeadingState extends State<BlockCarriedHeading> {
 /// heading opens room over the block while the heading's middle is over the
 /// block's upper half, and under it over the lower half, as a section of the
 /// agents does. With [landing] given, the copy stands under the child
-/// wherever over it the heading is, or over it with [copyOver], and the block
-/// goes there.
+/// wherever over it the heading is, and the block goes there.
 ///
 /// A drop that leaves the block where it stands shows no copy
 /// ([BlockCarry.fits]), and the block's own heading over itself is one.
@@ -126,7 +131,6 @@ class BlockDrop extends StatefulWidget {
     required this.kind,
     required this.child,
     this.landing,
-    this.copyOver = false,
   });
 
   final BlockCarry carry;
@@ -136,9 +140,8 @@ class BlockDrop extends StatefulWidget {
   final CompactBlockKind? kind;
 
   /// Where the carried block goes wherever over the child it is let go: the
-  /// agents' — first under them, and the project's queues' — last over them.
+  /// agents' — first under them.
   final BlockLanding? landing;
-  final bool copyOver;
   final Widget child;
 
   @override
@@ -172,7 +175,7 @@ class _BlockDropState extends State<BlockDrop> {
     onAcceptWithDetails: (details) {
       final at = _at;
       setState(() => _at = null);
-      if (at != null && widget.carry.fits(details.data.kind, at)) {
+      if (at != null && widget.carry.fits(details.data, at)) {
         act(
           Act(
             OwnerAction.blockMove,
@@ -181,19 +184,17 @@ class _BlockDropState extends State<BlockDrop> {
             to: at.beside,
           ),
         );
-        widget.carry.onDrop(details.data.kind, at);
+        widget.carry.onDrop(details.data, at);
       }
     },
     builder: (context, candidates, _) {
       final carried = candidates.firstOrNull;
       final at = _at;
       final shown =
-          carried != null && at != null && widget.carry.fits(carried.kind, at)
+          carried != null && at != null && widget.carry.fits(carried, at)
           ? at
           : null;
-      final over =
-          shown != null &&
-          (widget.landing == null ? shown.before : widget.copyOver);
+      final over = shown != null && widget.landing == null && shown.before;
       final under = shown != null && !over;
       // Under the agents, when it is not a block's own.
       final name = (widget.kind ?? CompactBlockKind.agents).name;
@@ -235,17 +236,17 @@ class BlockEndDrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DragTarget<CarriedBlock>(
     onAcceptWithDetails: (details) {
-      if (carry.fits(details.data.kind, _last)) {
+      if (carry.fits(details.data, _last)) {
         act(
           Act(OwnerAction.blockMove, by: ActBy.drag, what: details.data.kind),
         );
-        carry.onDrop(details.data.kind, _last);
+        carry.onDrop(details.data, _last);
       }
     },
     builder: (context, candidates, _) {
       final carried = candidates.firstOrNull;
       return builder(
-        carried != null && carry.fits(carried.kind, _last)
+        carried != null && carry.fits(carried, _last)
             ? IgnorePointer(
                 key: const ValueKey('block-copy-end'),
                 child: carried.placed,

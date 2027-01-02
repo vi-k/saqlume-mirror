@@ -370,6 +370,30 @@ String formatTimeAhead(
   return words.dayAt(formatDay(words, moment), time);
 }
 
+/// The day of a moment ahead, read at [now]: «сегодня», «завтра», «1 янв.».
+/// For when a week's limit runs out at the pace so far (task 648).
+String formatDayAhead(
+  AppLocalizations words,
+  DateTime moment, {
+  required DateTime now,
+}) {
+  final local = moment.toLocal();
+  final today = now.toLocal();
+  bool on(DateTime day) =>
+      local.year == day.year &&
+      local.month == day.month &&
+      local.day == day.day;
+  if (on(today)) return words.dayToday;
+  if (on(DateTime(today.year, today.month, today.day + 1))) {
+    return words.dayTomorrow;
+  }
+  return formatDay(words, moment);
+}
+
+/// The day of the week of [moment], short: «пт».
+String formatWeekday(AppLocalizations words, DateTime moment) =>
+    DateFormat.E(words.localeName).format(moment.toLocal());
+
 String vendorLabel(AppLocalizations words, AgentVendor vendor) =>
     switch (vendor) {
       AgentVendor.codex => words.vendorCodex,

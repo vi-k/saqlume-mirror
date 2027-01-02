@@ -97,6 +97,85 @@ final class ResumeBookTests: XCTestCase {
         XCTAssertEqual(told(10_060), [one])
     }
 
+    /// The review of task 642, finding 5: the reset is found after the
+    /// error.
+    func testAResetFoundLaterIsTheOneAPollThatWasWrongWaitsFor() {
+        fail(one, .limit, at: 0, resets: 10_000)
+        poll(120, 5)
+        XCTAssertEqual(goOn(121), [one])
+        fail(one, .limit, at: 125)
+        book.learned(one, episode: "e\(episodes)", resetsAt: t(10_000))
+        for at in stride(from: 420.0, through: 9_900, by: 300) {
+            poll(at, 5)
+            XCTAssertEqual(told(at + 1), [], "\(at)")
+        }
+        poll(10_055, 5)
+        XCTAssertEqual(told(10_060), [one])
+    }
+
+    /// Finding 4: the server is late with the new numbers.
+    func testAPollMadeAfterTheResetThatStillSaysFullIsWaitedOut() {
+        fail(one, .limit, at: 0, resets: 1_000)
+        poll(1_005, 100, resets: 1_000)
+        XCTAssertEqual(told(1_060), [])
+        poll(1_300, 100, resets: 1_000)
+        XCTAssertEqual(told(1_400), [])
+        poll(1_600, 3, resets: 19_000)
+        XCTAssertEqual(told(1_601), [one])
+    }
+
+    /// Finding 9: Claude Code's record of the error says when, its words do
+    /// not say of what.
+    func testAnOverloadWithAResetIsALimit() {
+        fail(one, .overload, at: 0)
+        book.learned(one, episode: "e1", resetsAt: t(5_000))
+        XCTAssertEqual(book.resuming(one)?.why, ResumeBook.Why.limit.rawValue)
+        XCTAssertEqual(told(700), [])
+        XCTAssertEqual(told(5_060), [one])
+    }
+
+    /// The second review, finding 3: the record comes after the error each
+    /// time.
+    func testRefusalsByALimitFoundLateAreNoAttemptsEither() {
+        var at: TimeInterval = 0
+        for _ in 0 ..< 6 {
+            fail(one, .overload, at: at)
+            book.learned(one, episode: "e\(episodes)", resetsAt: t(at + 1_000))
+            poll(at + 65, 5)
+            XCTAssertEqual(book.entry(one)?.attempts, 0)
+            at += 1_060
+            poll(at, 5)
+            XCTAssertEqual(goOn(at), [one])
+            at += 5
+        }
+    }
+
+    /// Told on a poll that was wrong: the next waits for the reset itself.
+    func testALimitFoundLateWaitsForItsResetLikeOneThatSaidSo() {
+        fail(one, .limit, at: 0, resets: 9_000)
+        poll(120, 5)
+        XCTAssertEqual(goOn(121), [one])
+        fail(one, .overload, at: 125)
+        book.learned(one, episode: "e2", resetsAt: t(9_000))
+        poll(420, 5)
+        XCTAssertEqual(told(421), [])
+        poll(9_055, 5)
+        XCTAssertEqual(told(9_060), [one])
+    }
+
+    /// Two overloads that were, and the last attempt a limit found late.
+    func testTheLastAttemptGivenBackWaitsAgain() {
+        fail(one, .overload, at: 0)
+        for at in [61.0, 250, 860] {
+            XCTAssertEqual(goOn(at), [one], "\(at)")
+            fail(one, .overload, at: at + 5)
+        }
+        XCTAssertNil(book.resuming(one))
+        book.learned(one, episode: "e4", resetsAt: t(5_000))
+        XCTAssertEqual(book.resuming(one)?.why, ResumeBook.Why.limit.rawValue)
+        XCTAssertEqual(told(5_060), [one])
+    }
+
     func testRefusalsByTheLimitAreNoAttempts() {
         var at: TimeInterval = 0
         for _ in 0 ..< 6 {
@@ -126,6 +205,173 @@ final class ResumeBookTests: XCTestCase {
         XCTAssertEqual(book.awaitedAccounts, ["claude c1"])
         book.ended(one, answered: true, at: t(10))
         XCTAssertEqual(book.awaitedAccounts, [])
+    }
+
+    // MARK: - The note of the limit (task 666)
+
+    private func note(_ holder: String, at: TimeInterval, _ kind: ClaudeLimitNote.Kind = .wrapUp) {
+        book.noted(holder, ClaudeLimitNote(kind: kind, at: t(at)))
+    }
+
+    /// A turn that ended well at [at], with the word of its wait said then.
+    private func ends(_ holder: String, at: TimeInterval, _ whom: SessionWait.Whom? = nil, said: TimeInterval? = nil) {
+        episodes += 1
+        book.wrappedUp(
+            holder, word: whom.map {
+                SessionWait(
+                    whom: $0, what: "", saidAt: ExactMoment(t(said ?? at)), since: nil, carriedAt: nil, term: nil,
+                    renewal: nil, basis: [], seen: false)
+            }, episode: "e\(episodes)", row: world.rows[holder], at: t(at))
+    }
+
+    /// Ends of turns that notices began, as at hb#121: each is the wait anew.
+    func testATurnEndedUnderTheNoteWaitsForTheReset() {
+        poll(0, 100, resets: 1_000)
+        note(one, at: 10)
+        ends(one, at: 20)
+        XCTAssertEqual(book.resuming(one)?.why, "limit")
+        for at in stride(from: 100.0, to: 700, by: 100) {
+            book.began(one, ours: true, at: t(at))
+            XCTAssertNotNil(book.entry(one))
+            ends(one, at: at + 50)
+        }
+        poll(900, 100, resets: 1_000)
+        XCTAssertEqual(told(1_000), [])
+        poll(1_070, 3)
+        XCTAssertEqual(goOn(1_080), [one])
+        // Spent: what it did since ends like any other turn.
+        ends(one, at: 1_200)
+        XCTAssertNil(book.entry(one))
+        XCTAssertNil(book.resuming(one))
+    }
+
+    /// With no note a turn that ended well waits for nothing, and so does one
+    /// whose note was let go.
+    func testWithNoNoteInForceATurnsEndIsNoWait() {
+        ends(one, at: 20)
+        XCTAssertNil(book.entry(one))
+        note(one, at: 30)
+        note(one, at: 40, .release)
+        ends(one, at: 50)
+        XCTAssertNil(book.entry(one))
+        XCTAssertNil(book.saved.notes)
+    }
+
+    func testWhatItSaidDecidesWhetherItGoesOn() {
+        typealias Whom = SessionWait.Whom
+        let cases: [(asked: TimeInterval?, word: Whom?, said: TimeInterval, goesOn: Bool)] = [
+            (nil, nil, 0, true), (nil, .limit, 15, true), (nil, .owner, 15, true), (nil, .own, 15, true),
+            (18, nil, 0, true), (18, .limit, 19, true), (18, .owner, 15, true), (18, .owner, 19, false),
+            (18, .own, 15, true), (18, .own, 19, false),
+        ]
+        for item in cases {
+            setUp()
+            note(one, at: 10)
+            if let asked = item.asked { book.asksOfNote(one, at: t(asked)) }
+            ends(one, at: 20, item.word, said: item.said)
+            XCTAssertEqual(book.entry(one) != nil, item.goesOn, "\(item)")
+            // The answer holds for the turns after it that say nothing; work
+            // of its own that ended leaves it to the limit again.
+            ends(one, at: 30)
+            XCTAssertEqual(book.entry(one) != nil, item.goesOn || item.word == .own, "\(item), later")
+            // And what it says later is the answer from then on.
+            if item.asked != nil {
+                ends(one, at: 40, .owner, said: 39)
+                XCTAssertNil(book.entry(one))
+            }
+            ends(one, at: 50, .limit, said: 49)
+            XCTAssertNotNil(book.entry(one))
+        }
+    }
+
+    func testTheOwnersMessageSpendsTheNote() {
+        note(one, at: 10)
+        ends(one, at: 20)
+        book.began(one, ours: false, byOwner: true, at: t(30))
+        // The file still ends with the same note.
+        note(one, at: 10)
+        ends(one, at: 40)
+        XCTAssertNil(book.entry(one))
+        // One it was given for the owner's message holds.
+        note(one, at: 31)
+        ends(one, at: 50)
+        XCTAssertNotNil(book.entry(one))
+
+        // Spoken to before the note of the turn was read.
+        setUp()
+        book.began(two, ours: false, byOwner: true, at: t(30))
+        note(two, at: 10)
+        ends(two, at: 40)
+        XCTAssertNil(book.entry(two))
+
+        // And a session the owner stopped is not told.
+        note(one, at: 31)
+        book.stopped(one, at: t(60))
+        ends(one, at: 70)
+        XCTAssertNil(book.entry(one))
+    }
+
+    func testAnotherLoginWithRoomEndsTheWaitOfANote() {
+        poll(0, 100, resets: 9_000)
+        poll(0, 5, login: "c2")
+        note(one, at: 10)
+        ends(one, at: 20)
+        XCTAssertEqual(told(90), [])
+        world.rows[one]?.login = "c2"
+        XCTAssertEqual(goOn(100), [one])
+    }
+
+    /// A poll that says there is room was wrong once: the note came again, and
+    /// the next try waits, whatever notices come meanwhile.
+    func testANoteAgainAfterItWentOnIsNotTriedAtOnce() {
+        poll(100, 99)
+        note(one, at: 10)
+        ends(one, at: 20)
+        XCTAssertEqual(goOn(110), [one])
+        note(one, at: 120)
+        ends(one, at: 130)
+        book.began(one, ours: true, at: t(140))
+        ends(one, at: 150)
+        poll(300, 99)
+        XCTAssertEqual(told(310), [])
+        poll(1_040, 99)
+        XCTAssertEqual(told(1_060), [one])
+    }
+
+    /// Those that stopped before the helper knew of the notes, and while the
+    /// switch was off, are left alone.
+    func testANoteFromBeforeIsNotCounted() throws {
+        let old = #"{"enabledSince":1000,"entries":{}}"#
+        book = ResumeBook(try JSONDecoder().decode(ResumeBook.Saved.self, from: Data(old.utf8)))
+        note(one, at: 5)
+        XCTAssertNil(book.note(one), "no moment to count from yet")
+        book.enable(true, at: t(10))
+        XCTAssertEqual(book.saved.enabledSince, Date(timeIntervalSinceReferenceDate: 1_000))
+        note(one, at: 5)
+        ends(one, at: 20)
+        XCTAssertNil(book.entry(one))
+        note(one, at: 15)
+        XCTAssertNotNil(book.note(one))
+        book.enable(false, at: t(30))
+        XCTAssertNil(book.saved.notes)
+        book.enable(true, at: t(40))
+        note(one, at: 15)
+        XCTAssertNil(book.note(one))
+        note(one, at: 50)
+        book.enable(true, at: t(50 + ResumeBook.noteKept + 1))
+        XCTAssertNil(book.saved.notes, "a note nobody came back to is forgotten")
+    }
+
+    /// The helper that asked the window is gone: the words may have gone.
+    func testANoteIsSpentByWordsThatMayHaveGone() {
+        poll(100, 3)
+        note(one, at: 10)
+        ends(one, at: 20)
+        world.now = t(110)
+        for step in book.tick(world) { book.sends(step, at: t(110)) }
+        XCTAssertNotNil(book.note(one))
+        book = ResumeBook(book.saved)
+        XCTAssertNil(book.note(one))
     }
 
     // MARK: - The connection
@@ -266,10 +512,48 @@ final class ResumeBookTests: XCTestCase {
 
     func testAnOldProcesssLoginHasEnded() {
         fail(one, .youngLogin, at: 0)
+        XCTAssertNil(book.resuming(one))
+        XCTAssertEqual(told(15), [])
         XCTAssertEqual(book.entry(one)?.phase, .parked)
+        world.rows[one]?.login = "c2"
+        XCTAssertEqual(told(20), [one])
         fail(two, .login, at: 0)
         XCTAssertEqual(book.entry(two)?.phase, .parked)
         XCTAssertNil(book.resuming(two))
+    }
+
+    /// Finding 3: the error of the process that woke the conversation comes
+    /// while its row is still the unloaded one, or the process before.
+    func testAYoungProcessIsKnownOnceItsRowIsHere() {
+        for before in [nil, t(-5_000)] {
+            setUp()
+            world.rows[one]?.startedAt = before
+            fail(one, .youngLogin, at: 0)
+            XCTAssertEqual(told(2), [])
+            world.rows[one]?.startedAt = t(-4)
+            XCTAssertEqual(told(7), [])
+            XCTAssertEqual(book.resuming(one)?.why, ResumeBook.Why.youngLogin.rawValue)
+            XCTAssertEqual(told(35), [])
+            XCTAssertEqual(told(36), [one])
+        }
+    }
+
+    func testALoginErrorOfAConversationThatStaysUnloadedCalls() {
+        world.rows[one]?.startedAt = nil
+        fail(one, .youngLogin, at: 0)
+        XCTAssertEqual(told(119), [])
+        XCTAssertEqual(book.entry(one)?.phase, .unclaimed)
+        XCTAssertEqual(told(121), [])
+        XCTAssertEqual(book.entry(one)?.phase, .parked)
+    }
+
+    /// The row of the process before was of another login too.
+    func testAYoungProcessUnderAnotherLoginIsWaitedForAsWell() {
+        fail(one, .youngLogin, at: 0)
+        world.rows[one] = ResumeRow(mayGoOn: true, login: "c2", startedAt: t(-4))
+        XCTAssertEqual(told(5), [])
+        XCTAssertEqual(told(10), [])
+        XCTAssertEqual(told(36), [one])
     }
 
     func testAnotherLoginWithRoomGoesOnAtOnce() {
@@ -291,6 +575,16 @@ final class ResumeBookTests: XCTestCase {
         XCTAssertEqual(told(3_060), [one])
     }
 
+    /// Finding 6: with the polls off, the login's own sessions said so.
+    func testAnotherLoginThatIsFullByItsSessionsWordWaitsToo() {
+        fail(one, .limit, at: 0, resets: 1_000)
+        world.limits["claude c2"] = ResumeLimits(polledAt: nil, windows: [.init(used: 100, resetsAt: t(3_000))])
+        world.rows[one]?.login = "c2"
+        XCTAssertEqual(told(50), [])
+        XCTAssertEqual(told(3_059), [])
+        XCTAssertEqual(told(3_060), [one])
+    }
+
     func testAnotherLoginChangesNothingForALostConnection() {
         fail(one, .connection, at: 0)
         world.rows[one]?.login = "c2"
@@ -306,6 +600,34 @@ final class ResumeBookTests: XCTestCase {
     }
 
     // MARK: - Whose session it is
+
+    /// Finding 10: codex in a terminal of another program calls, and goes on
+    /// once the window can type to it.
+    func testOneOutOfReachCallsAndIsNotTold() {
+        for late in [false, true] {
+            setUp()
+            world.rows[codex]?.outOfReach = !late
+            fail(codex, .overload, at: 0)
+            XCTAssertEqual(book.resuming(codex) == nil, !late)
+            world.rows[codex]?.outOfReach = true
+            XCTAssertEqual(told(70), [])
+            XCTAssertNil(book.resuming(codex))
+            world.rows[codex]?.outOfReach = false
+            XCTAssertEqual(told(80), [codex])
+            XCTAssertNotNil(book.resuming(codex))
+        }
+    }
+
+    /// Finding 1.
+    func testOneTheOwnerStoppedWaitsForNothing() {
+        fail(one, .limit, at: 0, resets: 1_000)
+        book.stopped(one, at: t(1))
+        world.rows[one] = ResumeRow(mayGoOn: true, login: "c1")
+        XCTAssertNil(book.resuming(one))
+        XCTAssertEqual(told(1_100), [])
+        world.rows[one]?.login = "c2"
+        XCTAssertEqual(told(1_200), [])
+    }
 
     func testAnErrorBeforeItsRowWaitsForIt() {
         let row = world.rows.removeValue(forKey: one)
@@ -439,8 +761,50 @@ final class ResumeBookTests: XCTestCase {
         fail(one, .limit, at: 1, resets: 1_000)
         fail(codex, .limit, at: 2, resets: 1_000)
         XCTAssertEqual(goOn(1_060), [two, codex])
-        XCTAssertEqual(told(1_079), [])
-        XCTAssertEqual(told(1_080), [one])
+        XCTAssertEqual(told(1_080), [], "twenty seconds from when the words went")
+        XCTAssertEqual(told(1_081), [one])
+    }
+
+    func testTheNextOfTheLoginNeedNotWaitAfterARefusal() {
+        fail(one, .overload, at: 0)
+        fail(two, .overload, at: 1)
+        world.now = t(61)
+        let step = book.tick(world)[0]
+        book.sends(step, at: t(61))
+        XCTAssertEqual(told(62), [])
+        book.sent(step, .refused, at: t(63))
+        XCTAssertEqual(told(64), [two])
+    }
+
+    /// Finding 7: three with a draft in their prompts do not hold up the
+    /// rest of the login, however long a cycle or a refusal takes.
+    func testOnesThatRefuseDoNotHoldUpTheOthers() {
+        for (cycle, refusal) in [(5.0, 0.0), (6, 0), (7, 0), (6, 40)] {
+            setUp()
+            let holders = (1 ... 5).map { "claude \($0)" }
+            for (index, holder) in holders.enumerated() {
+                world.rows[holder] = ResumeRow(mayGoOn: true, login: "c1", startedAt: t(-900))
+                fail(holder, .limit, at: TimeInterval(index), resets: 1_000)
+            }
+            var free: [String] = []
+            var at: TimeInterval = 1_060
+            while at < 1_400 {
+                world.now = t(at)
+                for step in book.tick(world) {
+                    book.sends(step, at: t(at))
+                    if holders.prefix(3).contains(step.holder) {
+                        at += refusal
+                        book.sent(step, .refused, at: t(at))
+                    } else {
+                        free.append(step.holder)
+                        book.began(step.holder, ours: true, at: t(at))
+                        book.sent(step, .went, at: t(at))
+                    }
+                }
+                at += cycle
+            }
+            XCTAssertEqual(free, Array(holders.suffix(2)), "a cycle of \(cycle), a refusal of \(refusal)")
+        }
     }
 
     // MARK: - The switch and the disk
@@ -458,6 +822,14 @@ final class ResumeBookTests: XCTestCase {
         XCTAssertNotNil(book.entry(one))
         book.enable(true, at: t(40))
         XCTAssertEqual(book.saved.enabledSince, t(30))
+    }
+
+    /// The files of the helper before `outOfReach`.
+    func testAnEntryWithoutTheNewFieldIsRead() throws {
+        fail(one, .limit, at: 0, resets: 1_000)
+        let written = String(decoding: try JSONEncoder().encode(book.saved), as: UTF8.self)
+        XCTAssertFalse(written.contains("outOfReach"))
+        XCTAssertEqual(try JSONDecoder().decode(ResumeBook.Saved.self, from: Data(written.utf8)), book.saved)
     }
 
     func testAWaitOutlivesTheHelper() throws {

@@ -3040,9 +3040,10 @@ String? _waitLimit(
   final until = waiting.until;
   if (until == null) return null;
   final time = _clockOrDay(words, until, now);
-  if (!waiting.overdue) return words.sessionWaitCallsAfter(time);
-  final today = time == formatClockTime(words, until);
-  return words.sessionWaitLimitPassed(today ? 'today' : 'other', time);
+  final day = time == formatClockTime(words, until) ? 'today' : 'other';
+  return waiting.overdue
+      ? words.sessionWaitLimitPassed(day, time)
+      : words.sessionWaitCallsAfter(day, time);
 }
 
 /// Words the session says of itself, whole, in a frame of the card's rule

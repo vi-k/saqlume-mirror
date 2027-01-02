@@ -171,6 +171,7 @@ extension LiveHelperDaemon {
         // The helper's own still lie elsewhere, and are taken when they are
         // moved.
         if !settingsStayBehind { shared.set(settings: assembled(shared.settings(), values)) }
+        switchResumes()
         let said = Set(SettingCatalog.saidByWindow.map(\.key) + [Setting.lidResumeCharge.key])
         followUp(keys.filter {
             SettingCatalog.isOfWindow($0) || SettingCatalog.isWindowValue($0) || said.contains($0) || $0 == SectionColours.key
@@ -264,9 +265,10 @@ extension LiveHelperDaemon {
         // What follows a change goes out with a snapshot, the state in it.
         var published = false
         // The builds that send the settings whole know no delay of the buttons:
-        // the default they send is not the owner's word.
+        // the default they send is not the owner's word. Nor do they know on
+        // what a session defers a task (task 665).
         for field in HelperSettings.fields
-        where field.key != HelperSettings.armDelay && field.get(sent) != field.get(previous) {
+        where ![HelperSettings.armDelay, HelperSettings.deferTasks].contains(field.key) && field.get(sent) != field.get(previous) {
             do {
                 if try await changeSetting(field.key, to: field.get(sent), by: .window).changed { published = true }
             } catch { failure = failure ?? error }

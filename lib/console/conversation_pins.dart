@@ -12,6 +12,7 @@ import 'console_link.dart';
 import 'console_palette.dart';
 import 'header_line.dart';
 import 'marked_words.dart';
+import 'quoting.dart';
 import 'session_words.dart' show HeldTasks;
 import 'words_selection.dart';
 
@@ -340,6 +341,9 @@ final class ConversationPinWords {
         ? picture
         : switch (sections.runs[row]) {
             final answers? => conversationPicked(entries, answers),
+            // The owner's own words, not those they quote (task 646).
+            null when entry.kind == ConversationEntryKind.prompt =>
+              withoutQuotes(entry.text),
             null => entry.text,
           };
     return onOneLine(

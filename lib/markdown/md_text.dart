@@ -89,22 +89,17 @@ List<MdBlock> readMarkdown(String text) {
   final lines = text.split('\n');
   if (text.endsWith('\n')) lines.removeLast();
   final blocks = <MdBlock>[];
-  ({String mark, int length})? fence;
+  MdFence? fence;
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
     if (fence != null) {
-      final close = _fence.firstMatch(line);
-      final closes =
-          close != null &&
-          close[2]![0] == fence.mark &&
-          close[2]!.length >= fence.length &&
-          close[3]!.trim().isEmpty;
+      final closes = mdFenceCloses(fence, line);
       blocks.add(_whole(i, line, closes ? MdLineKind.fence : MdLineKind.code));
       if (closes) fence = null;
       continue;
     }
-    if (_opening(line) case final open?) {
-      fence = (mark: open[2]![0], length: open[2]!.length);
+    if (mdFenceOpened(line) case final open?) {
+      fence = open;
       blocks.add(_whole(i, line, MdLineKind.fence));
       continue;
     }
@@ -118,18 +113,61 @@ List<MdBlock> readMarkdown(String text) {
   return blocks;
 }
 
-final _fence = RegExp(r'^(\s*)(`{3,}|~{3,})(.*)$');
+/// A dot takes no `\r`, which a line pasted with Windows' ends keeps.
+final _fence = RegExp(r'^(\s*)(`{3,}|~{3,})([^\n]*)$');
+
+/// The marks a block of code is open between.
+typedef MdFence = ({String mark, int length});
 
 /// The fence [line] opens code with, if it does: a fence of backticks has
 /// none in its info string, as in CommonMark, so that ```` ```bash x``` ````
 /// is words with code in them, not code to the end of the file (the README's
 /// install line, joined into one by a reflow, was drawn so).
-RegExpMatch? _opening(String line) {
+MdFence? mdFenceOpened(String line) {
   final open = _fence.firstMatch(line);
   if (open == null) return null;
   if (open[2]![0] == '`' && open[3]!.contains('`')) return null;
-  return open;
+  return (mark: open[2]![0], length: open[2]!.length);
 }
+
+/// Whether [line] closes [fence]: the same mark, at least as many, and
+/// nothing after them.
+bool mdFenceCloses(MdFence fence, String line) {
+  final close = _fence.firstMatch(line);
+  return close != null &&
+      close[2]![0] == fence.mark &&
+      close[2]!.length >= fence.length &&
+      close[3]!.trim().isEmpty;
+}
+
+/// The marks that close the block of code [text] leaves open; null when it
+/// leaves none.
+String? mdFenceLeftOpen(String text) {
+  MdFence? open;
+  for (final line in text.split('\n')) {
+    if (open == null) {
+      open = mdFenceOpened(line);
+    } else if (mdFenceCloses(open, line)) {
+      open = null;
+    }
+  }
+  return open == null ? null : open.mark * open.length;
+}
+
+/// The bars of a quote [line] starts with, [most] of them at most, and where
+/// they end.
+({int count, int end}) mdQuoteBars(String line, {int? most}) {
+  var count = 0, end = 0;
+  while (most == null || count < most) {
+    final bar = _quoteBar.matchAsPrefix(line, end);
+    if (bar == null) break;
+    count++;
+    end = bar.end;
+  }
+  return (count: count, end: end);
+}
+
+final _quoteBar = RegExp(r' {0,3}>[ \t]?');
 
 final _heading = RegExp(r'^ {0,3}(#{1,6})(\s|$)');
 final _rule = RegExp(r'^ {0,3}([-*_])(\s*\1){2,}\s*$');
@@ -195,7 +233,7 @@ MdTable? _tableAt(List<String> lines, int at) {
   while (end < lines.length &&
       lines[end].trim().isNotEmpty &&
       lines[end].contains('|') &&
-      _opening(lines[end]) == null) {
+      mdFenceOpened(lines[end]) == null) {
     rows.add(mdCells(lines[end]));
     end++;
   }

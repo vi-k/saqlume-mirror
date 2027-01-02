@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -419,6 +420,60 @@ void main() {
 
     expect(pty.written, ['\x1b[200~/rename ooo\x1b[201~']);
     expect(controller.centreJob, '975e0f1b');
+  });
+
+  /// The review of task 642, finding 1: what the owner unloads or closes does
+  /// not go on by itself after its error.
+  test('a job unloaded and a codex terminal closed wait no more', () async {
+    final helper = FakeHelper()..reply('end_session_wait', {});
+    final controller = controllerFor(helper);
+    await controller.start();
+    final consoles = windowConsoles(world: FakeConsoleWorld());
+    final side = WindowPanelHost(controller, consoles.conductor);
+    side.newTerminalIn('~/work');
+    final terminal = consoles.conductor.shellTerminals.single;
+    unawaited(terminal.shell.start(columns: 80, rows: 24));
+    await settleConsole(() => terminal.shell.tty != null, 'its tty');
+    const resuming = {'episode': 'e1', 'why': 'limit'};
+    helper.publish(
+      snapshotJson(
+        agents: [
+          {
+            ...agentSessionJson(
+              vendor: 'claude',
+              jobId: '975e0f1b',
+              conversationId: 'conv-1',
+            ),
+            'resuming': resuming,
+          },
+          {
+            ...agentSessionJson(
+              id: 'process-codex-502-61-1',
+              vendor: 'codex',
+              tty: terminal.shell.tty,
+              threadId: 'thread-1',
+            ),
+            'resuming': resuming,
+          },
+        ],
+      ),
+    );
+    await pumpEventQueue();
+
+    await side.unloadJob('975e0f1b');
+    side.closeTerminal(terminal.id);
+    await pumpEventQueue();
+
+    expect(
+      [
+        for (final request in helper.requests)
+          if (request.type == 'end_session_wait') request.payload,
+      ],
+      [
+        {'vendor': 'claude', 'session_id': 'conv-1'},
+        {'vendor': 'codex', 'session_id': 'thread-1'},
+      ],
+    );
   });
 
   /// The card's `/rename` pressed on a session still coming up, which never

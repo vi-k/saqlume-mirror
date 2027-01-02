@@ -280,18 +280,10 @@ enum TrackerAcceptance {
     /// review of task 170, round 4). With [names], a task's number stands
     /// alone or joined to another project's name (`TrackerMentions.plain`).
     static func lines(of entry: String, by names: TrackerMentions? = nil) -> [String] {
-        var fence: String?
+        var code = FencedCode()
         var kept: [String] = []
         for line in entry.split(whereSeparator: \.isNewline).flatMap({ apartFromTheNext(String($0)) }) {
-            let mark = fenceMark(line)
-            if let open = fence {
-                if mark == open { fence = nil }
-                continue
-            }
-            if let mark {
-                fence = mark
-                continue
-            }
+            if code.takes(line) { continue }
             let line = names?.plain(line) ?? line
             if !pieces(of: line).isEmpty { kept.append(line) }
         }
@@ -328,11 +320,36 @@ enum TrackerAcceptance {
             pattern: #"(?:[,.;—–]|(?<=\s)-(?=\s))\s*((\p{L}+)\s+\#(task)(?:(?:\s*,\s*|\s+)\#(task))*)[\s.!…]*$"#)
     }()
 
-    /// The fence [line] opens or closes a block of code with, «```» or
-    /// «~~~», or nil.
-    static func fenceMark(_ line: String) -> String? {
-        let head = line.trimmingCharacters(in: .whitespaces)
-        return head.hasPrefix("```") ? "```" : head.hasPrefix("~~~") ? "~~~" : nil
+    /// The fenced blocks of code of a text given line by line, as the page
+    /// draws them (`mdFenceOpened` and `mdFenceCloses` in
+    /// `lib/markdown/md_text.dart`): a block closes at its own mark, at
+    /// least as many as opened it and nothing after them, so that a fence
+    /// shown inside a longer one is the code's (the review of task 646).
+    struct FencedCode {
+        private var open: (mark: Unicode.Scalar, count: Int)?
+
+        /// Whether the next line stands in a block.
+        var inside: Bool { open != nil }
+
+        /// Takes the next line; whether it is of a block, its fences too, or
+        /// a line that starts with code between such marks, which opens none.
+        mutating func takes(_ line: String) -> Bool {
+            let said = line.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars
+            var fence: (mark: Unicode.Scalar, count: Int)?
+            if let mark = said.first, mark == "`" || mark == "~" {
+                let count = said.prefix { $0 == mark }.count
+                if count >= 3 { fence = (mark, count) }
+            }
+            if let open {
+                if let fence, fence.mark == open.mark, fence.count >= open.count, fence.count == said.count {
+                    self.open = nil
+                }
+                return true
+            }
+            guard let fence else { return false }
+            if fence.mark == "~" || !said.dropFirst(fence.count).contains("`") { open = fence }
+            return true
+        }
     }
 
     /// [line], one line of an entry, read as [parse] reads an entry: what

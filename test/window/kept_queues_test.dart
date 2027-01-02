@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/project_queue.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/window/kept_queues.dart';
+import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_controller.dart';
 import 'package:saqlume/window/window_layout.dart';
 
@@ -23,9 +24,9 @@ void main() {
     final layout = WindowLayout.initial
         .withQueueOrder(app, ['show', '@main'])
         .withQueueColour(app, '@main', SectionHue.green)
-        .withQueueFolded(app, 'show', folded: true)
-        .withQueueFolded(other, 'show', folded: true)
-        .withQueueFolded(other, 'show', folded: false);
+        .withQueueFolded(app, 'show', panel: PanelTab.queues, folded: true)
+        .withQueueFolded(other, 'show', panel: PanelTab.queues, folded: true)
+        .withQueueFolded(other, 'show', panel: PanelTab.queues, folded: false);
     final kept = WindowLayout.decode(layout.encode())!.keptQueues;
     expect(kept.projects.keys, [app]);
     expect(kept.at(app).order, ['show', '@main']);

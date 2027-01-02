@@ -84,6 +84,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case grantNoticeDone = "grant_notice_done"
     case grantNoticeReturn = "grant_notice_return"
     case leaveDeviceQueues = "leave_device_queues"
+    case endSessionWait = "end_session_wait"
     case checkDeviceCommand = "check_device_command"
     case checkHeavyRun = "check_heavy_run"
     case checkTurnEnd = "check_turn_end"
@@ -223,7 +224,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              .takeDevice, .dropDevice, .describeDevices, .setDeviceLease, .dropDeviceLease,
              .seizeDeviceLease, .shutDownDevice, .handOverDeviceLease, .takeLeaseNotice, .checkDeviceCommand, .checkHeavyRun,
              .checkTurnEnd, .checkNoTask,
-             .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues,
+             .grantNoticeTake, .grantNoticeDone, .grantNoticeReturn, .leaveDeviceQueues, .endSessionWait,
              // Waits for a program's answer, up to `LimitsProbe.patience`.
              .pollLimits,
              // Waits for GitHub's, up to its session's twenty seconds.
@@ -779,6 +780,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// The window ended a session of Saqlume's for good: it waits for no
     /// phone any more (task 480). Refused to any caller but the window.
     case leaveDeviceQueues(holder: LeaseHolder, process: ProcessIdentity? = nil)
+    /// The owner stopped, unloaded or closed a session in the window: one
+    /// that waited to go on by itself after an error waits no more (task
+    /// 642). Refused to any caller but the window.
+    case endSessionWait(vendor: AgentVendor, sessionID: String)
     /// The hook bridge asks whether a command that touches phones may go.
     case checkDeviceCommand(DeviceCommandCheck)
     /// The hook bridge asks whether a heavy run of a session is to go by the
@@ -794,10 +799,12 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// `SessionSummary`. [recommended] and [drafts] mark some of
     /// [suggestions]; [folder] is the project's copy its work is in, when it
     /// stands elsewhere (task 453); [waiting] is what it waits for, and
-    /// [knowsWaiting] says its server of MCP shows it the field (task 529).
+    /// [knowsWaiting] says its server of MCP shows it the field (task 529),
+    /// and [knowsLimitWait] that the field takes `limit` (task 666).
     case setSummary(
         overall: String?, now: String?, suggestions: [String]?, recommended: [String]? = nil,
-        drafts: [String]? = nil, folder: String? = nil, waiting: SessionWaitWord? = nil, knowsWaiting: Bool = false
+        drafts: [String]? = nil, folder: String? = nil, waiting: SessionWaitWord? = nil, knowsWaiting: Bool = false,
+        knowsLimitWait: Bool = false
     )
     /// A session says it has wrapped up and may be ended. See
     /// `SessionSummary.readyToEndAt`.
@@ -1234,6 +1241,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .grantNoticeDone: .grantNoticeDone
         case .grantNoticeReturn: .grantNoticeReturn
         case .leaveDeviceQueues: .leaveDeviceQueues
+        case .endSessionWait: .endSessionWait
         case .checkDeviceCommand: .checkDeviceCommand
         case .checkHeavyRun: .checkHeavyRun
         case .checkTurnEnd: .checkTurnEnd

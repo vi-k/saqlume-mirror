@@ -394,7 +394,7 @@ void main() {
             note: (_) {},
             beep: () {},
           )
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabs.add(path);
             return true;
           }
@@ -435,7 +435,7 @@ void main() {
             note: (_) {},
             beep: () {},
           )
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabs.add(path);
             return true;
           };

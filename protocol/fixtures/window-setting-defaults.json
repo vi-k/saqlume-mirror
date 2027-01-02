@@ -33,6 +33,7 @@
   ],
   "status_bar.hidden_accounts": [],
   "status_bar.exact_times": false,
+  "status_bar.limit_pace": true,
   "charts.rows": [
     "1 processor memory",
     "2 network swap",

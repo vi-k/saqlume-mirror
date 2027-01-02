@@ -302,6 +302,7 @@ final class _ShellViewState extends State<ShellView> {
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (_words.copyOn(event) case final copied?) return copied;
     if (_page?.copyOn(event) case final copied?) return copied;
+    if (_page?.quoteOn(event) case final quoted?) return quoted;
     if (event is KeyUpEvent && _listPressed.remove(event.physicalKey)) {
       return KeyEventResult.handled;
     }
@@ -408,6 +409,7 @@ final class _ShellViewState extends State<ShellView> {
       onKeyEvent: (_, event) =>
           _words.copyOn(event) ??
           _page?.copyOn(event) ??
+          _page?.quoteOn(event) ??
           KeyEventResult.ignored,
       child: Actions(
         actions: {

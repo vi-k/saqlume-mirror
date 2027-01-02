@@ -121,6 +121,9 @@ public actor MCPServer {
     /// And the seventeenth, of task 624 (`TrackerFields.help`): the help on
     /// Saqlume.
     private var helpKnown = false
+    /// And the eighteenth, of task 666 (`TrackerFields.limitWaits`): a wait
+    /// for the limit's reset.
+    private var limitWaitsKnown = false
     /// What the helper says of the queues of the session's project.
     private var queues: String?
     private var initialized = false
@@ -196,6 +199,7 @@ public actor MCPServer {
         settingsKnown = heard.settingsKnown
         epicFieldsKnown = heard.epicFieldsKnown
         helpKnown = heard.helpKnown
+        limitWaitsKnown = heard.limitWaitsKnown
         guard shownTools != showed else { return [] }
         return [MCPFrame.notification("notifications/tools/list_changed")]
     }
@@ -237,7 +241,8 @@ public actor MCPServer {
         let commented = lineCommentsKnown ? copied : SaqlumeTools.withoutLineComments(copied)
         let placed = sessionFoldersKnown ? commented : SaqlumeTools.withoutSessionFolders(commented)
         let waited = waitsKnown ? placed : SaqlumeTools.withoutWaits(placed)
-        let queued = queuesKnown ? waited : SaqlumeTools.withoutQueues(waited)
+        let limited = limitWaitsKnown ? waited : SaqlumeTools.withoutLimitWaits(waited)
+        let queued = queuesKnown ? limited : SaqlumeTools.withoutQueues(limited)
         let set = settingsKnown ? queued : SaqlumeTools.withoutSettings(queued)
         let last = epicFieldsKnown ? set : SaqlumeTools.withoutEpicFields(set)
         return helpIsTool && hasHelp ? last + [SaqlumeTools.helpTool] : last
@@ -362,7 +367,7 @@ public actor MCPServer {
             arguments = SaqlumeTools.ownersWordsArguments(of: name, arguments, known: ownersWordsKnown)
             arguments = SaqlumeTools.taskFolderArguments(of: name, arguments, known: taskFoldersKnown)
             arguments = SaqlumeTools.sessionFolderArguments(of: name, arguments, known: sessionFoldersKnown)
-            arguments = SaqlumeTools.waitArguments(of: name, arguments, known: waitsKnown)
+            arguments = SaqlumeTools.waitArguments(of: name, arguments, known: waitsKnown, limitKnown: limitWaitsKnown)
             if forThreads || forCodex && name == SaqlumeTools.helpName, case let .object(meta)? = params["_meta"],
                case let .string(thread)? = meta["threadId"] {
                 arguments["thread"] = .string(thread)
@@ -455,6 +460,7 @@ public actor MCPServer {
         settingsKnown = heard?.settingsKnown ?? false
         epicFieldsKnown = heard?.epicFieldsKnown ?? false
         helpKnown = heard?.helpKnown ?? false
+        limitWaitsKnown = heard?.limitWaitsKnown ?? false
         queues = heard?.queues
     }
 
@@ -467,7 +473,7 @@ public actor MCPServer {
         judgesKnown: Bool, reviewsKnown: Bool, releasesKnown: Bool, routinesKnown: Bool, releaseSetsKnown: Bool,
         typeFieldsKnown: Bool, ownersWordsKnown: Bool, taskFoldersKnown: Bool,
         lineCommentsKnown: Bool, sessionFoldersKnown: Bool, waitsKnown: Bool, queuesKnown: Bool,
-        settingsKnown: Bool, epicFieldsKnown: Bool, helpKnown: Bool, queues: String?
+        settingsKnown: Bool, epicFieldsKnown: Bool, helpKnown: Bool, limitWaitsKnown: Bool, queues: String?
     )? {
         guard let answer = try? await ask("describe_caller", [:], patience: Self.callerPatience),
               case let .object(caller) = answer else { return nil }
@@ -497,6 +503,7 @@ public actor MCPServer {
             named.isSuperset(of: TrackerFields.settings),
             named.isSuperset(of: TrackerFields.epicFields),
             named.isSuperset(of: TrackerFields.help),
+            named.isSuperset(of: TrackerFields.limitWaits),
             { if case let .string(told)? = caller["queues"] { told } else { nil } }()
         )
     }

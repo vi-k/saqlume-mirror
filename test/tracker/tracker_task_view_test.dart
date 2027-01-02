@@ -36,8 +36,11 @@ import 'package:saqlume/core/native/native_control.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/markdown/md_doc.dart' show MdFrame, MdGround;
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
+import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart' show MdInk;
+import 'package:saqlume/marks/marked_picture.dart';
+import 'package:saqlume/marks/marked_words.dart';
 import 'package:saqlume/panel/block_arrangement.dart' show CompactBlockKind;
 import 'package:saqlume/panel/block_colour.dart' show BlockColoursScope;
 import 'package:saqlume/panel/blocks/agent_marks.dart'
@@ -60,6 +63,7 @@ import 'package:saqlume/tracker/tracker_filter.dart'
     show TrackerEpicGroup, TrackerShelf;
 import 'package:saqlume/tracker/tracker_item_block.dart'
     show trackerItemBlock, trackerItemPaint;
+import 'package:saqlume/tracker/tracker_mark_place.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_page.dart';
 import 'package:saqlume/tracker/tracker_pill.dart';
@@ -80,6 +84,7 @@ import '../support/action_log_heard.dart';
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
+import '../support/mark_fixtures.dart';
 import '../support/selected_words.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/tracker_sessions_fakes.dart';
@@ -2056,6 +2061,174 @@ void main() {
 
     // Let go where no tab takes files, they are nobody's.
     expect(FileDrop.drop([shot], const Offset(-10, -10)), isFalse);
+  });
+
+  // The owner's task 647: remarks on places of a mock-up opened from the
+  // task go into its comment.
+  group('remarks on places', () {
+    final words = _en;
+    final path = trackerTabPath(_project, const TrackerNumber(13));
+    const line = '[Frame 1, login.png](/work/login.png)\nbigger';
+
+    Future<({TrackerBook book, TrackerMarkPlace place})> shown(
+      WidgetTester tester,
+    ) async {
+      final tab = await pumpTab(
+        tester,
+        drafts: TrackerDrafts(
+          '${scratch.path}/tracker-drafts',
+          pasteFolder: pastes,
+        ),
+      );
+      final place = TrackerMarkPlace(
+        tab.book,
+        _project,
+        const TrackerNumber(13),
+      );
+      addTearDown(place.dispose);
+      return (book: tab.book, place: place);
+    }
+
+    Future<MarkRefusal?> add(
+      WidgetTester tester,
+      TrackerMarkPlace place, {
+      String say = 'bigger',
+    }) async {
+      final refusal = await tester.runAsync(
+        () async =>
+            place.add(remarkOn(await pictureOf(100, 80), words: say), words),
+      );
+      await tester.pumpAndSettle();
+      return refusal;
+    }
+
+    testWidgets('come into the open field, which goes on with them', (
+      tester,
+    ) async {
+      final (:book, :place) = await shown(tester);
+      expect(place.label(words), 'To the comment on #13');
+      await tester.enterText(_key('tracker-comment'), 'Look:');
+      expect(await add(tester, place), isNull);
+      expect(fieldText(tester, 'tracker-comment'), 'Look:\n\n$line');
+      expect(_key('tracker-pasted-0'), findsOneWidget);
+      // The field's next letter wipes none of it.
+      await tester.enterText(_key('tracker-comment'), 'Look!\n\n$line');
+      expect(place.marked.single.marks, hasLength(1));
+      // The line wiped, the frame goes; back, it comes back.
+      await tester.enterText(_key('tracker-comment'), 'Look!');
+      await pumpUntilDrawn(tester, () => book.draft(path)!.pictures.isEmpty);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-pasted-0'), findsNothing);
+      await tester.enterText(_key('tracker-comment'), line);
+      await pumpUntilDrawn(tester, () => book.draft(path)!.pictures.isNotEmpty);
+      await tester.pumpAndSettle();
+      expect(_key('tracker-pasted-0'), findsOneWidget);
+      expect(Directory(pastes).listSync(), hasLength(1));
+
+      await answered(tester, () => enter(tester));
+      expect(changes().last, containsPair('text', line));
+      expect(changes().last['images'], hasLength(1));
+      expect(fieldText(tester, 'tracker-comment'), '');
+      expect(book.draft(path), isNull);
+    });
+
+    testWidgets('wait for no entry being edited', (tester) async {
+      final (:book, :place) = await shown(tester);
+      book.putDraft(
+        path,
+        const TrackerDraft().withMode(
+          edit: const TrackerDraftEdit(
+            entry: TrackerEntryName(entry: 1, at: 'a', author: 'b'),
+            base: 'was',
+          ),
+        ),
+      );
+      expect(await add(tester, place), MarkRefusal.editing);
+    });
+
+    testWidgets('wait in the comment while an entry is edited', (tester) async {
+      final (:book, :place) = await shown(tester);
+      await add(tester, place);
+      final draft = book.draft(path)!;
+      book.putDraft(
+        path,
+        draft.withMode(
+          edit: const TrackerDraftEdit(
+            entry: TrackerEntryName(entry: 1, at: 'a', author: 'b'),
+            base: 'was',
+            text: 'was',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('tracker-comment'), 'now');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'tracker-comment'), line);
+      expect(book.draft(path)!.marked, draft.marked);
+      expect(_key('tracker-pasted-0'), findsOneWidget);
+    });
+
+    testWidgets('are refused by a full comment and by a task that is gone', (
+      tester,
+    ) async {
+      final (:book, :place) = await shown(tester);
+      book.keepDraft(
+        path,
+        text: '',
+        pictures: [for (var i = 0; i < trackerMostPictures; i++) '/p$i.png'],
+      );
+      expect(await add(tester, place), MarkRefusal.pictures);
+      final gone = TrackerMarkPlace(book, _project, const TrackerNumber(999));
+      addTearDown(gone.dispose);
+      expect(await add(tester, gone), MarkRefusal.gone);
+    });
+
+    testWidgets('sent as their frames are drawn, the comment goes with them, '
+        'the tab left meanwhile', (tester) async {
+      final (:book, :place) = await shown(tester);
+      await add(tester, place);
+      await add(tester, place, say: 'red');
+      final old = book.draft(path)!.pictures.single;
+      await tester.enterText(
+        _key('tracker-comment'),
+        '[Frame 2, login.png](/work/login.png)\nred',
+      );
+      await enter(tester);
+      expect(changes(), isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await pumpUntilDrawn(tester, () => changes().isNotEmpty);
+      final sent = changes().single;
+      expect(sent['text'], startsWith('[Frame 2, '));
+      expect(sent['images'], hasLength(1));
+      expect(sent['images'], isNot(contains(old)));
+      await pumpUntilDrawn(tester, () => book.draft(path) == null);
+      expect(Directory(pastes).listSync(), isEmpty);
+    });
+
+    testWidgets('not drawn, the comment stays and says why', (tester) async {
+      final (:book, :place) = await shown(tester);
+      await add(tester, place);
+      await add(tester, place, say: 'red');
+      File(book.draft(path)!.marked.single.clean).deleteSync();
+      await tester.enterText(_key('tracker-comment'), line);
+      await enter(tester);
+      await pumpUntilDrawn(tester, () => !book.sendingDraftOf(path));
+      await tester.pumpAndSettle();
+      expect(changes(), isEmpty);
+      expect(fieldText(tester, 'tracker-comment'), line);
+      expect(find.text(words.pictureUnwritten), findsOneWidget);
+      expect(_key('tracker-pasted-0'), findsOneWidget);
+    });
+
+    testWidgets('the × of their picture takes their lines', (tester) async {
+      final (:book, :place) = await shown(tester);
+      await add(tester, place);
+      await tester.tap(_key('tracker-pasted-remove-0'));
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, 'tracker-comment'), 'bigger');
+      expect(book.draft(path)!.pictures, isEmpty);
+    });
   });
 
   // In a low tab fifteen lines of pictures over the comment field pushed
@@ -5004,6 +5177,101 @@ void main() {
     ]);
   });
 
+  // The owner's task 646.
+  group('a quote of the feed', () {
+    final macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
+    const field = 'tracker-comment';
+    FocusNode keys(WidgetTester tester) =>
+        tester.widget<TextField>(_key(field)).focusNode!;
+
+    /// Chooses [words] of the feed and presses Command-'.
+    Future<void> quote(WidgetTester tester, String words) async {
+      final start = feedText(tester).indexOf(words);
+      expect(start, isNonNegative);
+      await tester.tapAt(lineOf(tester, 0), kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 500));
+      tester
+          .state<MdGridViewState>(find.byType(MdGridView))
+          .debugSelect(MdSelection(start, start + words.length));
+      await tester.pump();
+      const meta = LogicalKeyboardKey.metaLeft;
+      await tester.sendKeyDownEvent(meta, platform: 'macos');
+      await tester.sendKeyEvent(
+        LogicalKeyboardKey.quoteSingle,
+        physicalKey: PhysicalKeyboardKey.quote,
+      );
+      await tester.sendKeyUpEvent(meta, platform: 'macos');
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("goes into the comment, back by Command-Z, its draft's own", (
+      tester,
+    ) async {
+      await pumpTab(tester);
+      await tester.pump(const Duration(milliseconds: 600));
+      await quote(tester, 'Too wide');
+      expect(fieldText(tester, field), '> Too wide\n\n');
+      expect(keys(tester).hasPrimaryFocus, isTrue);
+      final value = tester.widget<TextField>(_key(field)).controller!.value;
+      expect(value.selection.extentOffset, value.text.length);
+      await tester.pump(const Duration(milliseconds: 600));
+      const meta = LogicalKeyboardKey.metaLeft;
+      await tester.sendKeyDownEvent(meta, platform: 'macos');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ, platform: 'macos');
+      await tester.sendKeyUpEvent(meta, platform: 'macos');
+      await tester.pump();
+      expect(fieldText(tester, field), isEmpty);
+    }, variant: macOS);
+
+    for (final action in ['reply', 'edit']) {
+      testWidgets('goes into the $action the field holds', (tester) async {
+        await pumpTab(tester);
+        await act(tester, 0, action);
+        final before = fieldText(tester, field);
+        await quote(tester, 'Too wide');
+        expect(_key('tracker-field-bar'), findsOneWidget);
+        expect(
+          fieldText(tester, field),
+          '${before.isEmpty ? '' : '$before\n\n'}> Too wide\n\n',
+        );
+      }, variant: macOS);
+    }
+
+    // The menu gives the keys back to what had them as it closes.
+    testWidgets('by the menu leaves the keys in the field', (tester) async {
+      await pumpTab(tester);
+      final start = feedText(tester).indexOf('As it is');
+      final at = lineOf(tester, 0);
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 500));
+      tester
+          .state<MdGridViewState>(find.byType(MdGridView))
+          .debugSelect(MdSelection(start, start + 'As it is'.length));
+      await tester.pump();
+      await tester.tapAt(
+        at,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryButton,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Quote'));
+      await tester.pumpAndSettle();
+      expect(fieldText(tester, field), '> As it is\n\n');
+      expect(keys(tester).hasPrimaryFocus, isTrue);
+    }, variant: macOS);
+
+    for (final closed in [false, true]) {
+      testWidgets('has ${closed ? 'no' : 'a'} place where the field is '
+          '${closed ? 'closed' : 'open'}', (tester) async {
+        await pumpTab(tester, answer: task(duplicate: closed));
+        expect(
+          pageOf(tester).quoteTo?.call()?.take,
+          closed ? isNull : isNotNull,
+        );
+      });
+    }
+  });
+
   // One field stands for the comment and for the edits, and Command-Z in
   // an edit brought the comment's words into it: Enter wrote them over the
   // request. After the edit it brought the edit's into the comment (task
@@ -5698,7 +5966,7 @@ void main() {
             hostNames: const {},
             note: (_) {},
           )
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             opened.add(path);
             return true;
           };
@@ -7109,6 +7377,67 @@ void main() {
       '$_project/.saqlume/tracker/14-new/img-1.png',
     ]);
     expect(tabs.shown, '$_project/.saqlume/tracker/14-new/img-1.png');
+  });
+
+  // Task 647: a second remark on the picture goes on it, not on another.
+  testWidgets("a draft's remarks follow their picture's folder", (
+    tester,
+  ) async {
+    final window = WindowController(memory: ListMemory());
+    addTearDown(window.dispose);
+    final tab = await pumpTab(tester);
+    final moved = <String?>[];
+    final follower = TrackerTabsFollower(
+      book: tab.book,
+      window: window,
+      onFilesMoved: (to) => moved.addAll([
+        to('$_project/.saqlume/tracker/14-old/a.png'),
+        to('$_project/.saqlume/tracker/14-older/a.png'),
+      ]),
+    );
+    addTearDown(follower.dispose);
+    final other = trackerTabPath(_project, TrackerNumber(14));
+    MarkedPicture on(String folder) => MarkedPicture(
+      source: '$_project/.saqlume/tracker/$folder/a.png',
+      clean: '/clean/$folder.png',
+      width: 10,
+      height: 10,
+      marks: const [
+        PlaceMark(number: 1, label: 'Frame 1', rect: Rect.fromLTWH(1, 1, 2, 2)),
+      ],
+    );
+    tab.book.putDraft(
+      other,
+      TrackerDraft(text: 'Frame 1', marked: [on('14-old'), on('14-older')]),
+    );
+
+    // And the remark being written in its tab.
+    window.openFileTab('job:x', '$_project/.saqlume/tracker/14-old/a.png');
+    final mode = window.markModes.of(
+      'job:x',
+      '$_project/.saqlume/tracker/14-old/a.png',
+    );
+
+    helper.reply(
+      'tracker_list',
+      _list(revision: 6, aliases: {'14-old': '14-new'}),
+    );
+    await tester.runAsync(() async {
+      helper.publish(_snapshot(6));
+      await pumpEventQueue();
+    });
+
+    expect(
+      [for (final one in tab.book.draft(other)!.marked) one.source],
+      [
+        '$_project/.saqlume/tracker/14-new/a.png',
+        '$_project/.saqlume/tracker/14-older/a.png',
+      ],
+    );
+    expect(moved, ['$_project/.saqlume/tracker/14-new/a.png', null]);
+    final now = window.layout.fileTabs['job:x']!.files.single;
+    expect(now, '$_project/.saqlume/tracker/14-new/a.png');
+    expect(window.markModes.of('job:x', now), same(mode));
   });
 
   testWidgets("a deleted item's tabs close, a let-out task's files follow it", (
@@ -9967,6 +10296,56 @@ void main() {
         find.text(_en.trackerRefused('tracker_stage_stale')),
         findsOneWidget,
       );
+    });
+
+    // The owner's task 647: the pictures were left behind in the field.
+    testWidgets('a return takes the pictures of the comment field too', (
+      tester,
+    ) async {
+      await pumpStaged(tester);
+      helper.reply(
+        'tracker_change',
+        _list(revision: 2, items: [staged()], workflow: workflow),
+      );
+      final picture = '$pastes/shot.png';
+      final book = tester
+          .widget<TrackerTaskView>(find.byType(TrackerTaskView))
+          .book;
+      Future<void> design() async {
+        Directory(pastes).createSync(recursive: true);
+        File(picture).writeAsBytesSync(_png);
+        book.keepDraft(
+          trackerTabPath(_project, const TrackerNumber(13)),
+          text: '',
+          pictures: [picture],
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(_key('tracker-tab-stage-return'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Design').last);
+        await tester.runAsync(pumpEventQueue);
+        await tester.pumpAndSettle();
+      }
+
+      await design();
+      expect(changes().single, {
+        'kind': 'return_to_stage',
+        'number': 13,
+        'stage': 'design',
+        'images': [picture],
+      });
+      expect(_key('tracker-pasted-0'), findsNothing);
+      expect(File(picture).existsSync(), isFalse);
+
+      // Refused, it waits in the field.
+      helper.refuse(
+        'tracker_change',
+        code: 'tracker_stage_stale',
+        message: 'The task has moved on.',
+      );
+      await design();
+      expect(_key('tracker-pasted-0'), findsOneWidget);
+      expect(File(picture).existsSync(), isTrue);
     });
 
     // A reply's words and an entry's edited words are theirs: a return

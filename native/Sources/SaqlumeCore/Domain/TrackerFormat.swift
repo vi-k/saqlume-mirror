@@ -889,7 +889,7 @@ enum TrackerFormat {
     }
 
     /// [date] to the millisecond, for the header's moments a session's
-    /// words are read against: `deferred_at` (task 187).
+    /// words are read against: `plan_moved_at` (tasks 187 and 665).
     static func preciseStamp(_ date: Date, zone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -1088,12 +1088,16 @@ enum TrackerFormat {
         return out.joined()
     }
 
-    /// A reply's quote: the `>` lines its text starts with and the blank
-    /// line after them, as `quoting` writes it; and the words after.
+    /// A reply's quote: its head, the `>` lines after it and the blank line
+    /// after them, as `quoting` writes it; and the words after. Lines of `>`
+    /// without the head are a quote the owner put into their words (task
+    /// 646), a part of them: the window gives them to an edit, and kept here
+    /// too they would stand twice.
     static func splitQuote(_ text: String) -> (quote: String, rest: String) {
         let lines = text.scalarComponents(separatedBy: "\n")
-        var count = lines.prefix { $0.hasPrefix(">") }.count
-        guard count > 0 else { return ("", text) }
+        let head = lines[0].replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        guard head.range(of: quoteHeadPattern, options: .regularExpression) != nil else { return ("", text) }
+        var count = 1 + lines.dropFirst().prefix { $0.hasPrefix(">") }.count
         if count < lines.count, lines[count].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             count += 1
         }
@@ -1101,6 +1105,22 @@ enum TrackerFormat {
             lines[..<count].joined(separator: "\n") + "\n",
             lines[count...].joined(separator: "\n")
         )
+    }
+
+    /// The head of a reply's quote: `> at · author`, or `> request`.
+    private static let quoteHeadPattern = "^> (" + timeText + " · .+|request)$"
+
+    /// [text] without its lines of a quote, those that start with `>`, but
+    /// in a block of code, where `>` is the code's. Line by line, as the
+    /// owner's words are read: what stands right under a quote is theirs,
+    /// though Markdown draws it on in the quote.
+    static func withoutQuotes(_ text: String) -> String {
+        var code = TrackerAcceptance.FencedCode()
+        return text.scalarComponents(separatedBy: "\n").filter { line in
+            if !code.inside, line.range(of: "^ {0,3}>", options: .regularExpression) != nil { return false }
+            _ = code.takes(line)
+            return true
+        }.joined(separator: "\n")
     }
 
     /// The pictures a comment shows: `![](img-N.ext)` links, by name.
@@ -1135,9 +1155,12 @@ enum TrackerFormat {
     }
 
     /// What a reply to `entry` starts with: `> at · author`, then up to three
-    /// lines of its words, «(picture)» when it has none but pictures.
+    /// lines of its words, «(picture)» when it has none but pictures. Its own
+    /// words, not those it quotes, unless it has no others.
     static func quoting(_ entry: TrackerEntry) -> String {
-        let words = withoutPictures(splitQuote(entry.text).rest)
+        let said = withoutPictures(splitQuote(entry.text).rest)
+        let own = withoutQuotes(said).trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = own.isEmpty ? said : own
         var lines = Array(words.scalarComponents(separatedBy: "\n").prefix(3))
         var room = 300
         lines = lines.compactMap { line in
@@ -1147,8 +1170,8 @@ enum TrackerFormat {
             return cut
         }
         if words.isEmpty { lines = pictures(in: entry.text).isEmpty ? [] : ["(picture)"] }
-        let said = lines.map { $0.isEmpty ? ">" : "> " + $0 }
-        return (["> \(entry.at) · \(entry.author)"] + said).joined(separator: "\n") + "\n\n"
+        let quoted = lines.map { $0.isEmpty ? ">" : "> " + $0 }
+        return (["> \(entry.at) · \(entry.author)"] + quoted).joined(separator: "\n") + "\n\n"
     }
 
     private static let picturePattern = try! NSRegularExpression(

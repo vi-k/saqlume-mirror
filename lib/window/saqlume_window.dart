@@ -60,6 +60,7 @@ import '../launch/limits_poller.dart';
 import '../launch/new_session_dialog.dart';
 import '../launch/new_session_flow.dart';
 import '../launch/new_session_rules.dart';
+import '../marks/mark_pictures.dart';
 import '../panel/block_arrangement.dart';
 import '../panel/block_carry.dart';
 import '../panel/block_colour.dart';
@@ -122,6 +123,7 @@ import 'linux_menu_bar.dart';
 import 'linux_pages.dart';
 import 'menu_model.dart';
 import 'old_versions_strip.dart';
+import 'panel_blocks_menu.dart';
 import 'panel_tab.dart';
 import 'quit_plaque.dart';
 import 'recent_stops.dart';
@@ -337,6 +339,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       rows: () => widget.controller.agentRows,
       inputOf: _inputOf,
       wake: _wakeStopped,
+      draftComes: _draftComes,
     ),
     terminals: _routineTerminals,
   );
@@ -700,7 +703,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tracker.onRoutinesMoved = widget.window.renameTrackerTabs;
     conversationPromptDrafts.disk = widget.consoles.promptDrafts;
     widget.links.editor = _consoleEditor;
-    _trackerTabs = TrackerTabsFollower(book: _tracker, window: widget.window);
+    _trackerTabs = TrackerTabsFollower(
+      book: _tracker,
+      window: widget.window,
+      onFilesMoved: conversationPromptDrafts.moveMarked,
+    );
     // Before anyone looks for a row on a console's terminal, the tabs too.
     widget.consoles.addListener(_reportTtyLeaders);
     _heldTabs = TrackerHeldTabs(
@@ -831,6 +838,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _sleepers.close();
     _grants.close();
     _codexWatch?.cancel();
+    for (final drawing in _draftsDrawing.values) {
+      drawing.cancel();
+    }
     _fromHost.setMethodCallHandler(null);
     HardwareKeyboard.instance.removeHandler(_watchKeys);
     FocusManager.instance.removeEarlyKeyEventHandler(_keysFirst);
@@ -2483,6 +2493,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     final terminals = widget.consoles.shellTerminals;
     final live = {for (final terminal in terminals) terminal.id};
     _draftsGiven.removeWhere((id, _) => !live.contains(id));
+    _draftsSettled.removeWhere((id, _) => !live.contains(id));
     final drafts = widget.consoles.codexDrafts;
     for (final terminal in terminals) {
       final thread = codexThreadOn(terminal, rows);
@@ -2494,7 +2505,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       _draftsGiven[terminal.id] = thread;
       // Told by the stub as the shell starts, so asked only once codex is
       // up: a `codex` of the owner's own would open the owner's editor.
-      if (text == null || !codexDraftReachable(terminal.directory)) continue;
+      if (text == null || !codexDraftReachable(terminal.directory)) {
+        _draftsSettled[terminal.id] = thread;
+        continue;
+      }
       unawaited(_giveCodexDraft(terminal, thread, text));
     }
   }
@@ -2511,6 +2525,13 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     }, within: _givePatience);
     // Not taken, it stays kept for the next resume.
     if (given) widget.consoles.codexDrafts.drop(thread);
+    // Codex draws it once its editor has ended.
+    _draftsDrawing[terminal.id]?.cancel();
+    if (!mounted) return;
+    _draftsDrawing[terminal.id] = Timer(
+      _draftDrawn,
+      () => _draftsSettled[terminal.id] = thread,
+    );
     unawaited(
       widget.native.consoleNote(
         'terminal ${terminal.id}: codex draft ${given ? 'given back' : 'not taken'}',
@@ -2541,6 +2562,30 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// there, or will not be this time, by terminal id: a codex the owner
   /// resumes in the same terminal later may show another.
   final _draftsGiven = <String, String>{};
+
+  /// Those of [_draftsGiven] whose draft is in the composer for all to see,
+  /// or will not be this time.
+  final _draftsSettled = <String, String>{};
+  final _draftsDrawing = <String, Timer>{};
+  static const _draftDrawn = Duration(milliseconds: 500);
+
+  /// Whether a terminal of the window's on the codex conversation of [row]
+  /// is still to get its kept draft back ([_giveCodexDrafts]): words typed
+  /// for a session that goes on would mix with it (task 642).
+  bool _draftComes(AgentSession row) {
+    final thread = row.vendor == AgentVendor.codex
+        ? row.threadId ?? row.conversationId
+        : null;
+    if (thread == null) return false;
+    final rows = widget.controller.agentRows;
+    return widget.consoles.shellTerminals.any((terminal) {
+      final shown = codexThreadOn(terminal, rows);
+      if (shown?.toLowerCase() != thread.toLowerCase()) return false;
+      return _draftsGiven[terminal.id] == shown
+          ? _draftsSettled[terminal.id] != shown
+          : widget.consoles.codexDrafts.of(shown!) != null;
+    });
+  }
 
   /// How long Ctrl-G is typed for a draft given back before it is left
   /// kept: codex lets it pass while a list is over its composer.
@@ -3303,7 +3348,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
     return tall != null
         ? tall == backlog
-        : !blockLeftFolded(widget.controller, widget.window, backlog);
+        : !blockLeftFolded(widget.controller, widget.window, backlog, tab);
   }
 
   final _fileTabsWatch = FileTabsWatch();
@@ -3957,6 +4002,11 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       // (task 282).
       promptPicturesIn(promptPasteFolder(prompts))
           .sweep(conversationPromptDrafts, prompts);
+      MarkPictures(placeMarksFolder(prompts.directory)).sweep({
+        ...conversationPromptDrafts.cleanPictures,
+        ...prompts.cleanPictures,
+        ..._tracker.cleanPictures,
+      }, prompts.values().time(WindowNumber.picturesKept));
       return null;
     }
     // Cmd-Q, before that: what the bottom terminals run, asked anew, as the
@@ -4535,6 +4585,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 conductor: widget.consoles,
                 window: widget.window,
                 onSession: _openSessionRow,
+                onPage: (section) {
+                  _pageItself(section);
+                  widget.controller.openSection(section);
+                },
                 saving: widget.trackerSaving,
                 repository: _repository,
                 // The line over it is the panels' dividers' own, as a
@@ -4583,7 +4637,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 side(
                   WindowSide.left,
                   widths.left,
-                  _blocks(WindowSide.left, layout),
+                  _menuOver(null, _blocks(WindowSide.left, layout)),
                 ),
                 const _DividerLine(key: Key('divider-left-line')),
               ],
@@ -4601,47 +4655,10 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                 side(
                   WindowSide.right,
                   widths.right,
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (memory.tab == PanelTab.health) ?_oldVersions(),
-                      if (memory.tab
-                          case PanelTab.tracker ||
-                              PanelTab.routines ||
-                              PanelTab.queues)
-                        _saidOver(memory.tab),
-                      Expanded(
-                        child: switch (memory.tab) {
-                          PanelTab.changes => _changesList(),
-                          PanelTab.source
-                              when !layout.takesBlocks(PanelTab.source) =>
-                            SourceTabOffer(
-                              shown: widget.shownProject,
-                              controller: widget.controller,
-                              tracker: _tracker,
-                              repository: _repository,
-                            ),
-                          PanelTab.routines
-                              when !layout.takesBlocks(PanelTab.routines) =>
-                            RoutinesTabOffer(
-                              shown: widget.shownProject,
-                              tracker: _tracker,
-                              links: widget.links,
-                            ),
-                          final tab when !layout.takesBlocks(tab) =>
-                            TrackerTabOffer(
-                              shown: widget.shownProject,
-                              window: widget.window,
-                              tracker: _tracker,
-                            ),
-                          final tab => _blocks(
-                            WindowSide.right,
-                            layout,
-                            tab: tab,
-                          ),
-                        },
-                      ),
-                    ],
+                  _menuOver(
+                    memory.tab,
+                    enabled: layout.takesBlocks(memory.tab),
+                    _rightPanel(layout, memory.tab),
                   ),
                 ),
               ],
@@ -4667,11 +4684,18 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
                     // Last in the tab, the tab opened. Not the one it
                     // stands in: a button says «to that tab», and there it
                     // is already.
-                    onDropBlock: widget.window.sendBlockToTab,
-                    takesBlock: (kind, tab) {
+                    onDropBlock: (carried, tab) => widget.window.sendBlock(
+                      carried.kind,
+                      from: carried.from,
+                      to: tab,
+                    ),
+                    takesBlock: (carried, tab) {
                       final now = widget.window.layout;
-                      return now.tabOf(kind) != tab &&
-                          !identical(now.carriedToTab(kind, tab), now);
+                      return carried.from != tab &&
+                          !identical(
+                            now.sent(carried.kind, from: carried.from, to: tab),
+                            now,
+                          );
                     },
                     shut: {
                       for (final tab in PanelTab.values)
@@ -4778,6 +4802,63 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
+  /// The menu of the blocks over the panel [tab], the left side for null.
+  Widget _menuOver(PanelTab? tab, Widget child, {bool enabled = true}) =>
+      PanelBlocksMenu(
+        panel: tab,
+        window: widget.window,
+        enabled: enabled,
+        idle: (kind) => !blockShows(
+          widget.controller,
+          kind,
+          mainBeside:
+              kind == CompactBlockKind.mainFiles &&
+              mainFilesBeside(_git, widget.shownProject, widget.controller),
+        ),
+        idleTold: Listenable.merge([
+          widget.controller,
+          widget.shownProject,
+          _git,
+        ]),
+        child: child,
+      );
+
+  /// The right panel with [tab] open: its title first, over what stands above
+  /// the blocks.
+  Widget _rightPanel(WindowLayout layout, PanelTab tab) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      PanelTitle(tab: tab, menu: layout.takesBlocks(tab)),
+      if (tab == PanelTab.health) ?_oldVersions(),
+      if (tab case PanelTab.tracker || PanelTab.routines || PanelTab.queues)
+        _saidOver(tab),
+      Expanded(
+        child: switch (tab) {
+          PanelTab.changes => _changesList(),
+          PanelTab.source when !layout.takesBlocks(PanelTab.source) =>
+            SourceTabOffer(
+              shown: widget.shownProject,
+              controller: widget.controller,
+              tracker: _tracker,
+              repository: _repository,
+            ),
+          PanelTab.routines when !layout.takesBlocks(PanelTab.routines) =>
+            RoutinesTabOffer(
+              shown: widget.shownProject,
+              tracker: _tracker,
+              links: widget.links,
+            ),
+          _ when !layout.takesBlocks(tab) => TrackerTabOffer(
+            shown: widget.shownProject,
+            window: widget.window,
+            tracker: _tracker,
+          ),
+          _ => _blocks(WindowSide.right, layout, tab: tab),
+        },
+      ),
+    ],
+  );
+
   /// The blocks' colours over [centre] too: a tracker item's tab, and the
   /// lines of its page, wear the colour of the block the item stands in
   /// (task 238, requirement 12). The centre is not built again for a change
@@ -4826,11 +4907,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
-  /// The blocks of [side]: on the right, those of the open [tab]. Neither
-  /// hides any: «Скрыть» went with the tabs (the owner's word of 2026-11-06
-  /// 23:29), and a block a layout before them hid stands in its tab.
+  /// The blocks of [side]: on the right, those of the open [tab].
   Widget _blocks(WindowSide side, WindowLayout layout, {PanelTab? tab}) {
-    final blocks = tab == null ? layout.left : layout.blocksOf(tab);
+    final blocks = layout.blocksOn(tab);
     final panel = CompactPanel(
       key: ValueKey(side),
       controller: widget.controller,
@@ -4844,34 +4923,32 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
       chartRows: layout.chartRows,
       // The agents get none whatever this says: `CompactPanel` leaves them
       // out.
-      blockMenu: (kind, {extra = const []}) =>
-          BlockMenuButton(kind: kind, window: widget.window, extra: extra),
+      blockMenu: (kind, {extra = const []}) => BlockMenuButton(
+        kind: kind,
+        panel: tab,
+        window: widget.window,
+        extra: extra,
+      ),
       // Either side takes a block carried from either: the owner's word of
       // 2026-11-01, «перенос блоков панели мышкой». The right one puts it in
       // the tab it shows.
       carry: BlockCarry(
-        onDrop: (kind, at) => tab == null
-            ? widget.window.carryBlockToLeft(
-                kind,
-                beside: at.beside,
-                before: at.before,
-              )
-            : widget.window.carryBlockToTab(
-                kind,
-                tab,
-                beside: at.beside,
-                before: at.before,
-              ),
-        fits: (kind, at) {
+        onDrop: (carried, at) => widget.window.carryBlock(
+          carried.kind,
+          from: carried.from,
+          to: tab,
+          beside: at.beside,
+          before: at.before,
+        ),
+        fits: (carried, at) {
           final now = widget.window.layout;
-          final put = tab == null
-              ? now.carriedToLeft(kind, beside: at.beside, before: at.before)
-              : now.carriedToTab(
-                  kind,
-                  tab,
-                  beside: at.beside,
-                  before: at.before,
-                );
+          final put = now.carried(
+            carried.kind,
+            from: carried.from,
+            to: tab,
+            beside: at.beside,
+            before: at.before,
+          );
           return !identical(put, now);
         },
       ),

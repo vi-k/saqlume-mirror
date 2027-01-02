@@ -15,11 +15,14 @@ import '../changes/line_comment_card.dart' show lineCommentWhere;
 import '../changes/line_comments.dart';
 import '../changes/task_changes.dart' show ChangesNear;
 import '../console/console_link.dart' show consoleLinkIsPage;
-import '../console/conversation_view.dart' show conversationLinesBroken;
+import '../console/conversation_view.dart'
+    show conversationFenceClosed, conversationLinesBroken;
+import '../console/quoting.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_ansi.dart';
 import '../markdown/md_doc.dart';
 import '../markdown/md_inline.dart';
+import '../markdown/md_text.dart' show mdFenceLeftOpen;
 import 'tracker_directory.dart';
 import 'tracker_edits.dart';
 import 'tracker_folds.dart';
@@ -599,6 +602,13 @@ TrackerPage trackerPage(
           ], trackerPictureColumns(columns, aside));
     var rows = pictureLines;
     final spans = <({int start, int end, int ink})>[];
+    // What the page puts here beside the words ([MdFrame.unsaid]).
+    final unsaid = <({int start, int end})>[];
+    void fill() {
+      final from = text.length;
+      text.write(trackerPictureFill);
+      unsaid.add((start: from, end: text.length));
+    }
 
     // The quote of the entry it answers: its writer's sign and its first
     // words, quieter, in a markdown quote two lines high at most.
@@ -613,14 +623,16 @@ TrackerPage trackerPage(
       // The first lines of a frame stop before its time; its room stands
       // over them.
       final narrow = rows >= 2 ? 0 : 2 - rows;
+      final sign = '${trackerSignOf(quote.author)} ';
       final lines = _quoteLines(
-        '${trackerSignOf(quote.author)} $gist',
+        '$sign$gist',
         first: columns - 4 - (narrow > 0 ? aside.length + 2 : 0),
         second: columns - 4 - (narrow > 1 ? aside.length + 2 : 0),
       );
       final from = text.length;
       text.write([for (final line in lines) '> ${_plain(line)}'].join('  \n'));
       quoteAt = (start: from, end: text.length);
+      unsaid.add((start: from, end: from + '> $sign'.length));
       spans.add((start: from, end: text.length, ink: MdInk.quiet));
     }
 
@@ -806,12 +818,19 @@ TrackerPage trackerPage(
         ));
       }
       text.write(body);
+      if (_presses.firstMatch(body) case final left?) {
+        final end = text.length;
+        unsaid.add((start: end - left[0]!.length, end: end));
+      }
       // A fence left open closes, or it takes the entries after it.
-      if (_fence.allMatches(body).length.isOdd) text.write('\n```');
-      if (near) text.write('\n\n$trackerPictureFill');
+      if (mdFenceLeftOpen(body) case final marks?) text.write('\n$marks');
+      if (near) {
+        text.write('\n\n');
+        fill();
+      }
     } else if (quoteAt == null) {
       // Pictures alone: their last line is the filler's.
-      text.write(trackerPictureFill);
+      fill();
       if (rows > 0) rows--;
     }
 
@@ -840,6 +859,7 @@ TrackerPage trackerPage(
           spans.add((start: at, end: text.length, ink: MdInk.accent));
         }
       }
+      unsaid.add((start: from, end: text.length));
     }
 
     frames.add(
@@ -865,6 +885,7 @@ TrackerPage trackerPage(
         aside: aside.isEmpty ? null : aside,
         room: rows,
         spans: spans,
+        unsaid: unsaid,
       ),
     );
     final made = TrackerPageEntry(
@@ -955,8 +976,15 @@ TrackerPage trackerPage(
   // blank for the feed to put them over.
   if (fileRows > 0) {
     if (frames.isNotEmpty) text.write('\n\n');
-    frames.add(MdFrame(start: text.length, room: fileRows - 1));
+    final start = text.length;
     text.write(trackerPictureFill);
+    frames.add(
+      MdFrame(
+        start: start,
+        room: fileRows - 1,
+        unsaid: [(start: start, end: text.length)],
+      ),
+    );
     filesFrame = (frame: frames.length - 1, rows: fileRows);
   }
   for (final (index, entry) in task.entries.indexed) {
@@ -985,10 +1013,11 @@ TrackerPage trackerPage(
   );
 }
 
+/// The blank lines a card ends with, left for its buttons.
+final _presses = RegExp('(?:$trackerPictureFill(?:  \n)?)+\$');
+
 /// What a row or a card that a click opens starts with, folded and open.
 const _foldedSign = '▸', _unfoldedSign = '▾';
-
-final _fence = RegExp(r'^ {0,3}(```|~~~)', multiLine: true);
 
 /// A link to a file of the item's folder by its bare name, as a comment
 /// with a file shows it: `[name](name)`; not a picture's.
@@ -1096,9 +1125,12 @@ bool _startsWith(TrackerEntry entry, String quoted) {
   String spaced(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
   final said = spaced(quoted);
   if (said.isEmpty) return false;
-  final own = trackerSplitQuote(entry.text).rest
+  final words = trackerSplitQuote(entry.text).rest
       .replaceAll(trackerPictureLink, '');
-  return spaced(own).startsWith(said);
+  // Without what the owner quotes in them, as the helper quotes them now;
+  // with it, as it did before (task 646).
+  return spaced(withoutQuotes(words)).startsWith(said) ||
+      spaced(words).startsWith(said);
 }
 
 /// A reply's quote, as the helper writes it: `> at · author`, then its
@@ -1139,12 +1171,12 @@ final _quoteHead = RegExp(
 bool trackerReadByAgent(TrackerTask task, int index) =>
     index < task.read && !task.entries[index].edited;
 
-/// The start of [reply]'s own words: its first line, with no quote and no
+/// The start of [reply]'s own words: its first line, with no quotes and no
 /// pictures, and «…» when more follow. «Picture» for a reply of pictures
 /// alone.
 String trackerGist(AppLocalizations words, TrackerEntry reply) {
   final rest = trackerSplitQuote(reply.text).rest;
-  final said = rest.replaceAll(trackerPictureLink, '').trim();
+  final said = withoutQuotes(rest.replaceAll(trackerPictureLink, '')).trim();
   if (said.isEmpty) {
     return trackerPictureLink.hasMatch(rest) ? words.trackerPicture : '';
   }
@@ -1295,11 +1327,21 @@ String trackerNoted(
   if (said == 'put back in the plan by the owner') {
     return words.trackerNotePlanned;
   }
-  if (_plannedOnTheOwnersWord.firstMatch(said) case final planned?) {
-    return words.trackerNotePlannedQuoting(
-      planned.group(1)!,
-      planned.group(2)!,
-    );
+  // A session's, on the owner's words or by its own decision (tasks 187 and
+  // 665): what stands before the first «: » says which.
+  if (_movedBySession.firstMatch(said) case final moved?) {
+    final back = moved[1] != 'deferred';
+    final why = moved[3]!;
+    final name = moved[2]!;
+    if (!name.endsWith(_onTheOwnersWord)) {
+      return back
+          ? words.trackerNotePlannedItself(name, why)
+          : words.trackerNoteDeferredItself(name, why);
+    }
+    final session = name.substring(0, name.length - _onTheOwnersWord.length);
+    return back
+        ? words.trackerNotePlannedQuoting(session, why)
+        : words.trackerNoteDeferredQuoting(session, why);
   }
   if (_ownersMode.firstMatch(said) case final mode?) {
     return words.trackerNoteMode(mode.group(1)!);
@@ -1672,12 +1714,15 @@ final _doneOnTheOwnersWord = RegExp(
   dotAll: true,
 );
 
-/// A deferred task a session put back in the plan on the owner's order
-/// (task 187).
-final _plannedOnTheOwnersWord = RegExp(
-  r"^put back in the plan by (.+?) on the owner's word: (.+)$",
+/// A session deferring a task or putting a deferred one back in the plan:
+/// `deferred by <name>: <reason>`, and with the owner's words
+/// `deferred by <name> on the owner's word: <line>`. No name has a «: ».
+final _movedBySession = RegExp(
+  r'^(deferred|put back in the plan) by (.+?): (.+)$',
   dotAll: true,
 );
+
+const _onTheOwnersWord = " on the owner's word";
 
 /// A session deciding an offer a task for later on the owner's words, which
 /// it quoted (task 204), as its note says it:
@@ -2615,8 +2660,8 @@ _packetBody(AppLocalizations words, LineComments sent, int number) {
     // Under a place, on the next line: a rule there would make it a heading.
     final apart = _underline.hasMatch(trimmed) ? '\n\n' : '  \n';
     // A fence left open closes, or it takes the comments after it.
-    final fence = _fence.allMatches(trimmed).length.isOdd ? '\n```' : '';
-    return '$apart${conversationLinesBroken(trimmed)}$fence';
+    return '$apart'
+        '${conversationLinesBroken(conversationFenceClosed(trimmed))}';
   }
 
   final asked = [
@@ -2712,7 +2757,7 @@ int _paletteInk(int colour) =>
   if (offer.text.isNotEmpty) {
     out.write('\n\n${conversationLinesBroken(offer.text)}');
     // A fence left open closes, or it takes the lines after it.
-    if (_fence.allMatches(offer.text).length.isOdd) out.write('\n```');
+    if (mdFenceLeftOpen(offer.text) case final marks?) out.write('\n$marks');
   }
   if (offer.project case final project?) {
     out.write('\n\n');
@@ -2932,7 +2977,9 @@ void _writeAnswer(
   }
   if (question.text.isNotEmpty) {
     out.write('\n\n${conversationLinesBroken(question.text)}');
-    if (_fence.allMatches(question.text).length.isOdd) out.write('\n```');
+    if (mdFenceLeftOpen(question.text) case final marks?) {
+      out.write('\n$marks');
+    }
   }
   if (state.waits) {
     if (answerLines > 0) {

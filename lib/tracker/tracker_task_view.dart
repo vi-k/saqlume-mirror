@@ -24,6 +24,7 @@ import '../console/drawer_colour.dart';
 import '../console/drawer_line.dart';
 import '../console/held_plates.dart';
 import '../console/prompt_rule.dart';
+import '../console/quoting.dart';
 import '../console/session_words.dart'
     show ClosedTask, HeldKind, HeldStages, HeldTask, heldTaskWords;
 import '../core/model/window_values.dart';
@@ -33,6 +34,9 @@ import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_doc.dart' show MdFrame;
 import '../markdown/md_glyphs.dart' show timeColour;
+import '../markdown/md_grid_view.dart' show QuotePlace;
+import '../marks/marked_picture.dart';
+import '../marks/marked_words.dart';
 import '../panel/block_arrangement.dart' show CompactBlockKind;
 import '../panel/block_colour.dart' show blockPaint;
 import '../panel/block_menu.dart' show panelMenuItemStyle, panelMenuStyle;
@@ -896,12 +900,6 @@ const trackerLargestImage = ClipboardImageTooLarge.limit;
 /// only; nothing of the task's words or pictures goes into it.
 Logger? trackerFeedLog;
 
-/// The pictures a comment takes at most, its own kept and new together, as
-/// the helper counts them (`mostCommentPictures`): past it the helper read
-/// no request at all (the owner's word of 2026-11-20: «подними до 64
-/// и пусть окно само говорит про предел»).
-const trackerMostPictures = 64;
-
 /// The largest file a comment takes, as the helper counts it
 /// (`TrackerDesk.largestImage`): «файлы в комментарии» (the owner,
 /// 2026-11-30, task 44).
@@ -926,8 +924,16 @@ String trackerPasteFolder({Map<String, String>? environment}) =>
 /// ([closeGoneTrackerTabs]): one gone into the archive keeps its tab. A
 /// tracker tab closed leaves its unsent comment on the disk
 /// ([TrackerBook.keepDraftsOf]).
+///
+/// The files of the folders' pictures that drafts have remarks on follow too
+/// (task 647): of the comments in [book], and, told by [onFilesMoved], of the
+/// prompts.
 final class TrackerTabsFollower {
-  TrackerTabsFollower({required this.book, required this.window}) {
+  TrackerTabsFollower({
+    required this.book,
+    required this.window,
+    this.onFilesMoved,
+  }) {
     book.addListener(_follow);
     window.addListener(_keepDrafts);
     _follow();
@@ -935,6 +941,10 @@ final class TrackerTabsFollower {
 
   final TrackerBook book;
   final WindowController window;
+
+  /// Told where the files of a tracker are now: of a path its new one, null
+  /// for one that did not move.
+  final void Function(String? Function(String path) to)? onFilesMoved;
 
   /// The list followed of each project.
   final _followed = <String, TrackerList>{};
@@ -949,6 +959,11 @@ final class TrackerTabsFollower {
           followTrackerItems(window, before, list, archive: archive);
         }
         followTrackerRenames(window, list);
+        final moved = trackerFilesMoved(before, list);
+        if (moved != null) {
+          book.moveMarked(moved);
+          onFilesMoved?.call(moved);
+        }
       }
       // The archive is read by pages after its list: the tab of a number
       // that left the list waits for the last of them.
@@ -1010,21 +1025,11 @@ void followTrackerItems(
   TrackerArchiveRows? archive,
 }) {
   if (!before.exists || !after.exists) return;
-  Map<int, String> folders(TrackerList list) {
-    final numbers = <int, String>{};
-    final twice = <int>{};
-    for (final item in list.items) {
-      if (numbers.containsKey(item.number)) twice.add(item.number);
-      numbers[item.number] = item.folder;
-    }
-    return numbers..removeWhere((number, _) => twice.contains(number));
-  }
-
-  final then = folders(before);
+  final then = _foldersOf(before);
   // A task's folder before its epic's, which holds it.
   final deepest = then.entries.toList()
     ..sort((a, b) => b.value.length.compareTo(a.value.length));
-  final now = folders(after);
+  final now = _foldersOf(after);
   final present = {for (final item in after.items) item.number};
   final root = '${trackerFolderOf(after.project)}/';
   for (final MapEntry(:key, value: tabs) in window.layout.fileTabs.entries) {
@@ -1046,7 +1051,7 @@ void followTrackerItems(
             window.closeFileTab(key, path);
           }
         } else if (!own && moved != null && moved != folder) {
-          window.renameFileTab(
+          window.followFileTab(
             key,
             path,
             '$root$moved${path.substring(from.length)}',
@@ -1056,6 +1061,53 @@ void followTrackerItems(
       }
     }
   }
+}
+
+/// The folder of each item of [list] by its number, but for the numbers two
+/// items go by.
+Map<int, String> _foldersOf(TrackerList list) {
+  final numbers = <int, String>{};
+  final twice = <int>{};
+  for (final item in list.items) {
+    if (numbers.containsKey(item.number)) twice.add(item.number);
+    numbers[item.number] = item.folder;
+  }
+  return numbers..removeWhere((number, _) => twice.contains(number));
+}
+
+/// Where the files of the items whose folders moved from [before] to [after],
+/// or that [after]'s aliases name, are now: of a path its new one, null for
+/// one that did not move. Null when no folder moved.
+String? Function(String path)? trackerFilesMoved(
+  TrackerList? before,
+  TrackerList after,
+) {
+  final root = '${trackerFolderOf(after.project)}/';
+  final moves = <String, String>{};
+  if (before != null && before.exists && after.exists) {
+    final now = _foldersOf(after);
+    for (final MapEntry(key: number, value: folder) in _foldersOf(
+      before,
+    ).entries) {
+      final to = now[number];
+      if (to != null && to != folder) moves[folder] = to;
+    }
+  }
+  for (final MapEntry(key: old, value: now) in after.aliases.entries) {
+    moves.putIfAbsent(old, () => now);
+  }
+  if (moves.isEmpty) return null;
+  // A task's folder before its epic's, which holds it.
+  final deepest = moves.entries.toList()
+    ..sort((a, b) => b.key.length.compareTo(a.key.length));
+  return (path) {
+    for (final MapEntry(key: old, value: now) in deepest) {
+      if (path.startsWith('$root$old/')) {
+        return '$root$now${path.substring(root.length + old.length)}';
+      }
+    }
+    return null;
+  };
 }
 
 /// Closes every tab of [window] of an item of [list]'s project that is in
@@ -1111,7 +1163,7 @@ void followTrackerRenames(WindowController window, TrackerList list) {
       for (final MapEntry(key: old, value: now) in list.aliases.entries) {
         final from = '$root$old';
         if (path != from && !path.startsWith('$from/')) continue;
-        window.renameFileTab(
+        window.followFileTab(
           key,
           path,
           '$root$now${path.substring(from.length)}',
@@ -1231,6 +1283,10 @@ class TrackerTaskView extends StatefulWidget {
 }
 
 class _TrackerTaskViewState extends State<TrackerTaskView> {
+  /// [TrackerTaskView.links] as links of this tab: what they open is opened
+  /// from it.
+  late ConsoleLinks _links = widget.links.askedFrom(_tab);
+
   TrackerTask? _task;
 
   /// The kind the owner pressed last, shown, its stages too, before the
@@ -1431,6 +1487,38 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// deletes them: they are the owner's own.
   List<String> _attachedFiles = const [];
 
+  /// Those of [_pictures] remarks on a place were made on, and those whose
+  /// remarks were wiped ([TrackerDraft.marked]); none while an entry is
+  /// edited: they wait with the comment.
+  List<MarkedPicture> _marked = const [];
+
+  /// Draws the frames anew where the comment has other lines than they show.
+  void _drawMarks() {
+    if (_marked.isEmpty || _sending) return;
+    final words = MarkedWords(text: _comment.text, marked: _marked);
+    if (words.isStale) unawaited(widget.book.marks?.refresh(_tab));
+  }
+
+  /// The tab's draft changed in the book, and not by this field: a remark
+  /// put in, or a frame drawn. The field takes it rather than wipe it with
+  /// its next letter. An entry being edited stays: the comment waits in the
+  /// book.
+  void _draftHeard(Object? by) {
+    if (identical(by, this) || !mounted || _editing != null) return;
+    final draft = widget.book.draft(_tab);
+    // The pictures alone, as a frame is drawn: what an input method composes
+    // in the same words goes on.
+    if (draft != null && draft.edit == null && draft.text == _comment.text) {
+      setState(() {
+        _pictures = draft.pictures;
+        _marked = draft.marked;
+      });
+    } else {
+      setState(_takeDraft);
+    }
+    _drawMarks();
+  }
+
   List<String> get _attached => _attachedFiles;
 
   set _attached(List<String> paths) {
@@ -1490,11 +1578,13 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             selectionExtent: to,
           ),
         ),
+        by: this,
       );
       return;
     }
     book.putDraft(
       _tab,
+      by: this,
       TrackerDraft(
         text: _comment.text,
         pictures: _pictures,
@@ -1505,6 +1595,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           final entry? => TrackerDraftReply(entry: entry, line: _barText),
           null => null,
         },
+        marked: _marked,
       ),
     );
   }
@@ -1524,6 +1615,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _editing = name;
       _kept = pictures;
       _pictures = const [];
+      _marked = const [];
       _attachedFiles = const [];
       _filesTooLarge = const [];
       _tooManyFiles = false;
@@ -1533,7 +1625,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _barTitle = title;
       _barText = _firstLine(caption);
     });
-    _comment.text = _editBase = caption;
+    _fill(_editBase = caption);
     _keepDraft();
     _commentFocus.requestFocus();
   }
@@ -1551,6 +1643,22 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     _commentFocus.requestFocus();
   }
 
+  /// [quote], a piece of the feed chosen there, after what the field holds:
+  /// the comment, the reply or the entry edited, as the field stands (the
+  /// owner's task 646).
+  void _quote(String quote) {
+    if (_readOnly) return;
+    _fill(quotedInto(_comment.text, quote));
+    _commentFocus.requestFocus();
+  }
+
+  /// [text] whole into the field, the cursor at its end: Command-Z goes back
+  /// to what the field held with a cursor in it alone ([UndoApart]).
+  void _fill(String text) => _comment.value = TextEditingValue(
+    text: text,
+    selection: TextSelection.collapsed(offset: text.length),
+  );
+
   /// The field back to the comment: an edit or a reply let go, its draft
   /// with it.
   void _stopEdit() {
@@ -1563,8 +1671,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     });
     if (!editing) return _keepDraft();
     pasted.forEach(deletePicture);
-    widget.book.putDraft(_tab, widget.book.draft(_tab)?.withMode());
+    widget.book.putDraft(_tab, widget.book.draft(_tab)?.withMode(), by: this);
     setState(_takeDraft);
+    _drawMarks();
   }
 
   /// An edit the helper took as [sent], the field written on meanwhile:
@@ -1624,7 +1733,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         _comment.value = TextEditingValue(
           text: text,
           selection: base == null || extent == null
-              ? const TextSelection.collapsed(offset: -1)
+              ? TextSelection.collapsed(offset: text.length)
               : TextSelection(baseOffset: base, extentOffset: extent),
         );
     if (draft?.edit case final edit?) {
@@ -1635,6 +1744,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _barTitle = edit.title;
       _barText = edit.line;
       _pictures = pictures(edit.pictures);
+      _marked = const [];
       _attachedFiles = files(edit.files);
       field(edit.text, edit.selectionBase, edit.selectionExtent);
       return;
@@ -1644,6 +1754,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     _replying = draft?.replying?.entry;
     if (draft?.replying case final reply?) _barText = reply.line;
     _pictures = pictures(draft?.pictures ?? const []);
+    _marked = draft?.marked ?? const [];
     _attachedFiles = files(draft?.files ?? const []);
     field(draft?.text ?? '', draft?.base, draft?.extent);
   }
@@ -1695,6 +1806,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     _source = _sourceNow(_where);
     _takeDraft();
     _comment.addListener(_commentChanged);
+    widget.book.listenDraft(_tab, _draftHeard);
+    _drawMarks();
     widget.book.showFocus(_tab, _focused);
     // The tab moved with the comment in hand (task 234): back in it, the
     // cursor where the draft has it.
@@ -1740,6 +1853,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   void _commentChanged() {
     _keepDraft();
+    _drawMarks();
     if (_tooLarge && _comment.text != _tooLargeAt) {
       setState(() => _tooLarge = false);
     }
@@ -1751,23 +1865,32 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   @override
   void didUpdateWidget(TrackerTaskView old) {
     super.didUpdateWidget(old);
+    final was = trackerTabPath(old.project, old.ref);
     if (!identical(old.book, widget.book)) {
       old.book.removeListener(_bookChanged);
       widget.book.addListener(_bookChanged);
     }
+    if (!identical(old.book, widget.book) || was != _tab) {
+      old.book.unlistenDraft(was, _draftHeard);
+      widget.book.listenDraft(_tab, _draftHeard);
+    }
     _tagsShown = _shownTags();
+    if (was != _tab || !identical(old.links, widget.links)) {
+      _links = widget.links.askedFrom(_tab);
+    }
     if (old.project != widget.project || old.ref != widget.ref) {
       // What the task shown till now left unsent, an edit of its request
       // too, waits for it on the disk: nothing goes by itself (the owner's
       // task 209), where the request edited went (codex review of task
       // 115, finding 3).
-      old.book.saveDraft(trackerTabPath(old.project, old.ref));
+      old.book.saveDraft(was);
       _task = null;
       _epicTab = null;
       _pressedType = null;
       _where = _whereNow();
       // The other task's draft stays under its tab.
       _takeDraft();
+      _drawMarks();
       _tooLarge = false;
       _tooMany = false;
       _unwritten = false;
@@ -1784,7 +1907,9 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   @override
   void dispose() {
-    widget.book.removeListener(_bookChanged);
+    widget.book
+      ..removeListener(_bookChanged)
+      ..unlistenDraft(_tab, _draftHeard);
     // The tab closed before it showed the offers asked of it: no later
     // opening of it goes there (codex review of task 167, round 3, P2-2).
     widget.book.offersShown(_tab);
@@ -2068,6 +2193,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   Future<bool> _change(TrackerChange change) async {
     final book = widget.book;
     final project = widget.project;
+    // The tab let go while the frames of the comment were drawn.
+    if (!mounted) return _changeLeft(book, project, change);
     // Comments on its changes not sent yet are asked about before all.
     final comments = trackerSendCommentsFirst(
       context,
@@ -2114,6 +2241,21 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       });
     }
     return true;
+  }
+
+  /// [change], the tab gone: a refusal is the book's to say.
+  Future<bool> _changeLeft(
+    TrackerBook book,
+    String project,
+    TrackerChange change,
+  ) async {
+    try {
+      await book.change(project, change, words: _words);
+      return true;
+    } on Object catch (error) {
+      book.noteRefusal(project, error);
+      return false;
+    }
   }
 
   /// The offers whose decision is on its way, by item and offer: their
@@ -2741,19 +2883,24 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
   }
 
-  /// «Return ▾» to [key] of [actions]: the words in the comment field go
-  /// with it, the owner's entry first in the feed, as the design's «Ворота»
+  /// «Return ▾» to [key] of [actions]: what the comment field holds goes
+  /// with it, its pictures and files too, the owner's entry first in the feed, as the design's «Ворота»
   /// has it, and leave the field once it went, as a comment sent does. The
   /// words of an entry being edited, or of a reply, stay theirs.
   Future<void> _returnToStage(TrackerStageActions actions, String key) async {
-    final own = _editing == null && _replying == null;
-    final text = own ? _comment.text.trim() : '';
-    final went = await _change(actions.returned(key, text: text));
-    if (!mounted || !went || text.isEmpty) return;
-    // Words typed while it went stay.
-    if (_comment.text.trim() == text) _comment.clear();
-    _feed.currentState?.toEnd();
+    final own = _editing == null && _replying == null && !_sending;
+    if (!own || _commentEmpty) {
+      await _change(actions.returned(key));
+      return;
+    }
+    await _sendOff(
+      (text, images, files) =>
+          actions.returned(key, text: text, images: images, files: files),
+    );
   }
+
+  bool get _commentEmpty =>
+      _comment.text.trim().isEmpty && _pasted.isEmpty && _attached.isEmpty;
 
   bool get _writable {
     final item = _task?.item;
@@ -2809,6 +2956,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     ].where((text) => text.trim().isNotEmpty).join('\n\n');
     final pictures = [if (editing) ...?draft?.pictures, ..._pictures];
     final files = [if (editing) ...?draft?.files, ..._attachedFiles];
+    final marked = editing ? draft?.marked ?? const <MarkedPicture>[] : _marked;
     setState(() {
       _editing = null;
       _replying = null;
@@ -2818,12 +2966,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _tooMany = false;
       _unwritten = false;
       _pictures = List.unmodifiable(pictures);
+      _marked = marked;
       _attachedFiles = List.unmodifiable(files);
       _tagging = false;
       _folderEditing = false;
     });
-    _comment.text = words;
-    widget.book.keepDraft(_tab, text: words, pictures: pictures, files: files);
+    _fill(words);
+    widget.book.keepDraft(
+      _tab,
+      text: words,
+      pictures: pictures,
+      files: files,
+      marked: marked,
+      by: this,
+    );
     _title.text = _titleHeld ?? _title.text;
     _folder.text = _folderHeld;
     // Let go, so that the task read next fills them.
@@ -3174,24 +3330,54 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   }
 
   /// [path], one of the pictures waiting for the comment, gone with its
-  /// file.
+  /// file, and with the lines of the remarks on it: the owner's words under
+  /// them stay.
   void _letPictureGo(String path) {
-    _pasted = [
-      for (final waiting in _pasted)
-        if (waiting != path) waiting,
-    ];
+    final left = MarkedWords(
+      text: _comment.text,
+      images: _pasted,
+      marked: _marked,
+    ).without(path);
+    _marked = left.marked;
+    _pasted = left.images;
+    if (left.text != _comment.text) _fill(left.text);
     deletePicture(path);
   }
 
   Future<void> _send() async {
     if (_editing != null) return _saveEdit();
+    if (_sending || _commentEmpty) return;
+    final replying = _replying;
+    // A reply to the request quotes it here: the helper quotes an entry of
+    // the feed by its name, and the request is none.
+    final request = replying?.entry == trackerRequestEntry;
+    final ref = widget.ref;
+    final quote = switch (_task) {
+      final task? when request => trackerRequestQuote(_requestBodyOf(task)),
+      _ => null,
+    };
+    await _sendOff(
+      (text, images, files) => TrackerComment(
+        ref: ref,
+        text: quote == null ? text : '$quote$text'.trimRight(),
+        images: images,
+        files: files,
+        reply: request ? null : replying,
+      ),
+    );
+  }
+
+  /// Sends what the comment field holds as the change [made] of it, the
+  /// field emptied once it went.
+  Future<void> _sendOff(
+    TrackerChange Function(String text, List<String> images, List<String> files)
+    made,
+  ) async {
     final text = _comment.text.trim();
-    final pasted = _pasted;
+    var pasted = _pasted;
+    var marked = _marked;
     final attached = _attached;
     final replying = _replying;
-    if (_sending || (text.isEmpty && pasted.isEmpty && attached.isEmpty)) {
-      return;
-    }
     // Off the field as they go: pictures pasted meanwhile wait for the next
     // comment and take nothing away while the helper copies these.
     setState(() {
@@ -3201,34 +3387,36 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       _unwritten = false;
       _filesTooLarge = const [];
       _tooManyFiles = false;
+      _marked = const [];
       _pasted = const [];
       _attached = const [];
     });
     final book = widget.book;
+    final project = widget.project;
     final tab = _tab;
     book.sendingDraft(tab, sending: true);
-    // A reply to the request quotes it here: the helper quotes an entry of
-    // the feed by its name, and the request is none.
-    final request = replying?.entry == trackerRequestEntry;
-    final went = await _change(
-      TrackerComment(
-        ref: widget.ref,
-        text: switch (_task) {
-          final task? when request =>
-            '${trackerRequestQuote(_requestBodyOf(task))}$text'.trimRight(),
-          _ => text,
-        },
-        images: pasted,
-        files: attached,
-        reply: request ? null : replying,
-      ),
-    );
+    // Sent before the frames of its remarks are drawn as the words say, it
+    // waits for them, the tab shown or not (task 647).
+    MarkRefusal? undrawn;
+    final words = MarkedWords(text: text, images: pasted, marked: marked);
+    if (book.marks case final marks? when words.isStale) {
+      final settled = await marks.settle(words);
+      for (final old in pasted) {
+        if (!settled.words.images.contains(old)) deletePicture(old);
+      }
+      pasted = settled.words.images;
+      marked = settled.words.marked;
+      undrawn = settled.refusal;
+    }
+    final went = undrawn == null && await _change(made(text, pasted, attached));
     book.sendingDraft(tab, sending: false);
     if (!mounted) {
+      if (undrawn != null) book.noteRefusal(project, undrawn);
       return _settleLeft(
         went: went,
         text: text,
         pasted: pasted,
+        marked: marked,
         attached: attached,
       );
     }
@@ -3240,12 +3428,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     setState(() {
       _sending = false;
       if (went && identical(_replying, replying)) _replying = null;
+      if (undrawn == MarkRefusal.tooLarge) {
+        _tooLarge = true;
+        _tooLargeAt = _comment.text;
+      } else if (undrawn != null) {
+        _unwritten = true;
+      }
+      if (!went) _marked = [...marked, ..._marked];
       if (!went) _pasted = [...pasted, ..._pasted];
       if (!went) _attached = [...attached, ..._attached];
       // Words typed while it went stay.
       if (went && _comment.text.trim() == text) _comment.clear();
     });
     _keepDraft();
+    if (undrawn == null) _drawMarks();
   }
 
   /// Whether the edit of entry [named] drops none of the pictures the
@@ -3363,6 +3559,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     required bool went,
     required String text,
     required List<String> pasted,
+    required List<MarkedPicture> marked,
     required List<String> attached,
   }) {
     final book = widget.book;
@@ -3379,6 +3576,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                 text: '',
                 pictures: draft.pictures,
                 files: draft.files,
+                marked: draft.marked,
               )
               .withMode(edit: draft.edit),
         );
@@ -3392,6 +3590,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           files: [...attached, ...?draft?.files],
           base: draft?.base,
           extent: draft?.extent,
+          marked: [...marked, ...?draft?.marked],
         ),
       );
     }
@@ -3489,7 +3688,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             key: _feed,
             task: task,
             project: widget.project,
-            links: widget.links,
+            links: _links,
             pictures: _sizes,
             spot: widget.book.spot(_tab),
             onSpot: (spot) => widget.book.keepSpot(_tab, spot),
@@ -3536,6 +3735,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
               }
             },
             readOnly: readOnly,
+            // Not where its field is closed: a number two items go by.
+            quoteTo: readOnly || task.item.duplicate
+                ? null
+                : () => QuotePlace(_quote),
             // The owner decides an open offer under its card (task
             // 167).
             onDecideOffer: readOnly || !_writable
@@ -3986,10 +4189,11 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     // draft, which is none.
     setState(() {
       _pictures = const [];
+      _marked = const [];
       _attachedFiles = const [];
     });
     _comment.clear();
-    widget.book.keepDraft(_tab, text: '');
+    widget.book.keepDraft(_tab, text: '', by: this);
     pictures.forEach(deletePicture);
   }
 
@@ -5094,7 +5298,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   static const _fieldsShare = 0.4;
 
   /// Opens the page a number of a field names (task 602).
-  void _openAddress(Uri address) => unawaited(widget.links.open('$address'));
+  void _openAddress(Uri address) => unawaited(_links.open('$address'));
 
   /// The field of [item]'s title, in [style], with no frame: a task's
   /// [wraps] under itself; an epic's and a release's stand in a band, one

@@ -17,7 +17,7 @@ import '../../tracker/tracker_sessions.dart' show trackerHeardLive;
 import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
-import '../block_fold.dart' show BlockFold;
+import '../block_fold.dart' show BlockFold, BlockTab;
 import '../block_menu.dart';
 import '../compact_block.dart';
 import 'agent_marks.dart';
@@ -311,6 +311,7 @@ class _TrackerWorkingBlockState extends State<TrackerWorkingBlock> {
     return BlockMenuSlot(
       button: BlockMenuButton(
         kind: CompactBlockKind.trackerWorking,
+        panel: BlockTab.of(context),
         window: widget.window,
       ),
       carried: BlockMenuSlot.carriedOf(context),

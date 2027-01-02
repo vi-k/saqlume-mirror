@@ -7,8 +7,9 @@
 //   stdin:  {"open": key, "path", "root", "place", "anchor"}  {"show": key}
 //           {"close": key}  {"reload": [keys]}  {"edit": action}  {"quit": true}
 //           {"go": key, "at"}  (a place in the page's file, `?…#…`: task 406)
+//           {"script": key, "text"}  (the remarks on the page: task 647)
 //   stdout: {"shown": key}  {"place": key, "at", "anchor"}  {"go": address}
-//           {"esc": key}
+//           {"esc": key}  {"marks": key, "said"}  (a line of that script)
 //
 // stderr carries what happened, never a page's text or address: it goes to
 // the window's journal.
@@ -83,6 +84,12 @@ const char kEscScript[] = R"((() => {
   }, true);
 })();)";
 
+// The mark the lines of the remarks' script carry on the page's console
+// (lib/window/page_marks_script.dart), and the word, before that script is
+// there, that a page has its elements.
+const QString kMarksMark = QStringLiteral("saqlume-marks:");
+const char kMarksReadyScript[] = R"(console.info('saqlume-marks:{"kind":"ready"}');)";
+
 void Say(const QJsonObject& line) {
   const QByteArray out = QJsonDocument(line).toJson(QJsonDocument::Compact) + '\n';
   fwrite(out.constData(), 1, static_cast<size_t>(out.size()), stdout);
@@ -131,6 +138,13 @@ class Page : public QWebEnginePage {
     esc.setRunsOnSubFrames(true);
     esc.setWorldId(QWebEngineScript::ApplicationWorld);
     scripts().insert(esc);
+    QWebEngineScript ready;
+    ready.setName("saqlume-marks-ready");
+    ready.setSourceCode(QString::fromUtf8(kMarksReadyScript));
+    ready.setInjectionPoint(QWebEngineScript::DocumentReady);
+    ready.setRunsOnSubFrames(false);
+    ready.setWorldId(QWebEngineScript::ApplicationWorld);
+    scripts().insert(ready);
     connect(this, &QWebEnginePage::loadStarted, this, [this] { loading_ = true; });
     connect(this, &QWebEnginePage::loadFinished, this, [this](bool) {
       loading_ = false;
@@ -205,6 +219,10 @@ class Page : public QWebEnginePage {
     if (level != InfoMessageLevel) return;
     if (message == kEscMark) {
       if (on_esc) on_esc();
+      return;
+    }
+    if (message.startsWith(kMarksMark)) {
+      Say({{"marks", key_}, {"said", message.mid(kMarksMark.size())}});
       return;
     }
     if (!message.startsWith(kPlaceMark)) return;
@@ -300,6 +318,10 @@ class Pages {
     } else if (line.contains("go")) {
       if (QWebEngineView* view = views_.value(line["go"].toString())) {
         static_cast<Page*>(view->page())->Go(line["at"].toString());
+      }
+    } else if (line.contains("script")) {
+      if (QWebEngineView* view = views_.value(line["script"].toString())) {
+        view->page()->runJavaScript(line["text"].toString(), QWebEngineScript::ApplicationWorld);
       }
     } else if (line.contains("edit")) {
       Edit(line["edit"].toString());

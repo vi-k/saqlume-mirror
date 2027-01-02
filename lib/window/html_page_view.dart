@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -8,10 +9,16 @@ import 'package:wayland_native_view/wayland_native_view.dart';
 
 import '../console/console_link.dart' show consoleLinkIsTabPage, pathExists;
 import '../console/project_files.dart' show checkoutOf;
+import '../core/platform/platform_keys.dart';
+import '../marks/mark_mode.dart';
+import '../marks/mark_place.dart';
 import '../project/folder_watcher.dart';
 import 'file_tabs.dart' show FileTabs, isPagePlace;
 import 'linux_pages.dart';
 import 'page_host.dart';
+import 'page_marks_layer.dart';
+import 'page_marks_script.dart';
+import 'page_shot.dart';
 
 /// An html file in a tab of the centre, as Safari shows it: the system's
 /// `WKWebView`, made on the native side by `HtmlPageFactory`
@@ -23,6 +30,11 @@ import 'page_host.dart';
 /// Give it a key of its [path]: an [AppKitView] makes its native view again
 /// only for another view type, not for other parameters, and without the key
 /// the tab of B.html would go on showing A.html.
+///
+/// Where remarks have a place to go ([marks]), they are written on the
+/// elements of the page ([PageMarksLayer], the owner's task 647): it is then
+/// given its [tab], the window's [pages] and the tab's [mode] too. Escape
+/// closes one thing at a time: the field, the mode, the tab.
 class HtmlPageView extends StatefulWidget {
   const HtmlPageView({
     super.key,
@@ -32,7 +44,18 @@ class HtmlPageView extends StatefulWidget {
     this.anchor,
     this.onDismiss,
     this.exists = pathExists,
-  });
+    this.pages,
+    this.mode,
+    this.marks,
+  }) : assert(
+         marks == null || tab != null && pages != null && mode != null,
+         'remarks need the page, its tab and their mode',
+       );
+
+  /// What the remarks reach the page by; their mode, and where they go.
+  final HtmlPages? pages;
+  final MarkMode? mode;
+  final MarkPlace? marks;
 
   /// The view type the native side makes pages under.
   static const viewType = 'saqlume/html-page';
@@ -95,7 +118,17 @@ class _HtmlPageViewState extends State<HtmlPageView> {
     super.dispose();
   }
 
+  MarkMode? get _mode => widget.marks == null ? null : widget.mode;
+
+  /// The press of Escape that turned the remarks off, held on, closes no
+  /// tab.
+  KeyEventResult _marksKey(FocusNode node, KeyEvent event) =>
+      pageMarksKey(event, _mode, widget.path) ?? KeyEventResult.ignored;
+
   KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (_marksKey(node, event) == KeyEventResult.handled) {
+      return KeyEventResult.handled;
+    }
     final dismiss = widget.onDismiss;
     if (event is! KeyDownEvent ||
         event.logicalKey != LogicalKeyboardKey.escape ||
@@ -112,36 +145,65 @@ class _HtmlPageViewState extends State<HtmlPageView> {
 
   @override
   Widget build(BuildContext context) {
-    if (defaultTargetPlatform == TargetPlatform.linux) {
-      return LinuxPageView(
-        pageKey: widget.tab ?? htmlTabKey('', widget.path),
-        arguments: HtmlPageView.arguments(
-          widget.path,
-          place: widget.place,
-          anchor: widget.anchor,
-          exists: widget.exists,
-        ),
-        onDismiss: widget.onDismiss,
-      );
-    }
-    return _macPage();
+    final linux = defaultTargetPlatform == TargetPlatform.linux;
+    final page = linux ? _linuxPage() : _macPage();
+    final marks = widget.marks;
+    final shown = marks == null
+        ? page
+        : PageMarksLayer(
+            path: widget.path,
+            tab: widget.tab!,
+            pages: widget.pages!,
+            mode: widget.mode!,
+            marks: marks,
+            keys: _keys,
+            child: page,
+          );
+    // Over the page and the field of a remark both: its keys come up here.
+    return linux
+        ? Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _marksKey,
+            child: shown,
+          )
+        : Focus(
+            focusNode: _keys,
+            autofocus: true,
+            onKeyEvent: _key,
+            child: shown,
+          );
   }
 
-  Widget _macPage() => Focus(
-    focusNode: _keys,
-    autofocus: true,
-    onKeyEvent: _key,
-    child: AppKitView(
-      viewType: HtmlPageView.viewType,
-      creationParams: HtmlPageView.arguments(
+  Widget _linuxPage() {
+    return LinuxPageView(
+      pageKey: widget.tab ?? htmlTabKey('', widget.path),
+      arguments: HtmlPageView.arguments(
         widget.path,
-        tab: widget.tab,
         place: widget.place,
         anchor: widget.anchor,
         exists: widget.exists,
       ),
-      creationParamsCodec: const StandardMessageCodec(),
+      keys: _keys,
+      marked: widget.marks != null,
+      onDismiss: switch (_mode) {
+        null => widget.onDismiss,
+        final mode =>
+          () => mode.on ? pageMarksEsc(mode) : widget.onDismiss?.call(),
+      },
+    );
+  }
+
+  Widget _macPage() => AppKitView(
+    viewType: HtmlPageView.viewType,
+    creationParams: HtmlPageView.arguments(
+      widget.path,
+      tab: widget.tab,
+      place: widget.place,
+      anchor: widget.anchor,
+      exists: widget.exists,
     ),
+    creationParamsCodec: const StandardMessageCodec(),
   );
 }
 
@@ -162,7 +224,16 @@ class LinuxPageView extends StatefulWidget {
     required this.arguments,
     this.onDismiss,
     this.pages,
+    this.keys,
+    this.marked = false,
   });
+
+  /// The page's focus; its own where none is given.
+  final FocusNode? keys;
+
+  /// Whether the page takes remarks (task 647): the key that turns them on
+  /// stays in Flutter.
+  final bool marked;
 
   /// The page's key ([htmlTabKey]).
   final String pageKey;
@@ -191,7 +262,9 @@ class LinuxPageView extends StatefulWidget {
 class _LinuxPageViewState extends State<LinuxPageView> {
   LinuxPages get _pages => widget.pages ?? LinuxPages.shared;
 
-  final _keys = FocusNode(debugLabel: 'html-page');
+  FocusNode? _own;
+  FocusNode get _keys =>
+      widget.keys ?? (_own ??= FocusNode(debugLabel: 'html-page'));
 
   /// The compositor the page was shown on; the texture shows while it is
   /// the one running.
@@ -216,7 +289,7 @@ class _LinuxPageViewState extends State<LinuxPageView> {
   void dispose() {
     _pages.controller.removeListener(_runChanged);
     _pages.hide(widget.pageKey);
-    _keys.dispose();
+    _own?.dispose();
     super.dispose();
   }
 
@@ -287,7 +360,8 @@ class _LinuxPageViewState extends State<LinuxPageView> {
             focusNode: _keys,
             autofocus: true,
             keyFilter: (event) =>
-                !LinuxPageView.isWindowKey(event, HardwareKeyboard.instance),
+                !LinuxPageView.isWindowKey(event, HardwareKeyboard.instance) &&
+                !(widget.marked && isQuoteKey(event)),
           ),
           // Covered rather than see-through: a texture not painted gets no
           // frame, and the frame is what the page waits for to show.
@@ -414,8 +488,44 @@ class HtmlPages {
           anchor != null && isPagePlace(anchor) ? anchor : null,
         );
       },
+      marks: (key, line) {
+        if (PageMarksSaid.of(line, _marksToken) case final said?) {
+          _marks.add((key, said));
+        }
+      },
     ));
   }
+
+  /// What the scripts of the remarks say, by the key of their page's tab
+  /// (task 647).
+  final _marks = StreamController<(String, PageMarksSaid)>.broadcast();
+
+  /// The word the window's own script is known by among what a page says.
+  late final _marksToken = [
+    for (var i = 0; i < 4; i++)
+      math.Random.secure().nextInt(1 << 32).toRadixString(16),
+  ].join();
+
+  /// What the script of the remarks says in the page of [key].
+  Stream<PageMarksSaid> marksOf(String key) =>
+      _marks.stream.where((heard) => heard.$1 == key).map((heard) => heard.$2);
+
+  /// The script that puts [marks] on a page.
+  String marksScript(PageMarks marks) =>
+      pageMarksScript(marks, token: _marksToken, colour: pageMarkColour);
+
+  /// Runs [script] in the page of [key], when it lives.
+  void run(String key, String script) => _host.run(key, script);
+
+  /// The page of [key], shown, has the keys.
+  void takeKeys(String key) => _host.takeKeys(key);
+
+  /// A picture of the element chosen in the page of [key] ([shootPage]).
+  Future<PageShot?> shootMarked(String key) => shootPage((
+    run: (script) => _host.run(key, script),
+    shoot: () => _host.shoot(key),
+    said: marksOf(key),
+  ));
 
   /// A press of a mouse button in a page at [position] in the window: Flutter
   /// hears it as a press there, which it never does from the page itself, and
@@ -451,6 +561,7 @@ class HtmlPages {
   /// Stops hearing the native side and watching the folders.
   void dispose() {
     _host.stop();
+    unawaited(_marks.close());
     for (final watch in _watches.values) {
       unawaited(watch.cancel());
     }

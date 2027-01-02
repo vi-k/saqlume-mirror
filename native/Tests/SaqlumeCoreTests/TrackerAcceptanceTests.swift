@@ -258,6 +258,8 @@ final class TrackerAcceptanceTests: XCTestCase {
         XCTAssertNil(parse("пример для документации:\n```\naccept\n```"))
         XCTAssertNil(parse("~~~\nпринимаю\n~~~\nглянь"))
         XCTAssertEqual(parse("```\nкод\n```\nтребования принимаю"), accepted())
+        XCTAssertNil(parse("````\n```\nтребования принимаю\n```\n````"))
+        XCTAssertEqual(parse("```код```\nтребования принимаю"), accepted())
         XCTAssertFalse(TrackerAcceptance.continues("```swift\nif skip {\n    continue\n}\n```", language: .en))
         XCTAssertEqual(
             parse(

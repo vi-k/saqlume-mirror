@@ -883,6 +883,8 @@ extension LiveHelperDaemon {
                 return .object(fields)
             }),
             "deferred": .number(Double(listed.items.count - planned.count)),
+            // On what a session defers a task and puts it back (task 665).
+            "deferring": .string(shared.settings().deferPolicy.asked),
             "notes": listed.notes.map(JSONValue.string) ?? .null,
             // The routines apart from the tasks (task 426): the live ones,
             // and how many the archive keeps.
@@ -2159,6 +2161,8 @@ extension LiveHelperDaemon {
             // The window types nothing of a move: the helper tells the
             // holder and the leads of both epics (task 106).
             tellTrackerMove(of: number, before: before, after: index)
+        case .setStatus(let number, .deferred, _, _):
+            tellTheLead(ofDeferred: number, before: before, after: index, typing: typing)
         case let .comment(number, text, _, _, _, _), let .reply(number, text, _, _, _, _, _, _, _):
             if index != before, index.item(number)?.isEpic == true {
                 let workflow = trackerWorkflow(project: index.project)
@@ -2334,6 +2338,23 @@ extension LiveHelperDaemon {
                 "Saqlume: the owner deleted the session that held task \(now.number) \"\(now.title)\": \(state).",
                 process: lead.process, about: now.number)
         }
+    }
+
+    /// Tells the live lead of an epic that the owner deferred task [number]
+    /// of it another live session held: the holder heard it as any verdict,
+    /// and the lead counts on the task no more (task 665). With no live
+    /// holder the note of the change went to the lead (`trackerRecipient`).
+    func tellTheLead(
+        ofDeferred number: Int, before: TrackerIndex, after: TrackerIndex, typing: LeaseHolder?
+    ) {
+        guard let was = before.item(number), was.status != .deferred, let now = after.item(number),
+              now.status == .deferred, let epic = was.epic,
+              let holder = trackerRecipient(of: number, in: before, typing: typing),
+              let lead = trackerRecipient(of: epic, in: after, typing: typing), lead.holder != holder.holder
+        else { return }
+        tellTracker(
+            lead.holder, "Saqlume: the owner deferred task \(number) \"\(now.title)\".", process: lead.process,
+            about: number)
     }
 
     /// Tells the live holders of the tasks of epic [number], which the owner
@@ -2582,8 +2603,10 @@ extension LiveHelperDaemon {
             .acceptStage(
                 number: number, stage: stage, since: since, composition: composition,
                 workflow: trackerWorkflow(project: project), skip: skip)
-        case let .returnToStage(number, stage, text, nil):
-            .returnToStage(number: number, stage: stage, text: text, workflow: trackerWorkflow(project: project))
+        case let .returnToStage(number, stage, text, images, files, nil):
+            .returnToStage(
+                number: number, stage: stage, text: text, images: images, files: files,
+                workflow: trackerWorkflow(project: project))
         case let .lineComments(number, packet, returning, starts, nil, to):
             .lineComments(
                 number: number, packet: packet, returning: returning, starts: starts,

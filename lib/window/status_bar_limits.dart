@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../app/formatting.dart';
 import '../app/localized_app.dart' show saqlumeDarkTheme, saqlumeTheme;
 import '../core/model/agent_session.dart';
+import '../core/model/limit_pace.dart';
 import '../core/model/rate_limits.dart';
 import '../core/model/window_values.dart';
 import '../l10n/app_localizations.dart';
@@ -16,6 +17,7 @@ import '../panel/card_beside.dart' show cardMargin, cardWidth;
 import '../panel/hover_card.dart'
     show HoverCardSurface, cardLabelColour, cardQuietColour, sentenceAround;
 import '../shared/charts/metric_chart.dart';
+import '../shared/shorter_beside.dart';
 import '../shared/sign_beside.dart';
 import '../shared/whole_commands.dart' show CopiedAsWritten;
 import '../shared/window_measure.dart' show measuredTheme;
@@ -72,8 +74,8 @@ bool limitsFaded(
 
 /// The first moment after [now] at which the bar says other things of
 /// [inSight], the logins [limitsInSight] gave at [now], with no new numbers:
-/// a login's item fades ([limitsFaded]) or leaves ([limitsKeptFor]), or one
-/// of its windows resets. None when nothing in sight changes with the clock.
+/// a login's item fades ([limitsFaded]) or leaves ([limitsKeptFor]), one of
+/// its windows resets, or a forecast of one is past ([LimitPace]). None when nothing in sight changes with the clock.
 DateTime? limitsNextChange(
   List<LoginRateLimits> inSight,
   DateTime now, [
@@ -93,6 +95,12 @@ DateTime? limitsNextChange(
     consider(login.checkedAt.add(limitsKeptFor(values) + tick));
     for (final (_, window) in _running(login, now)) {
       if (window.resetsAt case final reset?) consider(reset.add(resetGrace));
+    }
+    for (final (pace, reset) in _paces(login, now, values)) {
+      consider(switch (pace) {
+        LimitRunsOut(:final goesAt) => goesAt,
+        LimitLasts() => reset,
+      });
     }
     if (login.polled case final polled?) {
       consider(polled.at.add(limitsFreshFor(values) + tick));
@@ -159,13 +167,89 @@ List<ModelLimit> _models(
     if (_stands(model.limit, now)) model,
 ];
 
+/// The pace of [login]'s window of [kind] at [now]; none on numbers that
+/// stand faded.
+LimitPace? _paceOf(
+  LoginRateLimits login,
+  RateLimitWindowKind kind,
+  RateLimitWindow window,
+  DateTime now,
+  WindowValues values,
+) => limitsFaded(login, now, values)
+    ? null
+    : limitPace(window, kind, readAt: login.checkedAt, now: now);
+
+/// The pace of a [model]'s own week at [now], by the poll that said it.
+LimitPace? _paceOfModel(
+  LoginRateLimits login,
+  ModelLimit model,
+  DateTime now,
+) => switch (login.polled) {
+  final polled? => limitPace(
+    model.limit,
+    RateLimitWindowKind.sevenDay,
+    readAt: polled.at,
+    now: now,
+  ),
+  null => null,
+};
+
+/// Every pace [login]'s card says at [now], with the reset of its window.
+List<(LimitPace, DateTime)> _paces(
+  LoginRateLimits login,
+  DateTime now,
+  WindowValues values,
+) => [
+  for (final (kind, window) in _running(login, now))
+    if ((_paceOf(login, kind, window, now, values), window.resetsAt) case (
+      final pace?,
+      final reset?,
+    ))
+      (pace, reset),
+  for (final model in _models(login, now, values))
+    if ((_paceOfModel(login, model, now), model.limit.resetsAt) case (
+      final pace?,
+      final reset?,
+    ))
+      (pace, reset),
+];
+
+/// The one limit of [login] whose end the bar itself says: of those used
+/// from 75% that run out before their reset, the one that does so first. The
+/// bar says no other: under 75% a week worked on weekdays alone would often
+/// read as running out.
+RateLimitWindow? _soonestOut(
+  LoginRateLimits login,
+  DateTime now,
+  WindowValues values,
+) {
+  (RateLimitWindow, DateTime)? soonest;
+  void consider(RateLimitWindow window, LimitPace? pace) {
+    if (pace is! LimitRunsOut || window.usedPercentage.round() < 75) return;
+    if (soonest case (_, final at) when !pace.at.isBefore(at)) return;
+    soonest = (window, pace.at);
+  }
+
+  for (final (kind, window) in _running(login, now)) {
+    consider(window, _paceOf(login, kind, window, now, values));
+  }
+  for (final model in _models(login, now, values)) {
+    consider(model.limit, _paceOfModel(login, model, now));
+  }
+  return soonest?.$1;
+}
+
 /// How much of the Claude subscription's limits one login has used, an item
 /// of the right end of the window's status bar ([WindowStatusBar]), one for
 /// each login in sight ([limitsInSight]): Claude's spark, the login's alias,
 /// «название аккаунта сразу после значка claude» (the owner, 2026-12-08),
 /// then `5ч 32% · 7д 57%`, each number in its own colour ([limitColour]), and
 /// a model's own limit from 75%, `Fable 82%` («И в полосе, когда он от 75%»,
-/// the owner, 2026-12-22, task 385).
+/// the owner, 2026-12-22, task 385), and after the limit that runs out first
+/// when it does, `7д 80%, до ~пт` ([_soonestOut], task 648), while [pace]:
+/// «с возможностью выключить в строке для тех, у кого места мало» (the
+/// owner, 2027-01-02). In a bar too narrow the forecasts go before any limit
+/// does ([StatusBarRow]).
 /// Its numbers older than [limitsFreshFor], the spark and the words alike
 /// stand faded ([limitsFaded]). The owner's choices of 2026-12-03: the
 /// resets on hover, and a press that opens nothing.
@@ -186,6 +270,7 @@ final class StatusBarLimits extends StatelessWidget {
     required this.login,
     required this.now,
     this.vendor = AgentVendor.claude,
+    this.pace = true,
   });
 
   /// The login the item says, with a window still running at [now].
@@ -194,11 +279,20 @@ final class StatusBarLimits extends StatelessWidget {
   /// Whose subscription the limits are: Claude's, a login each, or codex's.
   final AgentVendor vendor;
 
+  /// Whether the item itself says when a limit runs out; its card does
+  /// either way.
+  final bool pace;
+
   /// When the windows are read: one whose reset is not after it is over.
   final DateTime now;
 
   /// The side of the bar's type, the session line's.
   static const _size = 11.0;
+
+  /// The widest its card grows: two windows side by side, each with its
+  /// forecast whole, «к сбросу будет занято ~84%». Wider than a card of the
+  /// panel, as over the bar there is the whole window.
+  static const _cardWidth = 440.0;
 
   @override
   Widget build(BuildContext context) {
@@ -211,6 +305,7 @@ final class StatusBarLimits extends StatelessWidget {
     final scale = VendorMark.scaleBeside(_size);
     final values = WindowValues.of(context);
     final facts = _facts(words, values);
+    final out = pace ? _soonestOut(login, now, values) : null;
     final row = Row(
       key: ValueKey(
         vendor == AgentVendor.claude
@@ -232,29 +327,22 @@ final class StatusBarLimits extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 3),
-        // At its own width, as every item of the right end stands.
-        Text.rich(
-          TextSpan(
-            children: [
-              if (vendor == AgentVendor.claude)
-                TextSpan(text: '${facts.account} '),
-              for (final (index, (kind, window)) in _running(
-                login,
-                now,
-              ).indexed) ...[
-                if (index > 0) TextSpan(text: ' · ', style: quiet),
-                _reading(theme, quiet, _windowName(words, kind), window),
-              ],
-              for (final model in _models(login, now, values))
-                if (model.limit.usedPercentage.round() >= 75) ...[
-                  TextSpan(text: ' · ', style: quiet),
-                  _reading(theme, quiet, model.name, model.limit),
-                ],
-            ],
+        // At its own width, as every item of the right end stands; without
+        // the forecast where the bar has no room for it.
+        Flexible(
+          child: ShorterBeside(
+            shorter: out == null
+                ? null
+                : _numbers(words, theme, quiet, facts.account, values),
+            child: _numbers(
+              words,
+              theme,
+              quiet,
+              facts.account,
+              values,
+              out: out,
+            ),
           ),
-          style: quiet,
-          maxLines: 1,
-          softWrap: false,
         ),
       ],
     );
@@ -265,11 +353,69 @@ final class StatusBarLimits extends StatelessWidget {
       tooltip: _said(words, facts),
       child: StatusBarCard(
         cardKey: const ValueKey('status-bar-limits-card'),
+        maxWidth: _cardWidth,
         card: (_) => _LimitsFacts(facts),
         child: limitsFaded(login, now, values)
             ? Opacity(opacity: limitsFadedOpacity, child: row)
             : row,
       ),
+    );
+  }
+
+  /// The login's alias and its numbers, [out]'s with when it runs out.
+  Widget _numbers(
+    AppLocalizations words,
+    ThemeData theme,
+    TextStyle quiet,
+    String? account,
+    WindowValues values, {
+    RateLimitWindow? out,
+  }) {
+    List<TextSpan> number(
+      String name,
+      RateLimitWindow window,
+      LimitPace? pace,
+    ) => [
+      _reading(theme, quiet, name, window),
+      if (pace is LimitRunsOut && identical(window, out))
+        TextSpan(
+          text: words.limitBarRunsOut(
+            pace.byDay
+                ? formatWeekday(words, pace.named)
+                : formatClockTime(words, pace.named),
+          ),
+          style: quiet,
+        ),
+    ];
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (vendor == AgentVendor.claude) TextSpan(text: '$account '),
+          for (final (index, (kind, window)) in _running(
+            login,
+            now,
+          ).indexed) ...[
+            if (index > 0) TextSpan(text: ' · ', style: quiet),
+            ...number(
+              _windowName(words, kind),
+              window,
+              _paceOf(login, kind, window, now, values),
+            ),
+          ],
+          for (final model in _models(login, now, values))
+            if (model.limit.usedPercentage.round() >= 75) ...[
+              TextSpan(text: ' · ', style: quiet),
+              ...number(
+                model.name,
+                model.limit,
+                _paceOfModel(login, model, now),
+              ),
+            ],
+        ],
+      ),
+      style: quiet,
+      maxLines: 1,
+      softWrap: false,
     );
   }
 
@@ -282,11 +428,21 @@ final class StatusBarLimits extends StatelessWidget {
     vendor: vendorLabel(words, vendor),
     windows: [
       for (final (kind, window) in _running(login, now))
-        _cardWindow(words, _windowName(words, kind), window),
+        _cardWindow(
+          words,
+          _windowName(words, kind),
+          window,
+          _paceOf(login, kind, window, now, values),
+        ),
     ],
     models: [
       for (final model in _models(login, now, values))
-        _cardWindow(words, model.name, model.limit),
+        _cardWindow(
+          words,
+          model.name,
+          model.limit,
+          _paceOfModel(login, model, now),
+        ),
     ],
     credits: [
       if (_polled(login, now, values) case final polled?) ...[
@@ -303,6 +459,7 @@ final class StatusBarLimits extends StatelessWidget {
     AppLocalizations words,
     String name,
     RateLimitWindow window,
+    LimitPace? pace,
   ) => (
     used: words.limitCardUsed(name, formatWholePercent(window.usedPercentage)),
     percent: window.usedPercentage.roundToDouble(),
@@ -312,7 +469,21 @@ final class StatusBarLimits extends StatelessWidget {
       ),
       null => words.limitCardNotBegun,
     },
+    pace: switch (pace) {
+      LimitRunsOut() => words.limitCardRunsOut(_nearly(words, pace)),
+      LimitLasts(:final percent) => words.limitCardLasts(
+        formatWholePercent(percent.toDouble()),
+      ),
+      null => null,
+    },
   );
+
+  /// When a limit runs out by [pace], as near as the forecast is: five
+  /// hours by the clock; a week by its day, in the card «сегодня», «завтра»
+  /// or «1 янв.».
+  String _nearly(AppLocalizations words, LimitRunsOut pace) => pace.byDay
+      ? formatDayAhead(words, pace.named, now: now)
+      : formatClockTime(words, pace.named);
 
   /// «12.40 $», the ISO code for a currency whose sign is not one of the
   /// three; «250» for credits counted by the piece.
@@ -339,6 +510,9 @@ final class StatusBarLimits extends StatelessWidget {
     for (final window in [...login.windows, ...login.models]) ...[
       window.used,
       window.resets,
+      // «~» is not read aloud.
+      if (window.pace case final pace?)
+        pace.replaceFirst('~', '${words.limitAbout} '),
     ],
     ...login.credits,
     login.changed,
@@ -383,8 +557,14 @@ final class StatusBarLimits extends StatelessWidget {
 }
 
 /// A window's words in the card of [StatusBarLimits]: how much of it is
-/// used, the whole percent the bar shows, and when it resets.
-typedef _CardWindow = ({String used, double percent, String resets});
+/// used, the whole percent the bar shows, when it resets, and where it goes
+/// at the pace so far ([LimitPace]).
+typedef _CardWindow = ({
+  String used,
+  double percent,
+  String resets,
+  String? pace,
+});
 
 /// The login's words in the card of [StatusBarLimits]: its word, c1 or the
 /// shared login's, none for codex's one account, whose program's name
@@ -413,6 +593,7 @@ final class StatusBarCard extends StatefulWidget {
     super.key,
     required this.card,
     required this.cardKey,
+    this.maxWidth = cardWidth,
     required this.child,
   });
 
@@ -421,6 +602,9 @@ final class StatusBarCard extends StatefulWidget {
 
   /// The card's own key, for the tests to find it by.
   final Key cardKey;
+
+  /// The widest the card grows for what it says.
+  final double maxWidth;
 
   /// The item.
   final Widget child;
@@ -544,7 +728,7 @@ final class _StatusBarCardState extends State<StatusBarCard> {
     return Theme(
       data: panel,
       child: CustomSingleChildLayout(
-        delegate: _OverItem(at),
+        delegate: _OverItem(at, widget.maxWidth),
         child: MouseRegion(
           key: widget.cardKey,
           onEnter: (_) => _enterCard(),
@@ -559,12 +743,13 @@ final class _StatusBarCardState extends State<StatusBarCard> {
 }
 
 /// Lays the card out over [item], its middle over the item's, as wide as
-/// what it says up to a card of the panel, and kept inside the window; under
+/// what it says up to [maxWidth], and kept inside the window; under
 /// the item where there is no room above.
 final class _OverItem extends SingleChildLayoutDelegate {
-  const _OverItem(this.item);
+  const _OverItem(this.item, this.maxWidth);
 
   final Rect item;
+  final double maxWidth;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
@@ -572,7 +757,7 @@ final class _OverItem extends SingleChildLayoutDelegate {
     return BoxConstraints(
       maxWidth: math.max(
         0.0,
-        math.min(cardWidth, window.width - 2 * cardMargin),
+        math.min(maxWidth, window.width - 2 * cardMargin),
       ),
       maxHeight: math.max(0.0, window.height - 2 * cardMargin),
     );
@@ -597,7 +782,8 @@ final class _OverItem extends SingleChildLayoutDelegate {
   }
 
   @override
-  bool shouldRelayout(_OverItem oldDelegate) => item != oldDelegate.item;
+  bool shouldRelayout(_OverItem oldDelegate) =>
+      item != oldDelegate.item || maxWidth != oldDelegate.maxWidth;
 }
 
 /// What the card of [StatusBarLimits] says, in a column: «тултип сделай
@@ -605,8 +791,8 @@ final class _OverItem extends SingleChildLayoutDelegate {
 /// в одной строке» and «c1 замени на "аккаунт c1" как в карточке агентов»
 /// (the owner, 2026-12-04). The login's account as the card of an agent says
 /// it, the login in the cards' yellow; its windows side by side, each number
-/// over its reset and in the bar's colour from 75 ([limitColour]), the
-/// card's own words under it; each model's own limit and the credits, a line
+/// over its reset and its forecast and in the bar's colour from 75
+/// ([limitColour]), the card's own words under it; each model's own limit and the credits, a line
 /// each; then when its numbers were checked. The resets and
 /// the change in the card's quiet colour.
 final class _LimitsFacts extends StatelessWidget {
@@ -658,11 +844,18 @@ final class _LimitsFacts extends StatelessWidget {
                   cell(column, Text(window.resets, style: quiet)),
               ],
             ),
+            if (login.windows.any((window) => window.pace != null))
+              TableRow(
+                children: [
+                  for (final (column, window) in login.windows.indexed)
+                    cell(column, Text(window.pace ?? '', style: quiet)),
+                ],
+              ),
           ],
         ),
         // A line each and not a third column, which would break the resets
         // over two lines in a card of the panel's width.
-        for (final model in login.models)
+        for (final model in login.models) ...[
           Text.rich(
             TextSpan(
               children: [
@@ -672,6 +865,8 @@ final class _LimitsFacts extends StatelessWidget {
             ),
             style: body,
           ),
+          if (model.pace case final pace?) Text(pace, style: quiet),
+        ],
         for (final credits in login.credits) Text(credits, style: body),
         Text(login.changed, style: quiet),
       ],

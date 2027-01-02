@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/shared/shorter_beside.dart';
 import 'package:saqlume/window/status_bar_row.dart';
 
 /// Paints nothing, and counts its paints into [painted] under [name].
@@ -120,6 +121,55 @@ void main() {
       expect(standing(tester), ['chip', 'heat']);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  /// Task 648: a limit's forecast takes no other limit's place.
+  testWidgets('before a login leaves, each gives up what it can do without', (
+    tester,
+  ) async {
+    Future<void> give(double spare) => tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            // Two thirds of it are the items', the gap among it.
+            width: (StatusBarRow.gap + spare) * 3 / 2,
+            height: 20,
+            child: StatusBarRow(
+              line: box('line', null),
+              items: [
+                for (final name in ['c1', 'c2'])
+                  (
+                    child: ShorterBeside(
+                      shorter: box('$name short', 40),
+                      child: box('$name whole', 60),
+                    ),
+                    leave: StatusBarLeave.first,
+                  ),
+                (child: box('c3', 30), leave: StatusBarLeave.first),
+              ],
+              dot: () => const SizedBox(width: 4, height: 2),
+            ),
+          ),
+        ),
+      ),
+    );
+    painted.clear();
+    await give(60 + 4 + 60 + 4 + 30);
+    expect(painted, {'line', 'c1 whole', 'c2 whole', 'c3'});
+    painted.clear();
+    await give(60 + 4 + 60 + 4 + 30 - 1);
+    expect(painted, {'line', 'c1 short', 'c2 short', 'c3'});
+    expect(at(tester, 'c3').left - at(tester, 'c2 short').right, 4);
+    painted.clear();
+    await give(40 + 4 + 40 + 4 + 30 - 1);
+    expect(painted, {'line', 'c1 short', 'c2 short'});
+    // Wide again, the whole words are back.
+    painted.clear();
+    await give(60 + 4 + 60 + 4 + 30);
+    expect(painted, {'line', 'c1 whole', 'c2 whole', 'c3'});
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a login that fits does not stand past one that does not', (

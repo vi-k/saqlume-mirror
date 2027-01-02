@@ -9,6 +9,7 @@ import '../core/model/helper_numbers.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
 import '../markdown/md_text.dart' show mdColumns;
+import '../marks/marked_words.dart';
 import '../panel/blocks/section_colours.dart' show SectionHue, sectionHueColour;
 import '../shared/whole_commands.dart' show wholeCommands;
 import 'tracker_book.dart';
@@ -414,6 +415,9 @@ String trackerRefusalSaid(
   Object error, {
   bool answering = false,
 }) => switch (error) {
+  // The frames of a comment's remarks, its tab gone as they were drawn.
+  MarkRefusal.tooLarge when words != null => words.trackerImageTooLarge,
+  MarkRefusal() when words != null => words.pictureUnwritten,
   HelperProtocolException(code: 'tracker_offers_open') when words != null =>
     words.trackerOffersOpenRefused,
   // An acceptance a question holds, and an answer come too late (task

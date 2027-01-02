@@ -131,6 +131,19 @@ Map<String, Object?> tabMemoryJson(TabMemory memory) => {
 PanelTab? panelTabNamed(Object? name) =>
     name == 'todo' ? PanelTab.tracker : enumFromWireName(name, PanelTab.values);
 
+/// What a panel is called in what the window writes: a tab by its name, the
+/// left side, null, by `left`.
+String panelId(PanelTab? panel) => panel?.name ?? _leftId;
+
+const _leftId = 'left';
+
+/// The panel [panelId] calls [id]; null for one this build does not know.
+({PanelTab? panel})? panelOfId(Object? id) {
+  if (id == _leftId) return (panel: null);
+  final tab = panelTabNamed(id);
+  return tab == null ? null : (panel: tab);
+}
+
 /// The stored memory of the right panel; null for a tab this build does not
 /// know.
 TabMemory? tabMemoryFromJson(Object? value) {

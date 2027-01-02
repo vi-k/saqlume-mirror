@@ -2553,7 +2553,7 @@ void main() {
               note: (_) {},
               beep: () {},
             )
-            ..tab = (path, {line, at}) {
+            ..tab = (path, {line, at, from}) {
               tabbed.add(path);
               return true;
             };
@@ -2910,7 +2910,7 @@ void main() {
       File('$dir/docs/notes.md').createSync(recursive: true);
       File('$dir/notes.md').createSync(recursive: true);
       final lines = <(String, int?)>[];
-      fileLinks.tab = (path, {line, at}) {
+      fileLinks.tab = (path, {line, at, from}) {
         lines.add((path, line));
         return true;
       };
@@ -3075,7 +3075,7 @@ void main() {
                 return findInProjectNow(root, tail);
               },
             )
-            ..tab = (path, {line, at}) {
+            ..tab = (path, {line, at, from}) {
               tabbed.add(path);
               return true;
             }
@@ -3144,7 +3144,7 @@ void main() {
               beep: () {},
               find: (root, tail) async => findInProjectNow(root, tail),
             )
-            ..tab = (path, {line, at}) {
+            ..tab = (path, {line, at, from}) {
               tabbed.add(path);
               return true;
             };
@@ -3211,7 +3211,7 @@ void main() {
                 return findInProjectNow(root, tail);
               },
             )
-            ..tab = (path, {line, at}) {
+            ..tab = (path, {line, at, from}) {
               tabbed.add(path);
               return true;
             };

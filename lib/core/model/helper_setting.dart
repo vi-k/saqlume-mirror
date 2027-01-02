@@ -99,6 +99,12 @@ final class HelperSetting<T extends Object> {
     (settings, value) => settings.copyWith(agentCapturePolicy: value),
   );
 
+  static final deferTasks = HelperSetting<TrackerDeferPolicy>._(
+    'agents.defer_tasks',
+    _name,
+    (settings, value) => settings.copyWith(deferPolicy: value),
+  );
+
   static final monitoring = HelperSetting<bool>._(
     'agents.watch',
     _itself,

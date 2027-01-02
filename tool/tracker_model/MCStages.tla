@@ -1,5 +1,5 @@
 ------------------------------ MODULE MCStages ------------------------------
-\* actions: Accept AgentUndefer Close Defer DoneBegin DoneEnd Drop GiveUp HandOver LetGoEpic Mode NamingWords NamingWordsEpic NamingWordsGate Release ReturnTo Retype SayBack See SetStageBegin SetStageEnd TakeTask Undefer Words WordsEpic WordsGate
+\* actions: Accept AgentDefer AgentUndefer Close Defer DoneBegin DoneEnd Drop GiveUp HandOver LetGoEpic Mode NamingWords NamingWordsEpic NamingWordsGate Release ReturnTo Retype SayBack See SetStageBegin SetStageEnd TakeTask Undefer Words WordsEpic WordsGate
 (* A small world for TLC: sessions A and B, the epic E with its task T and *)
 (* the task L outside epics. The cycle is s1..s4: s1 and s2 are optional   *)
 (* gates, s1 one that holds only once entered (the trial, task 121), s3 a  *)
@@ -40,7 +40,9 @@ MCGone == "s2"
 (* features it checks (Typing, Naming, Deferring); the two whole worlds of *)
 (* T have every feature on the cycle without the flat s3. The owner's      *)
 (* order to put a task back waits (OrderWaits) in stages_l and             *)
-(* stages_t_back alone. README.md, "World and its cuts", says which world  *)
+(* stages_t_back alone. A session defers and puts back on its own decision *)
+(* (DeferPolicy) in stages_t_trial, in the rest on the owner's words (task  *)
+(* 665). README.md, "World and its cuts", says which world  *)
 (* checks what.                                                            *)
 (* An optional gate before the last stage: the owner's word at it, the     *)
 (* type taking it out.                                                      *)

@@ -417,7 +417,7 @@ final class RuntimeRequestRouterTests: XCTestCase {
             "recommended": .array([.number(3), .number(1)]),
             "drafts": .array([.number(2)]),
         ])
-        guard case let .setSummary(_, _, suggestions, recommended, drafts, _, _, _) = request else {
+        guard case let .setSummary(_, _, suggestions, recommended, drafts, _, _, _, _) = request else {
             return XCTFail("not a summary: \(request)")
         }
         XCTAssertEqual(suggestions, ["run the checks", "show it", "merge it"])
@@ -436,6 +436,13 @@ final class RuntimeRequestRouterTests: XCTestCase {
         XCTAssertEqual(request, .setSummary(
             overall: nil, now: nil, suggestions: nil,
             waiting: SessionWaitWord(whom: "own", what: "сборка", overdueIn: "30m"), knowsWaiting: true))
+        let limited = try HelperRouteRequest.decode(kind: .setSummary, payload: [
+            "waiting": .object(["for": .string("limit"), "what": .string("перевод")]), "knows_waiting": .bool(true),
+            "knows_limit_waiting": .bool(true),
+        ])
+        XCTAssertEqual(limited, .setSummary(
+            overall: nil, now: nil, suggestions: nil, waiting: SessionWaitWord(whom: "limit", what: "перевод"),
+            knowsWaiting: true, knowsLimitWait: true))
         for payload: [String: JSONValue] in [
             ["knows_waiting": .bool(true)], ["waiting": .string("own")],
             ["waiting": .object(wait.merging(["mood": .string("calm")]) { $1 })],

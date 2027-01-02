@@ -180,7 +180,7 @@ void main() {
     >
     drawWithBlock(
       WidgetTester tester, {
-      bool Function(CompactBlockKind kind, PanelTab tab)? takesBlock,
+      bool Function(CarriedBlock carried, PanelTab tab)? takesBlock,
       Set<PanelTab> shut = const {},
       ValueListenable<bool>? railShown,
       WindowValues values = const WindowValues(),
@@ -199,7 +199,11 @@ void main() {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Draggable<CarriedBlock>(
-                    data: CarriedBlock(carried, placed: const SizedBox()),
+                    data: CarriedBlock(
+                      carried,
+                      from: null,
+                      placed: const SizedBox(),
+                    ),
                     feedback: const SizedBox(width: 20, height: 20),
                     // Coloured, or nothing under the pointer takes the press.
                     child: const ColoredBox(
@@ -219,8 +223,8 @@ void main() {
                               open: PanelTab.health,
                               onPress: (_) {},
                               panelColour: panel,
-                              onDropBlock: (kind, tab) =>
-                                  dropped.add((kind, tab)),
+                              onDropBlock: (carried, tab) =>
+                                  dropped.add((carried.kind, tab)),
                               takesBlock: takesBlock,
                               shut: shut,
                               onSpring: sprung.add,

@@ -182,14 +182,18 @@ class RenderBridge : public std::enable_shared_from_this<RenderBridge> {
   // Any thread; the main thread then runs CompositorImpl::OnPresented / OnRendered.
   void NotifyPresented(uint64_t seq);
   void NotifyRendered();
+  // Saqlume: W6. The capture to |path| ended, written or not.
+  void NotifyCaptured(const std::string& path, bool written);
 
-  std::mutex mu;  // guards snapshot, pending_damage and capture_path
+  std::mutex mu;  // guards snapshot, pending_damage, capture_path and captured
   std::condition_variable wake;  // the render thread waits here for snapshots and captures
   std::shared_ptr<const Snapshot> snapshot;
   std::atomic<uint64_t> snapshot_seq{0};  // snapshot->seq, readable without mu
   // Damage published since each output texture was last drawn.
   DamageRegion pending_damage[kOutputCount];
   std::string capture_path;
+  std::vector<std::pair<std::string, bool>> captured;  // guarded by mu
+  std::atomic<bool> captured_pending{false};
   std::atomic<uint64_t> presented_seq{0};
   std::atomic<bool> presented_pending{false};
   std::atomic<bool> rendered_pending{false};

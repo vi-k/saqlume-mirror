@@ -1281,6 +1281,65 @@ final class TrackerStagesTests: XCTestCase {
         XCTAssertEqual(refused?.routeFailureCode, "tracker_gate")
     }
 
+    // Task 646: what the owner quotes from a page is not their word. A
+    // session's line that would accept quoted with a question under it
+    // accepts nothing, in the console and in the feed, and takes no mark of
+    // words that meant to; the owner's own line under a quote counts as
+    // without it, right under it too.
+    func testQuotedWordsAcceptNothing() async throws {
+        let quote = "> #1 design принимаю"
+        for comment in [false, true] {
+            for said in [quote, quote + "\n\nчто это значит?", "смотри:\n\n" + quote + "\n"] {
+                let passed = try await passes(said, comment: comment, names: .bare)
+                XCTAssertFalse(passed, "\(comment) \(said)")
+                let clock = self.clock
+                let desk = TrackerDesk(project: project, clock: { clock.now }, zone: zone, isLive: { _ in true })
+                let index = await desk.index()
+                let marked = await desk.nearAcceptances(
+                    of: try XCTUnwrap(index.item(1)), doc: doc("1-zadacha/task.md"), workflow: workflow)
+                XCTAssertEqual(marked, [], "\(comment) \(said)")
+            }
+            for said in ["> Какой вид?\n\ndesign принимаю", "> переделать?\n#1 design принимаю"] {
+                let passed = try await passes(said, comment: comment, names: .bare)
+                XCTAssertTrue(passed, "\(comment) \(said)")
+            }
+            // A quote after the acceptance takes nothing back from it.
+            let kept = try await passes("design принимаю\n\n> не принимаю", comment: comment, names: .bare)
+            XCTAssertTrue(kept)
+        }
+        // A `>` in a block of code is the code's, and the block closed after
+        // a quote with a fence of its own leaves the words after it alone.
+        XCTAssertEqual(
+            TrackerDesk.ownWords("> ```\n> a\n\n```\n> b\n```\n> c\nd"), "\n```\n> b\n```\nd")
+        // A fence inside a longer one is the code's (the review of task 646).
+        let nested = "````\n```dart\n````\n"
+        XCTAssertEqual(TrackerDesk.ownWords(nested + "> one list, I think\ntabs"), nested + "tabs")
+        XCTAssertEqual(TrackerDesk.ownWords("```a```\n> b\nc"), "```a```\nc")
+    }
+
+    // Task 646: a number in a quote names nobody: the words go to the task
+    // on review, and into the feeds of all the session holds.
+    func testANumberInAQuoteNamesNoTask() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "working", "session": a.holder, "workflow": "1",
+            "stage": "design", "entered": "design", "skipped": "requirements",
+        ])
+        _ = try await desk.apply(.addTask(epic: nil, title: "Вторая", body: nil, after: nil))
+        _ = try await desk.apply(.agentStatus(number: 2, by: a, status: .working, slug: nil, expecting: nil))
+        let quoted = "> #2 готова\n\n#1 посмотрю"
+        let feeds = await LiveHelperDaemon.feeds(of: desk, heldBy: a.holder, words: quoted, by: .bare)
+        XCTAssertEqual(feeds, [1])
+        let both = await LiveHelperDaemon.feeds(of: desk, heldBy: a.holder, words: "> #2 готова\n\nда", by: .bare)
+        XCTAssertEqual(both.sorted(), [1, 2])
+        XCTAssertEqual(TrackerDesk.saidTo(quoted, addressee: nil, by: .bare), [1])
+        // Code in a line opens no block, here as in `saidTo` (the review of
+        // task 646, round 2).
+        let second = await LiveHelperDaemon.feeds(
+            of: desk, heldBy: a.holder, words: "#1 проверь\n```код```\n\n> да\n\n#2 задачу принимаю", by: .bare)
+        XCTAssertEqual(second.sorted(), [1, 2])
+        XCTAssertFalse(TrackerDesk.everyLineNamesATask("> #2 готова\n\nда", by: .bare))
+    }
+
     /// A project called sq beside tez, which has tasks 1 to 41 (task 527).
     private static let besideTez = TrackerMentions(
         own: ["sq", "saqlume"],
@@ -1462,6 +1521,43 @@ final class TrackerStagesTests: XCTestCase {
         _ = try await desk.apply(
             .acceptStage(number: 1, stage: "design", since: second, workflow: workflow))
         XCTAssertEqual(doc("1-zadacha/task.md").accepted, "design")
+    }
+
+    // Task 647: the pictures and files of the owner's comment go with the
+    // return; refused, it leaves the task and its folder as they were.
+    func testReturnToStageTakesPicturesAndFiles() async throws {
+        let desk = try await taskDesk([
+            "title": "z", "status": "review", "session": a.holder, "workflow": "1",
+            "stage": "verify", "entered": "build, verify", "skipped": "requirements, design, plan",
+            "accepted": "verify",
+        ])
+        let png = project + "/shot.png"
+        let notes = project + "/notes.txt"
+        try Data([1, 2]).write(to: URL(fileURLWithPath: png))
+        try Data([3]).write(to: URL(fileURLWithPath: notes))
+        let folder = tracker + "/1-zadacha"
+        let before = try FileManager.default.contentsOfDirectory(atPath: folder).sorted()
+        let was = doc("1-zadacha/task.md")
+        do {
+            _ = try await desk.apply(
+                .returnToStage(
+                    number: 1, stage: "acceptance", text: "Смотри", images: [png], files: [notes],
+                    workflow: workflow))
+            XCTFail("a stage ahead is not returned to")
+        } catch {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder).sorted(), before)
+        XCTAssertEqual(doc("1-zadacha/task.md").entries.count, was.entries.count)
+
+        _ = try await desk.apply(
+            .returnToStage(
+                number: 1, stage: "build", text: nil, images: [png], files: [notes], workflow: workflow))
+        let after = doc("1-zadacha/task.md")
+        XCTAssertEqual(after.status, .returned)
+        XCTAssertEqual(after.entries.suffix(2).first?.author, "owner")
+        // The number the refused one took is not given again.
+        XCTAssertEqual(after.entries.suffix(2).first?.text, "![](img-2.png)\n[notes.txt](notes.txt)\n")
+        XCTAssertEqual(FileManager.default.contents(atPath: folder + "/img-2.png"), Data([1, 2]))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: png))
     }
 
     // ReturnTo of the model: the current stage or one before it, a skipped

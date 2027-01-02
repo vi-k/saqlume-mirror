@@ -437,6 +437,15 @@ static FlMethodResponse* HandleCreate(WaylandNativeViewPlugin* self, FlValue* ar
     fl_value_set_string_take(map, "seq", fl_value_new_int(static_cast<int64_t>(seq)));
     fl_method_channel_invoke_method(self->channel, "onEvent", map, nullptr, nullptr, nullptr);
   };
+  // Saqlume: W6.
+  callbacks.captured = [self, view_id](const std::string& path, bool written) {
+    g_autoptr(FlValue) map = fl_value_new_map();
+    fl_value_set_string_take(map, "viewId", fl_value_new_int(view_id));
+    fl_value_set_string_take(map, "type", fl_value_new_string("captured"));
+    fl_value_set_string_take(map, "path", fl_value_new_string(path.c_str()));
+    fl_value_set_string_take(map, "written", fl_value_new_bool(written));
+    fl_method_channel_invoke_method(self->channel, "onEvent", map, nullptr, nullptr, nullptr);
+  };
   callbacks.selection = [self, view_id](const std::vector<std::string>& mime_types) {
     OnNestedSelection(self, view_id, mime_types);
   };

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:clock/clock.dart';
 
 import '../core/model/window_values.dart';
+import '../marks/mark_pictures.dart';
+import '../marks/marked_words.dart';
 import 'prompt_drafts.dart';
 
 /// The copies of the pictures pasted into History's own prompts:
@@ -84,11 +86,31 @@ final class PromptPictures {
 
 /// Where History's own prompts keep their pictures: `prompt-paste/` beside
 /// the drafts' folder of [drafts].
-String promptPasteFolder(PromptDrafts drafts) {
-  final directory = drafts.directory;
-  final cut = directory.lastIndexOf('/');
-  return '${cut < 0 ? '.' : directory.substring(0, cut)}/prompt-paste';
-}
+String promptPasteFolder(PromptDrafts drafts) =>
+    '${folderOver(drafts.directory)}/prompt-paste';
+
+/// The remarks in the prompts of [book], kept on the disk by [drafts]: one
+/// for each folder this run, for a draft's pictures are drawn one at a time.
+MarkedDrafts<String> promptMarksIn(
+  PromptDraftBook book,
+  PromptDrafts drafts, {
+  required int most,
+}) => _promptMarks.putIfAbsent(drafts.directory, () {
+  PromptDraft? of(String key) => book.find(book.keyNow(key), disk: drafts);
+  return MarkedDrafts(
+    pictures: MarkPictures(placeMarksFolder(drafts.directory)),
+    into: promptPasteFolder(drafts),
+    most: most,
+    of: (key) => of(key)?.words,
+    put: (key, words) => book.put(
+      book.keyNow(key),
+      (of(key) ?? PromptDraft.atEnd('')).withWords(words),
+    ),
+    letGo: (path) => PromptPictures.letGo([path]),
+  );
+});
+
+final _promptMarks = <String, MarkedDrafts<String>>{};
 
 /// The one [PromptPictures] of each folder this run: swept once.
 PromptPictures promptPicturesIn(String folder) =>

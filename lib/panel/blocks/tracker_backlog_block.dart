@@ -17,6 +17,7 @@ import '../../tracker/tracker_start_offer.dart';
 import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../block_arrangement.dart';
+import '../block_fold.dart' show BlockTab;
 import '../block_menu.dart';
 import '../compact_block.dart';
 import 'saqlume_git_note.dart';
@@ -277,6 +278,7 @@ class _TrackerBacklogBlockState extends State<TrackerBacklogBlock> {
     return BlockMenuSlot(
       button: BlockMenuButton(
         kind: CompactBlockKind.trackerBacklog,
+        panel: BlockTab.of(context),
         window: widget.window,
         extra: [
           if (tab != null) ...[

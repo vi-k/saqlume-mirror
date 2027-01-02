@@ -14,6 +14,9 @@ import '../core/model/agent_session.dart' show agentVendorFromJson;
 import '../core/native/native_control.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
+import '../marks/mark_pictures.dart';
+import '../marks/marked_picture.dart';
+import '../marks/marked_words.dart';
 import '../project/saqlume_folder.dart';
 import 'routine_rule_choice.dart';
 import 'tracker_acts.dart';
@@ -31,7 +34,8 @@ export 'tracker_drafts.dart'
         TrackerDraftEdit,
         TrackerDraftReply,
         TrackerDrafts,
-        TrackerNewDraft;
+        TrackerNewDraft,
+        trackerMostPictures;
 
 /// Where a tracker tab is read: the feed entry at its top, by its index in
 /// the file, and how far the tab is scrolled past that entry's top; with no
@@ -187,7 +191,7 @@ final class TrackerBook extends ChangeNotifier {
   int? _newIds;
 
   /// The tabs whose comment their view is sending: see [sendingDraft].
-  final Set<String> _sending = {};
+  final _sending = <String, Completer<void>>{};
 
   /// Where each tab was read, by tab: see [spot].
   final Map<String, TrackerSpot> _spots = {};
@@ -510,8 +514,11 @@ final class TrackerBook extends ChangeNotifier {
   /// itself. A file is the owner's own and is never deleted. The answers
   /// typed under the item's questions stay as they are: they are
   /// [keepAnswer]'s, not the comment field's.
-  void putDraft(String tab, TrackerDraft? draft) {
+  ///
+  /// The view of [tab] hears it ([listenDraft]), unless it is [by] it.
+  void putDraft(String tab, TrackerDraft? draft, {Object? by}) {
     if (_disposed) return;
+    final was = this.draft(tab);
     final answers = this.draft(tab)?.answers ?? const <int, String>{};
     _putDraft(
       tab,
@@ -519,6 +526,34 @@ final class TrackerBook extends ChangeNotifier {
           ? draft?.withAnswers(const {})
           : (draft ?? const TrackerDraft()).withAnswers(answers),
     );
+    if (_drafts[tab] == was) return;
+    for (final heard in [...?_draftHeard[tab]]) {
+      heard(by);
+    }
+  }
+
+  /// The files remarks were made on moved where [to] says, null for one that
+  /// did not: an item's folder was renamed (task 647).
+  void moveMarked(String? Function(String source) to) {
+    for (final MapEntry(key: tab, value: draft) in [..._drafts.entries]) {
+      final words = draft.words, moved = words.moved(to);
+      if (!identical(moved, words)) putDraft(tab, draft.withWords(moved));
+    }
+  }
+
+  final _draftHeard = <String, List<void Function(Object? by)>>{};
+
+  /// [heard] is told of each change of [tab]'s draft ([putDraft]), and by
+  /// whom: a remark put in while the view stands would be wiped by its next
+  /// letter (task 647).
+  void listenDraft(String tab, void Function(Object? by) heard) =>
+      (_draftHeard[tab] ??= []).add(heard);
+
+  /// [heard] is told no more of [tab]'s draft.
+  void unlistenDraft(String tab, void Function(Object? by) heard) {
+    final all = _draftHeard[tab];
+    all?.remove(heard);
+    if (all != null && all.isEmpty) _draftHeard.remove(tab);
   }
 
   void _putDraft(String tab, TrackerDraft? draft) {
@@ -792,13 +827,17 @@ final class TrackerBook extends ChangeNotifier {
     required String text,
     List<String> pictures = const [],
     List<String> files = const [],
+    List<MarkedPicture> marked = const [],
+    Object? by,
   }) => putDraft(
     tab,
     TrackerDraft(
       text: text,
       pictures: List.unmodifiable(pictures),
       files: List.unmodifiable(files),
+      marked: List.unmodifiable(marked),
     ),
+    by: by,
   );
 
   /// Writes [tab]'s draft to the disk, if it changed since it was last
@@ -845,14 +884,38 @@ final class TrackerBook extends ChangeNotifier {
   /// twice ([sendingDraftOf]).
   void sendingDraft(String tab, {required bool sending}) {
     if (sending) {
-      _sending.add(tab);
+      _sending.putIfAbsent(tab, Completer.new);
     } else {
-      _sending.remove(tab);
+      _sending.remove(tab)?.complete();
     }
   }
 
   /// Whether [tab]'s view is sending: see [sendingDraft].
-  bool sendingDraftOf(String tab) => _sending.contains(tab);
+  bool sendingDraftOf(String tab) => _sending.containsKey(tab);
+
+  /// The remarks on places of pictures and pages in the comments not sent,
+  /// by their tabs (task 647); none without a disk for the drafts.
+  late final MarkedDrafts<String>? marks = switch (_store) {
+    TrackerDrafts(:final directory, pasteFolder: final into?) => MarkedDrafts(
+      pictures: MarkPictures(placeMarksFolder(directory)),
+      into: into,
+      most: trackerMostPictures,
+      of: (tab) => draft(tab)?.words,
+      put: (tab, words) =>
+          putDraft(tab, (draft(tab) ?? const TrackerDraft()).withWords(words)),
+      letGo: _deletePicture,
+      busy: (tab) => _sending[tab]?.future,
+    ),
+    _ => null,
+  };
+
+  /// The clean copies of the pictures of the drafts known that remarks were
+  /// made on, and of those on the disk.
+  Set<String> get cleanPictures => {
+    for (final draft in _drafts.values)
+      for (final picture in draft.marked) picture.clean,
+    ...?_store?.cleanPictures,
+  };
 
   /// A draft id new in this run, `d1`, `d2`, …, for the tab of a new task
   /// or epic (`trackerNewTabPath`), past the ids of the drafts that wait on

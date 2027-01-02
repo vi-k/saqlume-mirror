@@ -463,6 +463,7 @@ final class MdFrame {
     this.room = 0,
     this.links = true,
     this.hang = 0,
+    this.unsaid = const [],
   });
 
   /// How far in a frame's lines stand.
@@ -514,6 +515,12 @@ final class MdFrame {
   /// the owner's mock of task 195 draws them.
   final int hang;
 
+  /// Source ranges of its text, [start, end), in the order they stand, that
+  /// its owner wrote beside its words and nobody said: a held send's count,
+  /// a feed's count of replies, the room left for its buttons. A quote
+  /// leaves them out (`mdQuoted`, the owner's task 646).
+  final List<({int start, int end})> unsaid;
+
   /// The ink [spans] give the unit at [source], 0 outside them.
   int spanInkAt(int source) {
     var ink = 0;
@@ -536,8 +543,12 @@ final class MdFrame {
         other.room != room ||
         other.links != links ||
         other.hang != hang ||
+        other.unsaid.length != unsaid.length ||
         other.spans.length != spans.length) {
       return false;
+    }
+    for (var i = 0; i < unsaid.length; i++) {
+      if (other.unsaid[i] != unsaid[i]) return false;
     }
     for (var i = 0; i < spans.length; i++) {
       if (other.spans[i] != spans[i]) return false;
@@ -557,6 +568,7 @@ final class MdFrame {
     room,
     links,
     hang,
+    Object.hashAll(unsaid),
     Object.hashAll(spans),
   );
 
@@ -566,6 +578,7 @@ final class MdFrame {
       '${markInk == 0 ? '' : ', mark ink $markInk'}, $ground, $aside'
       '${close ? ', close' : ''}${room > 0 ? ', room $room' : ''}'
       '${links ? '' : ', no links'}${hang > 0 ? ', hang $hang' : ''}'
+      '${unsaid.isEmpty ? '' : ', unsaid $unsaid'}'
       '${spans.isEmpty ? '' : ', $spans'})';
 }
 
@@ -748,7 +761,13 @@ final class _Reader {
               gapBefore: gap,
             ),
           );
-        case MdLineKind.plain || MdLineKind.quote || MdLineKind.list:
+        case MdLineKind.quote:
+          if (_quotedCode(blocks, b) case final next?) {
+            b = next;
+            continue;
+          }
+          _prose(line.line);
+        case MdLineKind.plain || MdLineKind.list:
           _prose(line.line);
       }
       b++;
@@ -998,6 +1017,53 @@ final class _Reader {
       ),
     );
     return j;
+  }
+
+  /// The code of a fence inside a quote, whose opening line is [b]'s, to its
+  /// closing fence or the quote's end; the index after them. Null when the
+  /// line opens none.
+  int? _quotedCode(List<MdBlock> blocks, int b) {
+    final first = (blocks[b] as MdLine).line;
+    final (count: quotes, end: lead) = mdQuoteBars(lines[first]);
+    if (quotes == 0) return null;
+    final opening = lines[first].substring(lead);
+    final fence = mdFenceOpened(opening);
+    if (fence == null) return null;
+    final fenceIndent = _leading(opening);
+    final content = <({int start, int end})>[];
+    var last = first;
+    for (var at = first + 1; at < lines.length; at++) {
+      final text = lines[at];
+      final bars = mdQuoteBars(text, most: quotes);
+      if (bars.count < quotes) break;
+      last = at;
+      final rest = text.substring(bars.end);
+      if (mdFenceCloses(fence, rest)) break;
+      final cut = _leading(rest).clamp(0, fenceIndent);
+      content.add((start: starts[at] + bars.end + cut, end: _end(at)));
+    }
+    lists.clear();
+    _add(
+      MdNode(
+        kind: MdNodeKind.code,
+        firstLine: first,
+        lineCount: last - first + 1,
+        start: starts[first],
+        end: _end(last),
+        quotes: quotes,
+        gapBefore: gap,
+        content: List.unmodifiable(content),
+      ),
+    );
+    var next = b + 1;
+    while (next < blocks.length &&
+        switch (blocks[next]) {
+          MdLine(:final line) => line <= last,
+          MdTable(:final firstLine) => firstLine <= last,
+        }) {
+      next++;
+    }
+    return next;
   }
 
   void _heading(MdLine line) {

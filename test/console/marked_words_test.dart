@@ -480,7 +480,7 @@ void main() {
     ) async {
       File('$project/requirements.md').createSync();
       final tabs = <(String, int?)>[];
-      links.tab = (path, {line, at}) {
+      links.tab = (path, {line, at, from}) {
         tabs.add((path, line));
         return true;
       };

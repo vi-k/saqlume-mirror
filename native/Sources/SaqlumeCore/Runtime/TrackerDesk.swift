@@ -420,9 +420,11 @@ enum TrackerChange: Equatable, Sendable {
         busy: Set<String>, processes: [ProcessIdentity: Bool] = [:], workflow: TrackerWorkflowChoice? = nil)
     /// The owner's "Return" to stage `stage`: the current stage or one
     /// before it. A task becomes returned, an epic leaves its gate; `text`,
-    /// when given, is the owner's comment, first in the feed.
+    /// when given, is the owner's comment, first in the feed, `images` and
+    /// `files` its pictures and files, copied as a comment's are (task 647).
     case returnToStage(
-        number: Int, stage: String, text: String?, workflow: TrackerWorkflowChoice? = nil)
+        number: Int, stage: String, text: String?, images: [String] = [], files: [String] = [],
+        workflow: TrackerWorkflowChoice? = nil)
     /// The owner's comments on the lines a task changed, sent together
     /// (`sendLineComments`, task 382); [returning], a stage's key, returns
     /// the task to it by the same change. [starts], the helper's to give,
@@ -479,14 +481,13 @@ enum TrackerChange: Equatable, Sendable {
     case agentAddRoutine(
         key: String, title: String, body: String?, settings: RoutineSettings, by: TrackerAgent,
         quote: String?, heard: [String] = [], script: String? = nil)
-    /// `set_task open` of a session on a deferred task `number` (task 187):
-    /// back into the plan, as the owner's "Into the plan", on the owner's
-    /// order typed into this session's console since the task was
-    /// deferred: `quote` stands in one line of `heard` (the prompts the
-    /// helper heard for this conversation, with when it heard each) that
-    /// is a plain order naming the task ("#178 верни в план"). Words in a
-    /// feed count not. Any other: `ownerWord`, saying why.
-    case agentUndefer(number: Int, by: TrackerAgent, quote: String?, heard: [TrackerHeardWords] = [])
+    /// `set_task` of a session with status deferred, or open on a deferred
+    /// task (tasks 187 and 665): `number` goes out of the plan or back into
+    /// it, as on the owner's press, on the `grounds` the owner's setting
+    /// asks, which the helper reads at the call. `expecting` is the holder
+    /// the caller read, gone by then.
+    case agentPlan(
+        number: Int, by: TrackerAgent, move: TrackerPlanMove, grounds: TrackerPlanGrounds, expecting: TrackerHeld? = nil)
     /// `offer_task` of a session (task 167): an offer to the owner on task
     /// `number` it holds at work or on review, or on the epic it leads, of a
     /// task titled `title` doing `text`; `project` is another project's
@@ -809,7 +810,7 @@ extension TrackerChange {
         case let .closeRelease(number, _, _): "Close release #\(number) by a session"
         case let .takeRelease(number, _, _, _): "Release #\(number) led by a session"
         case let .setReleaseTitle(number, title, _, _): "Release #\(number) is \(title) by a session"
-        case let .returnToStage(number, stage, _, _): "#\(number) returned to stage \(stage)"
+        case let .returnToStage(number, stage, _, _, _, _): "#\(number) returned to stage \(stage)"
         case let .lineComments(number, _, returning, _, _, _):
             "Comments on the changes of #\(number)" + (returning.map { ", returned to stage \($0)" } ?? "")
         case let .answerLineComments(number, _, answers, _):
@@ -821,7 +822,8 @@ extension TrackerChange {
         case let .agentAddTask(_, title, _, _, _, _, _, _, from, _, _, _, _, _):
             from == nil ? "Add task by a session: \(title)" : "Add task by a session of another project: \(title)"
         case let .agentAddRoutine(title, _, _, _, _, _, _, _): "Add routine by a session: \(title)"
-        case let .agentUndefer(number, _, _, _): "#\(number) back into the plan by a session"
+        case let .agentPlan(number, _, move, _, _):
+            "#\(number) \(move == .back ? "back into the plan" : "deferred") by a session"
         case let .agentOffer(number, _, title, _, _, _, _, _, _, _): "Offer on #\(number) by a session: \(title)"
         case let .agentReview(number, _, review, _, _):
             review.noRound != nil
@@ -1071,16 +1073,23 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case writeFailed(String)
     /// The tracker's history needs a git, and there is none.
     case noGit
-    /// Another live session holds the task.
-    case taken(Int)
+    /// Another live session holds the task: `by`, its name where the refusal
+    /// says it.
+    case taken(Int, by: String? = nil)
     /// The owner closed the task (done or dropped).
     case closed(Int)
     /// The owner put the task off: no session takes or moves it until it
-    /// is back in the plan, by the owner or on their order (task 76, 187).
-    case deferred(Int)
-    /// A deferred task a session would put back in the plan with no order
-    /// of the owner's that fits (task 187): `why` says what is missing.
-    case undeferWord(Int, why: String)
+    /// is back in the plan, by the owner or as their setting lets a session
+    /// (tasks 76, 187 and 665). The helper adds the setting in force.
+    case deferred(Int, TrackerDeferPolicy? = nil)
+    /// A session defers a task that is deferred (task 665).
+    case deferredAlready(Int)
+    /// A session moves a task out of the plan or back with no words of the
+    /// owner's that fit the setting (tasks 187 and 665): `why` says what is
+    /// missing.
+    case planWord(Int, TrackerPlanMove, TrackerDeferPolicy, why: String)
+    /// A session moves a task by its own decision and does not say why.
+    case planReason(Int, TrackerPlanMove)
     /// `set_task open` on a task to put back in the plan that is not
     /// deferred, or no longer: it is `status` (task 187).
     case notDeferred(Int, TrackerStatus)
@@ -1423,7 +1432,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .fileShown: "tracker_file_shown"
         case .taken: "tracker_taken"
         case .closed: "tracker_closed"
-        case .deferred: "tracker_deferred"
+        case .deferred, .deferredAlready: "tracker_deferred"
+        case .planReason: "tracker_reason_needed"
         case .waiting: "tracker_waiting"
         case .badWait: "tracker_bad_wait"
         case .waitCycle: "tracker_wait_cycle"
@@ -1501,7 +1511,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .commentAnswerUnsaid: "tracker_comment_answer_unsaid"
         case .tooManyLineComments: "tracker_too_many_comments"
         case .packetKept: "tracker_packet_kept"
-        case .ownerWord, .ownerAnswer, .undeferWord, .offerWord: "tracker_owner_word"
+        case .ownerWord, .ownerAnswer, .planWord, .offerWord: "tracker_owner_word"
         case .offerTaskMissing: "tracker_no_such_item"
         case .offerElsewhere: "tracker_offer_elsewhere"
         case .notDeferred: "tracker_not_deferred"
@@ -1763,23 +1773,27 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
                 + "Read the item again, then delete it."
         case let .fileShown(name):
             return "\(name) is a picture of the request or of a comment: take it out of there."
-        case let .taken(number):
-            return "Another live session works on task \(number). Leave it to that session, "
+        case let .taken(number, by):
+            return (by.map { "The live session \"\($0)\" works on task \(number). " }
+                ?? "Another live session works on task \(number). ") + "Leave it to that session, "
                 + "or ask the owner to set it open."
         case let .closed(number):
             return "Task \(number) was closed by the owner (done or dropped). "
                 + "Ask the owner to reopen it before you take it or change its status."
-        case let .deferred(number):
-            return "Task \(number) is deferred: the owner puts it back in the plan, or you do on their order: "
-                + "set_task with status open and quote, their line that names #\(number) and says to put "
-                + "it back (\"#\(number) back into the plan\"), said to you since it was deferred."
+        case let .deferred(number, policy):
+            return "Task \(number) is deferred: it goes back in the plan first, by the owner or by you with set_task "
+                + "status open. " + (policy?.asked ?? "On what you may: deferring in the answer of describe_tracker.")
+        case let .deferredAlready(number):
+            return "Task \(number) is deferred already: nothing changed."
         case let .notDeferred(number, status):
             return "Task \(number) is not deferred: it is \(status.rawValue). Nothing to put back into the plan."
-        case let .undeferWord(number, why):
-            return "Task \(number) stays deferred: \(why) It goes back into the plan on the owner's order to you "
-                + "since it was deferred: quote in quote their line that names #\(number) and says to put it "
-                + "back (\"#\(number) back into the plan\", \"#\(number) верни в план\"), as they wrote it. "
-                + "Without one, ask them, or they put it back with Into the plan in the window."
+        case let .planWord(number, move, policy, why):
+            return "Task \(number) \(move == .back ? "stays deferred" : "is not deferred"): \(why) "
+                + policy.asked + " Without such words ask the owner, or they "
+                + (move == .back ? "put it back with Into the plan" : "defer it") + " in the window."
+        case let .planReason(number, move):
+            return "Task \(number) \(move == .back ? "stays deferred" : "is not deferred"): say why in reason, one line. "
+                + TrackerDeferPolicy.itself.asked
         case let .waiting(number, waits):
             return "Task \(number) waits on \(Self.numbers(waits)): it opens again by itself once "
                 + "\(waits.count == 1 ? "that task closes" : "they all close"), or when the owner "
@@ -3423,8 +3437,9 @@ actor TrackerDesk {
             return try takeRelease(number: number, by: by, expecting: expecting, workflow: workflow)
         case let .setReleaseTitle(number, title, by, workflow):
             return try setReleaseTitle(number: number, title: title, by: by, workflow: workflow)
-        case let .returnToStage(number, stage, text, workflow):
-            try returnToStage(number: number, stage: stage, text: text, workflow: workflow)
+        case let .returnToStage(number, stage, text, images, files, workflow):
+            try returnToStage(
+                number: number, stage: stage, text: text, images: images, files: files, workflow: workflow)
             return true
         case let .lineComments(number, packet, returning, starts, workflow, to):
             return try sendLineComments(
@@ -3488,8 +3503,8 @@ actor TrackerDesk {
                 key: key, title: title, body: body, settings: settings,
                 firstNote: .added(by: by.name, said: said), script: script)
             return true
-        case let .agentUndefer(number, by, quote, heard):
-            try agentUndefer(number: number, by: by, quote: quote, heard: heard)
+        case let .agentPlan(number, by, move, grounds, expecting):
+            try agentPlan(number: number, by: by, move: move, grounds: grounds, expecting: expecting)
             return true
         case let .agentOffer(number, by, title, text, project, advice, verdict, finding, asked, expecting):
             try agentOffer(
@@ -3944,9 +3959,12 @@ actor TrackerDesk {
     /// the event's head name the lead, which hears the text of the close in
     /// its answer; [closer]'s `said`, the owner's entry that accepted, or
     /// nil for their Accept.
-    private func setStatus(
+    ///
+    /// [plan] is the session that defers the task or puts it back into the
+    /// plan, and why (`agentPlan`).
+    func setStatus(
         number: Int, status: TrackerStatus, seen: [Int]?, workflow: TrackerWorkflowChoice?,
-        undefer: (by: TrackerAgent, said: String)? = nil, closer: (by: TrackerAgent, said: String?)? = nil
+        plan: (by: TrackerAgent, why: TrackerPlanWhy)? = nil, closer: (by: TrackerAgent, said: String?)? = nil
     ) throws {
         let item = try item(number)
         // A release is no task: its own tools change it.
@@ -4034,7 +4052,13 @@ actor TrackerDesk {
         } else {
             changed.set("status", status.rawValue)
             changed.set("closed", closing ? stamp : nil)
-            if closing || status == .deferred || status == .returned { changed.dropReviewRun() }
+            if plan != nil {
+                // A review the owner stopped stays stopped once the task is
+                // back: a session lifts no stop of theirs.
+                changed.leaveReviewRun()
+            } else if closing || status == .deferred || status == .returned {
+                changed.dropReviewRun()
+            }
             if status == .done, doc.status != .done { gathering = [number] }
             // Dropped does not go into a release: it leaves an open one,
             // releases on or off (the model's Drop).
@@ -4061,15 +4085,15 @@ actor TrackerDesk {
                 changed.dropAcceptance()
                 changed.header.removeAll { $0.key == "at_gate" }
             }
-            if status == .deferred, doc.status != .deferred {
-                notes.append(.deferred)
-                // The moment the owner's order to put it back is read
-                // against, which no deleted note moves (task 187).
-                changed.set("deferred_at", TrackerFormat.preciseStamp(clock(), zone: writingZone))
-            }
-            if status != .deferred { changed.header.removeAll { $0.key == "deferred_at" } }
-            if status == .open, doc.status == .deferred {
-                notes.append(undefer.map { .plannedOnWord(by: $0.by.name, said: $0.said) } ?? .planned)
+            let putOff = status == .deferred && doc.status != .deferred
+            let putBack = status == .open && doc.status == .deferred
+            if putOff { notes.append(plan.map { .deferredBy($0.by.name, $0.why) } ?? .deferred) }
+            if putBack { notes.append(plan.map { .plannedBy($0.by.name, $0.why) } ?? .planned) }
+            if putOff || putBack {
+                // The moment the owner's words on the next move are read
+                // against, which no deleted note moves (tasks 187 and 665).
+                changed.set("plan_moved_at", TrackerFormat.preciseStamp(clock(), zone: writingZone))
+                changed.header.removeAll { $0.key == "deferred_at" }
             }
             if doc.status != status {
                 switch status {
@@ -4097,17 +4121,24 @@ actor TrackerDesk {
         }
         var out = TrackerFormat.replacingHeader(in: text, with: changed)
         for note in notes { out = TrackerFormat.appending(entry(note: note), to: out) }
-        // Put back on the owner's order, the epic's live lead hears of it as
-        // after their Into the plan, unless it is the session that did it
-        // (task 187).
-        if let undefer, let lead = live(epicDoc(of: item)?.held),
-            !isHeld(lead, by: undefer.by)
-        {
+        // Moved by a session, the epic's live lead hears of it, unless it is
+        // the session that did it (tasks 187 and 665).
+        if let plan, let lead = live(epicDoc(of: item)?.held), !isHeld(lead, by: plan.by) {
+            let why = switch plan.why {
+            case .reason(let reason): ": \(reason)"
+            case .word: " on the owner's word"
+            }
+            let moved = status == .deferred
+                ? "deferred \(Self.label(item, doc))\(why)"
+                : "put \(Self.label(item, doc)) back in the plan\(why)"
+            let end = moved.last.map { ".!?…".contains($0) } == true ? " " : ". "
             events.append(
                 event(
                     number, session: lead,
-                    text: "Saqlume: \(undefer.by.title) put \(Self.label(item, doc)) back in the plan on the "
-                        + "owner's word. It is open, nobody holds it: take it with take_task to go on.",
+                    text: "Saqlume: \(plan.by.title) \(moved)\(end)"
+                        + (status == .deferred
+                            ? "Nobody works on it until it is back in the plan."
+                            : "It is open, nobody holds it: take it with take_task to go on."),
                     out: &out))
         }
         // Only an item that lives by the stages hears the texts of its cycle,
@@ -4131,150 +4162,6 @@ actor TrackerDesk {
         guard closing else { return }
         current = scanned()
         lastArchived = try archiveClosed(closedSet(of: number), workflow: workflow ?? Self.standardWorkflow)
-    }
-
-    // MARK: - Back into the plan on the owner's order (task 187)
-
-    /// `set_task open` of a session on deferred task [number]
-    /// (`TrackerChange.agentUndefer`): back into the plan as on the
-    /// owner's Into the plan (`setStatus`), on one line of theirs that
-    /// [quote] stands in whole, typed into this session's console since
-    /// the task was deferred, that is a plain order to put it back
-    /// ([plainOrder]). Their words: [heard], the prompts the helper heard
-    /// for this conversation, at their hook's moment: a conversation anew
-    /// hears none of the one before (the owner's choice Д1 of task 187).
-    /// Words in a feed count not: the owner who writes there has the
-    /// window's Into the plan at hand (their choice after the fourth
-    /// review of task 187). A line in a fenced block of code is no order.
-    private func agentUndefer(number: Int, by: TrackerAgent, quote: String?, heard: [TrackerHeardWords]) throws {
-        let item = try item(number)
-        guard !item.isEpic, !item.isRelease else { throw TrackerRefusal.badStatus(number) }
-        let (_, _, doc) = try readHeader(of: item)
-        guard doc.status == .deferred else {
-            throw TrackerRefusal.notDeferred(number, doc.status ?? .open)
-        }
-        guard let quote, !Self.plainWords(quote).isEmpty else {
-            throw TrackerRefusal.undeferWord(number, why: "no words of the owner's were quoted.")
-        }
-        // Since it was deferred: the header's moment, which no deleted note
-        // moves; for a task deferred before it, the end of the time of the
-        // owner's last deferral, or of the first entry of one added
-        // deferred. A moment none can read lets no word count.
-        let deferredAt = doc.nonEmpty("deferred_at").flatMap(TrackerFormat.preciseDate)
-            ?? Self.legacyDeferral(of: doc, zone: writingZone) ?? .distantFuture
-        let wanted = Self.plainWords(quote).lowercased()
-        let names = names()
-        var earlier = false
-        var named = false
-        var quoted = false
-        for prompt in heard {
-            for line in Self.ownersLines(prompt.words, by: names) where !line.code {
-                // The line as typed is read for the order: a quote mark
-                // round it makes it an example, not one (the review of task
-                // 187, round 5); the quote is matched without them.
-                let text = line.text.trimmingCharacters(in: .whitespaces)
-                guard Self.plainWords(text).lowercased().contains(wanted) else { continue }
-                guard prompt.at > deferredAt else {
-                    earlier = true
-                    continue
-                }
-                quoted = true
-                guard line.named.tasks.contains(number) else { continue }
-                named = true
-                guard Self.plainOrder(names.plain(text)).contains(number) else { continue }
-                try setStatus(
-                    number: number, status: .open, seen: nil, workflow: nil,
-                    undefer: (by, Self.oneLine(text)))
-                return
-            }
-        }
-        let why =
-            named
-            ? "the quoted line is no plain order to put #\(number) back: it holds task numbers and words of putting "
-                + "back alone, as «#\(number) верни в план» or «#\(number) back into the plan»."
-            : quoted
-                ? "the line of the owner's that holds the quote names no #\(number)."
-                : earlier
-                    ? "the owner typed the quoted line into your console before it was deferred."
-                    : "the quote stands whole on no line the owner typed into your console since it was deferred."
-        throw TrackerRefusal.undeferWord(number, why: why)
-    }
-
-    /// When a task deferred before `deferred_at` was deferred, as said
-    /// after it: the end of the time of the owner's last note of
-    /// deferring, or of the first entry of one added deferred, its second
-    /// or the minute of one without seconds.
-    static func legacyDeferral(of doc: TrackerDocument, zone: TimeZone) -> Date? {
-        (doc.entries.last { $0.author == "note" && $0.text.hasPrefix("deferred by the owner") } ?? doc.entries.first)
-            .flatMap { TrackerFormat.span($0.at, zone: zone)?.upperBound }
-    }
-
-    /// [text] on one line with single spaces, as quotes are matched.
-    static func plainWords(_ text: String) -> String {
-        let marks = CharacterSet(charactersIn: "«»\"“”„'‘’").union(.whitespacesAndNewlines)
-        return text.trimmingCharacters(in: marks).split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    }
-
-    /// The tasks a line of the owner's puts back into the plan: a plain
-    /// order of task numbers (`#2`), commas, «и», «and», «пожалуйста»,
-    /// «please» and words of putting back alone, a full stop or an
-    /// exclamation at its end if any: a verb of putting back (верни,
-    /// вернуть, undefer, put … back) or a phrase of the plan, its words in a
-    /// row («в план», «обратно в план», «into the plan», «back to the
-    /// plan»): «#2 верни в план», «верни #2, #4 в план», «put #7 back into
-    /// the plan». Any other word or mark orders nothing: a question, a «не»,
-    /// a condition, a pause, a quote mark, a preposition out of the phrase
-    /// («put #2 into #1», «верни #2 в #186» move a task, not put it back)
-    /// (the owner's choice after the fourth review of task 187, as free
-    /// words kept being misread; the review's fifth round).
-    static func plainOrder(_ line: String) -> Set<Int> {
-        var text = line.lowercased().trimmingCharacters(in: .whitespaces)
-        while let last = text.last, last == "." || last == "!" { text.removeLast() }
-        let allowed = CharacterSet.letters.union(.decimalDigits).union(.whitespaces)
-            .union(CharacterSet(charactersIn: "#,"))
-        guard !text.isEmpty, text.unicodeScalars.allSatisfy(allowed.contains) else { return [] }
-        // A task's number stands as "#" among the words: a phrase is
-        // whole only with no number inside it.
-        var tasks = Set<Int>()
-        var tokens: [String] = []
-        for token in text.split(whereSeparator: { $0.isWhitespace || $0 == "," }).map(String.init) {
-            if token.hasPrefix("#") {
-                guard let number = Int(token.dropFirst()), number > 0 else { return [] }
-                tasks.insert(number)
-                tokens.append("#")
-            } else {
-                tokens.append(token)
-            }
-        }
-        guard !tasks.isEmpty else { return [] }
-        let phrases = [
-            ["back", "into", "the", "plan"], ["back", "in", "the", "plan"], ["back", "to", "the", "plan"],
-            ["into", "the", "plan"], ["to", "the", "plan"], ["обратно", "в", "план"], ["в", "план"],
-        ]
-        var plan = false
-        var words: [String] = []
-        var place = 0
-        while place < tokens.count {
-            if let phrase = phrases.first(where: {
-                place + $0.count <= tokens.count && Array(tokens[place..<(place + $0.count)]) == $0
-            }) {
-                plan = true
-                place += phrase.count
-            } else {
-                if tokens[place] != "#" { words.append(tokens[place]) }
-                place += 1
-            }
-        }
-        let vocabulary: Set<String> = [
-            "верни", "верните", "вернуть", "обратно", "пожалуйста", "и", "put", "back", "undefer", "please", "and",
-        ]
-        guard words.allSatisfy(vocabulary.contains) else { return [] }
-        let verbs: Set<String> = ["верни", "верните", "вернуть", "undefer"]
-        let put = words.contains("put")
-        let says = plan || words.contains(where: verbs.contains) || (put && words.contains("back"))
-        // «put» alone moves; it puts back with «back» or the plan.
-        guard says, !put || plan || words.contains("back") else { return [] }
-        return tasks
     }
 
     // MARK: - A task waiting on others (task 135)
@@ -4912,7 +4799,7 @@ actor TrackerDesk {
         // Counted as `gateAcceptance` counts it: a line naming the epic, or
         // naming none in an entry said to it. Counting, it is the last of
         // those it reads, and so the one that accepts.
-        let words = TrackerFormat.withoutPictures(Self.unquoted(doc.entries[place].text))
+        let words = TrackerFormat.withoutPictures(Self.ownWords(doc.entries[place].text))
         let unnamed = doc.addressed[place] == number
         guard Self.ownersLines(words, by: names()).contains(where: { line in
             !line.blank && line.isSaid(to: number, unnamed: unnamed)
@@ -5164,9 +5051,7 @@ actor TrackerDesk {
             // put into the header first (the codex review of task 187,
             // round 2).
             var pinned = TrackerFormat.parse(text)
-            if doc.status == .deferred, doc.nonEmpty("deferred_at") == nil, let at = Self.legacyDeferral(of: doc, zone: writingZone) {
-                pinned.set("deferred_at", TrackerFormat.preciseStamp(at, zone: writingZone))
-            }
+            if !item.isEpic, !item.isRelease { Self.pinPlanMove(of: doc, in: &pinned, zone: writingZone) }
             if pinned.header != TrackerFormat.parse(text).header {
                 text = TrackerFormat.replacingHeader(in: text, with: pinned)
             }
@@ -5317,9 +5202,11 @@ actor TrackerDesk {
     /// all its own words: a task the request names was taken for the one
     /// the reply spoke to (codex review of task 115, finding 2).
     /// The task numbers the owner's own words in [text] name: a reply's
-    /// quote and the pictures aside, as [ownerApproval] reads them.
+    /// quote and the pictures aside, as [ownerApproval] reads them, line by
+    /// line, as [saidTo] does: a second reading of what is code sent an
+    /// acceptance past its feed (the review of task 646, round 2).
     static func ownersNamedTasks(in text: String, by names: TrackerMentions) -> Set<Int> {
-        namedTasks(in: TrackerFormat.withoutPictures(unquoted(text)), by: names).tasks
+        saidTo(text, addressee: nil, by: names)
     }
 
     /// The lines of the owner's [words], already without a reply's quote
@@ -5330,19 +5217,11 @@ actor TrackerDesk {
     /// `TrackerAcceptance.apartFromTheNext`). A line inside a fenced block of
     /// code names none.
     static func ownersLines(_ words: String, by names: TrackerMentions) -> [OwnersLine] {
-        var fence: String?
+        var code = TrackerAcceptance.FencedCode()
         return words.scalarComponents(separatedBy: "\n").flatMap(TrackerAcceptance.apartFromTheNext).map { line in
             let blank = line.replacingOccurrences(of: #"\[Image #\d+\]"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: .whitespaces).isEmpty
-            let mark = TrackerAcceptance.fenceMark(line)
-            if let open = fence {
-                if mark == open { fence = nil }
-                return OwnersLine(text: line, named: .nobody, code: true, blank: blank)
-            }
-            if let mark {
-                fence = mark
-                return OwnersLine(text: line, named: .nobody, code: true, blank: blank)
-            }
+            if code.takes(line) { return OwnersLine(text: line, named: .nobody, code: true, blank: blank) }
             return OwnersLine(text: line, named: namedTasks(in: line, by: names), code: false, blank: blank)
         }
     }
@@ -5377,7 +5256,7 @@ actor TrackerDesk {
     /// besides the ones it names (task 63), and nobody else is its
     /// addressee (task 170).
     static func everyLineNamesATask(_ text: String, by names: TrackerMentions) -> Bool {
-        let lines = ownersLines(TrackerFormat.withoutPictures(unquoted(text)), by: names).filter { !$0.blank && !$0.code }
+        let lines = ownersLines(TrackerFormat.withoutPictures(ownWords(text)), by: names).filter { !$0.blank && !$0.code }
         return !lines.isEmpty && lines.allSatisfy { $0.named != .nobody }
     }
 
@@ -5385,7 +5264,7 @@ actor TrackerDesk {
     /// lines name, and [addressee], the task it was said to, when a line
     /// names none (task 170).
     static func saidTo(_ text: String, addressee: Int?, by names: TrackerMentions) -> Set<Int> {
-        var tasks = ownersLines(TrackerFormat.withoutPictures(unquoted(text)), by: names)
+        var tasks = ownersLines(TrackerFormat.withoutPictures(ownWords(text)), by: names)
             .reduce(into: Set<Int>()) { $0.formUnion($1.named.tasks) }
         if !everyLineNamesATask(text, by: names), let addressee, addressee > 0 { tasks.insert(addressee) }
         return tasks
@@ -5395,27 +5274,19 @@ actor TrackerDesk {
     /// of code: the words whose addressee the helper decides (the codex
     /// review of task 170, round 4).
     static func unnamedLines(_ text: String, by names: TrackerMentions) -> String {
-        ownersLines(TrackerFormat.withoutPictures(unquoted(text)), by: names)
+        ownersLines(TrackerFormat.withoutPictures(ownWords(text)), by: names)
             .filter { !$0.blank && !$0.code && $0.named == .nobody }
             .map(\.text).joined(separator: "\n")
     }
 
-    static func unquoted(_ text: String) -> String {
-        let lines = text.scalarComponents(separatedBy: "\n")
-        let head = lines[0].replacingOccurrences(
-            of: #"\s+$"#, with: "", options: .regularExpression)
-        guard head.range(of: quoteHeadPattern, options: .regularExpression) != nil else {
-            return text
-        }
-        var count = 1
-        while count < lines.count, lines[count].hasPrefix(">") { count += 1 }
-        if count < lines.count, lines[count].trimmingCharacters(in: .whitespaces).isEmpty {
-            count += 1
-        }
-        return lines[count...].joined(separator: "\n")
-    }
+    /// [text] without the quote a reply starts with.
+    static func unquoted(_ text: String) -> String { TrackerFormat.splitQuote(text).rest }
 
-    private static let quoteHeadPattern = "^> (" + TrackerFormat.timeText + " · .+|request)$"
+    /// The owner's own words in [text], an entry of theirs or a prompt: with
+    /// neither a reply's quote nor the lines they quoted from a page (task
+    /// 646). Whatever the tracker does on the owner's word it reads here:
+    /// «> Done, #12 accept task» quoted is the agent's line, not theirs.
+    static func ownWords(_ text: String) -> String { TrackerFormat.withoutQuotes(unquoted(text)) }
 
     /// `text`, entry `index` of `doc` taken out of it, with a header that
     /// counts it: one read fewer when it was read, and the edited and the
@@ -6198,7 +6069,7 @@ actor TrackerDesk {
                 // that decides nothing, whatever stands in them: one said
                 // before is not the last any more (task 382).
                 if feed.isPacket(place) { return OwnersEntry(at: entry.at, words: "", place: place, inEpic: epic) }
-                let words = TrackerFormat.withoutPictures(Self.unquoted(entry.text))
+                let words = TrackerFormat.withoutPictures(Self.ownWords(entry.text))
                 // Each line by itself (the owner's word of 2026-12-08):
                 // the lines that name the task, and those naming none when
                 // the entry was said to it. Words a waiting task waits on
@@ -6352,7 +6223,7 @@ actor TrackerDesk {
         let names = names()
         let said: [OwnersEntry] = doc.entries.enumerated().compactMap { place, entry in
             guard place > handed, entry.author == "owner" else { return nil }
-            let words = TrackerFormat.withoutPictures(Self.unquoted(entry.text))
+            let words = TrackerFormat.withoutPictures(Self.ownWords(entry.text))
             let unnamed = addressed[place] == epic.number
             let lines = Self.ownersLines(words, by: names).filter { $0.isSaid(to: epic.number, unnamed: unnamed) }
             guard lines.contains(where: { !$0.blank }) else { return nil }
@@ -6461,7 +6332,7 @@ actor TrackerDesk {
         let addressed = doc.addressed
         var last: (place: Int, words: String)?
         for (place, entry) in doc.entries.enumerated() where place > handed && entry.author == "owner" {
-            let words = TrackerFormat.withoutPictures(unquoted(entry.text))
+            let words = TrackerFormat.withoutPictures(ownWords(entry.text))
             let unnamed = addressed[place] == epic.number
             let lines = ownersLines(words, by: names).filter { $0.isSaid(to: epic.number, unnamed: unnamed) }
             guard lines.contains(where: { !$0.blank }) else { continue }
@@ -6581,7 +6452,7 @@ actor TrackerDesk {
         var doc = TrackerFormat.parse(text)
         guard !doc.headerBroken else { return text }
         let answered = doc.sent.filter { place in
-            let words = oneLine(TrackerFormat.withoutPictures(unquoted(doc.entries[place].text)))
+            let words = oneLine(TrackerFormat.withoutPictures(ownWords(doc.entries[place].text)))
             guard !words.isEmpty else { return false }
             return doc.entries[(place + 1)...].contains { entry in
                 guard entry.author == "note", let word = entry.text.range(of: " on the owner's word") else { return false }
@@ -8343,6 +8214,37 @@ actor TrackerDesk {
         return true
     }
 
+    /// The owner's "Return" with the pictures and files of their comment
+    /// (task 647): copied into the folder first, and gone from it again when
+    /// the return is refused or not written.
+    private func returnToStage(
+        number: Int, stage: String, text: String?, images: [String], files: [String],
+        workflow: TrackerWorkflowChoice?
+    ) throws {
+        if images.isEmpty, files.isEmpty {
+            return try returnToStage(number: number, stage: stage, text: text, workflow: workflow)
+        }
+        let folder = try item(number).folder
+        var sources: [(path: String, ext: String)] = []
+        for image in images { sources.append(try checkImage(image)) }
+        let others = try files.map(checkFile)
+        try writing(into: folder) {
+            var copied: [String] = []
+            do {
+                let pictures = try copyImages(sources, into: folder)
+                copied = pictures
+                let attached = try copyFiles(others, into: folder)
+                copied += attached
+                try returnToStage(
+                    number: number, stage: stage, text: Self.said(text ?? "", pictures: pictures, files: attached),
+                    workflow: workflow)
+            } catch {
+                for name in copied { unlink(absolute(folder + "/" + name)) }
+                throw error
+            }
+        }
+    }
+
     /// The owner's "Return": to the current stage or one before it, a
     /// skipped one too, entered as on a step back (the model's ReturnTo). A
     /// task becomes returned and keeps its holder, an epic leaves its gate.
@@ -9952,7 +9854,7 @@ actor TrackerDesk {
         if kind != .release || !title.isEmpty { doc.set("title", title) }
         if kind == .task {
             doc.set("status", (deferred ? TrackerStatus.deferred : .open).rawValue)
-            if deferred { doc.set("deferred_at", TrackerFormat.preciseStamp(clock(), zone: writingZone)) }
+            if deferred { doc.set("plan_moved_at", TrackerFormat.preciseStamp(clock(), zone: writingZone)) }
         }
         if kind != .release { doc.set("order", String(order)) }
         doc.set("created", Self.stamp(clock(), zone: writingZone))

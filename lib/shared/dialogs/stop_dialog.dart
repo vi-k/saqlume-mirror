@@ -223,7 +223,14 @@ typedef _QuestionBuilder = Widget Function(
 typedef _StoppedRow = ({void Function() show, void Function() forget});
 
 _StoppedRow _sessionRow(AppController controller, String sessionID) => (
-  show: () => controller.showStopped(sessionID),
+  show: () {
+    unawaited(
+      controller.endSessionWait(
+        controller.agentRows.where((row) => row.id == sessionID).firstOrNull,
+      ),
+    );
+    controller.showStopped(sessionID);
+  },
   forget: () => controller.forgetStopped(sessionID),
 );
 

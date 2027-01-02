@@ -8,8 +8,31 @@ and this project uses
 
 ## [Unreleased]
 
+### Added
+
+- **A session defers a task and puts it back in the plan.** **Deferred tasks**
+  in Settings says how: **The session itself**, the default, with its reason in
+  the task's conversation; **On your word**, which the conversation keeps; or
+  **On an exact command** in the console, `#12 defer` or
+  `#12 back into the plan`. Before, only you deferred a task, and a session put
+  one back on the exact command alone. The setting goes before what your own
+  copy of the workflow says of it, and only your press changes it.
+- **A session goes on by itself after an error that passes.** A usage limit, a
+  lost connection, an overloaded server: once it is over, saqlume tells the
+  session to go on from where it stopped, and until then its row says what it
+  waits for and does not call you. So does a session that Claude Code told to
+  wrap up because the limit is reached, if it has work left. **Settings →
+  Conversation → Go on after errors** turns it off.
+- **Blocks where you want them.** Every panel has its name at the top and a ⋯
+  beside it, which opens, as a right-click on the panel does, a menu of every
+  block in six sections: a click puts a block on this panel or takes it off. A
+  block can stand on several panels at once, folded on each by itself, or on
+  none. The block's card has **Take off this panel** too.
+
 ### Changed
 
+- **A tab you emptied** says how to put blocks on it, and one whose blocks have
+  nothing to show names them.
 - **A release shows its stages in the compact view.** They stand as cells at
   the right of its band, as a task's do, on a project's **In Progress** and
   over a Conversation; before, **Compact** and **In a line** drew a release

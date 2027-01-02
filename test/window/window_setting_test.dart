@@ -8,6 +8,7 @@ import 'package:saqlume/core/model/sign_style.dart';
 import 'package:saqlume/panel/block_arrangement.dart';
 import 'package:saqlume/panel/block_colour.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
+import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_layout.dart';
 import 'package:saqlume/window/window_settings.dart';
 
@@ -92,6 +93,7 @@ void main() {
     ]);
     expect(layout.sessionHeading.hiddenAccounts, ['/shared', 'c3']);
     expect(layout.sessionHeading.exactTimes, isTrue);
+    expect(layout.sessionHeading.limitPace, isFalse);
     expect(
       [
         for (final row in layout.chartRows)
@@ -145,7 +147,12 @@ void main() {
     final kept = (
       layout: first.layout
           .withQueueOrder('/work/app', ['b', 'a'])
-          .withQueueFolded('/work/app', 'a', folded: true)
+          .withQueueFolded(
+            '/work/app',
+            'a',
+            panel: PanelTab.queues,
+            folded: true,
+          )
           .withQueueColour('/work/app', 'a', SectionHue.red)
           .withQueueColour('/work/old', 'a', SectionHue.red),
       pollLimits: true,

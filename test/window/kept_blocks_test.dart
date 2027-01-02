@@ -6,6 +6,8 @@ import 'package:saqlume/window/kept_blocks.dart';
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/window_layout.dart';
 
+import '../support/where_it_stands.dart';
+
 /// The owner's words of 2026-12-25 (task 521): «чтобы у каждого проекта было
 /// своё состояние блоков ToDo, Git и Explorer», and a block over the whole
 /// height of its side.
@@ -23,47 +25,51 @@ void main() {
   group('folds', () {
     test('a project not touched stands as the shared folds have it', () {
       final here = WindowLayout.initial.atPlace('/a');
-      expect(here.blockShut(backlog, none), isFalse);
-      expect(here.blockShut(backlog, ['block:trackerBacklog']), isTrue);
-      expect(here.blockShut(mainFiles, none), isTrue);
-      expect(here.blockShut(mainFiles, ['block:mainFiles.open']), isFalse);
+      expect(here.shutThere(backlog, none), isFalse);
+      expect(here.shutThere(backlog, ['block:trackerBacklog']), isTrue);
+      expect(here.shutThere(mainFiles, none), isTrue);
+      expect(here.shutThere(mainFiles, ['block:mainFiles.open']), isFalse);
     });
 
     test('a fold stays in its project, and through a restart', () {
       final layout = again(
         WindowLayout.initial
             .atPlace('/a')
-            .withBlockShut(backlog, shut: true)
-            .withBlockShut(mainFiles, shut: false)
+            .withShutThere(backlog, shut: true)
+            .withShutThere(mainFiles, shut: false)
             .atPlace('/b')
-            .withBlockShut(backlog, shut: false),
+            .withShutThere(backlog, shut: false),
       );
       final a = layout.atPlace('/a');
-      expect(a.blockShut(backlog, none), isTrue);
-      expect(a.blockShut(mainFiles, none), isFalse);
-      expect(a.blockShut(git, none), isFalse);
+      expect(a.shutThere(backlog, none), isTrue);
+      expect(a.shutThere(mainFiles, none), isFalse);
+      expect(a.shutThere(git, none), isFalse);
       final b = layout.atPlace('/b');
-      expect(b.blockShut(backlog, ['block:trackerBacklog']), isFalse);
-      expect(b.blockShut(mainFiles, none), isTrue);
+      expect(b.shutThere(backlog, ['block:trackerBacklog']), isFalse);
+      expect(b.shutThere(mainFiles, none), isTrue);
       final c = layout.atPlace('/c');
-      expect(c.blockShut(backlog, none), isFalse);
+      expect(c.shutThere(backlog, none), isFalse);
     });
 
-    test('a block of the machine goes by the shared folds alone', () {
-      final layout = WindowLayout.initial
-          .atPlace('/a')
-          .withBlockShut(charts, shut: true);
-      expect(layout.blockShut(charts, none), isFalse);
-      expect(layout.blockShut(charts, ['block:charts']), isTrue);
+    test('a block of the machine is folded for every project, and goes by '
+        'the shared folds till it is pressed', () {
+      final before = WindowLayout.initial.atPlace('/a');
+      expect(before.shutThere(charts, none), isFalse);
+      expect(before.shutThere(charts, ['block:charts']), isTrue);
+      final layout = again(before.withShutThere(charts, shut: true));
+      expect(layout.atPlace('/a').shutThere(charts, none), isTrue);
+      expect(layout.atPlace('/b').shutThere(charts, none), isTrue);
+      final open = layout.withShutThere(charts, shut: false);
+      expect(open.shutThere(charts, ['block:charts']), isFalse);
     });
 
     test('a page of the project on another folder shows the same', () {
       final layout = WindowLayout.initial
           .atPlace('/a')
-          .withBlockShut(backlog, shut: true)
+          .withShutThere(backlog, shut: true)
           .shownTab(PanelTab.tracker);
       final page = layout.atPlace('/a/.worktrees/x', blocks: '/a');
-      expect(page.blockShut(backlog, none), isTrue);
+      expect(page.shutThere(backlog, none), isTrue);
       expect(page.memoryHere.tab, PanelTab.health);
       expect(page.atPlace('/a/.worktrees/x', blocks: '/a'), same(page));
     });
@@ -119,8 +125,8 @@ void main() {
 
     test('gives way to a block the window opens, and not to itself', () {
       final layout = WindowLayout.initial.withTall(PanelTab.health, charts);
-      expect(layout.withRoomFor(charts), same(layout));
-      final room = layout.withRoomFor(CompactBlockKind.alerts);
+      expect(layout.withRoomFor(charts, PanelTab.health), same(layout));
+      final room = layout.withRoomFor(CompactBlockKind.alerts, PanelTab.health);
       expect(room.tallOn(PanelTab.health), isNull);
     });
   });

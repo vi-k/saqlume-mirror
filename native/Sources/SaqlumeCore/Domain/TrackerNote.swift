@@ -51,7 +51,10 @@ enum TrackerNote: Equatable, Sendable {
     case reopened
     case deferred
     case planned
-    case plannedOnWord(by: String, said: String)
+    /// A session deferred the task or put it back into the plan: by its own
+    /// decision, with the reason, or on the owner's word (tasks 187 and 665).
+    case deferredBy(String, TrackerPlanWhy)
+    case plannedBy(String, TrackerPlanWhy)
 
     // It waits on others (task 135).
     /// [by] nil is the owner.
@@ -189,7 +192,7 @@ enum TrackerNote: Equatable, Sendable {
         case taken, led, released, releasedByOwner, sessionRemoved
         case readyForReview, roundsReached, atGate, reviewWithdrawn, handoverStale
         case done, closedByOwner, closed, droppedByOwner, closedAtStage, closedWithEpic, reopened, deferred
-        case planned, plannedOnWord
+        case planned, deferredItself, deferredOnWord, plannedItself, plannedOnWord
         case waits, waitLifted, waitedClosed, waitOver
         case stage, stageSkipped, stageSkippedAsAccepted, stageSkippedOnWord, stageMaySkip, stageAccepted
         case stageAcceptedOnWord, returned, outcome, mode, gatePassed
@@ -230,7 +233,10 @@ enum TrackerNote: Equatable, Sendable {
         case .reopened: .reopened
         case .deferred: .deferred
         case .planned: .planned
-        case .plannedOnWord: .plannedOnWord
+        case .deferredBy(_, .reason): .deferredItself
+        case .deferredBy(_, .word): .deferredOnWord
+        case .plannedBy(_, .reason): .plannedItself
+        case .plannedBy(_, .word): .plannedOnWord
         case .waits: .waits
         case .waitLifted: .waitLifted
         case .waitedClosed: .waitedClosed
@@ -352,7 +358,8 @@ enum TrackerNote: Equatable, Sendable {
         case .reopened: "reopened by the owner"
         case .deferred: "deferred by the owner"
         case .planned: "put back in the plan by the owner"
-        case let .plannedOnWord(by, said): "put back in the plan by \(by)" + Self.onWord(said)
+        case let .deferredBy(by, why): "deferred by \(by)" + Self.because(why)
+        case let .plannedBy(by, why): "put back in the plan by \(by)" + Self.because(why)
         case let .waits(numbers, by, said):
             "waits on \(TrackerRefusal.numbers(numbers)) by \(by ?? "the owner")" + Self.onWord(said)
         case .waitLifted: "wait lifted by the owner"
@@ -453,6 +460,16 @@ enum TrackerNote: Equatable, Sendable {
     static let reviewStoppedText = "review stopped by the owner"
 
     private static func onWord(_ said: String?) -> String { said.map { " on the owner's word: \($0)" } ?? "" }
+
+    /// Read back by its first `: `, which no session's name has
+    /// (`TrackerAgent.name`): before it « on the owner's word» or nothing, so
+    /// a reason that has those words is not taken for the owner's.
+    private static func because(_ why: TrackerPlanWhy) -> String {
+        switch why {
+        case .reason(let reason): ": \(reason)"
+        case .word(let said): onWord(said)
+        }
+    }
 
     private static func before(_ was: String) -> String { was.isEmpty ? "" : " (was \(was))" }
 }

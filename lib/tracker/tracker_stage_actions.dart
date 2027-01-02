@@ -298,9 +298,17 @@ final class TrackerStageActions {
   ];
 
   /// The press of «Return ▾» to [key], with [text], the owner's words,
-  /// first in the feed when there are any.
-  TrackerChange returned(String key, {String? text}) => TrackerReturnToStage(
+  /// first in the feed when there are any, their pictures [images] and their
+  /// [files] with them.
+  TrackerChange returned(
+    String key, {
+    String? text,
+    List<String> images = const [],
+    List<String> files = const [],
+  }) => TrackerReturnToStage(
     number: number,
+    images: images,
+    files: files,
     stage: key,
     text: switch (text?.trim()) {
       final said? when said.isNotEmpty => said,

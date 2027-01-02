@@ -228,6 +228,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
   KeyEventResult _keyed(FocusNode node, KeyEvent event) {
     if (_words.copyOn(event) case final copied?) return copied;
     if (_page?.copyOn(event) case final copied?) return copied;
+    if (_page?.quoteOn(event) case final quoted?) return quoted;
     final down = HardwareKeyboard.instance;
     final ConsoleCopy? how = switch (event.logicalKey) {
       LogicalKeyboardKey.keyC
@@ -678,6 +679,7 @@ final class _ConsoleViewState extends State<ConsoleView> {
       onKeyEvent: (_, event) =>
           _words.copyOn(event) ??
           _page?.copyOn(event) ??
+          _page?.quoteOn(event) ??
           KeyEventResult.ignored,
       child: Actions(
         actions: {

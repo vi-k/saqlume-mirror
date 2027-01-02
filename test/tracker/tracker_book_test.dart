@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
-import 'package:flutter/widgets.dart' show Locale;
+import 'package:flutter/widgets.dart' show Locale, Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/app/app_controller.dart';
 import 'package:saqlume/changes/line_drafts.dart';
@@ -12,6 +12,7 @@ import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/agent_session.dart';
 import 'package:saqlume/core/model/load_pause.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
+import 'package:saqlume/marks/marked_picture.dart';
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_model.dart';
 import 'package:saqlume/tracker/tracker_numbers.dart';
@@ -589,6 +590,8 @@ void main() {
       final (controller, book) = await connected();
       final picture = '${dir.path}/paste-1.png';
       File(picture).writeAsBytesSync([1]);
+      final clean = '${dir.path}/clean-1.png';
+      File(clean).writeAsBytesSync([1]);
       final commented = trackerTabPath(project, TrackerNumber(13));
       final edited = trackerTabPath(project, TrackerNumber(14));
       final draft = TrackerDraft(
@@ -598,6 +601,24 @@ void main() {
         base: 4,
         extent: 8,
         replying: const TrackerDraftReply(entry: entry, line: 'Which?'),
+        marked: [
+          MarkedPicture(
+            source: '/work/login.png',
+            stamp: 'a1',
+            clean: clean,
+            width: 100,
+            height: 80,
+            marks: const [
+              PlaceMark(
+                number: 1,
+                label: 'Frame 1, login.png',
+                rect: Rect.fromLTWH(1, 2, 3, 4),
+              ),
+            ],
+            drawn: picture,
+            shows: const [1],
+          ),
+        ],
       );
       final editing = TrackerDraft(
         text: 'the comment waits',
@@ -626,6 +647,11 @@ void main() {
       addTearDown(again.dispose);
       expect(again.draft(commented), draft);
       expect(again.draft(edited), editing);
+      // The pictures its remarks were made on are kept while it waits, its
+      // tab opened in this run or not (task 647).
+      final closed = TrackerBook(controller, drafts: store);
+      addTearDown(closed.dispose);
+      expect(closed.cleanPictures, {clean});
       expect(again.draft(trackerTabPath(project, TrackerNumber(15))), isNull);
       // A book with no disk is the run's alone.
       expect(book.draft(commented), isNull);
@@ -5175,6 +5201,8 @@ void main() {
         number: 14,
         stage: 'requirements',
         text: 'Ask the owner first.',
+        images: ['/Users/owner/shot.png'],
+        files: ['/Users/owner/notes.txt'],
       ),
       TrackerSetStatus(number: 3, status: TrackerStatus.done, seen: [14, 15]),
       TrackerNewRelease(title: 'Hotfix 0.5.1'),

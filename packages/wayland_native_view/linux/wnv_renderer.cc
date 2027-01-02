@@ -616,9 +616,9 @@ void Renderer::Capture(const std::string& path, const Output& out) {
   if (status != CAIRO_STATUS_SUCCESS) {
     g_warning("[wayland_native_view] capture to %s failed: %s", path.c_str(),
               cairo_status_to_string(status));
-  } else {
-    g_message("[wayland_native_view] captured %dx%d frame to %s", width, height, path.c_str());
   }
+  // Saqlume: W6. Told, not logged: the window takes several for one picture of a page.
+  bridge_->NotifyCaptured(path, status == CAIRO_STATUS_SUCCESS);
 }
 
 bool Renderer::RenderPending() {

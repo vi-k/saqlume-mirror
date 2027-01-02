@@ -1,0 +1,6 @@
+# A session defers a task on "word" with no word of the owner's. Task 665.
+in: AgentDefer
+property: DeferOnlyOnOwnersWord
+world: stages_l
+-     /\ DeferPolicy = "itself" \/ s \in backWord[t] \cup now
++     /\ TRUE

@@ -2533,6 +2533,8 @@
   "@consentPicturesAskAgain": {
     "description": "The same: screen pictures, ask each time, after always allow."
   },
+  "consentDefer": "{policy, select, itself{Sessions will defer tasks and put them back without asking you, each time saying why in the task's feed.} word{Without your words about a task a session will neither defer it nor put it back.} other{A session will defer a task and put it back only on your exact command in its console.}}",
+  "@consentDefer": {"description": "What «Change» on the plaque leads to for settingsDeferTitle, by the value asked for (task 665).", "placeholders": {"policy": {"type": "String"}}},
   "consentMonitoringLost": "saqlume will no longer see sessions and load. Only you can turn monitoring back on, in Settings.",
   "@consentMonitoringLost": {
     "description": "The same: monitoring turned off."
@@ -3642,6 +3644,12 @@
       "quote": {"type": "String"}
     }
   },
+  "trackerNoteDeferredItself": "session {name} deferred the task: {reason}",
+  "@trackerNoteDeferredItself": {"description": "A service entry of a tracker task's feed (note deferred by <name>: <reason> in the file): the session named {name} put the task off for later by its own decision, and says why (task 665).", "placeholders": {"name": {"type": "String"}, "reason": {"type": "String"}}},
+  "trackerNotePlannedItself": "session {name} put the task back in the plan: {reason}",
+  "@trackerNotePlannedItself": {"description": "The same for a deferred task made open again (note put back in the plan by <name>: <reason> in the file).", "placeholders": {"name": {"type": "String"}, "reason": {"type": "String"}}},
+  "trackerNoteDeferredQuoting": "session {name} deferred the task on the owner's words: “{quote}”",
+  "@trackerNoteDeferredQuoting": {"description": "As trackerNotePlannedQuoting, for a task put off for later (note deferred by … on the owner's word: in the file).", "placeholders": {"name": {"type": "String"}, "quote": {"type": "String"}}},
   "trackerNotePlannedQuoting": "session {name} put the task back in the plan on the owner's words: “{quote}”",
   "@trackerNotePlannedQuoting": {
     "description": "A service entry of a tracker task's feed (note put back in the plan by … on the owner's word: in the file): the session named {name} made the deferred task open again, reading the owner's words {quote}, which it quoted, as their order to. The owner sees what the session took for the order.",
@@ -5656,10 +5664,13 @@
   "@sessionWordsWaitsForYou": {
     "description": "Label of the words, in a session's card, that say what the session waits for from the owner (task 529)."
   },
-  "sessionWaitCallsAfter": "I will call after {time}.",
+  "sessionWaitCallsAfter": "{day, select, today{If it takes longer, I will call at {time}.} other{If it takes longer, I will call on {time}.}}",
   "@sessionWaitCallsAfter": {
-    "description": "Under what a session waits for, when it calls the owner if that has not come (task 529). The panel shows it as the session's words.",
+    "description": "Under what a session waits for, when it calls the owner if that has not come (task 529): a limit, not a forecast (task 667). The panel shows it as the session's words. The time is a bare clock for today, and a day with its clock otherwise.",
     "placeholders": {
+      "day": {
+        "type": "String"
+      },
       "time": {
         "type": "String"
       }
@@ -6058,6 +6069,20 @@
     "description": "When a limit starts over, under its limitCardUsed in the card that the Claude limits in the status bar open on hover: todayAt, tomorrowAt or dayAt.",
     "placeholders": {"when": {"type": "String"}}
   },
+  "limitCardRunsOut": "runs out ~{when}",
+  "@limitCardRunsOut": {"description": "When a limit runs out at the average pace of its window so far, under its limitCardResets in the card of the status bar's limits: dayToday, dayTomorrow, a day «Jan 1», or a wall clock for the five hours.", "placeholders": {"when": {"type": "String"}}},
+  "limitCardLasts": "~{percent} used by reset",
+  "@limitCardLasts": {"description": "How much of a limit will be used by its reset at the average pace of its window so far, in the same place as limitCardRunsOut.", "placeholders": {"percent": {"type": "String"}}},
+  "limitAbout": "about",
+  "@limitAbout": {"description": "Said by VoiceOver in place of «~» in limitCardRunsOut and limitCardLasts."},
+  "limitBarRunsOut": ", until ~{when}",
+  "@limitBarRunsOut": {"description": "After a limit's number in the status bar, «7d 80%, until ~Fri»: when it runs out at the average pace so far; a short day of the week, or a wall clock for the five hours.", "placeholders": {"when": {"type": "String"}}},
+  "statusBarLimitPace": "Limit forecast",
+  "@statusBarLimitPace": {"description": "A switch of the status bar's menu: whether a limit there says when it runs out, limitBarRunsOut."},
+  "dayToday": "today",
+  "@dayToday": {"description": "The day of a moment ahead, inside a sentence, as in limitCardRunsOut."},
+  "dayTomorrow": "tomorrow",
+  "@dayTomorrow": {"description": "The day after, as dayToday."},
   "limitCardNotBegun": "not started yet",
   "@limitCardNotBegun": {
     "description": "In place of limitCardResets for a limit whose count has not begun: the login's next request starts it."
@@ -7838,6 +7863,36 @@
   "@blockMenuToAgents": {
     "description": "An item of a block's ⋯ menu in a tab of the right panel: the block goes to the bottom of the window's left side, under the agents."
   },
+  "blockMenuOff": "Take off this panel",
+  "@blockMenuOff": {
+    "description": "An item of a block's ⋯ menu and card: the block goes from this panel and stays on the others; the panel's own menu puts it back."
+  },
+  "panelMenuTooltip": "Blocks of this panel",
+  "@panelMenuTooltip": {
+    "description": "The tooltip of the ⋯ of a panel, at the end of a tab's title and of the agents' heading: it opens the menu of every block, each put on this panel or taken off it."
+  },
+  "panelBlocksCount": "{on} of {total}",
+  "@panelBlocksCount": {
+    "description": "Beside a section of the menu of a panel's blocks: how many of the section's blocks stand on this panel.",
+    "placeholders": {"on": {"type": "int"}, "total": {"type": "int"}}
+  },
+  "panelBlockIdle": "empty now",
+  "@panelBlockIdle": {
+    "description": "Beside a block of the menu of a panel's blocks that stands on the panel and has nothing to show now, so that its tick is not read as broken: the device queues, the queues of other programs, the main checkout's files."
+  },
+  "panelQueuesOfProject": "Project queues",
+  "@panelQueuesOfProject": {
+    "description": "The project's queues in the menu of a panel's blocks, beside the device queues and the queues of other programs; the block itself has no heading."
+  },
+  "panelNoBlocks": "No blocks here. Choose them with a right click or the ⋯ button",
+  "@panelNoBlocks": {
+    "description": "Shown on a panel that holds no block: the right click anywhere on it, or its ⋯, opens the menu of the blocks."
+  },
+  "panelNothingYet": "Nothing to show yet: {blocks}",
+  "@panelNothingYet": {
+    "description": "Shown on a panel whose blocks all have nothing to show now; {blocks} are their names, with commas.",
+    "placeholders": {"blocks": {"type": "String"}}
+  },
   "blockMenuToTab": "To the {tab} tab",
   "@blockMenuToTab": {
     "description": "An item of a block's ⋯ menu: the block goes last in the tab of the right panel named {tab}, one of tabHealth, tabSourceControl, tabTracker.",
@@ -7846,10 +7901,6 @@
         "type": "String"
       }
     }
-  },
-  "compactTabEmpty": "Drag a block here",
-  "@compactTabEmpty": {
-    "description": "Shown in a tab of the right panel that holds no block, so an empty tab does not read as broken: a block is carried in by its heading or onto the tab's button."
   },
   "markdownFileGone": "The file is gone; this is what was read last",
   "@markdownFileGone": {
@@ -7911,6 +7962,10 @@
   "markdownCopyMarkdown": "Copy Markdown",
   "@markdownCopyMarkdown": {
     "description": "Item of the right button's menu over the text of a markdown file or of an agent's answer: copies the markdown source of what is selected, its marks whole. The menu shows its shortcut, Option-Command-C, beside it."
+  },
+  "markdownQuote": "Quote",
+  "@markdownQuote": {
+    "description": "Item of the right button's menu over the text selected in a conversation or in a task's feed, the last: puts the selected piece as a quote into the field below, the message's or the comment's, for the user to write under it. A verb. The menu shows its shortcut, Command-apostrophe, beside it."
   },
   "markdownFind": "Find",
   "@markdownFind": {
@@ -8353,6 +8408,91 @@
   "conversationAcceptTask": "Accept the task?",
   "@conversationAcceptTask": {
     "description": "The title of the tab of an acceptance under the Conversation's prompt on a task's last stage: accepted, the task closes."
+  },
+  "markLabel": "Frame {number}",
+  "@markLabel": {
+    "description": "How the line of a remark on a place of a picture or a page begins in the prompt or the comment; the same number stands on the picture. The line is a link, so no brackets, and the number is written in digits.",
+    "placeholders": {
+      "number": {"type": "int"}
+    }
+  },
+  "markSaid": "“{said}”",
+  "@markSaid": {
+    "description": "The beginning of the text of a page's element in a remark's line, in the language's quotes.",
+    "placeholders": {
+      "said": {"type": "String"}
+    }
+  },
+  "markPartOf": "part of {element}",
+  "@markPartOf": {
+    "description": "In a remark's line, before the short name of a page's element, as code: the remark is on a frame drawn around a part of it, not on the whole.",
+    "placeholders": {
+      "element": {
+        "type": "String"
+      }
+    }
+  },
+  "markToPrompt": "To the prompt",
+  "@markToPrompt": {
+    "description": "Under the field of a remark on a place of a picture or a page: where the remark goes, the prompt of the session's Conversation."
+  },
+  "markToComment": "To the comment on {task}",
+  "@markToComment": {
+    "description": "Under the field of a remark on a place of a picture or a page opened from a task's tab: where the remark goes, the comment of that task, not sent yet.",
+    "placeholders": {
+      "task": {"type": "String", "example": "#647"}
+    }
+  },
+  "markMode": "Comment",
+  "@markMode": {
+    "description": "The button at the right of the tabs' bar over a picture or a page: while it is on, a press in the tab chooses a place to write a remark on."
+  },
+  "markModeTip": "Choose a place and write what to change there ⌘'",
+  "@markModeTip": {
+    "description": "Tooltip of markMode, with its key."
+  },
+  "markModeTipLinux": "Choose a place and write what to change there Ctrl+'",
+  "@markModeTipLinux": {
+    "description": "On Linux, markModeTip with the key of Linux."
+  },
+  "markHint": "What to change here",
+  "@markHint": {
+    "description": "In the empty field of a remark, by the place chosen on a picture or a page."
+  },
+  "markGoes": "{place} · Enter adds it",
+  "@markGoes": {
+    "description": "Under the field of a remark: where it goes, markToPrompt or markToComment, and the key that puts it there. Nothing is sent by it.",
+    "placeholders": {
+      "place": {"type": "String", "example": "To the prompt"}
+    }
+  },
+  "markCommandThere": "A command is in the prompt: send it or wipe it first",
+  "@markCommandThere": {
+    "description": "Under the field of a remark that cannot be added: the prompt it goes to holds a command (/… or !…), or one is on its way to the agent, and the remark would become a part of it."
+  },
+  "markPicturesFull": "There is no room there for another picture",
+  "@markPicturesFull": {
+    "description": "Under the field of a remark that cannot be added: the prompt or the comment holds as many pictures as it takes."
+  },
+  "markTooLarge": "The picture is too large, even made smaller",
+  "@markTooLarge": {
+    "description": "Under the field of a remark that was not added: the picture with its frame is larger than the prompt or the comment takes."
+  },
+  "markUnwritten": "Not added: the picture could not be read or written to the disk",
+  "@markUnwritten": {
+    "description": "Under the field of a remark that was not added."
+  },
+  "markUnshot": "Not added: no shot of the page came out. Try again",
+  "@markUnshot": {
+    "description": "Under the field of a remark on a page that was not added."
+  },
+  "markEditingThere": "An entry of the task is being edited: save it or cancel first",
+  "@markEditingThere": {
+    "description": "Under the field of a remark that cannot be added: the task's comment field holds its request or an entry being edited, not a comment."
+  },
+  "markTaskGone": "The task takes no comments now",
+  "@markTaskGone": {
+    "description": "Under the field of a remark that cannot be added: the task its file was opened from is closed, or is not in its tracker's list."
   },
   "conversationPromptRefused": "Not sent: the session did not take it",
   "@conversationPromptRefused": {
@@ -10988,6 +11128,14 @@
   "@settingsWorkflowDescription": {
     "description": "Under the title of the tracker workflow card in Settings."
   },
+  "settingsDeferTitle": "Deferred tasks",
+  "@settingsDeferTitle": {"description": "Title of the Settings card of on what a session defers a tracker's task and puts it back into the plan; the plaque of a session's request names the setting so too (task 665)."},
+  "settingsDeferDescription": "How a session defers a tracker's task and puts it back in the plan. The buttons on the task's card always work.",
+  "@settingsDeferDescription": {"description": "Under settingsDeferTitle."},
+  "deferPolicyName": "{policy, select, itself{The session itself} word{On your word} order{On an exact command} other{{policy}}}",
+  "@deferPolicyName": {"description": "The choices of settingsDeferTitle.", "placeholders": {"policy": {"type": "String"}}},
+  "deferPolicyMeans": "{policy, select, itself{When it sees fit. The reason stays in the task's feed.} word{You write in your own words with the task's number, or answer the session's question. Your words stay in the feed.} order{You type “#12 defer” or “#12 back into the plan” in the console, with no other words.} other{}}",
+  "@deferPolicyMeans": {"description": "Under each choice of deferPolicyName. The commands are read by the helper as they stand.", "placeholders": {"policy": {"type": "String"}}},
   "trackerWorkflowOrigin": "Workflow: {origin, select, project{this project's copy} user{your own} other{standard}}",
   "@trackerWorkflowOrigin": {
     "description": "Line of the tracker workflow card and dialog: which workflow file applies — the project's copy, the owner's own workflow.md, or the standard one of saqlume.",
@@ -12395,8 +12543,6 @@
   "@leaseWaitingTitle": {"description": "Over the numbered lines of who waits for a held phone, on its card in the block of the device queues."},
   "leaseWaitingUntil": "{place}. {who}, until {time}",
   "@leaseWaitingUntil": {"description": "One who waits for a held phone, by its place in the line, and the time it waits until.", "placeholders": {"place": {"type": "int"}, "who": {"type": "String"}, "time": {"type": "String"}}},
-  "tabQueuesIdleDevices": "Device queues will show here once a device is taken",
-  "@tabQueuesIdleDevices": {"description": "The line of a tab whose only block is that of the device queues, while nobody holds a device."},
   "queuesOf": "Queues · {project}",
   "@queuesOf": {"description": "The heading of the block of the project's queues carried to a tab that is not about the project of the console.", "placeholders": {"project": {"type": "String"}}},
   "queuesNone": "The project has no queues",

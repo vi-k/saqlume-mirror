@@ -10,11 +10,28 @@ extension TrackerWorkflowStandard38 {
     /// 41, task 436); the epic's Plan and Work and the task's Verify check
     /// tasks as a group, by one run (version 42, task 585); the sheet of a design
     /// is a page with the mockup on it (version 43, task 605); a section for a
-    /// session without a task at the end (version 44, task 612). All else as 38,
-    /// its version line too.
+    /// session without a task at the end (version 44, task 612); a session defers
+    /// a task and puts it back as the owner's setting lets it (version 45, task
+    /// 665). All else as 38, its version line too.
     static func asToday(_ language: AppLanguage.Resolved) -> String {
         let changes: [(old: String, new: String)] = switch language {
         case .en: [
+            (
+                #"""
+                A deferred task the owner puts back into the plan, or you do on their order
+                typed into your console since it was deferred: set_task open with quote,
+                their line of the task's number and words of putting back alone ("#178
+                back into the plan"). Do not put one back on your own reading of their
+                words; for other words ask them to press Into the plan.
+                """#,
+                #"""
+                You may defer a task nobody should take up now, and put a deferred one back
+                into the plan, as the owner's setting lets you: deferring in the answers of
+                take_task and describe_tracker says what set_task asks for it, your reason
+                or the owner's words. What the owner says of a task goes before your own
+                decision. Do not defer what you are stuck on: for that call the owner. Tell
+                the owner which task you deferred or put back, and why.
+                """#),
             (
                 "out too, the first \"continue\" gives half an hour, the second the round.",
                 "out too, the first \"continue\" gives more time, the second the round."),
@@ -233,6 +250,22 @@ extension TrackerWorkflowStandard38 {
                 """#),
         ]
         case .ru: [
+            (
+                #"""
+                Отложенную задачу возвращает в план владелец или ты по его распоряжению,
+                набранному в твоей консоли после откладывания: set_task open с quote — его
+                строкой из одних номеров задач и слов возврата («#178 верни в план»).
+                По своему толкованию его слов задачу в план не возвращай; на другие слова
+                попроси его нажать «В план».
+                """#,
+                #"""
+                Задачу, за которую сейчас не стоит браться никому, можно отложить,
+                а отложенную вернуть в план — так, как разрешает настройка владельца:
+                deferring в ответах take_task и describe_tracker говорит, что для этого нужно
+                в set_task, твоя причина или слова владельца. Сказанное владельцем о задаче
+                сильнее твоего решения. Не откладывай то, на чём застрял: для этого есть зов
+                владельца. Скажи владельцу, какую задачу ты отложил или вернул и почему.
+                """#),
             (
                 "первое «продолжай» даёт полчаса, второе —", "первое «продолжай» даёт время, второе —"),
             (
@@ -472,7 +505,7 @@ extension TrackerWorkflowStandard38 {
 
             Offer none for questions and talk. If the owner told you to add or take one,
             do not ask again. If they agree to add one: add_task and take_task; to take one:
-            take_task; to put one back: set_task open with their words in quote, then
+            take_task; to put one back: set_task open with reason and quote, then
             take_task. Then go by its stages. If they decline, do it without a task and do
             not ask about this work again; about other work, ask.
             """#
@@ -492,7 +525,7 @@ extension TrackerWorkflowStandard38 {
 
             На вопросы и разговор задачу не предлагай. Владелец сам велел завести или
             взять — не переспрашивай. Согласился завести — add_task и take_task;
-            взять — take_task; вернуть — set_task open с его словами в quote, потом
+            взять — take_task; вернуть — set_task open с reason и quote, потом
             take_task. Дальше по этапам. Отказался — делай без задачи и об этой
             работе не спрашивай, о другой спроси.
             """#

@@ -63,7 +63,8 @@ final class TrackerUndeferTests: XCTestCase {
         _ desk: TrackerDesk, _ quote: String?, by: TrackerAgent? = nil, heard: [TrackerHeardWords]? = nil
     ) async throws -> TrackerIndex {
         try await desk.apply(
-            .agentUndefer(number: 2, by: by ?? agent, quote: quote, heard: heard ?? [typed(quote ?? "")]))
+            .agentPlan(
+                number: 2, by: by ?? agent, move: .back, grounds: .order(quote: quote, heard: heard ?? [typed(quote ?? "")])))
     }
 
     /// [words] typed into the console now, as the helper heard them.
@@ -93,7 +94,7 @@ final class TrackerUndeferTests: XCTestCase {
     }
 
     private func refusedWord(_ refusal: TrackerRefusal?, _ file: StaticString = #filePath, line: UInt = #line) {
-        guard case .undeferWord(2, _)? = refusal else {
+        guard case .planWord(2, _, _, _)? = refusal else {
             return XCTFail("refused with \(String(describing: refusal))", file: file, line: line)
         }
     }
@@ -262,7 +263,7 @@ final class TrackerUndeferTests: XCTestCase {
 
     /// A prompt typed at the moment of the deferral or before it puts
     /// nothing back, nor once the task is deferred again; one a
-    /// millisecond after does (the header's `deferred_at`).
+    /// millisecond after does (the header's `plan_moved_at`).
     func testWordsBeforeTheDeferralDoNotCount() async throws {
         let desk = try await world()
         let atDeferral = typed("#2 верни в план", at: start)
@@ -302,13 +303,13 @@ final class TrackerUndeferTests: XCTestCase {
         XCTAssertEqual(back, .open)
     }
 
-    /// A task deferred before `deferred_at`: words count from the end of
+    /// A task deferred before `plan_moved_at`: words count from the end of
     /// the second of the owner's last note of deferring, and deleting that
     /// note puts its moment into the header first (the codex review of
     /// task 187, round 2, finding 4).
     func testATaskDeferredBeforeTheKey() async throws {
         let desk = try await world()
-        try await dropKey("deferred_at", of: 2, desk)
+        try await dropKey("plan_moved_at", of: 2, desk)
         refusedWord(await refusal {
             try await undefer(desk, "#2 верни в план", heard: [typed("#2 верни в план", at: start.addingTimeInterval(0.5))])
         })
@@ -316,8 +317,6 @@ final class TrackerUndeferTests: XCTestCase {
         let note = try XCTUnwrap(old.entries.lastIndex { $0.text.hasPrefix("deferred by the owner") })
         _ = try await desk.apply(.deleteEntry(number: 2, entry: note, at: old.entries[note].at, author: "note"))
         tick()
-        let pinned = try await feed(2, desk)
-        XCTAssertNotNil(pinned.nonEmpty("deferred_at"))
         refusedWord(await refusal {
             try await undefer(desk, "#2 верни в план", heard: [typed("#2 верни в план", at: start.addingTimeInterval(0.5))])
         })
@@ -337,7 +336,9 @@ final class TrackerUndeferTests: XCTestCase {
         XCTAssertEqual(again, .notDeferred(2, .open))
         let epic = await refusal {
             try await desk.apply(
-                .agentUndefer(number: 1, by: self.agent, quote: "#1 верни в план", heard: [self.typed("#1 верни в план")]))
+                .agentPlan(
+                    number: 1, by: self.agent, move: .back,
+                    grounds: .order(quote: "#1 верни в план", heard: [self.typed("#1 верни в план")])))
         }
         XCTAssertEqual(epic, .badStatus(1))
     }

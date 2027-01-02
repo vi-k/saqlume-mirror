@@ -12,6 +12,7 @@ import '../support/fake_console_pty.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/where_it_stands.dart';
 import '../support/window_app.dart';
 
 /// The Queues tab of the right panel (task 547): the machine's queues stand
@@ -111,12 +112,15 @@ void main() {
     await opened.consoles.conductor.releaseAll();
   });
 
-  testWidgets('a block carried onto them goes last over them', (tester) async {
+  testWidgets('a block carried onto them goes over them or under, by the half '
+      'it is over', (tester) async {
     final opened = await open(
       tester,
       layout: WindowLayout.initial.carriedToTab(
         CompactBlockKind.processes,
         PanelTab.queues,
+        beside: CompactBlockKind.queues,
+        before: true,
       ),
     );
     final mouse = await tester.startGesture(
@@ -127,11 +131,16 @@ void main() {
     await tester.pump();
     await mouse.moveBy(const Offset(0, 20));
     await tester.pump();
-    await mouse.moveTo(tester.getCenter(heading('landing')));
-    await tester.pump();
     final copy = find.byKey(const ValueKey('block-copy-queues'));
-    expect(copy, findsOneWidget);
+    await mouse.moveTo(tester.getCenter(find.text('Queues · app')));
+    await tester.pump();
     expect(top(tester, copy), lessThan(top(tester, find.text('Queues · app'))));
+    await mouse.moveTo(
+      tester.getBottomLeft(block(CompactBlockKind.queues)) +
+          const Offset(40, -4),
+    );
+    await tester.pump();
+    expect(top(tester, copy), greaterThan(top(tester, heading('landing'))));
     await mouse.up();
     await tester.pumpAndSettle();
     expect(opened.window.layout.blocksOf(PanelTab.queues), [
@@ -139,16 +148,25 @@ void main() {
       CompactBlockKind.deviceQueues,
       CompactBlockKind.outsideQueues,
       CompactBlockKind.processes,
-      CompactBlockKind.loadDesk,
       CompactBlockKind.queues,
+      CompactBlockKind.loadDesk,
     ]);
+    expect(
+      top(tester, find.byKey(const ValueKey('block-carry-loadDesk'))),
+      greaterThan(top(tester, heading('landing'))),
+    );
     await opened.consoles.conductor.releaseAll();
   });
 
   testWidgets('the runs take the whole height from them alone, and a press on '
       'one gives it back', (tester) async {
     final opened = await open(tester, queues: ['a', 'b']);
-    opened.window.setQueueFolded(project, 'b', folded: true);
+    opened.window.setQueueFolded(
+      project,
+      'b',
+      panel: PanelTab.queues,
+      folded: true,
+    );
     await tester.pumpAndSettle();
     expect(find.text(purpose), findsOneWidget);
     await onRuns(tester);
@@ -192,7 +210,7 @@ void main() {
       layout: WindowLayout.decode(
         WindowLayout.initial
             .withQueueOrder(project, ['b', 'a'])
-            .withQueueFolded(project, 'b', folded: true)
+            .withQueueFolded(project, 'b', panel: PanelTab.queues, folded: true)
             .encode(),
       ),
     );

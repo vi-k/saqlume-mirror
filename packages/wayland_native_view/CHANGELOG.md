@@ -29,6 +29,11 @@ change is marked `// Saqlume: W<N>` in the code.
   change of it, and the html tab, whose node holds the focus while its
   program starts, typed into nothing. `debugFocusSent` lets a case see
   the focus, which goes by `dart:ffi`.
+- **W6.** `captureFrame` and the `WaylandFrameCaptured` event: a picture of
+  the frame last composited, and whether its file is written. Upstream's
+  debug helper answered before the render thread had begun it. The window
+  pictures the place of a page a remark is on with it (task 647). The
+  renderer no longer logs each picture.
 
 ## 0.0.6
 

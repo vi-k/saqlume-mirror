@@ -152,7 +152,7 @@ void main() {
       hostNames: const {},
       note: (_) {},
       beep: () {},
-    )..tab = (path, {line, at}) => true;
+    )..tab = (path, {line, at, from}) => true;
     await tester.pumpWidget(
       MaterialApp(
         theme: saqlumeTheme,

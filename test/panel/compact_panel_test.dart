@@ -5780,7 +5780,7 @@ void main() {
         ),
       );
       expect(drawnOrder(tester), isEmpty);
-      expect(find.text('Drag a block here'), findsOneWidget);
+      expect(find.text('No blocks here. Choose them with a right click or the ⋯ button'), findsOneWidget);
     });
 
     /// The block of the device queues is there, only nobody holds a device
@@ -5803,7 +5803,7 @@ void main() {
       );
       expect(drawnOrder(tester), isEmpty);
       expect(
-        find.text('Device queues will show here once a device is taken'),
+        find.text('Nothing to show yet: Device queues'),
         findsOneWidget,
       );
     });
@@ -13871,7 +13871,13 @@ void main() {
         'its own, to a limit',
         {'for': 'own', 'until': '2026-08-24T09:30:00.000Z'},
         'Waits for',
-        'Сборку. I will call after 09:30.',
+        'Сборку. If it takes longer, I will call at 09:30.',
+      ),
+      (
+        'its own, to a limit of the day after',
+        {'for': 'own', 'until': '2026-08-25T09:30:00.000Z'},
+        'Waits for',
+        'Сборку. If it takes longer, I will call on Aug 25 09:30.',
       ),
       (
         'its own, past the limit',

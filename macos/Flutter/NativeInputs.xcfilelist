@@ -303,6 +303,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/AgyConversationReader.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/AgyConversationTitle.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/CallerSession.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeJobReader.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeLimitNotes.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeLogin.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeTranscriptConversation.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Processes/ClaudeTurnTexts.swift
@@ -454,6 +455,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/SystemSleepFlag.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TerminalPath.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Archive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Briefs.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Deferring.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+JudgeBriefs.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+LineComments.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Queues.swift

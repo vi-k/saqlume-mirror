@@ -891,29 +891,28 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
-    // A deferred task goes back on the owner's plain order typed into the
-    // console alone (the owner's choice after the fourth review of task
-    // 187); a copy hears of it by version 26.
-    func testADeferredTaskGoesBackOnAPlainOrderInTheConsole() throws {
-        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 26)
+    // On what a session defers a task and puts it back is the owner's
+    // setting, which its answers say (`deferring`, task 665): the text names
+    // no one way; a copy hears of it by version 45.
+    func testASessionDefersAsTheOwnersSettingLetsIt() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 45)
         for language in AppLanguage.Resolved.allCases {
             let flat = TrackerWorkflowStandard.copyText(language).split(whereSeparator: \.isWhitespace)
                 .joined(separator: " ")
-            let phrases: [String] = switch language {
-            case .en: [
-                "or you do on their order typed into your console since it was deferred",
-                "their line of the task's number and words of putting back alone",
-                "for other words ask them to press Into the plan.",
-            ]
-            case .ru: [
-                "или ты по его распоряжению, набранному в твоей консоли после откладывания",
-                "его строкой из одних номеров задач и слов возврата («#178 верни в план»)",
-                "на другие слова попроси его нажать «В план».",
-            ]
+            let (phrases, gone): ([String], String) = switch language {
+            case .en: ([
+                "deferring in the answers of take_task and describe_tracker says what set_task asks for it",
+                "What the owner says of a task goes before your own decision.",
+                "Do not defer what you are stuck on: for that call the owner.",
+            ], "words of putting back alone")
+            case .ru: ([
+                "deferring в ответах take_task и describe_tracker говорит, что для этого нужно в set_task",
+                "Сказанное владельцем о задаче сильнее твоего решения.",
+                "Не откладывай то, на чём застрял: для этого есть зов владельца.",
+            ], "слов возврата")
             }
-            for phrase in phrases {
-                XCTAssertTrue(flat.contains(phrase), "\(language): \(phrase)")
-            }
+            for phrase in phrases { XCTAssertTrue(flat.contains(phrase), "\(language): \(phrase)") }
+            XCTAssertFalse(flat.contains(gone), "\(language)")
         }
     }
 

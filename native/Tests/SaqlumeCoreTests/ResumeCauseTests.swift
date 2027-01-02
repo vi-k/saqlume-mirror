@@ -10,6 +10,7 @@ final class ResumeCauseTests: XCTestCase {
             ("rate_limit", "You've hit your 5-hour limit · resets 8:20pm (Asia/Almaty)", .limit),
             ("rate_limit", "You've hit your weekly limit · resets Dec 12 at 3pm · out of usage credits", .limit),
             ("rate_limit", "You've hit your limit", .limit),
+            ("rate_limit", "You're out of extra usage · resets 5pm (Asia/Almaty)", .limit),
             ("rate_limit", "API Error: Request rejected (429)", .overload),
             ("rate_limit", nil, .overload),
             ("overloaded", "API Error: Overloaded", .overload),

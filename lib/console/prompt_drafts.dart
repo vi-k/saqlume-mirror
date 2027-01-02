@@ -4,12 +4,15 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../core/model/window_values.dart';
+import '../marks/marked_picture.dart';
+import '../marks/marked_words.dart';
 
 /// What History's own prompt held and did not send: its text, and where its
 /// cursor stood — the end the selection grew from ([base]) and the one it
 /// grew to ([extent]), equal where nothing was selected. «позицию курсора
 /// тоже надо сохранять» (the owner's task 119, 2026-12-05). And the
-/// pictures waiting over it, by the paths of their copies (task 282).
+/// pictures waiting over it, by the paths of their copies (task 282), and
+/// the frames remarks put on some of them ([marked]; task 647).
 @immutable
 final class PromptDraft {
   const PromptDraft(
@@ -17,11 +20,21 @@ final class PromptDraft {
     required this.base,
     required this.extent,
     this.images = const [],
+    this.marked = const [],
   });
 
   /// [text] with the cursor after it.
-  factory PromptDraft.atEnd(String text, {List<String> images = const []}) =>
-      PromptDraft(text, base: text.length, extent: text.length, images: images);
+  factory PromptDraft.atEnd(
+    String text, {
+    List<String> images = const [],
+    List<MarkedPicture> marked = const [],
+  }) => PromptDraft(
+    text,
+    base: text.length,
+    extent: text.length,
+    images: images,
+    marked: marked,
+  );
 
   final String text;
   final int base;
@@ -30,13 +43,37 @@ final class PromptDraft {
   /// The pictures waiting to go with [text], the first first.
   final List<String> images;
 
-  /// Whether it holds neither words nor pictures: no draft at all.
-  bool get isEmpty => text.trim().isEmpty && images.isEmpty;
+  /// The pictures remarks were made on, those none of whose lines is in
+  /// [text] now too: a line come back brings its frame.
+  final List<MarkedPicture> marked;
+
+  /// Whether it holds neither words nor pictures nor frames to come back:
+  /// no draft at all.
+  bool get isEmpty => isBlank && marked.isEmpty;
+
+  /// Whether it has neither words nor pictures: nothing for the disk.
+  bool get isBlank => text.trim().isEmpty && images.isEmpty;
+
+  /// What the draft holds but its cursor.
+  MarkedWords get words =>
+      MarkedWords(text: text, images: images, marked: marked);
+
+  /// This draft with [words] for its own: the cursor where it stood while
+  /// the text is the same, else after it.
+  PromptDraft withWords(MarkedWords words) => PromptDraft(
+    words.text,
+    base: words.text == text ? base : words.text.length,
+    extent: words.text == text ? extent : words.text.length,
+    images: words.images,
+    marked: words.marked,
+  );
 
   Map<String, Object?> toJson() => {
     'text': text,
     'selection': [base, extent],
     if (images.isNotEmpty) 'images': images,
+    if (marked.isNotEmpty)
+      'marked': [for (final picture in marked) picture.toJson()],
   };
 
   /// Null where [json] is no draft, or holds neither words nor pictures. A
@@ -55,6 +92,7 @@ final class PromptDraft {
       _ => const <String>[],
     };
     if (text.trim().isEmpty && images.isEmpty) return null;
+    final marked = MarkedPicture.listOf(json['marked']);
     int at(Object? offset) =>
         offset is int && offset >= 0 && offset <= text.length
         ? offset
@@ -65,8 +103,9 @@ final class PromptDraft {
         base: at(base),
         extent: at(extent),
         images: images,
+        marked: marked,
       ),
-      _ => PromptDraft.atEnd(text, images: images),
+      _ => PromptDraft.atEnd(text, images: images, marked: marked),
     };
   }
 
@@ -76,10 +115,17 @@ final class PromptDraft {
       other.text == text &&
       other.base == base &&
       other.extent == extent &&
-      listEquals(other.images, images);
+      listEquals(other.images, images) &&
+      listEquals(other.marked, marked);
 
   @override
-  int get hashCode => Object.hash(text, base, extent, Object.hashAll(images));
+  int get hashCode => Object.hash(
+    text,
+    base,
+    extent,
+    Object.hashAll(images),
+    Object.hashAll(marked),
+  );
 
   @override
   String toString() =>
@@ -145,6 +191,26 @@ final class PromptDraftBook {
     }
   }
 
+  /// The clean copy of every picture of a draft known that remarks were made
+  /// on.
+  Iterable<String> get cleanPictures sync* {
+    for (final draft in _drafts.values) {
+      for (final picture in draft?.marked ?? const <MarkedPicture>[]) {
+        yield picture.clean;
+      }
+    }
+  }
+
+  /// The files remarks were made on moved where [to] says, null for one that
+  /// did not: a tracker's folder was renamed (task 647).
+  void moveMarked(String? Function(String source) to) {
+    for (final MapEntry(:key, value: draft) in [..._drafts.entries]) {
+      if (draft == null) continue;
+      final words = draft.words, moved = words.moved(to);
+      if (!identical(moved, words)) put(key, draft.withWords(moved));
+    }
+  }
+
   /// [heard] is told of each change of the draft by [key].
   void listen(String key, PromptDraftHeard heard) =>
       (_heard[key] ??= []).add(heard);
@@ -157,7 +223,7 @@ final class PromptDraftBook {
   }
 
   /// The draft by [key] as the field [by] holds it now; one with neither
-  /// words nor pictures is none. Those listening to [key] hear it.
+  /// words nor pictures nor frames is none. Those listening to [key] hear it.
   void put(String key, PromptDraft? draft, {Object? by}) {
     final kept = draft == null || draft.isEmpty ? null : draft;
     if (knows(key) && _drafts[key] == kept) return;
@@ -285,7 +351,7 @@ final class PromptDrafts {
   bool keep(String id, PromptDraft draft, {DateTime? now}) {
     final file = _file(id);
     if (file == null) return false;
-    if (draft.isEmpty) {
+    if (draft.isBlank) {
       drop(id);
       return true;
     }
@@ -306,16 +372,36 @@ final class PromptDrafts {
 
   /// Every picture a draft on the disk holds, as it is written: one gone
   /// meanwhile too.
-  Set<String> get images {
+  Set<String> get images => _named(
+    (draft) => switch (draft['images']) {
+      final List<Object?> paths => paths.whereType<String>(),
+      _ => const [],
+    },
+  );
+
+  /// The clean copy of every picture of a draft on the disk that remarks
+  /// were made on.
+  Set<String> get cleanPictures => _named(
+    (draft) => switch (draft['marked']) {
+      final List<Object?> marked => [
+        for (final picture in marked)
+          if (picture case {'clean': final String clean}) clean,
+      ],
+      _ => const [],
+    },
+  );
+
+  Set<String> _named(
+    Iterable<String> Function(Map<String, Object?> draft) paths,
+  ) {
     final named = <String>{};
     try {
       for (final file in Directory(directory).listSync().whereType<File>()) {
         if (!file.path.endsWith('.json')) continue;
         try {
-          if (jsonDecode(file.readAsStringSync()) case {
-            'images': final List<Object?> paths,
-          }) {
-            named.addAll(paths.whereType<String>());
+          if (jsonDecode(file.readAsStringSync())
+              case final Map<String, Object?> draft) {
+            named.addAll(paths(draft));
           }
         } on FileSystemException {
           // Gone already.

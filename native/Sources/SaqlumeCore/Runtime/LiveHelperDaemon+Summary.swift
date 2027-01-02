@@ -21,7 +21,7 @@ extension LiveHelperDaemon {
     func setSummary(
         overall: String?, now: String?, suggestions: [String]? = nil, recommended: [String]? = nil,
         drafts: [String]? = nil, folder: String? = nil, waiting: SessionWaitWord? = nil, knowsWaiting: Bool = false,
-        context: RequestContext
+        knowsLimitWait: Bool = false, context: RequestContext
     ) async throws -> HelperRouteResponse {
         let wait = try waiting.map(Self.wait)
         let holder: LeaseHolder
@@ -50,7 +50,7 @@ extension LiveHelperDaemon {
         }
         let moment = dependencies.clock()
         if knowsWaiting || wait != nil {
-            await noteWait(wait, vendor: vendor, sessionID: sessionID, at: moment)
+            await noteWait(wait, knowsLimit: knowsLimitWait, vendor: vendor, sessionID: sessionID, at: moment)
         }
         var saved = true
         let summary: SessionSummary

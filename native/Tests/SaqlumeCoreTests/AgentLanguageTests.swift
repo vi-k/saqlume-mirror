@@ -296,6 +296,7 @@ final class AgentLanguageTests: XCTestCase {
                 AgentNotices.summaryDueAfterNotice(in: language),
                 AgentNotices.summaryDueWithAnswer(in: language),
                 AgentNotices.waitingDue(before: nil, beside: false, answered: true, in: language),
+                AgentNotices.limitWaitDue(beside: false, answered: true, in: language),
                 AgentNotices.languageDrift(in: language),
                 AgentNotices.unansweredOwner(at: "13:32", said: "?", in: language),
                 AgentNotices.unansweredOwner(at: nil, said: "?", in: language),

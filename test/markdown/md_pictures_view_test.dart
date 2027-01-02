@@ -44,7 +44,7 @@ void main() {
             note: (_) {},
             beep: () {},
           )
-          ..tab = (path, {line, at}) {
+          ..tab = (path, {line, at, from}) {
             tabbed.add(path);
             return true;
           };

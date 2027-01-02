@@ -369,7 +369,7 @@ struct AgentSession: Codable, Equatable, Sendable {
 
     /// What the session said it waits for (`set_summary`'s `waiting`, task
     /// 529): nothing when it said none, or nothing is left to wake it.
-    let waiting: WaitMark?
+    var waiting: WaitMark?
 
     init(
         id: String,
@@ -524,6 +524,8 @@ struct AgentSession: Codable, Equatable, Sendable {
         // Not for a thread the row's window has left.
         if let left = previousThreadId, marked.resuming != nil,
            resuming["\(vendor.rawValue) \(left.lowercased())"] == marked.resuming { marked.resuming = nil }
+        // It goes on by itself, whatever it said it waits for (task 666).
+        if marked.resuming != nil, marked.waiting?.isOwn == false { marked.waiting = nil }
         return marked
     }
 

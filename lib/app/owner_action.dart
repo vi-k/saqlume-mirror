@@ -44,6 +44,11 @@ enum OwnerAction {
   /// `what` is the block, `to` where.
   blockMove,
 
+  /// A block was put on a panel or taken off it, by the panel's menu or the
+  /// block's card: `what` is the block, `place` the panel, `on` whether it
+  /// stands there now.
+  blockToggle,
+
   /// A block or a part of one was folded or unfolded: `what` is which, `on`
   /// whether it is folded now.
   blockFold,
@@ -70,6 +75,10 @@ enum OwnerAction {
   /// A copy button, or ⌘C where the window itself copies: `what` is what of,
   /// not the text.
   copyPress,
+
+  /// «Quote», or ⌘' where the page itself quotes: what is chosen goes into
+  /// the field under it; `what` is what of, not the text.
+  quotePress,
 
   // Sessions.
 
@@ -172,6 +181,12 @@ enum OwnerAction {
 
   /// The look of a file's tab: as text, as its source, its changes: `to`.
   tabLook,
+
+  /// Remarks on the places of a tab's picture or page turned on or off: `on`.
+  tabMarks,
+
+  /// A remark on a place was given to the prompt or the comment.
+  markAdd,
 
   /// A round of ⌃Tab ended, or a place of its list was pressed: `what` is the
   /// place it ended on, and the `centre` fields are where it began.
@@ -409,6 +424,7 @@ enum ActOf {
   conversation,
   copyToProject,
   copyUser,
+  deferPolicy,
   delete,
   discard,
   disconnect,
@@ -473,6 +489,7 @@ enum ActOf {
   lid,
   lidHoldLimit,
   limit,
+  limitPace,
   limitsPoll,
   lineComment,
   lineComments,

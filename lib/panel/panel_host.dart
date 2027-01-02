@@ -18,6 +18,7 @@ import '../core/native/native_control.dart';
 import '../launch/launch_login.dart';
 import '../launch/new_session_rules.dart';
 import '../tracker/tracker_holding.dart';
+import '../window/centre.dart' show codexRowOn;
 import '../window/code_editors.dart';
 import '../window/session_decisions.dart' show SessionDecision;
 
@@ -350,9 +351,17 @@ final class WindowPanelHost implements PanelHost {
       _consoles.terminal(id)?.shell.keepsOutput ?? false;
 
   /// The window hears of it from the conductor, and the centre goes back to
-  /// what it showed before the terminal.
+  /// what it showed before the terminal. Codex in it is closed by the owner
+  /// with it.
   @override
-  void closeTerminal(String id) => _consoles.closeTerminal(id);
+  void closeTerminal(String id) {
+    if (_consoles.terminal(id) case final terminal?) {
+      unawaited(
+        _controller.endSessionWait(codexRowOn(terminal, _controller.agentRows)),
+      );
+    }
+    _consoles.closeTerminal(id);
+  }
 
   @override
   void newTerminalBeside(String id) {
@@ -688,7 +697,14 @@ final class WindowPanelHost implements PanelHost {
   /// The centre stays as it is: the conversation is kept, and a console on
   /// it can bring it back.
   @override
-  Future<JobUnload> unloadJob(String jobId) => _consoles.unload(jobId);
+  Future<JobUnload> unloadJob(String jobId) {
+    unawaited(
+      _controller.endSessionWait(
+        _controller.agentRows.where((row) => row.jobId == jobId).firstOrNull,
+      ),
+    );
+    return _consoles.unload(jobId);
+  }
 
   /// The thread's tracker tabs go to their places once it is deleted
   /// ([_rowLeft], task 234), and the centre on one with it. Then the

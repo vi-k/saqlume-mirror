@@ -16,6 +16,7 @@ import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/blocks/queues_block.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/shared/window_measure.dart';
+import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/shown_project.dart';
 import 'package:saqlume/window/window_controller.dart';
 
@@ -108,6 +109,7 @@ void main() {
                   child: QueuesBlock(
                     shown: shown,
                     window: window,
+                    panel: PanelTab.queues,
                     sectionSides: sides,
                     queues: [queue],
                     proposals: [

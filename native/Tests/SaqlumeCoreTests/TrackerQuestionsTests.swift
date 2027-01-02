@@ -214,6 +214,18 @@ final class TrackerQuestionsTests: XCTestCase {
             notes(file).last, "question 1 answered by app on the owner's word: One list\none list, I think")
     }
 
+    /// A line they quoted is not their answer (task 646).
+    func testAQuotedLineIsNoAnswer() async throws {
+        let desk = try await desk()
+        let file = try await taskOn("build", desk)
+        try await ask(desk)
+        try await say(desk, "> one list, I think\n\ntabs")
+        let quoted = await refusal { try await self.end(desk, .answer("One list", quote: "one list")) }
+        XCTAssertEqual(quoted, .ownerAnswer(1, 1))
+        _ = try await end(desk, .answer("Tabs", quote: "tabs"))
+        XCTAssertEqual(notes(file).last, "question 1 answered by app on the owner's word: Tabs\ntabs")
+    }
+
     func testTheOwnersWordsInTheEpicsFeedCountToo() async throws {
         let desk = try await desk()
         _ = try await desk.apply(.addEpic(title: "Payments", after: nil))

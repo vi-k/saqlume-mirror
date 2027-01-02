@@ -125,6 +125,14 @@ class WaylandFramePresented extends WaylandViewEvent {
   final int seq;
 }
 
+/// Saqlume: W6. A capture to [path] ended; [written] is false when no file was made of it.
+class WaylandFrameCaptured extends WaylandViewEvent {
+  const WaylandFrameCaptured(this.path, {required this.written});
+
+  final String path;
+  final bool written;
+}
+
 /// Owns one nested Wayland compositor and its Flutter texture.
 class WaylandNativeViewController {
   WaylandNativeViewController._({
@@ -350,6 +358,23 @@ class WaylandNativeViewController {
     });
   }
 
+  /// Saqlume: W6. Writes the frame last composited, or the one being, to
+  /// [path] as PNG; whether it is there.
+  Future<bool> captureFrame(
+    String path, {
+    Duration wait = const Duration(seconds: 2),
+  }) async {
+    _checkAlive();
+    final written = events
+        .where((event) => event is WaylandFrameCaptured && event.path == path)
+        .map((event) => (event as WaylandFrameCaptured).written)
+        .first
+        .timeout(wait, onTimeout: () => false)
+        .onError((_, _) => false);
+    await debugCaptureFrame(path);
+    return written;
+  }
+
   /// Debug helper: writes the next composited frame to [path] as PNG.
   Future<void> debugCaptureFrame(String path) async {
     _checkAlive();
@@ -492,6 +517,11 @@ class WaylandNativeViewController {
         event = WaylandToplevelChanged(t);
       case 'presented': // Saqlume: W2
         event = WaylandFramePresented(args['seq'] as int? ?? 0);
+      case 'captured': // Saqlume: W6
+        event = WaylandFrameCaptured(
+          args['path'] as String? ?? '',
+          written: args['written'] as bool? ?? false,
+        );
     }
     toplevel.value = _toplevels.isEmpty ? null : _toplevels.values.first;
     if (event != null) _events.add(event);

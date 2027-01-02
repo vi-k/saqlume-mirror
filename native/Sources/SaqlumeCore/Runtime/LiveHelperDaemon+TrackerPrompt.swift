@@ -94,7 +94,7 @@ extension LiveHelperDaemon {
         _ words: String, in workflow: TrackerWorkflowChoice, language: AppLanguage.Resolved, by names: TrackerMentions
     ) -> Bool {
         TrackerAcceptance.onlyDecides(
-            TrackerFormat.withoutPictures(TrackerDesk.unquoted(words)), language: language,
+            TrackerFormat.withoutPictures(TrackerDesk.ownWords(words)), language: language,
             workflow: workflow.workflow, by: names)
     }
 
@@ -155,6 +155,9 @@ extension LiveHelperDaemon {
     /// `sessionProjectsKept` sessions the helper forgets them all, as it
     /// forgets their projects.
     ///
+    /// Without what they quote ([TrackerDesk.ownWords]): a session quotes the
+    /// owner's own words alone.
+    ///
     /// Kept by [process] too, when known: another process under the same id
     /// quotes none of them (task 179).
     ///
@@ -170,7 +173,7 @@ extension LiveHelperDaemon {
         }
         var kept = trackerState.ownersPrompts[key] ?? []
         let now = dependencies.clock()
-        kept.append(TrackerHeardWords(words: words, at: min(moment ?? now, now)))
+        kept.append(TrackerHeardWords(words: TrackerDesk.ownWords(words), at: min(moment ?? now, now)))
         trackerState.ownersPrompts[key] = Array(kept.suffix(Self.ownersPromptsKept))
         forgetRefusals(of: holder, process: process, before: min(moment ?? now, now))
     }
@@ -353,7 +356,7 @@ extension LiveHelperDaemon {
         let items = await desk.index().items.filter { $0.closed == nil }
         let held = items.filter(holder)
         let led = Set(held.filter(\.isEpic).map(\.number))
-        let mentioned = TrackerDesk.namedTasks(in: words, by: names).tasks
+        let mentioned = TrackerDesk.ownersNamedTasks(in: words, by: names)
         // A line naming no task beside them goes to the addressee, whose
         // feed has to have it (task 170, the codex review, round 4).
         let named = TrackerDesk.everyLineNamesATask(words, by: names) && items.contains { item in

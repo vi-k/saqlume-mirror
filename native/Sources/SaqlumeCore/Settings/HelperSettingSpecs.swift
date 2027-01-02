@@ -108,6 +108,26 @@ extension SettingCatalog {
     /// state: a line of the file, which any session can write, only proposes.
     static let ofTheOwner: [SettingSpec] = [
         SettingSpec(
+            key: HelperSettings.deferTasks,
+            brief: "on what a session defers tracker tasks",
+            what: "On what a session defers a task of the tracker and puts a deferred one back into the plan "
+                + "(set_task): itself, by its own decision with the reason in the task's feed; word, on the "
+                + "owner's words it quotes; order, on a line of task numbers and the order alone, typed into "
+                + "its console. The owner's own buttons work at any.",
+            unit: nil, applies: .atOnce, lock: .owner(place: "Deferred tasks"),
+            kind: { _ in .choice(TrackerDeferPolicy.allCases.map(\.rawValue)) },
+            byDefault: { _ in .text(TrackerDeferPolicy.itself.rawValue) },
+            effect: { value, _ in
+                switch value {
+                case .text(TrackerDeferPolicy.word.rawValue):
+                    "a session defers a task and puts it back only on the owner's words about it, which it quotes"
+                case .text(TrackerDeferPolicy.order.rawValue):
+                    "a session defers a task and puts it back only on a plain order typed into its console, as "
+                        + "«#12 defer»"
+                default: "a session defers tasks and puts them back by itself, saying why in the feed"
+                }
+            }),
+        SettingSpec(
             key: "agents.run_commands",
             brief: "whether agents run commands as Saqlume's window",
             what: "Whether an agent may have Saqlume's window run a command as itself (run_in_app): ask the owner "

@@ -42,6 +42,7 @@ import 'package:saqlume/markdown/md_doc.dart'
         MdNumberLinks;
 import 'package:saqlume/markdown/md_find_bar.dart' show MdFindBar;
 import 'package:saqlume/markdown/md_glyphs.dart' show MdGlyphs, MdPaint;
+import 'package:saqlume/markdown/md_grid_selection.dart';
 import 'package:saqlume/markdown/md_grid_view.dart';
 import 'package:saqlume/markdown/md_inline.dart'
     show MdInk, MdRange, mdPlain, mdRuns;
@@ -1618,6 +1619,41 @@ void main() {
     ]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // Task 646: what the page says by itself is no words to quote.
+  test('the page marks what nobody said', () {
+    ConversationEntry entry(
+      ConversationEntryKind kind,
+      String text, {
+      List<String> pictures = const [],
+    }) => ConversationEntry(
+      kind: kind,
+      text: text,
+      at: DateTime.utc(2026, 11, 12, 10),
+      pictures: pictures,
+    );
+    final held = entry(ConversationEntryKind.prompt, 'позже');
+    final entries = [
+      entry(ConversationEntryKind.prompt, 'вопрос'),
+      entry(ConversationEntryKind.answer, 'ответ'),
+      entry(ConversationEntryKind.prompt, '', pictures: ['/tmp/a.png']),
+      held,
+    ];
+    final page = conversationPage(
+      entries,
+      time: (_) => '',
+      sent: {held},
+      heldAside: {held: 'уйдёт через 3 с'},
+      pictureRows: (_, _) => 3,
+    );
+    final doc = MdLayout(
+      MdDoc.parse(page.text, frames: page.frames),
+      look: MdLook.text,
+      columns: 60,
+    );
+    final all = mdQuoted(doc, MdSelection(0, page.text.length));
+    expect(all, '> вопрос\n>\n> ответ\n>\n> позже');
+  });
+
   // «номер задачи в промпте в Беседе должен открывать задачу по Cmd-click
   // как в ленте Беседы» (the owner's task 295).
   testWidgets("a ⌘-click on a task's number in the owner's prompt opens it", (
@@ -2082,7 +2118,7 @@ void main() {
         final until = formatClockTime(ru, DateTime.utc(2026, 12, 30, 14, 20));
         expect(
           words(tester),
-          'ждёт своё · проверка main. Позову после $until.',
+          'ждёт своё · проверка main. Если затянется, позову в $until.',
         );
         expect(linesOf(tester), 1);
         final own = waiting({'for': 'own', 'what': 'x'});
@@ -2095,7 +2131,23 @@ void main() {
           consoleTheme(Brightness.light).foreground.withValues(alpha: 0.6),
         );
 
-        // Past the limit, of the day before: the day as well, as the card.
+        // A limit of another day, ahead and then past: the day as well, as
+        // the card.
+        await show(
+          tester,
+          of: waiting({
+            'for': 'own',
+            'what': 'проверка main',
+            'until': '2027-01-01T14:20:00.000Z',
+          }),
+          width: 900,
+        );
+        final ahead = formatDayAndTime(ru, DateTime.utc(2027, 1, 1, 14, 20));
+        expect(
+          words(tester),
+          'ждёт своё · проверка main. Если затянется, позову $ahead.',
+        );
+
         await show(
           tester,
           of: waiting({

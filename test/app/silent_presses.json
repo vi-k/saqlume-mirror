@@ -352,6 +352,9 @@
   "lib/window/linux_menu_bar.dart": [
     "MenuItemButton.onPressed: node.enabled && command != null ? () => onCommand(command) : null"
   ],
+  "lib/window/panel_blocks_menu.dart": [
+    "BlockAction.sign.onPressed: () { final close = _wasOpen || menu.open.value; _wasOpen = false; if (…"
+  ],
   "lib/window/quit_plaque.dart": [
     "OutlinedButton.onPressed: () => _answer(false)",
     "FilledButton.onPressed: () => _answer(true)"

@@ -309,6 +309,26 @@ void main() {
     });
   });
 
+  /// On what a session defers a task (task 665): by itself until they choose.
+  testWidgets('carries on what a session defers to the helper', (tester) async {
+    await openSettings(tester);
+    final group = find.byType(RadioGroup<TrackerDeferPolicy>);
+    await reveal(tester, group);
+    expect(
+      tester.widget<RadioGroup<TrackerDeferPolicy>>(group).groupValue,
+      TrackerDeferPolicy.itself,
+    );
+
+    await reveal(tester, find.byKey(const Key('setting-defer-order')));
+    await tester.tap(find.byKey(const Key('setting-defer-order')));
+    await tester.pumpAndSettle();
+
+    expect(payloadOf('change_setting'), {
+      'key': 'agents.defer_tasks',
+      'value': 'order',
+    });
+  });
+
   /// The clock is the only guard that keeps working when the readings the other
   /// two depend on go quiet, so it has to be reachable and it has to carry.
   testWidgets('carries the closed-lid time limit to the helper', (

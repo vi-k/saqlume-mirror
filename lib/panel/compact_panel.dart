@@ -3,7 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, RenderParagraph;
@@ -50,9 +50,9 @@ import '../shared/dialogs/stop_dialog.dart';
 import '../shared/whole_commands.dart' show CopiedAsWritten;
 import '../shared/window_measure.dart';
 import '../tracker/tracker_filter.dart' show TrackerShelf;
+import '../window/panel_blocks_menu.dart';
 import '../window/panel_tab.dart';
 import '../window/session_decisions.dart' show SessionDecision;
-import '../window/tab_blocks.dart' show lastInTab;
 import '../window/window_layout.dart';
 import 'block_arrangement.dart';
 import 'block_carry.dart';
@@ -178,6 +178,24 @@ class _CompactPanelState extends State<CompactPanel>
     _listenForProject();
   }
 
+  /// The menu of this panel's blocks: none outside a window.
+  ValueListenable<bool>? _panelMenu;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final menu = PanelBlocksMenu.of(context)?.open;
+    if (identical(menu, _panelMenu)) return;
+    _panelMenu?.removeListener(_panelMenuTurned);
+    _panelMenu = menu?..addListener(_panelMenuTurned);
+  }
+
+  /// The card open goes as the menu of the blocks opens: its sections open where
+  /// the card stands.
+  void _panelMenuTurned() {
+    if (_panelMenu?.value ?? false) _closeCard();
+  }
+
   @override
   void didUpdateWidget(CompactPanel old) {
     super.didUpdateWidget(old);
@@ -219,6 +237,7 @@ class _CompactPanelState extends State<CompactPanel>
 
   @override
   void dispose() {
+    _panelMenu?.removeListener(_panelMenuTurned);
     widget.controller.removeListener(_closeCardOfEndedSession);
     widget.controller.removeListener(_keepDevicesFresh);
     widget.host.codeEditors.removeListener(_editorsChanged);
@@ -278,56 +297,15 @@ class _CompactPanelState extends State<CompactPanel>
     });
   }
 
-  /// When the devices block last asked what is plugged into this Mac.
-  ///
-  /// Asked at a frame rather than by the controller's clock, and that is the
-  /// whole trick: a hidden window is served no frames, so a panel the owner has
-  /// shut stops asking by itself. The panel deliberately knows nothing about
-  /// its own visibility, and this needs no exception to that.
-  ///
-  /// One moment for both halves of the block: adb and `usbmuxd` are two
-  /// daemons, but they answer one list, and a second clock would only let the
-  /// two halves of one row's neighbourhood arrive a second and a half apart.
-  DateTime? _adbAskedAt;
-
-  /// Whether an ask waits for its frame: one at a time, so a window hidden
-  /// for an hour does not ask twelve hundred times at once when it is shown.
-  bool _adbAskComing = false;
-
-  /// Asks the helper about the phones again, at most every three seconds,
-  /// while this side shows them: on every word of the controller, which its
-  /// own answers are too.
+  /// Asks the helper about the phones again while this side shows them, on every
+  /// word of the controller, which its own answers are too: see
+  /// [AppController.keepDevicesFresh].
   ///
   /// The panel used to ask from its build, which ran on every word of the
   /// controller; it builds only what changed now, and asks from here.
   void _keepDevicesFresh() {
     if (!widget.blocks.contains(CompactBlockKind.devices)) return;
-    // Not before the helper is talking to us. The panel's first frame is drawn
-    // while the socket is still being opened, and an ask made there fails with
-    // «the helper disconnected» — which the block then showed as «no adb
-    // server» for the three seconds until the next ask was allowed. Measured
-    // 2026-09-22 while writing the case for the card.
-    if (widget.controller.snapshot == null || _adbAskComing) return;
-    // Nor while it is gone: the ask fails at once, and its «repeat the
-    // action» stood in the banner for good once «Remove saqlume» had taken
-    // the helper away (task 114). The connection's return asks again.
-    if (!widget.controller.isConnected) return;
-    final asked = _adbAskedAt;
-    if (asked != null &&
-        clock.now().difference(asked) < const Duration(seconds: 3)) {
-      return;
-    }
-    _adbAskComing = true;
-    // At the start of a frame, which this asks for: not from inside the
-    // controller's notification, which may come during a build, and not at
-    // all while the window is served no frames.
-    SchedulerBinding.instance.scheduleFrameCallback((_) {
-      _adbAskComing = false;
-      if (!mounted) return;
-      _adbAskedAt = clock.now();
-      unawaited(widget.controller.refreshAdb());
-      unawaited(widget.controller.refreshIos());
-    });
+    widget.controller.keepDevicesFresh(shown: () => mounted);
   }
 
   /// The row the card is about, and what to say about it. Held here rather
@@ -677,7 +655,7 @@ class _CompactPanelState extends State<CompactPanel>
 
   /// Opens the card on [row], or moves it there from another row.
   void _show(_Hovered row) {
-    if (!mounted) return;
+    if (!mounted || (_panelMenu?.value ?? false)) return;
     // A row with nothing to say in a card opens none, and the card of the row
     // the pointer came from goes as it would over nothing: no card stands
     // empty, lights its row or holds its block's list.
@@ -2069,7 +2047,12 @@ class _CompactPanelState extends State<CompactPanel>
   /// Whether the block of [kind] is drawn as its heading alone: with a tall
   /// block on the side, every other one, and as the owner left it otherwise.
   bool _drawnFolded(CompactBlockKind kind) => switch (_tall) {
-    null => blockLeftFolded(widget.controller, widget.sources?.window, kind),
+    null => blockLeftFolded(
+      widget.controller,
+      widget.sources?.window,
+      kind,
+      widget.tab,
+    ),
     final tall => tall != kind,
   };
 
@@ -2169,12 +2152,14 @@ class _CompactPanelState extends State<CompactPanel>
     });
   }
 
-  /// What a tab with none of its blocks in sight says: how one comes back when
-  /// every block was carried away, and otherwise what will stand here.
-  String _emptyTab(AppLocalizations words) =>
-      widget.blocks.contains(CompactBlockKind.deviceQueues)
-      ? words.tabQueuesIdleDevices
-      : words.compactTabEmpty;
+  /// What a panel with none of its blocks in sight says: how one is put there,
+  /// when there is none, and otherwise which of them have nothing to show.
+  String _emptyTab(AppLocalizations words) => widget.blocks.isEmpty
+      ? words.panelNoBlocks
+      : words.panelNothingYet(
+          [for (final kind in widget.blocks) panelBlockName(words, kind)]
+              .join(', '),
+        );
 
   /// Whether the watch of the console's checkout knows a main checkout
   /// beside it ([GitWatch.mainBeside]); yes without a watch to ask.
@@ -2220,16 +2205,11 @@ class _CompactPanelState extends State<CompactPanel>
   static bool _standsFirst(CompactBlockKind kind) =>
       kind == CompactBlockKind.agents;
 
-  /// The block under all the others of its tab: the queues of the project
-  /// ([lastInTab]). A block carried onto them stands over them.
-  static bool _standsLast(CompactBlockKind kind) => kind == lastInTab;
-
   /// The blocks of the side, in its height ([SideFit]), and [copy] of a
   /// block carried at its end, where it would go put down below the last.
   ///
   /// With [CompactPanel.carry], every block takes a block carried onto it, and
-  /// the agents take one first under them, the project's queues one last over
-  /// them, where [copy] stands too.
+  /// the agents take one first under them.
   Widget _blockList(
     BuildContext context,
     List<CompactBlockKind> arranged,
@@ -2244,18 +2224,13 @@ class _CompactPanelState extends State<CompactPanel>
     ];
     final movable = [
       for (final kind in arranged)
-        if (!_standsFirst(kind) && !_standsLast(kind)) kind,
-    ];
-    final last = [
-      for (final kind in arranged)
-        if (_standsLast(kind)) kind,
+        if (!_standsFirst(kind)) kind,
     ];
     final measure = WindowMeasure.of(context);
     final edge = math.max(0.0, blockSideAir - blockGroundAir(measure));
     return SideFit(
       slots: [
-        for (final kind
-            in carry == null ? arranged : [...head, ...movable, ...last])
+        for (final kind in carry == null ? arranged : [...head, ...movable])
           _fit(kind),
       ],
       // The head and two rows at least: the owner's word of 2026-11-09.
@@ -2295,20 +2270,9 @@ class _CompactPanelState extends State<CompactPanel>
               child: open(kind),
             ),
         ?copy,
-        if (carry != null)
-          for (final kind in last)
-            BlockDrop(
-              key: ValueKey('block-drop-${kind.name}'),
-              carry: carry,
-              kind: kind,
-              landing: (beside: movable.lastOrNull, before: false),
-              copyOver: true,
-              child: open(kind),
-            ),
-        // A tab every block was carried away from would read as broken. The
-        // sentence says how one comes back; the Window card it once led to
-        // went with the tabs, and no other page puts a block anywhere.
-        if (arranged.isEmpty)
+        // A panel with no block in sight would read as broken. The main
+        // checkout's files stand there and draw nothing ([_comesAndGoes]).
+        if (!arranged.any(_shows))
           Padding(
             key: const ValueKey('tab-empty'),
             padding: const EdgeInsets.fromLTRB(
@@ -2923,6 +2887,7 @@ class _CompactPanelState extends State<CompactPanel>
         final sources? => QueuesBlock(
           shown: sources.shown,
           window: sources.window,
+          panel: widget.tab,
           sectionSides: _sectionSides,
           onShowAll: _tall == null
               ? null
@@ -3137,6 +3102,7 @@ class _CompactPanelState extends State<CompactPanel>
               widget.controller,
               widget.sources?.window,
               kind,
+              widget.tab,
               folded: folded,
             ),
             tall: _tall == kind,

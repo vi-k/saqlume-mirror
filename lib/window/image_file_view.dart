@@ -2,14 +2,21 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../app/action_log.dart';
 import '../console/console_link.dart';
 import '../console/console_palette.dart';
 import '../console/terminal_row.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
+import '../marks/mark_mode.dart';
+import '../marks/mark_note.dart';
+import '../marks/mark_place.dart';
+import '../marks/marked_words.dart';
+import '../marks/picture_marks.dart';
 import '../project/folder_watcher.dart';
 
 /// A picture in a tab of the window's centre, beside a session's console.
@@ -39,6 +46,13 @@ import '../project/folder_watcher.dart';
 /// under it says where it stands among them. Esc closes it and goes back
 /// to what was shown before it (the owner's word of 2026-11-20, «Esc должен
 /// закрывать картинку и возвращать назад»).
+///
+/// Where remarks have a place to go ([marks]), they are written on places
+/// of the picture (the owner's task 647): with [mode] on, the mouse draws a
+/// frame, and a field for the words opens by it. The picture is then moved
+/// by two fingers and the wheel alone. Esc closes one thing at a time: the
+/// field, the mode, the tab. The frames of the remarks not sent yet are seen
+/// with the mode off too.
 class ImageFileView extends StatefulWidget {
   const ImageFileView({
     super.key,
@@ -49,7 +63,15 @@ class ImageFileView extends StatefulWidget {
     this.onClose,
     this.place,
     this.onPlace,
-  });
+    this.mode,
+    this.marks,
+  }) : assert((mode == null) == (marks == null), 'one without the other');
+
+  /// Whether remarks are being made here, and the one being written.
+  final MarkMode? mode;
+
+  /// Where the remarks go; no remarks without it.
+  final MarkPlace? marks;
 
   /// How the picture was zoomed and moved when it was shown last, as
   /// [onPlace] told it; fitted when null. A tab shown again opens it there:
@@ -99,11 +121,14 @@ final class _Reading extends _Picture {
 
 /// The file's bytes and the size their header says, in pixels.
 final class _Read extends _Picture {
-  const _Read(this.bytes, this.width, this.height);
+  _Read(this.bytes, this.width, this.height);
 
   final Uint8List bytes;
   final int width;
   final int height;
+
+  /// What the remarks on these very bytes go by ([MarkedPicture.stamp]).
+  late final stamp = '${sha256.convert(bytes)}';
 }
 
 /// Bytes no codec here takes.
@@ -168,12 +193,36 @@ class ImageFileViewState extends State<ImageFileView> {
     super.initState();
     _zoom.value = widget.place?.clone() ?? Matrix4.identity();
     _zoom.addListener(_tellPlace);
+    widget.mode?.addListener(_modeChanged);
     _start();
   }
+
+  /// The keys are the view's as the mode is turned by its button, and once
+  /// the field of a remark goes that had them.
+  void _modeChanged() {
+    final on = widget.mode?.on ?? false;
+    if (on != _wasOn || widget.mode?.spot == null && _keys.hasFocus) {
+      _keys.requestFocus();
+    }
+    setState(() => _wasOn = on);
+  }
+
+  late var _wasOn = widget.mode?.on ?? false;
+
+  /// The frame being drawn, in the points of the picture as first shown;
+  /// where it was begun, and whether the picture was there at all.
+  final _drawing = ValueNotifier<Rect?>(null);
+  Offset? _drawnFrom;
 
   @override
   void didUpdateWidget(ImageFileView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.mode, widget.mode)) {
+      oldWidget.mode?.removeListener(_modeChanged);
+      widget.mode?.addListener(_modeChanged);
+      _wasOn = widget.mode?.on ?? false;
+      _drawnFrom = null;
+    }
     if (oldWidget.path == widget.path) return;
     _stop();
     _picture = const _Reading();
@@ -194,6 +243,8 @@ class ImageFileViewState extends State<ImageFileView> {
   @override
   void dispose() {
     _zoom.removeListener(_tellPlace);
+    widget.mode?.removeListener(_modeChanged);
+    _drawing.dispose();
     _stop();
     _fit.dispose();
     _zoom.dispose();
@@ -348,11 +399,36 @@ class ImageFileViewState extends State<ImageFileView> {
   KeyEventResult _key(KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final keyboard = HardwareKeyboard.instance;
+    final mode = widget.mode;
+    if (mode != null && isQuoteKey(event)) {
+      if (event is KeyDownEvent) {
+        act(
+          Act(
+            OwnerAction.tabMarks,
+            by: ActBy.key,
+            on: !mode.on,
+            file: widget.path,
+          ),
+        );
+        mode.toggle();
+      }
+      return KeyEventResult.handled;
+    }
+    // In the field of a remark the keys are its own, but those that zoom.
+    final written = !_keys.hasPrimaryFocus;
     if (!keyboard.isMetaPressed &&
         !keyboard.isControlPressed &&
         !keyboard.isAltPressed &&
         !keyboard.isShiftPressed) {
       switch (event.logicalKey) {
+        case LogicalKeyboardKey.escape when mode != null && mode.on:
+          // One thing a press: held, it goes no further.
+          if (event is KeyDownEvent) {
+            mode.spot != null ? mode.close() : mode.toggle();
+          }
+          return KeyEventResult.handled;
+        case _ when written:
+          return KeyEventResult.ignored;
         case LogicalKeyboardKey.arrowLeft:
           _step(-1);
           return KeyEventResult.handled;
@@ -360,6 +436,10 @@ class ImageFileViewState extends State<ImageFileView> {
           _step(1);
           return KeyEventResult.handled;
         case LogicalKeyboardKey.escape when widget.onClose != null:
+          // Not by the press that turned the remarks off, held on.
+          if (event is KeyRepeatEvent && mode != null) {
+            return KeyEventResult.handled;
+          }
           widget.onClose!();
           return KeyEventResult.handled;
       }
@@ -509,7 +589,7 @@ class ImageFileViewState extends State<ImageFileView> {
         if (mounted) _fit.value = fit;
       });
     }
-    return GestureDetector(
+    final viewer = GestureDetector(
       onTap: _keys.requestFocus,
       child: InteractiveViewer(
         transformationController: _zoom,
@@ -521,9 +601,10 @@ class ImageFileViewState extends State<ImageFileView> {
           child: Center(
             child: SizedBox.fromSize(
               size: shown,
-              child: CustomPaint(
-                painter: PictureCheckerboard(Theme.of(context).brightness),
-                child: Image.memory(
+              child: _framed(
+                picture,
+                shown,
+                Image.memory(
                   picture.bytes,
                   key: const ValueKey('image-file-picture'),
                   width: shown.width,
@@ -536,6 +617,165 @@ class ImageFileViewState extends State<ImageFileView> {
             ),
           ),
         ),
+      ),
+    );
+    final mode = widget.mode;
+    final marks = widget.marks;
+    if (mode == null || marks == null) return viewer;
+    // Where the picture's corner stands in the view, neither zoomed.
+    final corner = (view - shown as Offset) / 2;
+    final spot = mode.spot;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        MouseRegion(
+          cursor: mode.on ? SystemMouseCursors.precise : MouseCursor.defer,
+          child: RawGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            gestures: {
+              if (mode.on)
+                FrameRecognizer: _frames(
+                  (at) => _zoom.toScene(at) - corner,
+                  shown,
+                ),
+            },
+            child: viewer,
+          ),
+        ),
+        if (spot is PictureSpot && _drawnFrom == null)
+          CustomSingleChildLayout(
+            delegate: MarkNotePlace(
+              () => MatrixUtils.transformRect(
+                _zoom.value,
+                spot.on(shown).shift(corner),
+              ),
+              relayout: _zoom,
+            ),
+            child: MarkNote(
+              mode: mode,
+              place: marks,
+              source: widget.path,
+              onAdd: (words) => _add(picture, spot, words),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The picture [child], [shown] points large, on its checkerboard and
+  /// under the frames of its remarks.
+  Widget _framed(_Read picture, Size shown, Widget child) {
+    final ground = PictureCheckerboard(Theme.of(context).brightness);
+    final mode = widget.mode;
+    final marks = widget.marks;
+    if (mode == null || marks == null) {
+      return CustomPaint(painter: ground, child: child);
+    }
+    return ListenableBuilder(
+      listenable: marks,
+      builder: (context, child) => CustomPaint(
+        painter: ground,
+        foregroundPainter: PictureMarksPainter(
+          marks: _marksOn(picture, shown, marks),
+          chosen: () =>
+              _drawing.value ??
+              switch (mode.spot) {
+                final PictureSpot spot => spot.on(shown),
+                _ => null,
+              },
+          scaleOf: () => scale,
+          repaint: Listenable.merge([_zoom, _drawing]),
+        ),
+        child: child,
+      ),
+      child: child,
+    );
+  }
+
+  /// The frames of the remarks made on these very bytes of this file: none
+  /// on the picture drawn anew since.
+  List<({int number, Rect rect})> _marksOn(
+    _Read picture,
+    Size shown,
+    MarkPlace marks,
+  ) => [
+    for (final marked in marks.marked)
+      if (marked.source == widget.path &&
+          marked.isOf(widget.path, picture.stamp))
+        for (final mark in marked.marks)
+          (
+            number: mark.number,
+            rect: Rect.fromLTRB(
+              mark.rect.left * shown.width / picture.width,
+              mark.rect.top * shown.height / picture.height,
+              mark.rect.right * shown.width / picture.width,
+              mark.rect.bottom * shown.height / picture.height,
+            ),
+          ),
+  ];
+
+  /// What draws the frames on the picture [shown] points large; [on] says
+  /// where on it a point of the view is.
+  GestureRecognizerFactory _frames(Offset Function(Offset at) on, Size shown) {
+    Rect? drawn(Offset to) => switch (_drawnFrom) {
+      final from? => frameDrawn(from, to, size: shown, scale: scale),
+      null => null,
+    };
+    return GestureRecognizerFactoryWithHandlers<FrameRecognizer>(
+      () => FrameRecognizer(debugOwner: this),
+      (frames) => frames
+        ..onStart = (at) {
+          final from = on(at);
+          if (widget.mode?.spot == null) _keys.requestFocus();
+          if (!(Offset.zero & shown).contains(from) || widget.mode!.adding) {
+            return;
+          }
+          setState(() => _drawnFrom = from);
+        }
+        ..onMove = (at) {
+          _drawing.value = drawn(on(at));
+        }
+        ..onEnd = (at) {
+          final frame = drawn(on(at));
+          _letGo();
+          if (frame == null) return;
+          widget.mode?.choose(
+            PictureSpot(
+              Rect.fromLTRB(
+                frame.left / shown.width,
+                frame.top / shown.height,
+                frame.right / shown.width,
+                frame.bottom / shown.height,
+              ),
+            ),
+          );
+        }
+        ..onCancel = _letGo,
+    );
+  }
+
+  void _letGo() {
+    if (!mounted) return;
+    setState(() => _drawnFrom = null);
+    _drawing.value = null;
+  }
+
+  /// Puts the remark [words] on [spot] of [picture] where it goes.
+  void _add(_Read picture, PictureSpot spot, String words) {
+    act(Act(OwnerAction.markAdd, file: widget.path));
+    unawaited(
+      widget.mode!.add(
+        widget.marks!,
+        () => MarkRemark(
+          source: widget.path,
+          bytes: picture.bytes,
+          kind: widget.path.split('.').last.toLowerCase(),
+          rect: spot.on(
+            Size(picture.width.toDouble(), picture.height.toDouble()),
+          ),
+          words: words,
+        ),
+        AppLocalizations.of(context)!,
       ),
     );
   }

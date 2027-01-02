@@ -522,10 +522,11 @@ Restart ==
                    memory, takenBy, slept>>
 
 ----------------------------------------------------------------------------
-(* Вызов сессии: take_task (working), set_task review или open *)
+(* Вызов сессии: take_task (working), set_task review, open или deferred,  *)
+(* который отпускает держателя, как open (задача 665).                     *)
 
 AgentStatuses(i) ==
-    IF i = E THEN {"working", "open"} ELSE {"working", "review", "open"}
+    IF i = E THEN {"working", "open"} ELSE {"working", "review", "open", "deferred"}
 
 (* С ProcessRule звонящего, чей id цикл видит уходящим из другого          *)
 (* процесса, код не называет, пока цикл не перенёс всё (sessionUnsettled): *)
@@ -614,10 +615,10 @@ Apply(p) ==
              /\ status' = [status EXCEPT ![i] = r.st]
              /\ holder' = [holder EXCEPT ![i] =
                              CASE r.st = "working" -> named
-                               [] r.st = "open" -> None
+                               [] r.st \in {"open", "deferred"} -> None
                                [] OTHER -> held]
              /\ heldBefore' =
-                  CASE r.st = "open" -> Remember(i, held)
+                  CASE r.st \in {"open", "deferred"} -> Remember(i, held)
                     [] r.st = "working" /\ held # r.me -> Remember(i, held)
                     [] OTHER -> heldBefore
              \* Спящий — тоже живой (задача 277).
@@ -626,11 +627,11 @@ Apply(p) ==
                      /\ takenBy[i] \notin {None, p}
                      /\ (alive[takenBy[i]] \/ slept[takenBy[i]])))
              /\ takenBy' = CASE r.st = "working" -> [takenBy EXCEPT ![i] = p]
-                              [] r.st = "open" -> [takenBy EXCEPT ![i] = None]
+                              [] r.st \in {"open", "deferred"} -> [takenBy EXCEPT ![i] = None]
                               [] OTHER -> takenBy
              /\ hproc' = [hproc EXCEPT ![i] =
                             CASE r.st = "working" -> IF HolderProcess THEN p ELSE None
-                              [] r.st = "open" -> None
+                              [] r.st \in {"open", "deferred"} -> None
                               [] OTHER -> hproc[i]]
              /\ UNCHANGED <<ownRefused, seenRefused>>
     /\ req' = [req EXCEPT ![p] = None]

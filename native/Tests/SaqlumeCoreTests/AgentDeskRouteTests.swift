@@ -509,6 +509,23 @@ final class AgentDeskRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// A window of an earlier build sends the settings whole and knows nothing
+    /// of on what a session defers a task: the owner's choice stays (task 665).
+    func testAnOldWindowLeavesOnWhatASessionDefers() async throws {
+        let fixture = try DaemonFixture(settings: Settings(sleepMode: .off, monitoringEnabled: true), processes: [[]])
+        defer { fixture.remove() }
+        let running = try await fixture.start()
+        _ = try await running.daemon.handle(
+            .changeSetting(SettingChangeRequest(key: HelperSettings.deferTasks, value: .string("order"))),
+            context: .inProcess)
+        _ = try await running.daemon.handle(
+            .updateSettings(Settings(sleepMode: .always, monitoringEnabled: true)), context: .inProcess)
+        let kept = await running.daemon.shared.settings()
+        XCTAssertEqual(kept.sleepMode, .always)
+        XCTAssertEqual(kept.deferPolicy, .order)
+        await running.runtime.shutdown()
+    }
+
     /// A session changes a setting with `set_setting`, on the owner's words:
     /// the window's route would lay the change on the owner.
     func testASessionDoesNotChangeSettingsAsTheWindow() async throws {

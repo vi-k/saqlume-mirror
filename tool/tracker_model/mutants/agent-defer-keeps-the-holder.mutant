@@ -1,0 +1,6 @@
+# A session defers its task and holds it still. Task 665.
+in: AgentDefer
+property: DeferredHeldByNobody
+world: stages_l
+-     /\ holder' = [holder EXCEPT ![t] = None]
++     /\ holder' = holder

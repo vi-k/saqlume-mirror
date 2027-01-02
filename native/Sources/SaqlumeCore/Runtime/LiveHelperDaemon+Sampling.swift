@@ -1604,6 +1604,9 @@ extension LiveHelperDaemon {
                 roots: delta.sessions.prefix(256).map { (id: $0.id, root: $0.rootIdentity) },
                 processes: processes, shape: delta.treeShape, window: dependencies.windowExecutable)
             : []
+        resumeState.inWindow = OwnSessionOrigin.fromWindow(
+            roots: delta.sessions.filter { $0.vendor == .codex }.map { (id: $0.id, root: $0.rootIdentity) },
+            processes: processes, shape: delta.treeShape, window: dependencies.windowExecutable)
         let consoleQuestions = readConsoleQuestions(
             of: delta.sessions.prefix(256), jobs: delta.jobs, at: measured.capturedAt
         )

@@ -552,6 +552,19 @@ final class TrackerStageLimitDeskTests: XCTestCase {
         XCTAssertEqual(value("worked"), "review 220")
     }
 
+    // «Continue» the owner quoted is not theirs (task 646).
+    func testAQuotedContinueLetsNothingGo() async throws {
+        workflow = Self.choice(verify: "{id: verify, limit: 1h}")
+        let desk = try await reviewing(worked: 3600)
+        _ = await refusal(desk, step("review"))
+        try await say(desk, "посмотрю\n\n> ладно, продолжай")
+        let held = await refusal(desk, step("review"))
+        XCTAssertEqual(held?.routeFailureCode, "tracker_stage_limit")
+        try await say(desk, "> ждать?\n\nпродолжай")
+        _ = try await desk.apply(step("review"))
+        XCTAssertEqual(value("status"), "working")
+    }
+
     // The owner's word for another stage, refused for this one's time, is
     // taken all the same: written with the stop (the codex review of task
     // 72, round 3), going on from the session's call as Continue does.

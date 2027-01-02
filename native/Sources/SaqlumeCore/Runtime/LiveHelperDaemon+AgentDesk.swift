@@ -164,7 +164,7 @@ extension LiveHelperDaemon {
             + TrackerFields.releases + TrackerFields.routines + TrackerFields.releaseSets + TrackerFields.typeFields
             + TrackerFields.ownersWords + TrackerFields.taskFolders + TrackerFields.lineComments
             + TrackerFields.sessionFolders + TrackerFields.waits + TrackerFields.queues + TrackerFields.settings
-            + TrackerFields.epicFields + TrackerFields.help)
+            + TrackerFields.epicFields + TrackerFields.help + TrackerFields.limitWaits)
             .map(JSONValue.string))
 
     /// When the process began, from the microseconds its identity holds.

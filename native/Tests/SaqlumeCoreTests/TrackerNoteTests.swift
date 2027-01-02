@@ -45,7 +45,7 @@ final class TrackerNoteTests: XCTestCase {
         case .waitedClosed: .service
         case .created, .addedFromOffer, .releasedByOwner, .sessionRemoved, .roundsReached: .shown
         case .done, .closedByOwner, .closed, .droppedByOwner, .closedAtStage, .closedWithEpic: .shown
-        case .reopened, .deferred, .planned, .plannedOnWord, .waits, .waitLifted, .waitOver: .shown
+        case .reopened, .deferred, .planned, .deferredBy, .plannedBy, .waits, .waitLifted, .waitOver: .shown
         case .stageSkipped, .stageSkippedAsAccepted, .stageSkippedOnWord, .stageMaySkip: .shown
         case .stageAccepted, .stageAcceptedOnWord, .returned, .outcome, .mode, .noRound, .review: .shown
         case .commentsAnswered: .shown
@@ -125,7 +125,9 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.closedByOwner), Sample(.closedByOwner, on: "epic"), Sample(.closed(by: who), on: "release"),
             Sample(.droppedByOwner), Sample(.closedAtStage("review")), Sample(.closedWithEpic(5)),
             Sample(.reopened), Sample(.reopened, on: "epic"), Sample(.deferred), Sample(.planned),
-            Sample(.plannedOnWord(by: who, said: word)),
+            Sample(.deferredBy(who, .reason("ждёт #4: рано"))), Sample(.deferredBy(who, .word(word))),
+            Sample(.plannedBy(who, .reason("ждёт #4: рано"))), Sample(.plannedBy(who, .word(word))),
+            Sample(.deferredBy(colon, .reason("ждёт #4: рано"))),
             Sample(.waits(on: [4, 5, 6], by: who)), Sample(.waits(on: [4], by: who, said: word)),
             Sample(.waits(on: [4, 5], by: nil)), Sample(.waitLifted),
             Sample(.waitOver(stage: nil)), Sample(.waitOver(stage: "review")),

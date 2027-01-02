@@ -126,6 +126,7 @@
     "tracker_question_line_unfit",
     "tracker_question_no_verdict",
     "tracker_question_show_alone",
+    "tracker_reason_needed",
     "tracker_release_changed",
     "tracker_repository_broken",
     "tracker_review_by_app",

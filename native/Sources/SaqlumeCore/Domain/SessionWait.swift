@@ -38,6 +38,15 @@ struct SessionWait: Codable, Equatable, Sendable {
         case owner
         /// Something else wakes the session: it calls nobody.
         case own
+        /// A note of the limit told it to wrap up, and it has work left that
+        /// needs nobody: it goes on after the reset (task 666). Without such
+        /// a note in force it waits for the owner (`onRow`).
+        case limit
+
+        /// As the row says it: where the limit is what it waits for, the row
+        /// says that by `AgentSession.resuming`, and elsewhere the owner has
+        /// to let it go on.
+        var onRow: Whom { self == .limit ? .owner : self }
     }
 
     let whom: Whom
@@ -138,6 +147,9 @@ struct SessionWaitState: Codable, Equatable, Sendable {
     /// The session's `set_summary` has the field: only such a session is
     /// asked for it.
     var knows = false
+    /// The field takes `limit` (task 666). Optional for the files written
+    /// before it.
+    var knowsLimit: Bool?
     var turnStartedAt: ExactMoment?
     /// The turn told the owner something before the guard sent it back: its
     /// next `Stop`, empty as it is asked to be, is no silent one.
@@ -190,7 +202,7 @@ struct SessionWaitState: Codable, Equatable, Sendable {
         touchedAt = max(touchedAt, at)
         let term = overdueIn.map { SessionWait.Term(seconds: $0, from: at, uptime: uptime) }
         if var same = word, same.since != nil, same.whom == whom, same.what == what,
-           whom == .owner || same.basis.isEmpty || !alive.isDisjoint(with: same.basis) {
+           whom != .own || same.basis.isEmpty || !alive.isDisjoint(with: same.basis) {
             same.saidAt = at
             same.term = same.term ?? term
             same.renewal = term

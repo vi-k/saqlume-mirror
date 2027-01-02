@@ -437,7 +437,14 @@ final class MCPServerTests: XCTestCase {
         XCTAssertTrue(typeSaid.contains("first"), typeSaid)
         XCTAssertEqual((properties["tags"] as? [String: Any])?["type"] as? String, "array")
         XCTAssertEqual((properties["deferred"] as? [String: Any])?["type"] as? String, "boolean")
-        XCTAssertTrue(SaqlumeTools.advice(for: "tracker_deferred")?.contains("owner") == true)
+        // On what a task is deferred the refusal says, by the owner's setting
+        // (task 665): the advice names no one way.
+        for (code, said) in [
+            ("tracker_deferred", "The refusal says"), ("tracker_owner_word", "what the refusal says"),
+            ("tracker_reason_needed", "reason"),
+        ] {
+            XCTAssertTrue(SaqlumeTools.advice(for: code)?.contains(said) == true, code)
+        }
     }
 
     /// A refusal for want of a stage's outcome (task 322) tells a session to
@@ -632,7 +639,7 @@ final class MCPServerTests: XCTestCase {
             let status = properties?["status"] as? [String: Any]
             // done only on the owner's word: the helper refuses it elsewhere;
             // waiting with waits (task 135).
-            XCTAssertEqual(status?["enum"] as? [String], ["working", "review", "open", "done", "waiting"])
+            XCTAssertEqual(status?["enum"] as? [String], ["working", "review", "open", "done", "waiting", "deferred"])
             let waits = properties?["waits"] as? [String: Any]
             XCTAssertEqual(waits?["type"] as? String, "array")
         }
@@ -1522,7 +1529,7 @@ final class MCPServerTests: XCTestCase {
             .string("routine_key"), .string("release_sets"), .string("type_fields"), .string("owner_words"),
             .string("task_folder"), .string("line_comments"), .string("session_folder"),
             .string("session_waiting"), .string("project_queues"), .string("owner_settings"),
-            .string("epic_fields"), .string("saqlume_help"),
+            .string("epic_fields"), .string("saqlume_help"), .string("limit_waiting"),
         ]))
     }
 
@@ -1994,6 +2001,34 @@ final class MCPServerTests: XCTestCase {
             _ = await server.handle(call(3, "set_summary", ["now": .string("reading"), "waiting": wait]))
             XCTAssertEqual(helper.asked.last?.arguments["waiting"], known ? wait : nil)
             XCTAssertEqual(helper.asked.last?.arguments["knows_waiting"], known ? .bool(true) : nil)
+        }
+    }
+
+    /// The eighteenth group (task 666): a wait takes `limit`, and its server
+    /// marks its calls so, only with a helper that knows the word.
+    func testAWaitForTheLimitIsShownOnlyWhenTheHelperKnowsIt() async throws {
+        for known in [false, true] {
+            let helper = FakeHelperLine()
+            guard case var .object(caller) = typeFieldsCaller(ownCaller, typeFields: true),
+                case let .array(named)? = caller["tracker_fields"]
+            else { return XCTFail("no fields") }
+            caller["tracker_fields"] = .array(
+                named + (TrackerFields.waits + (known ? TrackerFields.limitWaits : [])).map(JSONValue.string))
+            helper.answer("describe_caller", .object(caller))
+            helper.answer("set_summary", .object(["shown": .bool(true)]))
+            let server = MCPServer(helper: helper, clock: StillClock())
+            _ = await server.handle(initialize())
+            let listed = try await resultOf(server.handle(request(2, "tools/list")))
+            let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
+            let tool = try XCTUnwrap(tools.first { $0["name"] as? String == "set_summary" })
+            let properties = (tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+            let fields = (properties?["waiting"] as? [String: Any])?["properties"] as? [String: Any]
+            let whom = try XCTUnwrap(fields?["for"] as? [String: Any])
+            XCTAssertEqual(whom["enum"] as? [String], known ? ["owner", "own", "limit"] : ["owner", "own"])
+            XCTAssertEqual((whom["description"] as? String)?.contains("limit"), known)
+            _ = await server.handle(call(3, "set_summary", ["now": .string("reading")]))
+            XCTAssertEqual(helper.asked.last?.arguments["knows_waiting"], .bool(true))
+            XCTAssertEqual(helper.asked.last?.arguments["knows_limit_waiting"], known ? .bool(true) : nil)
         }
     }
 

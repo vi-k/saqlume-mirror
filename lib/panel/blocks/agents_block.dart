@@ -24,6 +24,7 @@ import '../../shared/folder_labels.dart';
 import '../../shared/path_cut_text.dart';
 import '../../shared/window_measure.dart';
 import '../../tracker/tracker_pill.dart' show TrackerPill;
+import '../../window/panel_blocks_menu.dart';
 import '../../window/session_decisions.dart' show SessionDecision;
 import '../block_arrangement.dart';
 import '../block_menu.dart';
@@ -1040,7 +1041,8 @@ class _AgentsBlockState extends State<AgentsBlock>
 
   /// The heading's controls: the view control while there are rows to put
   /// away, then «+», which stands with rows or none and over Claude Code's
-  /// own list too: a launch needs no helper.
+  /// own list too: a launch needs no helper; last the ⋯ of the blocks of the
+  /// left side, whose title this heading is.
   Widget? _headingActions(
     AppLocalizations words, {
     required Widget? viewControl,
@@ -1071,7 +1073,12 @@ class _AgentsBlockState extends State<AgentsBlock>
             act: Act(OwnerAction.terminalNew, place: CompactBlockKind.agents),
             onPressed: onNewTerminal,
           );
-    final actions = [?viewControl, ?terminal, ?plus];
+    final actions = [
+      ?viewControl,
+      ?terminal,
+      ?plus,
+      if (PanelBlocksMenu.of(context) != null) const PanelMenuButton(),
+    ];
     if (actions.length < 2) return actions.firstOrNull;
     return Row(mainAxisSize: MainAxisSize.min, children: actions);
   }

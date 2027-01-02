@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart'
     show ValueListenable, listEquals, mapEquals, setEquals;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -3480,6 +3482,53 @@ final class AppController extends ChangeNotifier {
     }
   }
 
+  /// When the devices block last asked what is plugged into this Mac.
+  ///
+  /// Asked at a frame rather than by a clock, and that is the whole trick: a
+  /// hidden window is served no frames, so a panel the owner has shut stops
+  /// asking by itself.
+  ///
+  /// One moment for both halves of the block: adb and `usbmuxd` are two
+  /// daemons, but they answer one list, and a second clock would only let the
+  /// two halves of one row's neighbourhood arrive a second and a half apart. And
+  /// one for the block on either side of the window (task 662).
+  DateTime? _devicesAskedAt;
+
+  /// Whether an ask waits for its frame: one at a time, so a window hidden
+  /// for an hour does not ask twelve hundred times at once when it is shown.
+  var _devicesAskComing = false;
+
+  /// Asks the helper about the phones again, at most every three seconds, if the
+  /// side that wants them still is [shown] at the frame.
+  void keepDevicesFresh({required bool Function() shown}) {
+    // Not before the helper is talking to us. The panel's first frame is drawn
+    // while the socket is still being opened, and an ask made there fails with
+    // «the helper disconnected» — which the block then showed as «no adb
+    // server» for the three seconds until the next ask was allowed. Measured
+    // 2026-09-22 while writing the case for the card.
+    if (_snapshot == null || _devicesAskComing) return;
+    // Nor while it is gone: the ask fails at once, and its «repeat the
+    // action» stood in the banner for good once «Remove saqlume» had taken
+    // the helper away (task 114). The connection's return asks again.
+    if (!isConnected) return;
+    final asked = _devicesAskedAt;
+    if (asked != null &&
+        clock.now().difference(asked) < const Duration(seconds: 3)) {
+      return;
+    }
+    _devicesAskComing = true;
+    // At the start of a frame, which this asks for: not from inside the
+    // controller's notification, which may come during a build, and not at
+    // all while the window is served no frames.
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _devicesAskComing = false;
+      if (!shown()) return;
+      _devicesAskedAt = clock.now();
+      unawaited(refreshAdb());
+      unawaited(refreshIos());
+    });
+  }
+
   /// What the adb server sees.
   ///
   /// Asked while the devices block is on screen and never otherwise: adb is not
@@ -3908,6 +3957,26 @@ final class AppController extends ChangeNotifier {
           'session_id': sessionId,
           'process': ?process?.toJson(),
         },
+      );
+    } on Object {
+      // As said.
+    }
+  }
+
+  /// Tells the helper that the owner stopped, unloaded or closed the session
+  /// of [row]: `end_session_wait`. One an error stopped does not go on by
+  /// itself any more (task 642). Said of every one: the helper may have
+  /// heard of an error the row does not show yet. A refusal is let be.
+  Future<void> endSessionWait(AgentSession? row) async {
+    if (row == null) return;
+    // Of a row shown unloaded from the press on ([showStopped]) too.
+    final id =
+        row.conversationId ?? row.unloaded?.conversationId ?? row.threadId;
+    if (id == null) return;
+    try {
+      await _client.request<Map<String, Object?>>(
+        type: 'end_session_wait',
+        payload: {'vendor': row.vendor.name, 'session_id': id},
       );
     } on Object {
       // As said.

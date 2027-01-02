@@ -46,7 +46,9 @@ import Foundation
 /// And it asks what the session waits for, when its turn ends with something
 /// left to wake it and no word of it (`SessionWait`, task 529). By a question
 /// to the helper, not a notice: the answer goes by the queues, the reviews
-/// and the word of this very moment.
+/// and the word of this very moment. And once a note of Claude Code's that
+/// its limit is reached, whether it has work left for after the reset
+/// (`ResumeBook.Note`, task 666).
 struct SummaryStopGuard: Sendable {
     /// The box of the summaries due; nil says nothing.
     let due: LeaseNoticeBox?
@@ -146,9 +148,11 @@ struct SummaryStopGuard: Sendable {
         var summary = summaryOwed(due?.take(vendor: vendor, sessionID: sessionID), stop, answered: answered)
         if let wait = waitDue(vendor: vendor, input: input, askedAt: askedAt) {
             // One reason for the two fields: one call of the tool.
-            summary = [summary, AgentNotices.waitingDue(
-                before: wait.before, beside: summary != nil, answered: answered, in: language
-            )].compactMap { $0 }.joined(separator: " ")
+            let asked = wait.ofLimit
+                ? AgentNotices.limitWaitDue(beside: summary != nil, answered: answered, in: language)
+                : AgentNotices.waitingDue(
+                    before: wait.before, beside: summary != nil, answered: answered, in: language)
+            summary = [summary, asked].compactMap { $0 }.joined(separator: " ")
         }
         if let summary { reasons.append(summary) }
         if let commented { reasons.append(commented) }
@@ -172,7 +176,11 @@ struct SummaryStopGuard: Sendable {
         }
     }
 
-    private struct WaitDue { let before: String? }
+    private struct WaitDue {
+        let before: String?
+        /// Under a note of the limit, whether it has work left (task 666).
+        let ofLimit: Bool
+    }
 
     /// Whether the turn owes a word of what its session waits for, and the
     /// word it said before. Nothing when the helper is not there, is slow,
@@ -187,8 +195,8 @@ struct SummaryStopGuard: Sendable {
                   "timers": .number(Double(ended.timers ?? 0)), "silent": .bool(ended.silent == true),
               ]),
               answer["ask"] == .bool(true) else { return nil }
-        guard case let .string(before)? = answer["what"] else { return WaitDue(before: nil) }
-        return WaitDue(before: before)
+        let before: String? = if case let .string(said)? = answer["what"] { said } else { nil }
+        return WaitDue(before: before, ofLimit: answer["limit"] == .bool(true))
     }
 
     /// Whether the turn's last message has left the writing system of the

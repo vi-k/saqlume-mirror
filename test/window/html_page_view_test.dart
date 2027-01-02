@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saqlume/project/folder_watcher.dart';
 import 'package:saqlume/window/html_page_view.dart';
+import 'package:saqlume/window/page_host.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 /// An html file in a tab (task 394): the native page it asks for, a new one
 /// for another file, and Esc.
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   _freshness();
 
   /// What the window's engine was asked: `create` with its view type and
@@ -249,6 +251,83 @@ void main() {
         'job:1|/w/a.html|0|-',
         'job:1|/w/a.html|5|-',
       ]);
+    });
+  });
+
+  // Task 647: what the remarks on a page ask of the Mac's side.
+  group('the side of the pages on the Mac', () {
+    const channel = MethodChannel(HtmlPages.channelName);
+    const host = ChannelPageHost();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    test('runs a script, gives the keys, and hands on the lines', () async {
+      final asked = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        asked.add(call);
+        return null;
+      });
+      host
+        ..run('a', 'x;')
+        ..takeKeys('a');
+      await Future<void>.delayed(Duration.zero);
+      expect(asked, [
+        isMethodCall('run', arguments: {'key': 'a', 'script': 'x;'}),
+        isMethodCall('takeKeys', arguments: 'a'),
+      ]);
+
+      final said = <(String, String)>[];
+      host.listen((
+        open: (_) {},
+        press: (_) {},
+        place: (_, _, _) {},
+        marks: (key, line) => said.add((key, line)),
+      ));
+      addTearDown(host.stop);
+      for (final arguments in [
+        {'key': 'a', 'said': '{}'},
+        {'key': 'a', 'said': 7},
+        'a',
+      ]) {
+        await messenger.handlePlatformMessage(
+          HtmlPages.channelName,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('marks', arguments),
+          ),
+          (_) {},
+        );
+      }
+      expect(said, [('a', '{}')]);
+    });
+
+    test('gives a picture of a page, its pixels red first', () async {
+      Map<String, Object>? answer;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'shoot');
+        expect(call.arguments, {'key': 'a'});
+        return answer;
+      });
+      answer = {
+        'width': 2,
+        'height': 1,
+        'pixels': Uint8List.fromList([229, 72, 77, 255, 0, 0, 255, 255]),
+      };
+      final image = (await host.shoot('a'))!;
+      expect((image.width, image.height), (2, 1));
+      expect((await image.toByteData())!.buffer.asUint8List(), [
+        229, 72, 77, 255, 0, 0, 255, 255, //
+      ]);
+      image.dispose();
+      for (answer in <Map<String, Object>?>[
+        null,
+        {'width': 2, 'height': 2, 'pixels': Uint8List(8)},
+        {'width': 0, 'height': 0, 'pixels': Uint8List(0)},
+      ]) {
+        expect(await host.shoot('a'), isNull);
+      }
+      messenger.setMockMethodCallHandler(channel, null);
+      expect(await host.shoot('a'), isNull, reason: 'no side at all');
     });
   });
 

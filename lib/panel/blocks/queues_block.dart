@@ -17,6 +17,7 @@ import '../../l10n/app_localizations.dart';
 import '../../shared/row_parts.dart' show BlockNote;
 import '../../shared/window_measure.dart';
 import '../../window/kept_queues.dart';
+import '../../window/panel_tab.dart' show PanelTab;
 import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../compact_block.dart';
@@ -49,6 +50,7 @@ class QueuesBlock extends StatefulWidget {
     super.key,
     required this.shown,
     required this.window,
+    required this.panel,
     required this.queues,
     this.proposals = const [],
     this.problems = const {},
@@ -78,6 +80,10 @@ class QueuesBlock extends StatefulWidget {
 
   /// Keeps the order of the queues, their colours and folds.
   final WindowController window;
+
+  /// Where the block stands, the left side for null: each panel has folds of
+  /// its own.
+  final PanelTab? panel;
 
   /// Every project's queues, the owner's presses laid over them; null from a
   /// helper that shows none.
@@ -379,7 +385,8 @@ class _QueuesBlockState extends State<QueuesBlock> {
       };
 
   bool _foldedOf(ProjectQueue queue, ProjectQueues kept) =>
-      widget.onShowAll != null || kept.folded.contains(queue.name);
+      widget.onShowAll != null ||
+      kept.foldedOn(widget.panel).contains(queue.name);
 
   CompactRow _problem(BuildContext context, String id, String said) =>
       CompactRow(
@@ -562,6 +569,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
           widget.window.setQueueFolded(
             queue.project,
             queue.name,
+            panel: widget.panel,
             folded: !folded,
           );
         },

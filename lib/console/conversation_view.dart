@@ -39,6 +39,7 @@ import '../markdown/md_glyphs.dart';
 import '../markdown/md_grid_view.dart';
 import '../markdown/md_inline.dart' show MdInk, MdRange;
 import '../markdown/md_map.dart';
+import '../markdown/md_text.dart';
 import '../panel/blocks/agents_block.dart'
     show agentStateColour, callingWords, isCalling, sessionMark;
 import '../panel/blocks/session_sections.dart' show SessionSectionsScope;
@@ -3335,6 +3336,7 @@ class _ConversationViewState extends State<ConversationView> {
     taskFoldersPending: () => widget.heldTasks?.foldersPending,
     pageKey: widget.session.conversation?.key,
     swaps: _swaps,
+    quoteTo: () => chosenWays.quoteFor(widget.session.id),
     // A way to go on under a Command-click goes into the prompt, and the
     // grid lets it be; a task's number in it is the grid's ([_wayUnder]).
     commandTaken: (global) =>
@@ -4221,6 +4223,11 @@ class ConversationToEnd extends StatelessWidget {
           MdFrame(
             start: start,
             room: room,
+            unsaid: [
+              if (hasPictures && said.text.isEmpty)
+                (start: start, end: start + trackerPictureFill.length),
+              if (underAt != null) (start: underAt, end: text.length),
+            ],
             mark: command ? '!' : '❯',
             ink: sent.contains(entry) || label != null
                 ? MdInk.said | MdInk.quiet
@@ -4281,6 +4288,7 @@ class ConversationToEnd extends StatelessWidget {
             ink: MdInk.said | MdInk.quiet,
             ground: MdGround.said,
             close: true,
+            unsaid: [(start: start, end: text.length)],
             // The words in italics, the mark upright as the answer's.
             spans: [
               (start: start, end: start + written.length, ink: MdInk.italic),
@@ -5390,17 +5398,30 @@ MdFrameInks conversationPageInks(MdFrameInks inks, Brightness brightness) => (
 );
 
 /// [text] with each line that a line of words follows broken there, as it
-/// was written, rather than run on into it; code in a fence and a table's
-/// rows as they are.
+/// was written, rather than run on into it; code in a fence, a quote's too,
+/// and a table's rows as they are.
 String conversationLinesBroken(String text) {
   final lines = text.split('\n');
-  var fenced = false;
+  MdFence? fence;
+  // How deep in a quote the block of code stands.
+  var quotes = 0;
   for (var i = 0; i < lines.length; i++) {
-    if (_fence.hasMatch(lines[i])) {
-      fenced = !fenced;
+    if (fence != null) {
+      final bars = mdQuoteBars(lines[i], most: quotes);
+      if (bars.count == quotes) {
+        if (mdFenceCloses(fence, lines[i].substring(bars.end))) fence = null;
+        continue;
+      }
+      // The quote ended, and its code with it.
+      fence = null;
+    }
+    final bars = mdQuoteBars(lines[i]);
+    fence = mdFenceOpened(lines[i].substring(bars.end));
+    if (fence != null) {
+      quotes = bars.count;
       continue;
     }
-    if (fenced || i + 1 >= lines.length) continue;
+    if (i + 1 >= lines.length) continue;
     final line = lines[i].trimRight(), next = lines[i + 1].trim();
     if (line.trim().isEmpty || next.isEmpty) continue;
     if (line.trimLeft().startsWith('|') || next.startsWith('|')) continue;
@@ -5409,36 +5430,13 @@ String conversationLinesBroken(String text) {
   return lines.join('\n');
 }
 
-/// A line that opens or closes a fence.
-final _fence = RegExp(r'^ {0,3}(```|~~~)', multiLine: true);
-
 /// [text] with a fence it leaves open closed by a line of its own marks, so
 /// that the page's Markdown, which reads the entries as one text
-/// ([readMarkdown]), takes the entries after it for words, not code. A fence
-/// closes as [readMarkdown] closes it: the same mark, at least as many, and
-/// nothing after them; `~~~` is closed by `~~~`, not by three backquotes.
-String conversationFenceClosed(String text) {
-  ({String mark, int length})? open;
-  for (final line in text.split('\n')) {
-    final fence = _fenceLine.firstMatch(line);
-    if (fence == null) continue;
-    final marks = fence[1]!;
-    if (open == null) {
-      open = (mark: marks[0], length: marks.length);
-    } else if (marks[0] == open.mark &&
-        marks.length >= open.length &&
-        fence[2]!.trim().isEmpty) {
-      open = null;
-    }
-  }
-  return switch (open) {
-    final open? => '$text\n${open.mark * open.length}',
-    null => text,
-  };
-}
-
-/// A line of a fence as [readMarkdown] reads one: its marks, then the rest.
-final _fenceLine = RegExp(r'^\s*(`{3,}|~{3,})(.*)$');
+/// ([readMarkdown]), takes the entries after it for words, not code.
+String conversationFenceClosed(String text) => switch (mdFenceLeftOpen(text)) {
+  final marks? => '$text\n$marks',
+  null => text,
+};
 
 /// [command], one the owner ran in the session's console with `!`, as
 /// markdown that shows it as typed: its marks escaped, each line a line, the

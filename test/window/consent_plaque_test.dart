@@ -1329,6 +1329,12 @@ void main() {
       expect(leads(pictures, 'ask', 'deny'), words.consentPicturesDeny);
       expect(leads(pictures, 'deny', 'ask'), words.consentPicturesAsk);
       expect(leads(pictures, 'allow', 'ask'), words.consentPicturesAskAgain);
+      for (final asked in ['itself', 'word', 'order']) {
+        expect(
+          leads('agents.defer_tasks', 'word', asked),
+          words.consentDefer(asked),
+        );
+      }
 
       debugKeysSystem = PlacesSystem.linux;
       addTearDown(() => debugKeysSystem = null);
@@ -1355,6 +1361,7 @@ void main() {
       for (final unknown in [
         settingAskJson(key: 'agents.fly'),
         settingAskJson(asked: 'sometimes'),
+        settingAskJson(key: 'agents.defer_tasks', now: 'ask', asked: 'word'),
         settingAskJson(key: 'agents.watch', now: 'on', asked: false),
         settingAskJson()..remove('at'),
         settingAskJson()..['by'] = 'the moon',

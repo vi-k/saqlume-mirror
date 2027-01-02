@@ -401,6 +401,24 @@ final class TrackerReviewRunDeskTests: XCTestCase {
         }
     }
 
+    /// A review the owner stopped stays stopped though the session defers the
+    /// task and puts it back: it begins again on their word alone (task 665).
+    func testAStoppedReviewOutlivesTheSessionsDeferral() async throws {
+        let flow = try await design()
+        _ = try await flow.desk.apply(flow.start(files: ["design.md"]))
+        try await flow.change(.stopped)
+        for (move, status) in [(TrackerPlanMove.putOff, TrackerStatus.deferred), (.back, .open)] {
+            _ = try await flow.desk.apply(
+                .agentPlan(number: 1, by: flow.by, move: move, grounds: .itself(reason: "рано"), expecting: nil))
+            XCTAssertEqual(doc().status, status)
+            XCTAssertEqual(doc().reviewRun?.phase, .stopped, "\(move)")
+        }
+        _ = try await flow.desk.apply(
+            .agentStatus(number: 1, by: flow.by, status: .working, slug: nil, expecting: nil))
+        let code = await refused(flow.desk, flow.start(files: ["design.md"]))
+        XCTAssertEqual(code, "tracker_review_held")
+    }
+
     /// A round the owner stopped, or one that waits, is not skipped by the
     /// session: it would begin the review again with no word of theirs
     /// (codex review of task 390, round 1, finding 1).

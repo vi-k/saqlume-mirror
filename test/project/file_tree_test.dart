@@ -101,6 +101,27 @@ void main() {
     files.dispose();
   });
 
+  // Task 662: the Files stand on both sides of the window, each with a tree of
+  // its own.
+  test('the folders another tree opened and closed are taken, and nothing '
+      'is told of it', () async {
+    final files = tree()..setRoots(['/p']);
+    await pumpEventQueue();
+    files.setOpen('/p/.claude', open: true);
+    told.clear();
+    files.adoptOpen('/p', {'', 'lib', 'lib/src'});
+    await pumpEventQueue();
+    expect(files.openUnder('/p'), {'', 'lib', 'lib/src'});
+    expect(shown(files), containsAllInOrder(['    ▾ src', '      x.dart']));
+    files.adoptOpen('/p', {''});
+    expect(files.openUnder('/p'), {''});
+    // A root it does not show is none of its.
+    files.adoptOpen('/w', {''});
+    expect(files.openUnder('/w'), isEmpty);
+    expect(told, isEmpty);
+    files.dispose();
+  });
+
   test('a root over the last stands closed, and opening it reads it', () async {
     final files = tree()..setRoots(['/p', '/w']);
     await pumpEventQueue();

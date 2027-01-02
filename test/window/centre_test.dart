@@ -88,6 +88,7 @@ import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/hand_ticker.dart';
 import '../support/list_memory.dart';
+import '../support/mark_fixtures.dart';
 import '../support/real_io.dart';
 import '../support/snapshot_fixtures.dart';
 import '../support/task_changes_fakes.dart';
@@ -1367,6 +1368,23 @@ void main() {
         );
       });
 
+      testWidgets('an arrow to the next picture stays with the task the first '
+          'was opened from', (tester) async {
+        final picture = '${room.path}/shot.png';
+        File(picture).writeAsBytesSync(const [0]);
+        File('${room.path}/shot2.png').writeAsBytesSync(const [0]);
+        await console(tester);
+        const task = 'tracker:/p#7';
+        window.openFileTab('job:975e0f1b', picture, from: task);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(ImageFileView));
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        final tabs = window.layout.fileTabs['job:975e0f1b']!;
+        expect(tabs.shown, isNot(picture));
+        expect(tabs.askedBy, {tabs.shown!: task});
+      });
+
       testWidgets('an arrow to the next picture and Esc are a line each in '
           'the journal', (tester) async {
         final picture = '${room.path}/shot.png';
@@ -1689,15 +1707,24 @@ void main() {
         expect(view().plain, isTrue);
         expect(view().language, 'markup');
         expect(find.byType(HtmlPageView), findsNothing);
+        // Task 647: remarks are written on the page alone.
+        final marks = find.byKey(const ValueKey('file-marks'));
+        expect(marks, findsNothing);
 
         await tester.tap(look('text'));
         await tester.pumpAndSettle();
         expect(find.byType(HtmlPageView), findsOneWidget);
         expect(find.byType(MarkdownView), findsNothing);
         expect(look('changes'), findsOneWidget);
+        await tester.tap(marks);
+        await tester.pumpAndSettle();
+        final shown = tester.widget<HtmlPageView>(find.byType(HtmlPageView));
+        expect(shown.mode!.on, isTrue);
+        expect(shown.marks!.refusal(), isNull);
 
         await tester.tap(look('source'));
         await tester.pumpAndSettle();
+        expect(marks, findsNothing);
         expect(find.byType(HtmlPageView), findsNothing);
         expect(view().look, MdLook.source);
         expect(view().language, 'markup');
@@ -6110,6 +6137,99 @@ void main() {
         expect(controller.centreJob, '975e0f1b');
         expect(window.layout.fileTabs[job]?.files, [path]);
         expect(window.layout.fileTabs[job]?.shown, path);
+      });
+
+      // Task 647: a remark on a file goes to the task it was opened from.
+      testWidgets("a file opened from a task's page, by its files or a link, "
+          'remembers the task; opened otherwise, it forgets', (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(13, 'Feed', status: 'working'),
+        ]);
+        final task = trackerTabPath(project, TrackerNumber(13));
+        await show(tester, controller, consoles, '975e0f1b');
+        window.openFileTab(job, task);
+        await tester.pumpAndSettle();
+        final page = tester.widget<TrackerTaskView>(
+          find.byType(TrackerTaskView),
+        );
+        final feed = tester.widget<TrackerFeed>(find.byType(TrackerFeed));
+        Map<String, String>? asked() => window.layout.fileTabs[job]?.askedBy;
+
+        page.onOpenFile!(a);
+        await tester.pumpAndSettle();
+        expect(asked(), {a: task});
+
+        await consoles.links.open(a);
+        await tester.pumpAndSettle();
+        expect(asked(), isEmpty);
+
+        await feed.links.open(a);
+        await tester.pumpAndSettle();
+        expect(asked(), {a: task});
+
+        // Pinned, it still does; asked for in the Explorer, no more.
+        window.showFileTab(job, task);
+        window.showFileTab(job, a);
+        await tester.pumpAndSettle();
+        expect(asked(), {a: task});
+        await consoles.links.openFromTree(a, keep: false);
+        await tester.pumpAndSettle();
+        expect(asked(), isEmpty);
+      });
+
+      // Task 647: what is written of a place goes to the comment of the task
+      // the picture was opened from, else to the prompt of the session
+      // beside it, its Conversation open or not.
+      testWidgets('remarks on a picture go to the task it was opened from, '
+          'else to the prompt', (tester) async {
+        final (controller, consoles) = await withTracker(tester, [
+          itemOf(13, 'Feed', status: 'working'),
+        ]);
+        final task = trackerTabPath(project, TrackerNumber(13));
+        final picture = '${room.path}/login.png';
+        await tester.runAsync(
+          () async => File(picture).writeAsBytes(await pictureOf(40, 30)),
+        );
+        await show(tester, controller, consoles, '975e0f1b');
+        final button = find.byKey(const ValueKey('file-marks'));
+        Future<String> goes() async {
+          final shown = find.byKey(const ValueKey('image-file-picture'));
+          await pumpUntilDrawn(tester, () => shown.evaluate().isNotEmpty);
+          final modes = window.markModes.of(job, picture);
+          if (!modes.on) await tester.tap(button);
+          await tester.pump();
+          await tester.tapAt(
+            tester.getCenter(shown),
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pumpAndSettle();
+          return tester
+              .widget<Text>(find.byKey(const ValueKey('mark-note-goes')))
+              .data!;
+        }
+
+        window.openFileTab(job, picture);
+        await tester.pumpAndSettle();
+        expect(await goes(), 'To the prompt · Enter adds it');
+        await tester.enterText(
+          find.byKey(const ValueKey('mark-note-field')),
+          'kept',
+        );
+
+        // The same tab opened from the task's page: the words stay with it.
+        window.openFileTab(job, picture, from: task);
+        await tester.pumpAndSettle();
+        expect(await goes(), 'To the comment on #13 · Enter adds it');
+        expect(window.markModes.of(job, picture).words.text, 'kept');
+
+        // A file with no places to write on has no button.
+        window.openFileTab(job, a);
+        await tester.pumpAndSettle();
+        expect(button, findsNothing);
+        // Closed, its words go with the tab.
+        window.closeFileTab(job, picture);
+        await tester.pumpAndSettle();
+        expect(window.markModes.of(job, picture).words.text, isEmpty);
       });
 
       // Requirement 8: «Показывается соседняя слева, а если её нет —

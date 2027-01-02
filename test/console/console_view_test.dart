@@ -190,6 +190,7 @@ final class _Rig {
   /// chooses to the console ([HistorySlot.chosen]); none, a stand-in.
   String? historyText;
   MdGridChosen? historyChosen;
+  QuotePlace? historyQuote;
 
   /// The whole of History's page, in place of the stand-in.
   Widget? historyPage;
@@ -290,6 +291,7 @@ final class _Rig {
                       look: MdLook.text,
                       links: links,
                       chosen: historyChosen,
+                      quoteTo: () => historyQuote,
                       findable: true,
                     ),
                     null => null,
@@ -1149,7 +1151,7 @@ void main() {
       final rig = rigOf()
         ..folders.add('/Users/owner/work/panel/requirements.md');
       final tabs = <(String, int?)>[];
-      rig.links.tab = (path, {line, at}) {
+      rig.links.tab = (path, {line, at, from}) {
         tabs.add((path, line));
         return true;
       };
@@ -1444,7 +1446,7 @@ void main() {
     );
     await rig.pump(tester);
     final tabs = <String>[];
-    rig.links.tab = (path, {line, at}) {
+    rig.links.tab = (path, {line, at, from}) {
       tabs.add(path);
       return true;
     };
@@ -2504,6 +2506,38 @@ void main() {
         await stand.leave();
       }, variant: _macOS);
     }
+
+    // Task 646: as Command-C, whoever of the console and the prompt has the
+    // keys.
+    testWidgets("over $round Command-' quotes what is chosen on the page", (
+      tester,
+    ) async {
+      final stand = _CopyStand(tester, codex: codex);
+      final prompt = FocusNode();
+      addTearDown(prompt.dispose);
+      await stand.show(TextField(focusNode: prompt));
+      final took = <String>[];
+      stand.rig.historyQuote = QuotePlace(took.add);
+      for (final (turn, field) in [false, true].indexed) {
+        await stand.choosePage();
+        final console = tester.widget<TerminalView>(
+          find.byType(TerminalView).first,
+        );
+        (field ? prompt : console.focusNode!).requestFocus();
+        await tester.pump();
+        await tester.sendKeyDownEvent(_meta, platform: 'macos');
+        await tester.sendKeyEvent(
+          LogicalKeyboardKey.quoteSingle,
+          physicalKey: PhysicalKeyboardKey.quote,
+        );
+        await tester.sendKeyUpEvent(_meta, platform: 'macos');
+        await tester.pump();
+        expect(took, hasLength(turn + 1), reason: 'the field: $field');
+        expect(stand.chosen.isChosen, isFalse);
+      }
+      expect(took.toSet(), {'> слова'});
+      await stand.leave();
+    }, variant: _macOS);
 
     // The choice there and one in the shell live side by side: the key was
     // the shell's, and the menu took the page's (the review of task 488).

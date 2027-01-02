@@ -1,28 +1,38 @@
 import '../panel/block_arrangement.dart';
 import 'panel_tab.dart';
 
-/// The blocks a side of the window can hold, as `WindowLayout.movable`
-/// keeps them. The agents are not among them: they are the first thing on
-/// the left, always, and the left side stands always. Nor are the project's
-/// queues, the last thing in their tab ([lastInTab]). A stored layout that
-/// names a block no longer among them — the Sleep line, which stood under
-/// the agents until 2026-11-11 — loses the name on the next read, as it
-/// would any name it does not know. The incidents are among them since
-/// that day: they stood over the agents, carried nowhere, until the
-/// owner's word «происшествия из панели агентов перенеси отдельным блоком
-/// в Здоровье. блок можно как и другие переносить и разворачивать». See
+/// The blocks carried between the panels of the window, as
+/// `WindowLayout.movable` keeps them. The agents are not among them: they are
+/// the first thing on the left, always, and the left side stands always. Nor
+/// are the project's queues ([projectQueues]). A stored layout that names a
+/// block no longer among them — the Sleep line, which stood under the agents
+/// until 2026-11-11 — loses the name on the next read, as it would any name it
+/// does not know. The incidents are among them since that day: they stood over
+/// the agents, carried nowhere, until the owner's word «происшествия из панели
+/// агентов перенеси отдельным блоком в Здоровье. блок можно как и другие
+/// переносить и разворачивать». See
 /// `docs/records/2026-11-06-right-panel-tabs-design.md`.
 final List<CompactBlockKind> movableBlocks = List.unmodifiable([
   for (final kind in CompactBlockKind.values)
     if (!kind.isChartRow && !blockIsPinned(kind)) kind,
 ]);
 
-/// The block that stands under all the others of its home tab and is carried
-/// nowhere: the queues of the project, a heading over a block for each. The
-/// owner's words of 2026-12-28 (task 598): «общие очереди машины надо наверх»,
-/// «очереди проекта сделать как сейчас агенты», «перемещать очереди на другую
-/// вкладку не надо».
-const CompactBlockKind lastInTab = CompactBlockKind.queues;
+/// The block that is carried nowhere: the queues of the project, a heading over
+/// a block for each. The owner's words of 2026-12-28 (task 598): «общие очереди
+/// машины надо наверх», «очереди проекта сделать как сейчас агенты»,
+/// «перемещать очереди на другую вкладку не надо». They are put on any panel,
+/// and taken off one, by its menu (task 662, his answer of 2027-01-02). The
+/// other blocks are carried over them and under: they stood the last on their
+/// panel whatever it held until his word of 2027-01-02, «почему-то нельзя
+/// перенести блок ниже очередей проекта».
+const CompactBlockKind projectQueues = CompactBlockKind.queues;
+
+/// The blocks a panel can hold, all the owner puts on one and takes off it by
+/// its menu (task 662): [movableBlocks] and [projectQueues].
+final List<CompactBlockKind> panelBlocks = List.unmodifiable([
+  for (final kind in CompactBlockKind.values)
+    if (kind == projectQueues || movableBlocks.contains(kind)) kind,
+]);
 
 /// The blocks of each tab before the owner moves any: the machine's in
 /// Health, the incidents first, the console's project's checkouts in Source
@@ -67,7 +77,7 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
     CompactBlockKind.loadDesk,
     CompactBlockKind.deviceQueues,
     CompactBlockKind.outsideQueues,
-    lastInTab,
+    projectQueues,
   ],
 };
 
@@ -78,124 +88,223 @@ typedef TabBlocks = ({
   Map<PanelTab, List<CompactBlockKind>> tabs,
 });
 
-/// [left] and [tabs] as a layout holds them: only blocks a side holds,
-/// each once — on the left when it is named there, else in the first tab
-/// that names it — the tabs that hold blocks in the order of
-/// [PanelTab.values], and every block named nowhere last in its home tab
-/// ([PanelTab.homeOf]), in the order of [initialTabBlocks] — but over the
-/// Git block when it stands there: its commits have no end, and a block
-/// under them is one the owner would never scroll to. So the Changes, new
-/// to a layout written before them, come between the worktrees and the Git
-/// block, as in a fresh layout. The incidents, new to every layout written
-/// before 2026-11-11, come first in their tab, as in a fresh layout: what
-/// is open there is what the tab is looked at for. So do the open files,
-/// new to every layout written before 2026-11-29: first in the Explorer, by
-/// the owner's word. A pair ([blockPartner]) stands side by side wherever
-/// the first of it does: the main checkout's files, new to every layout
-/// written before 2026-11-30, over the session's. The In progress block,
-/// new to every layout written before 2026-12-04, stands over the tracker
-/// block wherever it is: a short block under the long one would not be seen
-/// till the tracker is scrolled through. The routines by hand and those of one
-/// run, new to every layout written before task 522, stand over the periodic
-/// ones wherever those are, their archive under them. The Load, new to every
-/// layout written before task 606, stands over the runs wherever those are. The
-/// Deferred and the Archive, new
-/// to every layout written before task 125, stand under the Backlog (the
-/// tracker block, [CompactBlockKind.trackerBacklog]) wherever it is; such a layout
-/// also has its Releases and In progress put in the order of task 125 over
-/// the Backlog, once, when the three stand on one side — the Deferred it
-/// does not name is the sign of it ([_trackerInNewOrder]). The project's
-/// queues stand last in their tab whatever a layout says ([lastInTab]). None
-/// of the rest is to be changed in place.
+/// [left] and [tabs] as a layout holds them ([tidyBlocks]), and every block
+/// that stands on none of them and is not [off] put where a block new to this
+/// build goes: in its home tab ([PanelTab.homeOf]), or by the block it belongs
+/// with. A block may stand on any number of panels, or, once the owner took it
+/// off the last, on none (task 662): [off] is what tells such a one from a new
+/// one.
+///
+/// New blocks go last in their home tab, in the order of [initialTabBlocks] —
+/// but over the Git block when it stands there, whose commits have no end, and
+/// over the project's queues. The incidents and the open files go first in
+/// theirs: what is open there is what the tab is looked at for. The main
+/// checkout's files go over the session's ([blockPartner]), In progress and the
+/// Releases over the Backlog, the Deferred under it and the Archive under the
+/// Deferred, the other routines over the periodic ones and their archive under
+/// them, the Load over the runs: wherever those stand, in the home tab first
+/// ([_anchored]).
 TabBlocks arrangedBlocks(
+  Iterable<CompactBlockKind> left,
+  Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs, {
+  Set<CompactBlockKind> off = const {},
+}) {
+  final sides = _sidesOf(left, tabs, of: panelBlocks);
+  _putNew(sides.left, sides.tabs, off: off);
+  return tidyBlocks(sides.left, sides.tabs);
+}
+
+/// [left] and [tabs] of a layout written while each block stood in one place,
+/// before version 6, as [arrangedBlocks] holds them: a block named twice stands
+/// where it is named first, the left before the tabs; the project's queues
+/// stand in their own tab whatever it says. A layout that does not name the
+/// Deferred, written before task 125, has its Releases and In progress put in
+/// the order of that task over the Backlog, once, when the three stand on one
+/// side ([_trackerInNewOrder]); and a pair written before it was one is brought
+/// together across the sides.
+TabBlocks arrangedOnce(
   Iterable<CompactBlockKind> left,
   Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs,
 ) {
-  final placed = <CompactBlockKind>{};
-  final under = [
-    for (final kind in left)
-      if (movableBlocks.contains(kind) && placed.add(kind)) kind,
-  ];
-  final into = <PanelTab, List<CompactBlockKind>>{};
-  for (final MapEntry(key: tab, value: blocks) in tabs) {
-    if (!tab.holdsBlocks) continue;
-    final kept = into.putIfAbsent(tab, () => []);
-    for (final kind in blocks) {
-      if (movableBlocks.contains(kind) && placed.add(kind)) kept.add(kind);
-    }
+  final sides = _sidesOf(left, tabs, of: movableBlocks, once: true);
+  final all = [sides.left, ...sides.tabs.values];
+  if (!all.any((side) => side.contains(CompactBlockKind.trackerDeferred))) {
+    _trackerInNewOrder(all);
   }
-  if (!placed.contains(CompactBlockKind.trackerDeferred)) {
-    _trackerInNewOrder([under, ...into.values]);
+  _putNew(sides.left, sides.tabs, off: const {});
+  _keepPairsTogether([sides.left, ...sides.tabs.values]);
+  return tidyBlocks(sides.left, sides.tabs);
+}
+
+/// [left] and [tabs] with what holds on every panel: only blocks a panel can
+/// hold, each once on it; a pair ([blockPartner]) side by side; the tabs that
+/// hold blocks, all of them, in the order of [PanelTab.values]. Nothing is put on a panel here: a block that
+/// stands nowhere was taken off by the owner.
+TabBlocks tidyBlocks(
+  Iterable<CompactBlockKind> left,
+  Map<PanelTab, Iterable<CompactBlockKind>> tabs,
+) {
+  List<CompactBlockKind> tidy(Iterable<CompactBlockKind> blocks) {
+    final side = [
+      for (final kind in {...blocks})
+        if (panelBlocks.contains(kind)) kind,
+    ];
+    _keepPairsTogether([side]);
+    return List.unmodifiable(side);
   }
-  for (final blocks in initialTabBlocks.values) {
-    for (final kind in blocks) {
-      if (kind == lastInTab || !placed.add(kind)) continue;
-      // Under the Backlog, the Archive under the Deferred, wherever they
-      // stand.
-      final after = switch (kind) {
-        CompactBlockKind.trackerDeferred => [CompactBlockKind.trackerBacklog],
-        CompactBlockKind.trackerArchive => [
-          CompactBlockKind.trackerDeferred,
-          CompactBlockKind.trackerBacklog,
-        ],
-        CompactBlockKind.trackerRoutineArchive => [
-          CompactBlockKind.trackerRoutine,
-        ],
-        _ => const <CompactBlockKind>[],
-      };
-      final atop = [
-        for (final above in after)
-          for (final side in [under, ...into.values])
-            if (side.contains(above)) (side, above),
-      ].firstOrNull;
-      if (atop case (final side, final above)) {
-        side.insert(side.indexOf(above) + 1, kind);
-        continue;
-      }
-      // Over the session's files, wherever they stand; over the tracker
-      // block, wherever it stands; the other routines over the periodic ones;
-      // the load over the runs.
-      final over = switch (kind) {
-        CompactBlockKind.mainFiles => [CompactBlockKind.files],
-        CompactBlockKind.trackerWorking ||
-        CompactBlockKind.trackerReleases => [CompactBlockKind.trackerBacklog],
-        CompactBlockKind.trackerRoutineManual ||
-        CompactBlockKind.trackerRoutineOnce => [
-          CompactBlockKind.trackerRoutine,
-        ],
-        CompactBlockKind.machineLoad => [CompactBlockKind.loadDesk],
-        _ => const <CompactBlockKind>[],
-      };
-      final below = [
-        for (final anchor in over)
-          for (final side in [under, ...into.values])
-            if (side.contains(anchor)) (side, anchor),
-      ].firstOrNull;
-      if (below case (final side, final anchor)) {
-        side.insert(side.indexOf(anchor), kind);
-        continue;
-      }
-      final home = into.putIfAbsent(PanelTab.homeOf(kind), () => []);
-      if (kind == CompactBlockKind.alerts ||
-          kind == CompactBlockKind.openFiles) {
-        home.insert(0, kind);
-        continue;
-      }
-      final git = home.indexOf(CompactBlockKind.git);
-      home.insert(git < 0 ? home.length : git, kind);
-    }
-  }
-  _keepPairsTogether([under, ...into.values]);
-  into.putIfAbsent(PanelTab.homeOf(lastInTab), () => []).add(lastInTab);
+
   return (
-    left: List.unmodifiable(under),
+    left: tidy(left),
     tabs: Map.unmodifiable({
       for (final tab in PanelTab.values)
-        if (tab.holdsBlocks)
-          tab: List<CompactBlockKind>.unmodifiable(into[tab] ?? const []),
+        if (tab.holdsBlocks) tab: tidy(tabs[tab] ?? const []),
     }),
   );
 }
+
+/// The stored sides as lists to change, a tab said twice read as one list, with
+/// only the blocks [of], each once on a side, or once on all of them.
+({List<CompactBlockKind> left, Map<PanelTab, List<CompactBlockKind>> tabs})
+_sidesOf(
+  Iterable<CompactBlockKind> leftward,
+  Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs, {
+  required List<CompactBlockKind> of,
+  bool once = false,
+}) {
+  final placed = <CompactBlockKind>{};
+  void add(List<CompactBlockKind> side, Iterable<CompactBlockKind> blocks) {
+    for (final kind in blocks) {
+      if (!of.contains(kind)) continue;
+      if (once ? placed.add(kind) : !side.contains(kind)) side.add(kind);
+    }
+  }
+
+  final left = <CompactBlockKind>[];
+  add(left, leftward);
+  final into = <PanelTab, List<CompactBlockKind>>{};
+  for (final MapEntry(key: tab, value: blocks) in tabs) {
+    if (tab.holdsBlocks) add(into.putIfAbsent(tab, () => []), blocks);
+  }
+  return (left: left, tabs: into);
+}
+
+/// Every block on no side and not [off] put where a new one goes: see
+/// [arrangedBlocks].
+void _putNew(
+  List<CompactBlockKind> left,
+  Map<PanelTab, List<CompactBlockKind>> tabs, {
+  required Set<CompactBlockKind> off,
+}) {
+  final placed = {...off, ...left, for (final side in tabs.values) ...side};
+  for (final kind in initialTabBlocks.values.expand((blocks) => blocks)) {
+    if (!placed.add(kind) || _anchored(kind, left, tabs)) continue;
+    final home = tabs.putIfAbsent(PanelTab.homeOf(kind), () => []);
+    if (kind == CompactBlockKind.alerts || kind == CompactBlockKind.openFiles) {
+      home.insert(0, kind);
+      continue;
+    }
+    final endless = kind == projectQueues
+        ? -1
+        : home.indexWhere(
+            (block) => block == CompactBlockKind.git || block == projectQueues,
+          );
+    home.insert(endless < 0 ? home.length : endless, kind);
+  }
+}
+
+/// Puts [kind], new to a layout, by the block it belongs with, and says whether
+/// there was one: in its home tab when that block stands there, else on the
+/// left, else in the first tab that holds it.
+bool _anchored(
+  CompactBlockKind kind,
+  List<CompactBlockKind> left,
+  Map<PanelTab, List<CompactBlockKind>> tabs,
+) {
+  final (:under, :over) = switch (kind) {
+    CompactBlockKind.trackerDeferred => (
+      under: [CompactBlockKind.trackerBacklog],
+      over: const <CompactBlockKind>[],
+    ),
+    CompactBlockKind.trackerArchive => (
+      under: [
+        CompactBlockKind.trackerDeferred,
+        CompactBlockKind.trackerBacklog,
+      ],
+      over: const <CompactBlockKind>[],
+    ),
+    CompactBlockKind.trackerRoutineArchive => (
+      under: [CompactBlockKind.trackerRoutine],
+      over: const <CompactBlockKind>[],
+    ),
+    CompactBlockKind.mainFiles => (
+      under: const <CompactBlockKind>[],
+      over: [CompactBlockKind.files],
+    ),
+    CompactBlockKind.trackerWorking || CompactBlockKind.trackerReleases => (
+      under: const <CompactBlockKind>[],
+      over: [CompactBlockKind.trackerBacklog],
+    ),
+    CompactBlockKind.trackerRoutineManual ||
+    CompactBlockKind.trackerRoutineOnce => (
+      under: const <CompactBlockKind>[],
+      over: [CompactBlockKind.trackerRoutine],
+    ),
+    CompactBlockKind.machineLoad => (
+      under: const <CompactBlockKind>[],
+      over: [CompactBlockKind.loadDesk],
+    ),
+    _ => (under: const <CompactBlockKind>[], over: const <CompactBlockKind>[]),
+  };
+  final sides = [?tabs[PanelTab.homeOf(kind)], left, ...tabs.values];
+  for (final (anchors, after) in [(under, 1), (over, 0)]) {
+    for (final anchor in anchors) {
+      for (final side in sides) {
+        final at = side.indexOf(anchor);
+        if (at < 0) continue;
+        side.insert(at + after, kind);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// Where [kind] goes on [home], its home tab, which does not hold it: under the
+/// last of the blocks that come before it in a fresh layout
+/// ([initialTabBlocks]), first with none of them there.
+int freshPlace(List<CompactBlockKind> home, CompactBlockKind kind) {
+  final fresh = initialTabBlocks[PanelTab.homeOf(kind)] ?? const [];
+  final before = fresh.take(fresh.indexOf(kind).clamp(0, fresh.length));
+  return home.lastIndexWhere(before.contains) + 1;
+}
+
+/// [blocks] with [kind], not among them, put on that panel by its menu: beside
+/// its partner, the main checkout's files over the session's; else where a
+/// fresh layout has it on its [home] tab; else last ([placeLast]).
+List<CompactBlockKind> withBlockPut(
+  List<CompactBlockKind> blocks,
+  CompactBlockKind kind, {
+  required bool home,
+}) {
+  final partner = blockPartner(kind);
+  final beside = partner == null ? -1 : blocks.indexOf(partner);
+  final at = kind == projectQueues
+      ? blocks.length
+      : beside >= 0
+      ? (kind == CompactBlockKind.mainFiles ? beside : beside + 1)
+      : home
+      ? freshPlace(blocks, kind)
+      : placeLast(blocks);
+  return [...blocks]..insert(at, kind);
+}
+
+/// Where a block goes last on a panel of [blocks] when the owner did not point
+/// at a place: over the project's queues when they end it, as on a fresh Queues
+/// tab; under whatever he put under them.
+int placeLast(List<CompactBlockKind> blocks) =>
+    blocks.isNotEmpty && blocks.last == projectQueues
+    ? blocks.length - 1
+    : blocks.length;
 
 /// The Releases and In progress put over the Backlog in the order of task
 /// 125, «Выпуски, В работе, Бэклог», on the side of [sides] that holds all
@@ -232,8 +341,8 @@ Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> blockOutOfTab(
 ];
 
 /// Each pair of [blockPartner] in [sides] side by side: the second of it,
-/// wherever it stands, taken to the first, on the side of it it stood on.
-/// A pair parted only in a layout written before it was one.
+/// wherever on them it stands, taken to the first, on the side of it it stood
+/// on. A block whose partner is on none of them stays alone.
 void _keepPairsTogether(List<List<CompactBlockKind>> sides) {
   final done = <CompactBlockKind>{};
   for (final side in sides) {
@@ -243,7 +352,8 @@ void _keepPairsTogether(List<List<CompactBlockKind>> sides) {
       final at = side.indexOf(kind);
       final there = side.indexOf(partner);
       if (there >= 0 && (there - at).abs() == 1) continue;
-      final from = sides.firstWhere((other) => other.contains(partner));
+      final from = sides.where((other) => other.contains(partner)).firstOrNull;
+      if (from == null) continue;
       from.remove(partner);
       final first = side.indexOf(kind);
       // Over it when it stood over it on the same side, else under it.
@@ -284,12 +394,20 @@ Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>>? tabsFromJson(
     for (final entry in stored)
       if (entry case {'id': final Object? id, 'blocks': final List names})
         if (panelTabNamed(id) case final tab? when tab.holdsBlocks)
-          MapEntry(tab, [for (final name in names) ?movableNamed(name)]),
+          MapEntry(tab, [for (final name in names) ?panelBlockNamed(name)]),
   ];
   return tabs.isEmpty ? null : tabs;
 }
 
-/// The block a side holds named [name], or null for any other name.
+/// The block a panel can hold named [name], or null for any other name.
+CompactBlockKind? panelBlockNamed(Object? name) =>
+    switch (compactBlockNamed(name)) {
+      final kind? when panelBlocks.contains(kind) => kind,
+      _ => null,
+    };
+
+/// The block carried between the panels named [name], or null for any other
+/// name.
 CompactBlockKind? movableNamed(Object? name) =>
     switch (compactBlockNamed(name)) {
       final kind? when movableBlocks.contains(kind) => kind,

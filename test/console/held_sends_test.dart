@@ -39,6 +39,66 @@ void main() {
     });
   });
 
+  // Task 647: Return right after a remark, its frame not drawn yet.
+  group('a prompt whose pictures are being drawn', () {
+    HeldSend drawing(String name) => HeldSend(
+      kind: HeldKind.prompt,
+      text: name,
+      images: const ['old'],
+      drawing: true,
+      go: () => said.add('go $name'),
+      back: () => said.add('back $name'),
+    );
+
+    test('goes at its time once they are, what was sent after it behind '
+        'it', () {
+      fakeAsync((time) {
+        final book = HeldSends(delay: Duration.zero);
+        final first = drawing('first');
+        book
+          ..hold('s', first)
+          ..hold('s', send('second'));
+        time.elapse(const Duration(seconds: 5));
+        expect(said, isEmpty);
+        expect(book.stateOf(first), HeldState.counting);
+        book
+          ..rename('s', 'row')
+          ..drawn(first, ['new']);
+        expect(first.images, ['new']);
+        expect(said, ['go first', 'go second']);
+        expect(book.holds('row'), isFalse);
+      });
+    });
+
+    test('drawn before its time, waits for it', () {
+      fakeAsync((time) {
+        final book = HeldSends();
+        final first = drawing('first');
+        book
+          ..hold('s', first)
+          ..drawn(first, ['new']);
+        expect(said, isEmpty);
+        time.elapse(heldSendDelay);
+        expect(said, ['go first']);
+      });
+    });
+
+    test('comes back where they cannot be, and lets the next go', () {
+      fakeAsync((time) {
+        final book = HeldSends(delay: Duration.zero);
+        final first = drawing('first');
+        book
+          ..hold('s', first)
+          ..hold('s', send('second'));
+        expect(book.giveBack(first), isTrue);
+        expect(said, ['back first', 'go second']);
+        expect(book.giveBack(first), isFalse);
+        book.drawn(first, ['new']);
+        expect(said, hasLength(2));
+      });
+    });
+  });
+
   // A launch's row became the helper's row of it (task 384): its sends
   // go on held for the row, due at their time, and Esc there takes them.
   // Task 572: a prompt given for the row of a session unloaded is typed

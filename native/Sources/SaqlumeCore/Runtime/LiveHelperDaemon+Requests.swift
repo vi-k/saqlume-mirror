@@ -468,6 +468,8 @@ extension LiveHelperDaemon {
             return try await grantNoticeDone(id, context: context)
         case let .grantNoticeReturn(id):
             return try await grantNoticeReturn(id, context: context)
+        case let .endSessionWait(vendor, sessionID):
+            return try await endSessionWait(vendor, sessionID, context: context)
         case let .leaveDeviceQueues(holder, process):
             return try await leaveDeviceQueues(holder, process: process, context: context)
         case let .checkDeviceCommand(check):
@@ -492,10 +494,11 @@ extension LiveHelperDaemon {
             return await askPermission(ask)
         case let .answerPermission(answer):
             return try await answerPermission(answer, context: context)
-        case let .setSummary(overall, now, suggestions, recommended, drafts, folder, waiting, knowsWaiting):
+        case let .setSummary(overall, now, suggestions, recommended, drafts, folder, waiting, knowsWaiting, knowsLimitWait):
             return try await setSummary(
                 overall: overall, now: now, suggestions: suggestions, recommended: recommended, drafts: drafts,
-                folder: folder, waiting: waiting, knowsWaiting: knowsWaiting, context: context
+                folder: folder, waiting: waiting, knowsWaiting: knowsWaiting, knowsLimitWait: knowsLimitWait,
+                context: context
             )
         case .describeHooks:
             await initialHookSetup?.value

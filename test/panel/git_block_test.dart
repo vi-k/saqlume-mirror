@@ -741,7 +741,7 @@ void main() {
       hostNames: const {},
       note: (_) {},
       beep: () {},
-    )..tab = (path, {line, at}) => true;
+    )..tab = (path, {line, at, from}) => true;
     File('$near/lib/a.dart').createSync(recursive: true);
     shownProject.show(project, folder: near, job: 'aaaaaaaa');
     await pumpBlock(tester, changes: true, links: links);

@@ -181,7 +181,8 @@ final class HtmlPageTests: XCTestCase {
   ) throws -> NSEvent {
     try XCTUnwrap(
       NSEvent.keyEvent(
-        with: type, location: .zero, modifierFlags: flags, timestamp: 0,
+        with: type, location: .zero, modifierFlags: flags,
+        timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window?.windowNumber ?? 0, context: nil, characters: characters,
         charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
   }
@@ -242,6 +243,31 @@ extension HtmlPageTests {
       window.sendEvent(try key(.keyUp, flags, in: window))
     }
     XCTAssertEqual(above.keys, ["down", "up", "down", "up"])
+  }
+}
+
+extension HtmlPageTests {
+  /// A key the page gave back, WebKit sending it to [keyDown] a second time,
+  /// is not taken for the page again when the window, which Flutter hands it
+  /// to, asks for a key equivalent: it went round ten thousand times a second
+  /// (seen on a probe, 2027-01-02, task 647). The next key is the page's.
+  func testAKeyThePageGaveBackIsNotTakenAgain() throws {
+    let (window, _) = flutterWindow()
+    let view = HtmlPageView(nil, pages: HtmlPages())
+    view.frame = NSRect(x: 0, y: 0, width: 300, height: 200)
+    window.contentView?.addSubview(view)
+    XCTAssertTrue(window.makeFirstResponder(view.web))
+
+    for (flags, keyCode, characters): (NSEvent.ModifierFlags, UInt16, String) in [
+      ([], 6, "z"), ([], 36, "\r"), ([.control], 38, "j"),
+    ] {
+      let what = characters.debugDescription
+      let down = try key(.keyDown, flags, keyCode: keyCode, characters: characters, in: window)
+      view.web.keyDown(with: down)
+      XCTAssertTrue(view.web.performKeyEquivalent(with: down), "\(what), the page has it")
+      view.web.keyDown(with: down)
+      XCTAssertFalse(view.web.performKeyEquivalent(with: down), "\(what), given back")
+    }
   }
 }
 
@@ -649,6 +675,107 @@ extension HtmlPageTests {
 
     XCTAssertEqual(
       pressed, [CGPoint(x: 120, y: 140), CGPoint(x: 150, y: 100), CGPoint(x: 110, y: 60)])
+  }
+}
+
+/// The remarks on a page (task 647). What their script does with a page is
+/// checked from Dart (`test/window/page_marks_script_test.dart`): no page
+/// draws here, as WebKit's drawing process hangs under XCTest.
+extension HtmlPageTests {
+  /// The script runs in a world of its own, out of reach of the page's, and
+  /// what it says comes out with the key of its tab.
+  func testTheRemarksScriptSpeaksFromItsOwnWorld() throws {
+    let pages = HtmlPages()
+    let page = pages.page(for: try arguments("/work/a.html", key: "a"))
+    var said: [[String]] = []
+    pages.marked = { said.append([$0, $1]) }
+    let ready = page.configuration.userContentController.userScripts.last
+    XCTAssertEqual(ready?.source, PageWebView.marksReadyScript)
+    XCTAssertEqual(ready?.injectionTime, .atDocumentEnd)
+    XCTAssertEqual(ready?.isForMainFrameOnly, true)
+
+    let handler = "window.webkit.messageHandlers.\(PageWebView.marksHandler)"
+    pages.run("globalThis.mine = 1; \(handler).postMessage('a line');", in: "a")
+    pages.run("\(handler).postMessage({not: 'a line'});", in: "a")
+    pages.run("\(handler).postMessage('of no page');", in: "b")
+    let answered = expectation(description: "the page's world answers")
+    var seen: Any?
+    page.evaluateJavaScript("[typeof mine, typeof \(handler)].join()") { answer, _ in
+      seen = answer
+      answered.fulfill()
+    }
+    wait(for: [answered], timeout: 30)
+    XCTAssertEqual(seen as? String, "undefined,undefined")
+    XCTAssertEqual(said, [["a", "a line"]])
+  }
+
+  /// A picture of a page is told from its upper left corner, row by row, in
+  /// sRGB, whatever the colours of the screen.
+  func testThePixelsOfAShot() throws {
+    let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: 3, height: 2, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let red = try XCTUnwrap(
+      CGColor(colorSpace: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), components: [
+        229 / 255, 72 / 255, 77 / 255, 1,
+      ]))
+    context.setFillColor(CGColor(gray: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 3, height: 2))
+    context.setFillColor(red)
+    context.fill(CGRect(x: 0, y: 1, width: 1, height: 1))
+    let image = NSImage(
+      cgImage: try XCTUnwrap(context.makeImage()), size: NSSize(width: 1.5, height: 1))
+
+    let shot = try XCTUnwrap(PageWebView.pixels(of: image))
+    XCTAssertEqual(shot["width"] as? Int, 3)
+    XCTAssertEqual(shot["height"] as? Int, 2)
+    let pixels = [UInt8](try XCTUnwrap(shot["pixels"] as? FlutterStandardTypedData).data)
+    XCTAssertEqual(pixels.count, 24)
+    for (told, drawn) in zip(pixels[0..<4], [229, 72, 77, 255] as [UInt8]) {
+      XCTAssertLessThanOrEqual(abs(Int(told) - Int(drawn)), 2)
+    }
+    XCTAssertEqual(pixels[4...], [UInt8](repeating: 255, count: 20)[...])
+  }
+
+  /// The channel runs a script by the tab's key and gives its page the keys;
+  /// without the key neither.
+  func testTheChannelOfTheRemarks() throws {
+    let (window, flutter) = flutterWindow()
+    let pages = HtmlPages()
+    let view = HtmlPageView(try arguments("/work/a.html", key: "a"), pages: pages)
+    flutter.addSubview(view)
+    window.makeFirstResponder(flutter)
+    XCTAssertNil(
+      HtmlPage.answer(FlutterMethodCall(methodName: "takeKeys", arguments: "a"), pages: pages))
+    XCTAssertTrue(window.firstResponder === view.web)
+    for call in ["run", "takeKeys"] {
+      XCTAssertTrue(
+        HtmlPage.answer(FlutterMethodCall(methodName: call, arguments: nil), pages: pages)
+          as AnyObject === FlutterMethodNotImplemented as AnyObject, call)
+    }
+    var answered = false
+    pages.shoot("gone") {
+      XCTAssertNil($0)
+      answered = true
+    }
+    XCTAssertTrue(answered)
+  }
+
+  /// Command with the quote turns the remarks: the window's, whatever letter
+  /// the layout has in its place; with Shift, and the quote alone, the page's.
+  func testCommandQuoteIsTheWindowsKey() throws {
+    func isWindows(_ flags: NSEvent.ModifierFlags, _ code: UInt16, _ typed: String) throws -> Bool {
+      HtmlPage.isWindowKey(try key(.keyDown, flags, keyCode: code, characters: typed))
+    }
+    XCTAssertTrue(try isWindows([.command], 39, "'"))
+    XCTAssertTrue(try isWindows([.command], 39, "э"))
+    XCTAssertTrue(try isWindows([.command], 12, "'"), "Dvorak")
+    XCTAssertFalse(try isWindows([.command], 39, "-"), "Dvorak")
+    XCTAssertFalse(try isWindows([.command, .shift], 39, "'"))
+    XCTAssertFalse(try isWindows([], 39, "'"))
+    XCTAssertFalse(try isWindows([.command], 8, "с"))
   }
 }
 

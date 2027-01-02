@@ -91,6 +91,7 @@ import 'package:saqlume/window/routines_tab_offer.dart';
 import 'package:saqlume/window/saqlume_window.dart';
 import 'package:saqlume/window/source_tab_offer.dart';
 import 'package:saqlume/window/status_bar.dart';
+import 'package:saqlume/window/status_bar_limits.dart';
 import 'package:saqlume/window/status_bar_row.dart';
 import 'package:saqlume/window/stop_switcher.dart';
 import 'package:saqlume/window/tab_rail.dart';
@@ -107,6 +108,7 @@ import '../support/fake_native_host.dart';
 import '../support/real_io.dart';
 import '../support/right_fold.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/where_it_stands.dart';
 import '../support/window_app.dart';
 import '../support/window_consoles.dart';
 
@@ -233,7 +235,6 @@ void main() {
         incidents: [incidentJson()],
       ),
     );
-    helper.reply('set_panel_fold', {});
     final row = find.byKey(const ValueKey('incident-row-incident-1'));
 
     expect(find.byKey(const ValueKey('block-carry-alerts')), findsOneWidget);
@@ -253,13 +254,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('status-bar-incidents-press')));
     await tester.pumpAndSettle();
     expect(opened.window.layout.memoryHere.tab, PanelTab.health);
-    expect(
-      helper.requests
-          .where((request) => request.type == 'set_panel_fold')
-          .map((request) => request.payload)
-          .last,
-      {'name': blockFold(CompactBlockKind.alerts), 'folded': false},
-    );
+    expect(row, findsOneWidget, reason: 'opened');
   });
 
   /// The tab the column of buttons draws open; null while the panel is
@@ -3150,7 +3145,7 @@ void main() {
 
     expect(openTab(tester), PanelTab.health);
     expect(blockOn('window-right', CompactBlockKind.charts), findsOneWidget);
-    expect(find.text(words.compactTabEmpty), findsNothing);
+    expect(find.text(words.panelNoBlocks), findsNothing);
   });
 
   /// The same on the left: with «Скрыть» gone, a block hidden there before
@@ -3187,7 +3182,7 @@ void main() {
     await tester.tap(find.byKey(const Key('tab-source')));
     await tester.pumpAndSettle();
 
-    final sentence = inside('window-right', find.text(words.compactTabEmpty));
+    final sentence = inside('window-right', find.text(words.panelNoBlocks));
     expect(sentence, findsOneWidget);
 
     await tester.tap(sentence);
@@ -4664,6 +4659,17 @@ void main() {
       ),
       reason: 'in the account\'s group, after Claude\'s',
     );
+    // Task 648: the forecast's switch, last of the group, on at first.
+    final pace = find.byKey(const ValueKey('status-bar-limit-pace'));
+    MenuItemButton menuItem() => tester.widget<MenuItemButton>(pace);
+    expect(tester.getRect(pace).top, tester.getRect(item).bottom);
+    expect((menuItem().leadingIcon as AgentMark?)?.sign, AgentSign.tick);
+    expect(tester.widget<StatusBarLimits>(_limitsOf(codex)).pace, isTrue);
+    await tester.tap(pace);
+    await tester.pumpAndSettle();
+    expect(opened.window.layout.sessionHeading.limitPace, isFalse);
+    expect(tester.widget<StatusBarLimits>(_limitsOf(codex)).pace, isFalse);
+
     await tester.tap(item);
     await tester.pumpAndSettle();
     expect(codex, findsNothing);
@@ -4671,6 +4677,11 @@ void main() {
       opened.window.layout.sessionHeading.shownItems.toSet(),
       StatusBarItem.values.toSet().difference({StatusBarItem.codexLimits}),
     );
+    // Nothing to forecast once both are taken off.
+    expect(menuItem().onPressed, isNotNull);
+    await tester.tap(find.byKey(const ValueKey('status-bar-item-limits')));
+    await tester.pumpAndSettle();
+    expect(menuItem().onPressed, isNull);
   });
 
   testWidgets('the status bar names the session whose console the centre '
@@ -5242,7 +5253,6 @@ void main() {
         layout: WindowLayout.initial.foldedRight(),
         snapshot: snapshotJson(),
       );
-      helper.reply('set_panel_fold', {});
       final tab = opened.window.layout.tabOf(CompactBlockKind.charts);
       expect(tab, isNotNull);
 
@@ -5250,11 +5260,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(opened.window.layout.memoryHere, (tab: tab!, folded: false));
       expect(
-        helper.requests
-            .where((request) => request.type == 'set_panel_fold')
-            .map((request) => request.payload)
-            .last,
-        {'name': blockFold(CompactBlockKind.charts), 'folded': false},
+        opened.window.layout.blockShut(CompactBlockKind.charts, tab, [
+          blockFold(CompactBlockKind.charts),
+        ]),
+        isFalse,
       );
     });
   }
@@ -6760,7 +6769,7 @@ void main() {
       void bare() {
         expect(find.text(words.trackerWorkingNoTracker), findsOneWidget);
         expect(start, findsOneWidget);
-        expect(find.text(words.compactTabEmpty), findsNothing);
+        expect(find.text(words.panelNoBlocks), findsNothing);
         for (final kind in WindowLayout.initial.blocksOf(tab)) {
           expect(blockOn('window-right', kind), findsNothing, reason: '$kind');
         }
@@ -7111,7 +7120,7 @@ void main() {
     void bare() {
       expect(find.text(words.repositoryNone), findsOneWidget);
       expect(start, findsOneWidget);
-      expect(find.text(words.compactTabEmpty), findsNothing);
+      expect(find.text(words.panelNoBlocks), findsNothing);
       for (final kind in WindowLayout.initial.blocksOf(PanelTab.source)) {
         expect(blockOn('window-right', kind), findsNothing, reason: '$kind');
       }
@@ -9043,6 +9052,81 @@ void main() {
           hasLength(1),
           reason: 'given once',
         );
+        await opened.consoles.conductor.releaseAll();
+      });
+
+      // The review of task 642, finding 11.
+      testWidgets('the words for a session an error stopped wait for its '
+          'kept draft, and give way to it', (tester) async {
+        final consoles = world();
+        final opened = await openWindow(
+          tester,
+          helper,
+          snapshot: snapshotJson(),
+          world: consoles,
+        );
+        opened.consoles.conductor.codexDrafts.keep(thread, draft);
+        await hostSays(tester, 'newTerminal', {});
+        final terminal = opened.consoles.conductor.shellTerminals.last;
+        for (var turn = 0; turn < 10 && terminal.shell.tty == null; turn++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        final pty = consoles.ptys.last;
+        File('${terminal.directory}/$codexDraftWrapped').writeAsStringSync('');
+        var asked = 0;
+        // Codex lets the first Ctrl-G pass, and draws the draft a moment
+        // after its editor ended.
+        pty
+          ..onWrite = (text) {
+            if (text != codexEditorKey || ++asked < 5) return;
+            codexEditor(consoles, terminal, '');
+            Timer(
+              const Duration(milliseconds: 300),
+              () => pty.say('\x1b[2J\x1b[H\x1b[1m›\x1b[0m first line\r\n'),
+            );
+          }
+          ..say('\x1b]133;A\x07% \x1b]133;B\x07codex\r\n\x1b]133;C\x07')
+          ..say(
+            '\x1b[2J\x1b[H\x1b[1m›\x1b[0m \x1b[2mAsk Codex\x1b[0m\r\n\r\n'
+            '  gpt-6 high\r\n',
+          );
+        helper.publish(
+          snapshotJson(
+            agents: [
+              {
+                ...agentSessionJson(
+                  id: 'process-codex-502-61-1',
+                  vendor: 'codex',
+                  cwd: '~',
+                  tty: terminal.shell.tty,
+                  threadId: thread,
+                  state: 'waitingInput',
+                ),
+                'resuming': {'episode': 'e1', 'why': 'connection'},
+              },
+            ],
+          ),
+        );
+        await tester.pump();
+        bool? went;
+        unawaited(
+          opened.controller.routineCalls!
+              .goOn(
+                const SessionGoOnOrder(
+                  holder: 'codex $thread',
+                  episode: 'e1',
+                  text: 'Saqlume: on',
+                ),
+              )
+              .then((said) => went = said),
+        );
+        for (var turn = 0; turn < 40 && went == null; turn++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(asked, greaterThanOrEqualTo(5));
+        expect(went, isFalse);
+        expect(pty.written.join(), isNot(contains('Saqlume: on')));
         await opened.consoles.conductor.releaseAll();
       });
 
@@ -14446,6 +14530,9 @@ Map<String, Object?> _limitsJson(String? slot, {Duration age = Duration.zero}) {
 
 /// codex's limits as the helper sends them: the week alone, as on a plan
 /// with no five hours, its numbers changed [age] ago.
+Finder _limitsOf(Finder row) =>
+    find.ancestor(of: row, matching: find.byType(StatusBarLimits));
+
 Map<String, Object?> _codexLimitsJson({Duration age = Duration.zero}) {
   final now = clock.now().toUtc();
   return {

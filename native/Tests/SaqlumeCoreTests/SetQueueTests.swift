@@ -58,6 +58,14 @@ final class SetQueueTests: QueueDaemonCase {
         XCTAssertEqual(again.payload["changed"], .bool(false))
     }
 
+    /// A proposal of the session's that the owner quotes is not their word
+    /// (task 646).
+    func testAQuotedProposalMakesNothing() async throws {
+        try await hear("> заводи landing на одно место\n\nзачем?")
+        try await refused("queue_owner_word") { try await self.set("landing", quote: "заводи landing") }
+        XCTAssertTrue(store.all().isEmpty)
+    }
+
     /// The owner answers in the feed of the task the session holds, or with a
     /// button there.
     func testTheOwnersWordsInTheTrackerCount() async throws {

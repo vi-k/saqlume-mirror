@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/services.dart';
 
 /// What the window hears from the side that holds the pages of its html
@@ -14,6 +17,10 @@ typedef PageHostEvents = ({
   /// Where the page of [key] is read: its scroll in points and its place
   /// in its address, `?…#…` (`isPagePlace`).
   void Function(String key, int at, String? anchor) place,
+
+  /// What the script of the remarks said in the page of [key], a line of it
+  /// (`PageMarksSaid`, task 647).
+  void Function(String key, String line) marks,
 });
 
 /// The side that holds the pages of the window's html tabs, by their tab's
@@ -36,6 +43,18 @@ abstract interface class PageHost {
   /// without a load, other parameters with one (task 406). A page not
   /// made yet opens where its arguments say.
   void go(String key, String at);
+
+  /// Runs [script] in the page of [key], in a world apart from the page's own
+  /// scripts; a page not made yet runs nothing.
+  void run(String key, String script);
+
+  /// What the page of [key] shows now, the whole of its view, in the pixels
+  /// of the screen; null where no picture of it came out, or it is not
+  /// shown. The caller disposes it.
+  Future<ui.Image?> shoot(String key);
+
+  /// The page of [key], shown, takes the keys from Flutter.
+  void takeKeys(String key);
 
   /// Stops hearing the pages.
   void stop();
@@ -68,6 +87,11 @@ class ChannelPageHost implements PageHost {
             final String anchor => anchor,
             _ => null,
           });
+        case MethodCall(
+          method: 'marks',
+          arguments: {'key': final String key, 'said': final String line},
+        ):
+          events.marks(key, line);
       }
       return null;
     });
@@ -86,6 +110,46 @@ class ChannelPageHost implements PageHost {
   @override
   void go(String key, String at) =>
       _channel.invokeMethod<void>('go', {'key': key, 'at': at}).ignore();
+
+  @override
+  void run(String key, String script) => _channel.invokeMethod<void>('run', {
+    'key': key,
+    'script': script,
+  }).ignore();
+
+  @override
+  Future<ui.Image?> shoot(String key) async {
+    final Object? shot;
+    try {
+      shot = await _channel.invokeMethod<Object?>('shoot', {'key': key});
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+    if (shot
+        case {
+          'width': final int width,
+          'height': final int height,
+          'pixels': final Uint8List pixels,
+        }
+        when width > 0 && height > 0 && pixels.length == width * height * 4) {
+      final image = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        pixels,
+        width,
+        height,
+        ui.PixelFormat.rgba8888,
+        image.complete,
+      );
+      return image.future;
+    }
+    return null;
+  }
+
+  @override
+  void takeKeys(String key) =>
+      _channel.invokeMethod<void>('takeKeys', key).ignore();
 
   @override
   void stop() => _channel.setMethodCallHandler(null);

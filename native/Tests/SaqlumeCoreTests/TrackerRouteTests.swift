@@ -751,7 +751,9 @@ final class TrackerRouteTests: XCTestCase {
             .releaseHolder(holder: "claude 4b1f9a2c-0000"),
             .comment(number: 3, text: "Start with the refunds.", images: []),
             .acceptStage(number: 14, stage: "design", since: 3, workflow: nil),
-            .returnToStage(number: 14, stage: "requirements", text: "Ask the owner first.", workflow: nil),
+            .returnToStage(
+                number: 14, stage: "requirements", text: "Ask the owner first.",
+                images: ["/Users/owner/shot.png"], files: ["/Users/owner/notes.txt"], workflow: nil),
             .setStatus(number: 3, status: .done, seen: [14, 15]),
             .newRelease(title: "Hotfix 0.5.1"),
             .moveToRelease(number: 14, release: .number(5)),
@@ -7170,6 +7172,45 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// Another live session's task is not deferred, the refusal names the
+    /// session; the owner's press defers it, and both the holder and the lead
+    /// hear (task 665).
+    func testATaskOfAnotherSessionIsDeferredByTheOwnerAloneAndTheLeadHears() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, second: true)
+        defer { fixture.remove() }
+        let desk = try await Self.epicWithATask(project, running)
+        try Self.withoutReleases(project)
+        await running.daemon.runSamplingCycle()
+        _ = try await desk.apply(.agentStatus(
+            number: 1, by: Self.leadAgent, status: .working, slug: nil, expecting: nil))
+        let second = TrackerAgent(holder: "claude \(Self.secondSession)", author: "session second")
+        _ = try await desk.apply(.agentStatus(number: 2, by: second, status: .working, slug: nil, expecting: nil))
+
+        let refused = await Self.failure {
+            try await running.daemon.handle(
+                try Self.agent(
+                    .setTask, ["task": .number(2), "status": .string("deferred"), "reason": .string("рано")]),
+                context: Self.sessionCaller)
+        }
+        XCTAssertEqual(refused?.routeFailureCode, "tracker_taken")
+        XCTAssertTrue(
+            refused?.routeFailureMessage.contains("\"second\" works on task 2") == true,
+            refused?.routeFailureMessage ?? "")
+        let holder = try await desk.holder(of: 2)
+        XCTAssertEqual(holder, second.holder)
+
+        try await Self.owner(project, running, [
+            "kind": .string("set_status"), "number": .number(2), "status": .string("deferred"),
+        ])
+        let toHolder = await Self.notice(running, session: Self.secondSession)
+        let toLead = await Self.notice(running)
+        XCTAssertEqual(toHolder, "Saqlume: the owner deferred task 2 \"Refunds\".")
+        XCTAssertEqual(toLead, toHolder)
+        await running.runtime.shutdown()
+    }
+
     func testStatusModeReleaseAndAddedTaskAreTold() async throws {
         let project = try Self.projectPath()
         defer { Self.removeProject(project) }
@@ -7595,6 +7636,79 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// What a session may do with a task of the plan goes by the owner's
+    /// setting, read at each call (task 665): its answers say it, a refusal
+    /// too, and a change counts from the next call.
+    func testASessionDefersByTheOwnersSettingAtEachCall() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        func set(_ status: String, _ more: [String: JSONValue] = [:]) async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(
+                        .setTask, ["task": .number(1), "status": .string(status)].merging(more) { $1 }),
+                    context: Self.sessionCaller)
+            }
+        }
+        func policy(_ policy: TrackerDeferPolicy) async {
+            var settings = await running.daemon.shared.settings()
+            settings.deferPolicy = policy
+            await running.daemon.shared.set(settings: settings)
+        }
+        func deferring() async throws -> JSONValue? {
+            try await running.daemon.handle(try Self.describe([:]), context: Self.sessionCaller).payload["deferring"]
+        }
+        let taken = try await running.daemon.handle(
+            try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        XCTAssertEqual(taken.payload["deferring"], .string(TrackerDeferPolicy.itself.asked))
+
+        let unsaid = await set("deferred")
+        let blank = await set("deferred", ["reason": .string(" \n ")])
+        let out = await set("deferred", ["reason": .string("ждёт чеков")])
+        let blankBack = await set("open", ["reason": .string("")])
+        let take = await Self.failure {
+            try await running.daemon.handle(
+                try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+        }
+        await policy(.word)
+        let unquoted = await set("open", ["reason": .string("пора")])
+        let said = try await deferring()
+        let event = HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: "project", timestamp: fixture.clock.now().addingTimeInterval(1), prompt: "ладно, #1 возвращай")
+        fixture.clock.advance(by: 60)
+        _ = try await running.daemon.handle(.hookEvent(event), context: .unknown)
+        let both: [String: JSONValue] = ["reason": .string("пора"), "quote": .string("#1 возвращай")]
+        await policy(.order)
+        let loose = await set("open", both)
+        await policy(.word)
+        let back = await set("open", both)
+        let again = await set("open", ["reason": .string("пора")])
+
+        XCTAssertEqual(unsaid, "tracker_reason_needed")
+        XCTAssertEqual(blank, "tracker_reason_needed", "a blank reason is none, and the refusal says so")
+        XCTAssertEqual(blankBack, "tracker_reason_needed")
+        XCTAssertNil(out)
+        XCTAssertEqual(take?.routeFailureCode, "tracker_deferred")
+        XCTAssertTrue(take?.routeFailureMessage.contains(TrackerDeferPolicy.itself.asked) == true)
+        XCTAssertEqual(unquoted, "tracker_owner_word")
+        XCTAssertEqual(said, .string(TrackerDeferPolicy.word.asked))
+        XCTAssertEqual(loose, "tracker_owner_word")
+        XCTAssertNil(back)
+        XCTAssertEqual(again, "tracker_not_deferred")
+        let desks = await running.daemon.trackerState.desks
+        let notes = try await XCTUnwrap(desks[project]).task(1).entries.filter { $0.author == "note" }
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        XCTAssertEqual(
+            Array(notes.suffix(2)),
+            ["deferred by tracker: ждёт чеков", "put back in the plan by tracker on the owner's word: ладно, #1 возвращай"])
+        await running.runtime.shutdown()
+    }
+
     /// set_task open on a deferred task puts it back into the plan on the
     /// owner's order typed into the session's console since it was
     /// deferred, and refuses it with none, or with words typed before the
@@ -7604,6 +7718,9 @@ final class TrackerRouteTests: XCTestCase {
         defer { Self.removeProject(project) }
         let (fixture, running) = try await Self.start(agentCwd: project)
         defer { fixture.remove() }
+        var settings = await running.daemon.shared.settings()
+        settings.deferPolicy = .order
+        await running.daemon.shared.set(settings: settings)
         try await Self.trackerWithATask(project, running)
         await running.daemon.runSamplingCycle()
         func type(_ words: String, at moment: Date? = nil) async throws {
@@ -10842,6 +10959,17 @@ final class TrackerRouteTests: XCTestCase {
             residentBytes: 1_024,
             basename: basename
         )
+    }
+
+    private static func failure(
+        _ body: () async throws -> HelperRouteResponse
+    ) async -> (any HelperRouteFailure)? {
+        do {
+            _ = try await body()
+            return nil
+        } catch {
+            return error as? any HelperRouteFailure
+        }
     }
 
     private static func failureCode(

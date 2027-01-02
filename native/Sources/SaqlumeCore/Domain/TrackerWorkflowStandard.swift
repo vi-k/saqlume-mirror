@@ -16,7 +16,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 44
+    static let version = 45
 
     /// The standard's `workflow.md`: its first thing, the task heading with
     /// the list of types and no stages, the epic and the release.
@@ -128,11 +128,12 @@ Leaving a stage forward with set_stage, or handing it over with set_task
 review, say in outcome what was done on it, one or two sentences in the
 owner's words: the window shows it on the stage's card.
 
-A deferred task the owner puts back into the plan, or you do on their order
-typed into your console since it was deferred: set_task open with quote,
-their line of the task's number and words of putting back alone ("#178
-back into the plan"). Do not put one back on your own reading of their
-words; for other words ask them to press Into the plan.
+You may defer a task nobody should take up now, and put a deferred one back
+into the plan, as the owner's setting lets you: deferring in the answers of
+take_task and describe_tracker says what set_task asks for it, your reason
+or the owner's words. What the owner says of a task goes before your own
+decision. Do not defer what you are stuck on: for that call the owner. Tell
+the owner which task you deferred or put back, and why.
 
 """#
 
@@ -553,7 +554,7 @@ stop and offer a task.
 
 Offer none for questions and talk. If the owner told you to add or take one,
 do not ask again. If they agree to add one: add_task and take_task; to take one:
-take_task; to put one back: set_task open with their words in quote, then
+take_task; to put one back: set_task open with reason and quote, then
 take_task. Then go by its stages. If they decline, do it without a task and do
 not ask about this work again; about other work, ask.
 """#
@@ -583,11 +584,12 @@ not ask about this work again; about other work, ask.
 напиши в outcome, что на нём сделано, — одну-две фразы словами владельца:
 окно показывает их в карточке этапа.
 
-Отложенную задачу возвращает в план владелец или ты по его распоряжению,
-набранному в твоей консоли после откладывания: set_task open с quote — его
-строкой из одних номеров задач и слов возврата («#178 верни в план»).
-По своему толкованию его слов задачу в план не возвращай; на другие слова
-попроси его нажать «В план».
+Задачу, за которую сейчас не стоит браться никому, можно отложить,
+а отложенную вернуть в план — так, как разрешает настройка владельца:
+deferring в ответах take_task и describe_tracker говорит, что для этого нужно
+в set_task, твоя причина или слова владельца. Сказанное владельцем о задаче
+сильнее твоего решения. Не откладывай то, на чём застрял: для этого есть зов
+владельца. Скажи владельцу, какую задачу ты отложил или вернул и почему.
 
 """#
 
@@ -993,7 +995,7 @@ move_task {task, release, add: true}. Задачу, правка которой 
 
 На вопросы и разговор задачу не предлагай. Владелец сам велел завести или
 взять — не переспрашивай. Согласился завести — add_task и take_task;
-взять — take_task; вернуть — set_task open с его словами в quote, потом
+взять — take_task; вернуть — set_task open с reason и quote, потом
 take_task. Дальше по этапам. Отказался — делай без задачи и об этой
 работе не спрашивай, о другой спроси.
 """#

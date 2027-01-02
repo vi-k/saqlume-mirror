@@ -111,7 +111,7 @@ void main() {
     Map<String, Object?>? answer,
     bool tracked = true,
     bool connect = true,
-    bool Function(String path, {int? line, String? at})? tab,
+    bool Function(String path, {int? line, String? at, String? from})? tab,
     void Function(FakeHelper helper)? before,
     TodoImportFinder? find,
     String? page,
@@ -156,7 +156,7 @@ void main() {
           )
           ..tab =
               tab ??
-              (path, {line, at}) {
+              (path, {line, at, from}) {
                 if (!path.startsWith('tracker')) return false;
                 tabs.add(path);
                 return true;
@@ -1082,7 +1082,7 @@ void main() {
     Future<(FakeHelper, NoLinkOpener)> pumpWorkflow(
       WidgetTester tester,
       Map<String, Object?> Function(Map<String, Object?> payload) reply, {
-      bool Function(String path, {int? line, String? at})? tab,
+      bool Function(String path, {int? line, String? at, String? from})? tab,
       Map<String, Object?>? answer,
     }) async {
       final (helper, _, opener, _) = await pumpCards(
@@ -1154,7 +1154,7 @@ void main() {
           'show_effective' => files(path: effective),
           _ => files(),
         },
-        tab: (path, {line, at}) {
+        tab: (path, {line, at, from}) {
           tabs.add(path);
           return true;
         },

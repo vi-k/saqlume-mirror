@@ -48,6 +48,7 @@ void main() {
   late FakeSessionInput? input;
   late List<_FakeWake> wakes;
   late bool wakeable;
+  late bool draftComes;
   late SessionResumer resumer;
 
   setUp(() {
@@ -55,6 +56,7 @@ void main() {
     input = FakeSessionInput();
     wakes = [];
     wakeable = true;
+    draftComes = false;
     resumer = SessionResumer(
       rows: () => rows,
       inputOf: (row) => input,
@@ -63,6 +65,7 @@ void main() {
         wakes.add(_FakeWake());
         return wakes.last;
       },
+      draftComes: (row) => draftComes,
     );
   });
 
@@ -158,6 +161,33 @@ void main() {
         expect(wakes.last.let, 1);
       });
     }
+  });
+
+  // Codex comes up with an empty composer a moment before the draft of the
+  // owner's is back in it (the review of task 642, finding 11).
+  test("wait for the owner's draft on its way back, and give way to it", () {
+    fakeAsync((async) {
+      draftComes = true;
+      final answer = goOn(async);
+      async.elapse(const Duration(seconds: 2));
+      expect(input!.sent, isEmpty);
+      expect(answer(), isNull);
+      input!.drafting = true;
+      draftComes = false;
+      async.elapse(resumer.pause);
+      expect(answer(), isFalse);
+      expect(input!.sent, isEmpty);
+    });
+    fakeAsync((async) {
+      // Not taken by codex, it stays kept elsewhere and holds nothing up.
+      input = FakeSessionInput();
+      draftComes = true;
+      final answer = goOn(async);
+      async.elapse(const Duration(seconds: 2));
+      draftComes = false;
+      async.elapse(resumer.pause);
+      expect(answer(), isTrue);
+    });
   });
 
   test('are given up within the minute the helper waits', () {

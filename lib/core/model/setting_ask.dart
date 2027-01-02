@@ -76,6 +76,13 @@ sealed class LockedChange {
         _ => null,
       };
     }
+    if (key == 'agents.defer_tasks') {
+      final policies = TrackerDeferPolicy.values.asNameMap();
+      return switch ((policies[now], policies[asked])) {
+        (final now?, final asked?) => DeferPolicyChange(now, asked),
+        _ => null,
+      };
+    }
     return switch ((key, now, asked)) {
       ('agents.watch', final bool now, final bool asked) => MonitoringChange(
         now,
@@ -108,6 +115,16 @@ final class AgentPicturesChange extends LockedChange {
 
   @override
   String toString() => 'pictures $now $asked';
+}
+
+final class DeferPolicyChange extends LockedChange {
+  const DeferPolicyChange(this.now, this.asked);
+
+  final TrackerDeferPolicy now;
+  final TrackerDeferPolicy asked;
+
+  @override
+  String toString() => 'deferring $now $asked';
 }
 
 final class MonitoringChange extends LockedChange {

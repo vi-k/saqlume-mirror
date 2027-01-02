@@ -6,7 +6,15 @@ import 'package:flutter/foundation.dart';
 import '../changes/line_drafts.dart' show LineDraftStore;
 import '../core/model/load_pause.dart';
 import '../core/model/window_values.dart';
+import '../marks/marked_picture.dart';
+import '../marks/marked_words.dart';
 import 'tracker_model.dart';
+
+/// The pictures a comment takes at most, its own kept and new together, as
+/// the helper counts them (`mostCommentPictures`): past it the helper read
+/// no request at all (the owner's word of 2026-11-20: «подними до 64
+/// и пусть окно само говорит про предел»).
+const trackerMostPictures = 64;
 
 /// What a task's tab held in its field and did not send, whole: «для
 /// комментария — текст, картинки, файлы, курсор и выделение. Для правки
@@ -20,7 +28,8 @@ import 'tracker_model.dart';
 /// [replying] the comment answers an entry; with [edit] the field holds an
 /// entry's words being edited, and the comment waits. [answers] are the
 /// owner's own answers typed under the item's questions and not sent, by
-/// question (task 267).
+/// question (task 267). [marked] are the comment's pictures remarks on a
+/// place were made on, as [MarkedWords] has them (task 647).
 @immutable
 final class TrackerDraft {
   const TrackerDraft({
@@ -32,6 +41,7 @@ final class TrackerDraft {
     this.replying,
     this.edit,
     this.answers = const {},
+    this.marked = const [],
   });
 
   final String text;
@@ -42,10 +52,29 @@ final class TrackerDraft {
   final TrackerDraftReply? replying;
   final TrackerDraftEdit? edit;
   final Map<int, String> answers;
+  final List<MarkedPicture> marked;
 
   /// Nothing typed, nothing pasted, no entry or question answered, no entry
-  /// edited.
-  bool get isEmpty =>
+  /// edited, no frames to come back.
+  bool get isEmpty => isBlank && marked.isEmpty;
+
+  /// What the comment holds but its files and its cursor.
+  MarkedWords get words =>
+      MarkedWords(text: text, images: pictures, marked: marked);
+
+  /// This draft with [words] for its comment's: the cursor where it stood
+  /// while the text is the same, else after it.
+  TrackerDraft withWords(MarkedWords words) => withComment(
+    text: words.text,
+    pictures: words.images,
+    files: files,
+    base: words.text == text ? base : null,
+    extent: words.text == text ? extent : null,
+    marked: words.marked,
+  );
+
+  /// Empty but for the frames whose lines were wiped: nothing for the disk.
+  bool get isBlank =>
       answers.isEmpty &&
       text.isEmpty &&
       pictures.isEmpty &&
@@ -61,6 +90,7 @@ final class TrackerDraft {
     List<String> files = const [],
     int? base,
     int? extent,
+    List<MarkedPicture> marked = const [],
   }) => TrackerDraft(
     text: text,
     pictures: List.unmodifiable(pictures),
@@ -70,6 +100,7 @@ final class TrackerDraft {
     replying: replying,
     edit: edit,
     answers: answers,
+    marked: List.unmodifiable(marked),
   );
 
   /// This draft with [answers] in place of its own.
@@ -82,6 +113,7 @@ final class TrackerDraft {
     replying: replying,
     edit: edit,
     answers: Map.unmodifiable(answers),
+    marked: marked,
   );
 
   /// This draft with [replying] and [edit] in place of its own.
@@ -97,6 +129,7 @@ final class TrackerDraft {
     replying: replying,
     edit: edit,
     answers: answers,
+    marked: marked,
   );
 
   Map<String, Object?> toJson() => {
@@ -110,6 +143,8 @@ final class TrackerDraft {
       'answers': {
         for (final MapEntry(:key, :value) in answers.entries) '$key': value,
       },
+    if (marked.isNotEmpty)
+      'marked': [for (final picture in marked) picture.toJson()],
   };
 
   /// Null where [json] is no draft, or an empty one.
@@ -127,8 +162,9 @@ final class TrackerDraft {
       replying: TrackerDraftReply.fromJson(json['reply']),
       edit: TrackerDraftEdit.fromJson(json['edit']),
       answers: _answers(json['answers']),
+      marked: MarkedPicture.listOf(json['marked']),
     );
-    return draft.isEmpty ? null : draft;
+    return draft.isBlank ? null : draft;
   }
 
   @override
@@ -141,7 +177,8 @@ final class TrackerDraft {
       other.extent == extent &&
       other.replying == replying &&
       other.edit == edit &&
-      mapEquals(other.answers, answers);
+      mapEquals(other.answers, answers) &&
+      listEquals(other.marked, marked);
 
   @override
   int get hashCode => Object.hash(
@@ -153,6 +190,7 @@ final class TrackerDraft {
     replying,
     edit,
     Object.hashAllUnordered(answers.values),
+    Object.hashAll(marked),
   );
 
   @override
@@ -513,7 +551,7 @@ final class TrackerDrafts {
     TrackerDraft draft, {
     DateTime? now,
   }) {
-    if (draft.isEmpty) {
+    if (draft.isBlank) {
       drop(project, ref);
       return true;
     }
@@ -758,6 +796,33 @@ final class TrackerDrafts {
     } on FileSystemException {
       // No pictures pasted, or gone already.
     }
+  }
+
+  /// The clean copy of every picture of a draft on the disk that remarks
+  /// were made on ([MarkedPicture.clean]).
+  Set<String> get cleanPictures {
+    final named = <String>{};
+    try {
+      for (final file in Directory(directory).listSync().whereType<File>()) {
+        if (!file.path.endsWith('.json')) continue;
+        try {
+          if (jsonDecode(file.readAsStringSync()) case {
+            'marked': final List<Object?> marked,
+          }) {
+            for (final picture in marked) {
+              if (picture case {'clean': final String clean}) named.add(clean);
+            }
+          }
+        } on FileSystemException {
+          // Gone already.
+        } on FormatException {
+          // Not a draft: it names no picture.
+        }
+      }
+    } on FileSystemException {
+      // No drafts kept.
+    }
+    return named;
   }
 
   /// Forgets which folders were swept: a run started anew, in tests.

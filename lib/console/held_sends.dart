@@ -51,6 +51,7 @@ final class HeldSend {
     required this.back,
     this.text = '',
     this.images = const [],
+    this.drawing = false,
     this.picker,
     this.questions = const [],
     this.answers = const [],
@@ -83,9 +84,15 @@ final class HeldSend {
   final void Function() go;
   final void Function() back;
 
-  /// A prompt's words and pictures, for the page.
+  /// A prompt's words and pictures, for the page; the pictures until
+  /// [HeldSends.drawn] gives others.
   final String text;
-  final List<String> images;
+  List<String> images;
+
+  /// Whether the frames of its remarks are still being drawn on its
+  /// pictures: it goes once they are ([HeldSends.drawn]), what was sent
+  /// after it behind it (task 647).
+  bool drawing;
 
   /// The picker answered, and what the page shows until the transcript
   /// brings it. A null answer leaves its question unanswered.
@@ -134,6 +141,52 @@ final class HeldSends extends ChangeNotifier {
   /// The prompts whose time came in their session's compaction, the first
   /// sent first: they stay in the book until it ends ([compacting]).
   final _waiting = <HeldSend>{};
+
+  /// The prompts whose time came while their pictures, or those of one sent
+  /// before, were being drawn ([HeldSend.drawing]).
+  final _late = <HeldSend>{};
+
+  /// The pictures of [send] are drawn, [images]: it goes if its time came,
+  /// and those behind it.
+  void drawn(HeldSend send, List<String> images) {
+    send
+      ..images = images
+      ..drawing = false;
+    final session = _sessionOf(send);
+    if (session == null) return;
+    _goLate(session);
+    notifyListeners();
+  }
+
+  /// Takes [send] back, whatever row holds it now: its pictures could not
+  /// be drawn. False where it is held no more.
+  bool giveBack(HeldSend send) => switch (_sessionOf(send)) {
+    final session? => undo(session, send),
+    null => false,
+  };
+
+  String? _sessionOf(HeldSend send) =>
+      _held.entries.where((held) => held.value.contains(send)).firstOrNull?.key;
+
+  /// Gives the sends of [session] whose time came and that wait for no
+  /// picture now.
+  void _goLate(String session) {
+    for (final send in [...?_held[session]].where(_late.contains).toList()) {
+      if (_waitsForPictures(session, send)) return;
+      _late.remove(send);
+      _due(session, send);
+    }
+  }
+
+  /// Whether the pictures of [send], or of a prompt of [session] sent
+  /// before it, are still being drawn.
+  bool _waitsForPictures(String session, HeldSend send) {
+    for (final held in _held[session] ?? const <HeldSend>[]) {
+      if (held.drawing) return true;
+      if (identical(held, send)) return false;
+    }
+    return false;
+  }
 
   /// The prompts given, by session, the first first, for [goneKept]: one
   /// typed in a compaction the window had not heard of yet the agent
@@ -295,7 +348,9 @@ final class HeldSends extends ChangeNotifier {
   /// The state of [send] while held, null once given or taken back.
   HeldState? stateOf(HeldSend send) {
     if (_waiting.contains(send)) return HeldState.waiting;
-    return _timers.containsKey(send) ? HeldState.counting : null;
+    return _timers.containsKey(send) || _late.contains(send)
+        ? HeldState.counting
+        : null;
   }
 
   /// Holds [send] of [session]: it goes [delay] from now, unless taken
@@ -318,6 +373,10 @@ final class HeldSends extends ChangeNotifier {
   /// build.
   void _due(String session, HeldSend send) {
     _timers.remove(send);
+    if (send.kind == HeldKind.prompt && _waitsForPictures(session, send)) {
+      if (_late.add(send)) notifyListeners();
+      return;
+    }
     if (send.kind == HeldKind.prompt && _compacting.contains(session)) {
       if (_waiting.add(send)) notifyListeners();
       return;
@@ -398,6 +457,7 @@ final class HeldSends extends ChangeNotifier {
   /// Takes [entry] out of [session]'s; false where it is not there.
   bool _drop(String session, HeldSend entry) {
     _waiting.remove(entry);
+    _late.remove(entry);
     final held = _held[session];
     if (held == null || !held.remove(entry)) return false;
     if (held.isEmpty) _held.remove(session);
@@ -419,6 +479,8 @@ final class HeldSends extends ChangeNotifier {
     _timers.remove(send)?.cancel();
     try {
       send.back();
+      // What was sent after it waits for its pictures no more.
+      _goLate(session);
     } finally {
       notifyListeners();
     }
@@ -485,6 +547,7 @@ final class HeldSends extends ChangeNotifier {
       for (final send in _held.remove(session)!.reversed) {
         _timers.remove(send)?.cancel();
         _waiting.remove(send);
+        _late.remove(send);
         backs.add(send.back);
       }
     }
@@ -566,6 +629,7 @@ final class HeldSends extends ChangeNotifier {
     _held.clear();
     _pickers.clear();
     _waiting.clear();
+    _late.clear();
     _gone.clear();
     _again.clear();
     _lastOut.clear();

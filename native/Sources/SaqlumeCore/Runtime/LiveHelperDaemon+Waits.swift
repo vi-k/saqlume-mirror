@@ -9,7 +9,7 @@ extension LiveHelperDaemon {
     /// not to be said.
     nonisolated static func wait(_ word: SessionWaitWord) throws -> Wait {
         guard let whom = word.whom.flatMap(SessionWait.Whom.init) else {
-            throw SessionSummaryRefusal.waiting("for is owner or own")
+            throw SessionSummaryRefusal.waiting("for is owner, own or limit")
         }
         guard let what = word.what.flatMap({ SessionSummary.line($0) }), what.count <= SessionSummary.longestLine else {
             throw SessionSummaryRefusal.waiting(
@@ -17,7 +17,7 @@ extension LiveHelperDaemon {
         }
         guard let given = word.overdueIn else { return (whom, what, nil) }
         guard whom == .own else {
-            throw SessionSummaryRefusal.waiting("overdue_in goes with own alone: the owner has no term")
+            throw SessionSummaryRefusal.waiting("overdue_in goes with own alone")
         }
         guard let term = try? leaseDuration(given, longest: SessionWait.longestTerm), term >= SessionWait.shortestTerm
         else { throw SessionSummaryRefusal.waiting("overdue_in is from a minute to 48h, like 30m or 2h") }
@@ -26,11 +26,12 @@ extension LiveHelperDaemon {
 
     /// Keeps [wait], and that the session's tool has the field: only such a
     /// session is asked for it at the end of a turn.
-    func noteWait(_ wait: Wait?, vendor: AgentVendor, sessionID: String, at moment: Date) async {
+    func noteWait(_ wait: Wait?, knowsLimit: Bool, vendor: AgentVendor, sessionID: String, at moment: Date) async {
         let others = wait == nil ? [] : await wakers()[SessionTracker.waitKey(vendor, sessionID)] ?? []
         let uptime = dependencies.monotonicClock()
         sessionSummaries.changeWait(vendor: vendor, sessionID: sessionID, at: moment, creating: true) { state in
             state.knows = true
+            state.knowsLimit = knowsLimit ? true : nil
             guard let wait else { return }
             var alive = others.union(state.tasks)
             if state.timers > 0 { alive.insert(SessionWaitState.timer) }
@@ -47,11 +48,7 @@ extension LiveHelperDaemon {
         let change: (inout SessionWaitState) -> Void
         switch event.event {
         case "UserPromptSubmit":
-            let byOwner = event.startedByNotice != true && (event.prompt.map { prompt in
-                !Self.isWindowsLine(prompt) && !(SessionSummary.armedText(prompt).map {
-                    sessionSummaries.isArmed($0, vendor: vendor, sessionID: id)
-                } ?? false)
-            } ?? false)
+            let byOwner = isByOwner(event)
             change = { $0.turnBegan(at: at, byOwner: byOwner) }
         case "Stop":
             let others = await wakers()[SessionTracker.waitKey(vendor, id)] ?? []
@@ -67,6 +64,15 @@ extension LiveHelperDaemon {
         default: return
         }
         sessionSummaries.changeWait(vendor: vendor, sessionID: id, at: dependencies.clock(), change)
+    }
+
+    /// Whether the owner's message began the turn of [event]: not a notice, a
+    /// line of the window, nor words the session armed its scheduler with.
+    func isByOwner(_ event: HookEvent) -> Bool {
+        guard event.startedByNotice != true, let prompt = event.prompt, !Self.isWindowsLine(prompt) else { return false }
+        return !(SessionSummary.armedText(prompt).map {
+            sessionSummaries.isArmed($0, vendor: event.vendor, sessionID: event.sessionID)
+        } ?? false)
     }
 
     /// What will wake each session besides its tasks and timers, by
@@ -124,7 +130,8 @@ extension LiveHelperDaemon {
     /// (`SummaryStopGuard`): its tool has the field, the owner started it, it
     /// has not said it may be ended, something will wake it, and no word is
     /// left once this `Stop` is weighed, heard already or not. With the word
-    /// it said before, to say again if it waits for the same.
+    /// it said before, to say again if it waits for the same. Or whether it
+    /// owes a word on the work left under a note of the limit, `limit`.
     func checkTurnEnd(_ check: TurnEndCheck) async -> HelperRouteResponse {
         func answer(_ ask: Bool, _ what: String? = nil) -> HelperRouteResponse {
             var payload: [String: JSONValue] = ["ask": .bool(ask)]
@@ -135,8 +142,12 @@ extension LiveHelperDaemon {
         guard shared.settings().monitoringEnabled,
               let state = sessionSummaries.wait(vendor: vendor, ids: [id]), state.knows,
               sessionSummaries.summary(vendor: vendor, ids: [id])?.readyToEndAt == nil,
-              let row = sessions?.row(ofSession: id, vendor: vendor), row.origin == .owner,
-              !state.keepsAWord(afterStopAt: check.at, silent: check.silent) else { return answer(false) }
+              let row = sessions?.row(ofSession: id, vendor: vendor), row.origin == .owner else { return answer(false) }
+        if await asksOfLimitNote(state, vendor: vendor, sessionID: id) {
+            return HelperRouteResponse(
+                type: "turn_end_checked", payload: ["ask": .bool(true), "limit": .bool(true)])
+        }
+        guard !state.keepsAWord(afterStopAt: check.at, silent: check.silent) else { return answer(false) }
         if check.tasks == 0, check.timers == 0,
            await wakers()[SessionTracker.waitKey(vendor, id)]?.isEmpty != false { return answer(false) }
         return answer(true, (state.word ?? state.wordBefore)?.what)

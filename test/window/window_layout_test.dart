@@ -22,6 +22,7 @@ import 'package:saqlume/tracker/tracker_model.dart'
     show
         TrackerDatePeriod,
         TrackerNumber,
+        TrackerRoutineKey,
         TrackerTypeKey,
         trackerChangesTabPath,
         trackerTabPath;
@@ -31,6 +32,7 @@ import 'package:saqlume/window/tab_rail.dart';
 import 'package:saqlume/window/window_layout.dart';
 
 import '../support/right_fold.dart';
+import '../support/where_it_stands.dart';
 
 const charts = CompactBlockKind.charts;
 const alerts = CompactBlockKind.alerts;
@@ -431,6 +433,75 @@ void main() {
 
   /// The list of the changes the centre shows is a tab of the right panel
   /// that is there only over them (task 483).
+  /// Task 647: a remark made on a file goes to the item it was opened from.
+  group('the item a file was opened from', () {
+    const row = 'job:0123abcd', a = '/p/a.md', b = '/p/b.png';
+    final item = trackerTabPath('/p', TrackerNumber(7));
+    Map<String, String>? asked(WindowLayout layout) =>
+        layout.fileTabs[row]?.askedBy;
+    final opened = WindowLayout.initial
+        .withFileOpened(row, a, from: item)
+        .withFileOpened(row, b);
+
+    test('stays while other tabs open, move and show', () {
+      expect(asked(opened), {a: item});
+      expect(
+        asked(
+          opened
+              .withFileShown(row, a)
+              .withFileMoved(row, a, 1)
+              .withFileLook(row, a, MdLook.source)
+              .withFilePlace(row, a, 12)
+              .withTasksHeld({
+                row: [item],
+              }),
+        ),
+        {a: item},
+      );
+    });
+
+    test('is what the last opening says', () {
+      expect(asked(opened.withFileOpened(row, a)), isEmpty);
+      expect(asked(opened.withFileOpened(row, b, from: item)), {
+        a: item,
+        b: item,
+      });
+    });
+
+    test('goes with the tab, and not to another file in its place', () {
+      expect(asked(opened.withFileClosed(row, a)), isEmpty);
+      expect(asked(opened.withFileRenamed(row, a, '/p/c.md')), {
+        '/p/c.md': item,
+      });
+      expect(
+        asked(opened.withFileRenamed(row, a, '/p/c.md', same: false)),
+        isEmpty,
+      );
+    });
+
+    test("follows a routine's tab to its key", () {
+      final to = trackerTabPath('/p', const TrackerRoutineKey('mail'));
+      expect(asked(opened.withTrackerTabsRenamed({item: to})), {a: to});
+    });
+
+    test('survives a restart, but for what is no item or no open file', () {
+      expect(asked(WindowLayout.decode(opened.encode())!), {a: item});
+      final json = opened.toJson();
+      final read = WindowLayout.decode(
+        jsonEncode({
+          ...json,
+          'file_tabs': {
+            row: {
+              'files': [a, b],
+              'askedBy': {a: '/p/x.md', b: 7, '/p/gone.md': item},
+            },
+          },
+        }),
+      )!;
+      expect(asked(read), isEmpty);
+    });
+  });
+
   group('over the changes in the centre', () {
     final path = trackerChangesTabPath('/p', 13);
     final other = trackerChangesTabPath('/p', 14);
@@ -1539,11 +1610,13 @@ void main() {
         SessionHeading.initial
             .withShown(SessionHeadingPart.process, false)
             .moved(3, up: true)
-            .withExactTimes(true),
+            .withExactTimes(true)
+            .withLimitPace(false),
       );
       final read = WindowLayout.decode(set.encode())!.sessionHeading;
       expect(read.parts, set.sessionHeading.parts);
       expect(read.exactTimes, isTrue);
+      expect(read.limitPace, isFalse);
       expect(
         WindowLayout.decode(jsonEncode({'left': []}))!.sessionHeading.shown,
         SessionHeadingPart.values,
@@ -1559,6 +1632,7 @@ void main() {
           .seeded(null);
       expect(changed.sessionHeading.parts, set.sessionHeading.parts);
       expect(changed.sessionHeading.exactTimes, isTrue);
+      expect(changed.sessionHeading.limitPace, isFalse);
     });
 
     /// «настройки сделай сразу в контекстном меню (только показать/убрать)»
@@ -1577,6 +1651,7 @@ void main() {
         expect(before.shows(item), isTrue, reason: item.name);
       }
       expect(before.exactTimes, isTrue);
+      expect(before.limitPace, isTrue, reason: 'a store from before it');
 
       final first = WindowLayout.decode(
         jsonEncode({
@@ -3346,7 +3421,7 @@ void main() {
         expect(standing.length, standing.toSet().length, reason: name);
         expect(standing.toSet(), {
           ...WindowLayout.movable,
-          lastInTab,
+          projectQueues,
         }, reason: name);
         expect(layout.tabs.keys, [
           for (final tab in PanelTab.values)
@@ -3510,12 +3585,23 @@ void main() {
     // «порядок блоков: Выпуски, В работе, Бэклог, Отложенные, Архив» (the
     // owner's task 125): once, for a layout written before the Deferred.
     test('an old layout takes the order of task 125 once', () {
-      final old = WindowLayout(
-        chartRows: WindowLayout.initial.chartRows,
-        tabs: {
-          PanelTab.tracker: [trackerWorking, devices, trackerReleases, backlog],
-        },
-      );
+      final old = WindowLayout.fromJson({
+        'version': 5,
+        'tabs': [
+          {
+            'id': 'tracker',
+            'blocks': [
+              for (final kind in [
+                trackerWorking,
+                devices,
+                trackerReleases,
+                backlog,
+              ])
+                kind.name,
+            ],
+          },
+        ],
+      })!;
       expect(old.blocksOf(PanelTab.tracker), [
         devices,
         trackerReleases,
@@ -3639,7 +3725,7 @@ void main() {
 
     // Task 598: «общие очереди машины надо наверх», «перемещать очереди на
     // другую вкладку не надо».
-    group('the queues of the project stand last in their tab', () {
+    group('the queues of the project', () {
       WindowLayout read({
         List<CompactBlockKind> left = const [],
         required Map<PanelTab, List<CompactBlockKind>> tabs,
@@ -3655,7 +3741,7 @@ void main() {
         ],
       })!;
 
-      test('wherever a layout before had them', () {
+      test('stand last in their tab, wherever a layout before had them', () {
         final written = {
           'first': (
             read(
@@ -3718,26 +3804,48 @@ void main() {
         }
       });
 
-      test('a block put down last or under them stands over them', () {
+      // The owner on 2027-01-02: «почему-то нельзя перенести блок ниже
+      // очередей проекта».
+      test('take a block under them, and over them', () {
+        const machine = [machineLoad, loadDesk, deviceQueues, outside];
+        List<CompactBlockKind> tab(WindowLayout layout) {
+          final again = WindowLayout.decode(layout.encode())!;
+          expect(
+            again.blocksOf(PanelTab.queues),
+            layout.blocksOf(PanelTab.queues),
+          );
+          return layout.blocksOf(PanelTab.queues);
+        }
+
         final last = WindowLayout.initial.carriedToTab(git, PanelTab.queues);
-        expect(last.blocksOf(PanelTab.queues), [
-          machineLoad,
-          loadDesk,
-          deviceQueues,
-          outside,
-          git,
-          queues,
-        ]);
+        expect(tab(last), [...machine, queues, git]);
         final under = WindowLayout.initial.carriedToTab(
           git,
           PanelTab.queues,
           beside: queues,
         );
-        expect(under.blocksOf(PanelTab.queues), last.blocksOf(PanelTab.queues));
+        expect(tab(under), tab(last));
         // Standing there already, it goes nowhere: no copy of it shows.
+        expect(last.carriedToTab(git, PanelTab.queues), same(last));
+        final over = last.carriedToTab(
+          git,
+          PanelTab.queues,
+          beside: queues,
+          before: true,
+        );
+        expect(tab(over), [...machine, git, queues]);
+      });
+
+      test('let a block sent to their tab over them, but under what the owner '
+          'put under them', () {
+        WindowLayout sent(WindowLayout layout, CompactBlockKind kind) =>
+            layout.sent(kind, from: layout.tabOf(kind), to: PanelTab.queues);
+        final over = sent(WindowLayout.initial, git);
+        expect(over.blocksOf(PanelTab.queues).reversed.take(2), [queues, git]);
+        final under = WindowLayout.initial.carriedToTab(git, PanelTab.queues);
         expect(
-          identical(last.carriedToTab(git, PanelTab.queues), last),
-          isTrue,
+          sent(under, processes).blocksOf(PanelTab.queues).reversed.take(3),
+          [processes, git, queues],
         );
       });
 
@@ -4064,7 +4172,7 @@ void main() {
         backlog: const DrawerColour.hue(SectionHue.sky),
       });
       final here = read.atPlace('/a');
-      expect(here.blockShut(backlog, const []), isTrue);
+      expect(here.shutThere(backlog, const []), isTrue);
       expect(here.tallOn(PanelTab.tracker), backlog);
       expect(read.todoFiles, {'/a': '/a/TODO.md', '/b': null});
 
@@ -4157,16 +4265,24 @@ void main() {
       expect(made.blocksOf(PanelTab.explorer), [openFiles]);
     });
 
-    test('a pair parted in a layout is put together again', () {
-      final made = WindowLayout(
-        chartRows: WindowLayout.initial.chartRows,
-        left: [mainFiles],
-        tabs: {
-          PanelTab.explorer: [files, openFiles],
-        },
-      );
-      expect(made.left, [mainFiles, files]);
-      expect(made.blocksOf(PanelTab.explorer), [openFiles]);
+    test('a pair parted in a layout from before task 662 is put together '
+        'again, and stands apart in a later one', () {
+      Map<String, Object?> parted(int version) => {
+        'version': version,
+        'left': ['mainFiles'],
+        'tabs': [
+          {
+            'id': 'explorer',
+            'blocks': ['files', 'openFiles'],
+          },
+        ],
+      };
+      final before = WindowLayout.fromJson(parted(5))!;
+      expect(before.left, [mainFiles, files]);
+      expect(before.blocksOf(PanelTab.explorer), [openFiles]);
+      final now = WindowLayout.fromJson(parted(6))!;
+      expect(now.left, [mainFiles]);
+      expect(now.blocksOf(PanelTab.explorer), [files, openFiles]);
     });
 
     test('either of the pair carried takes the other with it, in their '
@@ -4258,6 +4374,7 @@ void main() {
         backlog,
         trackerDeferred,
         trackerArchive,
+        git,
         alerts,
       ]);
       expect(() => made.left.add(devices), throwsUnsupportedError);

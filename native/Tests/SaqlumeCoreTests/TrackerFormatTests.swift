@@ -105,8 +105,17 @@ final class TrackerFormatTests: XCTestCase {
         let picture = TrackerEntry(at: "2026-11-19 15:52", author: "owner", text: "![](img-2.png)\n")
         XCTAssertEqual(
             TrackerFormat.quoting(picture), "> 2026-11-19 15:52 · owner\n> (picture)\n\n")
-        XCTAssertEqual(TrackerFormat.splitQuote("> a\n> b\n\nc\n").quote, "> a\n> b\n\n")
-        XCTAssertEqual(TrackerFormat.splitQuote("> a\n> b\n\nc\n").rest, "c\n")
+        for head in ["> 2026-11-19 15:00 · session a\n", "> request\n"] {
+            XCTAssertEqual(TrackerFormat.splitQuote(head + "> b\n\nc\n").quote, head + "> b\n\n")
+            XCTAssertEqual(TrackerFormat.splitQuote(head + "> b\n\nc\n").rest, "c\n")
+        }
+        // The owner's own quote is a part of their words (task 646).
+        XCTAssertEqual(TrackerFormat.splitQuote("> a\n> b\n\nc\n").quote, "")
+        XCTAssertEqual(TrackerFormat.splitQuote("> a\n> b\n\nc\n").rest, "> a\n> b\n\nc\n")
+        let quoted = TrackerEntry(at: "2026-11-19 15:52", author: "owner", text: "> Готово?\n\nНет.\n")
+        XCTAssertEqual(TrackerFormat.quoting(quoted), "> 2026-11-19 15:52 · owner\n> Нет.\n\n")
+        let alone = TrackerEntry(at: "2026-11-19 15:52", author: "owner", text: "> Готово?\n")
+        XCTAssertEqual(TrackerFormat.quoting(alone), "> 2026-11-19 15:52 · owner\n> > Готово?\n\n")
         XCTAssertEqual(TrackerFormat.splitQuote("c > d\n").quote, "")
     }
 

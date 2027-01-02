@@ -3,5 +3,5 @@
 in: AgentUndefer
 property: BackOnlyOnOwnersWord
 world: stages_t
--     /\ s \in backWord[t] \cup now
+-     /\ DeferPolicy = "itself" \/ s \in backWord[t] \cup now
 +     /\ s \in backWord[t] \cup now \/ (t = T /\ holder[E] \in backWord[t] \cup now)

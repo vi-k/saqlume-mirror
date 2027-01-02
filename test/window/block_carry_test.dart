@@ -9,6 +9,7 @@ import 'package:saqlume/window/window_layout.dart';
 import '../support/fake_helper.dart';
 import '../support/fake_native_host.dart';
 import '../support/snapshot_fixtures.dart';
+import '../support/where_it_stands.dart';
 import '../support/window_app.dart';
 
 /// The blocks of the panel carried by the mouse, by their headings: the
@@ -147,7 +148,6 @@ void main() {
   /// заголовок графиков не перемещай в Обзор».
   testWidgets('a press on the heading that does not move still folds its '
       'block', (tester) async {
-    helper.reply('set_panel_fold', {});
     final opened = await open(tester);
     opened.controller.openSection(DashboardSection.settings);
     await tester.pumpAndSettle();
@@ -156,10 +156,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      helper.requests
-          .lastWhere((request) => request.type == 'set_panel_fold')
-          .payload,
-      {'name': blockFold(CompactBlockKind.charts), 'folded': true},
+      opened.window.layout.blockShut(
+        CompactBlockKind.charts,
+        PanelTab.health,
+        const [],
+      ),
+      isTrue,
     );
     expect(opened.controller.section, DashboardSection.settings);
   });

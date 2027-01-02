@@ -303,6 +303,7 @@ class CompositorImpl {
   void PublishSnapshot();
   void OnPresented(uint64_t seq);
   void OnRendered();
+  void OnCaptured();
   void FireFrameCallbacks(uint64_t seq);
   void ProcessReleases(uint64_t seq);
   void ArmFallbackTimer();

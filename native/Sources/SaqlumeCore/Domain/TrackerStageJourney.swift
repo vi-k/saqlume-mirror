@@ -202,7 +202,7 @@ struct TrackerStageJourney: Equatable, Sendable {
                 reader.take(entry)
                 continue
             }
-            let words = TrackerFormat.withoutPictures(TrackerDesk.unquoted(entry.text))
+            let words = TrackerFormat.withoutPictures(TrackerDesk.ownWords(entry.text))
             let unnamed = addressed[place] == epic
             let lines = TrackerDesk.ownersLines(words, by: names).filter { $0.isSaid(to: epic, unnamed: unnamed) }
             guard lines.contains(where: { !$0.blank }) else { continue }
@@ -342,7 +342,7 @@ struct TrackerStageJourney: Equatable, Sendable {
                 // review of task 102, finding 4).
             } else if text.hasPrefix("released by ") {
                 endWait(at, .withdrawn)
-            } else if text == "deferred by the owner" {
+            } else if text.hasPrefix("deferred by ") {
                 endWait(at, .closed)
                 journey.lastEvent = at
             } else if text.hasPrefix("done by ") {

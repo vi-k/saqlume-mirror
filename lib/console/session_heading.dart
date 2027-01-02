@@ -132,6 +132,7 @@ final class SessionHeading {
   factory SessionHeading({
     List<SessionHeadingChoice> parts = const [],
     bool exactTimes = false,
+    bool limitPace = true,
     List<StatusBarItemChoice> items = const [],
     List<String> hiddenAccounts = const [],
   }) => SessionHeading._(
@@ -142,6 +143,7 @@ final class SessionHeading {
         (part: part, shown: shown),
     ],
     exactTimes,
+    limitPace,
     [
       for (final (item, shown) in _each(StatusBarItem.values, [
         for (final (:item, :shown) in items) (item, shown),
@@ -154,6 +156,7 @@ final class SessionHeading {
   SessionHeading._(
     List<SessionHeadingChoice> parts,
     this.exactTimes,
+    this.limitPace,
     List<StatusBarItemChoice> items,
     this.hiddenAccounts,
   ) : parts = List.unmodifiable(parts),
@@ -183,6 +186,11 @@ final class SessionHeading {
   /// A time of a day or more says its minutes too: «2 д 3 ч 14 мин» rather
   /// than «2 д 3 ч».
   final bool exactTimes;
+
+  /// A limit that runs out before its reset says when beside its number, «7д
+  /// 80%, до ~пт»: the owner has it off where the bar is short of room (task
+  /// 648).
+  final bool limitPace;
 
   /// Every [StatusBarItem], in the owner's order, hidden ones included.
   final List<StatusBarItemChoice> items;
@@ -238,6 +246,8 @@ final class SessionHeading {
 
   SessionHeading withExactTimes(bool exact) => copyWith(exactTimes: exact);
 
+  SessionHeading withLimitPace(bool shown) => copyWith(limitPace: shown);
+
   /// The same heading with [item] standing on the bar or not.
   SessionHeading withItem(StatusBarItem item, bool shown) => copyWith(
     items: [
@@ -261,11 +271,13 @@ final class SessionHeading {
   SessionHeading copyWith({
     List<SessionHeadingChoice>? parts,
     bool? exactTimes,
+    bool? limitPace,
     List<StatusBarItemChoice>? items,
     List<String>? hiddenAccounts,
   }) => SessionHeading(
     parts: parts ?? this.parts,
     exactTimes: exactTimes ?? this.exactTimes,
+    limitPace: limitPace ?? this.limitPace,
     items: items ?? this.items,
     hiddenAccounts: hiddenAccounts ?? this.hiddenAccounts,
   );
@@ -276,6 +288,7 @@ final class SessionHeading {
         {'part': choice.part.name, 'shown': choice.shown},
     ],
     'exact_times': exactTimes,
+    'limit_pace': limitPace,
     'items': [
       for (final choice in items)
         {'item': choice.item.name, 'shown': choice.shown},
@@ -300,6 +313,8 @@ final class SessionHeading {
                 (part: part, shown: shown),
       ],
       exactTimes: json['exact_times'] == true,
+      // A layout of a window before task 648 has no word of it: shown.
+      limitPace: json['limit_pace'] != false,
       items: switch (json['items']) {
         final List stored => [
           for (final entry in stored)

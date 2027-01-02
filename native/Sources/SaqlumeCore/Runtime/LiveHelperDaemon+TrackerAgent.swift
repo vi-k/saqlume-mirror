@@ -77,12 +77,8 @@ extension LiveHelperDaemon {
         let agent = try await trackerAgent(context)
         let place = try await agentTrackerDesk(context)
         try Self.check(target, in: place.index)
-        let held = try await heldElsewhere(number, by: agent, place: place)
+        let held = try await heldElsewhere(number, by: agent, place: place, naming: status == .deferred)
         let workflow = trackerWorkflow(project: place.index.project)
-        // A deferred task goes back into the plan on the owner's order to
-        // the session, typed into its console (task 187).
-        // open with a quote is always that: once back, a repeat is refused,
-        // not taken for a letting go (the codex review of task 187).
         let named = try await namedCopy(copy.folder, project: place.index.project)
         if [.working, .review].contains(status) {
             try await checkOneRepository(number, named: named, project: place.index.project)
@@ -90,18 +86,26 @@ extension LiveHelperDaemon {
         if status == .review, copy.asked, Self.isWork(place.index.item(number), stage: nil, in: workflow) {
             try await checkCopyIsKnown(number, place: place)
         }
-        var undefer = false
-        if status == .open, case .task = target, quote != nil || place.index.item(number)?.status == .deferred {
-            undefer = true
+        // A session defers a task and puts a deferred one back on what the
+        // owner's setting asks (tasks 187 and 665). open with a quote or a
+        // reason is always that: once back, a repeat is refused, not taken
+        // for a letting go (the codex review of task 187).
+        var move: TrackerPlanMove?
+        if case .task = target {
+            if status == .deferred { move = .putOff }
+            if status == .open, quote != nil || reason != nil || place.index.item(number)?.status == .deferred {
+                move = .back
+            }
         }
         // The holder read is the one the desk lets go: another one written
         // meanwhile is `taken` there.
         let written = try await agentWrite(
-            undefer
-                ? .agentUndefer(
-                    number: number, by: agent, quote: quote,
-                    heard: heardPrompts(heardBy: agent.holder, process: agent.process))
-                : .agentStatus(
+            move.map {
+                .agentPlan(
+                    number: number, by: agent, move: $0, grounds: planGrounds(quote: quote, reason: reason, by: agent),
+                    expecting: held)
+            }
+                ?? .agentStatus(
                     number: number, by: agent, status: status, slug: slug, expecting: held, workflow: workflow,
                     quote: quote, waits: waits, reason: reason, advice: advice, outcome: outcome,
                     files: files, composition: composition),
@@ -132,6 +136,7 @@ extension LiveHelperDaemon {
         // the session at work then, maybe not this one (task 252).
         let others = status == .working ? Self.sessionsUnread(written.doc) : 0
         if others > 0 { payload["sessions_unread"] = .number(Double(others)) }
+        if taking { payload["deferring"] = .string(shared.settings().deferPolicy.asked) }
         // Taken: where it stands, and what to do there, the workflow's first
         // thing on no stage yet (the design's "Who moves").
         if status == .working { payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 } }
@@ -578,13 +583,34 @@ extension LiveHelperDaemon {
     /// shared server, a header from before — is the caller's by its id, by
     /// the id the cycle is handing it on to, or as another thread of the
     /// caller's Codex window (tool/tracker_model).
+    ///
+    /// [naming] has the refusal name the session that holds it.
     private func heldElsewhere(
-        _ number: Int, by agent: TrackerAgent, place: AgentTrackerPlace
+        _ number: Int, by agent: TrackerAgent, place: AgentTrackerPlace, naming: Bool = false
     ) async throws -> TrackerHeld? {
         let held = try await place.desk.held(of: number)
-        guard let held, Self.trackerHolder(held.id) != nil else { return held }
-        if !isCaller(held, agent), trackerLive(held) { throw TrackerRefusal.taken(number) }
+        guard let held, let holder = Self.trackerHolder(held.id) else { return held }
+        if !isCaller(held, agent), trackerLive(held) {
+            throw TrackerRefusal.taken(number, by: naming ? trackerName(of: holder) : nil)
+        }
         return held
+    }
+
+    /// The name the desk's notes give the session [holder].
+    private func trackerName(of holder: LeaseHolder) -> String? {
+        guard case let .session(vendor, sessionID) = holder else { return nil }
+        let (sessions, shape) = sessionRegistry.sessionsAndShape()
+        return Self.trackerAuthorName(
+            Self.tracked(vendor, sessionID, sessions: sessions, shape: shape)?.name, vendor: vendor, sessionID: sessionID)
+    }
+
+    /// What a session's move of a task out of the plan or back stands on, as
+    /// the owner's setting in force at this call asks (task 665).
+    private func planGrounds(quote: String?, reason: String?, by agent: TrackerAgent) -> TrackerPlanGrounds {
+        let policy = shared.settings().deferPolicy
+        if policy == .itself { return .itself(reason: reason) }
+        let heard = heardPrompts(heardBy: agent.holder, process: agent.process)
+        return policy == .word ? .word(quote: quote, heard: heard) : .order(quote: quote, heard: heard)
     }
 
     /// Whether [held] is [agent]'s: by its process when both are known
@@ -1530,6 +1556,9 @@ extension LiveHelperDaemon {
         let written: TrackerAgentWrite
         do {
             written = try outcome.get()
+        } catch let TrackerRefusal.deferred(number, nil) {
+            // The refusal says on what the session may put the task back.
+            throw TrackerRefusal.deferred(number, shared.settings().deferPolicy)
         } catch {
             // A change git did not commit stands on the disk: its events are
             // told all the same, the caller's own too, for it hears a refusal.
