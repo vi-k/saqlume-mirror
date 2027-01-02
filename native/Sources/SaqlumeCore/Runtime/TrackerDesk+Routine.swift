@@ -343,6 +343,7 @@ extension TrackerDesk {
         zone: TimeZone
     ) {
         let before = (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
+        let wasOnEvents = doc.routineRule?.events != nil
         for (key, value) in settingFields(settings) { doc.set(key, value) }
         // A new rule counts the next run from now, unless the owner set one
         // once with a reason; the same rule keeps the next run, one set once
@@ -375,6 +376,11 @@ extension TrackerDesk {
             doc.set("next", nil)
             doc.set("next_reason", nil)
             return
+        }
+        // And a moment asked for about an event is none of a schedule's.
+        if ruleChanged, wasOnEvents {
+            doc.set("next", nil)
+            doc.set("next_reason", nil)
         }
         if ruleChanged, status == .open, doc.routineRun == nil, doc.routineNextReason == nil {
             doc.set("next", doc.routineRule.flatMap { $0.next(after: now) }.map { RoutineFormat.stamp($0, zone: zone) })

@@ -3446,6 +3446,7 @@ class _TrackerRowsState extends State<TrackerRows>
           null,
           epic.fields,
           tint: tint,
+          closed: epic.closed != null,
           epic: true,
         ),
         // Its own open offers wait for the owner, as a task's do: the epic
@@ -3896,6 +3897,7 @@ class _TrackerRowsState extends State<TrackerRows>
           item.type,
           item.fields,
           tint: tint,
+          closed: item.closed != null,
         ),
         // The review the app runs of it, in a word (task 390); nobody left
         // to run it calls the owner.
@@ -4231,6 +4233,7 @@ class _TrackerRowsState extends State<TrackerRows>
     TrackerTypeKey? type,
     Map<String, String> values, {
     required Color tint,
+    required bool closed,
     bool epic = false,
   }) {
     final shown = trackerFieldsWithValues(
@@ -4254,6 +4257,7 @@ class _TrackerRowsState extends State<TrackerRows>
       child: TrackerFieldLine(
         textKey: ValueKey('tracker-fields-$number'),
         onAddress: widget.onAddress,
+        closed: closed,
         style: style,
         spans: (linked) => [
           for (final (index, (:field, :reading)) in shown.indexed) ...[
@@ -4412,6 +4416,7 @@ class _TrackerRowsState extends State<TrackerRows>
                 row.type,
                 row.fields,
                 tint: tint,
+                closed: true,
               ),
               ?_archivedReleases(context, words, row, tint: tint),
               ?_tags(
@@ -4531,6 +4536,7 @@ class _TrackerRowsState extends State<TrackerRows>
                 null,
                 row.fields,
                 tint: tint,
+                closed: true,
                 epic: true,
               ),
             ],

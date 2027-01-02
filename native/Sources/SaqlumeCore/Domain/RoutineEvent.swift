@@ -130,9 +130,9 @@ struct RoutineRunEvents: Equatable, Sendable {
     var dropped = 0
 
     /// What a command is given in `SAQLUME_ROUTINE_EVENTS` and a session in
-    /// `events`. What began or got worse and is not among [standing] any more
+    /// `events`. What began or got worse and is not among [notOver] any more
     /// says `over`.
-    func told(standing: Set<String>) -> JSONValue {
+    func told(notOver: Set<String>) -> JSONValue {
         .object([
             "events": .array(events.map { event in
                 var fields: [String: JSONValue] = [
@@ -141,7 +141,7 @@ struct RoutineRunEvents: Equatable, Sendable {
                 ]
                 if let source = event.source {
                     fields["source"] = .string(source)
-                    if event.moment == .began || event.moment == .worse, !standing.contains(source) {
+                    if event.moment == .began || event.moment == .worse, !notOver.contains(source) {
                         fields["over"] = .bool(true)
                     }
                 }

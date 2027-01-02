@@ -132,6 +132,54 @@ final class RoutineBookEventTests: XCTestCase {
         XCTAssertNil(second?.next)
     }
 
+    /// What a failed one asked for is no reason for a third (review of task
+    /// 383, finding 1).
+    func testASecondFailureArmsNothingItAskedFor() throws {
+        var going = try task(run: run())
+        going.attempt = 2
+        let asked = RoutineBook.finish(going, end(.failed, why: "exit 1", next: at(60)), zone: zone)
+        XCTAssertEqual(asked?.status, .open)
+        XCTAssertNil(asked?.next)
+        XCTAssertNil(asked?.line.next)
+        XCTAssertEqual(
+            RoutineBook.finish(going, end(.found, next: at(60)), zone: zone)?.next, at(60), "it did not fail")
+    }
+
+    /// The second try begins by its moment and not by the event (finding 13).
+    func testASecondTryWaitingForTheWindowMissesNothing() throws {
+        var waits = try task(.agent, run: run(.waiting, by: .schedule))
+        waits.attempt = 2
+        let begin = begun(RoutineBook.tick(waits, world(300)))
+        XCTAssertEqual(begin?.run.phase, .launching)
+        XCTAssertEqual(begin?.run.by, .schedule)
+        XCTAssertNil(begin?.missed)
+        XCTAssertEqual(begin?.runs, 4)
+    }
+
+    /// The owner came back and opened the window: the session is for while
+    /// they are away (finding 2).
+    func testASessionThatWaitedForTheWindowWaitsForTheGateToo() throws {
+        var here = world(5)
+        here.away = .ownerHere
+        var waits = try task(.agent, run: run(.waiting))
+        XCTAssertEqual(begun(RoutineBook.tick(waits, here))?.run.phase, .launching, "on no condition")
+        waits.whenAway = true
+        let begin = begun(RoutineBook.tick(waits, here))
+        XCTAssertEqual(begin?.run.phase, .away)
+        XCTAssertEqual(begin?.run.id, "mail-4")
+        XCTAssertEqual(begin?.runs, 4)
+        var gone = world(5)
+        gone.away = nil
+        XCTAssertEqual(begun(RoutineBook.tick(waits, gone))?.run.phase, .launching)
+        // The owner's own word is no wait for an idle spell.
+        waits.run = run(.waiting, by: .owner)
+        XCTAssertEqual(begun(RoutineBook.tick(waits, here))?.run.phase, .launching)
+        // Its command did its part while they were away.
+        var second = try task(.commandThenAgent, run: run(.waiting))
+        second.whenAway = true
+        XCTAssertEqual(begun(RoutineBook.tick(second, here))?.run.phase, .launching)
+    }
+
     func testWhatTheOwnerDidIsNotTriedAgain() throws {
         for why in [RoutineWhy.commandChanged, .closedByOwner] {
             XCTAssertNil(RoutineBook.finish(try task(run: run()), end(.failed, why: why.rawValue), zone: zone)?.attempt)
@@ -207,7 +255,7 @@ final class RoutineBookEventTests: XCTestCase {
         var stands = event(1)
         stands.source = "low_power_mode@2"
         guard case let .object(told) = RoutineRunEvents(events: [began, stands], dropped: 1)
-            .told(standing: ["low_power_mode@2"]), case let .array(list)? = told["events"]
+            .told(notOver: ["low_power_mode@2"]), case let .array(list)? = told["events"]
         else { return XCTFail("no list") }
         XCTAssertEqual(told["dropped"], .number(1))
         let over = list.map { event -> Bool in

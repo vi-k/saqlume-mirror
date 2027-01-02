@@ -53,6 +53,7 @@ class TrackerBarField extends StatefulWidget {
     this.onSet,
     this.onWords,
     this.onAddress,
+    this.closed = false,
   });
 
   final TrackerTypeFieldDecl field;
@@ -66,6 +67,9 @@ class TrackerBarField extends StatefulWidget {
   /// opens it, one beside it the edit, and a pencil after the value stands
   /// for a value of links alone. None, the value is no link.
   final ValueChanged<Uri>? onAddress;
+
+  /// See [TrackerFieldLine.closed].
+  final bool closed;
 
   @override
   State<TrackerBarField> createState() => _TrackerBarFieldState();
@@ -236,6 +240,7 @@ class _TrackerBarFieldState extends State<TrackerBarField> {
         if (shown == null) return [text(_shown(words, reading), look.value)];
         Widget line({int? maxLines}) => TrackerFieldLine(
           onAddress: widget.onAddress,
+          closed: widget.closed,
           maxLines: maxLines,
           style: look.value,
           spans: (linked) => linked(widget.field, shown),

@@ -556,6 +556,7 @@ enum ActOf {
   request,
   resetUser,
   restart,
+  reviewsShown,
   rowCount,
   rowOrder,
   ruleSensitivity,

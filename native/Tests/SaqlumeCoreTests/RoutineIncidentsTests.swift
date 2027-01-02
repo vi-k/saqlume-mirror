@@ -199,6 +199,36 @@ final class RoutineIncidentsTests: XCTestCase {
         XCTAssertEqual(ended.first?.source, began.first?.source)
     }
 
+    /// Who is in a group is to be written too: read without it, a restart
+    /// waits for one that is long gone (review of task 383, finding 3).
+    func testAGroupThatLostOneIsWrittenOnce() throws {
+        func burning(_ names: [String], at seconds: TimeInterval) -> [DescendantRuleInput] {
+            names.map { name in
+                DescendantRuleInput(
+                    targetIdentity: name, programName: "node", directoryName: nil,
+                    cpuCores: CoreEquivalents(cores: 2), sessionID: "s", sessionPresence: .gone,
+                    observedAt: base.addingTimeInterval(seconds))
+            }
+        }
+        let incidents = RoutineIncidents()
+        for at in stride(from: 0.0, through: 7_200, by: 300) {
+            _ = take(incidents, try input(at: at, descendants: burning(["a", "b"], at: at)))
+        }
+        func members() -> Set<String> {
+            Set(incidents.memory.groups.flatMap { $0.members.map(\.targetIdentity) })
+        }
+        XCTAssertEqual(members(), ["a", "b"])
+        var written = 0
+        for at in stride(from: 7_205.0, through: 7_400, by: 5) {
+            let before = members()
+            let taken = incidents.take(try input(at: at, descendants: burning(["b"], at: at)))
+            XCTAssertEqual(taken.changed, members() != before, "at \(at)")
+            written += taken.changed ? 1 : 0
+        }
+        XCTAssertEqual(members(), ["b"])
+        XCTAssertEqual(written, 1)
+    }
+
     /// The name is the opening's: the process is gone from every list.
     func testAnEndSaysWhatItWasTheEndOf() throws {
         let incidents = RoutineIncidents()

@@ -4281,7 +4281,10 @@ actor TrackerDesk {
         changed.setWaits(list)
         // The moment the owner's words that lift it are read against, which
         // no deleted note moves (task 668).
-        changed.set("waits_at", TrackerFormat.preciseStamp(clock(), zone: writingZone))
+        let now = clock()
+        changed.set("waits_at", TrackerFormat.preciseStamp(now, zone: writingZone))
+        // The note of it comes next in the feed.
+        changed.setWaited(place: doc.entries.count, at: TrackerFormat.entryTime(now, zone: writingZone))
         // Let go of: the holder joins `held_before` (task 182).
         changed.letGoOfHolder()
         changed.header.removeAll { ["at_gate", "woke"].contains($0.key) }
@@ -5370,6 +5373,11 @@ actor TrackerDesk {
         var counted = TrackerFormat.parse(text)
         let before = counted.header
         if index < doc.read { counted.set("read", String(doc.read - 1)) }
+        // An acceptance from before a wait counts for nothing, the note of
+        // the wait deleted too (the codex review of task 668, finding 3).
+        if let waited = doc.waited, index <= waited.place {
+            counted.setWaited(place: waited.place - 1, at: waited.at)
+        }
         func moved(_ places: [Int]) -> [Int] {
             places.compactMap { $0 == index ? nil : $0 > index ? $0 - 1 : $0 }
         }
@@ -6107,22 +6115,33 @@ actor TrackerDesk {
     /// (the codex review of task 170, finding 1).
     private func ownersEntries(
         _ by: TrackerAgent, task: TrackerItem, doc: TrackerDocument, waitsOn: Set<Int> = [],
-        strict: Bool = false
+        strict: Bool = false, accepting: Bool = false
     ) throws -> (task: [OwnersEntry], epic: [OwnersEntry]) {
         guard doc.status == .review, try mayClose(by, task: task, doc: doc) else { return ([], []) }
         guard let handed = doc.entries.lastIndex(where: {
             $0.author == "note" && $0.text.hasPrefix("ready for review by ")
         }) else { return ([], []) }
-        return try ownersEntries(task: task, doc: doc, after: handed, waitsOn: waitsOn, by: by, strict: strict)
+        return try ownersEntries(
+            task: task, doc: doc, after: handed, waitsOn: waitsOn, by: by, strict: strict, accepting: accepting)
     }
 
     /// The owner's words that count for [task] after entry [handed] of its
     /// feed [doc], in its feed and in its epic's, as [ownersEntries] reads
     /// them; whether [by] may read them is the caller's to check.
+    ///
+    /// [accepting] counts only those said since the task was last set to wait
+    /// on others too: what the owner accepted before it they are shown again
+    /// after it (task 668).
     private func ownersEntries(
         task: TrackerItem, doc: TrackerDocument, after handed: Int, waitsOn: Set<Int> = [],
-        by: TrackerAgent?, strict: Bool
+        by: TrackerAgent?, strict: Bool, accepting: Bool = false
     ) throws -> (task: [OwnersEntry], epic: [OwnersEntry]) {
+        var handed = handed
+        var handedAt = doc.entries.indices.contains(handed) ? doc.entries[handed].at : nil
+        if accepting, let waited = doc.waited, waited.place >= handed {
+            handed = waited.place
+            handedAt = waited.at
+        }
         let lead = try task.epic.flatMap { try readHeader(of: try item($0)).doc }
         let names = names()
         // A reply's quote of the session's words and the pictures are not
@@ -6185,19 +6204,11 @@ actor TrackerDesk {
         // calendar has) has no words of the epic after it: any it took
         // would be the owner's from before (review of task 163).
         // Nor has a place before the whole feed, -1.
-        guard handed >= 0, let since = TrackerFormat.moment(doc.entries[handed].at, zone: zone) else {
-            return (said, [])
-        }
-        var first = handed
-        while first > 0, moment(doc.entries[first - 1]) == since { first -= 1 }
-        var end = handed + 1
-        while end < doc.entries.count, moment(doc.entries[end]) == since { end += 1 }
-        let place = Self.epicWordsPlace(
-            in: doc.entries[first..<end], waiting: Self.waitsForTheOwner(after: doc.entries[..<first]))
+        guard let handedAt, let since = TrackerFormat.moment(handedAt, zone: zone) else { return (said, []) }
         // Strict, for what accepts or goes on: the epic's words that may be
         // of the moment of the handing over are doubtful, whatever place the
         // stage figures give them.
-        if strict, let handedSpan = TrackerFormat.span(doc.entries[handed].at, zone: zone) {
+        if strict, let handedSpan = TrackerFormat.span(handedAt, zone: zone) {
             func doubtful(_ entry: OwnersEntry) -> OwnersEntry {
                 var entry = entry
                 entry.doubtful = TrackerFormat.span(entry.at, zone: zone)?.overlaps(handedSpan) ?? true
@@ -6212,6 +6223,13 @@ actor TrackerDesk {
                 } ?? []
             return (said, epic)
         }
+        guard handed >= 0 else { return (said, []) }
+        var first = handed
+        while first > 0, moment(doc.entries[first - 1]) == since { first -= 1 }
+        var end = handed + 1
+        while end < doc.entries.count, moment(doc.entries[end]) == since { end += 1 }
+        let place = Self.epicWordsPlace(
+            in: doc.entries[first..<end], waiting: Self.waitsForTheOwner(after: doc.entries[..<first]))
         let ofThatMoment = first + place > handed
         let epic =
             lead.map { lead in
@@ -6239,8 +6257,8 @@ actor TrackerDesk {
     ) throws -> OwnersAcceptance {
         var (own, epic) = try since.map { since in
             try mayClose(by, task: task, doc: doc)
-                ? ownersEntries(task: task, doc: doc, after: since, by: by, strict: true) : ([], [])
-        } ?? ownersEntries(by, task: task, doc: doc, strict: true)
+                ? ownersEntries(task: task, doc: doc, after: since, by: by, strict: true, accepting: true) : ([], [])
+        } ?? ownersEntries(by, task: task, doc: doc, strict: true, accepting: true)
         let language = language()
         let names = names()
         var last = lastOfTheOwners(own, epic)
@@ -7873,13 +7891,11 @@ actor TrackerDesk {
         // work the owner is shown again after it: the stop stays, the
         // acceptance does not (the codex review of task 668's design,
         // finding 2).
-        let floor = max(
-            Self.ownersSince(gate.flatMap { gate in unchecked.flatMap { $0.stage == gate ? $0.fix : nil } }),
-            notes.last { text($0).hasPrefix(Self.waitsNote) } ?? -1)
+        let floor = Self.ownersSince(gate.flatMap { gate in unchecked.flatMap { $0.stage == gate ? $0.fix : nil } })
         answer = try readStopAnswer(by, task: task, doc: doc, after: since, gate: gate, cycle: cycle)
-        if answer.accepted != nil, floor > since {
+        if answer.accepted != nil {
             answer.accepted = try readStopAnswer(
-                by, task: task, doc: doc, after: floor, gate: gate, cycle: cycle
+                by, task: task, doc: doc, after: max(since, floor), gate: gate, cycle: cycle, accepting: true
             ).accepted
         }
         if answer.goesOn != nil, let fix = TrackerFormat.uncheckedFix(in: doc, at: stop.stage), fix.since > since {
@@ -7901,7 +7917,7 @@ actor TrackerDesk {
             before.set("status", TrackerStatus.working.rawValue)
             if let handed = Self.resumedOnGate(before, gate) {
                 answer.accepted = try readStopAnswer(
-                    by, task: task, doc: doc, after: max(handed, floor), gate: gate, cycle: cycle
+                    by, task: task, doc: doc, after: max(handed, floor), gate: gate, cycle: cycle, accepting: true
                 ).accepted
             }
         }
@@ -7912,10 +7928,11 @@ actor TrackerDesk {
     /// entry [since].
     private func readStopAnswer(
         _ by: TrackerAgent, task: TrackerItem, doc: TrackerDocument, after since: Int, gate: String?,
-        cycle: TrackerCycle
+        cycle: TrackerCycle, accepting: Bool = false
     ) throws -> StopAnswer {
         var answer = StopAnswer()
-        var (own, epic) = try ownersEntries(task: task, doc: doc, after: since, by: by, strict: true)
+        var (own, epic) = try ownersEntries(
+            task: task, doc: doc, after: since, by: by, strict: true, accepting: accepting)
         let language = language()
         let names = names()
         let at = gate.map { TrackerAcceptance.Gate($0, of: cycle, closing: true) }
@@ -8015,6 +8032,9 @@ actor TrackerDesk {
         // One the owner's answer made stale is over (task 435): a stop met
         // after it, and Continue, do not bring it back.
         guard !doc.entries[handed..<at].contains(where: isStaleHandover) else { return nil }
+        // Nor does one from before the task was set to wait on others: it is
+        // handed over again (the codex review of task 668, finding 1).
+        if let waited = doc.waited, waited.place >= handed { return nil }
         return handed
     }
 

@@ -65,11 +65,17 @@ String routineRuleWords(AppLocalizations words, String? rule, {DateTime? now}) {
       );
     case ['on', ...]:
       final choice = RoutineRuleChoice.parse(rule);
-      return choice == null
-          ? rule
-          : choice.events
-                .map((event) => routineEventWords(words, event))
-                .join('; ');
+      if (choice == null) return rule;
+      final events = choice.events
+          .map((event) => routineEventWords(words, event))
+          .join('; ');
+      return switch (choice.apart) {
+        null => events,
+        final apart => words.trackerRoutineEventsApart(
+          events,
+          routineApartWords(words, apart),
+        ),
+      };
     default:
       return rule;
   }
@@ -84,6 +90,13 @@ String routineEventWords(AppLocalizations words, RoutineEventChoice event) =>
           if (event.moments.contains(moment))
             words.trackerRoutineMoment(moment.name),
       ].join(', '),
+    );
+
+/// [apart] of a rule on events as it is read: «1h» as «1 h» (task 383).
+String routineApartWords(AppLocalizations words, String apart) =>
+    words.trackerRoutineApartOf(
+      apart.substring(apart.length - 1),
+      int.parse(apart.substring(0, apart.length - 1)),
     );
 
 /// An event's kind by the incident's own name.

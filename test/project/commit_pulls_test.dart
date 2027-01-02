@@ -1,10 +1,28 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/project/commit_pulls.dart';
+import 'package:saqlume/project/host_asks.dart';
+import 'package:saqlume/project/host_tokens.dart';
 import 'package:saqlume/project/worktree_list.dart';
+
+import '../support/host_doubles.dart';
+
+/// Requests whose host answers what [get] does, asked with the login
+/// [gitHub].
+CommitPulls pullsOf({
+  required FutureOr<Object?> Function(Uri uri, Map<String, String> headers) get,
+  String? gitHub,
+}) => CommitPulls(
+  asks: HostAsks(
+    send: (uri, headers, _) async =>
+        hostSaid(jsonEncode(await get(uri, headers))),
+    tokens: HostTokens(run: (ToolsDouble()..gitHub = gitHub).run),
+  ),
+);
 
 void main() {
   const gitHub = (host: RepoHost.gitHub, url: 'https://github.com/o/r');
@@ -29,13 +47,12 @@ void main() {
 
   test('GitHub is asked for the pulls of the commit, with the token', () async {
     final asked = <(String, Map<String, String>)>[];
-    final pulls = CommitPulls(
+    final pulls = pullsOf(
       get: (uri, headers) async {
         asked.add(('$uri', headers));
         return [githubPull(7)];
       },
-      token: (host, name) async =>
-          host == RepoHost.gitHub && name == 'github.com' ? 'secret' : null,
+      gitHub: 'secret',
     );
     await pulls.ask(gitHub, 'f0');
     expect(
@@ -56,7 +73,7 @@ void main() {
   test('GitLab is asked by the project path, port and subgroups kept, '
       'with no token where glab has none', () async {
     final asked = <(String, Map<String, String>)>[];
-    final pulls = CommitPulls(
+    final pulls = pullsOf(
       get: (uri, headers) async {
         asked.add(('$uri', headers));
         return [
@@ -68,7 +85,6 @@ void main() {
           },
         ];
       },
-      token: (_, _) async => null,
     );
     await pulls.ask(gitLab, 'f0');
     expect(
@@ -103,7 +119,7 @@ void main() {
 
   test('all of them: merged, open, draft, closed, each in the order '
       'the host gave', () async {
-    final pulls = CommitPulls(
+    final pulls = pullsOf(
       get: (_, _) async => [
         githubPull(1, state: 'closed'),
         githubPull(2),
@@ -112,7 +128,6 @@ void main() {
         githubPull(5),
         githubPull(6, state: 'closed'),
       ],
-      token: (_, _) async => null,
     );
     await pulls.ask(gitHub, 'f0');
     expect(
@@ -122,10 +137,7 @@ void main() {
   });
 
   test('an answer that is no list is a failure, not none', () async {
-    final pulls = CommitPulls(
-      get: (_, _) async => {'message': 'Not Found'},
-      token: (_, _) async => null,
-    );
+    final pulls = pullsOf(get: (_, _) async => {'message': 'Not Found'});
     await pulls.ask(gitHub, 'f0');
     expect(pulls.of(gitHub, 'f0').value, isNull);
   });
@@ -137,14 +149,13 @@ void main() {
         final asked = <String>[];
         var answer = <Object?>[githubPull(7)];
         var fails = false;
-        final pulls = CommitPulls(
+        final pulls = pullsOf(
           get: (uri, _) async {
             asked.add(uri.pathSegments[4]);
             await Future<void>.delayed(const Duration(seconds: 1));
             if (fails) throw StateError('offline');
             return answer;
           },
-          token: (_, _) async => null,
         );
         unawaited(pulls.ask(gitHub, 'found'));
         unawaited(pulls.ask(gitHub, 'found'));
@@ -192,25 +203,57 @@ void main() {
     });
   });
 
-  test(
-    'the token is asked once a host, and a failing tool is no token',
-    () async {
-      var tokens = 0;
-      final seen = <String?>[];
-      final pulls = CommitPulls(
-        get: (_, headers) async {
+  test('the login is asked for once a host, and a tool that fails is '
+      'none', () async {
+    var asked = 0;
+    final seen = <String?>[];
+    final pulls = CommitPulls(
+      asks: HostAsks(
+        send: (_, headers, _) async {
           seen.add(headers['Authorization']);
-          return [];
+          return hostSaid('[]');
         },
-        token: (_, _) async {
-          tokens++;
-          throw StateError('no gh');
-        },
-      );
-      await pulls.ask(gitHub, 'a');
-      await pulls.ask(gitHub, 'b');
-      expect(tokens, 1);
-      expect(seen, [null, null]);
-    },
-  );
+        tokens: HostTokens(
+          run: (_, _, {input}) {
+            asked++;
+            throw StateError('no gh');
+          },
+        ),
+      ),
+    );
+    await pulls.ask(gitHub, 'a');
+    await pulls.ask(gitHub, 'b');
+    expect(asked, 1);
+    expect(seen, [null, null]);
+  });
+
+  test('a login refused is read anew and tried once more', () {
+    fakeAsync((async) {
+      withClock(async.getClock(DateTime(2027)), () {
+        final host = HostDouble((_, _) async => hostSaid('[]'))
+          ..tools.gitHub = 'old';
+        final pulls = CommitPulls(asks: host.asks);
+        unawaited(pulls.ask(gitHub, 'a'));
+        async.elapse(const Duration(minutes: 2));
+        host.tools.gitHub = 'new';
+        host.answer = (_, _) async => hostSaid(
+          '[]',
+          code: host.asked.last.headers['Authorization'] == 'Bearer new'
+              ? 200
+              : 401,
+        );
+        unawaited(pulls.ask(gitHub, 'b'));
+        async.flushMicrotasks();
+        expect(pulls.of(gitHub, 'b').value, isEmpty);
+        expect(host.asked, hasLength(3));
+      });
+    });
+  });
+
+  test('a token glab gives for any server goes to none', () async {
+    final host = HostDouble((_, _) async => hostSaid('[]'))
+      ..tools.common = 'glpat-COMMON';
+    await CommitPulls(asks: host.asks).ask(gitLab, 'a');
+    expect(host.asked.single.headers.containsKey('Authorization'), isFalse);
+  });
 }

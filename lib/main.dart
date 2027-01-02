@@ -52,6 +52,7 @@ import 'l10n/app_localizations.dart';
 import 'launch/claude_trust.dart';
 import 'launch/launch_controller.dart';
 import 'launch/limits_poller.dart';
+import 'project/review_states.dart' show reviewStates;
 import 'project/saqlume_folder.dart';
 import 'project/watched_file.dart';
 import 'project/worktree_facts.dart' show findGit, gitRunner;
@@ -573,6 +574,7 @@ Future<void> main() async {
         chooseFolder: native.chooseFolder,
         trackerSaving: trackerSaving,
         limits: limits,
+        reviews: underTests ? null : reviewStates,
       ),
     ),
   );

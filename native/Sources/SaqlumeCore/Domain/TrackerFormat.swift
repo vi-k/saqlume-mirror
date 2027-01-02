@@ -406,6 +406,25 @@ struct TrackerDocument: Equatable, Sendable {
         if numbers.isEmpty { header.removeAll { $0.key == "waits_at" } }
     }
 
+    /// Where the task was last set to wait on others, and when: the place of
+    /// that note in the feed and its time. The owner's acceptance counts only
+    /// after it (task 668). The header's `waited`, `12 2027-01-02 13:26:35
+    /// +05:00`, how many entries the feed had with the note, outlives the
+    /// wait, and a deleted note moves it; a task of an earlier build has the
+    /// note alone.
+    var waited: (place: Int, at: String)? {
+        let noted = entries.lastIndex { $0.author == "note" && $0.text.hasPrefix(TrackerDesk.waitsNote) }
+            .map { (place: $0, at: entries[$0].at) }
+        let parts = (nonEmpty("waited") ?? "").split(separator: " ", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let count = Int(parts[0]), count >= 0, count <= entries.count else { return noted }
+        if let noted, noted.place > count - 1 { return noted }
+        return (count - 1, parts[1])
+    }
+
+    /// Keeps in the header that the task was set to wait at [at], by the
+    /// note at [place] of its feed.
+    mutating func setWaited(place: Int, at: String) { set("waited", "\(place + 1) \(at)") }
+
     /// When the task's wait ended by itself with no epic's lead to tell
     /// (the header's `woke`): the owner hears of it in the panel until a
     /// session takes the task or the owner looks at it (task 135).

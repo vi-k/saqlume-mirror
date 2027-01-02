@@ -1510,6 +1510,19 @@ void main() {
       expect(changed.signsMove, isFalse);
     });
 
+    test('the states of requests show until turned off, and stay as they '
+        'were left', () {
+      expect(layout().reviewsShown, isTrue);
+      final off = layout().withReviewsShown(false);
+      expect(WindowLayout.decode(off.encode())!.reviewsShown, isFalse);
+      expect(WindowLayout.decode(layout().encode())!.reviewsShown, isTrue);
+      expect(
+        WindowLayout.decode(jsonEncode({'left': []}))!.reviewsShown,
+        isTrue,
+      );
+      expect(off.foldedRight().seeded(null).reviewsShown, isFalse);
+    });
+
     test('the sign style survives a round trip, and an unknown one reads as '
         'robots', () {
       expect(layout().signStyle, SignStyle.robots);

@@ -1039,6 +1039,20 @@ search finds it by either. A longer address, such as one of a comment there,
 stays whole, and the edit has the value as written. A line with a web address
 and `{n}` that does not read stays in the hint, with a warning.
 
+**The state of a PR or an MR.** A link in a task's fields to a pull request on
+GitHub or a merge request on GitLab has a sign after it, in every place that
+shows the field: a cross when its CI failed or it conflicts with its target
+branch, a ring with a dot while its CI runs, a tick once the CI passed, a tick
+on a disc once it is approved, and signs of their own for one that is merged,
+closed, a draft or just open. Rest the pointer on the link, and a card says it
+in words: the title, the CI, a conflict, who still has to approve, how many
+threads are unresolved and when saqlume last asked. saqlume asks with the login
+of your `gh` or `glab`, and the card tells you how to sign in where there is
+none; GitHub answers of a public repository without one, though less often. It
+asks while the link is in sight, every five minutes and every minute while the
+CI runs, and of a link in a closed task only when you open its card. **State of
+PRs and MRs** in Settings takes the signs away, and then nothing is asked.
+
 **An epic's fields.** An epic has no type, so its fields are declared where its
 stages are: sections `### … {field: …}` under `# Epic` of
 `.saqlume/tracker/workflow.md`, before its first stage. They read as a type's
@@ -3228,8 +3242,11 @@ descriptions and your files in it (**Saving .saqlume**, above). Telegram, once
 you turn it on, gets the alerts, which may name a session, and the news of your
 limits; its bot answers your commands with the agents' folder names and states.
 And when a commit's card stays open over a repository on GitHub or GitLab,
-saqlume asks that site which pull requests the commit is in, with the login of
-your `gh` or `glab` if you have one.
+saqlume asks that site which pull requests the commit is in, and while a task's
+link to a pull or merge request is on the screen, it asks the site of the link
+how that request is. Both go with the login of your `gh` or `glab` if you have
+one, and the login goes to its own site alone. The second can be turned off:
+**State of PRs and MRs** in Settings.
 
 The check for new versions asks GitHub too, once a day if you allowed it and
 whenever you press **Check now**. GitHub sees that saqlume asks, the number of

@@ -478,9 +478,16 @@ actor RoutineDesk {
     }
 
     private func decide(project: String, routineKey: RoutineKey, facts: RoutineTickFacts) async {
-        guard let entry = pointer[project]?[routineKey], let doc = header(project, entry),
-            let task = routineTask(doc, project: project, routineKey: routineKey)
-        else { return }
+        guard var entry = pointer[project]?[routineKey], var doc = header(project, entry) else { return }
+        // A run's end, or its begin, is on the disk a moment before the desk
+        // has read it back: decided on the history before it, the next run
+        // would keep no interval and take the events of the last (task 383).
+        if entry.routine.run != doc.routineRun?.id {
+            refresh(project: project)
+            guard let now = pointer[project]?[routineKey], let its = header(project, now) else { return }
+            (entry, doc) = (now, its)
+        }
+        guard let task = routineTask(doc, project: project, routineKey: routineKey) else { return }
         heard.remove(TaskKey(project: project, routineKey: routineKey))
         let world = world(
             project: project, routineKey: routineKey, folder: entry.folder, doc: doc, task: task, facts: facts)
@@ -666,7 +673,7 @@ actor RoutineDesk {
         order.idle = doc.routineWhen == .away && begin.run.by.isByRule
         order.runBinary = runBinary
         let taken = Self.taken(events.book[project, routineKey], by: begin.run.id) ?? RoutineRunEvents(events: [])
-        order.events = try? JSONEncoder().encode(taken.told(standing: incidents.standing))
+        order.events = try? JSONEncoder().encode(taken.told(notOver: incidents.notOver))
         order.event = taken.events.last?.word
         if let place = doc.routineTerminalPlace {
             await startInTerminal(begin, order, place, key: key, routineKey: routineKey, doc: doc)
@@ -833,7 +840,7 @@ actor RoutineDesk {
     /// What the run going of a routine is for, as its session is told it; nil
     /// when it is for no event.
     func toldEvents(project: String, routineKey: RoutineKey, run: String) -> JSONValue? {
-        Self.taken(events.book[project, routineKey], by: run)?.told(standing: incidents.standing)
+        Self.taken(events.book[project, routineKey], by: run)?.told(notOver: incidents.notOver)
     }
 
     /// What of the events of a routine on [rule] decides its next run.
@@ -1671,7 +1678,8 @@ actor RoutineDesk {
             (pointer[project] ?? [:]).values.sorted { $0.routineKey < $1.routineKey }.map {
                 var row = RoutineSummary(project: project, entry: $0)
                 say(&row, of: $0)
-                if row.status == .open, row.phase == nil {
+                // A run opened and waiting has not begun either.
+                if row.status == .open, [nil, .away, .waiting].contains(row.phase) {
                     row.notWritten = notWritten[TaskKey(project: project, routineKey: $0.routineKey)]
                 }
                 if let id = $0.routine.run, let command = going(RunKey(project: project, run: id)) {

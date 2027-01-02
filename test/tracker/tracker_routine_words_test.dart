@@ -236,8 +236,17 @@ void main() {
     test('its rule is its events with their moments, and its next time the '
         'end of the least between its runs', () {
       expect(
-        routineRuleWords(ru, 'on low_power_mode:began,ended apart 1h'),
+        routineRuleWords(ru, 'on low_power_mode:began,ended'),
         'Режим энергосбережения: началось, кончилось',
+      );
+      // An edit of it alone would read the same before and after.
+      expect(
+        routineRuleWords(ru, 'on low_power_mode:began,ended apart 1h'),
+        'Режим энергосбережения: началось, кончилось; промежуток 1 ч',
+      );
+      expect(
+        routineRuleWords(words, 'on low_power_mode:began apart 10m'),
+        endsWith(': began; 10 min between runs'),
       );
       expect(
         routineRuleLine(ru, task(), now: at),

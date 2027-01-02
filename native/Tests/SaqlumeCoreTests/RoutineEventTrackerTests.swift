@@ -94,6 +94,21 @@ final class RoutineEventTrackerTests: XCTestCase {
         XCTAssertEqual(doc.nonEmpty("next"), "2027-01-02T12:00:00+00:00")
     }
 
+    /// A moment a run asked for goes with the events it asked about (review
+    /// of task 383, finding 5).
+    func testAScheduleAfterEventsCountsItsOwnNextRun() async throws {
+        let desk = try await makeDesk(settings(onDisk))
+        try await change(desk, .nextOnce(now.addingTimeInterval(3600), reason: "проверить"))
+        XCTAssertNotNil(doc.nonEmpty("next_reason"))
+        try await change(desk, .settings(settings("every 2h")))
+        XCTAssertEqual(doc.nonEmpty("next"), "2027-01-02T12:00:00+00:00")
+        XCTAssertNil(doc.nonEmpty("next_reason"))
+        // Of a schedule changed for another it stays.
+        try await change(desk, .nextOnce(now.addingTimeInterval(3600), reason: "проверить"))
+        try await change(desk, .settings(settings("every 3h")))
+        XCTAssertEqual(doc.nonEmpty("next"), "2027-01-02T11:00:00+00:00")
+    }
+
     func testAPauseTakesARunThatWaitsForTheWindow() async throws {
         let desk = try await makeDesk(settings(onDisk, runner: .agent))
         try await change(desk, begin(.waiting))

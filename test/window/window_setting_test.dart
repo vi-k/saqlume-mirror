@@ -94,6 +94,7 @@ void main() {
     expect(layout.sessionHeading.hiddenAccounts, ['/shared', 'c3']);
     expect(layout.sessionHeading.exactTimes, isTrue);
     expect(layout.sessionHeading.limitPace, isFalse);
+    expect(layout.reviewsShown, isFalse);
     expect(
       [
         for (final row in layout.chartRows)

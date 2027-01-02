@@ -87,6 +87,7 @@ import '../panel/compact_panel.dart';
 import '../panel/panel_host.dart';
 import '../project/git_presence.dart';
 import '../project/git_watch.dart';
+import '../project/review_states.dart';
 import '../project/saqlume_folder.dart';
 import '../project/watched_file.dart';
 import '../shared/dialogs/show_session_dialog.dart';
@@ -176,6 +177,7 @@ class SaqlumeWindow extends StatefulWidget {
     this.agentVersions,
     this.trackerSaving,
     this.limits,
+    this.reviews,
   });
 
   final AppController controller;
@@ -189,6 +191,10 @@ class SaqlumeWindow extends StatefulWidget {
   /// Asks for the logins' limits, told here whether the window is in sight:
   /// none in the test host, which would start the owner's programs.
   final LimitsPoller? limits;
+
+  /// The states of the merge and pull requests the tracker links to, told here
+  /// whether the window is in sight, as [limits] are (task 645).
+  final ReviewStates? reviews;
 
   /// The consoles of background jobs the centre shows: the window opens the
   /// one it showed last, and lets every one go at Cmd-Q.
@@ -818,6 +824,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   void _tellInSight() {
     _tellOutside();
     widget.limits?.visible = _windowInSight.value;
+    widget.reviews?.inSight = _windowInSight.value;
     NativeControl.linux?.consentBanner.inSight = _windowInSight.value;
   }
 

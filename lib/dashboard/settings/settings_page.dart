@@ -420,6 +420,12 @@ class SettingsPage extends StatelessWidget {
             ),
           ],
         ),
+        // The last of the tracker's.
+        _Section(
+          title: words.settingsReviewsTitle,
+          description: words.settingsReviewsDescription,
+          trailing: ReviewsShownSwitch(window: window),
+        ),
         _Section(
           title: words.settingsCodeEditorTitle,
           description: words.settingsCodeEditorDescription,

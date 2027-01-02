@@ -30,6 +30,10 @@ enum RoutineRule: Equatable, Sendable {
     /// The shortest interval a rule can be read with: the schedule is looked
     /// at once a minute.
     static let minimumInterval = 60
+    /// The longest text of a rule the window or a tool may send, in bytes:
+    /// one on every event with every moment is under a third of it, and more
+    /// kinds of events are to come (task 383).
+    static let longest = 2_048
     /// The shortest a new rule may have unless the owner sets another
     /// (`routines.min_interval`): a check more often than this is no cheaper,
     /// and mail every minute is watching.

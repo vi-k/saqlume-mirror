@@ -69,6 +69,7 @@ void main() {
       'a picture of an entry, a link to its file',
     ),
     'lib/shared/waiting_pictures.dart': (1, 'a link to shrink a picture'),
+    'lib/tracker/review_mark.dart': (1, 'the sign of a link, a part of it'),
     'lib/tracker/tracker_bar.dart': (1, 'a word of the bar, lit by itself'),
     'lib/tracker/tracker_card.dart': (1, 'a link to a task waited on'),
     'lib/tracker/tracker_feed.dart': (1, 'a word to press, lit by itself'),

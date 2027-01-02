@@ -153,6 +153,107 @@ final class TrackerGateStopDeskTests: XCTestCase {
         }
     }
 
+    /// A task at the session's call on [stage], accepted by the owner's
+    /// words, then set to wait on task 2, let go and taken again. With
+    /// [deleting], the note that it was set to wait is deleted first.
+    private func acceptedBeforeAWait(
+        on stage: String, entered: String, words: String, deleting: Bool = false
+    ) async throws -> TrackerDesk {
+        fresh()
+        let desk = try await working(on: stage, entered: entered)
+        _ = try await desk.apply(.addTask(epic: nil, title: "Другая", body: nil, after: nil))
+        _ = try await desk.apply(handOver(reason: "нет стенда"))
+        try await say(desk, words)
+        _ = try await desk.apply(.setWaits(number: 1, waits: [2]))
+        if deleting {
+            let note = try XCTUnwrap(doc().entries.lastIndex { $0.text.hasPrefix("waits on ") })
+            _ = try await desk.apply(
+                .deleteEntry(number: 1, entry: note, at: doc().entries[note].at, author: "note"))
+            XCTAssertFalse(notes().contains { $0.hasPrefix("waits on ") })
+        }
+        _ = try await desk.apply(
+            .agentPlan(number: 1, by: a, move: .lift, grounds: .itself(reason: "стенд есть")))
+        _ = try await desk.apply(.agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil))
+        XCTAssertNotNil(value("over"))
+        return desk
+    }
+
+    /// The owner's Continue after the wait brings the acceptance from before
+    /// it back no more than the lifting does: the gate is handed over and
+    /// accepted again (the codex review of task 668, finding 1).
+    func testContinueBringsBackNoAcceptanceFromBeforeAWait() async throws {
+        for deleting in [false, true] {
+            let desk = try await acceptedBeforeAWait(
+                on: "trial", entered: "requirements, design, build, trial", words: "#1 accept trial",
+                deleting: deleting)
+            _ = try await desk.apply(answer(.oneMore, stage: "trial"))
+            XCTAssertEqual(value("status"), "working", "\(deleting)")
+            let old = await refusal(desk, step("review"))
+            XCTAssertNotNil(old, "\(deleting)")
+            XCTAssertEqual(value("stage"), "trial", "\(deleting)")
+            _ = try await desk.apply(handOver())
+            try await say(desk, "#1 accept trial")
+            _ = try await desk.apply(step("review"))
+            assertOnReview()
+        }
+    }
+
+    /// On its last stage the task closes on an acceptance said since the
+    /// wait alone (the codex review of task 668, finding 2).
+    func testAnAcceptanceFromBeforeAWaitClosesNoTask() async throws {
+        let done = TrackerChange.agentStatus(
+            number: 1, by: a, status: .done, slug: nil, expecting: nil, workflow: workflow)
+        for deleting in [false, true] {
+            let desk = try await acceptedBeforeAWait(
+                on: "acceptance", entered: "requirements, design, build, trial, review, verify, acceptance",
+                words: "#1 accept task", deleting: deleting)
+            XCTAssertEqual(value("status"), "review", "\(deleting)")
+            let old = await refusal(desk, done)
+            XCTAssertNotNil(old, "\(deleting)")
+            XCTAssertEqual(value("status"), "review", "\(deleting)")
+            try await say(desk, "#1 accept task")
+            let new = await refusal(desk, done)
+            XCTAssertNil(new, "\(deleting)")
+        }
+    }
+
+    /// The note of the wait deleted, the acceptance from before it still
+    /// passes no gate, nor with an entry before it deleted too (the codex
+    /// review of task 668, finding 3).
+    func testADeletedNoteOfAWaitBringsBackNoAcceptance() async throws {
+        let desk = try await acceptedBeforeAWait(
+            on: "trial", entered: "requirements, design, build, trial", words: "#1 accept trial", deleting: true)
+        let old = await refusal(desk, step("review"))
+        XCTAssertNotNil(old)
+        XCTAssertEqual(value("stage"), "trial")
+        // The place moves with the feed: an entry from before the wait goes,
+        // and one said since it counts still.
+        try await say(desk, "#1 accept trial")
+        let lifted = try XCTUnwrap(doc().entries.firstIndex { $0.text.hasPrefix("wait lifted by ") })
+        let earlier = try XCTUnwrap(doc().entries[..<lifted].lastIndex { $0.author == "owner" })
+        _ = try await desk.apply(
+            .deleteEntry(number: 1, entry: earlier, at: doc().entries[earlier].at, author: "owner"))
+        _ = try await desk.apply(step("review"))
+        assertOnReview()
+    }
+
+    /// A wait set by an earlier build left its note alone: deleted, it is
+    /// kept in the header first.
+    func testANoteOfAWaitFromAnEarlierBuildIsKeptAsItGoes() async throws {
+        let desk = try await acceptedBeforeAWait(
+            on: "trial", entered: "requirements, design, build, trial", words: "#1 accept trial")
+        var old = doc()
+        old.header.removeAll { $0.key == "waited" }
+        try TrackerFormat.replacingHeader(in: read(), with: old)
+            .write(toFile: tracker + "/1-zadacha/task.md", atomically: true, encoding: .utf8)
+        await desk.rescan()
+        let note = try XCTUnwrap(old.entries.lastIndex { $0.text.hasPrefix("waits on ") })
+        _ = try await desk.apply(.deleteEntry(number: 1, entry: note, at: old.entries[note].at, author: "note"))
+        let refused = await refusal(desk, step("review"))
+        XCTAssertNotNil(refused)
+        XCTAssertEqual(value("stage"), "trial")
+    }
+
     /// Whether task 1 went on onto review in its fourth round, past the
     /// limit by the owner's "continue", nothing holding it.
     private func assertOnReview(file: StaticString = #filePath, line: UInt = #line) {

@@ -121,6 +121,15 @@ extension SettingCatalog {
             unit: nil, applies: .atOnce,
             kind: { _ in .flag }, byDefault: { _ in .flag(true) }),
         SettingSpec(
+            key: "reviews.show",
+            brief: "whether links to merge and pull requests say how those are",
+            what: "Whether a link to a pull request of GitHub or a merge request of GitLab in the fields of a task, in "
+                + "Saqlume's window, has a sign of how the request and its CI are, with a card under it. While such a "
+                + "link is on the screen the window asks the site of it, with the login of the owner's gh or glab; "
+                + "off, it asks nothing.",
+            unit: nil, applies: .atOnce,
+            kind: { _ in .flag }, byDefault: { _ in .flag(true) }),
+        SettingSpec(
             key: "charts.rows",
             brief: "which charts are shown and in what order",
             what: "The rows of the Charts block in Saqlume's window: which are shown, in what order, and the chart at "

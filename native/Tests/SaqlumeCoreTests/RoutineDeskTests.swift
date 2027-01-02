@@ -1980,6 +1980,24 @@ extension RoutineDeskTests {
         XCTAssertEqual(commands.orders.last?.event, "low_power_mode:ended")
     }
 
+    /// The end of a run is on the disk a moment before the desk has read it
+    /// back: what happens right then still waits out the interval, and is not
+    /// told with what the run before was for.
+    func testAnEventAsARunEndsIsForTheNextOneAlone() async throws {
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        await desk.happened([event(.began)])
+        await desk.decideOnEvents(closed)
+        commands.end("mail-1", RoutineCommandResult(outcome: .nothing, report: "", log: "mail-1"))
+        await runWritten()
+        await desk.happened([event(.ended)])
+        await desk.decideOnEvents(closed)
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
+        clock.pass(600)
+        await desk.tick(closed)
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1", "mail-2"])
+        XCTAssertEqual(try told(commands.orders.last), ["low_power_mode:ended"])
+    }
+
     /// The whole way from the cycle's reading, with no base in it.
     func testAnIncidentOfTheCycleReachesItsRoutine() async throws {
         func input(_ lowPower: Bool) throws -> RuleInput {
@@ -2003,6 +2021,61 @@ extension RoutineDeskTests {
         clock.pass(5)
         let again = await next.observe([try input(true)])
         XCTAssertFalse(again)
+    }
+
+    /// The owner turned the watching off: whether it is over nobody knows
+    /// (review of task 383, finding 8).
+    func testWhatIsWatchedNoMoreIsNotSaidToBeOver() async throws {
+        func input(_ lowPower: Bool, off: Bool = false) throws -> RuleInput {
+            RuleInput(
+                host: try HostSample(
+                    capturedAt: clock.wall, cpuPercent: MachineCPUShare(percent: 0), memoryUsedBytes: 0,
+                    memoryTotalBytes: 1, memoryPressure: .normal, diskFreeBytes: 500 << 30, diskFreePercent: 50),
+                swapGrowthBytesInLastFiveMinutes: nil, newProcessCountInLastTwoMinutes: nil, agents: nil,
+                lowPowerMode: lowPower, monotonicTime: clock.monotonic,
+                sensitivities: off ? ["low_power_mode": .off] : [:])
+        }
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        _ = await desk.observe([try input(true)])
+        clock.pass(5)
+        _ = await desk.observe([try input(true, off: true)])
+        await desk.decideOnEvents(closed)
+        XCTAssertEqual(try told(commands.orders.first), ["low_power_mode:began"])
+        commands.end("mail-1", RoutineCommandResult(outcome: .nothing, report: "", log: "mail-1"))
+        await runWritten()
+
+        // Watched again, it is seen to end.
+        clock.pass(5)
+        _ = await desk.observe([try input(true)])
+        clock.pass(5)
+        _ = await desk.observe([try input(false)])
+        clock.pass(600)
+        await desk.tick(closed)
+        XCTAssertEqual(
+            try told(commands.orders.last), ["low_power_mode:began over", "low_power_mode:ended"])
+    }
+
+    /// Nor does a run that opened and waited for the owner to go hide why it
+    /// does not start (review of task 383, finding 10).
+    func testARunWaitingForTheOwnerToGoSaysWhyItCannotBegin() async throws {
+        let first = try await makeTask(eventTask(["when: away"]), events: eventsURL)
+        await first.gate(world(here: true), facts: closed)
+        await first.happened([event(.began)])
+        await first.decideOnEvents(closed)
+        XCTAssertEqual(header().routineRun?.phase, .away)
+        let once = RefuseOnce(), made = trackerDesk!
+        let desk = await nextDesk { try await once.apply(made) }
+        await desk.adopt()
+        await desk.gate(world(here: false), facts: closed)
+        XCTAssertEqual(header().routineRun?.phase, .away)
+        XCTAssertEqual(commands.orders, [])
+        let refused = await desk.summary.first
+        XCTAssertNotNil(refused?.notWritten)
+        clock.pass(60)
+        await desk.tick(closed)
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
+        let begun = await desk.summary.first
+        XCTAssertNil(begun?.notWritten)
     }
 
     /// A full disk: the command it may be there to clean is not killed

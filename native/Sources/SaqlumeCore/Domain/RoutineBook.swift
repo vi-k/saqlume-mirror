@@ -204,6 +204,13 @@ enum RoutineBook {
             if let shift = end.next, next == nil, RoutineRule.shiftAllowed(shift, now: end.at) { lapsed = true }
             if next == nil { next = task.rule?.next(after: end.now) }
         }
+        // It failed twice: only a new event runs it again, whatever moment the
+        // failed run asked for (task 383).
+        if task.rule?.events != nil, task.attempt != nil, end.outcome == .failed {
+            next = nil
+            reason = nil
+            lapsed = false
+        }
         var attempt: Int? = nil
         if status == .open, let events = task.events, hasSecondTry(task, run, end) {
             attempt = 2
@@ -319,14 +326,21 @@ enum RoutineBook {
             return .none
         case .waiting:
             guard world.windowOpen, world.mayStartSession(run.by) else { return .none }
+            // Whoever opened the window is likely back: a session for while
+            // they are away waits for them to go again. One whose command did
+            // its part goes on, as a run begun does (task 383).
+            if task.runner == .agent, task.whenAway, world.away != nil, run.by.isByRule {
+                return .begin(RoutineBegin(run: run.entering(.away, at: world.now), runs: task.runs, missed: nil))
+            }
             var entered = run.entering(.launching, at: world.now)
             var runs = task.runs
             var missed: RoutineRunLine? = nil
             // From its start, not its due: a run that waited in phase `away`
             // started when it left it. A manual one was due at no moment:
             // nothing is missed or caught up.
-            // Nor was one on events.
+            // Nor was one on events, nor its second try.
             if task.runner == .agent, task.rule?.isManual != true, run.by != .catchUp, run.by != .event,
+                task.attempt == nil,
                 world.now.timeIntervalSince(run.started) - world.heldBySleep(since: run.started) > world.missedAfter
             {
                 runs += 1

@@ -2466,7 +2466,7 @@ extension HelperRouteRequest {
             try nullable(fields[key]) { try string($0, maximum: maximum) }
         }
         return RoutineSettings(
-            rule: try string(fields["rule"], maximum: 256), zone: try text("zone", 64), runner: runner,
+            rule: try string(fields["rule"], maximum: RoutineRule.longest), zone: try text("zone", 64), runner: runner,
             command: try text("command", 16 * 1_024), agent: try text("agent", 32),
             login: try text("login", 4_096), model: try text("model", 128),
             limit: try nullable(fields["limit"], integer),

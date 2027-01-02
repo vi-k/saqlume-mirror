@@ -5,8 +5,8 @@ import 'dart:io';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
-import '../console/console_launch.dart';
-import '../core/platform/host_commands.dart';
+import 'host_asks.dart';
+import 'host_tokens.dart';
 import 'worktree_list.dart';
 
 /// Where a pull request (a merge request, on GitLab) stands.
@@ -18,18 +18,6 @@ enum PullState { merged, open, draft, closed }
 /// it stands.
 typedef CommitPull = ({int number, String title, String url, PullState state});
 
-/// Asks for a JSON document at [uri] with [headers]; throws when the answer
-/// is not a success. The window's own by default ([getJson]), a double in
-/// the tests.
-typedef GetJson = Future<Object?> Function(
-  Uri uri,
-  Map<String, String> headers,
-);
-
-/// The token the owner's own tool keeps for [host] at [hostName]: `gh` for
-/// GitHub, `glab` for GitLab; null where there is no tool or no login.
-typedef TokenFor = Future<String?> Function(RepoHost host, String hostName);
-
 /// The pull requests each commit is in, asked of GitHub or GitLab when
 /// the commit's card has been open a moment, and kept: the owner's word of
 /// 2026-11-09, «давай пойдём по сложному пути - отдельный запрос при
@@ -39,25 +27,19 @@ typedef TokenFor = Future<String?> Function(RepoHost host, String hostName);
 /// failed ask — is kept for [keepFor] (the owner's word of 2026-11-09, «кэш
 /// давай сделаем 5 мин для всех случаев»): a card opened after that shows
 /// the last answer at once and asks again, and the new answer replaces it.
-/// A failed ask leaves the last answer as it was. The token of the owner's
-/// `gh` or `glab` lets a private repository answer; without it the host
-/// answers for public ones only.
+/// A failed ask leaves the last answer as it was. The login of the owner's `gh`
+/// or `glab` ([HostTokens]) lets a private repository answer; without it the
+/// host answers for public ones only.
 class CommitPulls {
-  CommitPulls({
-    GetJson? get,
-    TokenFor? token,
-    this.keepFor = const Duration(minutes: 5),
-  }) : _get = get ?? getJson,
-       _token = token ?? ownerToken;
+  CommitPulls({HostAsks? asks, this.keepFor = const Duration(minutes: 5)})
+    : _asks = asks ?? HostAsks();
 
-  final GetJson _get;
-  final TokenFor _token;
+  final HostAsks _asks;
   final Duration keepFor;
 
   final _answers = <String, ValueNotifier<List<CommitPull>?>>{};
   final _until = <String, DateTime>{};
   final _asking = <String>{};
-  final _tokens = <String, Future<String?>>{};
 
   /// The requests the commit [hash] of the repository at [page] is in, as
   /// last answered ([ordered]): null until the host has answered, empty
@@ -94,32 +76,38 @@ class CommitPulls {
 
   Future<List<CommitPull>> _find(RepoPage page, String hash) async {
     final site = Uri.parse(page.url);
-    final token = await _tokens.putIfAbsent(
-      '${page.host.name} ${site.host}',
-      () => _token(page.host, site.host).onError((_, _) => null),
-    );
-    final headers = {
-      'Accept': 'application/json',
-      'User-Agent': 'Saqlume',
-      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-    };
+    Future<Object?> get(
+      Uri uri, [
+      Map<String, String> headers = const {},
+    ]) async {
+      final (:answer, signedIn: _) = await _asks.ask(
+        page.host,
+        site.authority,
+        uri,
+        headers: headers,
+      );
+      if (answer.code != HttpStatus.ok) {
+        throw HttpException('${answer.code}', uri: uri);
+      }
+      return jsonDecode(answer.body);
+    }
+
     return switch (page.host) {
       RepoHost.gitHub => ordered(
-        await _get(
+        await get(
           Uri.https('api.github.com', '/repos${site.path}/commits/$hash/pulls'),
-          {...headers, 'X-GitHub-Api-Version': '2022-11-28'},
+          const {'X-GitHub-Api-Version': '2022-11-28'},
         ),
         gitHubPull,
       ),
       RepoHost.gitLab => ordered(
-        await _get(
+        await get(
           site.replace(
             path:
                 '/api/v4/projects/'
                 '${Uri.encodeComponent(site.path.substring(1))}'
                 '/repository/commits/$hash/merge_requests',
           ),
-          headers,
         ),
         gitLabMerge,
       ),
@@ -188,47 +176,6 @@ CommitPull? gitLabMerge(Object? item) {
     );
   }
   return null;
-}
-
-/// The window's [GetJson]: a plain HTTPS GET, given ten seconds to answer.
-Future<Object?> getJson(Uri uri, Map<String, String> headers) async {
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
-  try {
-    final request = await client.getUrl(uri);
-    headers.forEach(request.headers.set);
-    final response = await request.close().timeout(const Duration(seconds: 10));
-    final body = await response.transform(utf8.decoder).join();
-    if (response.statusCode != HttpStatus.ok) {
-      throw HttpException('${response.statusCode}', uri: uri);
-    }
-    return jsonDecode(body);
-  } finally {
-    // Stops the ask a timeout gave up on, not only the waiting for it.
-    client.close(force: true);
-  }
-}
-
-/// The window's [TokenFor]: what `gh auth token` or `glab config get token`
-/// says for the host, found as the owner's terminal finds them.
-Future<String?> ownerToken(RepoHost host, String hostName) async {
-  final environment = Platform.environment;
-  final program = switch (host) {
-    RepoHost.gitHub => 'gh',
-    RepoHost.gitLab => 'glab',
-  };
-  final path = await AgentLocator(
-    home: environment['HOME'] ?? '',
-    shell: HostCommands.current.shell(environment),
-    program: program,
-  ).find();
-  if (path == null) return null;
-  final result = await Process.run(path, switch (host) {
-    RepoHost.gitHub => ['auth', 'token', '--hostname', hostName],
-    RepoHost.gitLab => ['config', 'get', 'token', '--host', hostName],
-  }).timeout(const Duration(seconds: 10));
-  if (result.exitCode != 0) return null;
-  final token = '${result.stdout}'.trim();
-  return token.isEmpty ? null : token;
 }
 
 /// The one the window asks with: the answers outlive a card and the block.

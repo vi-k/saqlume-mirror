@@ -3541,7 +3541,10 @@ void main() {
       expect(missed, isEmpty);
 
       console.askingOwner = false;
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // As long as a busy machine needs: 20 ms were not enough in a full run.
+      for (var i = 0; i < 100 && console.sent.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
 
       expect(console.sent, hasLength(1));
       expect(missed, isEmpty);

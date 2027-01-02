@@ -1144,10 +1144,7 @@ class _RoutineEventFields extends StatelessWidget {
                             ? words.trackerRoutineApartAsSettings(
                                 formatDuration(words, asSettings),
                               )
-                            : words.trackerRoutineApartOf(
-                                apart.substring(apart.length - 1),
-                                int.parse(apart.substring(0, apart.length - 1)),
-                              ),
+                            : routineApartWords(words, apart),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),

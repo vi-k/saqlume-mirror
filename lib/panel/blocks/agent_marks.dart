@@ -654,6 +654,27 @@ enum AgentSign {
   /// GitLab's mark, the tanuki's head, solid: the row of a project whose
   /// repository is on GitLab (task 41), as [github].
   gitlab,
+
+  /// The states of a merge or pull request beside its number (task 645),
+  /// with [tick] for checks that passed and [cross] for what its author has
+  /// to mend. This one, the request's line run into the trunk: merged.
+  reviewMerged,
+
+  /// A ring struck through: closed, not merged.
+  reviewClosed,
+
+  /// A ring in dashes: a draft.
+  reviewDraft,
+
+  /// A ring not closed yet round a dot: the checks go. It stands still: a
+  /// moving sign draws the whole window anew ([SignMotion]).
+  reviewRunning,
+
+  /// A disc with a tick cut out of it: approved.
+  reviewApproved,
+
+  /// A ring: open, with nothing more to say.
+  reviewOpen,
 }
 
 /// The signs that stand beside words, where `SignBeside` sets their middle
@@ -1873,6 +1894,24 @@ class _SignPainter extends CustomPainter {
     ..lineTo(128, 64)
     ..lineTo(154, 90);
 
+  /// The round of the signs of a request's state, and the tick cut out of
+  /// [AgentSign.reviewApproved].
+  static const _reviewRing = 66.0;
+  static final _reviewTick = Path()
+    ..moveTo(105, 124)
+    ..lineTo(130, 149)
+    ..lineTo(175, 97);
+
+  /// The rings of [AgentSign.reviewMerged], the trunk's at the left and the
+  /// request's at the right, and the line from one into the other.
+  static const _mergedTop = Offset(101, 70);
+  static const _mergedFoot = Offset(101, 172);
+  static const _mergedSide = Offset(182, 128);
+  static const _mergedRing = 21.0;
+  static final _mergedLine = Path()
+    ..moveTo(_mergedTop.dx, _mergedTop.dy + _mergedRing)
+    ..quadraticBezierTo(108, 128, _mergedSide.dx - _mergedRing, 128);
+
   /// The ring of [AgentSign.commit] and the reach of its line either side.
   static const _commitAt = Offset(140, 121);
   static const _commitRing = 36.0;
@@ -2658,6 +2697,49 @@ class _SignPainter extends CustomPainter {
           ..drawPath(_warning, _stroke(14))
           ..drawLine(_warningBarTop, _warningBarFoot, _stroke(16))
           ..drawCircle(_warningDot, 10, _fill);
+      case AgentSign.reviewMerged:
+        canvas
+          ..drawCircle(_mergedTop, _mergedRing, _stroke(17))
+          ..drawCircle(_mergedFoot, _mergedRing, _stroke(17))
+          ..drawCircle(_mergedSide, _mergedRing, _stroke(17))
+          ..drawLine(
+            _mergedTop.translate(0, _mergedRing),
+            _mergedFoot.translate(0, -_mergedRing),
+            _stroke(17),
+          )
+          ..drawPath(_mergedLine, _stroke(17));
+      case AgentSign.reviewClosed:
+        canvas
+          ..drawCircle(_ringCentre, _reviewRing, _stroke(17))
+          ..drawLine(const Offset(94, 167), const Offset(186, 75), _stroke(17));
+      case AgentSign.reviewDraft:
+        for (var dash = 0; dash < 6; dash++) {
+          canvas.drawArc(
+            Rect.fromCircle(center: _ringCentre, radius: _reviewRing),
+            dash * math.pi / 3,
+            math.pi / 6.5,
+            false,
+            _stroke(17),
+          );
+        }
+      case AgentSign.reviewRunning:
+        canvas
+          ..drawArc(
+            Rect.fromCircle(center: _ringCentre, radius: _reviewRing),
+            -math.pi / 2,
+            math.pi * 1.45,
+            false,
+            _stroke(20),
+          )
+          ..drawCircle(_ringCentre, 18, _fill);
+      case AgentSign.reviewApproved:
+        canvas
+          ..saveLayer(_frame.inflate(8), Paint())
+          ..drawCircle(_ringCentre, 76, _fill)
+          ..drawPath(_reviewTick, _stroke(19)..blendMode = BlendMode.clear)
+          ..restore();
+      case AgentSign.reviewOpen:
+        canvas.drawCircle(_ringCentre, _reviewRing, _stroke(17));
       case AgentSign.cross:
         canvas
           ..drawLine(const Offset(88, 69), const Offset(192, 173), _stroke(18))

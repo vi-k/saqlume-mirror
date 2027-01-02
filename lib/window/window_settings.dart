@@ -62,6 +62,12 @@ final class WindowSetting {
     (layout, on) => layout.withSignsMove(on),
   );
 
+  static final reviewsShown = _flag(
+    'reviews.show',
+    (layout) => layout.reviewsShown,
+    (layout, on) => layout.withReviewsShown(on),
+  );
+
   static final signStyle = WindowSetting._(
     'signs.style',
     (copy) => copy.layout.signStyle.name,
@@ -234,6 +240,7 @@ final class WindowSetting {
     actionLog,
     pollLimits,
     ...ofHeading,
+    reviewsShown,
     chartRows,
     blockColours,
     queueColours,

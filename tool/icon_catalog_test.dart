@@ -30,6 +30,8 @@ import 'package:saqlume/panel/blocks/platform_mark.dart';
 import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/blocks/vendor_mark.dart';
 import 'package:saqlume/panel/compact_block.dart';
+import 'package:saqlume/project/review_answer.dart' show ReviewSign;
+import 'package:saqlume/tracker/review_mark.dart' show reviewSignColour;
 import 'package:saqlume/tracker/tracker_grid.dart';
 import 'package:saqlume/tracker/tracker_model.dart' show TrackerTypeKey;
 import 'package:saqlume/tracker/tracker_row_parts.dart'
@@ -241,6 +243,23 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     AgentSign.bug => [
       ('', trackerTypeColour(null, TrackerTypeKey.bug, b), null),
     ],
+    // The states of a merge or pull request (task 645).
+    AgentSign.reviewMerged => [
+      ('', reviewSignColour(t, ReviewSign.merged), null),
+    ],
+    AgentSign.reviewClosed => [
+      ('', reviewSignColour(t, ReviewSign.closed), null),
+    ],
+    AgentSign.reviewDraft => [
+      ('', reviewSignColour(t, ReviewSign.draft), null),
+    ],
+    AgentSign.reviewRunning => [
+      ('', reviewSignColour(t, ReviewSign.running), null),
+    ],
+    AgentSign.reviewApproved => [
+      ('', reviewSignColour(t, ReviewSign.approved), null),
+    ],
+    AgentSign.reviewOpen => [('', reviewSignColour(t, ReviewSign.open), null)],
     // An epic, in its colour: here a blue one, of its own section (task 245).
     AgentSign.peak => [('', sectionHueColour(SectionHue.blue, b), null)],
     AgentSign.wrench => [('', grey, null)],
@@ -573,7 +592,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 7420);
+    tester.view.physicalSize = const Size(2200, 7600);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

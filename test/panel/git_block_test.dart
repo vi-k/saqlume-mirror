@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -31,6 +32,7 @@ import 'package:saqlume/window/shown_project.dart';
 
 import '../support/fake_helper.dart';
 import '../support/hand_ticker.dart';
+import '../support/host_doubles.dart';
 import '../support/snapshot_fixtures.dart';
 
 final _macOS = TargetPlatformVariant.only(TargetPlatform.macOS);
@@ -156,22 +158,25 @@ void main() {
   /// pull request 42, any other by none.
   late List<String> hostAsks;
   CommitPulls pullsDouble({List<Object?>? ofA}) => CommitPulls(
-    get: (uri, headers) async {
+    asks: HostDouble((uri, _) async {
       hostAsks.add('$uri');
-      return uri.path.contains('a' * 40)
-          ? ofA ??
-                [
-                  {
-                    'number': 42,
-                    'title': 'feat: the block',
-                    'html_url': 'https://github.com/vi-k/saqlume/pull/42',
-                    'state': 'closed',
-                    'merged_at': '2026-11-09T10:00:00Z',
-                  },
-                ]
-          : [];
-    },
-    token: (_, _) async => null,
+      return hostSaid(
+        jsonEncode(
+          uri.path.contains('a' * 40)
+              ? ofA ??
+                    [
+                      {
+                        'number': 42,
+                        'title': 'feat: the block',
+                        'html_url': 'https://github.com/vi-k/saqlume/pull/42',
+                        'state': 'closed',
+                        'merged_at': '2026-11-09T10:00:00Z',
+                      },
+                    ]
+              : <Object?>[],
+        ),
+      );
+    }).asks,
   );
 
   void showCard(

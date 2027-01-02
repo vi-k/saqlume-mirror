@@ -95,7 +95,7 @@ Widget heldNumbered(
       ).ceilToDouble();
       final title = cutLineWidth(
         context,
-        heldNamed(task),
+        _namedMeasured(context, task),
         style: style,
       ).ceilToDouble();
       final room = math.max(width * _keyShare, width - _numberGap - title);
@@ -217,6 +217,13 @@ TextSpan heldNamed(
     // A command in it whole where it wraps (the owner's task 257).
     TextSpan(text: wraps ? wholeCommands(task.title) : task.title),
   ],
+);
+
+/// [heldNamed] as a line of it is measured: with the room of what stands
+/// after its links.
+TextSpan _namedMeasured(BuildContext context, HeldTask task) => heldNamed(
+  task,
+  linked: TrackerFieldLinks.measured(context, task.onAddress),
 );
 
 /// The values of important [fields] with a space between, their links by
@@ -1041,7 +1048,11 @@ class _CompactLine extends StatelessWidget {
       TextSpan(text: task.ref),
       style: style.copyWith(fontWeight: _numberWeight),
     );
-    final title = cutLineWidth(context, heldNamed(task), style: style);
+    final title = cutLineWidth(
+      context,
+      _namedMeasured(context, task),
+      style: style,
+    );
     final before = sign == null ? 0 : _signSize + _signGap;
     final beside = width - before - number - _numberGap - gap;
     return math.max(
@@ -1126,7 +1137,7 @@ class HeldLinePlate extends StatelessWidget {
     // What the plate names of the task. Over the stage now opens its card
     // alone, not the two at once (the review of task 539, finding 4).
     Widget tipped(Widget child) =>
-        Tooltip(message: heldWhole(task), child: child);
+        LineTooltip(message: heldWhole(task), child: child);
     final ref = Text(
       task.ref,
       key: ValueKey('held-$n-number'),
@@ -1279,7 +1290,12 @@ class HeldLinePlate extends StatelessWidget {
         : _numberGap +
               cutLineWidth(
                 context,
-                TextSpan(children: heldFields(fields, null)),
+                TextSpan(
+                  children: heldFields(
+                    fields,
+                    TrackerFieldLinks.measured(context, keyed.task.onAddress),
+                  ),
+                ),
                 style: style,
               ).ceilToDouble();
     final named = _numberPadding.horizontal + number.ceilToDouble() + said;

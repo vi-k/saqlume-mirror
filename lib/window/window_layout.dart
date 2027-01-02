@@ -104,6 +104,7 @@ final class WindowLayout {
     List<String> unmarkedLaunches = const [],
     bool arranged = false,
     bool signsMove = true,
+    bool reviewsShown = true,
     SignStyle signStyle = SignStyle.robots,
     Duration sendDelay = heldSendDelay,
     bool actionLog = true,
@@ -163,6 +164,7 @@ final class WindowLayout {
       unmarkedLaunches: unmarkedLaunches,
       arranged: arranged,
       signsMove: signsMove,
+      reviewsShown: reviewsShown,
       signStyle: signStyle,
       sendDelay: sendDelay,
       actionLog: actionLog,
@@ -220,6 +222,7 @@ final class WindowLayout {
     required this.unmarkedLaunches,
     required this.arranged,
     required this.signsMove,
+    required this.reviewsShown,
     required this.signStyle,
     required this.sendDelay,
     required this.actionLog,
@@ -407,6 +410,10 @@ final class WindowLayout {
   /// turns it off (his word of 2026-10-24). Like the widths it is not
   /// arranging.
   final bool signsMove;
+
+  /// Whether a link to a merge or pull request in a task's fields says how the
+  /// request is (task 645). Off, no site is asked of one.
+  final bool reviewsShown;
 
   /// Whether the signs of a session's states are drawn as robots or as cups:
   /// «View → Signs». Robots until the owner chooses; like the widths it is
@@ -1148,6 +1155,9 @@ final class WindowLayout {
   );
 
   WindowLayout withSignsMove(bool signsMove) => copyWith(signsMove: signsMove);
+
+  /// The same layout with the states of merge and pull requests shown or not.
+  WindowLayout withReviewsShown(bool shown) => copyWith(reviewsShown: shown);
 
   WindowLayout withHistoryDrawer(HistoryDrawerPlace drawer) =>
       drawer == historyDrawer ? this : copyWith(historyDrawer: drawer);
@@ -2451,6 +2461,7 @@ final class WindowLayout {
     List<String>? unmarkedLaunches,
     bool? arranged,
     bool? signsMove,
+    bool? reviewsShown,
     SignStyle? signStyle,
     Duration? sendDelay,
     bool? actionLog,
@@ -2511,6 +2522,7 @@ final class WindowLayout {
       unmarkedLaunches: unmarkedLaunches ?? this.unmarkedLaunches,
       arranged: arranged ?? this.arranged,
       signsMove: signsMove ?? this.signsMove,
+      reviewsShown: reviewsShown ?? this.reviewsShown,
       signStyle: signStyle ?? this.signStyle,
       sendDelay: sendDelay ?? this.sendDelay,
       actionLog: actionLog ?? this.actionLog,
@@ -2583,6 +2595,7 @@ final class WindowLayout {
     if (unmarkedLaunches.isNotEmpty) 'unmarked_launches': unmarkedLaunches,
     'arranged': arranged,
     'signs_move': signsMove,
+    'reviews_shown': reviewsShown,
     'sign_style': signStyle.name,
     'send_delay_ms': sendDelay.inMilliseconds,
     'action_log': actionLog,
@@ -2960,6 +2973,7 @@ final class WindowLayout {
       arranged: value['arranged'] == true,
       // A layout of before the item moves them.
       signsMove: value['signs_move'] != false,
+      reviewsShown: value['reviews_shown'] != false,
       // A layout of before the choice, or of a word this build lacks, reads as
       // robots.
       signStyle:

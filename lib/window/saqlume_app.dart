@@ -13,8 +13,10 @@ import '../launch/limits_poller.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../project/git_presence.dart';
 import '../project/git_watch.dart';
+import '../project/review_states.dart';
 import '../project/saqlume_folder.dart';
 import '../project/watched_file.dart';
+import '../tracker/review_mark.dart' show ReviewsHost;
 import '../tracker/tracker_saving.dart';
 import 'agent_versions.dart';
 import 'saqlume_window.dart';
@@ -46,6 +48,7 @@ class SaqlumeApp extends StatelessWidget {
     this.agentVersions,
     this.trackerSaving,
     this.limits,
+    this.reviews,
   });
 
   final AppController controller;
@@ -81,6 +84,10 @@ class SaqlumeApp extends StatelessWidget {
 
   /// See [SaqlumeWindow.limits].
   final LimitsPoller? limits;
+
+  /// The states of the merge and pull requests the tracker links to; none in
+  /// the tests, whose links have no sign.
+  final ReviewStates? reviews;
 
   /// What to paint in until the helper has said which theme the owner chose.
   final AppTheme? initialTheme;
@@ -118,27 +125,45 @@ class SaqlumeApp extends StatelessWidget {
     darkTheme: dashboardDarkTheme,
     values: window.values,
     home: _moving(
-      SaqlumeWindow(
-        controller: controller,
-        window: window,
-        consoles: consoles,
-        links: links,
-        bottoms: bottoms,
-        shownProject: shownProject,
-        watchedFiles: watchedFiles,
-        untrack: untrack,
-        watchGit: watchGit,
-        watchRepository: watchRepository,
-        launches: launches,
-        chooseFolder: chooseFolder,
-        trackerSaving: trackerSaving,
-        limits: limits,
-        builtAt: builtAt,
-        showBuildMoments: showBuildMoments,
-        agentVersions: agentVersions,
+      _reviewed(
+        SaqlumeWindow(
+          controller: controller,
+          window: window,
+          consoles: consoles,
+          links: links,
+          bottoms: bottoms,
+          shownProject: shownProject,
+          watchedFiles: watchedFiles,
+          untrack: untrack,
+          watchGit: watchGit,
+          watchRepository: watchRepository,
+          launches: launches,
+          chooseFolder: chooseFolder,
+          trackerSaving: trackerSaving,
+          limits: limits,
+          reviews: reviews,
+          builtAt: builtAt,
+          showBuildMoments: showBuildMoments,
+          agentVersions: agentVersions,
+        ),
       ),
     ),
   );
+
+  /// [child] under the states of the requests its links name, while the owner
+  /// has them shown (`reviews.show`).
+  Widget _reviewed(Widget child) => switch (reviews) {
+    final states? => ListenableBuilder(
+      listenable: window,
+      builder: (context, child) => ReviewsHost(
+        states: states,
+        shown: window.layout.reviewsShown,
+        child: child!,
+      ),
+      child: child,
+    ),
+    null => child,
+  };
 
   /// The window's own widget stays where it is when the owner switches: only
   /// the [SignStyleScope] and [SignMotion] above it are rebuilt, or the

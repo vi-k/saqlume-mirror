@@ -67,6 +67,28 @@ final class RoutineEventTests: XCTestCase {
         XCTAssertFalse(try rule("on low_power_mode:began").get().isMoreOften(than: 300))
     }
 
+    /// The window may choose every event with every moment: what it sends is
+    /// read (review of task 383, finding 6).
+    func testARuleOnEverythingIsReadFromTheWindow() throws {
+        let rule = "on " + RoutineEventKind.all.map { kind in
+            kind.name + ":" + kind.moments.map(\.rawValue).joined(separator: ",")
+        }.joined(separator: " ") + " apart 12h"
+        XCTAssertGreaterThan(rule.utf8.count, 256)
+        XCTAssertNoThrow(try RoutineRule.parse(rule, zone: nil).get())
+        XCTAssertNoThrow(
+            try HelperRouteRequest.decode(
+                kind: .trackerChange,
+                payload: [
+                    "project": .string("/Users/owner/dev/app"),
+                    "change": .object([
+                        "kind": .string("routine"), "routine": .string("mail"), "action": .string("settings"),
+                        "settings": .object([
+                            "rule": .string(rule), "runner": .string("command"), "command": .string("tool/mail.sh"),
+                        ]),
+                    ]),
+                ]))
+    }
+
     func testWaitsForItsMomentsAlone() throws {
         let events = try XCTUnwrap(try rule("on low_power_mode:ended").get().events)
         func event(_ kind: String, _ moment: RoutineMoment) -> RoutineEvent {

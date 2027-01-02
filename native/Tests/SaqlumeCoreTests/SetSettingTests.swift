@@ -310,9 +310,9 @@ final class SetSettingTests: XCTestCase {
         let size = try JSONEncoder().encode(JSONValue.object(read.payload)).count
         XCTAssertLessThan(size, 8 * 1_024)
         // Every session that looks for a setting reads it: 57 more made it no
-        // longer (task 564), and the new ones of tasks 565, 648
-        // and 665 took a line each.
-        XCTAssertLessThanOrEqual(try JSONEncoder().encode(JSONValue.object(groups)).count, 7_700)
+        // longer (task 564), and the new ones of tasks 565, 648,
+        // 665 and 645 took a line each.
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(JSONValue.object(groups)).count, 7_800)
     }
 
     func testAGroupIsListedWholeWhenItIsNamed() async throws {

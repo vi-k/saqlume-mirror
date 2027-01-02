@@ -269,6 +269,10 @@ final class WindowController extends ChangeNotifier {
     _layout.withSignsMove(!_layout.signsMove),
   );
 
+  /// Whether links to merge and pull requests say how those are (task 645).
+  void setReviewsShown(bool shown) =>
+      _press(WindowSetting.reviewsShown, _layout.withReviewsShown(shown));
+
   void setSignStyle(SignStyle style) =>
       _press(WindowSetting.signStyle, _layout.withSignStyle(style));
 

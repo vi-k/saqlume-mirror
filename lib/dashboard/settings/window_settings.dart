@@ -259,6 +259,26 @@ class SendDelayChoice extends StatelessWidget {
   }
 }
 
+/// Whether links to merge and pull requests in the tracker say how those are
+/// (task 645): the window's own, for it is the window that asks the sites.
+class ReviewsShownSwitch extends StatelessWidget {
+  const ReviewsShownSwitch({super.key, required this.window});
+
+  final WindowController window;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: window,
+    builder: (context, _) => DesktopSwitch(
+      key: const Key('setting-reviews-shown'),
+      value: window.layout.reviewsShown,
+      act: (on) =>
+          Act(OwnerAction.settingChange, what: ActOf.reviewsShown, on: on),
+      onChanged: window.setReviewsShown,
+    ),
+  );
+}
+
 /// Whether the window writes down the owner's actions (`ActionLog`): the
 /// switch of its own card, kept in the window's layout, whose journal it is.
 class ActionLogSwitch extends StatelessWidget {

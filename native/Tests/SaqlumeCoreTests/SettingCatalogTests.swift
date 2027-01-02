@@ -29,7 +29,7 @@ final class SettingCatalogTests: XCTestCase {
         XCTAssertEqual(
             SettingCatalog.all.filter { $0.lock != .none }.map(\.key),
             ["agents.defer_tasks", "agents.run_commands", "agents.take_pictures", "agents.watch", "consent.arm_delay"])
-        XCTAssertEqual(SettingCatalog.all.count, 188)
+        XCTAssertEqual(SettingCatalog.all.count, 189)
     }
 
     /// A rule without its words would be found by nobody, and words without

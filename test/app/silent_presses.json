@@ -169,6 +169,9 @@
   "lib/shared/waiting_pictures.dart": [
     "PlainPress.onPressed: onTap"
   ],
+  "lib/tracker/review_mark.dart": [
+    "GestureDetector.onTap: onTap"
+  ],
   "lib/tracker/tracker_analytics_charts.dart": [
     "InkWell.onTap: openTask == null ? null : () => openTask(number)"
   ],

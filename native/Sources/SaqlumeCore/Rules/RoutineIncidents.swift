@@ -10,9 +10,15 @@ import Foundation
 final class RoutineIncidents {
     private let engine: RuleEngine
     private var lastTime: TimeInterval = 0
+    /// Who is open and in which group, as [memory] had it last.
+    private var members: Set<[String]> = []
+    /// The sources closed for nobody watches them any more: whether they are
+    /// over nobody knows.
+    private var unwatched: Set<String> = []
 
     init(rules: [RuleDefinition] = DefaultRules.all, remembering memory: RuleMemory = RuleMemory()) {
         engine = RuleEngine(rules: rules, remembering: memory)
+        members = Self.members(of: self.memory)
     }
 
     /// What [input] began, made worse and ended; [changed] is whether
@@ -21,9 +27,24 @@ final class RoutineIncidents {
         lastTime = max(lastTime, input.monotonicTime ?? lastTime)
         let evaluation = engine.prepare(input: input, monotonicTime: lastTime)
         engine.commit(evaluation)
+        for transition in evaluation.transitions
+        where transition.kind == .recovered && Self.isSilenced(transition.ruleID, under: input) {
+            unwatched.insert(Self.source(of: transition))
+        }
+        // One that joined or left a group is an update of it, and a restart
+        // that does not know of it ends the group or begins it again.
+        let before = members
+        members = Self.members(of: memory)
         return (
             evaluation.transitions.compactMap { Self.event(of: $0, under: input) },
-            evaluation.transitions.contains { $0.kind != .updated })
+            members != before || evaluation.transitions.contains { $0.kind != .updated })
+    }
+
+    private static func members(of memory: RuleMemory) -> Set<[String]> {
+        Set(memory.targets.map { [$0.rule, $0.target] })
+            .union(memory.groups.flatMap { group in
+                group.members.map { [group.rule, group.target, $0.targetIdentity] }
+            })
     }
 
     /// What to remember over a restart. What only happens is not in it: it
@@ -50,6 +71,15 @@ final class RoutineIncidents {
                 + memory.groups.map {
                     Self.source(RuleStateKey(ruleID: $0.rule, targetIdentity: $0.target), $0.openedAt)
                 })
+    }
+
+    /// The sources not known to be over: those that stand, and those nobody
+    /// has watched since.
+    var notOver: Set<String> { standing.union(unwatched) }
+
+    private static func source(of transition: RuleTransition) -> String {
+        source(
+            RuleStateKey(ruleID: transition.ruleID, targetIdentity: transition.targetIdentity), transition.openedAt)
     }
 
     private static func source(_ key: RuleStateKey, _ openedAt: Date) -> String {
@@ -85,10 +115,9 @@ final class RoutineIncidents {
         if moment != .began, moment != .happened, let opened = incident.openedReason {
             data["opened"] = JSONValue(of: opened)
         }
-        let key = RuleStateKey(ruleID: transition.ruleID, targetIdentity: transition.targetIdentity)
         return RoutineEvent(
             id: UUID().uuidString.lowercased(), kind: kind.name, moment: moment, at: transition.occurredAt,
-            source: source(key, transition.openedAt), data: data)
+            source: source(of: transition), data: data)
     }
 
     /// Whether the rule is off as [input] has it: by its sensitivity, or with

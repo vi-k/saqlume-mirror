@@ -511,6 +511,7 @@ Widget? _cardFields(
           child: TrackerFieldLine(
             textKey: ValueKey('tracker-card-field-${field.key}'),
             onAddress: onAddress,
+            closed: item.closed != null,
             style: body,
             spans: (linked) => [
               TextSpan(

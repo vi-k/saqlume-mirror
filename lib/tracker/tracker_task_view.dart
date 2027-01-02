@@ -5333,6 +5333,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             constraints: BoxConstraints(maxWidth: room.maxWidth * _fieldsShare),
             child: TrackerFieldLinks(
               onAddress: _openAddress,
+              closed: item.closed != null,
               builder: (linked) => CutLine(
                 TextSpan(children: heldFields(fields, linked)),
                 textKey: const ValueKey('tracker-heading-fields'),
@@ -5926,6 +5927,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
                   )
                 : null,
             onAddress: _openAddress,
+            closed: item.closed != null,
           ),
     ];
     if (shown.isEmpty) return null;
@@ -6354,6 +6356,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
             alignment: Alignment.centerLeft,
             child: TrackerFieldLinks(
               onAddress: _openAddress,
+              closed: epic.closed != null,
               builder: (linked) => Text.rich(
                 TextSpan(
                   children: [
