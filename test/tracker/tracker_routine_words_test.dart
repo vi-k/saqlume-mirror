@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:saqlume/core/model/load_pause.dart';
+import 'package:saqlume/core/model/routine_event.dart';
 import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/tracker/tracker_offers.dart'
@@ -177,6 +178,7 @@ void main() {
       'agent limit',
       'turn failed',
       'bad result',
+      'event loop',
     ]) {
       for (final language in [words, ru]) {
         final said = routineWhyWords(language, why);
@@ -210,6 +212,179 @@ void main() {
       routineRunOutcomeWords(words, failed('timeout')),
       'failed: the time limit ran out',
     );
+  });
+
+  group('a routine on events (task 383)', () {
+    final ru = lookupAppLocalizations(const Locale('ru'));
+    RoutineTaskSummary task({
+      String rule = 'on low_disk_space:began low_power_mode:began,ended',
+      DateTime? next,
+      Map<String, RoutineDeafness> deaf = const {},
+      String? notWritten,
+    }) => RoutineTaskSummary(
+      project: '/p',
+      key: 'saving',
+      title: 'Saving',
+      status: RoutineStatus.open,
+      runner: RoutineRunner.command,
+      rule: rule,
+      next: next,
+      deaf: deaf,
+      notWritten: notWritten,
+    );
+
+    test('its rule is its events with their moments, and its next time the '
+        'end of the least between its runs', () {
+      expect(
+        routineRuleWords(ru, 'on low_power_mode:began,ended apart 1h'),
+        'Режим энергосбережения: началось, кончилось',
+      );
+      expect(
+        routineRuleLine(ru, task(), now: at),
+        'Диск заполняется: началось; '
+        'Режим энергосбережения: началось, кончилось',
+      );
+      final till = at.add(const Duration(minutes: 5));
+      expect(
+        routineRuleLine(ru, task(next: till), now: at),
+        endsWith(' · ${routineNextWords(ru, till, now: at)}'),
+      );
+      // A build to come may know more events.
+      expect(routineRuleWords(ru, 'on rain:began'), 'on rain:began');
+    });
+
+    test('its run names what happened, and how many more did', () {
+      RoutineRunLine run(List<RoutineMoment> moments, {int more = 0}) =>
+          RoutineRunLine(
+            id: 'saving-2',
+            started: at,
+            ended: at,
+            outcome: RoutineOutcome.nothing,
+            by: RoutineTrigger.event,
+            events: [
+              for (final moment in moments)
+                RoutineRunEvent('low_power_mode', moment, at),
+            ],
+            eventsMore: more,
+          );
+      const began = RoutineMoment.began;
+      const ended = RoutineMoment.ended;
+      expect(routineRunEventsWords(ru, run(const [])), isNull);
+      expect(
+        routineRunEventsWords(ru, run(const [began])),
+        'Режим энергосбережения: началось',
+      );
+      expect(
+        routineRunEventsWords(ru, run(const [began, ended], more: 1)),
+        'Режим энергосбережения: началось и ещё 2',
+      );
+      expect(
+        routineRunEventsWords(words, run(const [began, ended])),
+        'Low Power Mode: began and 1 more',
+      );
+    });
+
+    test('one paused since its runs went round says so, no condition met', () {
+      final line = ended(RoutineOutcome.stopped, why: routineEventLoop);
+      expect(
+        routineOutcomeWords(words, line),
+        'paused: its runs kept setting each other off',
+      );
+      expect(
+        routineRunOutcomeWords(ru, line),
+        'на паузе: запуски вызывали друг друга по кругу',
+      );
+    });
+
+    test('what keeps it from running is said, bad when nothing will run', () {
+      expect(routineTroubles(ru, task()), isEmpty);
+      expect(
+        routineTroubles(
+          ru,
+          task(deaf: const {'low_disk_space': RoutineDeafness.off}),
+        ),
+        [
+          (
+            text: 'Не придёт, выключено в настройках: Диск заполняется',
+            bad: false,
+          ),
+        ],
+      );
+      expect(
+        routineTroubles(
+          ru,
+          task(
+            deaf: const {
+              'low_disk_space': RoutineDeafness.off,
+              'low_power_mode': RoutineDeafness.notHere,
+            },
+          ),
+        ),
+        [
+          (
+            text: 'Не придёт, выключено в настройках: Диск заполняется',
+            bad: true,
+          ),
+          (
+            text: 'На этом компьютере не бывает: Режим энергосбережения',
+            bad: true,
+          ),
+        ],
+      );
+      expect(
+        routineTroubles(
+          words,
+          task(
+            deaf: const {
+              'low_disk_space': RoutineDeafness.monitoring,
+              'low_power_mode': RoutineDeafness.monitoring,
+            },
+          ),
+        ),
+        [(text: 'No event will come: monitoring is off', bad: true)],
+      );
+      expect(
+        routineTroubles(words, task(notWritten: 'No space left on device')),
+        [
+          (
+            text:
+                'Not started, its file could not be written: '
+                'No space left on device',
+            bad: true,
+          ),
+        ],
+      );
+    });
+
+    test('every event of the helper\'s has a name, and every refusal of a '
+        'rule on them its words', () {
+      for (final language in [words, ru]) {
+        for (final MapEntry(key: kind, value: moments)
+            in routineEventKinds.entries) {
+          expect(routineEventName(language, kind), isNot(kind), reason: kind);
+          for (final moment in moments) {
+            expect(
+              language.trackerRoutineMoment(moment.name),
+              isNot('?'),
+              reason: moment.name,
+            );
+          }
+        }
+        final other = language.trackerRoutineRefused('no such code', 5);
+        for (final code in [
+          'routine_rule_no_event',
+          'routine_rule_unknown_event',
+          'routine_rule_bad_moment',
+        ]) {
+          expect(trackerRoutineRefusals, contains(code));
+          expect(
+            language.trackerRoutineRefused(code, 5),
+            isNot(other),
+            reason: code,
+          );
+        }
+      }
+    });
   });
 
   test('a rule of one unit says it without the one (the trial of task 84)', () {

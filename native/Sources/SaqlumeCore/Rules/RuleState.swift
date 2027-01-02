@@ -39,6 +39,42 @@ struct RuleState: Equatable, Sendable {
     /// minutes apart across a sleep.
     var heldSince: Date?
     var continuityToken: String?
+    /// Taken from before a restart (`RuleMemory`) and seen by no reading since:
+    /// its first `clear` is not believed at once.
+    var isRestored = false
+}
+
+/// The incidents an engine has open, as it keeps them over a restart of the
+/// helper (task 383). A wait not served out is not here, nor a moment of the
+/// monotonic clock, which a restart of the Mac starts over.
+struct RuleMemory: Codable, Equatable, Sendable {
+    struct Target: Codable, Equatable, Sendable {
+        let rule: String
+        let target: String
+        let openedAt: Date
+        let severity: RuleSeverity
+        var reason: RuleReason? = nil
+        var openedReason: RuleReason? = nil
+        var measurements: [RuleMeasurement] = []
+        var openedMeasurements: [RuleMeasurement] = []
+        var heldSince: Date? = nil
+        var continuityToken: String? = nil
+    }
+
+    struct Group: Codable, Equatable, Sendable {
+        let rule: String
+        let group: String
+        let target: String
+        let openedAt: Date
+        let severity: RuleSeverity
+        var openedReason: RuleReason? = nil
+        var openedMeasurements: [RuleMeasurement] = []
+        var heldSince: Date? = nil
+        let members: [RuleTransition]
+    }
+
+    var targets: [Target] = []
+    var groups: [Group] = []
 }
 
 /// One incident that several targets of a rule share (`RuleIncidentFold`).

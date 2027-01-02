@@ -8,7 +8,8 @@ import Foundation
 /// A session's question to the owner, as its note in the feed asks it:
 /// `question <number> by <by>: <title>`, an `option:` line for each answer
 /// offered, `recommend: <option>[: <reason>]`, `verdict: <words>` when a
-/// judge judged it (task 266), a blank line and the text.
+/// judge judged it (task 266), `title from:` and `title to:` of a proposal to
+/// rename the item (task 669), a blank line and the text.
 /// Whether it may go unanswered is the header's word while it is open
 /// (`TrackerOfferState.may`), not the note's.
 struct TrackerQuestion: Equatable, Sendable {
@@ -26,9 +27,26 @@ struct TrackerQuestion: Equatable, Sendable {
     /// What the judge found of it, one line (task 266): then `recommended`
     /// is the judge's.
     var verdict: String? = nil
+    /// The titles of a proposal to rename the item (task 669).
+    var retitle: TrackerRetitle? = nil
 
     static let mostOptions = 6
     static let longestOption = 100
+}
+
+/// A change of an item's title, from one to the other (task 669).
+struct TrackerRetitle: Equatable, Sendable {
+    let from: String
+    let to: String
+}
+
+/// Whose word renamed an item, as the note of it says (task 669): the
+/// session's own with its reason, the owner's words it quotes, or the owner's
+/// press on question `proposal`.
+enum TrackerRenamer: Equatable, Sendable {
+    case session(String, reason: String)
+    case onWord(by: String, quote: String)
+    case owner(proposal: Int)
 }
 
 /// How a question ended, as its note in the feed says it.
@@ -54,11 +72,14 @@ enum TrackerQuestionEnd: Equatable, Sendable {
 }
 
 /// Why a question nobody answered is no longer asked: the owner accepted
-/// the stage (its key), closed the item, or deleted the question.
+/// the stage (its key), closed the item, or deleted the question; a proposal
+/// of a title, also when the title changed or another was proposed (task 669).
 enum TrackerQuestionLapse: Equatable, Sendable {
     case accepted(stage: String)
     case closed
     case deleted
+    case retitled
+    case replaced
 }
 
 struct TrackerQuestionOutcome: Equatable, Sendable {
@@ -74,7 +95,7 @@ extension TrackerOfferState {
     var isQuestion: Bool {
         switch self {
         case .open, .task, .fix, .drop, .edit, .accepted, .rejected, .replaced: false
-        case .ask, .may, .answered, .withdrawn, .lapsed: true
+        case .ask, .may, .title, .answered, .withdrawn, .lapsed: true
         }
     }
 
@@ -83,12 +104,12 @@ extension TrackerOfferState {
     var isEdit: Bool {
         switch self {
         case .edit, .accepted, .rejected, .replaced: true
-        case .open, .task, .fix, .drop, .ask, .may, .answered, .withdrawn, .lapsed: false
+        case .open, .task, .fix, .drop, .ask, .may, .title, .answered, .withdrawn, .lapsed: false
         }
     }
 
     /// Whether it still waits for the owner.
-    var isOpen: Bool { self == .open || self == .ask || self == .may }
+    var isOpen: Bool { self == .open || self == .ask || self == .may || self == .title }
 }
 
 extension TrackerDocument {
@@ -99,6 +120,10 @@ extension TrackerDocument {
     /// The numbers of the open questions the owner may leave unanswered:
     /// they keep nothing, and the next acceptance takes them away.
     var optionalQuestions: [Int] { offers.filter { $0.value == .may }.keys.sorted() }
+
+    /// The numbers of the open proposals of a title (task 669): they keep
+    /// nothing, and only a close or another title takes them away.
+    var titleProposals: [Int] { offers.filter { $0.value == .title }.keys.sorted() }
 }
 
 extension TrackerFormat {
@@ -113,6 +138,9 @@ extension TrackerFormat {
             note += reason.isEmpty ? "\n" : ": \(reason)\n"
         }
         if let verdict = question.verdict.map(line), !verdict.isEmpty { note += "\(questionVerdictPrefix)\(verdict)\n" }
+        if let retitle = question.retitle {
+            note += "\(titleFromPrefix)\(line(retitle.from))\n\(titleToPrefix)\(line(retitle.to))\n"
+        }
         return note + "\n" + question.text.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
     }
 
@@ -150,10 +178,18 @@ extension TrackerFormat {
             if !said.isEmpty { verdict = said }
             lines.removeFirst()
         }
+        var retitle: TrackerRetitle?
+        if lines.count > 1, lines[0].hasPrefix(titleFromPrefix), lines[1].hasPrefix(titleToPrefix) {
+            retitle = TrackerRetitle(
+                from: String(lines[0].dropFirst(titleFromPrefix.count)),
+                to: String(lines[1].dropFirst(titleToPrefix.count)))
+            lines.removeFirst(2)
+        }
         return TrackerQuestion(
             number: number, title: said[2],
             text: lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines),
-            by: said[1], options: options, recommended: recommended, reason: reason, verdict: verdict)
+            by: said[1], options: options, recommended: recommended, reason: reason, verdict: verdict,
+            retitle: retitle)
     }
 
     /// The item's questions in the order their notes stand in the feed,
@@ -179,6 +215,8 @@ extension TrackerFormat {
         case .lapsed(.accepted(let stage)): return "\(question) lapsed: stage \(line(stage)) accepted"
         case .lapsed(.closed): return "\(question) lapsed: closed"
         case .lapsed(.deleted): return "\(question) lapsed: deleted"
+        case .lapsed(.retitled): return "\(question) lapsed: title changed"
+        case .lapsed(.replaced): return "\(question) lapsed: another title proposed"
         }
     }
 
@@ -206,6 +244,10 @@ extension TrackerFormat {
             end = .lapsed(.closed)
         } else if said == "lapsed: deleted" {
             end = .lapsed(.deleted)
+        } else if said == "lapsed: title changed" {
+            end = .lapsed(.retitled)
+        } else if said == "lapsed: another title proposed" {
+            end = .lapsed(.replaced)
         } else if let stage = groups(lapsedPattern, said) {
             end = .lapsed(.accepted(stage: stage[0]))
         } else {
@@ -224,10 +266,26 @@ extension TrackerFormat {
         switch outcome.end {
         case .words(let words): return withoutQuotes(words)
         case .option(_, let option):
-            let title = questions(in: doc).first { $0.number == outcome.question }?.title
-            return title.map { "\($0) — \(option)" } ?? option
+            let question = questions(in: doc).first { $0.number == outcome.question }
+            // A press on a proposed title is done as it is pressed: no word
+            // of theirs for anything else (task 669).
+            if question?.retitle != nil { return nil }
+            return question.map { "\($0.title) — \(option)" } ?? option
         case .onWord, .withdrawn, .lapsed: return nil
         }
+    }
+
+    /// The note of an item renamed by a session or by a press on its proposal
+    /// (task 669): who and why, then the old title after `- ` and the new
+    /// after `+ `, as the note of an edited request has its lines.
+    static func renamedNote(_ by: TrackerRenamer, _ retitle: TrackerRetitle) -> String {
+        func name(_ by: String) -> String { line(by).replacingOccurrences(of: ": ", with: " - ") }
+        let head = switch by {
+        case .session(let by, let reason): "renamed by \(name(by)): \(line(reason))"
+        case .onWord(let by, let quote): "renamed by \(name(by)) on the owner's word: \(line(quote))"
+        case .owner(let proposal): "renamed by the owner: question \(proposal)"
+        }
+        return "\(head)\n- \(line(retitle.from))\n+ \(line(retitle.to))"
     }
 
     private static func line(_ text: String) -> String {
@@ -242,6 +300,8 @@ extension TrackerFormat {
     private static let optionPrefix = "option: "
     private static let questionRecommendPrefix = "recommend: "
     private static let questionVerdictPrefix = "verdict: "
+    private static let titleFromPrefix = "title from: "
+    private static let titleToPrefix = "title to: "
     private static let questionPattern = try! NSRegularExpression(
         pattern: #"^question ([1-9][0-9]{0,8}) by (.+?): (.*)$"#)
     private static let questionEndPattern = try! NSRegularExpression(

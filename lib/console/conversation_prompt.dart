@@ -70,12 +70,16 @@ enum _Refused {
   asks,
 
   /// The frames of its remarks could not be drawn: the picture is too large
-  /// with them, or was not written (task 647).
+  /// with them, has no room among the others, or was not written (task 647).
   tooLarge,
+  tooMany,
   unwritten;
 
-  static _Refused of(MarkRefusal refusal) =>
-      refusal == MarkRefusal.tooLarge ? tooLarge : unwritten;
+  static _Refused of(MarkRefusal refusal) => switch (refusal) {
+    MarkRefusal.tooLarge => tooLarge,
+    MarkRefusal.pictures => tooMany,
+    _ => unwritten,
+  };
 }
 
 /// All the owner sent [session] and it has not got yet, back where it was
@@ -493,6 +497,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
 
   /// A picture could not be written to the disk.
   var _unwritten = false;
+
+  /// Return was pressed, and a remark is on its way into the draft.
+  var _waits = false;
 
   /// [draft]'s value for the field, its pictures taken as the field's.
   TextEditingValue _took(PromptDraft? draft) {
@@ -1170,8 +1177,22 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
   ///
   /// Sent while the frames of its remarks are not drawn as the words say, it
   /// waits for that in the book, its words and session its own by then: the
-  /// field is one for all the sessions. Not drawn, it comes back too.
+  /// field is one for all the sessions. Not drawn, it comes back too. A
+  /// remark still on its way into the draft is waited for, and goes too.
   void _send() {
+    if (_waits) return;
+    final kept = _keptBy;
+    if (_marks?.coming(kept) case final coming?) {
+      _waits = true;
+      unawaited(
+        coming.then((_) {
+          _waits = false;
+          // Another session's field by now: the words wait in their draft.
+          if (mounted && _keptBy == kept) _send();
+        }),
+      );
+      return;
+    }
     final text = _text.text.trim();
     final images = _images;
     if (text.isEmpty && images.isEmpty) return;
@@ -1512,6 +1533,9 @@ final class _ConversationPromptState extends State<ConversationPrompt> {
                 _Refused.session => words.conversationPromptRefused,
                 _Refused.asks => words.conversationPromptAsks,
                 _Refused.tooLarge => words.conversationPromptImageTooLarge,
+                _Refused.tooMany => words.conversationPromptTooManyPictures(
+                  promptMostPictures,
+                ),
                 _Refused.unwritten => words.pictureUnwritten,
               },
               key: const ValueKey('conversation-prompt-refused'),

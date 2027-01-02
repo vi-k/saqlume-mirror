@@ -107,5 +107,44 @@
     "command_changed": false,
     "edits_open": 0,
     "once": true
+  },
+  {
+    "project": "/Users/owner/dev/app",
+    "key": "power-saving",
+    "title": "Put the builds off",
+    "status": "open",
+    "rule": "on lid_hold_ending:began low_power_mode:began,ended",
+    "next": "2026-12-14T09:10:00+05:00",
+    "runner": "command",
+    "last": {
+      "id": "power-saving-2",
+      "started": "2026-12-14T08:40:00+05:00",
+      "ended": "2026-12-14T08:40:05+05:00",
+      "by": "event",
+      "outcome": "nothing",
+      "report": "",
+      "log": "power-saving-2",
+      "announced": false,
+      "events": [
+        {
+          "kind": "low_power_mode",
+          "moment": "began",
+          "at": "2026-12-14T08:39:55+05:00"
+        },
+        {
+          "kind": "low_power_mode",
+          "moment": "ended",
+          "at": "2026-12-14T08:39:58+05:00"
+        }
+      ],
+      "events_more": 3
+    },
+    "unannounced_others": 0,
+    "command_changed": false,
+    "edits_open": 0,
+    "deaf": {
+      "lid_hold_ending": "not_here"
+    },
+    "not_written": "No space left on device"
   }
 ]

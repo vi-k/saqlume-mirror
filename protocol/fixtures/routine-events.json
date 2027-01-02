@@ -1,0 +1,24 @@
+{
+  "comment": "Every kind of event a routine may wait for (`on <kind>:<moment>`), with the moments it has, in the order the window offers them. Swift holds RoutineEventKind to this list, the window holds its own. The kinds of incidents are the rules of rules.json. A name here stands in routines and scripts: it is not renamed.",
+  "kinds": [
+    {"kind": "low_disk_space", "moments": ["began", "worse", "ended"]},
+    {"kind": "low_power_mode", "moments": ["began", "ended"]},
+    {"kind": "battery_low", "moments": ["began", "worse", "ended"]},
+    {"kind": "limit_low", "moments": ["began", "worse", "ended"]},
+    {"kind": "memory_pressure", "moments": ["began", "worse", "ended"]},
+    {"kind": "swap_growth", "moments": ["began", "worse", "ended"]},
+    {"kind": "thermal_pressure", "moments": ["began", "worse", "ended"]},
+    {"kind": "host_cpu_sustained", "moments": ["began", "ended"]},
+    {"kind": "network_gone", "moments": ["began", "ended"]},
+    {"kind": "forgotten_descendant", "moments": ["began", "ended"]},
+    {"kind": "stuck_process", "moments": ["began", "ended"]},
+    {"kind": "suspected_agent_loop", "moments": ["began", "ended"]},
+    {"kind": "identical_descendants", "moments": ["began", "ended"]},
+    {"kind": "process_burst", "moments": ["began", "ended"]},
+    {"kind": "pty_pool_low", "moments": ["began", "worse", "ended"]},
+    {"kind": "lid_hold_ending", "moments": ["began", "worse", "ended"]},
+    {"kind": "lid_hold_at_risk", "moments": ["happened"]},
+    {"kind": "lid_hold_broken", "moments": ["happened"]},
+    {"kind": "helper_stalled", "moments": ["happened"]}
+  ]
+}

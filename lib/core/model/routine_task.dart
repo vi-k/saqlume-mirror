@@ -3,9 +3,10 @@
 /// helper keeps the schedule; the window draws what the helper says of it.
 library;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 
 import 'load_pause.dart';
+import 'routine_event.dart';
 import 'window_values.dart';
 
 /// Where a periodic task stands, as its header says it.
@@ -67,13 +68,17 @@ enum RoutineKind {
   /// Its moment, once: `once 2026-12-20 09:00` (task 393).
   once,
 
+  /// Something that happened: `on low_power_mode:began` (task 383).
+  event,
+
   /// Its rule, again and again; a rule this build cannot read among them.
   periodic;
 
   static RoutineKind of(String? rule) {
     final text = rule?.trim() ?? '';
     if (text == routineManualRule) return manual;
-    return text.startsWith('once ') ? once : periodic;
+    if (text.startsWith('once ')) return once;
+    return text.startsWith('on ') ? event : periodic;
   }
 }
 
@@ -159,15 +164,23 @@ enum RoutineTrigger {
   schedule,
   owner,
   trigger,
-  catchUp;
+  catchUp,
+
+  /// Something that happened (task 383).
+  event;
 
   static RoutineTrigger fromWire(Object? value) => switch (value) {
     'owner' => owner,
     'trigger' => trigger,
     'catch_up' => catchUp,
+    'event' => event,
     _ => schedule,
   };
 }
+
+/// Why a routine on events was paused: each run brought on the next (task
+/// 383), as its history's line writes it.
+const routineEventLoop = 'event loop';
 
 /// A line of a periodic task's history (`runs.jsonl`): one run's end, or
 /// the times missed.
@@ -188,6 +201,8 @@ final class RoutineRunLine {
     this.announced = false,
     this.interrupted,
     this.inTerminal = false,
+    this.events = const [],
+    this.eventsMore = 0,
   });
 
   /// One the helper wrote, or null for a line this build cannot read.
@@ -225,6 +240,11 @@ final class RoutineRunLine {
         announced: json['announced'] == true,
         interrupted: (json['interrupted'] as num?)?.toInt(),
         inTerminal: json['place'] == 'terminal',
+        events: [
+          if (json['events'] case final List<Object?> events)
+            for (final event in events) ?RoutineRunEvent.tryFromJson(event),
+        ],
+        eventsMore: (json['events_more'] as num?)?.toInt() ?? 0,
       );
     }
     return null;
@@ -270,6 +290,11 @@ final class RoutineRunLine {
   /// (task 522).
   final bool inTerminal;
 
+  /// What happened that the run was told of, the first first, and how many
+  /// more the line has no room for (task 383).
+  final List<RoutineRunEvent> events;
+  final int eventsMore;
+
   /// All it says: every snapshot reads it anew, and the same line is equal.
   List<Object?> get _said => [
     id,
@@ -287,11 +312,15 @@ final class RoutineRunLine {
     announced,
     interrupted,
     inTerminal,
+    Object.hashAll(events),
+    eventsMore,
   ];
 
   @override
   bool operator ==(Object other) =>
-      other is RoutineRunLine && listEquals(other._said, _said);
+      other is RoutineRunLine &&
+      listEquals(other._said, _said) &&
+      listEquals(other.events, events);
 
   @override
   int get hashCode => Object.hashAll(_said);
@@ -482,6 +511,8 @@ final class RoutineTaskSummary {
     this.once = false,
     this.manual = false,
     this.inTerminal = false,
+    this.deaf = const {},
+    this.notWritten,
   });
 
   /// One the helper wrote, or null for an entry this build cannot read.
@@ -529,6 +560,12 @@ final class RoutineTaskSummary {
         once: json['once'] == true,
         manual: json['manual'] == true,
         inTerminal: RoutinePlace.fromWire(json['place']).inTerminal,
+        deaf: {
+          if (json['deaf'] case final Map<String, Object?> deaf)
+            for (final MapEntry(key: kind, value: why) in deaf.entries)
+              kind: ?RoutineDeafness.fromWire(why),
+        },
+        notWritten: text('not_written'),
       );
     }
     return null;
@@ -563,6 +600,8 @@ final class RoutineTaskSummary {
     once: once,
     manual: manual,
     inTerminal: inTerminal,
+    deaf: deaf,
+    notWritten: notWritten,
   );
 
   final String project;
@@ -637,6 +676,14 @@ final class RoutineTaskSummary {
   /// Its command runs in a terminal of the window's (task 522).
   final bool inTerminal;
 
+  /// The kinds of its events that never come as things stand, and why (task
+  /// 383).
+  final Map<String, RoutineDeafness> deaf;
+
+  /// Why the beginning of its run did not go into its file, so that nothing
+  /// was started; none when it did (task 383).
+  final String? notWritten;
+
   /// All it says: every snapshot reads it anew, and what shows the tasks is
   /// built only as one of them changes (#615).
   List<Object?> get _said => [
@@ -667,11 +714,14 @@ final class RoutineTaskSummary {
     once,
     manual,
     inTerminal,
+    notWritten,
   ];
 
   @override
   bool operator ==(Object other) =>
-      other is RoutineTaskSummary && listEquals(other._said, _said);
+      other is RoutineTaskSummary &&
+      listEquals(other._said, _said) &&
+      mapEquals(other.deaf, deaf);
 
   @override
   int get hashCode => Object.hashAll(_said);
@@ -681,7 +731,7 @@ final class RoutineTaskSummary {
       ? RoutineKind.manual
       : once
       ? RoutineKind.once
-      : RoutineKind.periodic;
+      : RoutineKind.of(rule);
 
   /// It runs only while the owner is away.
   bool get whenAway => when == 'away';
@@ -762,8 +812,10 @@ enum RoutineRowState {
       }
     }
     switch (task.status) {
+      // Its runs set each other off and it was paused for that: the owner is
+      // to look (task 383).
       case RoutineStatus.paused:
-        return paused;
+        return task.last?.why == routineEventLoop ? waitingForYou : paused;
       // A routine of one run stops on what the owner should see, or on a
       // failure: it waits for them (task 393).
       case RoutineStatus.stopped:

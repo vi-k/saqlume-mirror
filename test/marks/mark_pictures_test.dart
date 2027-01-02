@@ -163,6 +163,37 @@ void main() {
     );
   });
 
+  test('numbers of frames begun in one corner stand side by side', () {
+    const size = ui.Size(200, 100);
+    List<ui.Rect> boxes(List<ui.Rect> rects) {
+      final taken = <ui.Rect>[];
+      for (final rect in rects) {
+        taken.add(markNumberBox(rect, 5, size: size, unit: 20, taken: taken));
+      }
+      return taken;
+    }
+
+    // The whole of a screen and its header; then one past the right edge.
+    for (final rects in const [
+      [
+        ui.Rect.fromLTWH(1, 2, 198, 96),
+        ui.Rect.fromLTWH(4, 6, 100, 20),
+        ui.Rect.fromLTWH(1, 2, 50, 50),
+      ],
+      [ui.Rect.fromLTWH(190, 2, 9, 9), ui.Rect.fromLTWH(190, 2, 9, 50)],
+    ]) {
+      final all = boxes(rects);
+      for (final (index, box) in all.indexed) {
+        expect((ui.Offset.zero & size).intersect(box), box);
+        for (final other in all.skip(index + 1)) {
+          expect(box.overlaps(other), isFalse, reason: '$box $other');
+        }
+      }
+    }
+    // No room for any more: one over another, and it ends.
+    expect(boxes(List.filled(60, ui.Rect.zero)), hasLength(60));
+  });
+
   test('draws the frames whose line is there, each time a new file', () async {
     const first = ui.Rect.fromLTWH(20, 60, 60, 40);
     const second = ui.Rect.fromLTWH(200, 160, 60, 40);

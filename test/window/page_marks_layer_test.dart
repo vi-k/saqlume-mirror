@@ -26,6 +26,10 @@ void main() {
   late FakeMarkPlace place;
   late int dismissed;
 
+  // What the pictures of the page hold, and the paths read for it.
+  late String holds;
+  late List<List<String>> read;
+
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
@@ -33,7 +37,15 @@ void main() {
           (call) async => null,
         );
     host = FakePageHost()..view = const Size(600, 400);
-    pages = HtmlPages(host: host)..listen(open: (_) {});
+    holds = 'first';
+    read = [];
+    pages = HtmlPages(
+      host: host,
+      stamps: (paths) async {
+        read.add(paths);
+        return {for (final path in paths) path: holds};
+      },
+    )..listen(open: (_) {});
     mode = MarkMode();
     place = FakeMarkPlace();
     dismissed = 0;
@@ -233,6 +245,64 @@ void main() {
     expect(host.state!['marks'], [
       {'number': 1, 'selector': '#a', 'trace': 't1', 'part': part},
     ]);
+  });
+
+  testWidgets('the remarks sent while the page was not shown, their frames go '
+      'from it as it comes back', (tester) async {
+    place.marked = [shotOf(1, selector: '#a')];
+    await show(tester, on: false);
+    expect(host.state!['marks'], hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+    place.show(const []);
+    await show(tester, on: false);
+    expect(host.state!['marks'], isEmpty);
+    // Once: shown again, it is left alone.
+    host.ran.clear();
+    await tester.pumpWidget(const SizedBox());
+    await show(tester, on: false);
+    expect(host.ran, isEmpty);
+  });
+
+  testWidgets('a picture drawn anew under its name has no frame of the one '
+      'before', (tester) async {
+    await show(tester);
+    host.chosen(
+      tab,
+      '1',
+      part: [0, 0, 0.5, 0.5],
+      pictures: ['file:///work/my%20phone.png', 'https://a.b/c.png'],
+    );
+    await hear(tester);
+    await tester.enterText(field, 'bigger');
+    await press(tester, LogicalKeyboardKey.enter);
+    await pumpUntilDrawn(tester, () => place.given.isNotEmpty && !mode.adding);
+    expect(place.given.single.pictures, {'my phone.png': 'first'});
+
+    final mark = PlaceMark(
+      number: 1,
+      label: 'Frame 1',
+      rect: const Rect.fromLTWH(1, 2, 3, 4),
+      selector: '#pic',
+      part: const Rect.fromLTWH(0, 0, 0.5, 0.5),
+      pictures: place.given.single.pictures,
+    );
+    place.show([
+      shotOf(1).withMarks([mark]),
+    ]);
+    // At once, with nothing read again.
+    expect(host.state!['marks'], hasLength(1));
+    expect(read, [
+      ['/work/my phone.png'],
+    ]);
+
+    // Loaded anew with the same picture, then with another.
+    host.events!.marks(tab, '{"kind":"ready"}');
+    await hear(tester);
+    expect(host.state!['marks'], hasLength(1));
+    holds = 'second';
+    host.events!.marks(tab, '{"kind":"ready"}');
+    await hear(tester);
+    expect(host.state!['marks'], isEmpty);
   });
 
   testWidgets('no picture come out, the field says so and keeps the words', (

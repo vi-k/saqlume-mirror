@@ -213,6 +213,11 @@ extension LiveHelperDaemon {
         // reads carry it again, and the mark goes out with the snapshot.
         if keys.contains("app.language") { await noticeTrackerWorkflowChange(publishing: false) }
         if keys.contains("processes.rows") { await republishConsumerRows() }
+        // Which events the routines will never hear of: with the monitoring
+        // off no cycle comes round to say it (task 383).
+        if keys.contains(where: { $0 == "agents.watch" || $0.hasPrefix(SettingCatalog.incidentKey("")) }) {
+            await noteRoutineSummary()
+        }
         await publishIncidentSnapshot()
     }
 

@@ -11,11 +11,14 @@
     "routine_once_is_rule",
     "routine_once_needs_time",
     "routine_place_needs_manual_command",
+    "routine_rule_bad_moment",
     "routine_rule_bad_month_day",
+    "routine_rule_no_event",
     "routine_rule_no_zone",
     "routine_rule_past",
     "routine_rule_too_often",
     "routine_rule_unknown_day",
+    "routine_rule_unknown_event",
     "routine_rule_unknown_zone",
     "routine_rule_unreadable",
     "routine_script_needs_command",
@@ -144,6 +147,8 @@
     "tracker_stage_outcome",
     "tracker_stage_skip",
     "tracker_taken",
+    "tracker_title_changed",
+    "tracker_title_question",
     "tracker_uncommitted",
     "tracker_waiting"
   ]

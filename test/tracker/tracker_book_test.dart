@@ -3842,6 +3842,69 @@ void main() {
         expect(idsOf('tracker_events_missed'), isEmpty);
       });
 
+      // Task 669: the press is carried out by the helper; «noted: false»
+      // alone would have the window type it.
+      test('a press on a proposed title is typed to nobody', () async {
+        final console = FakeSessionInput();
+        final book = await holding(console);
+        helper.reply('tracker_change', {
+          ...listJson(
+            project,
+            revision: 2,
+            items: [itemJson(2, title: 'Pay', session: 'claude a1')],
+          ),
+          'noted': false,
+          'quiet': true,
+        });
+
+        await book.answerQuestion(
+          project,
+          const TrackerAnswerQuestion(
+            number: 2,
+            offer: 16,
+            option: 1,
+            said: 'Rename',
+          ),
+          words: en,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(console.sent, isEmpty);
+        expect(idsOf('tracker_events_missed'), isEmpty);
+      });
+
+      test("the owner's own words on a proposed title are typed with how to "
+          'give the one they ask for', () async {
+        final console = FakeSessionInput();
+        final book = await holding(console);
+        helper.reply('tracker_change', {
+          ...listJson(
+            project,
+            revision: 2,
+            items: [itemJson(2, title: 'Pay', session: 'claude a1')],
+          ),
+          'word': {'id': '0-5', 'session': 'claude a1'},
+          'retitle_from': 'Pay',
+        });
+
+        await book.answerQuestion(
+          project,
+          const TrackerAnswerQuestion(
+            number: 2,
+            offer: 16,
+            said: 'better: Cash',
+          ),
+          words: en,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(console.sent.single, contains('better: Cash'));
+        expect(
+          console.sent.single,
+          contains(en.trackerToldRetitle('task', 2, 'Pay')),
+        );
+      });
+
       test('a console gone while it asks is told to the window, and the '
           'helper leaves the note at once', () async {
         final console = FakeSessionInput(ready: false)..asksInstead = true;

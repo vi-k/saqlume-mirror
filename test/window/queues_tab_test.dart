@@ -186,6 +186,28 @@ void main() {
     await opened.consoles.conductor.releaseAll();
   });
 
+  testWidgets('guests from the Tracker, they fold as they stand there', (
+    tester,
+  ) async {
+    const queues = CompactBlockKind.queues;
+    final opened = await open(
+      tester,
+      layout: WindowLayout.initial
+          .withBlockOn(PanelTab.tracker, queues)
+          .withBlockOff(PanelTab.queues, queues),
+    );
+    expect(opened.window.layout.takesBlocks(PanelTab.tracker), isFalse);
+    expect(find.text(purpose), findsOneWidget);
+    await tester.tap(heading('landing'));
+    await tester.pumpAndSettle();
+    expect(find.text(purpose), findsNothing);
+    expect(
+      opened.window.layout.keptQueues.at(project).foldedOn(PanelTab.tracker),
+      {'landing'},
+    );
+    await opened.consoles.conductor.releaseAll();
+  });
+
   testWidgets('with no queue the runs have no height to take', (tester) async {
     final opened = await open(
       tester,

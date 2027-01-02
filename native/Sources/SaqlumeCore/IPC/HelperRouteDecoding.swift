@@ -100,7 +100,7 @@ extension HelperRouteKind {
              // An agent's writes into the owner's project: a field this build
              // cannot name is a change it would make misread.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
-             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .setFields,
+             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .setTitle, .setFields,
              .offerTask,
              .askOwner, .setQuestion, .answerComments, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
@@ -161,6 +161,8 @@ extension HelperRouteKind {
         case .addEpic, .moveTask: true
         // And edits the requests of its tasks and epics (task 155).
         case .setRequest: true
+        // And their titles (task 669).
+        case .setTitle: true
         // And sets the fields of its tasks (task 425).
         case .setFields: true
         // And offers the owner what it found beyond its task (task 167).
@@ -1227,9 +1229,10 @@ extension HelperRouteRequest {
                 guard case .task = target else { throw HelperRouteValidationError.invalidPayload }
             }
             // reason goes with review of a task: the session calls the owner
-            // on any stage (task 72); and with the two moves of a task out of
-            // the plan and back (task 665), of which a blank one is none: the
-            // desk says what the owner's setting asks.
+            // on any stage (task 72); and with the moves of a task out of
+            // the plan and back (task 665) and out of a wait (task 668), of
+            // which a blank one is none: the desk says what the owner's
+            // setting asks.
             let planMove = status == .deferred || status == .open
             let reason = try nullable(payload["reason"]) { value -> String? in
                 if planMove, case let .string(given) = value,
@@ -1243,7 +1246,8 @@ extension HelperRouteRequest {
             }
             // quote is read with waiting, and with deferred and open on a
             // task: it is deferred and put back into the plan on the owner's
-            // words it quotes (tasks 187 and 665). The tracker reads the owner's acceptance itself,
+            // words it quotes (tasks 187 and 665), and its wait lifted
+            // (task 668). The tracker reads the owner's acceptance itself,
             // and a session started before task 170 may still send one with
             // done, left unread whatever it holds (the codex review of task
             // 170).
@@ -1338,6 +1342,16 @@ extension HelperRouteRequest {
                 throw HelperRouteValidationError.invalidPayload
             }
             return .setRequest(target, text: text, reason: try requestReason(payload["reason"]))
+        case .setTitle:
+            try requireKeys(
+                payload, kind: kind, required: ["from", "title", "reason"], optional: ["task", "epic", "quote"])
+            let target = try trackerTarget(payload)
+            if case .release = target { throw HelperRouteValidationError.invalidPayload }
+            let title = TrackerTitleWish.plain(try trackerTitle(payload["title"]))
+            guard title.count <= TrackerTitleWish.longest else { throw HelperRouteValidationError.invalidPayload }
+            return .setTitle(
+                target, from: try trackerTitle(payload["from"]), title: title,
+                reason: try requestReason(payload["reason"]), quote: try nullable(payload["quote"], skipReason))
         case .setFields:
             try requireKeys(payload, kind: kind, required: ["fields"], optional: ["task", "epic", "expected"])
             return .setFields(

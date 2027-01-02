@@ -104,6 +104,7 @@ void main() {
             rect: Rect.fromLTWH(1.5, 2, 3, 4),
             selector: '#save',
             trace: 'ab12',
+            pictures: {'phone.png': 'cd34', '/a/b.png': ''},
           ),
         ],
       );

@@ -95,6 +95,7 @@ extension TrackerDesk {
         }
         let named = try gateFiles(files, of: item)
         doc.setKeys("gate_files", named)
+        lastNamedGateFiles = true
         notes.append(.gateFiles(stage: stage, files: named, by: name))
     }
 

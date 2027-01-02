@@ -210,7 +210,8 @@ enum DefaultRules {
             // when memory pressure says so — which can be minutes after the last
             // of them arrived. Dated by this, an incident says how long the trouble
             // ran; dated by its opening, it said two minutes of a five-minute one.
-            troubleSince: input.swapGrowthSince
+            troubleSince: input.swapGrowthSince,
+            isPartial: reason == .swapGrowthSlowed && !input.isSwapWindowComplete
         )]
     }
 

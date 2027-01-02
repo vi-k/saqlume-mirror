@@ -126,6 +126,7 @@ final class RoutineCommandRunner: Sendable {
             atPath: work.path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
         else { return nil }
         if let data = order.state { fileManager.createFile(atPath: work.state, contents: data) }
+        if let data = order.events { fileManager.createFile(atPath: work.events, contents: data) }
         let logPath = logs + "/\(order.id).log"
         let kept = RoutineRunOrder(
             project: order.project, owner: order.owner, title: order.title, id: order.id, shell: shell,
@@ -169,6 +170,8 @@ final class RoutineCommandRunner: Sendable {
         case let .task(number): said["TASK"] = String(number)
         }
         if let folder = order.folder { said["FOLDER"] = folder }
+        if order.events != nil { said["EVENTS"] = work.events }
+        if let event = order.event { said["EVENT"] = event }
         for (name, value) in said {
             for family in families { environment[family + name] = value }
         }
@@ -189,6 +192,7 @@ final class RoutineCommandRunner: Sendable {
             atPath: work.path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil
         else { return nil }
         if let data = order.state { FileManager.default.createFile(atPath: work.state, contents: data) }
+        if let data = order.events { FileManager.default.createFile(atPath: work.events, contents: data) }
         let kept = RoutineRunOrder(
             project: order.project, owner: order.owner, title: order.title, id: order.id, shell: shell,
             command: order.command, log: folder(project: order.project, owner: order.folderOwner) + "/\(order.id).log",
@@ -509,6 +513,11 @@ struct RoutineCommandOrder: Equatable, Sendable {
     var idle = false
     /// The wrapper the helper published, `SAQLUME_RUN_BIN`.
     var runBinary: String? = nil
+    /// What it is for, `SAQLUME_ROUTINE_EVENTS` the file of it, and the last
+    /// of it in a word, `SAQLUME_ROUTINE_EVENT` (task 383). A routine's run
+    /// is given the file always, with none in it when it is for none.
+    var events: Data? = nil
+    var event: String? = nil
     /// Variables of its own, over the helper's: a review's login (task
     /// 390).
     var environment: [String: String] = [:]

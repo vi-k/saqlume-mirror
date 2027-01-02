@@ -15,8 +15,8 @@ import 'window_controller.dart';
 import 'window_layout.dart' show WindowSide;
 
 /// What the menus of a panel call [kind]: as its block does, but for the queues
-/// of the project, which have no heading and stand here among the devices' and
-/// the other programs'.
+/// of the project, whose heading names the project and which stand here among
+/// the devices' and the other programs'.
 String panelBlockName(AppLocalizations words, CompactBlockKind kind) =>
     kind == CompactBlockKind.queues
     ? words.panelQueuesOfProject
@@ -34,7 +34,7 @@ String panelBlockName(AppLocalizations words, CompactBlockKind kind) =>
 /// A row that answers a right press itself, and a field, keep theirs: they lie
 /// deeper and win it. The heading of a block takes it and does nothing: the
 /// owner on 2027-01-02, «правая кнопка на заголовке блоков не должна открывать
-/// меню». The menu stays open from block to block, and goes with a press
+/// меню»; but for the agents', which is the title of its panel. The menu stays open from block to block, and goes with a press
 /// outside it, on the panel too, Esc, the ⋯ again or another tab.
 class PanelBlocksMenu extends StatefulWidget {
   const PanelBlocksMenu({

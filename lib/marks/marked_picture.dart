@@ -17,6 +17,7 @@ final class PlaceMark {
     this.selector,
     this.trace,
     this.part,
+    this.pictures = const {},
   });
 
   final int number;
@@ -41,6 +42,10 @@ final class PlaceMark {
   /// the whole element.
   final Rect? part;
 
+  /// The pictures that element shows, by their names from the page, and what
+  /// each held: one drawn anew under its name has another frame's place.
+  final Map<String, String> pictures;
+
   /// Whether [text] has its line: one that begins with [label], after
   /// spaces and the bracket of a link. A quoted line does not count, and
   /// «Рамка 1» is not «Рамка 12».
@@ -53,6 +58,7 @@ final class PlaceMark {
     selector: selector,
     trace: trace,
     part: part,
+    pictures: pictures,
   );
 
   Map<String, Object?> toJson() => {
@@ -63,6 +69,7 @@ final class PlaceMark {
     'trace': ?trace,
     if (part case final part?)
       'part': [part.left, part.top, part.right, part.bottom],
+    if (pictures.isNotEmpty) 'pictures': pictures,
   };
 
   static PlaceMark? fromJson(Object? json) {
@@ -105,6 +112,13 @@ final class PlaceMark {
             ),
           _ => null,
         },
+        pictures: switch (json['pictures']) {
+          final Map<String, Object?> pictures => Map.unmodifiable({
+            for (final MapEntry(:key, :value) in pictures.entries)
+              if (value is String) key: value,
+          }),
+          _ => const {},
+        },
       );
     }
     return null;
@@ -118,10 +132,19 @@ final class PlaceMark {
       other.rect == rect &&
       other.selector == selector &&
       other.trace == trace &&
-      other.part == part;
+      other.part == part &&
+      mapEquals(other.pictures, pictures);
 
   @override
-  int get hashCode => Object.hash(number, label, rect, selector, trace, part);
+  int get hashCode => Object.hash(
+    number,
+    label,
+    rect,
+    selector,
+    trace,
+    part,
+    Object.hashAllUnordered(pictures.keys),
+  );
 }
 
 /// The lines that begin with one of [labels], the label itself in group 1.

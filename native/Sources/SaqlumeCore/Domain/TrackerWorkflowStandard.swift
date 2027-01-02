@@ -16,7 +16,7 @@
 enum TrackerWorkflowStandard {
     /// The version a copy records in its first line. Raise it when the texts
     /// change in a way a copy should hear about.
-    static let version = 45
+    static let version = 47
 
     /// The standard's `workflow.md`: its first thing, the task heading with
     /// the list of types and no stages, the epic and the release.
@@ -128,12 +128,15 @@ Leaving a stage forward with set_stage, or handing it over with set_task
 review, say in outcome what was done on it, one or two sentences in the
 owner's words: the window shows it on the stage's card.
 
-You may defer a task nobody should take up now, and put a deferred one back
-into the plan, as the owner's setting lets you: deferring in the answers of
-take_task and describe_tracker says what set_task asks for it, your reason
-or the owner's words. What the owner says of a task goes before your own
-decision. Do not defer what you are stuck on: for that call the owner. Tell
-the owner which task you deferred or put back, and why.
+You may defer a task nobody should take up now, put a deferred one back into
+the plan, and lift a task's wait on others, as the owner's setting lets you:
+deferring in the answers of take_task and describe_tracker says what set_task
+asks for it, your reason or the owner's words. What the owner says of a task
+goes before your own decision. Do not defer what you are stuck on: for that
+call the owner. Lift a wait when there is nothing left to wait for, not to
+get round a task the work cannot do without, and one the owner asked for only
+on their word. Tell the owner which task you deferred, put back or let wait
+no more, and why.
 
 """#
 
@@ -151,6 +154,8 @@ judge's verdict, and hand over; in auto skip the stage and give the reason.
 Handing the gate over, name the requirements' document in files of set_task
 review; in auto, in files of set_stage stepping forward: a reviewer's brief
 takes it once the owner accepts.
+When the task has come to mean something else, propose a new title with
+set_title.
 
 ## Design {id: design, gate, optional, except: bug}
 First do what the accepted requirements named to do the moment they were
@@ -161,6 +166,8 @@ with put_file: it is for agents. The stage ends with a design the owner
 approved. When there is nothing to design: in interactive mode enter the stage,
 propose to the owner to skip it with ask_owner, optional, the reason and the
 judge's verdict, and hand over; in auto skip the stage and give the reason.
+When the task has come to mean something else, propose a new title with
+set_title.
 
 Before the gate, have the design reviewed. Commit the work, put the
 design's documents into the task with put_file and call start_review with
@@ -585,11 +592,14 @@ not ask about this work again; about other work, ask.
 окно показывает их в карточке этапа.
 
 Задачу, за которую сейчас не стоит браться никому, можно отложить,
-а отложенную вернуть в план — так, как разрешает настройка владельца:
-deferring в ответах take_task и describe_tracker говорит, что для этого нужно
-в set_task, твоя причина или слова владельца. Сказанное владельцем о задаче
-сильнее твоего решения. Не откладывай то, на чём застрял: для этого есть зов
-владельца. Скажи владельцу, какую задачу ты отложил или вернул и почему.
+отложенную — вернуть в план, а с ждущей — снять ожидание других задач, так,
+как разрешает настройка владельца: deferring в ответах take_task
+и describe_tracker говорит, что для этого нужно в set_task, твоя причина или
+слова владельца. Сказанное владельцем о задаче сильнее твоего решения.
+Не откладывай то, на чём застрял: для этого есть зов владельца. Ожидание
+снимай, когда ждать больше нечего, а не чтобы обойти задачу, без которой
+работе не обойтись; велел ждать владелец — только по его слову. Скажи
+владельцу, какую задачу ты отложил, вернул или избавил от ожидания и почему.
 
 """#
 
@@ -607,6 +617,7 @@ ask_owner. Если в запросе уже всё сказано
 Сдавая ворота, назови документ требований в files у set_task review,
 а в авто — в files у шага вперёд set_stage: принятый владельцем, его
 возьмёт задание ревьюеру.
+Смысл задачи изменился — предложи новое название через set_title.
 
 ## Проектирование {id: design, gate, optional, except: bug}
 Сначала сделай действия, которые принятые требования назначили на миг своего
@@ -618,6 +629,7 @@ ask_owner. Если в запросе уже всё сказано
 режиме войди на этап, предложи владельцу пропустить его через ask_owner
 с optional, причиной и вердиктом судьи, и сдай; в авто пропусти этап и назови
 причину.
+Смысл задачи изменился — предложи новое название через set_title.
 
 До ворот отдай проектное решение на ревью. Закоммить работу, положи
 документы решения в задачу через put_file и позови start_review с folder —

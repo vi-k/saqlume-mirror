@@ -48,6 +48,7 @@ final class PageSpot extends MarkSpot {
     required this.element,
     required this.said,
     this.part,
+    this.pictures = const [],
   });
 
   final String id;
@@ -60,6 +61,9 @@ final class PageSpot extends MarkSpot {
   /// The part of it, as the page counts ([PlaceMark.part]); null for the
   /// whole of it.
   final Rect? part;
+
+  /// The addresses of the pictures the element of a [part] shows.
+  final List<String> pictures;
 
   /// Its short name, `button.save`, and the beginning of its text, or of
   /// the text in the [part].

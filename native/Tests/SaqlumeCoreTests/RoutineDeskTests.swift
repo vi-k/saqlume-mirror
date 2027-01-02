@@ -70,10 +70,10 @@ final class RoutineDeskTests: XCTestCase {
         private var ends: [String: @Sendable (RoutineCommandResult) -> Void] = [:]
         var alive: Set<pid_t> = []
         var refuse = false
-        /// A command that ends as it starts, before its run is written.
+        /// A command that ends as it starts.
         var endAtOnce: RoutineCommandResult?
-        /// Told of each start once the process is up, before the run is
-        /// written: what its first child asks then.
+        /// Told of each start once the process is up, before the desk knows of
+        /// it: what its first child asks then.
         var onStart: (@Sendable (RoutineCommandStart) -> Void)?
 
         func start(
@@ -193,7 +193,8 @@ final class RoutineDeskTests: XCTestCase {
     /// title; its print saved unless [printed] is false; in a `.saqlume` with
     /// no tracker unless [tracked]; [hooks], the tracker's.
     private func makeTask(
-        _ lines: [String], printed: Bool = true, tracked: Bool = true, hooks: TrackerDesk.Hooks? = nil
+        _ lines: [String], printed: Bool = true, tracked: Bool = true, hooks: TrackerDesk.Hooks? = nil,
+        events: URL? = nil
     ) async throws -> RoutineDesk {
         let clock = self.clock!
         let made = TrackerDesk(project: project, clock: { clock.wall }, zone: zone)
@@ -211,7 +212,7 @@ final class RoutineDeskTests: XCTestCase {
             prints.set(project: project, routineKey: .of("mail"), print: RoutineSettings.print(runner: .command, command: "tool/mail.sh", script: nil, place: nil))
         }
         let desk = RoutineDesk(
-            trackers: { _ in made }, commands: commands, window: window.port, prints: prints,
+            trackers: { _ in made }, commands: commands, window: window.port, prints: prints, eventsURL: events,
             clock: { clock.wall }, monotonic: { clock.monotonic }, zone: { [zone] in zone })
         await desk.refresh(project: project)
         return desk
@@ -297,7 +298,7 @@ final class RoutineDeskTests: XCTestCase {
         var doc = header()
         XCTAssertEqual(doc.routineRun?.id, "mail-1")
         XCTAssertEqual(doc.routineRun?.by, .schedule)
-        XCTAssertEqual(doc.routineRunProcess?.pid, 5001)
+        XCTAssertNil(doc.routineRunProcess, "the begin is written before there is one (task 383)")
         XCTAssertEqual(doc.routineRuns, 1)
 
         // Not its minute yet: nothing more.
@@ -344,7 +345,7 @@ final class RoutineDeskTests: XCTestCase {
 
     /// A command that ends before its run is written ends that run, and
     /// not as a helper gone (review round 1).
-    func testACommandEndingBeforeItsRunIsWrittenEndsTheRun() async throws {
+    func testACommandEndingAsItStartsEndsTheRun() async throws {
         let desk = try await makeTask(commandTask(next: start.addingTimeInterval(-30)))
         commands.endAtOnce = RoutineCommandResult(
             outcome: .found, report: "2 письма", state: Data(#"{"n":2}"#.utf8), log: "mail-1")
@@ -714,7 +715,7 @@ final class RoutineDeskTests: XCTestCase {
         XCTAssertEqual(commands.forgotten, ["mail-4"])
     }
 
-    private actor RefuseOnce {
+    fileprivate actor RefuseOnce {
         var first = true
         func apply(_ desk: TrackerDesk) throws -> TrackerDesk {
             if first {
@@ -1418,10 +1419,12 @@ final class RoutineSummaryFixtureTests: XCTestCase {
             .deletingLastPathComponent().appendingPathComponent("protocol/fixtures/periodic-summaries.json")
         let data = try Data(contentsOf: url)
         let read = try JSONDecoder().decode([RoutineSummary].self, from: data)
-        XCTAssertEqual(read.count, 4)
+        XCTAssertEqual(read.count, 5)
         XCTAssertEqual(read[2].paused?.by, [.owner, .hot])
         XCTAssertNil(read[0].once)
-        XCTAssertEqual(read.last?.once, true)
+        XCTAssertEqual(read[3].once, true)
+        XCTAssertEqual(read[4].deaf, ["lid_hold_ending": .notHere])
+        XCTAssertEqual(read[4].last?.events?.map(\.moment), [.began, .ended])
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         let written = try JSONSerialization.jsonObject(with: try encoder.encode(read)) as? NSArray
@@ -1895,4 +1898,210 @@ private final class RunBox<Value>: @unchecked Sendable {
     private var value: Value?
     func set(_ new: Value) { lock.withLock { value = new } }
     func get() -> Value? { lock.withLock { value } }
+}
+
+// MARK: - On events (task 383)
+
+extension RoutineDeskTests {
+    private func eventTask(_ extra: [String] = []) -> [String] {
+        ["status: open", "rule: on low_power_mode:began,ended apart 10m", "runner: command", "command: tool/mail.sh",
+         "limit: 10m", "runs: 0"] + extra
+    }
+
+    private func event(_ moment: RoutineMoment, _ kind: String = "low_power_mode") -> RoutineEvent {
+        RoutineEvent(id: UUID().uuidString, kind: kind, moment: moment, at: clock.wall, source: "\(kind)@1")
+    }
+
+    private var eventsURL: URL { URL(fileURLWithPath: project + "/routine-events.json") }
+
+    /// What waits in the file, as the next helper would read it.
+    private func waiting() -> [String] {
+        RoutineEventFile(url: eventsURL).book[project, .of("mail")]?.waiting.map(\.word) ?? []
+    }
+
+    /// The desk of the helper after this one, over the same tracker.
+    private func nextDesk(_ trackers: (@Sendable () async throws -> TrackerDesk)? = nil) async -> RoutineDesk {
+        let made = trackerDesk!, clock = clock!
+        let desk = RoutineDesk(
+            trackers: { _ in try await trackers?() ?? made }, commands: commands, window: window.port, prints: prints,
+            eventsURL: eventsURL, clock: { clock.wall }, monotonic: { clock.monotonic }, zone: { [zone] in zone })
+        await desk.refresh(project: project)
+        return desk
+    }
+
+    private func told(_ order: RoutineCommandOrder?) throws -> [String] {
+        let data = try XCTUnwrap(order?.events)
+        guard case let .object(file) = try JSONDecoder().decode(JSONValue.self, from: data),
+            case let .array(events)? = file["events"]
+        else { return ["unreadable"] }
+        return events.map { event in
+            guard case let .object(fields) = event, case let .string(kind)? = fields["kind"],
+                case let .string(moment)? = fields["moment"]
+            else { return "unreadable" }
+            return "\(kind):\(moment)" + (fields["over"] == .bool(true) ? " over" : "")
+        }
+    }
+
+    func testAnEventRunsItsRoutineAtOnceAndOnce() async throws {
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        let other = await desk.happened([event(.began, "network_gone")])
+        XCTAssertFalse(other, "nobody waits for it")
+        let heard = await desk.happened([event(.began)])
+        XCTAssertTrue(heard)
+        await desk.decideOnEvents(closed)
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
+        XCTAssertEqual(commands.orders.first?.event, "low_power_mode:began")
+        XCTAssertEqual(try told(commands.orders.first), ["low_power_mode:began over"])
+        XCTAssertEqual(header().routineRun?.by, .event)
+        XCTAssertEqual(waiting(), [])
+
+        // What comes while it runs is the next one's, after the interval.
+        clock.pass(5)
+        await desk.happened([event(.ended)])
+        await desk.decideOnEvents(closed)
+        XCTAssertEqual(commands.orders.count, 1)
+        commands.end("mail-1", RoutineCommandResult(outcome: .nothing, report: "", log: "mail-1"))
+        await runWritten()
+        XCTAssertEqual(runs().first?.events?.map(\.moment), [.began])
+        XCTAssertEqual(waiting(), ["low_power_mode:ended"])
+        // The end is in the file a moment before the desk has read it back.
+        var next: String?
+        for _ in 0..<500 where next == nil {
+            next = await desk.summary.first?.next
+            if next == nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertEqual(next, stamp(clock.wall.addingTimeInterval(600)))
+        clock.pass(540)
+        await desk.tick(closed)
+        XCTAssertEqual(commands.orders.count, 1)
+        clock.pass(60)
+        await desk.tick(closed)
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1", "mail-2"])
+        XCTAssertEqual(commands.orders.last?.event, "low_power_mode:ended")
+    }
+
+    /// The whole way from the cycle's reading, with no base in it.
+    func testAnIncidentOfTheCycleReachesItsRoutine() async throws {
+        func input(_ lowPower: Bool) throws -> RuleInput {
+            RuleInput(
+                host: try HostSample(
+                    capturedAt: clock.wall, cpuPercent: MachineCPUShare(percent: 0), memoryUsedBytes: 0,
+                    memoryTotalBytes: 1, memoryPressure: .normal, diskFreeBytes: 500 << 30, diskFreePercent: 50),
+                swapGrowthBytesInLastFiveMinutes: nil, newProcessCountInLastTwoMinutes: nil, agents: nil,
+                lowPowerMode: lowPower, monotonicTime: clock.monotonic)
+        }
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        let quiet = await desk.observe([try input(false)])
+        XCTAssertFalse(quiet)
+        clock.pass(5)
+        let heard = await desk.observe([try input(true)])
+        XCTAssertTrue(heard)
+        await desk.decideOnEvents(closed)
+        XCTAssertEqual(try told(commands.orders.first), ["low_power_mode:began"], "it stands")
+        // The helper after this one knows what is open.
+        let next = await nextDesk()
+        clock.pass(5)
+        let again = await next.observe([try input(true)])
+        XCTAssertFalse(again)
+    }
+
+    /// A full disk: the command it may be there to clean is not killed
+    /// midway, it is not started, and what happened waits.
+    func testABeginThatCannotBeWrittenStartsNothingAndLosesNothing() async throws {
+        _ = try await makeTask(eventTask(), events: eventsURL)
+        let once = RefuseOnce(), made = trackerDesk!
+        let desk = await nextDesk { try await once.apply(made) }
+        await desk.happened([event(.began)])
+        await desk.decideOnEvents(closed)
+        XCTAssertEqual(commands.orders, [])
+        XCTAssertNil(header().routineRun)
+        XCTAssertEqual(waiting(), ["low_power_mode:began"])
+        let refused = await desk.summary.first
+        XCTAssertNotNil(refused?.notWritten)
+        clock.pass(60)
+        await desk.tick(closed)
+        XCTAssertEqual(commands.orders.map(\.event), ["low_power_mode:began"])
+        XCTAssertEqual(commands.killed, [])
+        let written = await desk.summary.first
+        XCTAssertNil(written?.notWritten)
+    }
+
+    /// Git refuses what the disk already has: the run is begun all the same.
+    func testABeginGitWouldNotCommitIsBegun() async throws {
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        let lock = tracker.parentPath + "/.git/index.lock"
+        XCTAssertTrue(fm.createFile(atPath: lock, contents: nil))
+        await desk.happened([event(.began)])
+        await desk.decideOnEvents(closed)
+        XCTAssertEqual(header().routineRun?.id, "mail-1")
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1"])
+        try fm.removeItem(atPath: lock)
+        clock.pass(60)
+        await desk.tick(closed)
+        XCTAssertEqual(commands.orders.count, 1)
+        commands.end("mail-1", RoutineCommandResult(outcome: .found, report: "готово", log: "mail-1"))
+        await runWritten()
+        XCTAssertEqual(runs().map(\.report), ["готово"])
+    }
+
+    /// The helper fell between taking the events and writing the begin.
+    func testEventsOfARunNeverBegunComeBack() async throws {
+        _ = try await makeTask(eventTask(), events: eventsURL)
+        let file = RoutineEventFile(url: eventsURL)
+        file.book.hear(event(.began), project: project, key: .of("mail"), rule: "on low_power_mode:began,ended apart 10m")
+        file.book.take(project: project, key: .of("mail"), run: "mail-1", streak: 1)
+        file.save()
+        let desk = await nextDesk()
+        XCTAssertEqual(waiting(), ["low_power_mode:began"])
+        await desk.tick(closed)
+        XCTAssertEqual(commands.orders.map(\.event), ["low_power_mode:began"])
+    }
+
+    /// It fell after the begin and before the command: the run is over, and
+    /// the second try has what it was for.
+    func testARunWhoseHelperFellIsTriedAgainWithItsEvents() async throws {
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        await desk.happened([event(.began)])
+        await desk.decideOnEvents(closed)
+        let next = await nextDesk()
+        await next.adopt()
+        await next.tick(closed)
+        XCTAssertEqual(runs().map(\.why), ["helper restarted"])
+        XCTAssertEqual(header().routineAttempt, 2)
+        clock.pass(600)
+        await next.tick(closed)
+        XCTAssertEqual(commands.orders.map(\.id), ["mail-1", "mail-2"])
+        XCTAssertEqual(commands.orders.last?.event, "low_power_mode:began")
+    }
+
+    func testAPauseLetsWhatWaitsGo() async throws {
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        await desk.happened([event(.began)])
+        XCTAssertEqual(waiting(), ["low_power_mode:began"])
+        _ = try await trackerDesk.apply(.routine(key: .of("mail"), change: .pause))
+        await desk.refresh(project: project)
+        XCTAssertEqual(waiting(), [])
+        let heard = await desk.happened([event(.ended)])
+        XCTAssertFalse(heard, "a paused one hears nothing")
+        await desk.decideOnEvents(closed)
+        XCTAssertEqual(commands.orders, [])
+    }
+
+    func testARunByHandTakesWhatWaits() async throws {
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        await desk.happened([event(.began)])
+        let started = await desk.startNow(project: project, routineKey: .of("mail"), by: .owner, windowOpen: false)
+        XCTAssertTrue(started)
+        XCTAssertEqual(commands.orders.map(\.event), ["low_power_mode:began"])
+        XCTAssertEqual(waiting(), [])
+    }
+
+    func testTheRowSaysWhatItsRoutineNeverHears() async throws {
+        let desk = try await makeTask(eventTask(), events: eventsURL)
+        let isOnEvents = await desk.isOnEvents
+        XCTAssertTrue(isOnEvents)
+        await desk.hear(nothingOf: ["low_power_mode": .notHere, "network_gone": .off])
+        let row = await desk.summary.first
+        XCTAssertEqual(row?.deaf, ["low_power_mode": .notHere])
+    }
 }

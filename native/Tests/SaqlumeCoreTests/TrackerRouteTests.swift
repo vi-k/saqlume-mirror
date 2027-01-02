@@ -6481,6 +6481,165 @@ final class TrackerRouteTests: XCTestCase {
         await running.runtime.shutdown()
     }
 
+    /// `set_title` (task 669): proposed, the owner's press renames the task
+    /// and wakes nobody, the window told to type nothing; their own words go
+    /// to the holder with the title they answer.
+    func testAProposedTitleIsPressedQuietly() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        let wish: [String: JSONValue] = [
+            "task": .number(1), "from": .string("Fix the login"), "title": .string("Fix the sign-in"),
+            "reason": .string("every door"),
+        ]
+        let asked = try await Self.ask(running, .setTitle, wish)
+        XCTAssertEqual(asked.type, "tracker_title_set")
+        XCTAssertEqual(asked.payload["title"], .string("Fix the login"))
+        XCTAssertEqual(asked.payload["changed"], .bool(true))
+        XCTAssertEqual(asked.payload["question"], .number(1))
+        let again = try await Self.ask(running, .setTitle, wish)
+        XCTAssertEqual(again.payload["changed"], .bool(false))
+        XCTAssertEqual(again.payload["question"], .number(1))
+        let read = try await Self.ask(running, .describeTracker, ["task": .number(1)])
+        guard case let .array(offers)? = read.payload["offers"], case let .object(offer)? = offers.first
+        else { return XCTFail("no offers: \(read.payload)") }
+        XCTAssertEqual(offer["optional"], .bool(true))
+        XCTAssertEqual(offer["proposed_title"], .string("Fix the sign-in"))
+
+        _ = await Self.notice(running)
+        let pressed = try await Self.owner(
+            project, running,
+            ["kind": .string("answer_question"), "number": .number(1), "offer": .number(1), "option": .number(1)],
+            typing: "claude \(Self.claudeSession)")
+        XCTAssertEqual(pressed.payload["quiet"], .bool(true))
+        XCTAssertNil(pressed.payload["word"])
+        let quiet = await Self.notice(running)
+        XCTAssertNil(quiet)
+        XCTAssertEqual(TrackerFormat.parse(try Self.taskFile(project)).title, "Fix the sign-in")
+
+        _ = try await Self.ask(
+            running, .setTitle,
+            wish.merging(["from": .string("Fix the sign-in"), "title": .string("Doors")]) { $1 })
+        try await Self.owner(
+            project, running,
+            [
+                "kind": .string("answer_question"), "number": .number(1), "offer": .number(2),
+                "text": .string("better: All doors"),
+            ], delivered: nil)
+        let told = await Self.notice(running)
+        XCTAssertTrue(
+            told?.contains("set_title {task: 1, from: \"Fix the sign-in\", title, reason, quote}") == true, told ?? "nil")
+        let renamed = try await Self.ask(
+            running, .setTitle,
+            wish.merging([
+                "from": .string("Fix the sign-in"), "title": .string("All doors"), "quote": .string("better: All doors"),
+            ]) { $1 })
+        XCTAssertEqual(renamed.payload["title"], .string("All doors"))
+        XCTAssertNil(renamed.payload["question"])
+        await running.runtime.shutdown()
+    }
+
+    /// `quote` of `set_title` is looked for in the session's console too.
+    func testATitleOnTheOwnersWordsInTheConsole() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let wish: [String: JSONValue] = [
+            "task": .number(1), "from": .string("Fix the login"), "title": .string("Doors"),
+            "reason": .string("the owner asked"), "quote": .string("call #1 Doors"),
+        ]
+        let refused = await Self.failureCode { try await Self.ask(running, .setTitle, wish) }
+        XCTAssertEqual(refused, "tracker_owner_word")
+        _ = try await running.daemon.handle(.hookEvent(HookEvent(
+            vendor: .claude, event: "UserPromptSubmit", sessionID: Self.claudeSession,
+            cwdBasename: (project as NSString).lastPathComponent, timestamp: fixture.clock.now(),
+            prompt: "call #1 Doors, please"
+        )), context: .unknown)
+        let renamed = try await Self.ask(running, .setTitle, wish)
+        XCTAssertEqual(renamed.payload["title"], .string("Doors"))
+        XCTAssertEqual(renamed.payload["changed"], .bool(true))
+        await running.runtime.shutdown()
+    }
+
+    /// `title_check`: with a request that changed and with a gate handed over
+    /// with its documents, named or taken from the design's review; not with
+    /// the same request, a handing over without documents or a call.
+    func testASessionIsAskedToLookAtTheTitle() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        await running.daemon.runSamplingCycle()
+        let request: [String: JSONValue] = [
+            "task": .number(1), "text": .string("Every door."), "reason": .string("the owner's word"),
+        ]
+        let edited = try await Self.ask(running, .setRequest, request)
+        XCTAssertTrue(edited.payload["title_check"]?.text?.contains("«Fix the login»") == true)
+        let same = try await Self.ask(running, .setRequest, request)
+        XCTAssertNil(same.payload["title_check"])
+
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        _ = try await Self.ask(running, .setStage, ["task": .number(1), "stage": .string("requirements")])
+        _ = try await Self.ask(
+            running, .putFile, ["task": .number(1), "name": .string("requirements.md"), "text": .string("R")])
+        let bare = try await Self.ask(
+            running, .setTask, ["task": .number(1), "status": .string("review"), "outcome": .string("Written.")])
+        XCTAssertNil(bare.payload["title_check"])
+        let handed = try await Self.ask(
+            running, .setTask,
+            [
+                "task": .number(1), "status": .string("review"), "outcome": .string("Written."),
+                "files": .array([.string("requirements.md")]),
+            ])
+        XCTAssertTrue(handed.payload["title_check"]?.text?.contains("set_title {task: 1,") == true)
+
+        _ = try await Self.ask(
+            running, .setTitle,
+            [
+                "task": .number(1), "from": .string("Fix the login"), "title": .string("Doors"),
+                "reason": .string("every door"),
+            ])
+        let waiting = try await Self.ask(
+            running, .setRequest, request.merging(["text": .string("Every window.")]) { $1 })
+        XCTAssertTrue(waiting.payload["title_check"]?.text?.contains("«Doors» proposed, question 1") == true)
+        await running.runtime.shutdown()
+    }
+
+    /// In auto the documents of a gate are named stepping on from it.
+    func testAStepFromAGateInAutoAsksToLookAtTheTitle() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        try await Self.owner(
+            project, running, ["kind": .string("set_mode"), "number": .number(1), "mode": .string("auto")],
+            delivered: nil)
+        await running.daemon.runSamplingCycle()
+        _ = try await Self.ask(running, .takeTask, ["task": .number(1)])
+        let first = try await Self.ask(
+            running, .setStage, ["task": .number(1), "stage": .string("requirements")])
+        XCTAssertNil(first.payload["title_check"])
+        _ = try await Self.ask(
+            running, .putFile, ["task": .number(1), "name": .string("requirements.md"), "text": .string("R")])
+        let on = try await Self.ask(
+            running, .setStage,
+            [
+                "task": .number(1), "stage": .string("design"), "outcome": .string("Written."),
+                "files": .array([.string("requirements.md")]),
+            ])
+        XCTAssertNotNil(on.payload["title_check"])
+        await running.runtime.shutdown()
+    }
+
     /// `set_request` leaves a task another live session holds to it; one
     /// whose holder is gone, a deferred one and the caller's own are edited.
     /// A closed one, a release, an empty request and a long reason refuse.
@@ -7706,6 +7865,56 @@ final class TrackerRouteTests: XCTestCase {
         XCTAssertEqual(
             Array(notes.suffix(2)),
             ["deferred by tracker: ждёт чеков", "put back in the plan by tracker on the owner's word: ладно, #1 возвращай"])
+        await running.runtime.shutdown()
+    }
+
+    /// set_task open on a waiting task lifts its wait on what the same setting
+    /// asks (task 668), and the refusal to take it says what that is.
+    func testASessionLiftsAWaitByTheOwnersSetting() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        let desks = await running.daemon.trackerState.desks
+        let desk = try XCTUnwrap(desks[project])
+        _ = try await desk.apply(.addTask(epic: nil, title: "Другая", body: nil, after: nil))
+        _ = try await desk.apply(.setWaits(number: 1, waits: [2]))
+        await running.daemon.runSamplingCycle()
+        func open(_ more: [String: JSONValue] = [:]) async -> String? {
+            await Self.failureCode {
+                try await running.daemon.handle(
+                    try Self.agent(
+                        .setTask, ["task": .number(1), "status": .string("open")].merging(more) { $1 }),
+                    context: Self.sessionCaller)
+            }
+        }
+        for policy in TrackerDeferPolicy.allCases {
+            var settings = await running.daemon.shared.settings()
+            settings.deferPolicy = policy
+            await running.daemon.shared.set(settings: settings)
+            let take = await Self.failure {
+                try await running.daemon.handle(
+                    try Self.agent(.takeTask, ["task": .number(1)]), context: Self.sessionCaller)
+            }
+            XCTAssertEqual(take?.routeFailureCode, "tracker_waiting")
+            XCTAssertTrue(take?.routeFailureMessage.contains(policy.asked) == true, "\(policy)")
+            let bare = await open()
+            XCTAssertEqual(bare, policy == .itself ? "tracker_reason_needed" : "tracker_owner_word")
+        }
+        var settings = await running.daemon.shared.settings()
+        settings.deferPolicy = .itself
+        await running.daemon.shared.set(settings: settings)
+        let lifted = await open(["reason": .string("#2 не нужна")])
+        let again = await open(["reason": .string("#2 не нужна")])
+        XCTAssertNil(lifted)
+        XCTAssertEqual(again, "tracker_not_deferred")
+        let doc = try await desk.task(1)
+        let status = await desk.index().item(1)?.status
+        XCTAssertEqual(status, .open)
+        XCTAssertEqual(
+            doc.entries.last { $0.author == "note" }?.text.trimmingCharacters(in: .whitespacesAndNewlines),
+            "wait lifted by tracker: #2 не нужна")
         await running.runtime.shutdown()
     }
 
@@ -10734,7 +10943,7 @@ final class TrackerRouteTests: XCTestCase {
     private static func start(
         agentCwd: String, name: String? = "tracker", codexThread: String? = nil, second: Bool = false,
         subagent: Bool = false, languages: [String] = ["en-US"], eventPatience: Duration = .zero,
-        timeZone: TimeZone? = nil, logins: [Int32: ClaudeLogin] = [:]
+        timeZone: TimeZone? = nil, logins: [Int32: ClaudeLogin] = [:], lowPowerMode: Bool? = false
     ) async throws -> (DaemonFixture, RunningDaemon) {
         let moved = process(
             pid: 4_141, parentPID: 1, path: "/private/home/.local/share/claude/versions/2.1.300",
@@ -10755,7 +10964,8 @@ final class TrackerRouteTests: XCTestCase {
                         basename: "claude", cwd: agentCwd
                     ), secondScript] : []),
             ],
-            preferredLanguages: languages
+            preferredLanguages: languages,
+            lowPowerMode: lowPowerMode
         )
         fixture.sessionMetadataByPID = [
             moved.identity.pid: AgentSessionMetadata(name: name, reportedState: nil, sessionID: claudeSession),
@@ -17731,6 +17941,50 @@ extension TrackerRouteTests {
             XCTFail("\(error)")
             return nil
         }
+    }
+
+    /// A routine on events (task 383), through the cycle the helper ships
+    /// with: what begins in it starts the run, with no tick in between. And
+    /// what it will never hear of is said at once, with the monitoring off
+    /// too, when no cycle comes round.
+    func testARoutineOnEventsRunsFromTheCycleAndSaysWhatItNeverHears() async throws {
+        let project = try Self.projectPath()
+        defer { Self.removeProject(project) }
+        let (fixture, running) = try await Self.start(agentCwd: project, lowPowerMode: true)
+        defer { fixture.remove() }
+        try await Self.trackerWithATask(project, running)
+        _ = try await running.daemon.handle(try Self.change(project, [
+            "kind": .string("add_periodic"), "key": .string("quiet"), "title": .string("Quiet"),
+            "settings": .object([
+                "rule": .string("on low_power_mode:began"), "runner": .string("command"), "command": .string("true"),
+            ]),
+        ]), context: Self.windowCaller)
+        await running.daemon.runSamplingCycle()
+        let folder = project + "/.saqlume/routines/quiet/"
+        var said = ""
+        for _ in 0..<500 where !said.contains(#""by":"event""#) {
+            said = (try? String(contentsOfFile: folder + "runs.jsonl", encoding: .utf8)) ?? ""
+            if !said.contains(#""by":"event""#) { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertTrue(said.contains(#""by":"event""#), said)
+        XCTAssertTrue(said.contains("low_power_mode"), said)
+
+        func deaf(_ key: String, _ value: SettingValue) async throws -> [String: RoutineDeafness]? {
+            let before = await running.daemon.shared.snapshot()?.routineTasks?.first?.deaf
+            try await running.daemon.changeSetting(key, to: value, by: .window)
+            for _ in 0..<500 {
+                let now = await running.daemon.shared.snapshot()?.routineTasks?.first?.deaf
+                if now != before { return now }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return before
+        }
+        let none = await running.daemon.shared.snapshot()?.routineTasks?.first?.deaf
+        XCTAssertNil(none)
+        let off = try await deaf("incidents.low_power_mode", .text("off"))
+        XCTAssertEqual(off, ["low_power_mode": .off])
+        let unwatched = try await deaf("agents.watch", .flag(false))
+        XCTAssertEqual(unwatched, ["low_power_mode": .monitoring])
     }
 
     /// The condition over the rule (task 152): written with the settings,

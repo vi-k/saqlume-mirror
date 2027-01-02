@@ -510,6 +510,10 @@ enum AgentSign {
   /// до полного поля» (the owner, 2026-12-14).
   alarm,
 
+  /// A solid bolt of lightning: a routine that runs when something happens,
+  /// and its block (task 383).
+  bolt,
+
   /// The [wrench] grown to fill its box as the bug does: the kind of a
   /// tracker's task that is tech debt, in the column of the kinds' signs
   /// (task 324: «увеличь все до полного поля», the owner, 2026-12-14). The
@@ -2183,6 +2187,15 @@ class _SignPainter extends CustomPainter {
     canvas.drawPath(_finderSmile, paint(14));
   }
 
+  static final _bolt = Path()
+    ..moveTo(158, 37)
+    ..lineTo(84, 133)
+    ..lineTo(132, 133)
+    ..lineTo(118, 205)
+    ..lineTo(196, 105)
+    ..lineTo(146, 105)
+    ..close();
+
   Paint get _fill => Paint()..color = colour;
 
   Paint _stroke(double width, [Color? ink]) => Paint()
@@ -2413,6 +2426,8 @@ class _SignPainter extends CustomPainter {
       case AgentSign.repeat:
         _arcArrow(canvas, -math.pi * 0.95, math.pi * 0.7, width: 18);
         _arcArrow(canvas, math.pi * 0.05, math.pi * 0.7, width: 18);
+      case AgentSign.bolt:
+        canvas.drawPath(_bolt, _fill);
       case AgentSign.alarm:
         canvas
           ..drawCircle(_alarmAt, _alarmRim, _stroke(16))

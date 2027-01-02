@@ -15,6 +15,7 @@ import 'package:saqlume/console/drawer_colour.dart'
 import 'package:saqlume/console/drawer_line.dart' show drawerLineColours;
 import 'package:saqlume/console/prompt_rule.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
+import 'package:saqlume/core/model/routine_event.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/launch/launch_login.dart';
 import 'package:saqlume/markdown/md_glyphs.dart' show timeColour;
@@ -25,7 +26,7 @@ import 'package:saqlume/panel/blocks/agent_marks.dart'
 import 'package:saqlume/panel/blocks/section_colours.dart'
     show SectionHue, defaultSectionPaint, sectionHueColour;
 import 'package:saqlume/tracker/routine_rule_choice.dart'
-    show RoutineRuleKind, routineWeekdays, routineWorkdays;
+    show RoutineChoices, RoutineRuleKind, routineWeekdays, routineWorkdays;
 import 'package:saqlume/tracker/tracker_book.dart';
 import 'package:saqlume/tracker/tracker_feed.dart' show TrackerActionWord;
 import 'package:saqlume/tracker/tracker_item_block.dart' show trackerItemBlock;
@@ -361,6 +362,7 @@ void main() {
       (RoutineKind.manual, AgentSign.person, 'manual'),
       (RoutineKind.once, AgentSign.alarm, 'once 2026-12-20 16:00'),
       (RoutineKind.periodic, AgentSign.repeat, 'every 30m'),
+      (RoutineKind.event, AgentSign.bolt, 'on low_disk_space:began'),
     ]) {
       testWidgets('one of the block «${kind.name}» is of its kind, with no '
           'other to choose', (tester) async {
@@ -394,6 +396,140 @@ void main() {
         });
       });
     }
+
+    group('the form of a routine on events (task 383)', () {
+      Future<RoutineSettingsForm> shown(
+        WidgetTester tester, {
+        RoutineChoices choices = const RoutineChoices(),
+        double width = 420,
+        Locale locale = const Locale('en'),
+      }) async {
+        final form = RoutineSettingsForm(made: RoutineKind.event);
+        addTearDown(form.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            localizationsDelegates: localizationDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Material(
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: width,
+                  child: SingleChildScrollView(
+                    child: RoutineSettingsFields(form: form, choices: choices),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        return form;
+      }
+
+      Future<void> choose(
+        WidgetTester tester,
+        String dropdown,
+        String said,
+      ) async {
+        await press(tester, dropdown);
+        await tester.tap(find.text(said).last);
+        await tester.pumpAndSettle();
+      }
+
+      testWidgets('takes events, their moments and the least between runs', (
+        tester,
+      ) async {
+        final form = await shown(tester);
+        expect(form.rule.text, 'on low_disk_space:began');
+        // One event alone is not taken off.
+        expect(_key('periodic-settings-event-0-off'), findsNothing);
+
+        await press(tester, 'periodic-settings-event-0-ended');
+        expect(form.rule.text, 'on low_disk_space:began,ended');
+
+        // The moments the other kind has stay, those it lacks go.
+        await press(tester, 'periodic-settings-event-0-worse');
+        await choose(tester, 'periodic-settings-event-0', 'Low Power Mode');
+        expect(form.rule.text, 'on low_power_mode:began,ended');
+        expect(_key('periodic-settings-event-0-worse'), findsNothing);
+
+        await press(tester, 'periodic-settings-event-more');
+        expect(
+          form.rule.text,
+          'on low_power_mode:began,ended low_disk_space:began',
+        );
+        await press(tester, 'periodic-settings-event-0-off');
+        expect(form.rule.text, 'on low_disk_space:began');
+
+        await choose(tester, 'periodic-settings-apart', '1 h');
+        expect(form.rule.text, 'on low_disk_space:began apart 1h');
+        await choose(
+          tester,
+          'periodic-settings-apart',
+          'as in the settings, 5 min',
+        );
+        expect(form.rule.text, 'on low_disk_space:began');
+      });
+
+      testWidgets('an event with no moment marked says so', (tester) async {
+        final form = await shown(tester);
+        await press(tester, 'periodic-settings-event-0-began');
+        expect(
+          tester.widget<Text>(_key('periodic-settings-bad')).data,
+          'Mark at least one: began, ended.',
+        );
+        expect(form.choice?.complete, isFalse);
+      });
+
+      testWidgets('an event that never comes as things stand is marked', (
+        tester,
+      ) async {
+        await shown(
+          tester,
+          choices: const RoutineChoices(
+            deaf: {
+              'low_disk_space': RoutineDeafness.off,
+              'lid_hold_ending': RoutineDeafness.notHere,
+            },
+          ),
+        );
+        expect(
+          tester.widget<Text>(_key('periodic-settings-event-0-deaf')).data,
+          startsWith('Will not come, off in the settings: '),
+        );
+        await choose(tester, 'periodic-settings-event-0', 'Low Power Mode');
+        expect(_key('periodic-settings-event-0-deaf'), findsNothing);
+      });
+
+      for (final language in ['en', 'ru']) {
+        testWidgets('fits a narrow form, $language', (tester) async {
+          final form = await shown(
+            tester,
+            width: 300,
+            locale: Locale(language),
+            choices: const RoutineChoices(
+              deaf: {'low_disk_space': RoutineDeafness.off},
+            ),
+          );
+          for (final kind in routineEventKinds.keys) {
+            form.changeChoice(
+              (now) => now.copyWith(
+                events: [
+                  RoutineEventChoice(kind, {...routineEventKinds[kind]!}),
+                  for (final other in routineEventKinds.keys.take(2))
+                    if (other != kind)
+                      RoutineEventChoice(other, const {RoutineMoment.began}),
+                ],
+              ),
+            );
+            await tester.pump();
+            expect(tester.takeException(), isNull, reason: kind);
+          }
+        });
+      }
+    });
 
     // Codex review of task 522, round 1, finding 5: the time typed was gone,
     // `every 30m` in its place.
@@ -720,6 +856,12 @@ void main() {
       }
       final rows = {for (final kind in kinds) tester.getTopLeft(kind).dy};
       expect(rows.length, greaterThan(1), reason: 'too wide for one line');
+      // What runs was cut in its third of the form (the trial of task 383).
+      for (final kind in RoutineRunner.values) {
+        final runner = _key('periodic-settings-runner-${kind.wire}');
+        expect(tester.getSize(runner).height, line, reason: '$kind');
+        expect(tester.getBottomRight(runner).dx, lessThanOrEqualTo(420));
+      }
     });
 
     testWidgets('one time is a date and a time an hour or more on, with the '

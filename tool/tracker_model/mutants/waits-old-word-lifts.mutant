@@ -1,0 +1,5 @@
+# The desk counts words to lift a wait said before the wait was set, as it would without the moment of the wait (waits_at). Task 668.
+in: LiftUnsaid
+property: LiftOnlyOnOwnersWord
+-     /\ liftSaid' = [liftSaid EXCEPT ![t] = FALSE]
++     /\ liftSaid' = liftSaid

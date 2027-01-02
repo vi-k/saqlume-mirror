@@ -68,6 +68,7 @@ class FakePageHost implements PageHost {
     String element = 'button#save',
     String said = 'Save',
     List<double>? part,
+    List<String>? pictures,
   }) => say(key, {
     'kind': 'chosen',
     'id': id,
@@ -76,6 +77,7 @@ class FakePageHost implements PageHost {
     'element': element,
     'said': said,
     'part': ?part,
+    'pictures': ?pictures,
     ..._at(rect),
   });
 

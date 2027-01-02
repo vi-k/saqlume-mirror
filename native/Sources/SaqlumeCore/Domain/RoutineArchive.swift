@@ -19,6 +19,8 @@ struct RoutineArchiveRow: Equatable, Sendable {
     var once = false
     /// It ran only when started (task 522).
     var manual = false
+    /// Its rule waited for events (task 383).
+    var onEvent = false
 }
 
 /// The archive of closed routines (task 426): rows by key, read and written
@@ -101,6 +103,7 @@ struct RoutineArchive: Equatable, Sendable {
             closed: object["closed"] as? String, commit: commit, path: HistoryPath(text: path))
         row.once = object["once"] as? Bool == true
         row.manual = object["manual"] as? Bool == true
+        row.onEvent = object["event"] as? Bool == true
         return row
     }
 
@@ -114,6 +117,7 @@ struct RoutineArchive: Equatable, Sendable {
             text += ",\"commit\":\(Self.quoted(row.commit)),\"path\":\(Self.quoted(row.path.text))"
             if row.once { text += ",\"once\":true" }
             if row.manual { text += ",\"manual\":true" }
+            if row.onEvent { text += ",\"event\":true" }
             text += "}\n"
         }
         return Data(text.utf8)

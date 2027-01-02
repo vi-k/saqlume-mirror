@@ -12,7 +12,9 @@ extension TrackerWorkflowStandard38 {
     /// is a page with the mockup on it (version 43, task 605); a section for a
     /// session without a task at the end (version 44, task 612); a session defers
     /// a task and puts it back as the owner's setting lets it (version 45, task
-    /// 665). All else as 38, its version line too.
+    /// 665); Requirements and Design propose a new title when the task has come to
+    /// mean something else (version 46, task 669); a session lifts a wait as it
+    /// defers (version 47, task 668). All else as 38, its version line too.
     static func asToday(_ language: AppLanguage.Resolved) -> String {
         let changes: [(old: String, new: String)] = switch language {
         case .en: [
@@ -25,12 +27,15 @@ extension TrackerWorkflowStandard38 {
                 words; for other words ask them to press Into the plan.
                 """#,
                 #"""
-                You may defer a task nobody should take up now, and put a deferred one back
-                into the plan, as the owner's setting lets you: deferring in the answers of
-                take_task and describe_tracker says what set_task asks for it, your reason
-                or the owner's words. What the owner says of a task goes before your own
-                decision. Do not defer what you are stuck on: for that call the owner. Tell
-                the owner which task you deferred or put back, and why.
+                You may defer a task nobody should take up now, put a deferred one back into
+                the plan, and lift a task's wait on others, as the owner's setting lets you:
+                deferring in the answers of take_task and describe_tracker says what set_task
+                asks for it, your reason or the owner's words. What the owner says of a task
+                goes before your own decision. Do not defer what you are stuck on: for that
+                call the owner. Lift a wait when there is nothing left to wait for, not to
+                get round a task the work cannot do without, and one the owner asked for only
+                on their word. Tell the owner which task you deferred, put back or let wait
+                no more, and why.
                 """#),
             (
                 "out too, the first \"continue\" gives half an hour, the second the round.",
@@ -248,6 +253,28 @@ extension TrackerWorkflowStandard38 {
                 where, its text, how it behaves), not in how the mockup was drawn, or say
                 there are none.
                 """#),
+            (
+                #"""
+                takes it once the owner accepts.
+                """#,
+                #"""
+                takes it once the owner accepts.
+                When the task has come to mean something else, propose a new title with
+                set_title.
+                """#),
+            (
+                #"""
+                judge's verdict, and hand over; in auto skip the stage and give the reason.
+
+                Before the gate, have the design reviewed.
+                """#,
+                #"""
+                judge's verdict, and hand over; in auto skip the stage and give the reason.
+                When the task has come to mean something else, propose a new title with
+                set_title.
+
+                Before the gate, have the design reviewed.
+                """#),
         ]
         case .ru: [
             (
@@ -260,11 +287,14 @@ extension TrackerWorkflowStandard38 {
                 """#,
                 #"""
                 Задачу, за которую сейчас не стоит браться никому, можно отложить,
-                а отложенную вернуть в план — так, как разрешает настройка владельца:
-                deferring в ответах take_task и describe_tracker говорит, что для этого нужно
-                в set_task, твоя причина или слова владельца. Сказанное владельцем о задаче
-                сильнее твоего решения. Не откладывай то, на чём застрял: для этого есть зов
-                владельца. Скажи владельцу, какую задачу ты отложил или вернул и почему.
+                отложенную — вернуть в план, а с ждущей — снять ожидание других задач, так,
+                как разрешает настройка владельца: deferring в ответах take_task
+                и describe_tracker говорит, что для этого нужно в set_task, твоя причина или
+                слова владельца. Сказанное владельцем о задаче сильнее твоего решения.
+                Не откладывай то, на чём застрял: для этого есть зов владельца. Ожидание
+                снимай, когда ждать больше нечего, а не чтобы обойти задачу, без которой
+                работе не обойтись; велел ждать владелец — только по его слову. Скажи
+                владельцу, какую задачу ты отложил, вернул или избавил от ожидания и почему.
                 """#),
             (
                 "первое «продолжай» даёт полчаса, второе —", "первое «продолжай» даёт время, второе —"),
@@ -474,6 +504,26 @@ extension TrackerWorkflowStandard38 {
                 из неё, свёрстанное на странице сними браузером. Назови каждое
                 расхождение по сути (что есть, где стоит, какой текст, как ведёт себя), а не
                 по способу рисования, или скажи, что их нет.
+                """#),
+            (
+                #"""
+                возьмёт задание ревьюеру.
+                """#,
+                #"""
+                возьмёт задание ревьюеру.
+                Смысл задачи изменился — предложи новое название через set_title.
+                """#),
+            (
+                #"""
+                причину.
+
+                До ворот отдай проектное решение на ревью.
+                """#,
+                #"""
+                причину.
+                Смысл задачи изменился — предложи новое название через set_title.
+
+                До ворот отдай проектное решение на ревью.
                 """#),
         ]
         }

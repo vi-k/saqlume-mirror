@@ -1529,6 +1529,31 @@ void main() {
       );
     });
 
+    // Task 669.
+    test('a new title is read as a line that went and one that came', () {
+      const titles = '\n- Pay by card\n+ Pay by card or cash\n';
+      final own = trackerRenamed('renamed by claude 1: it: grew$titles')!;
+      expect((own.by, own.quoted, own.said), ('claude 1', false, 'it: grew'));
+      expect(own.lines.map((line) => line.text), [
+        'Pay by card',
+        'Pay by card or cash',
+      ]);
+      final asked = trackerRenamed(
+        "renamed by claude 1 on the owner's word: call it: so$titles",
+      )!;
+      expect(
+        (asked.by, asked.quoted, asked.said),
+        ('claude 1', true, 'call it: so'),
+      );
+      const pressed = 'renamed by the owner: question 2$titles';
+      expect(trackerRenamed(pressed)!.by, isNull);
+      expect(
+        trackerNoted(words, pressed, epic: false),
+        words.trackerNoteRenamedByOwner,
+      );
+      expect(trackerRenamed('renamed by claude 1: why'), isNull);
+    });
+
     test('words that went and came, the rest as it was', () {
       // What went, a space, then what came in its place.
       expect(trackerWordDiff('Only in the app.', 'In the app.', 1, 2), [

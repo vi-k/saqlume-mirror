@@ -2,9 +2,11 @@ import 'package:clock/clock.dart';
 
 import '../app/formatting.dart';
 import '../core/model/load_pause.dart';
+import '../core/model/routine_event.dart';
 import '../core/model/routine_task.dart';
 import '../core/platform/platform_keys.dart';
 import '../l10n/app_localizations.dart';
+import '../shared/rules/rule_copy.dart';
 import 'routine_rule_choice.dart'
     show RoutineRuleChoice, RoutineRuleKind, routineMonthDay, routineWeekdays;
 
@@ -12,8 +14,9 @@ import 'routine_rule_choice.dart'
 // next time and its last run, as its row and its tab show them.
 
 /// [rule] as its header writes it (`every 30m`, `at 09:00 daily`,
-/// `at 10:00 mon,wed`, `at 10:00 monthly 15`, `manual`) in the owner's words; a rule
-/// this build cannot read as it is written, and none as «on request». A rule
+/// `at 10:00 mon,wed`, `at 10:00 monthly 15`, `manual`,
+/// `on low_power_mode:began`) in the owner's words; a rule this build cannot
+/// read as it is written, and none as «on request». A rule
 /// of one run is its moment alone, as near [now] says it, with its year when
 /// another (task 393): the sign beside it says it runs once.
 String routineRuleWords(AppLocalizations words, String? rule, {DateTime? now}) {
@@ -60,9 +63,73 @@ String routineRuleWords(AppLocalizations words, String? rule, {DateTime? now}) {
         choice.moment,
         now: now ?? clock.now(),
       );
+    case ['on', ...]:
+      final choice = RoutineRuleChoice.parse(rule);
+      return choice == null
+          ? rule
+          : choice.events
+                .map((event) => routineEventWords(words, event))
+                .join('; ');
     default:
       return rule;
   }
+}
+
+/// [event] as a line says it: «Low power mode: began, ended» (task 383).
+String routineEventWords(AppLocalizations words, RoutineEventChoice event) =>
+    words.trackerRoutineEventSaid(
+      routineEventName(words, event.kind),
+      [
+        for (final moment in RoutineMoment.values)
+          if (event.moments.contains(moment))
+            words.trackerRoutineMoment(moment.name),
+      ].join(', '),
+    );
+
+/// An event's kind by the incident's own name.
+String routineEventName(AppLocalizations words, String kind) =>
+    ruleCopy(words)[kind]?.title ?? kind;
+
+/// What started [run], of a routine on events: «Low power mode: began and 2
+/// more» (task 383). None for a run told of no event.
+String? routineRunEventsWords(AppLocalizations words, RoutineRunLine run) {
+  final first = run.events.firstOrNull;
+  if (first == null) return null;
+  return words.trackerRoutineRunEvents(
+    routineEventWords(words, RoutineEventChoice(first.kind, {first.moment})),
+    run.events.length - 1 + run.eventsMore,
+  );
+}
+
+/// What keeps [task], which runs on events, from its runs (task 383), a line
+/// each: its run's beginning was not written, or some of its events never
+/// come as things stand. One is [bad] when nothing of it will run.
+List<({String text, bool bad})> routineTroubles(
+  AppLocalizations words,
+  RoutineTaskSummary task,
+) {
+  final deaf = task.deaf;
+  final all =
+      deaf.isNotEmpty &&
+      (RoutineRuleChoice.parse(task.rule)?.events
+              .every((event) => deaf.containsKey(event.kind)) ??
+          false);
+  return [
+    if (task.notWritten case final why?)
+      (text: words.trackerRoutineNotWritten(why), bad: true),
+    for (final why in RoutineDeafness.values)
+      if (deaf.containsValue(why))
+        (
+          text: words.trackerRoutineDeaf(
+            why.name,
+            [
+              for (final MapEntry(key: kind, value: its) in deaf.entries)
+                if (its == why) routineEventName(words, kind),
+            ].join(', '),
+          ),
+          bad: all,
+        ),
+  ];
 }
 
 /// The quiet line under a periodic task's title: its rule and, while it is
@@ -231,6 +298,7 @@ String routineWhyWords(AppLocalizations words, String why) {
     'hot' => 'hot',
     'terminal closed' => 'terminalClosed',
     'terminal not started' => 'terminalNotStarted',
+    routineEventLoop => 'eventLoop',
     _ => null,
   };
   if (code == null) return why;
@@ -275,6 +343,9 @@ String routineOutcomeWords(
   RoutineOutcome.missed when run.why != null => words.trackerRoutineMissed(
     routineWhyWords(words, run.why!),
   ),
+  // saqlume paused it, no run asked to stop (task 383).
+  RoutineOutcome.stopped when run.why == routineEventLoop =>
+    words.trackerRoutineHalted(routineWhyWords(words, routineEventLoop)),
   // The owner pressed Stop on it (task 152).
   RoutineOutcome.nothing when run.why == 'stopped by owner' =>
     words.trackerRoutineStoppedByOwner,
@@ -316,6 +387,8 @@ String routineRunOutcomeWords(
       when run.why == 'stopped by owner' || run.why == 'terminal closed' =>
     routineOutcomeWords(words, run),
   RoutineOutcome.nothing when run.interrupted != null && run.why != null =>
+    routineOutcomeWords(words, run),
+  RoutineOutcome.stopped when run.why == routineEventLoop =>
     routineOutcomeWords(words, run),
   final outcome when run.report.isNotEmpty => words.trackerRoutineSaid(
     _outcomeWord(words, outcome, manual: manual),

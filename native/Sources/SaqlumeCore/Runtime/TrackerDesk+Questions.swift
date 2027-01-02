@@ -77,8 +77,14 @@ extension TrackerDesk {
         let end: TrackerQuestionEnd
         switch answer {
         case .option(let chosen):
-            let options = TrackerFormat.questions(in: doc).first { $0.number == offer }?.options ?? []
+            let question = TrackerFormat.questions(in: doc).first { $0.number == offer }
+            let options = question?.options ?? []
             guard options.indices.contains(chosen - 1) else { throw TrackerRefusal.stageStale(number) }
+            // The press on a proposed title renames the item (task 669).
+            if doc.offers[offer] == .title, chosen == 1, let retitle = question?.retitle {
+                return try acceptTitle(
+                    offer, retitle, option: options[0], of: item, file: file, text: text, doc: doc)
+            }
             end = .option(chosen, options[chosen - 1])
         case .words(let words):
             end = .words(words)
@@ -99,6 +105,10 @@ extension TrackerDesk {
         let item = try item(number)
         guard !item.isRelease else { throw TrackerRefusal.noSuchItem(number) }
         let (file, text, doc) = try readHeader(of: item)
+        if doc.offers[offer] == .title {
+            let end = try agentEndTitle(offer, of: item, doc, by: by, end: end, expecting: expecting)
+            return try endQuestion(offer, of: item, file: file, text: text, doc: doc, end)
+        }
         try requireOffering(item, doc, by: by, expecting: expecting)
         try requireOpenQuestion(offer, of: item, doc)
         if Self.isOnTheBar(offer, doc) { throw TrackerRefusal.barQuestion(number, offer) }
@@ -130,18 +140,30 @@ extension TrackerDesk {
         after index: Int?, in item: TrackerItem, _ doc: TrackerDocument, naming: Int? = nil
     ) -> [String] {
         var said = ((index.map { $0 + 1 } ?? 0)..<doc.entries.count).compactMap { Self.ownersWord(at: $0, of: doc) }
-        if let index, let since = TrackerFormat.moment(doc.entries[index].at, zone: zone),
-           let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc {
-            let names = names()
-            let ours: Set<Int> = naming.map { [item.number, $0] } ?? [item.number]
-            for entry in lead.entries where (TrackerFormat.moment(entry.at, zone: zone) ?? .distantPast) > since {
-                if entry.author == "owner" {
-                    guard !Self.saidTo(entry.text, addressee: item.number, by: names).isDisjoint(with: ours) else { continue }
-                    said.append(TrackerFormat.withoutPictures(Self.ownWords(entry.text)))
-                } else if let answer = TrackerFormat.ownersAnswer(in: entry, of: lead),
-                          !Self.answeredTo(entry, of: lead, by: names).isDisjoint(with: ours) {
-                    said.append(answer)
-                }
+        if let index, let since = TrackerFormat.moment(doc.entries[index].at, zone: zone) {
+            said += epicsWords(to: item, naming: naming, after: since)
+        }
+        return said
+    }
+
+    /// The owner's words in the feed of [item]'s epic said to the item, or to
+    /// task [naming], later than [since], or any time with none (task 669);
+    /// none for an item outside the epics.
+    func epicsWords(to item: TrackerItem, naming: Int?, after since: Date?) -> [String] {
+        guard let epic = item.epic, let lead = try? readHeader(of: self.item(epic)).doc else { return [] }
+        let names = names()
+        let ours: Set<Int> = naming.map { [item.number, $0] } ?? [item.number]
+        var said: [String] = []
+        for (place, entry) in lead.entries.enumerated() {
+            if let since, (TrackerFormat.moment(entry.at, zone: zone) ?? .distantPast) <= since { continue }
+            if entry.author == "owner" {
+                guard !lead.isPacket(place),
+                      !Self.saidTo(entry.text, addressee: item.number, by: names).isDisjoint(with: ours)
+                else { continue }
+                said.append(TrackerFormat.withoutPictures(Self.ownWords(entry.text)))
+            } else if let answer = TrackerFormat.ownersAnswer(in: entry, of: lead),
+                      !Self.answeredTo(entry, of: lead, by: names).isDisjoint(with: ours) {
+                said.append(answer)
             }
         }
         return said
@@ -303,11 +325,14 @@ extension TrackerDesk {
     /// The gate and its documents, when the last step of [doc] is the note
     /// that its handing over went stale (task 435): the task waits for the
     /// session to hand it over again. Another session taking the task on
-    /// meanwhile hands over the same gate.
+    /// meanwhile hands over the same gate, and so does one that takes it
+    /// after a wait on other tasks (the codex review of task 668's design,
+    /// finding 3).
     static func staleHandover(of doc: TrackerDocument) -> (stage: String, files: [String])? {
         guard let last = doc.entries.last(where: { entry in
-            (isStepOfTheTask(entry) || isHandingOver(entry))
-                && !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("taken by ")
+            let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (isStepOfTheTask(entry) || isHandingOver(entry))
+                && !text.hasPrefix("taken by ") && !text.hasPrefix(waitsNote)
         }), isStaleHandover(last)
         else { return nil }
         let text = last.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -344,10 +369,12 @@ extension TrackerDesk {
     }
 
     /// Takes the open questions of [doc] away because of [why], and answers
-    /// the notes that say so: all of them when the item closes, those that
-    /// may go unanswered when a stage is accepted.
+    /// the notes that say so: all of them when the item closes, a proposal of
+    /// a title among them (task 669), those that may go unanswered when a
+    /// stage is accepted.
     static func lapse(_ doc: inout TrackerDocument, _ why: TrackerQuestionLapse) -> [TrackerNote] {
-        let open = why == .closed ? doc.openQuestions + doc.optionalQuestions : doc.optionalQuestions
+        let open = why == .closed
+            ? doc.openQuestions + doc.optionalQuestions + doc.titleProposals : doc.optionalQuestions
         guard !open.isEmpty else { return [] }
         var states = doc.offers
         for offer in open { states[offer] = .lapsed }

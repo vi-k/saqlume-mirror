@@ -178,7 +178,7 @@ extension SettingCatalog {
         "charts", "alerts", "processes", "devices", "tracker_backlog", "worktrees", "changes", "git", "files",
         "open_files", "main_files", "tracker_working", "tracker_routine", "tracker_releases", "tracker_deferred",
         "tracker_archive", "load_desk", "tracker_routine_manual", "tracker_routine_once", "tracker_routine_archive",
-        "device_queues", "outside_queues", "machine_load",
+        "device_queues", "outside_queues", "machine_load", "tracker_routine_event",
     ]
     private static let charts = ["processor", "memory", "network", "swap", "lid", "thermal"]
     private static let chartRows = [

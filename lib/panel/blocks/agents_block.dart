@@ -1373,6 +1373,7 @@ class _AgentsBlockState extends State<AgentsBlock>
     final away = placed.where(putAway).length;
     final block = CompactBlock(
       title: words.sectionAgents,
+      headsPanel: true,
       // «No agents» is a claim about the machine, and with every session
       // put out of sight it would be a false one: they are there, and the
       // control beside the heading says how many.

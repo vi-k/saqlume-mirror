@@ -296,6 +296,38 @@ void main() {
       expect(carried.standsOn(_charts, _health), isFalse);
     });
 
+    test('onto itself there takes the place of that one, with its fold', () {
+      final two = fresh
+          .withBlockOn(null, _charts)
+          .withBlockOn(null, _processes)
+          .withBlockOn(null, _git)
+          .withBlockShut(_processes, _health, shut: true);
+      for (final before in [true, false]) {
+        final put = two.carried(
+          _processes,
+          from: _health,
+          to: null,
+          beside: _processes,
+          before: before,
+        );
+        expect(put.blocksOn(null), [_charts, _processes, _git]);
+        expect(put.standsOn(_processes, _health), isFalse);
+        expect(put.blockShut(_processes, null, const []), isTrue);
+      }
+      expect(
+        two.carried(_processes, from: null, to: null, beside: _processes),
+        same(two),
+      );
+
+      final pairs = fresh.withBlockOn(null, _charts).withBlockOn(null, _files);
+      final both = pairs
+          .withBlockOn(null, _mainFiles)
+          .withBlockOn(null, _git)
+          .carried(_files, from: _explorer, to: null, beside: _files);
+      expect(both.blocksOn(null), [_charts, _mainFiles, _files, _git]);
+      expect(both.blocksOf(_explorer), [_openFiles]);
+    });
+
     test('takes its partner from either of the two panels', () {
       final there = fresh
           .withBlockOn(null, _charts)
@@ -470,6 +502,29 @@ void main() {
       final carried = folded.carried(_charts, from: _health, to: _source);
       expect(carried.blockShut(_charts, _source, none), isTrue);
     });
+
+    test(
+      'of the queues, guests, are those of the tab they are guests from',
+      () {
+        const name = 'deploy';
+        Set<String> on(WindowLayout layout, PanelTab? panel) =>
+            layout.queuesFoldedOn('/a', panel);
+        final guest = bare(only(fresh, _queues, [_tracker]));
+        expect(placesOf(guest, _queues), [_queuesTab]);
+        final folded = guest.withQueueFolded(
+          '/a',
+          name,
+          panel: _queuesTab,
+          folded: true,
+        );
+        expect(on(folded, _queuesTab), {name});
+        final there = folded.atPlace('/a');
+        expect(placesOf(there, _queues), [_tracker]);
+        expect(on(there, _tracker), {name});
+        final off = folded.withBlockOff(_queuesTab, _queues);
+        expect(off.keptQueues.projects, isEmpty);
+      },
+    );
 
     test('of the project\'s queues are each panel\'s', () {
       const name = 'deploy';

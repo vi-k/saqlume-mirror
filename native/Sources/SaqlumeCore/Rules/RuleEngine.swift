@@ -21,6 +21,59 @@ final class RuleEngine {
         self.rules = rules
     }
 
+    /// An engine that goes on with what [memory] has open. What belongs to a
+    /// rule it does not have is left out.
+    convenience init(rules: [RuleDefinition] = DefaultRules.all, remembering memory: RuleMemory) {
+        self.init(rules: rules)
+        let known = Set(rules.map(\.id))
+        for one in memory.targets where known.contains(one.rule) {
+            states[RuleStateKey(ruleID: one.rule, targetIdentity: one.target)] = RuleState(
+                phase: .active, openedAt: one.openedAt, severity: one.severity, reason: one.reason,
+                openedReason: one.openedReason, measurements: one.measurements,
+                openedMeasurements: one.openedMeasurements, heldSince: one.heldSince,
+                continuityToken: one.continuityToken, isRestored: true)
+        }
+        for one in memory.groups where known.contains(one.rule) {
+            groups[RuleStateKey(ruleID: one.rule, targetIdentity: one.group)] = RuleGroupState(
+                targetIdentity: one.target, openedAt: one.openedAt, openedReason: one.openedReason,
+                openedMeasurements: one.openedMeasurements, severity: one.severity, heldSince: one.heldSince,
+                members: Dictionary(one.members.map { ($0.targetIdentity, $0) }, uniquingKeysWith: { $1 }))
+        }
+    }
+
+    /// What is open now, for the engine after a restart.
+    var memory: RuleMemory {
+        func before(_ a: RuleStateKey, _ b: RuleStateKey) -> Bool {
+            (a.ruleID, a.targetIdentity) < (b.ruleID, b.targetIdentity)
+        }
+        return RuleMemory(
+            targets: states.sorted { before($0.key, $1.key) }.compactMap { key, state in
+                guard state.phase == .active || state.phase == .recovering, let openedAt = state.openedAt
+                else { return nil }
+                return RuleMemory.Target(
+                    rule: key.ruleID, target: key.targetIdentity, openedAt: openedAt,
+                    severity: state.severity ?? .warning, reason: state.reason, openedReason: state.openedReason,
+                    measurements: state.measurements, openedMeasurements: state.openedMeasurements,
+                    heldSince: state.heldSince, continuityToken: state.continuityToken)
+            },
+            groups: groups.sorted { before($0.key, $1.key) }.map { key, group in
+                RuleMemory.Group(
+                    rule: key.ruleID, group: key.targetIdentity, target: group.targetIdentity,
+                    openedAt: group.openedAt, severity: group.severity, openedReason: group.openedReason,
+                    openedMeasurements: group.openedMeasurements, heldSince: group.heldSince,
+                    members: group.members.values.sorted { $0.targetIdentity < $1.targetIdentity })
+            })
+    }
+
+    /// How long an incident from before a restart has to stay clear before it
+    /// is over. The first cycles of a new helper do not know every process and
+    /// session yet, and one that lives would be taken for gone.
+    static let restoredRecovery: TimeInterval = 60
+
+    private func recovery(of rule: RuleDefinition, _ state: RuleState) -> TimeInterval {
+        state.isRestored ? max(rule.recoveryDuration, Self.restoredRecovery) : rule.recoveryDuration
+    }
+
     /// The rules this engine actually runs.
     ///
     /// Read rather than rebuilt from `DefaultRules`, so a catalogue cannot describe
@@ -268,6 +321,7 @@ final class RuleEngine {
             case .unavailable:
                 return nil
             case .clear:
+                if state.isRestored, observation.isPartial { return nil }
                 guard let recoveringSince = state.phaseStartedAt else {
                     state.phaseStartedAt = monotonicTime
                     states[key] = state
@@ -275,7 +329,7 @@ final class RuleEngine {
                 }
                 state.reason = observation.reason
                 state.measurements = observation.measurements
-                guard monotonicTime - recoveringSince >= rule.recoveryDuration else {
+                guard monotonicTime - recoveringSince >= recovery(of: rule, state) else {
                     states[key] = state
                     return nil
                 }
@@ -314,6 +368,7 @@ final class RuleEngine {
     ) -> RuleTransition? {
         switch observation.disposition {
         case let .triggered(severity):
+            state.isRestored = false
             let previousSeverity = state.severity ?? severity
             state.severity = higher(previousSeverity, severity)
             state.reason = observation.reason
@@ -326,15 +381,17 @@ final class RuleEngine {
             return transition(kind, key: key, state: state, rule: rule, at: date)
 
         case .retained:
+            state.isRestored = false
             state.reason = observation.reason
             state.measurements = observation.measurements
             states[key] = state
             return transition(.updated, key: key, state: state, rule: rule, at: date)
 
         case .clear:
+            if state.isRestored, observation.isPartial { return nil }
             state.reason = observation.reason
             state.measurements = observation.measurements
-            if rule.recoveryDuration == 0 {
+            if recovery(of: rule, state) == 0 {
                 let recovered = transition(
                     .recovered,
                     key: key,

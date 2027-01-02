@@ -719,6 +719,9 @@ extension LiveHelperDaemon {
             return try await addRelease(title: title, context: context)
         case let .setRequest(target, text, reason):
             return try await setRequest(target, text: text, reason: reason, context: context)
+        case let .setTitle(target, from, title, reason, quote):
+            return try await setTitle(
+                target, from: from, title: title, reason: reason, quote: quote, context: context)
         case let .setFields(target, fields, expected):
             return try await setTaskFields(target, fields: fields, expected: expected, context: context)
         case let .postTask(target, text):

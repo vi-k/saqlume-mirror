@@ -18,6 +18,7 @@ import 'linux_pages.dart';
 import 'page_host.dart';
 import 'page_marks_layer.dart';
 import 'page_marks_script.dart';
+import 'page_pictures.dart';
 import 'page_shot.dart';
 
 /// An html file in a tab of the centre, as Safari shows it: the system's
@@ -399,6 +400,7 @@ class HtmlPages {
     this.settle = const Duration(milliseconds: 200),
     this.rewatch = const Duration(seconds: 1),
     this._dispatch,
+    this.stamps = pictureStamps,
   }) : _host =
            host ??
            (defaultTargetPlatform == TargetPlatform.linux
@@ -510,6 +512,14 @@ class HtmlPages {
   Stream<PageMarksSaid> marksOf(String key) =>
       _marks.stream.where((heard) => heard.$1 == key).map((heard) => heard.$2);
 
+  /// What the files of a page's pictures hold, by their paths.
+  final Future<Map<String, String>> Function(List<String> paths) stamps;
+
+  /// The pages that show remarks, or take them, by the keys of their tabs: a
+  /// view of a page made anew knows from here that there are frames to take
+  /// off.
+  final marked = <String>{};
+
   /// The script that puts [marks] on a page.
   String marksScript(PageMarks marks) =>
       pageMarksScript(marks, token: _marksToken, colour: pageMarkColour);
@@ -591,6 +601,7 @@ class HtmlPages {
       return;
     }
     _told = open;
+    marked.retainAll(open);
     _host.keep(open.toList());
     _watch({for (final key in open) _folderOf(_pathOf(key))});
   }

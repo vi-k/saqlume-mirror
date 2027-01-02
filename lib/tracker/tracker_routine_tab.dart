@@ -8,6 +8,7 @@ import '../app/formatting.dart';
 import '../console/console_palette.dart' show consoleTextStyle;
 import '../core/model/helper_numbers.dart';
 import '../core/model/load_pause.dart';
+import '../core/model/routine_event.dart';
 import '../core/model/routine_task.dart';
 import '../l10n/app_localizations.dart';
 import '../launch/launch_login.dart';
@@ -359,6 +360,7 @@ class TrackerRoutineRuns extends StatelessWidget {
     required this.quiet,
     this.going = false,
     this.stands = false,
+    this.troubles = const [],
     this.kind = RoutineKind.periodic,
     this.onOpenLog,
     this.consoleOf,
@@ -372,6 +374,9 @@ class TrackerRoutineRuns extends StatelessWidget {
 
   /// Whether that run stands (task 152).
   final bool stands;
+
+  /// What keeps it from its runs, over them (`routineTroubles`).
+  final List<({String text, bool bad})> troubles;
 
   /// What starts it: one of one run has its one run, not a first of many
   /// (task 393), and a quiet end of one run by hand is `done` (task 522).
@@ -413,9 +418,9 @@ class TrackerRoutineRuns extends StatelessWidget {
         ?took,
         if (by.isNotEmpty) by,
         routineRunOutcomeWords(words, run, manual: kind == RoutineKind.manual),
-        // A routine of one run takes no next its run asks for: said as an
-        // ask, with no reason too (the review of task 393).
-        if (kind != RoutineKind.periodic && next != null)
+        // A routine of one run, or by hand, takes no next its run asks for:
+        // said as an ask, with no reason too (the review of task 393).
+        if ((once || kind == RoutineKind.manual) && next != null)
           reason == null
               ? words.trackerRoutineRunAsked(
                   formatTimeNear(words, next, now: now),
@@ -429,6 +434,7 @@ class TrackerRoutineRuns extends StatelessWidget {
             formatTimeNear(words, next, now: now),
             reason,
           ),
+        ?routineRunEventsWords(words, run),
       ].join(' · ');
       final path = run.logPath;
       final open = onOpenLog;
@@ -497,6 +503,14 @@ class TrackerRoutineRuns extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        for (final (index, trouble) in troubles.indexed)
+          Text(
+            trouble.text,
+            key: ValueKey('tracker-periodic-trouble-$index'),
+            style: trouble.bad
+                ? style.copyWith(color: Theme.of(context).colorScheme.error)
+                : quietStyle,
+          ),
         Text(
           words.trackerRoutineRuns(count),
           style: quietStyle.copyWith(fontWeight: FontWeight.w600),
@@ -581,8 +595,16 @@ final class RoutineSettingsForm extends ChangeNotifier {
   static String _freshRule(RoutineKind made) => switch (made) {
     RoutineKind.manual => routineManualRule,
     RoutineKind.once => RoutineRuleChoice.onceAfter(clock.now()).rule,
+    RoutineKind.event => _freshEvent.rule,
     RoutineKind.periodic => RoutineRuleChoice.fresh.rule,
   };
+
+  static const _freshEvent = RoutineRuleChoice(
+    kind: RoutineRuleKind.event,
+    events: [
+      RoutineEventChoice('low_disk_space', {RoutineMoment.began}),
+    ],
+  );
 
   /// What starts a new routine, by the block it is made in: its form offers
   /// the rules of that alone (task 522). None for one already made, whose
@@ -752,8 +774,8 @@ final class RoutineSettingsForm extends ChangeNotifier {
   }
 
   /// Why the settings cannot go as chosen: an interval of none, a time of
-  /// day on no day, a moment of one run chosen in the past; none when they
-  /// can.
+  /// day on no day, an event at no moment of it, a moment of one run chosen in
+  /// the past; none when they can.
   String? problem(AppLocalizations words) {
     final choice = _choice;
     if (choice == null) return null;
@@ -764,9 +786,11 @@ final class RoutineSettingsForm extends ChangeNotifier {
           : words.trackerRoutineOncePast;
     }
     if (choice.complete) return null;
-    return choice.kind == RoutineRuleKind.at
-        ? words.trackerRoutineNoDays
-        : words.trackerRoutineNoCount;
+    return switch (choice.kind) {
+      RoutineRuleKind.at => words.trackerRoutineNoDays,
+      RoutineRuleKind.event => words.trackerRoutineNoMoments,
+      _ => words.trackerRoutineNoCount,
+    };
   }
 
   /// The kind of rule [kind] chosen: one of one run starts at the first
@@ -775,6 +799,8 @@ final class RoutineSettingsForm extends ChangeNotifier {
   void chooseKind(RoutineRuleKind kind) => changeChoice((now) {
     final chosen = kind == RoutineRuleKind.once && now.kind != kind
         ? RoutineRuleChoice.onceAfter(clock.now(), from: now)
+        : kind == RoutineRuleKind.event && now.events.isEmpty
+        ? now.copyWith(kind: kind, events: _freshEvent.events)
         : now.copyWith(kind: kind);
     return kind == RoutineRuleKind.at &&
             now.kind != kind &&
@@ -927,6 +953,214 @@ String routineShellWord(String path) =>
     ? path
     : "'${path.replaceAll("'", r"'\''")}'";
 
+/// The events a routine waits for, a line each, and the least between its runs
+/// (task 383).
+class _RoutineEventFields extends StatelessWidget {
+  const _RoutineEventFields({
+    required this.choice,
+    required this.deaf,
+    required this.enabled,
+    required this.change,
+  });
+
+  final RoutineRuleChoice choice;
+
+  /// The kinds that never come as things stand ([RoutineChoices.deaf]).
+  final Map<String, RoutineDeafness> deaf;
+  final bool enabled;
+  final RoutineChoiceChange change;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final quiet = Theme.of(context).textTheme.bodySmall;
+    final events = choice.events;
+    void put(int index, RoutineEventChoice event) =>
+        change((now) => now.copyWith(events: [...now.events]..[index] = event));
+    final asSettings = Duration(
+      minutes: HelperNumbers.of(context, HelperNumber.routineIntervalMinutes),
+    );
+    final free = [
+      for (final kind in routineEventKinds.keys)
+        if (!events.any((event) => event.kind == kind)) kind,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (index, event) in events.indexed)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        child: DropdownButton<String>(
+                          key: ValueKey('periodic-settings-event-$index'),
+                          isExpanded: true,
+                          value: event.kind,
+                          onChanged: enabled
+                              ? (kind) {
+                                  if (kind == null) return;
+                                  final has = routineEventKinds[kind]!;
+                                  final kept = event.moments.intersection({
+                                    ...has,
+                                  });
+                                  put(
+                                    index,
+                                    RoutineEventChoice(
+                                      kind,
+                                      kept.isEmpty ? {has.first} : kept,
+                                    ),
+                                  );
+                                }
+                              : null,
+                          items: [
+                            for (final kind in routineEventKinds.keys)
+                              if (kind == event.kind || free.contains(kind))
+                                DropdownMenuItem(
+                                  value: kind,
+                                  child: Text(
+                                    deaf.containsKey(kind)
+                                        ? words.trackerRoutineEventDeaf(
+                                            routineEventName(words, kind),
+                                          )
+                                        : routineEventName(words, kind),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (events.length > 1)
+                      IconButton(
+                        key: ValueKey('periodic-settings-event-$index-off'),
+                        icon: const Icon(Icons.close, size: 16),
+                        tooltip: words.trackerRoutineEventOff,
+                        onPressed: enabled
+                            ? () => change(
+                                (now) => now.copyWith(
+                                  events: [...now.events]..removeAt(index),
+                                ),
+                              )
+                            : null,
+                      ),
+                  ],
+                ),
+                if (deaf[event.kind] case final why?)
+                  Text(
+                    words.trackerRoutineDeaf(
+                      why.name,
+                      routineEventName(words, event.kind),
+                    ),
+                    key: ValueKey('periodic-settings-event-$index-deaf'),
+                    style: quiet,
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final moment in routineEventKinds[event.kind]!)
+                        FilterChip(
+                          key: ValueKey(
+                            'periodic-settings-event-$index-${moment.name}',
+                          ),
+                          label: Text(words.trackerRoutineMoment(moment.name)),
+                          selected: event.moments.contains(moment),
+                          showCheckmark: false,
+                          onSelected: enabled
+                              ? (on) => put(
+                                  index,
+                                  RoutineEventChoice(
+                                    event.kind,
+                                    on
+                                        ? {...event.moments, moment}
+                                        : ({...event.moments}..remove(moment)),
+                                  ),
+                                )
+                              : null,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (free.isNotEmpty)
+          TextButton.icon(
+            key: const ValueKey('periodic-settings-event-more'),
+            icon: const Icon(Icons.add, size: 16),
+            label: Text(words.trackerRoutineEventMore),
+            onPressed: enabled
+                ? () => change(
+                    (now) => now.copyWith(
+                      events: [
+                        ...now.events,
+                        RoutineEventChoice(free.first, {
+                          routineEventKinds[free.first]!.first,
+                        }),
+                      ],
+                    ),
+                  )
+                : null,
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(words.trackerRoutineApart),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 248),
+              child: DropdownButton<String?>(
+                key: const ValueKey('periodic-settings-apart'),
+                isExpanded: true,
+                value: choice.apart,
+                onChanged: enabled
+                    ? (apart) =>
+                          change((now) => now.copyWith(apart: () => apart))
+                    : null,
+                items: [
+                  for (final apart in {
+                    null,
+                    '10m',
+                    '30m',
+                    '1h',
+                    '3h',
+                    '12h',
+                    '1d',
+                    choice.apart,
+                  })
+                    DropdownMenuItem(
+                      value: apart,
+                      child: Text(
+                        apart == null
+                            ? words.trackerRoutineApartAsSettings(
+                                formatDuration(words, asSettings),
+                              )
+                            : words.trackerRoutineApartOf(
+                                apart.substring(apart.length - 1),
+                                int.parse(apart.substring(0, apart.length - 1)),
+                              ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 /// The fields of [form], top to bottom; [enabled] false while it goes.
 class RoutineSettingsFields extends StatelessWidget {
   const RoutineSettingsFields({
@@ -1053,6 +1287,13 @@ class RoutineSettingsFields extends StatelessWidget {
                   ),
                 ],
               ),
+            )
+          else if (choice.kind == RoutineRuleKind.event)
+            _RoutineEventFields(
+              choice: choice,
+              deaf: choices.deaf,
+              enabled: enabled,
+              change: form.changeChoice,
             )
           else if (choice.kind != RoutineRuleKind.manual) ...[
             Padding(
@@ -1219,18 +1460,25 @@ class RoutineSettingsFields extends StatelessWidget {
           children: [
             ...rule,
             heading(words.trackerRoutineRunnerLabel),
-            segments<RoutineRunner>(
-              'periodic-settings-runner',
-              [
+            // Chips as above: «Command, then agent» was cut in a third of the
+            // tab's 480.
+            Wrap(
+              key: const ValueKey('periodic-settings-runner'),
+              spacing: 6,
+              runSpacing: 4,
+              children: [
                 for (final kind in RoutineRunner.values)
-                  (
-                    kind,
-                    words.trackerRoutineRunnerChoice(kind.wire),
-                    'periodic-settings-runner-${kind.wire}',
+                  ChoiceChip(
+                    label: Text(
+                      words.trackerRoutineRunnerChoice(kind.wire),
+                      key: ValueKey('periodic-settings-runner-${kind.wire}'),
+                      softWrap: false,
+                    ),
+                    selected: runner == kind,
+                    showCheckmark: false,
+                    onSelected: enabled ? (_) => form.setRunner(kind) : null,
                   ),
               ],
-              runner,
-              form.setRunner,
             ),
             if (runner.hasCommand)
               Padding(

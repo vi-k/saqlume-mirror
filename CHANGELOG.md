@@ -10,13 +10,20 @@ and this project uses
 
 ### Added
 
-- **A session defers a task and puts it back in the plan.** **Deferred tasks**
-  in Settings says how: **The session itself**, the default, with its reason in
-  the task's conversation; **On your word**, which the conversation keeps; or
-  **On an exact command** in the console, `#12 defer` or
-  `#12 back into the plan`. Before, only you deferred a task, and a session put
-  one back on the exact command alone. The setting goes before what your own
-  copy of the workflow says of it, and only your press changes it.
+- **A session proposes a new title.** When a tracker task or epic has come to
+  mean something else, its session proposes a title that says so: **Rename**
+  gives it at once, without waking the session, **Keep** leaves the old one, or
+  you answer with a title of your own. Nothing waits for your answer. In auto
+  mode, or when you told it the title, the session changes it itself. The
+  conversation notes who renamed it, why, and both titles.
+- **A session defers a task, puts it back in the plan and lifts its wait on
+  other tasks.** **Deferred and waiting tasks** in Settings says how: **The
+  session itself**, the default, with its reason in the task's conversation;
+  **On your word**, which the conversation keeps; or **On an exact command** in
+  the console, `#12 defer`, `#12 back into the plan` or `#12 lift the wait`.
+  Before, only you deferred a task or lifted its wait, and a session put one
+  back on the exact command alone. The setting goes before what your own copy
+  of the workflow says of it, and only your press changes it.
 - **A session goes on by itself after an error that passes.** A usage limit, a
   lost connection, an overloaded server: once it is over, saqlume tells the
   session to go on from where it stopped, and until then its row says what it

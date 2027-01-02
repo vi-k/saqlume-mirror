@@ -60,6 +60,8 @@ enum TrackerNote: Equatable, Sendable {
     /// [by] nil is the owner.
     case waits(on: [Int], by: String?, said: String? = nil)
     case waitLifted
+    /// A session lifted the wait, as it defers a task (task 668).
+    case waitLiftedBy(String, TrackerPlanWhy)
     case waitedClosed(Int, how: TrackerWaitedEnd)
     case waitOver(stage: String?)
 
@@ -144,6 +146,9 @@ enum TrackerNote: Equatable, Sendable {
 
     // Its request, its files, its place.
     case requestEdited(by: String, reason: String, from: String, to: String)
+    /// A task or an epic renamed by a session or by the owner's press on its
+    /// proposal (task 669); the owner's edit in the window leaves no note.
+    case renamed(TrackerRenamer, TrackerRetitle)
     /// A session's edit of field [key] of a task (task 425): [value] as the
     /// header stores it, nil taken away. Neither a step nor a call.
     case fieldSet(key: String, by: String, value: String?)
@@ -193,7 +198,7 @@ enum TrackerNote: Equatable, Sendable {
         case readyForReview, roundsReached, atGate, reviewWithdrawn, handoverStale
         case done, closedByOwner, closed, droppedByOwner, closedAtStage, closedWithEpic, reopened, deferred
         case planned, deferredItself, deferredOnWord, plannedItself, plannedOnWord
-        case waits, waitLifted, waitedClosed, waitOver
+        case waits, waitLifted, waitLiftedItself, waitLiftedOnWord, waitedClosed, waitOver
         case stage, stageSkipped, stageSkippedAsAccepted, stageSkippedOnWord, stageMaySkip, stageAccepted
         case stageAcceptedOnWord, returned, outcome, mode, gatePassed
         case round, noRound, review, timeReached, stoppedByOwner, goesOn, limitsAnew, goesOnOnWord, pastItsTime
@@ -202,7 +207,7 @@ enum TrackerNote: Equatable, Sendable {
         case reviewGoes, reviewOut, reviewWaits, reviewStopped, reviewAsked
         case commentsAnswered
         case offer, offerDecided, offerDecidedOnWord, offerNotDecided, question, questionEnded, edit, editEnded
-        case requestEdited, fieldSet, file, title, movedInto, movedOut, movedBetween, oldNameTaken
+        case requestEdited, renamed, fieldSet, file, title, movedInto, movedOut, movedBetween, oldNameTaken
         case nextRelease, nextTakenOff, nextStarted, releaseGathered, releaseChosen, releaseLeft
         case releaseTaskIn, releaseTaskOut
         case handingStale, acceptanceWithdrawn
@@ -239,6 +244,8 @@ enum TrackerNote: Equatable, Sendable {
         case .plannedBy(_, .word): .plannedOnWord
         case .waits: .waits
         case .waitLifted: .waitLifted
+        case .waitLiftedBy(_, .reason): .waitLiftedItself
+        case .waitLiftedBy(_, .word): .waitLiftedOnWord
         case .waitedClosed: .waitedClosed
         case .waitOver: .waitOver
         case .stage: .stage
@@ -283,6 +290,7 @@ enum TrackerNote: Equatable, Sendable {
         case .edit: .edit
         case .editEnded: .editEnded
         case .requestEdited: .requestEdited
+        case .renamed: .renamed
         case .fieldSet: .fieldSet
         case .file: .file
         case .title: .title
@@ -363,6 +371,7 @@ enum TrackerNote: Equatable, Sendable {
         case let .waits(numbers, by, said):
             "waits on \(TrackerRefusal.numbers(numbers)) by \(by ?? "the owner")" + Self.onWord(said)
         case .waitLifted: "wait lifted by the owner"
+        case let .waitLiftedBy(by, why): "wait lifted by \(by)" + Self.because(why)
         case let .waitedClosed(number, how): "#\(number) \(how.rawValue)"
         case let .waitOver(stage): "waiting over: you may go on" + (stage.map { " at stage \($0)" } ?? "")
         case let .stage(stage, by): "stage \(stage) by \(by)"
@@ -427,6 +436,7 @@ enum TrackerNote: Equatable, Sendable {
         case let .editEnded(outcome): RoutineEdits.endNote(outcome)
         case let .requestEdited(by, reason, old, new):
             TrackerDesk.requestEditNote(by: by, reason: reason, from: old, to: new)
+        case let .renamed(by, retitle): TrackerFormat.renamedNote(by, retitle)
         case let .fieldSet(key, by, value):
             value.map { "field \(key) set by \(by): \($0)" } ?? "field \(key) removed by \(by)"
         case let .file(name, by): "file \(name) by \(by)"

@@ -62,10 +62,14 @@ final class TrackerMarkPlace extends ChangeNotifier implements MarkPlace {
 
   @override
   Future<MarkRefusal?> add(MarkRemark remark, AppLocalizations words) async {
-    final refused = refusal(source: remark.page ? null : remark.source);
-    if (refused != null) return refused;
+    final source = remark.page ? null : remark.source;
     final marks = _book.marks;
-    if (marks == null) return MarkRefusal.unwritten;
-    return marks.add(_tab, remark, markLineWords(words));
+    if (marks == null) return refusal(source: source) ?? MarkRefusal.unwritten;
+    return marks.add(
+      _tab,
+      remark,
+      markLineWords(words),
+      refusal: () => refusal(source: source),
+    );
   }
 }

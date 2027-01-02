@@ -2955,9 +2955,9 @@
   "@trackerReleasesShowOpen": {"description": "The tip of the tick in the Releases block's heading while it shows the closed releases too: a press leaves the open ones only."},
   "trackerReleasesNone": "No releases",
   "@trackerReleasesNone": {"description": "The Releases block's one line while the project has no release to show."},
-  "trackerRoutineBlock": "{kind, select, manual{By Hand} once{One-Time} periodic{Periodic} archive{Archive} manualAway{Routines by Hand} onceAway{One-Time Routines} periodicAway{Periodic Routines} archiveAway{Routine Archive} other{?}}",
+  "trackerRoutineBlock": "{kind, select, manual{By Hand} once{One-Time} periodic{Periodic} event{On Events} archive{Archive} manualAway{Routines by Hand} onceAway{One-Time Routines} periodicAway{Periodic Routines} eventAway{Routines on Events} archiveAway{Routine Archive} other{?}}",
   "@trackerRoutineBlock": {"description": "The heading of a block of the panel's Routines tab before anything is counted: the routines that run only when started (manual), those of one run (once), those of a rule (periodic) and the closed ones (archive). With Away, the block stands in another tab or on the left, where nothing says these are routines (task 522).", "placeholders": {"kind": {"type": "String"}}},
-  "trackerRoutineBlockCount": "{kind, select, manual{By Hand} once{One-Time} periodic{Periodic} archive{Archive} manualAway{Routines by Hand} onceAway{One-Time Routines} periodicAway{Periodic Routines} archiveAway{Routine Archive} other{?}} · {count}",
+  "trackerRoutineBlockCount": "{kind, select, manual{By Hand} once{One-Time} periodic{Periodic} event{On Events} archive{Archive} manualAway{Routines by Hand} onceAway{One-Time Routines} periodicAway{Periodic Routines} eventAway{Routines on Events} archiveAway{Routine Archive} other{?}} · {count}",
   "@trackerRoutineBlockCount": {"description": "trackerRoutineBlock with how many routines the block has.", "placeholders": {"kind": {"type": "String"}, "count": {"type": "int"}}},
   "trackerRoutineNone": "No routines",
   "routinesTabSays": "A scenario runs a command or an agent session, on a schedule or when you press it. It needs no tracker.",
@@ -3076,9 +3076,9 @@
     }
   },
   "settingsAwayReturnDescription": "What to do with a routine's run that is going. A new one doesn't start while you're here.",
-  "trackerRoutineWhy": "{why, select, timeout{the time limit ran out} sessionGone{its session went away} sessionNotStarted{its session did not start} runNotTaken{its session did not take the run} asleep{the Mac was asleep} windowClosed{the window was closed} helperDown{the helper was not running} helperRestarted{the helper restarted} macRestarted{the Mac restarted} commandGone{its command was killed from outside} commandChanged{the command was changed outside the window} closedByOwner{the routine was closed} stoppedByOwner{you stopped it} agentLimit{the agent hit its limit} loginFailed{its session could not sign in; check the login in the routine's settings} turnFailed{the agent's turn failed} badResult{its result file did not read} ownerBack{you came back} yielded{it made room} onBattery{the Mac went on battery} hot{the Mac got hot} terminalClosed{the terminal was closed} terminalNotStarted{the command did not start in the terminal} other{?}}",
+  "trackerRoutineWhy": "{why, select, timeout{the time limit ran out} sessionGone{its session went away} sessionNotStarted{its session did not start} runNotTaken{its session did not take the run} asleep{the Mac was asleep} windowClosed{the window was closed} helperDown{the helper was not running} helperRestarted{the helper restarted} macRestarted{the Mac restarted} commandGone{its command was killed from outside} commandChanged{the command was changed outside the window} closedByOwner{the routine was closed} stoppedByOwner{you stopped it} agentLimit{the agent hit its limit} loginFailed{its session could not sign in; check the login in the routine's settings} turnFailed{the agent's turn failed} badResult{its result file did not read} ownerBack{you came back} yielded{it made room} onBattery{the Mac went on battery} hot{the Mac got hot} terminalClosed{the terminal was closed} terminalNotStarted{the command did not start in the terminal} eventLoop{its runs kept setting each other off} other{?}}",
   "@trackerRoutineWhy": {"description": "Why a routine's run failed or was missed, by the helper's code; an exit code or a signal is said as it is.", "placeholders": {"why": {"type": "String"}}},
-  "trackerRoutineWhyLinux": "{why, select, timeout{the time limit ran out} sessionGone{its session went away} sessionNotStarted{its session did not start} runNotTaken{its session did not take the run} asleep{the computer was asleep} windowClosed{the window was closed} helperDown{the helper was not running} helperRestarted{the helper restarted} macRestarted{the computer restarted} commandGone{its command was killed from outside} commandChanged{the command was changed outside the window} closedByOwner{the routine was closed} stoppedByOwner{you stopped it} agentLimit{the agent hit its limit} loginFailed{its session could not sign in; check the login in the routine's settings} turnFailed{the agent's turn failed} badResult{its result file did not read} ownerBack{you came back} yielded{it made room} onBattery{the computer went on battery} hot{the computer got hot} terminalClosed{the terminal was closed} terminalNotStarted{the command did not start in the terminal} other{?}}",
+  "trackerRoutineWhyLinux": "{why, select, timeout{the time limit ran out} sessionGone{its session went away} sessionNotStarted{its session did not start} runNotTaken{its session did not take the run} asleep{the computer was asleep} windowClosed{the window was closed} helperDown{the helper was not running} helperRestarted{the helper restarted} macRestarted{the computer restarted} commandGone{its command was killed from outside} commandChanged{the command was changed outside the window} closedByOwner{the routine was closed} stoppedByOwner{you stopped it} agentLimit{the agent hit its limit} loginFailed{its session could not sign in; check the login in the routine's settings} turnFailed{the agent's turn failed} badResult{its result file did not read} ownerBack{you came back} yielded{it made room} onBattery{the computer went on battery} hot{the computer got hot} terminalClosed{the terminal was closed} terminalNotStarted{the command did not start in the terminal} eventLoop{its runs kept setting each other off} other{?}}",
   "@trackerRoutineWhyLinux": {
     "description": "Linux: trackerRoutineWhy with «the computer» for «the Mac»; the helper's code macRestarted stays its name (task 421).",
     "placeholders": {
@@ -3153,9 +3153,23 @@
   "@trackerRoutineCommandHint": {"description": "The hint in the field of a routine's command."},
   "trackerRoutineAgentLabel": "Agent",
   "@trackerRoutineAgentLabel": {"description": "The label of the choice of a routine's agent."},
+  "trackerRoutineEventSaid": "{kind}: {moments}",
+  "@trackerRoutineEventSaid": {"description": "An event a routine waits for with the moments of it (task 383).", "placeholders": {"kind": {"type": "String"}, "moments": {"type": "String"}}},
+  "trackerRoutineMoment": "{moment, select, began{began} worse{got worse} ended{ended} happened{happened} other{?}}",
+  "@trackerRoutineMoment": {"description": "What happened with the incident a routine waits for (task 383).", "placeholders": {"moment": {"type": "String"}}},
+  "trackerRoutineEventMore": "Another event",
+  "@trackerRoutineEventMore": {"description": "Adds an event a routine waits for (task 383)."},
+  "trackerRoutineEventOff": "Remove the event",
+  "@trackerRoutineEventOff": {"description": "Takes an event off a routine (task 383)."},
+  "trackerRoutineApart": "Between runs",
+  "@trackerRoutineApart": {"description": "The least between the runs of a routine on events, before its choice (task 383)."},
+  "trackerRoutineApartAsSettings": "as in the settings, {interval}",
+  "@trackerRoutineApartAsSettings": {"description": "The least between the runs as the settings say (task 383).", "placeholders": {"interval": {"type": "String"}}},
+  "trackerRoutineApartOf": "{unit, select, m{{count} min} h{{count} h} other{{count} d}}",
+  "@trackerRoutineApartOf": {"description": "An interval in the choice of the least between runs (task 383).", "placeholders": {"unit": {"type": "String"}, "count": {"type": "int"}}},
   "trackerRoutineWhenLabel": "When",
   "@trackerRoutineWhenLabel": {"description": "The heading of a routine's rule in its settings."},
-  "trackerRoutineRuleKind": "{kind, select, manual{By hand} every{Every} daily{Every day} at{Days of the week} month{Once a month} once{One time} other{?}}",
+  "trackerRoutineRuleKind": "{kind, select, manual{By hand} every{Every} daily{Every day} at{Days of the week} month{Once a month} event{On an event} once{One time} other{?}}",
   "@trackerRoutineRuleKind": {"description": "How a routine's rule runs it: once, every so often, at a time of day every day (task 393) or on some days of the week, or at a time of day on a day of every month (task 335).", "placeholders": {"kind": {"type": "String"}}},
   "trackerRoutineRawRule": "Rule from the file: {rule}",
   "@trackerRoutineRawRule": {"description": "A routine's rule written by hand that the settings cannot show in their parts; it stays until another is chosen.", "placeholders": {"rule": {"type": "String"}}},
@@ -3175,6 +3189,18 @@
   "@trackerRoutineNoDays": {"description": "A routine's rule by a time of day has no day marked."},
   "trackerRoutineNoCount": "The interval is a number from 1.",
   "@trackerRoutineNoCount": {"description": "A routine's interval has no count, or nought."},
+  "trackerRoutineNoMoments": "Mark at least one: began, ended.",
+  "@trackerRoutineNoMoments": {"description": "An event of a routine on events has none of its moments marked (task 383)."},
+  "trackerRoutineRunEvents": "{more, plural, =0{{event}} other{{event} and {more} more}}",
+  "@trackerRoutineRunEvents": {"description": "What started a run of a routine on events: the first event, and how many more it was told of (task 383).", "placeholders": {"event": {"type": "String"}, "more": {"type": "int"}}},
+  "trackerRoutineHalted": "paused: {why}",
+  "@trackerRoutineHalted": {"description": "A line of a routine's history: saqlume paused it, and why (task 383).", "placeholders": {"why": {"type": "String"}}},
+  "trackerRoutineNotWritten": "Not started, its file could not be written: {why}",
+  "@trackerRoutineNotWritten": {"description": "Under a routine whose run was not started, since its beginning did not go into its file (task 383).", "placeholders": {"why": {"type": "String"}}},
+  "trackerRoutineDeaf": "{why, select, off{Will not come, off in the settings: {kinds}} notHere{Does not happen on this computer: {kinds}} monitoring{No event will come: monitoring is off} other{?}}",
+  "@trackerRoutineDeaf": {"description": "Under a routine on events: which of its events saqlume will not see as things stand, and why (task 383).", "placeholders": {"why": {"type": "String"}, "kinds": {"type": "String"}}},
+  "trackerRoutineEventDeaf": "{kind} (not watched now)",
+  "@trackerRoutineEventDeaf": {"description": "An event in the list of a routine's form that saqlume does not watch for as things stand (task 383).", "placeholders": {"kind": {"type": "String"}}},
   "trackerRoutineRunnerLabel": "Runs",
   "@trackerRoutineRunnerLabel": {"description": "The heading of who runs a routine: a command, an agent, or a command and then an agent."},
   "trackerRoutinePlaceLabel": "Where",
@@ -3291,7 +3317,7 @@
   "@trackerReviewNobodyBanner": {"description": "The body of the banner telling the owner nobody is left to run a task's review and it does not begin again by itself.", "placeholders": {"reasons": {"type": "String"}}},
   "trackerBarQuestionByButton": "Answer with a button: it corrects the review's result itself.",
   "@trackerBarQuestionByButton": {"description": "Under a question the app asks of a class of cases the bar of findings is silent about, in place of the field for the owner's words."},
-  "trackerRoutineRefused": "{code, select, cannot_pause{The run can't be paused, or it is over.} tracker_routine_bad_key{That key does not do: 2 to 40 small Latin letters, digits and dashes, a letter first, with no dash at either end and no two in a row.} tracker_routine_key_reserved{saqlume keeps that word for itself (claude, codex, task, epic, release and a few more). Choose another key.} tracker_routine_key_taken{That key is taken: a routine has it, open or closed, or the tasks of one forgotten still name it. Choose another key.} routine_rule_too_often{Runs are at least {minutes, plural, one{{minutes} minute} other{{minutes} minutes}} apart.} routine_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily, at 10:00 mon,wed, at 10:00 monthly 15 or once 2026-12-20 09:00.} routine_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} routine_rule_bad_month_day{The day of the month is one number from 1 to 31.} routine_rule_no_zone{A rule by a time of day needs a time zone.} routine_rule_unknown_zone{The time zone is not known.} routine_limit_out_of_range{The limit is from 1 minute to 24 hours.} routine_no_command{Write the command.} routine_no_agent{Choose the agent.} routine_bad_value{A field holds a line break.} routine_shift_out_of_range{The next run is moved at most 90 days ahead, and not into the past.} tracker_routine_running{A run is going on already.} tracker_routine_not_open{The routine is paused, stopped or closed.} tracker_routine_closed{The routine is closed.} tracker_routine_edit_stale{The routine changed after this edit: it can only be rejected.} tracker_routine_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} tracker_routine_not_running{That run is over already.} routine_bad_status{A routine has no such status: it is paused, resumed or closed.} routine_script_needs_command{A script is run by a command: choose a run with a command.} routine_script_too_long{The script is too long: the limit is 64 KB.} routine_rule_past{That moment has passed: choose a later time.} routine_once_is_rule{A one-time routine runs at its rule: give it a new time.} routine_once_needs_time{This one-time routine has run: give it a new time.} routine_not_once{Only a one-time routine takes a new time.} routine_manual{The routine runs only by hand: it has no time and no pause.} routine_place_needs_manual_command{Only a command run by hand goes in a terminal.} tracker_routine_needs_window{The command runs in a terminal of the window, and the window is closed: open it.} other{The routine does not take that.}}",
+  "trackerRoutineRefused": "{code, select, cannot_pause{The run can't be paused, or it is over.} tracker_routine_bad_key{That key does not do: 2 to 40 small Latin letters, digits and dashes, a letter first, with no dash at either end and no two in a row.} tracker_routine_key_reserved{saqlume keeps that word for itself (claude, codex, task, epic, release and a few more). Choose another key.} tracker_routine_key_taken{That key is taken: a routine has it, open or closed, or the tasks of one forgotten still name it. Choose another key.} routine_rule_too_often{Runs are at least {minutes, plural, one{{minutes} minute} other{{minutes} minutes}} apart.} routine_rule_unreadable{The rule does not read: write every 30m, at 09:00 daily, at 10:00 mon,wed, at 10:00 monthly 15, once 2026-12-20 09:00 or on low_power_mode:began.} routine_rule_unknown_day{The rule names a day it does not know: mon, tue, wed, thu, fri, sat, sun.} routine_rule_bad_month_day{The day of the month is one number from 1 to 31.} routine_rule_no_zone{A rule by a time of day needs a time zone.} routine_rule_unknown_zone{The time zone is not known.} routine_limit_out_of_range{The limit is from 1 minute to 24 hours.} routine_no_command{Write the command.} routine_no_agent{Choose the agent.} routine_bad_value{A field holds a line break.} routine_shift_out_of_range{The next run is moved at most 90 days ahead, and not into the past.} tracker_routine_running{A run is going on already.} tracker_routine_not_open{The routine is paused, stopped or closed.} tracker_routine_closed{The routine is closed.} tracker_routine_edit_stale{The routine changed after this edit: it can only be rejected.} tracker_routine_edit_needs_allow{The command or the script changed after they were shown: open the edit again.} tracker_routine_not_running{That run is over already.} routine_bad_status{A routine has no such status: it is paused, resumed or closed.} routine_script_needs_command{A script is run by a command: choose a run with a command.} routine_script_too_long{The script is too long: the limit is 64 KB.} routine_rule_past{That moment has passed: choose a later time.} routine_once_is_rule{A one-time routine runs at its rule: give it a new time.} routine_once_needs_time{This one-time routine has run: give it a new time.} routine_not_once{Only a one-time routine takes a new time.} routine_manual{The routine runs only by hand: it has no time and no pause.} routine_place_needs_manual_command{Only a command run by hand goes in a terminal.} tracker_routine_needs_window{The command runs in a terminal of the window, and the window is closed: open it.} routine_rule_no_event{The rule names no event: write on low_power_mode:began.} routine_rule_unknown_event{The rule names an event saqlume does not know.} routine_rule_bad_moment{That event has no such moment.} other{The routine does not take that.}}",
   "@trackerRoutineRefused": {"description": "Said in a routine's tab when the helper refused a change: what it did not take. {minutes}: how close runs may be, for the rule that is closer.", "placeholders": {"code": {"type": "String"}, "minutes": {"type": "int"}}},
   "trackerReleasesOffNote": "Releases are off in this workflow",
   "@trackerReleasesOffNote": {"description": "The Releases block's line while the project's workflow keeps no releases: no new one can be made."},
@@ -3357,7 +3383,7 @@
       }
     }
   },
-  "trackerToldWaits": "The owner set task {number} “{title}” to wait on {numbers}: stop working on it. It opens again by itself once they close, or when the owner lifts the wait.",
+  "trackerToldWaits": "The owner set task {number} “{title}” to wait on {numbers}: stop working on it. It opens again by itself once they close, or when its wait is lifted.",
   "@trackerToldWaits": {
     "description": "Typed into the session that held a tracker task, or leads its epic, when the owner sets the task to wait on other tasks, {numbers} as #10, #12: nobody holds it now.",
     "placeholders": {
@@ -3392,6 +3418,15 @@
       "offer": {"type": "int"},
       "number": {"type": "int"},
       "title": {"type": "String"}
+    }
+  },
+  "trackerToldRetitle": "The question proposed a title. If the words ask for another, call set_title ({kind, select, epic{epic} other{task}}: {number}, from: “{from}”, title, reason, quote), quote being those words.",
+  "@trackerToldRetitle": {
+    "description": "After trackerToldAnswer, when the owner answered a session's proposal of a new title in their own words (task 669): {from} is the title the item had when it was proposed.",
+    "placeholders": {
+      "kind": {"type": "String"},
+      "number": {"type": "int"},
+      "from": {"type": "String"}
     }
   },
   "trackerToldAnswersLeft": "Still waiting for an answer: {questions}; wait for the last before you take them in.",
@@ -9605,6 +9640,21 @@
   "@trackerQuestionLapsed": {
     "description": "The last line of a question in a tracker task's feed nobody answered: the owner closed the task or the epic."
   },
+  "trackerQuestionRetitled": "No longer asked: the title changed meanwhile",
+  "@trackerQuestionRetitled": {
+    "description": "The last line of a session's proposal of a new title in a tracker task's feed the owner did not answer: the task got another title first (task 669)."
+  },
+  "trackerQuestionReplaced": "No longer asked: another title is proposed",
+  "@trackerQuestionReplaced": {
+    "description": "The last line of a session's proposal of a new title in a tracker task's feed the owner did not answer: the session proposed another one (task 669)."
+  },
+  "trackerQuestionTitleNow": "Now: “{title}”",
+  "@trackerQuestionTitleNow": {
+    "description": "In the card of a session's proposal to rename a tracker task or an epic, under the question that names the new title: the title it has now (task 669).",
+    "placeholders": {
+      "title": {"type": "String"}
+    }
+  },
   "trackerQuestionOpenRefused": "Answer first: a question of the task waits for you in its feed.",
   "@trackerQuestionOpenRefused": {
     "description": "Said in red when the helper refused the owner's acceptance of a stage, as a question of the task's session that has to be answered is open."
@@ -9886,6 +9936,26 @@
       "reason": {"type": "String"}
     }
   },
+  "trackerNoteRenamed": "session {name} changed the title: {reason}",
+  "@trackerNoteRenamed": {
+    "description": "A service entry of a tracker feed (note renamed by <session>: <reason> in the file), over the old title, struck through, and the new one: the session named {name} renamed the task or the epic on its own, for {reason} in its own words (task 669).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "reason": {"type": "String"}
+    }
+  },
+  "trackerNoteRenamedQuoting": "session {name} changed the title on the owner's words: “{quote}”",
+  "@trackerNoteRenamedQuoting": {
+    "description": "trackerNoteRenamed when the owner asked for the title: {quote} is their words the session quoted (task 669).",
+    "placeholders": {
+      "name": {"type": "String"},
+      "quote": {"type": "String"}
+    }
+  },
+  "trackerNoteRenamedByOwner": "the owner accepted the new title",
+  "@trackerNoteRenamedByOwner": {
+    "description": "trackerNoteRenamed when the owner pressed Rename under a session's proposal (task 669)."
+  },
   "trackerNoteStageSkippedQuoting": "session {name} skipped stage “{stage}” on the owner's words: “{quote}”",
   "@trackerNoteStageSkippedQuoting": {
     "description": "A service entry of a tracker task's feed (note stage <key> skipped by … on the owner's word: in the file): leaving a gate on the owner's words, the session named {name} passed over the gate {stage} ahead, because those words {quote}, which it quoted, name that stage (task 127). The owner sees which of their words let the gate go.",
@@ -9972,6 +10042,20 @@
   "trackerNoteQuestionDeleted": "the owner deleted question {question}",
   "@trackerNoteQuestionDeleted": {
     "description": "A service entry of a tracker feed (note question ... lapsed: deleted in the file): the owner deleted the entry of the open question.",
+    "placeholders": {
+      "question": {"type": "int"}
+    }
+  },
+  "trackerNoteQuestionRetitled": "question {question} is no longer asked: the title changed meanwhile",
+  "@trackerNoteQuestionRetitled": {
+    "description": "A service entry of a tracker feed (note question ... lapsed: title changed in the file): the question proposed a new title, and the item got another one first (task 669).",
+    "placeholders": {
+      "question": {"type": "int"}
+    }
+  },
+  "trackerNoteQuestionReplaced": "question {question} is no longer asked: another title is proposed",
+  "@trackerNoteQuestionReplaced": {
+    "description": "A service entry of a tracker feed (note question ... lapsed: another title proposed in the file): the session proposed another title in place of the one the question did (task 669).",
     "placeholders": {
       "question": {"type": "int"}
     }
@@ -10776,6 +10860,10 @@
       "numbers": {"type": "String"}
     }
   },
+  "trackerNoteWaitLiftedItself": "session {name} lifted the wait: {reason}",
+  "@trackerNoteWaitLiftedItself": {"description": "As trackerNoteDeferredItself, for a task waiting on others that waits no more (note wait lifted by <name>: <reason> in the file, task 668).", "placeholders": {"name": {"type": "String"}, "reason": {"type": "String"}}},
+  "trackerNoteWaitLiftedQuoting": "session {name} lifted the wait on the owner's words: “{quote}”",
+  "@trackerNoteWaitLiftedQuoting": {"description": "The same on the owner's words, which the session quoted (note wait lifted by … on the owner's word: in the file).", "placeholders": {"name": {"type": "String"}, "quote": {"type": "String"}}},
   "trackerNoteWaitLifted": "the owner lifted the wait",
   "@trackerNoteWaitLifted": {
     "description": "A service entry of a tracker task's feed (note wait lifted by the owner in the file, task 135): the owner opened a waiting task before the tasks it waited on closed."
@@ -11128,13 +11216,13 @@
   "@settingsWorkflowDescription": {
     "description": "Under the title of the tracker workflow card in Settings."
   },
-  "settingsDeferTitle": "Deferred tasks",
-  "@settingsDeferTitle": {"description": "Title of the Settings card of on what a session defers a tracker's task and puts it back into the plan; the plaque of a session's request names the setting so too (task 665)."},
-  "settingsDeferDescription": "How a session defers a tracker's task and puts it back in the plan. The buttons on the task's card always work.",
+  "settingsDeferTitle": "Deferred and waiting tasks",
+  "@settingsDeferTitle": {"description": "Title of the Settings card of on what a session defers a tracker's task, puts it back into the plan and lifts its wait on others; the plaque of a session's request names the setting so too (tasks 665 and 668)."},
+  "settingsDeferDescription": "How a session defers a tracker task, puts it back in the plan and lifts its wait on other tasks. The buttons in the task's card always work.",
   "@settingsDeferDescription": {"description": "Under settingsDeferTitle."},
   "deferPolicyName": "{policy, select, itself{The session itself} word{On your word} order{On an exact command} other{{policy}}}",
   "@deferPolicyName": {"description": "The choices of settingsDeferTitle.", "placeholders": {"policy": {"type": "String"}}},
-  "deferPolicyMeans": "{policy, select, itself{When it sees fit. The reason stays in the task's feed.} word{You write in your own words with the task's number, or answer the session's question. Your words stay in the feed.} order{You type “#12 defer” or “#12 back into the plan” in the console, with no other words.} other{}}",
+  "deferPolicyMeans": "{policy, select, itself{When it sees fit. The reason stays in the task's feed.} word{You write in your own words with the task's number, or answer the session's question. Your words stay in the feed.} order{You type “#12 defer”, “#12 back into the plan” or “#12 lift the wait” in the console, with no other words.} other{}}",
   "@deferPolicyMeans": {"description": "Under each choice of deferPolicyName. The commands are read by the helper as they stand.", "placeholders": {"policy": {"type": "String"}}},
   "trackerWorkflowOrigin": "Workflow: {origin, select, project{this project's copy} user{your own} other{standard}}",
   "@trackerWorkflowOrigin": {

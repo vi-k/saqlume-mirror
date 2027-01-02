@@ -21,6 +21,8 @@ struct RoutineRunFolder: Equatable, Sendable {
 
     var state: String { path + "/" + RoutineFormat.stateFile }
     var result: String { path + "/result" }
+    /// What the run is for (task 383).
+    var events: String { path + "/events.json" }
     private var lock: String { path + "/lock" }
 
     /// What to run; nil for one this build cannot read, of another version

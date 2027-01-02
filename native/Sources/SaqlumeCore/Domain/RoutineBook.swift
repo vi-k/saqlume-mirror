@@ -22,12 +22,18 @@ enum RoutineBook {
     /// fails, and the error names no sleep. Counted to the error, not to now:
     /// the sleep's error stays the sleep's till the session is told to go on.
     static let sleepCutsTurns: TimeInterval = 300
+    /// How long after a run an event may still be of its making (task 383).
+    static let runMakesEvents: TimeInterval = 300
+    /// How many runs in a row may begin by something of the one before: the
+    /// next is a circle the routine goes round by itself.
+    static let longestStreak = 10
 
     /// What a tick does with [task] in [world].
     static func tick(_ task: RoutineTask, _ world: RoutineWorld) -> RoutineStep {
         if let run = task.run { return going(run, task, world) }
         // A manual one has no moment, whatever `next` its file names.
         guard task.status == .open, let rule = task.rule, !rule.isManual else { return .none }
+        if rule.events != nil, task.next.map({ $0 > world.now }) ?? true { return happened(task, world) }
         guard let next = task.next else {
             // A rule of one run whose moment has passed has no next.
             guard let armed = rule.next(after: world.now) else { return .none }
@@ -55,24 +61,60 @@ enum RoutineBook {
         if late > world.missedAfter {
             // A moment of one run passed while its command waited for the
             // owner's Allow: late, and no run was missed.
-            if !(rule.isOnce && world.allowedAfterWaiting) {
+            if !(rule.isOnce && world.allowedAfterWaiting), task.attempt == nil {
                 runs += 1
                 missed = missedLine(
                     task, counter: runs, from: next, world,
                     why: world.slept(since: next) ? .asleep : .helperDown)
             }
-            by = .catchUp
+            if task.attempt == nil { by = .catchUp }
         }
         if opensAway {
             // The gate is shut: the run opens now and waits, so that it is
             // seen, no missed line piles up, and sleep or a new helper
             // cannot lose it.
-            let run = RoutineRunState(
-                id: "\(task.key)-\(runs + 1)", by: by, due: next, started: world.now, phase: .away,
-                phaseStarted: world.now)
-            return .begin(RoutineBegin(run: run, runs: runs + 1, missed: missed))
+            return openAway(task, by: by, due: next, runs: runs, missed: missed, world)
         }
         return begin(task, by: by, due: next, runs: runs, missed: missed, world)
+    }
+
+    /// What a tick, or an event as it comes, does with a routine on events
+    /// whose next run is not due (task 383).
+    private static func happened(_ task: RoutineTask, _ world: RoutineWorld) -> RoutineStep {
+        guard let events = task.events, let first = events.first else { return .none }
+        if world.awaitsAllow, !world.printMatches, task.runner != .agent { return .none }
+        if let until = events.apartUntil(now: world.now), until > world.now { return .none }
+        if events.isLinked, events.streak >= longestStreak { return .halt(halt(task, world)) }
+        if task.whenAway, world.away != nil {
+            return openAway(task, by: .event, due: first, runs: task.runs, missed: nil, world)
+        }
+        if task.runner == .agent, !world.awakeForASession { return .none }
+        return begin(task, by: .event, due: first, runs: task.runs, missed: nil, world)
+    }
+
+    private static func openAway(
+        _ task: RoutineTask, by: RoutineTrigger, due: Date, runs: Int, missed: RoutineRunLine?, _ world: RoutineWorld
+    ) -> RoutineStep {
+        let run = RoutineRunState(
+            id: "\(task.key)-\(runs + 1)", by: by, due: due, started: world.now, phase: .away,
+            phaseStarted: world.now)
+        return .begin(RoutineBegin(run: run, runs: runs + 1, missed: missed))
+    }
+
+    /// The pause of a routine that goes round in a circle: a line that says
+    /// so in place of the run.
+    private static func halt(_ task: RoutineTask, _ world: RoutineWorld) -> RoutineHalt {
+        let run = RoutineRunState(
+            id: "\(task.key)-\(task.runs + 1)", by: .event, due: world.now, started: world.now, phase: .away,
+            phaseStarted: world.now)
+        let now = RoutineFormat.stamp(world.now, zone: world.zone)
+        let line = RoutineRunLine(
+            id: run.id, started: now, ended: now, by: .event, outcome: .stopped, report: "",
+            why: RoutineWhy.eventLoop.rawValue)
+        return RoutineHalt(
+            begin: RoutineBegin(run: run, runs: task.runs + 1, missed: nil),
+            finish: RoutineFinish(
+                line: line, status: .paused, next: nil, nextReason: nil, lapsedShift: false, noted: true))
     }
 
     /// What the owner's Run now, or an outer trigger, does: nil when a run
@@ -110,16 +152,17 @@ enum RoutineBook {
         // the owner's word waits for its moment again (task 393).
         if task.rule?.isOnce == true {
             finish.status = task.status
-            finish.next = task.status == .open && run.by != .schedule && run.by != .catchUp ? task.next : nil
+            finish.next = task.status == .open && !run.by.isByRule ? task.next : nil
             finish.nextReason = nil
             finish.line.next = nil
             finish.line.nextReason = nil
         }
-        if run.by == .schedule || run.by == .catchUp, task.status == .open {
+        if run.by.isByRule, task.status == .open {
             finish.next = nil
             finish.nextReason = nil
             finish.line.next = nil
             finish.line.nextReason = nil
+            finish.attempt = task.attempt
             finish.then = RoutineBegin(
                 run: RoutineRunState(
                     id: "\(task.key)-\(task.runs + 1)", by: run.by, due: run.due, started: at,
@@ -161,15 +204,31 @@ enum RoutineBook {
             if let shift = end.next, next == nil, RoutineRule.shiftAllowed(shift, now: end.at) { lapsed = true }
             if next == nil { next = task.rule?.next(after: end.now) }
         }
-        let line = RoutineRunLine(
+        var attempt: Int? = nil
+        if status == .open, let events = task.events, hasSecondTry(task, run, end) {
+            attempt = 2
+            next = next ?? end.now.addingTimeInterval(TimeInterval(events.apart))
+        }
+        var line = RoutineRunLine(
             id: run.id, started: RoutineFormat.stamp(run.started, zone: zone),
             ended: RoutineFormat.stamp(end.at, zone: zone), by: run.by,
             outcome: end.outcome, report: end.report, why: end.why, log: end.log,
             session: end.session, next: next.map { RoutineFormat.stamp($0, zone: zone) },
             nextReason: reason, place: end.place)
+        line.tell(task.taken, zone: zone)
         return RoutineFinish(
             line: line, status: status, next: next, nextReason: reason, lapsedShift: lapsed,
-            noted: [.found, .failed, .stopped].contains(end.outcome))
+            noted: [.found, .failed, .stopped].contains(end.outcome), attempt: attempt)
+    }
+
+    /// Whether a run of a routine on events that failed has a second try: one,
+    /// for nobody would run it again before the next event (task 383).
+    private static func hasSecondTry(
+        _ task: RoutineTask, _ run: RoutineRunState, _ end: RoutineEnd
+    ) -> Bool {
+        guard end.outcome == .failed, task.attempt == nil else { return false }
+        if end.why == RoutineWhy.commandChanged.rawValue || end.why == RoutineWhy.closedByOwner.rawValue { return false }
+        return run.by.isByRule || task.taken != nil
     }
 
     /// How the run of a routine with no next run ends. One of one run (task
@@ -187,11 +246,12 @@ enum RoutineBook {
         }
         let asked = end.next.map { RoutineFormat.stamp($0, zone: zone) } ?? task.runReport?.next
         let reason = end.next != nil ? end.nextReason : task.runReport?.reason
-        let line = RoutineRunLine(
+        var line = RoutineRunLine(
             id: run.id, started: RoutineFormat.stamp(run.started, zone: zone),
             ended: RoutineFormat.stamp(end.at, zone: zone), by: run.by,
             outcome: end.outcome, report: end.report, why: end.why, log: end.log,
             session: end.session, next: asked, nextReason: asked == nil ? nil : reason, place: end.place)
+        line.tell(task.taken, zone: zone)
         return RoutineFinish(
             line: line, status: status, next: nil, nextReason: nil, lapsedShift: false,
             noted: [.found, .failed, .stopped].contains(end.outcome), askedOnce: asked != nil)
@@ -265,7 +325,8 @@ enum RoutineBook {
             // From its start, not its due: a run that waited in phase `away`
             // started when it left it. A manual one was due at no moment:
             // nothing is missed or caught up.
-            if task.runner == .agent, task.rule?.isManual != true, run.by != .catchUp,
+            // Nor was one on events.
+            if task.runner == .agent, task.rule?.isManual != true, run.by != .catchUp, run.by != .event,
                 world.now.timeIntervalSince(run.started) - world.heldBySleep(since: run.started) > world.missedAfter
             {
                 runs += 1
@@ -376,6 +437,19 @@ enum RoutineBook {
     }
 }
 
+extension RoutineRunLine {
+    /// Says what the run was for.
+    fileprivate mutating func tell(_ taken: RoutineRunEvents?, zone: TimeZone) {
+        guard let taken, !taken.events.isEmpty else { return }
+        // The newest: of many, they say best how things were.
+        events = taken.events.suffix(RoutineLineEvent.most).map {
+            RoutineLineEvent(kind: $0.kind, moment: $0.moment, at: RoutineFormat.stamp($0.at, zone: zone))
+        }
+        let more = taken.events.count + taken.dropped - (events?.count ?? 0)
+        eventsMore = more > 0 ? more : nil
+    }
+}
+
 /// What the book reads of a periodic task: its header.
 struct RoutineTask: Equatable, Sendable {
     /// The routine's key (task 426): the base of its runs' ids.
@@ -390,6 +464,12 @@ struct RoutineTask: Equatable, Sendable {
     var runs: Int = 0
     /// `when: away`: its runs of the schedule wait till the owner is away.
     var whenAway: Bool = false
+    /// The try a routine on events is at: 2 for its second (task 383).
+    var attempt: Int? = nil
+    /// What waits for a routine on events; nil for any other.
+    var events: RoutineEventFacts? = nil
+    /// What the run going, or the one to be tried again, is for.
+    var taken: RoutineRunEvents? = nil
 
     init(
         key: RoutineKey, status: RoutineStatus, rule: RoutineRule?, next: Date?,
@@ -416,6 +496,28 @@ struct RoutineTask: Equatable, Sendable {
             runner: runner, limit: doc.routineLimit ?? limit, run: doc.routineRun,
             runReport: doc.routineRunReport, runs: doc.routineRuns)
         whenAway = doc.routineWhen == .away
+        attempt = doc.routineAttempt
+    }
+}
+
+/// What the book reads of the events of a routine on them (task 383).
+struct RoutineEventFacts: Equatable, Sendable {
+    /// Seconds between the end of a run and the start of the next, in force.
+    var apart: Int
+    /// When the first that waits happened; nil when none waits.
+    var first: Date? = nil
+    /// Whether one that waits may be the last run's doing.
+    var isLinked = false
+    /// How many runs in a row began by something of the one before.
+    var streak = 0
+    /// When the last run ended.
+    var lastEnded: Date? = nil
+
+    /// Till when the next run keeps apart from the last; nil without one. An
+    /// end ahead of [now] is a clock set back, and counts for nothing.
+    func apartUntil(now: Date) -> Date? {
+        guard let lastEnded, lastEnded <= now else { return nil }
+        return lastEnded.addingTimeInterval(TimeInterval(apart))
     }
 }
 
@@ -481,7 +583,7 @@ struct RoutineWorld: Equatable, Sendable {
     /// Whether a session of a run begun [by] may start now: one by the
     /// owner's word or a trigger goes at once, whatever the Mac did.
     func mayStartSession(_ by: RoutineTrigger) -> Bool {
-        (by != .schedule && by != .catchUp) || awakeForASession
+        !by.isByRule || awakeForASession
     }
 
     /// Whether the Mac slept after [moment].
@@ -569,6 +671,8 @@ enum RoutineStep: Equatable, Sendable {
     case begin(RoutineBegin)
     /// End the run as failed: stop what runs, then `RoutineBook.finish`.
     case fail(RoutineFailure)
+    /// Pause the routine: it goes round in a circle (task 383).
+    case halt(RoutineHalt)
     /// Type to the run's session, whose turn is over (task 399).
     case nudge(RoutineNudge)
 }
@@ -585,6 +689,12 @@ struct RoutineNudge: Equatable, Sendable {
     var run: String
     var session: RoutineStartedSession
     var kind: Kind
+}
+
+/// A run that does not begin, and the pause its line says instead.
+struct RoutineHalt: Equatable, Sendable {
+    var begin: RoutineBegin
+    var finish: RoutineFinish
 }
 
 struct RoutineBegin: Equatable, Sendable {
@@ -662,6 +772,9 @@ struct RoutineFinish: Equatable, Sendable {
     /// waiting in phase `away`. Written only if the header is still open
     /// at the commit — a pause or a close meanwhile wins.
     var then: RoutineBegin? = nil
+    /// 2 when the run at [next] is the second try of one that failed, or the
+    /// one that goes on is (task 383).
+    var attempt: Int? = nil
 }
 
 enum RoutineCommandStep: Equatable, Sendable {
@@ -709,6 +822,9 @@ enum RoutineWhy: String, Sendable, CaseIterable {
     /// The line typed into the owner's terminal began nothing in time, or the
     /// window had no terminal for it.
     case terminalNotStarted = "terminal not started"
+    /// A routine on events began ten runs in a row by what the run before did
+    /// (task 383): it is paused.
+    case eventLoop = "event loop"
 
     static func exit(_ code: Int32) -> String { "exit \(code)" }
     static func signal(_ number: Int32) -> String { "signal \(number)" }

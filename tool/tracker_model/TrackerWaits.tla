@@ -2,7 +2,8 @@
 (***************************************************************************)
 (* A task waiting on other tasks (task 135): set_task waiting of a session *)
 (* and of an epic's lead, the owner's "Waits on…" and "Lift the wait" on   *)
-(* the card, and the wait lifted by itself when the last task waited on    *)
+(* the card, the wait a session lifts as the owner's setting lets it (task *)
+(* 668), and the wait lifted by itself when the last task waited on        *)
 (* closes. The design is the task's design.md in the tracker; the code is  *)
 (* TrackerDesk.agentStatus, setStatus and wakeWaiters in                   *)
 (* native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift.                   *)
@@ -23,6 +24,9 @@
 (*    header's waits: the tasks still waited on) and woke (the header's    *)
 (*    woke: the wait ended with nobody to tell); told, the tasks whose     *)
 (*    wait's end the desk told the epic's lead of in the step;             *)
+(*  - liftSaid, the owner's words to lift a wait as the desk counts them,  *)
+(*    by their moment after the wait's; they stand from SayLift to the next *)
+(*    wait or its end. liftWord is its ghost: said while this wait lasts;  *)
 (*  - the owner's words count only on review: they come there (Say), and  *)
 (*    a step that leaves review forgets them, as the next handing over     *)
 (*    would. It keeps the world small and changes no right;                *)
@@ -53,9 +57,14 @@ CONSTANTS
     None,
     Tasks,
     EpicTasks,   \* the tasks of the epic
-    Top          \* the highest stage
+    Top,         \* the highest stage
+    DeferPolicy  \* the owner's setting agents.defer_tasks: what a session
+                 \* lifts a wait on (task 668). "itself", its own decision, or
+                 \* "word", the owner's words since the wait was set; a plain
+                 \* order is "word" here, for the model reads no words
 
 ASSUME EpicTasks \subseteq Tasks
+ASSUME DeferPolicy \in {"itself", "word"}
 
 Statuses == {"open", "working", "review", "returned", "done", "dropped",
              "deferred", "waiting"}
@@ -63,12 +72,13 @@ Closed == {"done", "dropped"}
 Stages == 0..Top
 
 VARIABLES
-    status, holder, lead, stage, spoke, waits, woke, told,
+    status, holder, lead, stage, spoke, waits, woke, told, liftSaid,
     \* Ghosts: what happened, by the design's words.
-    word, awaited, closedAs, bySession, setter, lifted
+    word, awaited, closedAs, bySession, setter, lifted, liftWord, byAgent
 
-desk == <<status, holder, lead, stage, spoke, waits, woke, told>>
-ghosts == <<word, awaited, closedAs, bySession, setter, lifted>>
+desk == <<status, holder, lead, stage, spoke, waits, woke, told, liftSaid>>
+ghosts == <<word, awaited, closedAs, bySession, setter, lifted, liftWord, byAgent>>
+lifting == <<liftSaid, liftWord>>
 vars == <<desk, ghosts>>
 
 TypeOK ==
@@ -86,6 +96,9 @@ TypeOK ==
     /\ bySession \in SUBSET Tasks
     /\ setter \in Sessions \cup {None}
     /\ lifted \in SUBSET Tasks
+    /\ liftSaid \in [Tasks -> BOOLEAN]
+    /\ liftWord \in [Tasks -> BOOLEAN]
+    /\ byAgent \in SUBSET Tasks
     \* The header has waits on a waiting task only, and never an empty one.
     /\ \A t \in Tasks : (status[t] = "waiting") = (waits[t] # {})
 
@@ -104,9 +117,18 @@ Init ==
     /\ bySession = {}
     /\ setter = None
     /\ lifted = {}
+    /\ liftSaid = [t \in Tasks |-> FALSE]
+    /\ liftWord = [t \in Tasks |-> FALSE]
+    /\ byAgent = {}
 
 (* What lasts one step only: the desk's events and the ghosts of the step. *)
-Quiet == told' = {} /\ bySession' = {} /\ setter' = None /\ lifted' = {}
+Quiet == told' = {} /\ bySession' = {} /\ setter' = None /\ lifted' = {} /\ byAgent' = {}
+
+(* The words to lift a wait serve no other one: a wait set anew and a wait *)
+(* ended leave none.                                                       *)
+LiftUnsaid(t) ==
+    /\ liftSaid' = [liftSaid EXCEPT ![t] = FALSE]
+    /\ liftWord' = [liftWord EXCEPT ![t] = FALSE]
 
 (* A step that leaves review forgets the owner's words there. *)
 Unsaid(t) ==
@@ -150,7 +172,8 @@ StartWait(t, w) ==
     /\ woke' = [woke EXCEPT ![t] = FALSE]
     /\ awaited' = [awaited EXCEPT ![t] = w]
     /\ Unsaid(t)
-    /\ told' = {} /\ lifted' = {}
+    /\ LiftUnsaid(t)
+    /\ told' = {} /\ lifted' = {} /\ byAgent' = {}
     /\ UNCHANGED <<lead, stage, closedAs>>
 
 (* wakeWaiters: task c closes as kind. It leaves every waits; a task whose *)
@@ -174,7 +197,9 @@ CloseAs(c, kind) ==
     \* The ghost: a wait lasts while it lasts.
     /\ awaited' = [u \in Tasks |-> IF u = c \/ Wakes(u, c) THEN {} ELSE awaited[u]]
     /\ Unsaid(c)
-    /\ bySession' = {} /\ setter' = None /\ lifted' = {}
+    /\ liftSaid' = [u \in Tasks |-> liftSaid[u] /\ u # c /\ ~Wakes(u, c)]
+    /\ liftWord' = [u \in Tasks |-> liftWord[u] /\ u # c /\ ~Wakes(u, c)]
+    /\ bySession' = {} /\ setter' = None /\ lifted' = {} /\ byAgent' = {}
     /\ UNCHANGED <<lead, stage>>
 
 ----------------------------------------------------------------------------
@@ -188,20 +213,20 @@ Take(s, t) ==
     /\ holder' = [holder EXCEPT ![t] = s]
     /\ woke' = [woke EXCEPT ![t] = FALSE]
     /\ Quiet
-    /\ UNCHANGED <<lead, stage, spoke, waits, word, awaited, closedAs>>
+    /\ UNCHANGED <<lead, stage, spoke, waits, word, awaited, closedAs, lifting>>
 
 Lead(s) ==
     /\ lead = None
     /\ lead' = s
     /\ Quiet
-    /\ UNCHANGED <<status, holder, stage, spoke, waits, woke, word, awaited, closedAs>>
+    /\ UNCHANGED <<status, holder, stage, spoke, waits, woke, word, awaited, closedAs, lifting>>
 
 (* set_stage forward: the work goes on. *)
 Step(s, t) ==
     /\ holder[t] = s /\ status[t] = "working" /\ stage[t] < Top
     /\ stage' = [stage EXCEPT ![t] = @ + 1]
     /\ Quiet
-    /\ UNCHANGED <<status, holder, lead, spoke, waits, woke, word, awaited, closedAs>>
+    /\ UNCHANGED <<status, holder, lead, spoke, waits, woke, word, awaited, closedAs, lifting>>
 
 (* set_task review: a new wait for the owner, with no words yet. *)
 HandOver(s, t) ==
@@ -209,7 +234,7 @@ HandOver(s, t) ==
     /\ status' = [status EXCEPT ![t] = "review"]
     /\ Unsaid(t)
     /\ Quiet
-    /\ UNCHANGED <<holder, lead, stage, waits, woke, awaited, closedAs>>
+    /\ UNCHANGED <<holder, lead, stage, waits, woke, awaited, closedAs, lifting>>
 
 (* set_task open: the session lets the task go. *)
 GiveUp(s, t) ==
@@ -218,13 +243,28 @@ GiveUp(s, t) ==
     /\ holder' = [holder EXCEPT ![t] = None]
     /\ Unsaid(t)
     /\ Quiet
-    /\ UNCHANGED <<lead, stage, waits, woke, awaited, closedAs>>
+    /\ UNCHANGED <<lead, stage, waits, woke, awaited, closedAs, lifting>>
 
 (* set_task waiting {waits}. *)
 AgentWait(s, t, w) ==
     /\ AgentMayWait(s, t) /\ WaitList(t, w)
     /\ StartWait(t, w)
     /\ bySession' = {t} /\ setter' = s
+
+(* set_task open on a waiting task: any session lifts its wait, whoever    *)
+(* set it, on what the owner's setting asks; the epic's lead hears of it   *)
+(* unless it did it itself (task 668).                                     *)
+AgentLift(s, t) ==
+    /\ status[t] = "waiting"
+    /\ DeferPolicy = "itself" \/ liftSaid[t]
+    /\ status' = [status EXCEPT ![t] = "open"]
+    /\ waits' = [waits EXCEPT ![t] = {}]
+    /\ awaited' = [awaited EXCEPT ![t] = {}]
+    /\ LiftUnsaid(t)
+    /\ lifted' = {t} /\ byAgent' = {t}
+    /\ told' = IF Heard(t) /\ lead # s THEN {t} ELSE {}
+    /\ bySession' = {} /\ setter' = None
+    /\ UNCHANGED <<holder, lead, stage, spoke, woke, word, closedAs>>
 
 ----------------------------------------------------------------------------
 (* The owner *)
@@ -235,7 +275,17 @@ Say(t) ==
     /\ spoke' = [spoke EXCEPT ![t] = TRUE]
     /\ word' = [word EXCEPT ![t] = TRUE]
     /\ Quiet
-    /\ UNCHANGED <<status, holder, lead, stage, waits, woke, awaited, closedAs>>
+    /\ UNCHANGED <<status, holder, lead, stage, waits, woke, awaited, closedAs, lifting>>
+
+(* Words to lift the wait of a task, said whether it waits or not: what    *)
+(* was said before a wait lifts none set since.                            *)
+SayLift(t) ==
+    /\ DeferPolicy = "word"
+    /\ status[t] \notin Closed \cup {"deferred"} /\ ~liftSaid[t]
+    /\ liftSaid' = [liftSaid EXCEPT ![t] = TRUE]
+    /\ liftWord' = [liftWord EXCEPT ![t] = status[t] = "waiting"]
+    /\ Quiet
+    /\ UNCHANGED <<status, holder, lead, stage, spoke, waits, woke, word, awaited, closedAs>>
 
 (* "Return": the task on review goes back to its holder. *)
 Return(t) ==
@@ -243,7 +293,7 @@ Return(t) ==
     /\ status' = [status EXCEPT ![t] = "returned"]
     /\ Unsaid(t)
     /\ Quiet
-    /\ UNCHANGED <<holder, lead, stage, waits, woke, awaited, closedAs>>
+    /\ UNCHANGED <<holder, lead, stage, waits, woke, awaited, closedAs, lifting>>
 
 (* Done or dropped from any status: the archive takes it, nobody holds it. *)
 Close(t, kind) ==
@@ -259,6 +309,7 @@ Defer(t) ==
     /\ woke' = [woke EXCEPT ![t] = FALSE]
     /\ awaited' = [awaited EXCEPT ![t] = {}]
     /\ Unsaid(t)
+    /\ LiftUnsaid(t)
     /\ Quiet
     /\ UNCHANGED <<lead, stage, closedAs>>
 
@@ -274,18 +325,19 @@ Lift(t) ==
     /\ status' = [status EXCEPT ![t] = "open"]
     /\ waits' = [waits EXCEPT ![t] = {}]
     /\ awaited' = [awaited EXCEPT ![t] = {}]
+    /\ LiftUnsaid(t)
     /\ lifted' = {t}
-    /\ told' = {} /\ bySession' = {} /\ setter' = None
+    /\ told' = {} /\ bySession' = {} /\ setter' = None /\ byAgent' = {}
     /\ UNCHANGED <<holder, lead, stage, spoke, woke, word, closedAs>>
 
 ----------------------------------------------------------------------------
 
 Next ==
     \/ \E s \in Sessions, t \in Tasks :
-         Take(s, t) \/ Step(s, t) \/ HandOver(s, t) \/ GiveUp(s, t)
+         Take(s, t) \/ Step(s, t) \/ HandOver(s, t) \/ GiveUp(s, t) \/ AgentLift(s, t)
     \/ \E s \in Sessions, t \in Tasks, w \in SUBSET Tasks : AgentWait(s, t, w)
     \/ \E s \in Sessions : Lead(s)
-    \/ \E t \in Tasks : Say(t) \/ Return(t) \/ Defer(t) \/ Lift(t)
+    \/ \E t \in Tasks : Say(t) \/ Return(t) \/ Defer(t) \/ Lift(t) \/ SayLift(t)
     \/ \E t \in Tasks, kind \in Closed : Close(t, kind)
     \/ \E t \in Tasks, w \in SUBSET Tasks : OwnerWait(t, w)
 
@@ -299,8 +351,8 @@ Spec == Init /\ [][Next]_vars
 WaitingHeldByNobody ==
     \A t \in Tasks : status[t] = "waiting" => holder[t] = None
 
-(* A waiting task leaves the wait only for open (lifted by the owner or by *)
-(* the close of what it waited on), a close or deferral, or a new wait:    *)
+(* A waiting task leaves the wait only for open (lifted by the owner, by a *)
+(* session or by the close of what it waited on), a close or deferral, or a new wait:    *)
 (* no session takes it to work, review or a close.                         *)
 WaitingLeavesAsDesigned ==
     [][\A t \in Tasks :
@@ -313,12 +365,18 @@ WaitEnds ==
     \A t \in Tasks :
         status[t] = "waiting" => \E u \in awaited[t] : closedAs[u] = "none"
 
-(* Nor does it end before: a wait that ends into open by no press of the  *)
-(* owner's ends because every task it was set on has closed.               *)
+(* Nor does it end before: a wait that ends into open, lifted neither by  *)
+(* the owner nor by a session, ends because every task it was set on has closed.               *)
 WaitEndsOnlyWhenDone ==
     [][\A t \in Tasks :
          (status[t] = "waiting" /\ status'[t] = "open" /\ t \notin lifted') =>
            \A u \in awaited[t] : closedAs'[u] # "none"]_vars
+
+(* Where the setting asks the owner's words, a session lifts a wait only   *)
+(* on words said since this wait was set.                                  *)
+LiftOnlyOnOwnersWord ==
+    [][\A t \in Tasks :
+         (DeferPolicy = "word" /\ t \in byAgent') => liftWord[t]]_vars
 
 (* A session's wait on a task handed over to the owner comes only on the   *)
 (* owner's word since the handing over.                                    *)

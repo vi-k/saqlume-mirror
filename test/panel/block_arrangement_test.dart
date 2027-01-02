@@ -54,6 +54,7 @@ void main() {
         'deviceQueues',
         'outsideQueues',
         'machineLoad',
+        'trackerRoutineEvent',
       ]);
       expect(ids(arrangedChartRows(rows)), [
         'charts1',
@@ -103,6 +104,7 @@ void main() {
         'deviceQueues',
         'outsideQueues',
         'machineLoad',
+        'trackerRoutineEvent',
       ]);
       expect(arrangedRows(rows), rows);
     },

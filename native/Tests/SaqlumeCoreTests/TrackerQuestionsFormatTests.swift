@@ -64,6 +64,33 @@ final class TrackerQuestionsFormatTests: XCTestCase {
         XCTAssertEqual(TrackerFormat.question(in: note(TrackerFormat.questionNote(question))), question)
     }
 
+    /// A proposal of a title (task 669) carries both titles; a text that
+    /// opens as their lines do is text.
+    func testAProposalOfATitleIsReadBack() {
+        let question = TrackerQuestion(
+            number: 2, title: "Rename the task to “B: c”?", text: "why", by: "app", options: ["Rename", "Keep"],
+            retitle: TrackerRetitle(from: "A", to: "B: c"))
+        let written = TrackerFormat.questionNote(question)
+        XCTAssertEqual(
+            written,
+            "question 2 by app: Rename the task to “B: c”?\noption: Rename\noption: Keep\n"
+                + "title from: A\ntitle to: B: c\n\nwhy\n")
+        XCTAssertEqual(TrackerFormat.question(in: note(written)), question)
+        let text = TrackerFormat.question(in: note("question 2 by app: Q\n\ntitle from: A\ntitle to: B\n"))
+        XCTAssertNil(text?.retitle)
+        XCTAssertEqual(text?.text, "title from: A\ntitle to: B")
+    }
+
+    func testAProposalOfATitleHoldsNothing() {
+        var doc = TrackerDocument(header: [], headerBroken: false, body: "", entries: [])
+        doc.setOffers([1: .title, 2: .may])
+        XCTAssertTrue(TrackerOfferState.title.isQuestion && TrackerOfferState.title.isOpen)
+        XCTAssertTrue(doc.openOffers.isEmpty)
+        XCTAssertTrue(doc.openQuestions.isEmpty)
+        XCTAssertEqual(doc.optionalQuestions, [2])
+        XCTAssertEqual(doc.titleProposals, [1])
+    }
+
     func testARecommendationOfNoOptionIsNone() {
         let read = TrackerFormat.question(in: note("question 1 by app: Q\noption: A\nrecommend: 4: no\n\nText\n"))
         XCTAssertNil(read?.recommended)
@@ -86,6 +113,8 @@ final class TrackerQuestionsFormatTests: XCTestCase {
             (.lapsed(.accepted(stage: "trial")), "question 3 lapsed: stage trial accepted", .lapsed),
             (.lapsed(.closed), "question 3 lapsed: closed", .lapsed),
             (.lapsed(.deleted), "question 3 lapsed: deleted", .lapsed),
+            (.lapsed(.retitled), "question 3 lapsed: title changed", .lapsed),
+            (.lapsed(.replaced), "question 3 lapsed: another title proposed", .lapsed),
         ]
         for (end, said, state) in ends {
             let outcome = TrackerQuestionOutcome(question: 3, end: end)

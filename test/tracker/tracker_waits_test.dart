@@ -94,6 +94,15 @@ void main() {
       'владелец поставил задачу ждать #10, #12 и #14',
     );
     expect(said('wait lifted by the owner'), 'владелец снял ожидание');
+    // A session's (task 668).
+    expect(
+      said("wait lifted by app: not on the owner's word: #10 не нужна"),
+      "сессия app сняла ожидание: not on the owner's word: #10 не нужна",
+    );
+    expect(
+      said("wait lifted by app on the owner's word: #2 больше не ждёт"),
+      'сессия app сняла ожидание по словам владельца: «#2 больше не ждёт»',
+    );
     expect(said('#10 done'), 'задача #10 готова');
     expect(said('#10 dropped'), 'задача #10 снята');
     expect(said('#10 removed'), 'задача #10 удалена');

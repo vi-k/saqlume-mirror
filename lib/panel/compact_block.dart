@@ -1675,6 +1675,7 @@ class CompactBlock extends StatelessWidget {
     this.framed = false,
     this.sectionReach = 0,
     this.sectionSides = EdgeInsets.zero,
+    this.headsPanel = false,
     this.titleFontSize,
     this.titleAction,
     this.titleEnd,
@@ -1718,6 +1719,7 @@ class CompactBlock extends StatelessWidget {
        framed = false,
        sectionReach = 0,
        sectionSides = EdgeInsets.zero,
+       headsPanel = false,
        tail = null,
        onEmptyPress = null;
 
@@ -1776,6 +1778,10 @@ class CompactBlock extends StatelessWidget {
   /// apart from the other: a side of the window has its edge on one hand and
   /// a divider on the other, and the divider's strip is air already.
   final EdgeInsets sectionSides;
+
+  /// Whether the heading is the title of the whole panel too, as the agents'
+  /// is: a right press on it is then the panel's ([_noRightPress]).
+  final bool headsPanel;
 
   /// Whether the block is drawn inside a line with [Icicles] hanging from it,
   /// which is how a list says it is holding still rather than showing the
@@ -2187,38 +2193,36 @@ class CompactBlock extends StatelessWidget {
         ),
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        spreadOut(
-          (inside) => carriable(
-            (cursor) => InkWell(
-              onTap: press,
-              mouseCursor: cursor,
-              borderRadius: lit,
-              child: Padding(
-                // Its ground a little above and below the words too, out of
-                // the air that stood there: nothing under it moves.
-                padding: inside.copyWith(
-                  top: _headingLift,
-                  bottom: _headingDrop,
-                ),
-                child: Row(
-                  children: [
-                    ?foldMark,
-                    // The heading takes the room, and the block's own control
-                    // keeps the right end: an [Expanded] rather than a [Spacer]
-                    // beside a flexible title, which would have shared the
-                    // width with it and cut a short title in half.
-                    Expanded(child: _titleWords(titleStyle)),
-                    ?titleAction,
-                    ?menu,
-                  ],
-                ),
-              ),
+    final heading = spreadOut(
+      (inside) => carriable(
+        (cursor) => InkWell(
+          onTap: press,
+          mouseCursor: cursor,
+          borderRadius: lit,
+          child: Padding(
+            // Its ground a little above and below the words too, out of
+            // the air that stood there: nothing under it moves.
+            padding: inside.copyWith(top: _headingLift, bottom: _headingDrop),
+            child: Row(
+              children: [
+                ?foldMark,
+                // The heading takes the room, and the block's own control
+                // keeps the right end: an [Expanded] rather than a [Spacer]
+                // beside a flexible title, which would have shared the
+                // width with it and cut a short title in half.
+                Expanded(child: _titleWords(titleStyle)),
+                ?titleAction,
+                ?menu,
+              ],
             ),
           ),
         ),
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (headsPanel) heading else _noRightPress(heading),
         if (!folded) SizedBox(height: 4 - _headingDrop),
         // Under the heading's ground rather than on it, so the ground is the
         // heading's shape alone; the press still opens what the heading
@@ -2259,6 +2263,7 @@ class CompactBlock extends StatelessWidget {
   /// is for the rest of the panel. The owner on 2027-01-02: «правая кнопка
   /// на заголовке блоков не должна открывать меню».
   static Widget _noRightPress(Widget heading) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
     excludeFromSemantics: true,
     onSecondaryTap: () {},
     child: heading,

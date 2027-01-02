@@ -21,6 +21,9 @@ typedef PageMarks = ({
   ({String id, String? selector, String? trace, Rect? part})? chosen,
 });
 
+/// How many pictures of an element a frame's page names.
+const pageMostPictures = 200;
+
 /// Where a stamp's squares stand, 6 points each, in a row from the page's
 /// upper left corner ([pageStampScript]).
 const pageStampSquare = 6.0;
@@ -126,6 +129,15 @@ sealed class PageMarksSaid {
                 Rect.fromLTRB(left, top, right, bottom),
               _ => null,
             },
+            pictures: switch (said['pictures']) {
+              final List<Object?> all => List.unmodifiable(
+                all
+                    .whereType<String>()
+                    .where((one) => one.length <= 4000)
+                    .take(pageMostPictures),
+              ),
+              _ => const [],
+            },
             element: words('element', 400) ?? '',
             said: words('said', 400) ?? '',
           ),
@@ -208,7 +220,8 @@ final class PageMarksHidden extends PageMarksSaid {
 ///
 /// It says, by the Mac's message handler or a line of the console:
 /// - `chosen`: `id`, `selector`, `trace`, `element`, `said`, `rect`, and for
-///   a frame drawn the `part` of the element ([PageSpot.part]);
+///   a frame drawn the `part` of the element ([PageSpot.part]) and the
+///   `pictures` it shows ([PageSpot.pictures]);
 /// - `place`: `id` and `rect`, where the chosen element is now, or null
 ///   once it has been no more for a second: a page may make it anew;
 /// - `esc`: Escape, pressed while the remarks are on;
@@ -377,11 +390,13 @@ const _script = r'''
   // that counts neighbours names another once one of them is gone. A part
   // is of what the element shows, so its pictures count as well: drawn anew,
   // they have no frame.
+  const imagesOf = (element) => [element, ...element.querySelectorAll('img')]
+    .filter((one) => one.localName === 'img');
+  const shownIn = (element) => imagesOf(element)
+    .map((one) => one.getAttribute('src') ?? '')
+    .map((one) => `${one.length}:${one.slice(-256)}`);
   const traceOf = (element, part) => {
-    const shown = !part ? [] : [element, ...element.querySelectorAll('img')]
-      .filter((one) => one.localName === 'img')
-      .map((one) => one.getAttribute('src') ?? '')
-      .map((one) => `${one.length}:${one.slice(-256)}`);
+    const shown = part ? shownIn(element) : [];
     const text = [
       element.localName, words(element.textContent),
       words(element.parentElement?.textContent), ...shown,
@@ -443,11 +458,25 @@ const _script = r'''
   // The element of a remark: the one it had while that is in the page, else
   // looked for again, twice a second at most.
   const elementOf = (held) => {
-    if (held.element?.isConnected) return held.element;
+    if (held.element?.isConnected) return redrawn(held) ? null : held.element;
     const now = performance.now();
     if (held.looked !== undefined && now - held.looked < 500) return null;
     held.looked = now;
-    return held.element = find(held);
+    held.element = find(held);
+    if (held.element && held.part) held.shown = `${shownIn(held.element)}`;
+    return held.element;
+  };
+
+  // Whether an element shows other pictures than the frame on it was drawn
+  // over: a page may change them as it lives. The one being written of stays.
+  const redrawn = (held) => {
+    if (!held.part || held === chosen) return false;
+    const now = performance.now();
+    if (held.compared === undefined || now - held.compared >= 400) {
+      held.compared = now;
+      held.other = `${shownIn(held.element)}` !== held.shown;
+    }
+    return held.other;
   };
 
   const nameOf = (element) => {
@@ -467,21 +496,34 @@ const _script = r'''
   const under = (x, y) =>
     document.elementsFromPoint(x, y).find((one) => one !== host) ?? null;
 
-  // The words whose lines stand in a place of an element.
+  // The words that stand in a place of an element, each by itself: a text of
+  // many lines is one node. A word only touched at its edge is not one of
+  // them.
   const saidIn = (element, rect) => {
     const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
+    const stands = (share) => [...range.getClientRects()].some((line) => {
+      const middle = (line.top + line.bottom) / 2;
+      const across = Math.min(line.right, rect.right) - Math.max(line.left, rect.left);
+      return middle > rect.top && middle < rect.bottom && across > 0 &&
+        across >= share * Math.min(line.right - line.left, rect.right - rect.left);
+    });
     let text = '';
     for (let one = texts.nextNode(); one && text.length < 400; one = texts.nextNode()) {
       if (!one.data.trim()) continue;
       range.selectNodeContents(one);
-      const inside = [...range.getClientRects()].some((line) => {
-        const middle = (line.top + line.bottom) / 2;
-        return middle > rect.top && middle < rect.bottom &&
-          line.right > rect.left && line.left < rect.right;
-      });
-      if (inside && one.parentElement?.checkVisibility?.(
-          {visibilityProperty: true}) !== false) text += ' ' + one.data;
+      if (!stands(0) || one.parentElement?.checkVisibility?.(
+          {visibilityProperty: true}) === false) continue;
+      // A run with no spaces goes by pieces: a language may have none.
+      let end = -1;
+      for (const {0: word, index} of one.data.matchAll(/\S{1,24}/gu)) {
+        range.setStart(one, index);
+        range.setEnd(one, index + word.length);
+        if (!stands(0.25)) continue;
+        text += (end === index ? '' : ' ') + word;
+        end = index + word.length;
+        if (text.length >= 400) break;
+      }
     }
     return words(text).slice(0, 400);
   };
@@ -539,9 +581,27 @@ const _script = r'''
 
   const showing = () => state.on || state.marks.length > 0;
 
+  // A number's place clear of those taken: on to the right, and with no room
+  // there below; over them where there is none at all.
+  const clear = (box, taken) => {
+    const wide = box.right - box.left, high = box.bottom - box.top;
+    for (let top = box.top; top === box.top || top + high < innerHeight; top += high + 3) {
+      let left = box.left;
+      while (left === box.left || left + wide < innerWidth) {
+        const there = taken.find((one) =>
+          left < one.right + 2 && left + wide > one.left - 2 &&
+          top < one.bottom + 2 && top + high > one.top - 2);
+        if (!there) return {left, top, right: left + wide, bottom: top + high};
+        left = there.right + 3;
+      }
+    }
+    return box;
+  };
+
   let lastPlace = '';
   const lay = () => {
     if (host.getClientRects().length === 0) seatSoon();
+    const taken = [];
     for (const frame of frames) {
       const element = elementOf(frame);
       const rect = element && seen(element, frame.part);
@@ -556,7 +616,9 @@ const _script = r'''
         Math.min(Math.max(1, place), Math.max(1, room - length - 1));
       const left = kept(rect.left - out - 5.4, wide, innerWidth);
       const top = kept(rect.top - out - 12.6, 18, innerHeight);
-      at(frame.badge, {left, top, right: left + wide, bottom: top + 18});
+      const box = clear({left, top, right: left + wide, bottom: top + 18}, taken);
+      taken.push(box);
+      at(frame.badge, box);
     }
     if (chosen) {
       const element = elementOf(chosen);
@@ -611,7 +673,7 @@ const _script = r'''
     lastPlace = JSON.stringify(flat(rect));
     tell({
       kind: 'chosen', id, selector: held.selector, trace: held.trace,
-      part: held.part, element: nameOf(held.element), said, rect: flat(rect),
+      part: held.part, pictures: held.pictures, element: nameOf(held.element), said, rect: flat(rect),
     });
     lay();
   };
@@ -656,7 +718,10 @@ const _script = r'''
     ];
     const {selector} = selectorOf(element);
     const trace = selector && traceOf(element, part);
-    pick({element, selector, trace, part},
+    const pictures = [...new Set(imagesOf(element)
+      .map((one) => one.currentSrc || one.src)
+      .filter((one) => one.startsWith('file:')))];
+    pick({element, selector, trace, part, pictures, shown: `${shownIn(element)}`},
       saidIn(element, rect) || words(element.getAttribute('alt')));
   };
 
@@ -822,8 +887,8 @@ const _script = r'''
         badge.textContent = `${mark.number}`;
         layer.append(badge);
         // The element just chosen is the one, without a look for it.
-        const element = chosen && same(chosen, mark) ? chosen.element : null;
-        return {...mark, element, box, badge};
+        const {element, shown} = chosen && same(chosen, mark) ? chosen : {element: null};
+        return {...mark, element, shown, box, badge};
       });
       for (const one of old) {
         if (frames.includes(one)) continue;

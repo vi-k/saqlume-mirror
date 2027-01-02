@@ -349,6 +349,8 @@ extension TrackerDesk {
         // with no reason too (review round 1). Counted here and not by the
         // next tick, as a new task's is.
         let ruleChanged = before != (doc.nonEmpty("rule"), doc.nonEmpty("zone"))
+        // The second try was of the rule before (task 383).
+        if ruleChanged { doc.set("attempt", nil) }
         // Run by hand from now on: no next run, and nothing to pause or stop
         // it for (task 522).
         if ruleChanged, doc.routineRule?.isManual == true {
@@ -367,8 +369,26 @@ extension TrackerDesk {
             doc.set("next_reason", nil)
             return
         }
+        // On events from now on: a moment asked for by the rule before is none
+        // of this one's, with a reason or without.
+        if ruleChanged, doc.routineRule?.events != nil {
+            doc.set("next", nil)
+            doc.set("next_reason", nil)
+            return
+        }
         if ruleChanged, status == .open, doc.routineRun == nil, doc.routineNextReason == nil {
             doc.set("next", doc.routineRule.flatMap { $0.next(after: now) }.map { RoutineFormat.stamp($0, zone: zone) })
+        }
+    }
+
+    /// Takes from [doc] a run that has done nothing yet: one waiting till the
+    /// owner is away, or for a window to start its session, no command before
+    /// it having handed anything over. It goes without a line.
+    static func dropUnbegunRun(_ doc: inout TrackerDocument) {
+        switch doc.routineRun?.phase {
+        case .away: doc.set("run", nil)
+        case .waiting where doc.routineRunReport == nil: doc.set("run", nil)
+        default: break
         }
     }
 
@@ -383,8 +403,8 @@ extension TrackerDesk {
     /// What a change of the rule or zone to [settings] needs of [doc], of
     /// the owner's or an edit they accept (task 393): no rule of one run in
     /// the past, and no run going — the run's end reads the rule, and a new
-    /// one under it would decide by it. A run waiting till the owner is
-    /// away has not begun and goes, as a pause takes it. Settings that keep
+    /// one under it would decide by it. A run that has done nothing yet
+    /// goes, as a pause takes it ([dropUnbegunRun]). Settings that keep
     /// the rule need nothing: the owner's Allow of a routine that has passed
     /// its moment saves.
     func checkRuleChange(_ settings: RoutineSettings, of doc: inout TrackerDocument, key number: RoutineKey) throws {
@@ -392,10 +412,8 @@ extension TrackerDesk {
         if let refusal = settings.newRuleRefusal(now: now, least: leastInterval) {
             throw refusal
         }
-        if let going = doc.routineRun {
-            guard going.phase == .away else { throw TrackerRefusal.routineRunning(number) }
-            doc.set("run", nil)
-        }
+        Self.dropUnbegunRun(&doc)
+        guard doc.routineRun == nil else { throw TrackerRefusal.routineRunning(number) }
     }
 
     /// Refuses a change of the schedule of a manual routine [doc]: it has
@@ -456,9 +474,10 @@ extension TrackerDesk {
             doc.set("status", RoutineStatus.paused.rawValue)
             doc.set("next", nil)
             doc.set("next_reason", nil)
-            // A run waiting till the owner is away has not begun: it goes
-            // without a line (task 152).
-            if doc.routineRun?.phase == .away { doc.set("run", nil) }
+            doc.set("attempt", nil)
+            // A run waiting till the owner is away, or for a window, has not
+            // begun: paused, it would start all the same (tasks 152 and 383).
+            Self.dropUnbegunRun(&doc)
         case let .resume(next):
             guard status == .paused || status == .stopped else { throw TrackerRefusal.routineNotOpen(number) }
             try Self.refuseManual(doc)
@@ -559,6 +578,7 @@ extension TrackerDesk {
             if !closedMeanwhile, !pausedMeanwhile { doc.set("status", finish.status.rawValue) }
             doc.set("next", pausedMeanwhile ? nil : finish.next.map { RoutineFormat.stamp($0, zone: zone) })
             doc.set("next_reason", pausedMeanwhile ? nil : finish.nextReason)
+            doc.set("attempt", status == .open && finish.status == .open ? finish.attempt.map(String.init) : nil)
             for key in ["run", "run_process", "run_report", "session", "session_process"] { doc.set(key, nil) }
             if closesNow { close(&doc, as: finish.status, entries: &entries) }
             // The next run of an interrupted one waits in phase `away`, only

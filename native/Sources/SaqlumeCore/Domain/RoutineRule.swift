@@ -6,12 +6,13 @@ import Foundation
 /// a day of every month (task 335); or once, at a moment of a day (task
 /// 393, `docs/records/2026-12-16-routines-design.md`); or never by itself,
 /// only when started (task 522,
-/// `docs/records/2026-12-26-manual-routine-design.md`).
+/// `docs/records/2026-12-26-manual-routine-design.md`); or when something
+/// happens (task 383, `docs/records/2027-01-02-routine-events-design.md`).
 ///
 /// Written in a task's header as `rule`, the zone of a time of day as
 /// `zone`: `every 30m`, `every 2h`, `every 1d`; `at 03:00 daily`,
 /// `at 09:30 mon,wed,fri`; `at 09:00 monthly 15`; `once 2026-12-20 09:00`;
-/// `manual`.
+/// `manual`; `on low_power_mode:began,ended apart 1h`.
 enum RoutineRule: Equatable, Sendable {
     /// So many seconds after a run ended; never under [minimumInterval].
     case every(seconds: Int)
@@ -23,6 +24,8 @@ enum RoutineRule: Equatable, Sendable {
     /// Only by the owner's press, a session or an outer trigger: no moment
     /// of its own.
     case manual
+    /// When one of these happens, no sooner after a run than they say.
+    case on(RoutineEvents)
 
     /// The shortest interval a rule can be read with: the schedule is looked
     /// at once a minute.
@@ -34,7 +37,11 @@ enum RoutineRule: Equatable, Sendable {
 
     /// Whether the rule runs more often than every `least` seconds.
     func isMoreOften(than least: Int) -> Bool {
-        if case let .every(seconds) = self { seconds < least } else { false }
+        switch self {
+        case let .every(seconds): seconds < least
+        case let .on(events): events.apart.map { $0 < least } ?? false
+        case .at, .once, .manual: false
+        }
     }
 
     /// The nearest a run may put the next run off to, from now.
@@ -79,10 +86,15 @@ enum RoutineRule: Equatable, Sendable {
                     zone: zone))
         case Self.manualWord:
             return words.count == 1 ? .success(.manual) : .failure(.unreadable)
+        case Self.eventWord:
+            return RoutineEvents.parse(Array(words[1...])).map(RoutineRule.on)
         default:
             return .failure(.unreadable)
         }
     }
+
+    /// What a rule on events begins with.
+    static let eventWord = "on"
 
     /// The whole rule of a routine started by hand, as its header writes it.
     static let manualWord = "manual"
@@ -91,20 +103,32 @@ enum RoutineRule: Equatable, Sendable {
     var text: String {
         switch self {
         case .every(let seconds):
-            if seconds % 86_400 == 0 { return "every \(seconds / 86_400)d" }
-            if seconds % 3600 == 0 { return "every \(seconds / 3600)h" }
-            return "every \(seconds / 60)m"
+            return "every \(Self.intervalText(seconds))"
         case .at(let hour, let minute, let days, _):
             return "at \(String(format: "%02d:%02d", hour, minute)) \(days.text)"
         case .once(let moment, _):
             return "once \(moment.text)"
         case .manual:
             return Self.manualWord
+        case .on(let events):
+            return "\(Self.eventWord) \(events.text)"
         }
+    }
+
+    /// [seconds] as a rule writes an interval: `2h`.
+    static func intervalText(_ seconds: Int) -> String {
+        if seconds % 86_400 == 0 { return "\(seconds / 86_400)d" }
+        if seconds % 3600 == 0 { return "\(seconds / 3600)h" }
+        return "\(seconds / 60)m"
     }
 
     /// Whether the rule never runs by itself.
     var isManual: Bool { self == .manual }
+
+    /// The events the rule waits for; none for any other.
+    var events: RoutineEvents? {
+        if case .on(let events) = self { events } else { nil }
+    }
 
     /// Whether the rule runs once only.
     var isOnce: Bool {
@@ -129,7 +153,7 @@ enum RoutineRule: Equatable, Sendable {
     /// for an interval or a rule with no moment.
     var zone: String? {
         switch self {
-        case .every, .manual: nil
+        case .every, .manual, .on: nil
         case .at(_, _, _, let zone), .once(_, let zone): zone
         }
     }
@@ -140,10 +164,10 @@ enum RoutineRule: Equatable, Sendable {
     /// autumn is taken the first time, an hour the spring skips is the first
     /// moment after the gap, which may be the next day's first. A rule of
     /// one run has its moment while it is after [end], and none after it; a
-    /// manual one has none ever.
+    /// manual one and one on events have none ever.
     func next(after end: Date) -> Date? {
         switch self {
-        case .manual:
+        case .manual, .on:
             return nil
         case .once:
             guard let moment = onceMoment, moment > end else { return nil }
@@ -185,7 +209,7 @@ enum RoutineRule: Equatable, Sendable {
         return ahead >= shortestShift && ahead <= longestShift
     }
 
-    private static func interval(_ word: String) -> Int? {
+    static func interval(_ word: String) -> Int? {
         guard let unit = word.last, let count = Int(word.dropLast()), count > 0 else {
             return nil
         }
@@ -340,7 +364,8 @@ enum RoutineWeekday: String, CaseIterable, Sendable {
 /// by these codes.
 enum RoutineRuleError: String, Error, Equatable, Sendable {
     /// Neither `every N(m|h|d)`, `at HH:MM days`, the days those of the
-    /// week or `monthly N`, nor `once YYYY-MM-DD HH:MM`, nor `manual`.
+    /// week or `monthly N`, nor `once YYYY-MM-DD HH:MM`, nor `manual`, nor
+    /// `on <event>:<moments>`.
     case unreadable = "routine_rule_unreadable"
     /// An interval under five minutes.
     case tooOften = "routine_rule_too_often"
@@ -354,4 +379,10 @@ enum RoutineRuleError: String, Error, Equatable, Sendable {
     case unknownZone = "routine_rule_unknown_zone"
     /// A rule of one run set to a moment not after now (task 393).
     case past = "routine_rule_past"
+    /// `on` with no event after it (task 383).
+    case noEvent = "routine_rule_no_event"
+    /// An event that is not of `RoutineEventKind.all`.
+    case unknownEvent = "routine_rule_unknown_event"
+    /// A moment the event does not have, or none said.
+    case badMoment = "routine_rule_bad_moment"
 }

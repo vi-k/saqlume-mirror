@@ -10,7 +10,7 @@ import Foundation
 // A session's writes into the tracker of the project it stands in: the
 // `post_task`, `take_task`, `set_task`, `set_stage`, `add_task`,
 // `put_file`, `take_release`, `set_release`, `set_type`, `add_epic`,
-// `move_task`, `set_request` and `offer_task` routes behind the MCP tools
+// `move_task`, `set_request`, `set_title` and `offer_task` routes behind the MCP tools
 // of the same names. Any session the helper can place
 // may write, the owner's or not, as it may say its summary; every entry is
 // signed with its name. See
@@ -86,15 +86,17 @@ extension LiveHelperDaemon {
         if status == .review, copy.asked, Self.isWork(place.index.item(number), stage: nil, in: workflow) {
             try await checkCopyIsKnown(number, place: place)
         }
-        // A session defers a task and puts a deferred one back on what the
-        // owner's setting asks (tasks 187 and 665). open with a quote or a
-        // reason is always that: once back, a repeat is refused, not taken
-        // for a letting go (the codex review of task 187).
+        // A session defers a task, puts a deferred one back and lifts a wait
+        // on what the owner's setting asks (tasks 187, 665 and 668). open with
+        // a quote or a reason is always that: once back, a repeat is refused,
+        // not taken for a letting go (the codex review of task 187).
         var move: TrackerPlanMove?
         if case .task = target {
             if status == .deferred { move = .putOff }
-            if status == .open, quote != nil || reason != nil || place.index.item(number)?.status == .deferred {
-                move = .back
+            let stands = place.index.item(number)?.status
+            if status == .open, quote != nil || reason != nil || stands == .deferred || stands == .waiting {
+                // Which of the two the desk settles by the header it reads.
+                move = stands == .waiting ? .lift : .back
             }
         }
         // The holder read is the one the desk lets go: another one written
@@ -182,6 +184,7 @@ extension LiveHelperDaemon {
             if !open.isEmpty { payload["open_offers"] = .array(open) }
             Self.nameOpenComments(of: written, in: &payload)
         }
+        if status == .review, written.namedGateFiles { Self.nameTitleCheck(of: written, in: &payload) }
         // Taken: all its offers and where each stands, as describe_tracker
         // gives them, so that a session taking it after another hears of a
         // fix the owner wants in it (codex review of task 167, round 2,
@@ -265,6 +268,7 @@ extension LiveHelperDaemon {
         payload.merge(Self.stageFields(of: written.item, by: workflow)) { $1 }
         if let review = Self.reviewWord(of: written.item, doc: written.doc, by: workflow) { payload["review"] = .string(review) }
         Self.nameOpenComments(of: written, in: &payload)
+        if written.namedGateFiles { Self.nameTitleCheck(of: written, in: &payload) }
         return HelperRouteResponse(type: "tracker_stage", payload: payload)
     }
 
@@ -932,11 +936,54 @@ extension LiveHelperDaemon {
         // edit between would be this one's (codex review of task 155,
         // finding 2).
         let changed = written.wrote
-        return HelperRouteResponse(type: "tracker_request_set", payload: [
+        var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
             "folder": .string(written.folder),
             "changed": .bool(changed),
-        ])
+        ]
+        if changed { Self.nameTitleCheck(of: written, in: &payload) }
+        return HelperRouteResponse(type: "tracker_request_set", payload: payload)
+    }
+
+    /// `title_check`: a word to the session to look whether the title still
+    /// says what the item is about (task 669).
+    private static func nameTitleCheck(of written: TrackerAgentWrite, in payload: inout [String: JSONValue]) {
+        payload["title_check"] = .string(
+            TrackerDesk.titleCheck(written.doc, isEpic: written.item.isEpic, number: written.item.number))
+    }
+
+    /// `set_title` (task 669): a live task or epic takes the title at once on
+    /// the owner's words `quote` names or in auto mode, else the owner gets it
+    /// proposed (`TrackerDesk.agentSetTitle`). The holder checks are those of
+    /// `setRequest`. The answer says the title now, whether anything was
+    /// written, and the number of the proposal that waits, when one does.
+    func setTitle(
+        _ target: TrackerTarget, from: String, title: String, reason: String, quote: String?, context: RequestContext
+    ) async throws -> HelperRouteResponse {
+        let number = try Self.numbered(target)
+        let agent = try await trackerAgent(context)
+        let place = try await agentTrackerDesk(context)
+        try Self.check(target, in: place.index)
+        let held = try await heldElsewhere(number, by: agent, place: place)
+        let heard = quote == nil ? [] : ownersPrompts(heardBy: agent.holder, process: agent.process)
+        let written = try await agentWrite(
+            .agentTitle(
+                number: number, by: agent,
+                wish: TrackerTitleWish(
+                    from: from, title: title, reason: reason, quote: quote, heard: heard,
+                    language: trackerLanguage()()),
+                expecting: held),
+            number: number, place: place, by: agent)
+        var payload: [String: JSONValue] = [
+            "number": .number(Double(written.item.number)),
+            "folder": .string(written.folder),
+            "title": .string(written.item.title),
+            "changed": .bool(written.wrote),
+        ]
+        if let waiting = TrackerDesk.titleProposal(in: written.doc) {
+            payload["question"] = .number(Double(waiting.number))
+        }
+        return HelperRouteResponse(type: "tracker_title_set", payload: payload)
     }
 
     /// `set_fields`: the fields of live task or epic `target` take `fields`
@@ -1559,6 +1606,9 @@ extension LiveHelperDaemon {
         } catch let TrackerRefusal.deferred(number, nil) {
             // The refusal says on what the session may put the task back.
             throw TrackerRefusal.deferred(number, shared.settings().deferPolicy)
+        } catch let TrackerRefusal.waiting(number, waits, nil) {
+            // And on what it may lift the wait.
+            throw TrackerRefusal.waiting(number, waits, shared.settings().deferPolicy)
         } catch {
             // A change git did not commit stands on the disk: its events are
             // told all the same, the caller's own too, for it hears a refusal.
@@ -1910,6 +1960,9 @@ struct TrackerAgentWrite: Sendable {
     var events: [TrackerStageEvent] = []
     /// The change wrote something (`TrackerDesk.lastWrote`).
     var wrote = false
+    /// The change handed a gate over, or left it, with its documents
+    /// (`TrackerDesk.lastNamedGateFiles`).
+    var namedGateFiles = false
     /// The caller's own event, its answer (`agentWrite`'s `answering`).
     var answer: TrackerStageEvent? = nil
     /// The brief the change gave (`TrackerDesk.lastBrief`, task 388).
@@ -1960,7 +2013,8 @@ extension TrackerDesk {
         let text = isRegular ? (try? String(contentsOfFile: file, encoding: .utf8)) ?? "" : ""
         return TrackerAgentWrite(
             index: index, revision: revision, item: item, folder: folder, doc: TrackerFormat.parse(text),
-            archived: false, events: lastEvents, wrote: lastWrote, brief: lastBrief
+            archived: false, events: lastEvents, wrote: lastWrote,
+            namedGateFiles: lastNamedGateFiles, brief: lastBrief
         )
     }
 

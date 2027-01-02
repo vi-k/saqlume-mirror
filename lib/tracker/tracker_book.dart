@@ -114,6 +114,7 @@ final class TrackerBook extends ChangeNotifier {
     chooseFile: _chooseFile,
     startingAt: project,
     awayReturn: _controller.settings.awayReturn,
+    deaf: _controller.deafEvents,
   );
 
   /// Where the tasks' drafts wait over a closed tab and a restart; none in
@@ -1731,6 +1732,9 @@ final class TrackerBook extends ChangeNotifier {
         _ => null,
       };
       if (words == null || _disposed) return answer;
+      // A press on a proposed title is done as it is pressed: no session is
+      // to hear of it (task 669).
+      if (answer['quiet'] == true) return answer;
       // A decision the helper left its note of is typed nowhere besides,
       // whatever the window asked (codex review of task 181, round 4).
       if (decides && answer['noted'] == true) {
@@ -2847,6 +2851,10 @@ final class TrackerBook extends ChangeNotifier {
           long
               ? words.trackerToldAnswerLong(kind, offer, number, told.title)
               : words.trackerToldAnswer(kind, offer, number, told.title, said),
+          // To a proposed title (task 669): how the session gives the one
+          // the words ask for.
+          if (answer['retitle_from'] case final String from)
+            words.trackerToldRetitle(kind, number, from),
           left.isEmpty
               ? words.trackerToldAnswersAll
               : words.trackerToldAnswersLeft(left.join(', ')),
@@ -3258,6 +3266,11 @@ final class TrackerBook extends ChangeNotifier {
     for (final task in tasks)
       if (task.run case final run?)
         (task.project, run, task.paused, task.pausable, task.lowered),
+    // Till when one on events waits and what keeps it from running: its
+    // header says neither (task 383).
+    for (final task in tasks)
+      if (task.kind == RoutineKind.event)
+        (task.project, task.key, task.next, task.notWritten, '${task.deaf}'),
   ];
 
   void _notify() {

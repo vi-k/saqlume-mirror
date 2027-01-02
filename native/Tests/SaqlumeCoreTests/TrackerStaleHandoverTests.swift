@@ -317,9 +317,29 @@ final class TrackerStaleHandoverTests: XCTestCase {
         later.entries.append(taken)
         XCTAssertEqual(TrackerDesk.staleHandover(of: later)?.stage, "requirements")
         XCTAssertEqual(TrackerDesk.staleHandover(of: later)?.files, ["requirements.md"])
+        let waits = TrackerEntry(at: "2026-12-23 11:00:00 +05:00", author: "note", text: "waits on #2 by b")
+        later.entries.append(waits)
+        XCTAssertEqual(TrackerDesk.staleHandover(of: later)?.files, ["requirements.md"])
         let handed = TrackerEntry(at: "2026-12-23 11:00:01 +05:00", author: "note", text: "ready for review by b")
         later.entries.append(handed)
         XCTAssertNil(TrackerDesk.staleHandover(of: later))
+    }
+
+    /// A wait on another task between the stale handing over and the next one
+    /// takes no document away (the codex review of task 668's design,
+    /// finding 3).
+    func testAWaitOnAnotherTaskKeepsTheStaleGatesDocuments() async throws {
+        let desk = try await handedOver()
+        _ = try await desk.apply(answer())
+        _ = try await desk.apply(.addTask(epic: nil, title: "Другая", body: nil, after: nil))
+        _ = try await desk.apply(
+            .agentStatus(number: 1, by: a, status: .waiting, slug: nil, expecting: nil, waits: [2]))
+        _ = try await desk.apply(
+            .agentPlan(number: 1, by: a, move: .lift, grounds: .itself(reason: "ждать нечего")))
+        _ = try await desk.apply(.agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil))
+        _ = try await desk.apply(handOver())
+        XCTAssertEqual(value("status"), "review")
+        XCTAssertEqual(doc().gateFiles, ["requirements.md"])
     }
 
     // MARK: Readers of the feed

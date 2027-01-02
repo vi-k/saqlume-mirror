@@ -10,9 +10,11 @@ import '../marks/mark_mode.dart';
 import '../marks/mark_note.dart';
 import '../marks/mark_painter.dart' show markColour;
 import '../marks/mark_place.dart';
+import '../marks/marked_picture.dart' show PlaceMark;
 import '../marks/marked_words.dart';
 import 'html_page_view.dart';
 import 'page_marks_script.dart';
+import 'page_pictures.dart';
 import 'page_shot.dart';
 
 /// The remarks on the places of an html page (the owner's task 647), over
@@ -56,6 +58,14 @@ class _PageMarksLayerState extends State<PageMarksLayer> {
   /// What the page was told last; null before, and once it is loaded anew.
   String? _told;
 
+  /// What the pictures under the frames hold since the page was loaded, by
+  /// their paths, and those being read.
+  final _stamps = <String, String>{};
+  final _reading = <String>{};
+
+  /// How many times the page was loaded: an older answer is of no use.
+  var _loads = 0;
+
   /// The pointer is over the remark's field, which a page of the Mac does
   /// not know: it hears it too.
   var _overNote = false;
@@ -80,7 +90,7 @@ class _PageMarksLayerState extends State<PageMarksLayer> {
       return;
     }
     _leave(old);
-    _told = null;
+    _forget();
     _place.value = null;
     _wasOn = widget.mode.on;
     _spot = widget.mode.spot;
@@ -125,14 +135,47 @@ class _PageMarksLayerState extends State<PageMarksLayer> {
     setState(() {});
   }
 
+  /// The page, loaded anew or another, knows of nothing told before.
+  void _forget() {
+    _told = null;
+    _loads++;
+    _stamps.clear();
+    _reading.clear();
+  }
+
+  /// Whether the pictures under the frame of [mark] are the ones it was drawn
+  /// over, as far as known; those not read yet go into [unread].
+  bool _sameUnder(PlaceMark mark, Set<String> unread) {
+    var same = true;
+    for (final MapEntry(key: name, value: stamp) in mark.pictures.entries) {
+      final path = pagePicturePath(name, widget.path);
+      final now = _stamps[path];
+      if (now == null) unread.add(path);
+      if (now != stamp) same = false;
+    }
+    return same;
+  }
+
+  Future<void> _read(List<String> paths) async {
+    final loads = _loads;
+    _reading.addAll(paths);
+    final stamps = await widget.pages.stamps(paths);
+    if (!mounted || loads != _loads) return;
+    _reading.removeAll(paths);
+    _stamps.addAll(stamps);
+    _tell();
+  }
+
   /// Tells the page of the remarks, when it was not told the same.
   void _tell() {
     final MarkMode(:on, :spot) = widget.mode;
+    final unread = <String>{};
     final marks = [
       for (final marked in widget.marks.marked)
         if (marked.source == widget.path)
           for (final mark in marked.marks)
-            if (mark.selector case final selector?)
+            if (mark.selector case final selector?
+                when _sameUnder(mark, unread))
               (
                 number: mark.number,
                 selector: selector,
@@ -140,8 +183,16 @@ class _PageMarksLayerState extends State<PageMarksLayer> {
                 part: mark.part,
               ),
     ];
+    final read = [...unread.where((path) => !_reading.contains(path))];
+    if (read.isNotEmpty) unawaited(_read(read));
+    // The frames a page has from before stay on it till it is known whether
+    // they still do.
+    if (_told == null && !on && unread.isNotEmpty) return;
+    final shows = on || marks.isNotEmpty;
     // A page with none is left alone.
-    if (_told == null && !on && marks.isEmpty) return;
+    if (_told == null && !shows && !widget.pages.marked.contains(widget.tab)) {
+      return;
+    }
     final script = widget.pages.marksScript((
       on: on,
       hover: !_overNote,
@@ -158,6 +209,9 @@ class _PageMarksLayerState extends State<PageMarksLayer> {
     ));
     if (script == _told) return;
     _told = script;
+    shows
+        ? widget.pages.marked.add(widget.tab)
+        : widget.pages.marked.remove(widget.tab);
     widget.pages.run(widget.tab, script);
   }
 
@@ -165,7 +219,8 @@ class _PageMarksLayerState extends State<PageMarksLayer> {
     final mode = widget.mode;
     switch (said) {
       case PageMarksReady():
-        _told = null;
+        _forget();
+        widget.pages.marked.remove(widget.tab);
         _tell();
       case PageMarksEsc():
         pageMarksEsc(mode);
@@ -190,6 +245,17 @@ class _PageMarksLayerState extends State<PageMarksLayer> {
       widget.mode.add(widget.marks, () async {
         final shot = await pages.shootMarked(tab);
         if (shot == null) return null;
+        final names = {
+          for (final address in spot.pictures) ?pagePictureName(address, path),
+        };
+        final loads = _loads;
+        final stamps = names.isEmpty
+            ? const <String, String>{}
+            : await pages.stamps([
+                for (final name in names) pagePicturePath(name, path),
+              ]);
+        // Known already: the frame is there as the remark is.
+        if (mounted && loads == _loads) _stamps.addAll(stamps);
         return MarkRemark(
           source: path,
           bytes: shot.png,
@@ -200,6 +266,10 @@ class _PageMarksLayerState extends State<PageMarksLayer> {
           selector: spot.selector,
           trace: spot.trace,
           part: spot.part,
+          pictures: {
+            for (final name in names)
+              name: stamps[pagePicturePath(name, path)] ?? '',
+          },
           element: spot.element,
           said: spot.said,
         );

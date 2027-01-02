@@ -28,10 +28,10 @@ enum AppTheme { system, light, dark }
 /// the cases' own.
 enum AgentRunPolicy { ask, allow, deny }
 
-/// On what a session defers a task of the tracker and puts a deferred one
-/// back into the plan: by its own decision, on the owner's words in plain
-/// language, or on a plain order typed into its console (task 665). The
-/// helper applies it; the owner's own buttons go by none of it. The wire
+/// On what a session defers a task of the tracker, puts a deferred one back
+/// into the plan and lifts a task's wait on others: by its own decision, on
+/// the owner's words in plain language, or on a plain order typed into its
+/// console (tasks 665 and 668). The helper applies it; the owner's own buttons go by none of it. The wire
 /// names are the cases' own.
 enum TrackerDeferPolicy { itself, word, order }
 

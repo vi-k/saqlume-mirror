@@ -10,6 +10,7 @@ import 'package:saqlume/app/localization_delegates.dart';
 import 'package:saqlume/console/console_link.dart';
 import 'package:saqlume/core/ipc/helper_client.dart';
 import 'package:saqlume/core/model/load_pause.dart';
+import 'package:saqlume/core/model/routine_event.dart';
 import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/l10n/app_localizations.dart';
 import 'package:saqlume/panel/block_arrangement.dart'
@@ -258,6 +259,8 @@ void main() {
     bool once = false,
     bool manual = false,
     bool inTerminal = false,
+    Map<String, RoutineDeafness> deaf = const {},
+    String? notWritten,
   }) => RoutineTaskSummary(
     project: of ?? project,
     key: 'r$number',
@@ -277,6 +280,8 @@ void main() {
     once: once,
     manual: manual,
     inTerminal: inTerminal,
+    deaf: deaf,
+    notWritten: notWritten,
   );
 
   CompactBlock head(WidgetTester tester) =>
@@ -958,6 +963,7 @@ void main() {
       routine(2, 'By hand', rule: 'manual', manual: true),
       routine(3, 'One run', rule: 'once 2027-01-20 09:00', once: true),
       routine(4, 'Unknown', rule: 'when the moon is full'),
+      routine(5, 'On events', rule: 'on low_power_mode:began'),
     ];
 
     blockTest('holds the routines of its kind, a rule this build cannot read '
@@ -969,6 +975,7 @@ void main() {
         for (final (kind, rows, home, away) in [
           (RoutineKind.manual, {2}, 'By Hand · 1', 'Routines by Hand · 1'),
           (RoutineKind.once, {3}, 'One-Time · 1', 'One-Time Routines · 1'),
+          (RoutineKind.event, {5}, 'On Events · 1', 'Routines on Events · 1'),
           (
             RoutineKind.periodic,
             {1, 4},
@@ -978,7 +985,7 @@ void main() {
         ]) {
           await pumpBlock(tester, tracker: tracker, tasks: each(), kind: kind);
           expect(head(tester).title, home);
-          for (final number in [1, 2, 3, 4]) {
+          for (final number in [1, 2, 3, 4, 5]) {
             expect(
               key('tracker-periodic-r$number'),
               rows.contains(number) ? findsOneWidget : findsNothing,
@@ -1016,6 +1023,52 @@ void main() {
         await tester.tap(key('tracker-routine-add-${kind.name}'));
         expect(trackerNewTabOf(tabs.single)?.routine, kind);
       }
+    });
+
+    blockTest('those on events fold apart too, and say under their rule what '
+        'keeps them from running (task 383)', (tester) async {
+      const rule = 'on low_power_mode:began low_disk_space:began';
+      await withClock(Clock.fixed(now), () async {
+        await shown(tester, [
+          routine(
+            3,
+            'Half deaf',
+            rule: rule,
+            deaf: const {'low_disk_space': RoutineDeafness.off},
+          ),
+          routine(4, 'Full disk', rule: rule, notWritten: 'No space left'),
+          routine(
+            5,
+            'Paused',
+            rule: rule,
+            status: RoutineStatus.paused,
+            notWritten: 'No space left',
+          ),
+        ]);
+      });
+      final error = Theme.of(tester.element(key('tracker-periodic-r3')))
+          .colorScheme
+          .error;
+      Text trouble(int number) =>
+          tester.widget<Text>(key('tracker-periodic-trouble-r$number-0'));
+      expect(trouble(3).data, startsWith('Will not come, off'));
+      expect(trouble(3).style?.color, isNot(error));
+      expect(
+        trouble(4).data,
+        'Not started, its file could not be written: No space left',
+      );
+      expect(trouble(4).style?.color, error);
+
+      expect(key('tracker-periodic-r5'), findsNothing);
+      await tester.tap(key('tracker-routine-paused-event'));
+      await tester.pumpAndSettle();
+      expect(key('tracker-periodic-r5'), findsOneWidget);
+      expect(
+        key('tracker-periodic-trouble-r5-0'),
+        findsNothing,
+        reason: 'one on pause waits for nothing',
+      );
+      expect(window.layout.trackerRoutinePausedShown, {'$project#event'});
     });
 
     blockTest('those of one run on pause fold apart from the periodic ones', (

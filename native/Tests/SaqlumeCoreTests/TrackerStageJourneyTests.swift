@@ -357,6 +357,24 @@ final class TrackerStageJourneyTests: XCTestCase {
         }
     }
 
+    /// Handed over and then set to wait on another task, it waits for that
+    /// one, not for the owner, and lifting the wait opens none (task 668).
+    func testAWaitOnOtherTasksEndsTheWaitForTheOwner() {
+        for note in ["waits on #2 by s on the owner's word: пусть ждёт #2", "waits on #2 by the owner"] {
+            let waiting = read([
+                "10:00 note stage design by s",
+                "10:05 note ready for review by s",
+                "10:10 note \(note)",
+                "15:00 note wait lifted by s: #2 не нужна",
+                "15:10 note taken by s",
+                "15:20 note ready for review by s",
+                "15:30 owner принимаю",
+            ])
+            XCTAssertEqual(waiting.visits[0].waited, 15 * 60, note)
+            XCTAssertEqual(waiting.visits[0].waits.first?.end, .withdrawn, note)
+        }
+    }
+
     // Codex review of task 102, finding 13: the hour a clock change in
     // autumn repeats reads no wait as negative, and a day no calendar has
     // is no time.

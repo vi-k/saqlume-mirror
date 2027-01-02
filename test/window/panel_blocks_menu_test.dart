@@ -267,6 +267,30 @@ void main() {
     expect(menu, findsNothing);
   });
 
+  testWidgets('nor on the one over the project\'s queues, but on the agents\', '
+      'the title of their panel', (tester) async {
+    final opened = await openWindow(tester, helper);
+    opened.window.openTab(PanelTab.queues);
+    await tester.pumpAndSettle();
+    final title = find.descendant(
+      of: block(WindowSide.right, _queues),
+      matching: find.textContaining('Queues'),
+    );
+    expect(title, findsOneWidget);
+    for (final at in [
+      tester.getCenter(title),
+      tester.getTopLeft(title) + const Offset(-3, 4),
+    ]) {
+      await rightClick(tester, at);
+      expect(menu, findsNothing);
+    }
+    await rightClick(
+      tester,
+      tester.getCenter(on(WindowSide.left, find.text(words.sectionAgents))),
+    );
+    expect(menu, findsOneWidget);
+  });
+
   testWidgets('the card of a heading stays away while it is open', (
     tester,
   ) async {

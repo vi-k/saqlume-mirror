@@ -126,6 +126,33 @@ final class TrackerGateStopDeskTests: XCTestCase {
         }
     }
 
+    /// An acceptance at the session's call, then a wait on another task: once
+    /// the wait is lifted, by a session or a press, the stop stands and the
+    /// old acceptance passes no gate; one said since does (the codex review
+    /// of task 668's design, finding 2).
+    func testAnAcceptanceFromBeforeAWaitPassesNoGate() async throws {
+        for bySession in [true, false] {
+            fresh()
+            let desk = try await working(on: "trial", entered: "requirements, design, build, trial")
+            _ = try await desk.apply(.addTask(epic: nil, title: "Другая", body: nil, after: nil))
+            _ = try await desk.apply(handOver(reason: "нет стенда"))
+            try await say(desk, "#1 accept trial")
+            _ = try await desk.apply(.setWaits(number: 1, waits: [2]))
+            _ = try await desk.apply(
+                bySession
+                    ? .agentPlan(number: 1, by: a, move: .lift, grounds: .itself(reason: "стенд есть"))
+                    : .setStatus(number: 1, status: .open))
+            _ = try await desk.apply(.agentStatus(number: 1, by: a, status: .working, slug: nil, expecting: nil))
+            XCTAssertNotNil(value("over"), "\(bySession)")
+            let old = await refusal(desk, step("review"))
+            XCTAssertNotNil(old, "\(bySession)")
+            XCTAssertEqual(value("stage"), "trial", "\(bySession)")
+            try await say(desk, "#1 accept trial")
+            _ = try await desk.apply(step("review"))
+            assertOnReview()
+        }
+    }
+
     /// Whether task 1 went on onto review in its fourth round, past the
     /// limit by the owner's "continue", nothing holding it.
     private func assertOnReview(file: StaticString = #filePath, line: UInt = #line) {

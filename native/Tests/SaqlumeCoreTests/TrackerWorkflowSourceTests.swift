@@ -180,7 +180,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
     // own: the feature's full, with its sign and colour, the bug's and the
     // tech debt's over the feature.
     func testTheStandardsWorkflowFileListsItsTypesAndEachHasAFile() throws {
-        XCTAssertEqual(TrackerWorkflowStandard.version, 45)
+        XCTAssertEqual(TrackerWorkflowStandard.version, 47)
         for language in AppLanguage.Resolved.allCases {
             let workflow = try TrackerWorkflow.parse(TrackerWorkflowStandard.text(language)).get()
             XCTAssertNil(workflow.cycles[.task], "\(language)")
@@ -208,7 +208,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
 
     // A copy of the standard is one full file, the feature's of its level:
     // version 38's word for word but for its version, the list on its task
-    // heading and the texts of 40 to 44 (`TrackerWorkflowStandard38.asToday`).
+    // heading and the texts of 40 to 46 (`TrackerWorkflowStandard38.asToday`).
     // As the user's file it applies, is not old, and gives the types the
     // standard's cycles.
     func testACopyOfTheStandardIsTheFeaturesFullFile() throws {
@@ -217,7 +217,7 @@ final class TrackerWorkflowSourceTests: XCTestCase {
             let copy = try String(contentsOf: try source.materializeStandard(language), encoding: .utf8)
             let heading = language == .en ? "# Task" : "# Задача"
             let old = TrackerWorkflowStandard38.asToday(language)
-                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 45 -->")
+                .replacingOccurrences(of: "<!-- saqlume-workflow: 38 -->", with: "<!-- saqlume-workflow: 47 -->")
                 .replacingOccurrences(of: "\n\(heading)\n", with: "\n\(heading) {types: feature bug debt}\n")
             XCTAssertEqual(copy, old, "\(language)")
 

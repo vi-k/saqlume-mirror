@@ -221,6 +221,190 @@ final class TrackerDeferringTests: XCTestCase {
         XCTAssertEqual(index.item(4)?.waits, [])
     }
 
+    // MARK: Lifting a wait (task 668)
+
+    /// Task 2 of the epic waits on 3 by the owner's press.
+    private func waiting(_ number: Int = 2) async throws -> TrackerDesk {
+        let desk = try await world()
+        _ = try await desk.apply(.setWaits(number: number, waits: [3]))
+        tick()
+        return desk
+    }
+
+    private func refusedLift(
+        _ desk: TrackerDesk, on grounds: TrackerPlanGrounds, saying why: String, file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let refused = await refusal { try await move(desk, 2, .lift, grounds) }
+        let message = refused?.routeFailureMessage ?? ""
+        XCTAssertTrue(message.hasPrefix("Task 2 still waits: "), message, file: file, line: line)
+        XCTAssertTrue(message.contains(why), message, file: file, line: line)
+        let item = await desk.index().item(2)
+        XCTAssertEqual(item?.status, .waiting, file: file, line: line)
+        XCTAssertEqual(item?.waits, [3], file: file, line: line)
+    }
+
+    /// The owner's wait too (requirement 13): open, nobody's, the lead hears,
+    /// and the moment of the wait goes with it.
+    func testBySelfAWaitIsLiftedAndTheLeadHears() async throws {
+        let desk = try await waiting()
+        await refusedLift(desk, on: .itself(reason: " "), saying: "say why in reason")
+        let index = try await move(desk, 2, .lift, .itself(reason: "#3 не нужна"))
+        XCTAssertEqual(index.item(2)?.status, .open)
+        XCTAssertEqual(index.item(2)?.waits, [])
+        let doc = try await document(desk)
+        XCTAssertNil(doc.nonEmpty("waits_at"))
+        XCTAssertNil(doc.nonEmpty("plan_moved_at"), "a wait is no move of the plan")
+        XCTAssertNil(doc.woke)
+        let note = try await lastNote(desk)
+        XCTAssertEqual(note, "wait lifted by app: #3 не нужна")
+        let events = await desk.lastEvents
+        XCTAssertEqual(events.map(\.session), ["claude L"])
+        XCTAssertEqual(
+            events.first?.text,
+            "[event 2-1] Saqlume: app lifted the wait of task 2 \"Чеки\": #3 не нужна. "
+                + "It is open, nobody holds it: take it with take_task to go on.")
+        _ = try await desk.apply(.setWaits(number: 2, waits: [3]))
+        try await move(desk, 2, .lift, .itself(reason: "снова"), by: lead)
+        let own = await desk.lastEvents
+        XCTAssertTrue(own.isEmpty, "the lead knows what it did")
+    }
+
+    /// The header says what open means when it is written: the caller may
+    /// have read the task before its wait began or ended.
+    func testOpenGoesByWhatTheTaskIsNow() async throws {
+        let desk = try await waiting()
+        try await move(desk, 2, .back, .itself(reason: "ждать нечего"))
+        let note = try await lastNote(desk)
+        XCTAssertEqual(note, "wait lifted by app: ждать нечего")
+        let open = await refusal { try await move(desk, 2, .lift, .itself(reason: "ждать нечего")) }
+        XCTAssertEqual(open, .notDeferred(2, .open))
+        try await putOff(desk, on: .itself(reason: "рано"))
+        try await move(desk, 2, .lift, .itself(reason: "пора"))
+        let back = try await lastNote(desk)
+        XCTAssertEqual(back, "put back in the plan by app: пора")
+    }
+
+    /// The owner's words lift a wait only said since it was set: those it
+    /// was set on do not, and a new list asks new words.
+    func testWordsLiftAWaitOnlySaidSinceItWasSet() async throws {
+        let desk = try await world()
+        let before = typed("#2 пусть ждёт #3")
+        tick()
+        _ = try await desk.apply(.setWaits(number: 2, waits: [3]))
+        let same = typed("#2 больше не ждёт")
+        await refusedLift(desk, on: .word(quote: "#2 пусть ждёт #3", heard: [before]), saying: "before it was set to wait")
+        await refusedLift(desk, on: .word(quote: same.words, heard: [same]), saying: "before it was set to wait")
+        tick()
+        let other = typed("#3 больше не ждёт")
+        await refusedLift(desk, on: .word(quote: other.words, heard: [other]), saying: "not said of #2")
+        let after = typed("#2 больше не ждёт, делай")
+        tick()
+        _ = try await desk.apply(.setWaits(number: 2, waits: [3]))
+        tick()
+        await refusedLift(desk, on: .word(quote: after.words, heard: [after]), saying: "before it was set to wait")
+        let index = try await move(desk, 2, .lift, .word(quote: "#2 больше не ждёт", heard: [typed(after.words)]))
+        XCTAssertEqual(index.item(2)?.status, .open)
+        let note = try await lastNote(desk)
+        XCTAssertEqual(note, "wait lifted by app on the owner's word: #2 больше не ждёт, делай")
+    }
+
+    func testAnAnswerLiftsAWait() async throws {
+        let desk = try await waiting()
+        try await answer(desk, on: 1, by: lead, title: "Ждать ли #2 дальше?", option: "Не ждать")
+        let index = try await move(desk, 2, .lift, .word(quote: "Не ждать", heard: []))
+        XCTAssertEqual(index.item(2)?.status, .open)
+    }
+
+    func testAPlainOrderLiftsAWait() async throws {
+        let desk = try await waiting()
+        for words in ["#2 верни в план", "#2 больше не ждёт", "#2 сними ожидание #3"] {
+            await refusedLift(
+                desk, on: .order(quote: words, heard: [typed(words)]), saying: "no plain order to lift the wait of #2")
+        }
+        let index = try await move(
+            desk, 2, .lift, .order(quote: "#2 сними ожидание", heard: [typed("#2 сними ожидание")]))
+        XCTAssertEqual(index.item(2)?.status, .open)
+    }
+
+    func testThePlainOrderOfLifting() {
+        for line in [
+            "#2 сними ожидание", "#2, снимите ожидание, пожалуйста.", "#2 снять ожидание!", "сними ожидание с #2",
+            "#2 lift the wait", "lift the wait of #2", "please lift the wait from #2",
+        ] { XCTAssertEqual(TrackerDesk.plainOrder(line, .lift), [2], line) }
+        for line in ["#2 и #4 сними ожидание", "снять ожидание с #2, #4", "#2, #4 lift the wait"] {
+            XCTAssertEqual(TrackerDesk.plainOrder(line, .lift), [2, 4], line)
+        }
+        for line in [
+            "#2 сними ожидание #4", "сними ожидание #2", "#2 сними ожидание с #4", "#2 сними", "#2 ожидание",
+            "#2 не снимай ожидание", "#2 сними ожидание?", "«#2 сними ожидание»", "#2 верни в план", "#2 отложи",
+            "#2 lift the wait on #4", "lift #2 the wait", "сними ожидание", "с #2 сними ожидание",
+        ] { XCTAssertEqual(TrackerDesk.plainOrder(line, .lift), [], line) }
+        XCTAssertEqual(TrackerDesk.plainOrder("#2 сними ожидание"), [])
+        XCTAssertEqual(TrackerDesk.plainOrder("#2 сними ожидание", .putOff), [])
+    }
+
+    /// The moment of a wait outlives its notes, and a wait of an earlier
+    /// build has it from its note; with neither no word counts.
+    func testTheMomentOfAWaitOutlivesItsNotes() async throws {
+        for deleting in [true, false] {
+            try? fm.removeItem(atPath: project)
+            try fm.createDirectory(atPath: project, withIntermediateDirectories: true)
+            let desk = try await world()
+            let before = typed("#2 больше не ждёт")
+            tick()
+            _ = try await desk.apply(.setWaits(number: 2, waits: [3]))
+            tick()
+            let index = await desk.index()
+            let path = try file(index, 2)
+            var doc = try await document(desk)
+            doc.header.removeAll { $0.key == "waits_at" }
+            let note = try XCTUnwrap(doc.entries.lastIndex { $0.text.hasPrefix("waits on ") })
+            let text = try String(contentsOfFile: path, encoding: .utf8)
+            let left = TrackerFormat.replacingHeader(in: text, with: doc)
+            let gone = deleting ? left : try XCTUnwrap(TrackerFormat.removingEntry(note, from: left))
+            try gone.write(toFile: path, atomically: true, encoding: .utf8)
+            await desk.rescan()
+            if deleting {
+                _ = try await desk.apply(
+                    .deleteEntry(number: 2, entry: note, at: doc.entries[note].at, author: "note"))
+            }
+            let after = typed(before.words)
+            await refusedLift(
+                desk, on: .word(quote: before.words, heard: [before]), saying: "before it was set to wait")
+            if deleting {
+                try await move(desk, 2, .lift, .word(quote: after.words, heard: [after]))
+            } else {
+                await refusedLift(
+                    desk, on: .word(quote: after.words, heard: [after]), saying: "before it was set to wait")
+            }
+        }
+    }
+
+    /// Lifted, it stands at the gate it waited at, nothing accepted, and what
+    /// the owner stopped stays stopped.
+    func testALiftedWaitStaysAtItsGate() async throws {
+        let desk = try await world()
+        let index = await desk.index()
+        let path = try file(index, 4)
+        var doc = try await document(desk, 4)
+        let text = try String(contentsOfFile: path, encoding: .utf8)
+        for (key, value) in [
+            ("workflow", "1"), ("stage", "design"), ("entered", "design"), ("status", "review"),
+            ("accepted", "design"), ("over", "review"),
+        ] { doc.set(key, value) }
+        try TrackerFormat.replacingHeader(in: text, with: doc).write(toFile: path, atomically: true, encoding: .utf8)
+        await desk.rescan()
+        _ = try await desk.apply(.setWaits(number: 4, waits: [3]))
+        try await move(desk, 4, .lift, .itself(reason: "ждать нечего"))
+        let after = try await document(desk, 4)
+        XCTAssertEqual(after.status, .open)
+        XCTAssertEqual(after.value("stage"), "design")
+        XCTAssertEqual(after.value("over"), "review")
+        XCTAssertNil(after.nonEmpty("accepted"))
+        XCTAssertNil(after.held)
+    }
+
     // MARK: The owner's words
 
     func testWordsTypedThatNameTheTask() async throws {

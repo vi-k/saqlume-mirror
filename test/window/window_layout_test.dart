@@ -50,6 +50,7 @@ const trackerWorking = CompactBlockKind.trackerWorking;
 const trackerRoutine = CompactBlockKind.trackerRoutine;
 const trackerRoutineManual = CompactBlockKind.trackerRoutineManual;
 const trackerRoutineOnce = CompactBlockKind.trackerRoutineOnce;
+const trackerRoutineEvent = CompactBlockKind.trackerRoutineEvent;
 const trackerRoutineArchive = CompactBlockKind.trackerRoutineArchive;
 
 /// The Routines tab's blocks before the owner moves any (task 522).
@@ -57,6 +58,7 @@ const routineBlocks = [
   trackerRoutineManual,
   trackerRoutineOnce,
   trackerRoutine,
+  trackerRoutineEvent,
   trackerRoutineArchive,
 ];
 const trackerReleases = CompactBlockKind.trackerReleases;
@@ -3972,8 +3974,42 @@ void main() {
         expect(read.blocksOf(PanelTab.routines), [
           trackerRoutineManual,
           trackerRoutineOnce,
+          trackerRoutineEvent,
           trackerRoutineArchive,
         ]);
+      });
+
+      test('a layout from before those on events has them under the periodic '
+          'ones, wherever these stand (task 383)', () {
+        Map<String, Object?> before(WindowLayout layout) {
+          final json = jsonDecode(layout.encode()) as Map<String, Object?>;
+          return jsonDecode(
+            jsonEncode(json).replaceAll(',"trackerRoutineEvent"', ''),
+          ) as Map<String, Object?>;
+        }
+
+        final own = WindowLayout(chartRows: const []);
+        expect(
+          WindowLayout.decode(jsonEncode(before(own)))!
+              .blocksOf(PanelTab.routines),
+          routineBlocks,
+        );
+        final moved = WindowLayout.decode(
+          jsonEncode(
+            before(
+              own.carriedToTab(
+                trackerRoutine,
+                PanelTab.tracker,
+                beside: backlog,
+              ),
+            ),
+          ),
+        )!;
+        final tracker = moved.blocksOf(PanelTab.tracker);
+        expect(
+          tracker[tracker.indexOf(trackerRoutine) + 1],
+          trackerRoutineEvent,
+        );
       });
     });
 

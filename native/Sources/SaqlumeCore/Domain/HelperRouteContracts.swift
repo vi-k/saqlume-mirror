@@ -142,6 +142,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
     case addEpic = "add_epic"
     case moveTask = "move_task"
     case setRequest = "set_request"
+    case setTitle = "set_title"
     case setFields = "set_fields"
     case offerTask = "offer_task"
     case askOwner = "ask_owner"
@@ -248,7 +249,7 @@ enum HelperRouteKind: String, CaseIterable, Equatable, Sendable {
              // A session's writes: each finds its caller in the process
              // table, and a file put may copy twenty megabytes.
              .postTask, .takeTask, .setTask, .setStage, .addTask, .putFile,
-             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .setFields,
+             .takeRelease, .setRelease, .addRelease, .setType, .addEpic, .moveTask, .setRequest, .setTitle, .setFields,
              .offerTask,
              .askOwner, .setQuestion, .answerComments, .setOffer, .postReview, .startReview, .reviewBrief, .judgeBrief, .finishRun,
              .runRoutine,
@@ -1047,6 +1048,10 @@ enum HelperRouteRequest: Equatable, Sendable {
     /// A session gives task or epic `target` the request `text`, for the
     /// reason `reason`, one line (task 155).
     case setRequest(TrackerTarget, text: String, reason: String)
+    /// A session gives task or epic `target` the title `title` in place of
+    /// `from`, for `reason`: at once on the owner's words `quote` or in auto
+    /// mode, else proposed to the owner (task 669).
+    case setTitle(TrackerTarget, from: String, title: String, reason: String, quote: String?)
     /// A session gives the fields of task or epic `target` the values `fields`, a
     /// value nil taking one away; `expected` what it read of them, the edit
     /// refused when the header says otherwise now (task 425).
@@ -1310,6 +1315,7 @@ enum HelperRouteRequest: Equatable, Sendable {
         case .finishRun: .finishRun
         case .runRoutine: .runRoutine
         case .setRequest: .setRequest
+        case .setTitle: .setTitle
         case .setFields: .setFields
         case .takeLoadPlace: .takeLoadPlace
         case .takeQueuePlace: .takeQueuePlace

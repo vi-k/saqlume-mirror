@@ -455,6 +455,7 @@ extension LiveHelperDaemon {
         ]
         if row.once { object["once"] = .bool(true) }
         if row.manual { object["manual"] = .bool(true) }
+        if row.onEvent { object["event"] = .bool(true) }
         return .object(object)
     }
 
@@ -946,6 +947,7 @@ extension LiveHelperDaemon {
         payload.merge(
             Self.routineFields(of: view.item, in: index, project: project, choice: trackerWorkflow(project: project))
         ) { $1 }
+        payload["events"] = await routineEventsTold(key, project: project, run: view.item.routine?.run)
         // Its print, which an edit names, and its edits (task 334).
         payload.merge(Self.routineEditFields(of: view)) { $1 }
         // Its feed grows by a note a found: the last ones unless the whole
@@ -1227,7 +1229,8 @@ extension LiveHelperDaemon {
         if let recommended = question.recommended { fields["recommend"] = .number(Double(recommended)) }
         if let reason = question.reason { fields["reason"] = .string(reason) }
         if let verdict = question.verdict { fields["verdict"] = .string(verdict) }
-        if state.isOpen { fields["optional"] = .bool(state == .may) }
+        if state.isOpen { fields["optional"] = .bool(state != .ask) }
+        if let retitle = question.retitle { fields["proposed_title"] = .string(retitle.to) }
         switch end {
         case .option(_, let option): fields["answer"] = .string(option)
         case .words(let words): fields["answer"] = .string(words)
@@ -1991,6 +1994,7 @@ extension LiveHelperDaemon {
         let (before, outcome, events, standing) = await desk.attempting(
             Self.sending(withTrackerWorkflow(change, project: deskProject), typing: typing))
         let answered = await Self.answerSaid(by: change, on: desk)
+        let retitle = await Self.titleAsked(by: change, on: desk)
         let sentAgain = await Self.changesWhatWasSent(change, on: desk)
         let applied: (index: TrackerIndex, revision: Int, archived: TrackerArchived?)
         do {
@@ -2109,7 +2113,7 @@ extension LiveHelperDaemon {
             ? nil
             : trackerNote(
                 for: change, before: before, after: index, archived: archived, typing: typing, answered: answered,
-                sentAgain: sentAgain, staleFiles: staleFiles)
+                sentAgain: sentAgain, staleFiles: staleFiles, retitle: retitle)
         // The console's session is the holder by `heldBy`: another running
         // process under its id is not (task 179). When it is, the note is
         // for the console's process.
@@ -2214,6 +2218,14 @@ extension LiveHelperDaemon {
         // a session the helper has not heard of yet (codex review of task
         // 181, round 3).
         if decision { payload["noted"] = .bool(noted) }
+        // A press on a proposed title is done: nobody is to hear of it, the
+        // window's own typing included (task 669).
+        // Their own words go to the holder with the title they answer.
+        if Self.isQuiet(change, retitle: retitle) {
+            payload["quiet"] = .bool(true)
+        } else if let retitle {
+            payload["retitle_from"] = .string(retitle.from)
+        }
         // The holder a decision's note was for when the box would not take
         // it: the window types it into that one's console, not one of its
         // own choosing (codex review of task 181, round 5).
@@ -2989,6 +3001,28 @@ extension LiveHelperDaemon {
         }
     }
 
+    /// The titles of the proposal [change] answers (task 669); nil for an
+    /// answer to any other question and for any other change.
+    private static func titleAsked(by change: TrackerChange, on desk: TrackerDesk) async -> TrackerRetitle? {
+        guard case let .answerQuestion(number, offer, _, _) = change,
+              let entries = try? await desk.task(number).entries
+        else { return nil }
+        return entries.lazy.compactMap(TrackerFormat.question(in:)).first { $0.number == offer }?.retitle
+    }
+
+    /// Whether [change] is a press on a proposed title, [retitle] its titles:
+    /// it is carried out as it is pressed, and wakes no session.
+    private static func isQuiet(_ change: TrackerChange, retitle: TrackerRetitle?) -> Bool {
+        guard retitle != nil, case .answerQuestion(_, _, .option, _) = change else { return false }
+        return true
+    }
+
+    /// What the owner's own words on a proposed title ask of the session.
+    static func retitleText(_ retitle: TrackerRetitle, isEpic: Bool, number: Int) -> String {
+        " The question proposed a title. If the words ask for another, call set_title {\(isEpic ? "epic" : "task"): "
+            + "\(number), from: \"\(retitle.from)\", title, reason, quote}, quote being those words."
+    }
+
     /// What an answer leaves [item]'s holder to wait for: the questions the
     /// owner has to answer still, or nothing more (task 267). The session
     /// takes the answers in together, once the last has come.
@@ -3004,7 +3038,8 @@ extension LiveHelperDaemon {
     /// session the window types into, is live (`trackerRecipient`).
     private func trackerNote(
         for change: TrackerChange, before: TrackerIndex, after: TrackerIndex, archived: TrackerArchived?,
-        typing: LeaseHolder? = nil, answered: String? = nil, sentAgain: Bool = false, staleFiles: [String]? = nil
+        typing: LeaseHolder? = nil, answered: String? = nil, sentAgain: Bool = false, staleFiles: [String]? = nil,
+        retitle: TrackerRetitle? = nil
     ) -> (holder: LeaseHolder, text: String, process: ProcessIdentity?)? {
         func recipient(_ number: Int, in index: TrackerIndex) -> (holder: LeaseHolder, process: ProcessIdentity?)? {
             trackerRecipient(of: number, in: index, typing: typing)
@@ -3093,7 +3128,7 @@ extension LiveHelperDaemon {
                     + TrackerRefusal.numbers($0.waits)
                     + ": stop working on it; it opens again once "
                     + ($0.waits.count == 1 ? "that task closes" : "they all close")
-                    + " or the owner lifts the wait."
+                    + " or its wait is lifted."
             }
         case let .decideOffer(number, offer, decision, task, project, _):
             // Its holder, or the epic's lead, hears every decision: a fix is
@@ -3136,6 +3171,7 @@ extension LiveHelperDaemon {
                     + "@\(key) \"\(item.title)\".",
                 nil)
         case let .answerQuestion(number, offer, _, _):
+            if Self.isQuiet(change, retitle: retitle) { return nil }
             guard let item = after.item(number), let holder = recipient(number, in: after) else { return nil }
             // The gate's handing over is stale after the answer (task 435):
             // the session hands it over again.
@@ -3145,6 +3181,7 @@ extension LiveHelperDaemon {
                 "Saqlume: the owner answered question \(offer) of \(label(item))"
                     + (answered.map { ": \"\($0)\"." }
                         ?? ". Read the answer with describe_tracker, \(item.isEpic ? "epic" : "task") \(number).")
+                    + (retitle.map { Self.retitleText($0, isEpic: item.isEpic, number: number) } ?? "")
                     + Self.questionsLeft(item)
                     + (stale.map {
                         " " + TrackerDesk.handOverAgainText(

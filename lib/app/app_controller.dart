@@ -44,6 +44,7 @@ import '../core/model/outside_queue.dart';
 import '../core/model/own_rules.dart';
 import '../core/model/pending_picker.dart';
 import '../core/model/project_queue.dart';
+import '../core/model/routine_event.dart';
 import '../core/model/rule_catalogue.dart';
 import '../core/model/setting_ask.dart';
 import '../core/model/settings.dart';
@@ -2261,6 +2262,38 @@ final class AppController extends ChangeNotifier {
         else
           graded(rule),
     ]);
+  }
+
+  /// The kinds of events a routine may wait for that never come as things
+  /// stand, and why: as the helper tells it of a routine's own
+  /// (`RoutineTaskSummary.deaf`), for its form to say before one is made (task
+  /// 383).
+  Map<String, RoutineDeafness> get deafEvents {
+    if (!settings.monitoringEnabled) {
+      return {
+        for (final kind in routineEventKinds.keys)
+          kind: RoutineDeafness.monitoring,
+      };
+    }
+    final off = {
+      for (final rule in rules)
+        if (rule.sensitivity == RuleSensitivity.off) rule.id,
+    };
+    final disk = HelperNumber.ofRules(
+      _snapshot?.helperNumbers,
+      'low_disk_space',
+    );
+    // Its four numbers, by GiB and by percent: nought is none.
+    if (disk.length == 4 && disk.values.every((number) => number == 0)) {
+      off.add('low_disk_space');
+    }
+    return {
+      for (final kind in routineEventKinds.keys)
+        if (!ruleShown(kind))
+          kind: RoutineDeafness.notHere
+        else if (off.contains(kind))
+          kind: RoutineDeafness.off,
+    };
   }
 
   /// Whether the owner's numbers of [ruleId] still stand, though the helper

@@ -145,8 +145,9 @@ final class TrackerWaitsTests: XCTestCase {
         XCTAssertEqual(refused?.routeFailureCode, "tracker_waiting")
         XCTAssertEqual(
             refused?.routeFailureMessage,
-            "Task 1 waits on #2 and #3: it opens again by itself once they all close, or when the owner "
-                + "lifts the wait. Leave it until then.")
+            "Task 1 waits on #2 and #3: it opens again by itself once they all close. When there is nothing left "
+                + "to wait for, the owner lifts the wait, or you with set_task status open. On what you may: "
+                + "deferring in the answer of describe_tracker.")
     }
 
     /// WaitAtGateOnOwnersWord: on review, only on the owner's words since

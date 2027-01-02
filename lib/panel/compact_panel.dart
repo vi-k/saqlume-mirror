@@ -2970,11 +2970,13 @@ class _CompactPanelState extends State<CompactPanel>
       // (task 84), a block for each kind (task 522).
       CompactBlockKind.trackerRoutineManual ||
       CompactBlockKind.trackerRoutineOnce ||
+      CompactBlockKind.trackerRoutineEvent ||
       CompactBlockKind.trackerRoutine => switch (widget.sources) {
         final sources? => TrackerRoutineBlock(
           kind: switch (kind) {
             CompactBlockKind.trackerRoutineManual => RoutineKind.manual,
             CompactBlockKind.trackerRoutineOnce => RoutineKind.once,
+            CompactBlockKind.trackerRoutineEvent => RoutineKind.event,
             _ => RoutineKind.periodic,
           },
           shown: sources.shown,
@@ -3244,6 +3246,7 @@ class _CompactPanelState extends State<CompactPanel>
         // owner; a minute moves an overdue mark.
         CompactBlockKind.trackerRoutineManual ||
         CompactBlockKind.trackerRoutineOnce ||
+        CompactBlockKind.trackerRoutineEvent ||
         CompactBlockKind.trackerRoutine => [
           controller.routineTasks,
           // Why what waits for the owner to be away does not run yet.

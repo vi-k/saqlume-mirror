@@ -415,6 +415,51 @@ return {one, scrolled, last: said('place').at(-1).rect};''',
     expect(out['last'], [13, -15, 284, 70]);
   });
 
+  _case('of a text of many lines a frame says the words inside it', () async {
+    final out = await _run(
+      '<p id="p" style="margin: 0; width: 200px; line-height: 20px">'
+          '${[for (var i = 0; i < 60; i++) 'word$i'].join(' ')}</p>',
+      '''
+${_marks()}
+const text = document.getElementById('p').firstChild;
+const range = document.createRange();
+const at = text.data.indexOf('word59');
+range.setStart(text, at);
+range.setEnd(text, at + 6);
+const r = range.getBoundingClientRect();
+drag(r.left - 4, r.top - 4, r.right + 4, r.bottom + 4);
+return said('chosen').map((one) => one.said);''',
+    );
+    expect(out, ['word59']);
+  });
+
+  _case('a picture changed by the page under a frame takes the frame off, '
+      'and numbers of one corner stand side by side', () async {
+    final out = await _run('<img id="pic" src="$_picture">', '''
+const attach = Element.prototype.attachShadow;
+let tree;
+Element.prototype.attachShadow = function(how) { return tree = attach.call(this, how); };
+${_marks()}
+const pic = document.getElementById('pic');
+await pic.decode();
+drag(20, 20, 120, 70);
+const {trace} = said('chosen')[0];
+const mark = (number, part) => ({number, selector: '#pic', trace, part});
+saqlumeMarks.state({on: false, hover: true, chosen: null,
+  marks: [mark(1, [0.1, 0.3, 0.9, 0.9]), mark(2, [0.1, 0.3, 0.5, 0.5])]});
+const shown = () => [...tree.querySelectorAll('div')]
+  .filter((one) => /^[12]\$/.test(one.textContent) && one.style.display !== 'none')
+  .map((one) => [one.style.left, one.style.top].map(parseFloat));
+const both = shown();
+pic.src += '%20';
+await sleep(1500);
+return {both, after: shown()};''') as Map;
+    final [[left, top], [right, level]] = out['both'] as List;
+    expect(level, top);
+    expect(right - left, greaterThanOrEqualTo(18));
+    expect(out['after'], isEmpty);
+  });
+
   _case('an empty place of the page is framed too', () async {
     final out = await _run(
       '<p id="p" style="margin: 0">words</p>',

@@ -9,6 +9,9 @@ struct RuleWindows: Equatable, Sendable {
     /// 2026-09-11 that had the owner told it lasted two minutes when it had run
     /// five.
     let swapGrowthSince: Date?
+    /// Whether the samples reach the whole swap window back: not yet after the
+    /// helper started, and a sum of them is then less than what grew.
+    let isSwapWindowComplete: Bool
     /// The same for the other window: when the oldest process in the count
     /// started, and `nil` when the count is empty.
     let newProcessesSince: Date?
@@ -17,11 +20,13 @@ struct RuleWindows: Equatable, Sendable {
         swapGrowthBytesInLastFiveMinutes: UInt64,
         newProcessCountInLastTwoMinutes: Int,
         swapGrowthSince: Date? = nil,
+        isSwapWindowComplete: Bool = true,
         newProcessesSince: Date? = nil
     ) {
         self.swapGrowthBytesInLastFiveMinutes = swapGrowthBytesInLastFiveMinutes
         self.newProcessCountInLastTwoMinutes = newProcessCountInLastTwoMinutes
         self.swapGrowthSince = swapGrowthSince
+        self.isSwapWindowComplete = isSwapWindowComplete
         self.newProcessesSince = newProcessesSince
     }
 }
@@ -36,6 +41,7 @@ struct RuleWindowTracker: Sendable {
     private let processWindow: TimeInterval
     private let sampleCapacity: Int
     private var swapObservations: [SwapObservation] = []
+    private var firstSampleAt: Date?
 
     init(
         swapWindow: TimeInterval = 300,
@@ -52,6 +58,8 @@ struct RuleWindowTracker: Sendable {
         processIdentities: [ProcessIdentity]
     ) -> RuleWindows {
         recordSwap(bytes: host.swapDeltaBytes, capturedAt: host.capturedAt)
+        let first = firstSampleAt ?? host.capturedAt
+        firstSampleAt = first
         let counted = countedProcesses(
             identities: processIdentities,
             observedAt: host.capturedAt
@@ -60,6 +68,7 @@ struct RuleWindowTracker: Sendable {
             swapGrowthBytesInLastFiveMinutes: swapGrowthBytes(),
             newProcessCountInLastTwoMinutes: counted.count,
             swapGrowthSince: swapGrowthSince(),
+            isSwapWindowComplete: host.capturedAt.timeIntervalSince(first) >= swapWindow,
             newProcessesSince: counted.earliestStart
         )
     }

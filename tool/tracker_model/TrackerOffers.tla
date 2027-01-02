@@ -15,6 +15,9 @@
 (* holds the step forward, the owner's acceptance and the session's done;  *)
 (* one the owner may leave ("may") holds nothing and lapses with the       *)
 (* acceptance. The owner closes a task over both: they lapse.              *)
+(* A title a session proposes (task 669, set_title) is a question too      *)
+(* ("title"): it holds nothing, no acceptance that leaves the task open    *)
+(* takes it, and the task's close and another proposal do.                 *)
 (*                                                                         *)
 (* Abstractions:                                                           *)
 (*  - one session A; tasks Tasks, all of the one epic; a task works at     *)
@@ -24,7 +27,7 @@
 (*    alive, as acceptStage asks), stage, spoke (the owner's word on the   *)
 (*    task since its handing over), offers (each offer slot of a task:    *)
 (*    "none" before it is made, "open", or the owner's decision "task",   *)
-(*    "fix", "drop"; or a question: "ask", "may", "answered",              *)
+(*    "fix", "drop"; or a question: "ask", "may", "title", "answered",     *)
 (*    "withdrawn", "lapsed"), heard (the owner said words to the session,  *)
 (*    in a feed it writes or a prompt), later (the deferred tasks the session   *)
 (*    added, up to a bound) and epic (the epic's status);                  *)
@@ -51,7 +54,7 @@ CONSTANTS
 Statuses == {"open", "working", "review", "done", "dropped"}
 Closed == {"done", "dropped"}
 Decisions == {"task", "fix", "drop"}
-Asked == {"ask", "may"}
+Asked == {"ask", "may", "title"}
 Ended == {"answered", "withdrawn", "lapsed"}
 Stages == {0, Top}
 
@@ -109,6 +112,10 @@ NoHoldingQuestion(t) == \A o \in Slots : offers[t][o] # "ask"
 (* The slots of a task with its unanswered questions lapsed. *)
 Lapsed(t) == [o \in Slots |-> IF offers[t][o] \in Asked THEN "lapsed" ELSE offers[t][o]]
 
+(* The slots after an acceptance that leaves the task open: a proposed     *)
+(* title stays.                                                            *)
+Passed(t) == [o \in Slots |-> IF offers[t][o] \in {"ask", "may"} THEN "lapsed" ELSE offers[t][o]]
+
 (* The first offer slot not yet used: the desk numbers a task's offers in *)
 (* the order made.                                                         *)
 FreeSlots(t) == {o \in Slots : offers[t][o] = "none"}
@@ -158,7 +165,11 @@ Ask(s, t, kind) ==
     /\ holder[t] = s /\ live[t] /\ status[t] \in {"working", "review"}
     /\ FreeSlots(t) # {}
     /\ LET o == CHOOSE x \in FreeSlots(t) : \A y \in FreeSlots(t) : x <= y
-       IN offers' = [offers EXCEPT ![t][o] = kind]
+       \* A title proposed takes the place of the one that waits.
+       IN offers' = [offers EXCEPT ![t] =
+            [x \in Slots |-> IF x = o THEN kind
+                             ELSE IF kind = "title" /\ offers[t][x] = "title" THEN "lapsed"
+                             ELSE offers[t][x]]]
     /\ UNCHANGED <<status, holder, live, stage, spoke, heard, later, epic, unbidden, closedBy>>
     /\ Quiet
 
@@ -252,11 +263,12 @@ Close(t, kind) ==
 Accept(t) ==
     /\ status[t] = "review" /\ stage[t] = Top
     /\ NoHoldingQuestion(t)
-    /\ offers' = [offers EXCEPT ![t] = Lapsed(t)]
     /\ IF holder[t] # None /\ live[t]
-         THEN /\ spoke' = [spoke EXCEPT ![t] = TRUE]
+         THEN /\ offers' = [offers EXCEPT ![t] = Passed(t)]
+              /\ spoke' = [spoke EXCEPT ![t] = TRUE]
               /\ UNCHANGED <<status, holder, live, closedBy>>
          ELSE /\ NoOpenOffers(t)
+              /\ offers' = [offers EXCEPT ![t] = Lapsed(t)]
               /\ status' = [status EXCEPT ![t] = "done"]
               /\ holder' = [holder EXCEPT ![t] = None]
               /\ live' = [live EXCEPT ![t] = FALSE]
@@ -314,6 +326,17 @@ QuestionHoldsTheStage ==
          (\E o \in Slots : offers[t][o] = "ask") =>
            /\ stage'[t] = stage[t]
            /\ closedBy'[t] = closedBy[t] \/ closedBy'[t] \in {"menu", "epic"}]_vars
+
+(* A proposed title goes with the task's close, an answer, a withdrawal or *)
+(* another proposal, never with an acceptance that leaves the task open.   *)
+TitleOutlivesAcceptance ==
+    [][\A t \in Tasks, o \in Slots :
+         (offers[t][o] = "title" /\ spoke'[t] # spoke[t] /\ status'[t] = status[t])
+           => offers'[t][o] = "title"]_vars
+
+(* One title at most waits on a task. *)
+OneTitleWaits ==
+    \A t \in Tasks : Cardinality({o \in Slots : offers[t][o] = "title"}) <= 1
 
 (* A question that ended stays as it ended. *)
 QuestionEndStands ==

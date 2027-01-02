@@ -70,6 +70,7 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
     CompactBlockKind.trackerRoutineManual,
     CompactBlockKind.trackerRoutineOnce,
     CompactBlockKind.trackerRoutine,
+    CompactBlockKind.trackerRoutineEvent,
     CompactBlockKind.trackerRoutineArchive,
   ],
   PanelTab.queues: [
@@ -101,9 +102,9 @@ typedef TabBlocks = ({
 /// theirs: what is open there is what the tab is looked at for. The main
 /// checkout's files go over the session's ([blockPartner]), In progress and the
 /// Releases over the Backlog, the Deferred under it and the Archive under the
-/// Deferred, the other routines over the periodic ones and their archive under
-/// them, the Load over the runs: wherever those stand, in the home tab first
-/// ([_anchored]).
+/// Deferred, the routines by hand and of one run over the periodic ones, those
+/// on events under them and the archive under those, the Load over the runs:
+/// wherever those stand, in the home tab first ([_anchored]).
 TabBlocks arrangedBlocks(
   Iterable<CompactBlockKind> left,
   Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs, {
@@ -232,8 +233,15 @@ bool _anchored(
       ],
       over: const <CompactBlockKind>[],
     ),
-    CompactBlockKind.trackerRoutineArchive => (
+    CompactBlockKind.trackerRoutineEvent => (
       under: [CompactBlockKind.trackerRoutine],
+      over: const <CompactBlockKind>[],
+    ),
+    CompactBlockKind.trackerRoutineArchive => (
+      under: [
+        CompactBlockKind.trackerRoutineEvent,
+        CompactBlockKind.trackerRoutine,
+      ],
       over: const <CompactBlockKind>[],
     ),
     CompactBlockKind.mainFiles => (

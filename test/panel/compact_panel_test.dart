@@ -347,7 +347,7 @@ void main() {
       final signs = {
         for (final kind in CompactBlockKind.values) ?blockSign(kind),
       };
-      expect(signs, hasLength(22));
+      expect(signs, hasLength(23));
       expect(blockSign(CompactBlockKind.agents), isNull);
 
       await open(tester, snapshot: snapshotJson(), side: WindowSide.right);
@@ -5641,6 +5641,7 @@ void main() {
         'trackerRoutineArchive',
         'queues',
         'machineLoad',
+        'trackerRoutineEvent',
       ]);
     });
 
@@ -5718,6 +5719,7 @@ void main() {
         'trackerRoutineArchive',
         'queues',
         'machineLoad',
+        'trackerRoutineEvent',
       ]);
     });
 
@@ -5762,6 +5764,7 @@ void main() {
         'trackerRoutineArchive',
         'queues',
         'machineLoad',
+        'trackerRoutineEvent',
       ]);
     });
 
@@ -5780,7 +5783,12 @@ void main() {
         ),
       );
       expect(drawnOrder(tester), isEmpty);
-      expect(find.text('No blocks here. Choose them with a right click or the ⋯ button'), findsOneWidget);
+      expect(
+        find.text(
+          'No blocks here. Choose them with a right click or the ⋯ button',
+        ),
+        findsOneWidget,
+      );
     });
 
     /// The block of the device queues is there, only nobody holds a device
@@ -5802,10 +5810,7 @@ void main() {
         ),
       );
       expect(drawnOrder(tester), isEmpty);
-      expect(
-        find.text('Nothing to show yet: Device queues'),
-        findsOneWidget,
-      );
+      expect(find.text('Nothing to show yet: Device queues'), findsOneWidget);
     });
 
     /// The owner's word of 2026-09-22: the charts are one block. Six blocks of
@@ -6118,6 +6123,7 @@ void main() {
         'trackerRoutineArchive',
         'queues',
         'machineLoad',
+        'trackerRoutineEvent',
       ]);
     });
   });

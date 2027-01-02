@@ -24,6 +24,16 @@ actor RoutineDesk {
     private let commands: any RoutineCommandPort
     private let window: RoutineWindowPort
     private let prints: RoutinePrints
+    /// The events that wait for their routines, and the incidents they come
+    /// of (task 383).
+    private let events: RoutineEventFile
+    private let incidents: RoutineIncidents
+    /// The kinds of events nothing is heard of, and why (`RoutineDeafness`).
+    private var deaf: [String: RoutineDeafness] = [:]
+    /// Why the begin of a routine's run could not be written, till one is.
+    private var notWritten: [TaskKey: String] = [:]
+    /// The routines something happened for since they were last decided.
+    private var heard: Set<TaskKey> = []
     private let clock: @Sendable () -> Date
     private let monotonic: @Sendable () -> TimeInterval
     private let zone: @Sendable () -> TimeZone
@@ -34,17 +44,17 @@ actor RoutineDesk {
     /// The commands going which this helper watches, those it took up from
     /// the one before among them, by project and run.
     private var running: [RunKey: RunningCommand] = [:]
-    /// Commands started whose run is still being written: an end that
-    /// comes meanwhile waits in [endedEarly] for the write, or a short
-    /// command would end a run not yet there (review round 1 of task 84).
+    /// Commands whose begin is being written, or is and the command has not
+    /// started yet: this desk's, though no process is there.
     private var beginning: Set<RunKey> = []
+    /// Routines a run of begins now, a session's too: another is not begun
+    /// meanwhile, and their events are between two places.
     private var startingTasks: Set<TaskKey> = []
     /// Routines whose command a session set and the owner allowed since
     /// it waited: a routine of one run allowed past its moment runs late,
     /// with no missed line saying the helper was down (the review of task
     /// 393). Gone once its run begins.
     private var allowedAfterWaiting: Set<TaskKey> = []
-    private var endedEarly: [RunKey: RoutineCommandResult] = [:]
     /// Runs whose end is being written: no one else ends them meanwhile.
     private var finishing: Set<RunKey> = []
     /// Runs whose command ended and whose end the tracker refused: still
@@ -111,7 +121,7 @@ actor RoutineDesk {
 
     init(
         trackers: @escaping @Sendable (String) async throws -> TrackerDesk,
-        commands: any RoutineCommandPort, window: RoutineWindowPort, prints: RoutinePrints,
+        commands: any RoutineCommandPort, window: RoutineWindowPort, prints: RoutinePrints, eventsURL: URL? = nil,
         clock: @escaping @Sendable () -> Date, monotonic: @escaping @Sendable () -> TimeInterval,
         zone: @escaping @Sendable () -> TimeZone, ready: @escaping @Sendable () async -> Void = {},
         tuned: @escaping SettingsInForce = { .untouched }
@@ -121,6 +131,9 @@ actor RoutineDesk {
         self.commands = commands
         self.window = window
         self.prints = prints
+        let events = RoutineEventFile(url: eventsURL)
+        self.events = events
+        incidents = RoutineIncidents(remembering: events.book.incidents)
         self.clock = clock
         self.monotonic = monotonic
         self.zone = zone
@@ -149,6 +162,8 @@ actor RoutineDesk {
                 runs: history, session: item.session)
         }
         pointer[project] = entries.isEmpty ? nil : entries
+        events.book.keep(Set(index.routines.sorted.compactMap(\.routineKey)), of: project)
+        settleEvents(of: project)
         for (key, command) in running where key.project == project && entries[command.routineKey] == nil
             && !RoutineScan.holds(command.routineKey, project: project)
         {
@@ -464,8 +479,9 @@ actor RoutineDesk {
 
     private func decide(project: String, routineKey: RoutineKey, facts: RoutineTickFacts) async {
         guard let entry = pointer[project]?[routineKey], let doc = header(project, entry),
-            let task = RoutineTask(doc, key: routineKey, limit: runLimit)
+            let task = routineTask(doc, project: project, routineKey: routineKey)
         else { return }
+        heard.remove(TaskKey(project: project, routineKey: routineKey))
         let world = world(
             project: project, routineKey: routineKey, folder: entry.folder, doc: doc, task: task, facts: facts)
         let step = RoutineBook.tick(task, world)
@@ -487,7 +503,8 @@ actor RoutineDesk {
         if let run = task.run {
             let key = RunKey(project: project, run: run.id)
             world.nudgedAt = nudged[key].map(wall)
-            world.ownsCommand = running[key] != nil || finishing.contains(key) || unwritten.contains(key)
+            world.ownsCommand = running[key] != nil || beginning.contains(key) || finishing.contains(key)
+                || unwritten.contains(key)
             if run.phase == .command {
                 world.commandSeconds = working[key].map { Int($0) }
                 world.unlimited = running[key]?.inTerminal ?? (doc.routineTerminalPlace != nil)
@@ -547,6 +564,10 @@ actor RoutineDesk {
             await start(begin, project: project, routineKey: routineKey, doc: doc)
         case let .fail(failure):
             await fail(failure, project: project, routineKey: routineKey, doc: doc, world: world)
+        case let .halt(halt):
+            await write(project, routineKey, .finish(
+                run: halt.begin.run.id, halt.finish, state: nil, note: Self.note(halt.finish, denied: false),
+                begun: halt.begin))
         case let .nudge(nudge):
             tell(nudge, project: project, routineKey: routineKey, phase: doc.routineRun?.phase)
         }
@@ -595,64 +616,258 @@ actor RoutineDesk {
     // MARK: - Beginning a run
 
     private func start(_ begin: RoutineBegin, project: String, routineKey: RoutineKey, doc: TrackerDocument) async {
+        let task = TaskKey(project: project, routineKey: routineKey)
+        let key = RunKey(project: project, run: begin.run.id)
+        // Two starts would share an id and a folder; a command no header
+        // has any more may still be going out.
+        guard !(begin.run.phase == .command
+            ? starts(project: project, routineKey: routineKey) : startingTasks.contains(task))
+        else { return }
+        startingTasks.insert(task)
+        defer {
+            startingTasks.remove(task)
+            settleEvents(of: project)
+        }
+        takeEvents(for: begin, project: project, routineKey: routineKey, doc: doc)
         switch begin.run.phase {
         case .command:
-            guard let command = doc.routineCommand else { return }
-            let key = RunKey(project: project, run: begin.run.id)
-            // Two starts would share an id and a folder; a command no header
-            // has any more may still be going out.
-            guard !starts(project: project, routineKey: routineKey) else { return }
-            beginning.insert(key)
-            startingTasks.insert(TaskKey(project: project, routineKey: routineKey))
-            defer {
-                beginning.remove(key)
-                startingTasks.remove(TaskKey(project: project, routineKey: routineKey))
-            }
-            await ready()
-            var order = RoutineCommandOrder(
-                project: project, owner: .routine(routineKey), id: begin.run.id, command: command,
-                title: pointer[project]?[routineKey]?.title ?? "",
-                state: stateData(project: project, routineKey: routineKey),
-                folder: pointer[project]?[routineKey].map { SaqlumeFolder.path(of: $0.folder, in: project) })
-            order.idle = doc.routineWhen == .away && Self.isScheduled(begin.run.by)
-            order.runBinary = runBinary
-            if let place = doc.routineTerminalPlace {
-                await startInTerminal(begin, order, place, key: key, routineKey: routineKey, doc: doc)
-                return
-            }
-            guard let started = commands.start(order, ended: { [weak self] result in
-                Task { await self?.commandEnded(key: key, routineKey: routineKey, result: result) }
-            }) else {
-                // The shell did not start, as a shell that finds no command
-                // ends: `exit 127`.
-                await failAtOnce(begin, why: RoutineWhy.exit(127), project: project, routineKey: routineKey, doc: doc)
-                return
-            }
-            // How it began is kept from now: its first request on the load
-            // desk may come while the run is still being written.
-            running[key] = RunningCommand(
-                pid: started.pid, identity: started.identity, routineKey: routineKey,
-                title: pointer[project]?[routineKey]?.title ?? "", by: begin.run.by,
-                whenAway: doc.routineWhen == .away, log: started.log)
-            working[key] = 0
-            workedTo[key] = monotonic()
-            await review(key)
-            remember(key)
-            let written = await write(project, routineKey, .begin(begin, process: started.identity))
-            beginning.remove(key)
-            let early = endedEarly.removeValue(forKey: key)
-            if !written {
-                if let identity = started.identity { commands.stop(identity) }
-                drop(key)
-                runsChanged()
-            } else if let early {
-                await commandEnded(key: key, routineKey: routineKey, result: early)
-            }
+            await startCommand(begin, key: key, routineKey: routineKey, doc: doc)
         case .launching:
-            guard await write(project, routineKey, .begin(begin, process: nil)) else { return }
+            guard await writeBegin(begin, project: project, routineKey: routineKey) else { return }
+            // The window may take its time, and what happens meanwhile is for
+            // the next run.
+            startingTasks.remove(task)
             await launch(begin.run, project: project, routineKey: routineKey, doc: doc)
         case .waiting, .agent, .away:
-            await write(project, routineKey, .begin(begin, process: nil))
+            await writeBegin(begin, project: project, routineKey: routineKey)
+        }
+    }
+
+    /// Begins a run of a command: its begin first and the command after it
+    /// (task 383). The other way round, a tracker that cannot be written — a
+    /// full disk, which the command may be there to clean — had the command
+    /// killed midway at each try.
+    private func startCommand(
+        _ begin: RoutineBegin, key: RunKey, routineKey: RoutineKey, doc: TrackerDocument
+    ) async {
+        let project = key.project
+        guard let command = doc.routineCommand else {
+            giveBackEvents(of: begin.run.id, project: project, routineKey: routineKey)
+            return
+        }
+        beginning.insert(key)
+        defer { beginning.remove(key) }
+        await ready()
+        var order = RoutineCommandOrder(
+            project: project, owner: .routine(routineKey), id: begin.run.id, command: command,
+            title: pointer[project]?[routineKey]?.title ?? "",
+            state: stateData(project: project, routineKey: routineKey),
+            folder: pointer[project]?[routineKey].map { SaqlumeFolder.path(of: $0.folder, in: project) })
+        order.idle = doc.routineWhen == .away && begin.run.by.isByRule
+        order.runBinary = runBinary
+        let taken = Self.taken(events.book[project, routineKey], by: begin.run.id) ?? RoutineRunEvents(events: [])
+        order.events = try? JSONEncoder().encode(taken.told(standing: incidents.standing))
+        order.event = taken.events.last?.word
+        if let place = doc.routineTerminalPlace {
+            await startInTerminal(begin, order, place, key: key, routineKey: routineKey, doc: doc)
+            return
+        }
+        guard await writeBegin(begin, project: project, routineKey: routineKey) else { return }
+        // Closed, or its end is being written, while the begin was.
+        guard !finishing.contains(key), headerWord(key, routineKey: routineKey) == .command else { return }
+        guard let started = commands.start(order, ended: { [weak self] result in
+            Task { await self?.commandEnded(key: key, routineKey: routineKey, result: result) }
+        }) else {
+            // The shell did not start, as a shell that finds no command
+            // ends: `exit 127`.
+            beginning.remove(key)
+            await failGoing(key, routineKey: routineKey, in: .command, why: RoutineWhy.exit(127))
+            return
+        }
+        running[key] = RunningCommand(
+            pid: started.pid, identity: started.identity, routineKey: routineKey, title: order.title,
+            by: begin.run.by, whenAway: doc.routineWhen == .away, log: started.log)
+        working[key] = 0
+        workedTo[key] = monotonic()
+        beginning.remove(key)
+        await review(key)
+        remember(key)
+    }
+
+    /// Writes the begin of a run. Not written, the run is none, and what it
+    /// took waits again.
+    @discardableResult
+    private func writeBegin(_ begin: RoutineBegin, project: String, routineKey: RoutineKey) async -> Bool {
+        if await write(project, routineKey, .begin(begin, process: nil)) { return true }
+        giveBackEvents(of: begin.run.id, project: project, routineKey: routineKey)
+        return false
+    }
+
+    /// Ends run [key], still in [phase], as failed for [why].
+    private func failGoing(_ key: RunKey, routineKey: RoutineKey, in phase: RoutinePhase, why: String) async {
+        let project = key.project
+        refresh(project: project)
+        guard let entry = pointer[project]?[routineKey], let doc = header(project, entry),
+            let task = routineTask(doc, project: project, routineKey: routineKey), task.run?.id == key.run,
+            task.run?.phase == phase
+        else { return }
+        let end = RoutineEnd(
+            outcome: .failed, report: doc.routineRunReport?.report ?? "", why: why,
+            log: doc.routineRunReport.map { _ in key.run }, at: clock())
+        guard let finish = RoutineBook.finish(task, end, zone: zone()) else { return }
+        await write(project, routineKey, .finish(run: key.run, finish, state: nil, note: Self.note(finish, denied: false)))
+    }
+
+    // MARK: - What happened (task 383)
+
+    /// The incidents as the cycle's inputs have them, looked at whether or
+    /// not any routine waits: what stands must not lag behind. Before the
+    /// base is written, which may not be. True when something happened for a
+    /// routine, and [decideOnEvents] is to follow.
+    func observe(_ inputs: [RuleInput]) -> Bool {
+        var said: [RoutineEvent] = []
+        var changed = false
+        for input in inputs {
+            let taken = incidents.take(input)
+            said += taken.events
+            changed = changed || taken.changed
+        }
+        if changed { events.book.incidents = incidents.memory }
+        return happened(said)
+    }
+
+    /// Something happened: it waits for every routine of every project whose
+    /// rule names it. True when there is one.
+    @discardableResult
+    func happened(_ said: [RoutineEvent]) -> Bool {
+        defer { events.save() }
+        guard !said.isEmpty else { return false }
+        var isForSome = false
+        for (project, entries) in pointer {
+            for (key, entry) in entries {
+                guard let rule = entry.routine.rule, let waits = Self.events(of: entry),
+                    listens(project: project, entry: entry)
+                else { continue }
+                for event in said where waits.wait(for: event) {
+                    events.book.hear(event, project: project, key: key, rule: rule)
+                    heard.insert(TaskKey(project: project, routineKey: key))
+                    isForSome = true
+                }
+            }
+        }
+        return isForSome
+    }
+
+    /// Decides the routines something happened for, at once and not at the
+    /// minute's tick.
+    func decideOnEvents(_ facts: RoutineTickFacts) async {
+        noticeSleep()
+        while let next = heard.min(by: { ($0.project, $0.routineKey) < ($1.project, $1.routineKey) }) {
+            heard.remove(next)
+            await decide(project: next.project, routineKey: next.routineKey, facts: facts)
+        }
+    }
+
+    private static func events(of entry: RoutineEntry) -> RoutineEvents? {
+        entry.routine.rule.flatMap { try? RoutineRule.parse($0, zone: entry.routine.zone).get() }?.events
+    }
+
+    /// Whether what happens now is for the routine of [entry]: not for a
+    /// paused one, nor for one whose command waits for the owner's Allow.
+    private func listens(project: String, entry: RoutineEntry) -> Bool {
+        entry.routine.status == .open && Self.events(of: entry) != nil
+            && (entry.routine.runner == .agent || !prints.awaitsAllow(project: project, routineKey: entry.routineKey))
+    }
+
+    /// Holds the events of [project]'s routines against their headers as just
+    /// read; those of a run that begins now wait for its begin to be written.
+    private func settleEvents(of project: String) {
+        defer { events.save() }
+        guard events.book.routines[project] != nil else { return }
+        for (key, entry) in pointer[project] ?? [:] where events.book[project, key] != nil {
+            guard !startingTasks.contains(TaskKey(project: project, routineKey: key)),
+                let doc = header(project, entry)
+            else { continue }
+            events.book.settle(
+                project: project, key: key,
+                RoutineEventBook.Header(
+                    rule: entry.routine.rule, listens: listens(project: project, entry: entry),
+                    run: doc.routineRun?.id, hasAttempt: doc.routineAttempt != nil,
+                    ended: entry.runs.filter { $0.outcome != .missed }.map(\.id)))
+        }
+    }
+
+    /// Run [begin] takes what waits for its routine, unless its command did
+    /// its part already: the session has what it found.
+    private func takeEvents(for begin: RoutineBegin, project: String, routineKey: RoutineKey, doc: TrackerDocument) {
+        guard events.book[project, routineKey] != nil, doc.routineRunReport == nil else { return }
+        var streak: Int? = nil
+        if events.book[project, routineKey]?.run?.id != begin.run.id, begin.run.by == .event,
+            let facts = routineTask(doc, project: project, routineKey: routineKey)?.events
+        {
+            streak = facts.isLinked ? facts.streak + 1 : 1
+        }
+        events.book.take(project: project, key: routineKey, run: begin.run.id, streak: streak)
+        events.save()
+    }
+
+    private func giveBackEvents(of run: String, project: String, routineKey: RoutineKey) {
+        events.book.giveBack(project: project, key: routineKey, run: run)
+        events.save()
+    }
+
+    /// The header [doc] of a routine with what waits for it.
+    private func routineTask(_ doc: TrackerDocument, project: String, routineKey: RoutineKey) -> RoutineTask? {
+        guard var task = RoutineTask(doc, key: routineKey, limit: runLimit) else { return nil }
+        task.events = task.rule?.events.map { facts(of: $0, project: project, routineKey: routineKey) }
+        task.taken = Self.taken(events.book[project, routineKey])
+        return task
+    }
+
+    /// What a run has taken of [notes]; with [run], only that run.
+    private static func taken(_ notes: RoutineEventBook.Notes?, by run: String? = nil) -> RoutineRunEvents? {
+        guard let taken = notes?.run, run == nil || taken.id == run else { return nil }
+        return RoutineRunEvents(events: taken.events, dropped: taken.dropped)
+    }
+
+    /// What the run going of a routine is for, as its session is told it; nil
+    /// when it is for no event.
+    func toldEvents(project: String, routineKey: RoutineKey, run: String) -> JSONValue? {
+        Self.taken(events.book[project, routineKey], by: run)?.told(standing: incidents.standing)
+    }
+
+    /// What of the events of a routine on [rule] decides its next run.
+    private func facts(of rule: RoutineEvents, project: String, routineKey: RoutineKey) -> RoutineEventFacts {
+        let notes = events.book[project, routineKey]
+        let last = pointer[project]?[routineKey]?.runs.last { $0.outcome != .missed }
+        let ended = last.flatMap { RoutineFormat.moment($0.ended) }
+        var facts = RoutineEventFacts(
+            apart: rule.apart ?? tuned()[.routineInterval] * 60, first: notes?.waiting.first?.at,
+            streak: notes?.streak ?? 0, lastEnded: ended)
+        if let ended, let started = last.flatMap({ RoutineFormat.moment($0.started) }) {
+            let until = ended.addingTimeInterval(RoutineBook.runMakesEvents)
+            facts.isLinked = notes?.waiting.contains { $0.at >= started && $0.at <= until } ?? false
+        }
+        return facts
+    }
+
+    /// Whether any routine is on events: only then is it asked what they are
+    /// deaf to.
+    var isOnEvents: Bool { pointer.values.contains { $0.values.contains { Self.events(of: $0) != nil } } }
+
+    func hear(nothingOf deaf: [String: RoutineDeafness]) { self.deaf = deaf }
+
+    /// What the row of a routine on events says beyond its header: what it
+    /// will never hear of, and when it runs for what it has heard.
+    private func say(_ row: inout RoutineSummary, of entry: RoutineEntry) {
+        guard let rule = Self.events(of: entry), row.status == .open else { return }
+        let never = deaf.filter { rule.moments[$0.key] != nil }
+        row.deaf = never.isEmpty ? nil : never
+        guard row.phase == nil, row.next == nil else { return }
+        let facts = facts(of: rule, project: row.project, routineKey: row.key)
+        let now = clock()
+        if facts.first != nil, let until = facts.apartUntil(now: now), until > now {
+            row.next = RoutineFormat.stamp(until, zone: zone())
         }
     }
 
@@ -827,15 +1042,8 @@ actor RoutineDesk {
         guard let why = refused else { return }
         // The window would not start it: the run fails now, and not at the
         // end of its patience.
-        refresh(project: project)
-        guard let entry = pointer[project]?[routineKey], let now = header(project, entry),
-            let task = RoutineTask(now, key: routineKey, limit: runLimit), task.run?.id == run.id, task.run?.phase == .launching
-        else { return }
-        let end = RoutineEnd(
-            outcome: .failed, report: now.routineRunReport?.report ?? "", why: why.rawValue,
-            log: now.routineRunReport.map { _ in run.id }, at: clock())
-        guard let finish = RoutineBook.finish(task, end, zone: zone()) else { return }
-        await write(project, routineKey, .finish(run: run.id, finish, state: nil, note: Self.note(finish, denied: false)))
+        await failGoing(
+            RunKey(project: project, run: run.id), routineKey: routineKey, in: .launching, why: why.rawValue)
     }
 
     /// The first words of a run's session (`trackerPeriodicRunPrompt`).
@@ -867,10 +1075,6 @@ actor RoutineDesk {
     /// looked. Its folder stays until its end is written: a tracker that
     /// cannot be read or written now has it at a later tick (`adopt`).
     func commandEnded(key: RunKey, routineKey: RoutineKey, result: RoutineCommandResult) async {
-        if beginning.contains(key) {
-            endedEarly[key] = result
-            return
-        }
         guard finishing.insert(key).inserted else { return }
         defer { finishing.remove(key) }
         let stopped = running[key].map { $0.stopping || ($0.stepStopped && result.outcome == .failed) } ?? false
@@ -879,7 +1083,8 @@ actor RoutineDesk {
         let interruption = interrupting.removeValue(forKey: key)
         refresh(project: key.project)
         guard headerWord(key, routineKey: routineKey) == .command, let entry = pointer[key.project]?[routineKey],
-            let doc = header(key.project, entry), let task = RoutineTask(doc, key: routineKey, limit: runLimit)
+            let doc = header(key.project, entry),
+            let task = routineTask(doc, project: key.project, routineKey: routineKey)
         else {
             if headerWord(key, routineKey: routineKey) == .other {
                 commands.forget(project: key.project, owner: routineKey.value, id: key.run)
@@ -940,7 +1145,7 @@ actor RoutineDesk {
     ) async throws -> Bool {
         refresh(project: project)
         guard let entry = pointer[project]?[routineKey], let doc = header(project, entry),
-            let task = RoutineTask(doc, key: routineKey, limit: runLimit), let going = task.run, going.id == run,
+            let task = routineTask(doc, project: project, routineKey: routineKey), let going = task.run, going.id == run,
             going.phase == .agent,
             let finish = RoutineBook.finish(task, end, zone: zone())
         else { throw TrackerRefusal.routineNotRunning(routineKey) }
@@ -963,7 +1168,7 @@ actor RoutineDesk {
     private func fail(
         _ failure: RoutineFailure, project: String, routineKey: RoutineKey, doc: TrackerDocument, world: RoutineWorld
     ) async {
-        guard let task = RoutineTask(doc, key: routineKey, limit: runLimit) else { return }
+        guard let task = routineTask(doc, project: project, routineKey: routineKey) else { return }
         let key = RunKey(project: project, run: failure.begin.run.id)
         // The command ends of the stop below while its end is being written
         // here: that end is not another.
@@ -1026,13 +1231,21 @@ actor RoutineDesk {
     private func failAtOnce(
         _ begin: RoutineBegin, why: String, project: String, routineKey: RoutineKey, doc: TrackerDocument
     ) async {
-        guard var task = RoutineTask(doc, key: routineKey, limit: runLimit) else { return }
+        takeEvents(for: begin, project: project, routineKey: routineKey, doc: doc)
+        guard var task = routineTask(doc, project: project, routineKey: routineKey) else { return }
         task.run = begin.run
         task.runs = begin.runs
         let end = RoutineEnd(outcome: .failed, report: "", why: why, at: clock())
         guard let finish = RoutineBook.finish(task, end, zone: zone()) else { return }
-        await write(project, routineKey, .finish(
+        let key = TaskKey(project: project, routineKey: routineKey)
+        let isMine = startingTasks.insert(key).inserted
+        defer {
+            if isMine { startingTasks.remove(key) }
+            settleEvents(of: project)
+        }
+        let written = await write(project, routineKey, .finish(
             run: begin.run.id, finish, state: nil, note: Self.note(finish, denied: false), begun: begin))
+        if !written { giveBackEvents(of: begin.run.id, project: project, routineKey: routineKey) }
     }
 
     /// What the feed says of a run's end, or nil when nothing.
@@ -1053,17 +1266,19 @@ actor RoutineDesk {
     private func write(_ project: String, _ routineKey: RoutineKey, _ change: RoutineChange) async -> Bool {
         defer { refresh(project: project) }
         do {
-            let desk = try await trackers(project)
-            _ = try await desk.apply(.routine(key: routineKey, change: change))
+            try await trackers(project).applyRoutine(routineKey, change)
+            notWritten[TaskKey(project: project, routineKey: routineKey)] = nil
             return true
         } catch {
+            if case let .begin(begin, _) = change, begin.run.by.isByRule {
+                notWritten[TaskKey(project: project, routineKey: routineKey)] =
+                    (error as? any HelperRouteFailure)?.routeFailureMessage ?? error.localizedDescription
+            }
             return false
         }
     }
 
     // MARK: - While the owner is away (task 152)
-
-    static func isScheduled(_ by: RoutineTrigger) -> Bool { by == .schedule || by == .catchUp }
 
     /// The sampling cycle's gate, every five seconds: opened, the runs
     /// waiting for it are decided now; every run going does what its plan
@@ -1424,12 +1639,14 @@ actor RoutineDesk {
     func startNow(project: String, routineKey: RoutineKey, by: RoutineTrigger, windowOpen: Bool) async -> Bool {
         refresh(project: project)
         guard let entry = pointer[project]?[routineKey], let doc = header(project, entry),
-            let task = RoutineTask(doc, key: routineKey, limit: runLimit)
+            let task = routineTask(doc, project: project, routineKey: routineKey)
         else { return false }
         var world = RoutineWorld(now: clock(), zone: zone(), windowOpen: windowOpen)
         world.printMatches = printMatches(project: project, routineKey: routineKey, folder: entry.folder, doc: doc)
         guard let step = RoutineBook.startNow(task, by: by, world),
-            task.runner == .agent || !starts(project: project, routineKey: routineKey)
+            task.runner == .agent
+                ? !startingTasks.contains(TaskKey(project: project, routineKey: routineKey))
+                : !starts(project: project, routineKey: routineKey)
         else { return false }
         await carry(step, project: project, routineKey: routineKey, doc: doc, world: world)
         return true
@@ -1453,6 +1670,10 @@ actor RoutineDesk {
         pointer.keys.sorted().flatMap { project in
             (pointer[project] ?? [:]).values.sorted { $0.routineKey < $1.routineKey }.map {
                 var row = RoutineSummary(project: project, entry: $0)
+                say(&row, of: $0)
+                if row.status == .open, row.phase == nil {
+                    row.notWritten = notWritten[TaskKey(project: project, routineKey: $0.routineKey)]
+                }
                 if let id = $0.routine.run, let command = going(RunKey(project: project, run: id)) {
                     row.run = id
                     row.pausable = command.identity != nil && !command.cannotStand ? true : nil
@@ -1545,7 +1766,7 @@ private struct RunningCommand: Sendable {
 
     /// A run for while the owner is away: its task's condition, started by
     /// the schedule.
-    var isAway: Bool { whenAway && RoutineDesk.isScheduled(by) }
+    var isAway: Bool { whenAway && by.isByRule }
 }
 
 /// A periodic task in the pointer: its header and its history, as last
@@ -1574,7 +1795,7 @@ struct RoutineRunOwner: Equatable, Sendable {
 
     /// A run for while the owner is away: its task's condition, started by
     /// the schedule.
-    var isAway: Bool { whenAway && RoutineDesk.isScheduled(by) }
+    var isAway: Bool { whenAway && by.isByRule }
 }
 
 /// What the cycle tells the tick of the world.
@@ -1819,10 +2040,16 @@ struct RoutineSummary: Equatable, Sendable, Codable {
     /// The terminal its command runs in, `bottom` or `terminal`; nil in the
     /// background (task 522).
     var place: String?
+    /// The kinds of events its rule names and never hears of, and why; nil
+    /// when it hears of them all (task 383).
+    var deaf: [String: RoutineDeafness]?
+    /// The tracker could not be written, and its run waits for that: why.
+    var notWritten: String?
 
     enum CodingKeys: String, CodingKey {
         case project, key, title, status, rule, next, phase, runner, last, unannounced, session, when, due
-        case run, paused, pausable, lowered, asks, once, manual, place
+        case run, paused, pausable, lowered, asks, once, manual, place, deaf
+        case notWritten = "not_written"
         case onReturn = "on_return"
         case editsOpen = "edits_open"
         case nextReason = "next_reason"

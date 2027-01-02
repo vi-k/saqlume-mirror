@@ -39,6 +39,16 @@ const _show =
     'option: Show it\n'
     'option: Not now';
 
+/// A session's proposal of a new title (task 669).
+const _retitle =
+    'question 4 by claude app: Переименовать задачу в «Все двери»?\n'
+    'option: Переименовать\n'
+    'option: Оставить\n'
+    'title from: Вход_\n'
+    'title to: Все двери\n'
+    '\n'
+    'Дверей стало больше.';
+
 const _workflow = <String, Object?>{
   'origin': 'standard',
   'problems': <Object?>[],
@@ -153,6 +163,27 @@ void main() {
       expect(question.recommended, 1);
       expect(question.reason, 'The findings are in tabs already.');
       expect(question.text, 'A long list is longer, but shows all.');
+    });
+
+    test('a proposal of a title with both titles, a body that opens as '
+        'their lines being the body', () {
+      final question = trackerQuestionOf('$_retitle\n')!;
+      expect(question.retitle, (from: 'Вход_', to: 'Все двери'));
+      expect(question.options, ['Переименовать', 'Оставить']);
+      expect(question.text, 'Дверей стало больше.');
+      final bare = trackerQuestionOf(
+        'question 1 by a: Q\n\ntitle from: A\ntitle to: B',
+      )!;
+      expect(bare.retitle, isNull);
+      expect(bare.text, 'title from: A\ntitle to: B');
+    });
+
+    test('a proposal of a title waits and holds nothing', () {
+      final item = _of(_item(13, offers: [(4, 'title')]));
+      expect(item.offers.single.state, TrackerOfferState.title);
+      expect(item.askedQuestions, [4]);
+      expect(item.openQuestions, isEmpty);
+      expect(item.openOffers, isEmpty);
     });
 
     test("a judged question keeps its judge's verdict, and a body that "
@@ -515,6 +546,22 @@ void main() {
       expect(page.text, contains('Вопрос 3 от claude app · можно не отвечать'));
     });
 
+    test('a proposal of a title says the title there is while it waits', () {
+      final page = pageOf(_task(_item(13, offers: [(4, 'title')]), [_retitle]));
+      expect(page.text, contains('Вопрос 4 от claude app · можно не отвечать'));
+      expect(page.text, contains('Сейчас: «Вход\\_»'));
+      expect(page.text, isNot(contains('title from')));
+      expect(blanks(page), 3);
+      final done = pageOf(
+        _task(_item(13, offers: [(4, 'answered')]), [
+          _retitle,
+          'question 4 answered by the owner: option 1: Переименовать',
+        ]),
+        opened: true,
+      );
+      expect(done.text, isNot(contains('Сейчас:')));
+    });
+
     // The ones nobody answered stand in the row of their stage (task 449).
     test('answered, taken back or no longer asked, it says how, with nothing '
         'to press', () {
@@ -533,6 +580,16 @@ void main() {
           'withdrawn',
           'question 2 withdrawn by claude app: No list',
           'Отозван сессией claude app: No list · 10:10',
+        ),
+        (
+          'lapsed',
+          'question 2 lapsed: title changed',
+          'Снят: название уже сменили · 10:10',
+        ),
+        (
+          'lapsed',
+          'question 2 lapsed: another title proposed',
+          'Снят: предложено другое название · 10:10',
         ),
         (
           'lapsed',

@@ -301,6 +301,18 @@ enum RoutineTrigger: String, Sendable, Codable, CaseIterable {
     case schedule, owner, trigger
     /// The one run after runs were missed.
     case catchUp = "catch_up"
+    /// Something its rule waits for happened (task 383).
+    case event
+
+    /// Begun by the routine's own rule, not by anybody's word: such a run
+    /// gives way to the owner, waits for the Mac to stay awake, and goes on
+    /// after an interruption.
+    var isByRule: Bool {
+        switch self {
+        case .schedule, .catchUp, .event: true
+        case .owner, .trigger: false
+        }
+    }
 }
 
 /// A line of `runs.jsonl`: a run, or the runs missed together.
@@ -330,11 +342,16 @@ struct RoutineRunLine: Equatable, Sendable, Codable {
     var interrupted: Int? = nil
     /// `terminal` for a command that ran in one (task 522): it has no log.
     var place: String? = nil
+    /// What the run was for, when it was for events (task 383), and how many
+    /// more there were.
+    var events: [RoutineLineEvent]? = nil
+    var eventsMore: Int? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, started, ended, by, outcome, report, why, log, session, next
         case nextReason = "next_reason"
-        case announced, interrupted, place
+        case announced, interrupted, place, events
+        case eventsMore = "events_more"
     }
 
     var written: String {
@@ -470,6 +487,9 @@ extension TrackerDocument {
     var routineRunReport: RoutineCommandReport? {
         nonEmpty("run_report").flatMap(RoutineCommandReport.init(written:))
     }
+    /// The try a routine on events is at after a failed run: 2 for its second
+    /// and last (task 383); nil otherwise.
+    var routineAttempt: Int? { nonEmpty("attempt").flatMap { Int($0) } }
     /// How many runs the task has had: the counter of their ids.
     var routineRuns: Int { nonEmpty("runs").flatMap { Int($0) }.map { max(0, $0) } ?? 0 }
     /// A task added by a routine's run: that routine's key (task 426). A

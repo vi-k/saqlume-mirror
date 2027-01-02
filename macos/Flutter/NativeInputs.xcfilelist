@@ -464,6 +464,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineEdits.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineArchive.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+RoutineMove.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Questions.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Titles.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+Releases.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk+ReviewRuns.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/TrackerDesk.swift
@@ -516,6 +517,8 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/DeviceShutdown.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadGroups.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/LoadMeter.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Domain/MachineLoad.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineEvent.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Domain/RoutineEventBook.swift
 $(SRCROOT)/../scripts/build_native.sh
 $(SRCROOT)/../scripts/install-lid-grant.sh
 $(SRCROOT)/../scripts/agent-versions.sh
@@ -550,6 +553,7 @@ $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+MachineLoad.sw
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+NoTask.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Help/HelpAnswer.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Help/HelpBook.swift
+$(SRCROOT)/../native/Sources/SaqlumeCore/Rules/RoutineIncidents.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Help.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/LiveHelperDaemon+Updates.swift
 $(SRCROOT)/../native/Sources/SaqlumeCore/Runtime/ReleaseWatch.swift

@@ -314,6 +314,7 @@ Color trackerRoutineColour(Brightness ground) =>
 AgentSign trackerRoutineSign(RoutineKind kind) => switch (kind) {
   RoutineKind.manual => AgentSign.person,
   RoutineKind.once => AgentSign.alarm,
+  RoutineKind.event => AgentSign.bolt,
   RoutineKind.periodic => AgentSign.repeat,
 };
 

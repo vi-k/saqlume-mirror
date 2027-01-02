@@ -95,5 +95,6 @@ CompactBlockKind _blockOf(TrackerShelf? shelf) => switch (shelf) {
 CompactBlockKind routineBlockOf(RoutineKind kind) => switch (kind) {
   RoutineKind.manual => CompactBlockKind.trackerRoutineManual,
   RoutineKind.once => CompactBlockKind.trackerRoutineOnce,
+  RoutineKind.event => CompactBlockKind.trackerRoutineEvent,
   RoutineKind.periodic => CompactBlockKind.trackerRoutine,
 };

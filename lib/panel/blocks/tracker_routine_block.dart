@@ -238,7 +238,10 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
         for (final each in tasks)
           if (each.state == RoutineRowState.paused) each,
       ];
-      final folds = kind == RoutineKind.once ? '$main#once' : main;
+      final folds = switch (kind) {
+        RoutineKind.once || RoutineKind.event => '$main#${kind.name}',
+        RoutineKind.manual || RoutineKind.periodic => main,
+      };
       final open = _pausedShown?.value.contains(folds) ?? false;
       final here = _hereKey(main);
       // A new routine is asked for in a tab, as a new task of the
@@ -407,6 +410,10 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
     final pill = routinePillWords(words, state);
     final action = _action(words, task);
     final refused = _refused[_idOf(task)];
+    // A closed or a paused one waits for nothing.
+    final troubles = task.status == RoutineStatus.open
+        ? routineTroubles(words, task)
+        : const <({String text, bool bad})>[];
     final last = task.last;
     final press = widget.links?.pressItem;
     final ref = TrackerRoutineKey(task.key);
@@ -488,6 +495,18 @@ class _TrackerRoutineBlockState extends State<TrackerRoutineBlock> {
                           ),
                           style: quiet,
                         ),
+                        for (final (index, trouble) in troubles.indexed)
+                          Text(
+                            key: Key(
+                              'tracker-periodic-trouble-${task.key}-$index',
+                            ),
+                            trouble.text,
+                            style: trouble.bad
+                                ? quiet?.copyWith(
+                                    color: theme.colorScheme.error,
+                                  )
+                                : quiet,
+                          ),
                         // A session's edit waits for the owner (task 334): a
                         // press takes its feed to the edit's card.
                         if (task.editsOpen > 0)

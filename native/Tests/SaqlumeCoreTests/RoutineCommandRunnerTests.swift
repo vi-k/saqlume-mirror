@@ -70,6 +70,26 @@ final class RoutineCommandRunnerTests: XCTestCase {
         XCTAssertEqual(plain.report, "[none] none", "the owner's run asks for no class, whatever the helper had")
     }
 
+    /// What the run is for, under both names (task 383).
+    func testACommandIsToldItsEvents() throws {
+        var order = RoutineCommandOrder(
+            project: project, owner: .routine(.of("mail")), id: "84-1",
+            command: "echo \"$(cat \"$SAQLUME_ROUTINE_EVENTS\") $SAQLUME_ROUTINE_EVENT\"; "
+                + "[ \"$SAQLUME_PERIODIC_EVENTS$SAQLUME_PERIODIC_EVENT\" "
+                + "= \"$SAQLUME_ROUTINE_EVENTS$SAQLUME_ROUTINE_EVENT\" ]")
+        order.events = Data(#"{"dropped":0}"#.utf8)
+        order.event = "low_power_mode:ended"
+        let done = expectation(description: "ended")
+        let box = OSAllocatedUnfairLock<RoutineCommandResult?>(initialState: nil)
+        _ = try XCTUnwrap(runner.start(order) { result in
+            box.withLock { $0 = result }
+            done.fulfill()
+        })
+        wait(for: [done], timeout: 10)
+        XCTAssertEqual(box.withLock { $0 }?.report, #"{"dropped":0} low_power_mode:ended"#)
+        XCTAssertEqual(box.withLock { $0 }?.outcome, .nothing)
+    }
+
     func testAQuietCommandFindsNothingAndReportsItsLastLine() throws {
         let (start, result) = try run("echo first; echo; echo '  12 моделей, все зелёные  '; echo")
         XCTAssertEqual(result.outcome, .nothing)

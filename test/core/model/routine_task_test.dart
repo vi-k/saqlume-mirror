@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqlume/core/model/load_pause.dart';
+import 'package:saqlume/core/model/routine_event.dart';
 import 'package:saqlume/core/model/routine_task.dart';
 import 'package:saqlume/core/model/snapshot.dart';
 import 'package:saqlume/core/model/window_values.dart';
@@ -28,7 +29,7 @@ void main() {
         ],
     );
 
-    expect(snapshot.routineTasks, hasLength(4));
+    expect(snapshot.routineTasks, hasLength(5));
     final watch = snapshot.routineTasks.first;
     expect(watch.project, '/Users/owner/dev/app');
     expect(watch.key, 'issues');
@@ -95,10 +96,79 @@ void main() {
 
     // Task 393: a routine of one run.
     expect(watch.once, isFalse);
-    final release = snapshot.routineTasks.last;
+    final release = snapshot.routineTasks[3];
     expect(release.once, isTrue);
     expect(release.rule, 'once 2026-12-20 09:00');
     expect(release.status, RoutineStatus.stopped);
+
+    // Task 383: a routine on events, what its run was told of, and what keeps
+    // it from running.
+    final saving = snapshot.routineTasks.last;
+    expect(saving.kind, RoutineKind.event);
+    expect(saving.next, DateTime.utc(2026, 12, 14, 4, 10));
+    expect(saving.deaf, {'lid_hold_ending': RoutineDeafness.notHere});
+    expect(saving.notWritten, 'No space left on device');
+    expect(saving.last?.by, RoutineTrigger.event);
+    expect(saving.last?.events, [
+      RoutineRunEvent(
+        'low_power_mode',
+        RoutineMoment.began,
+        DateTime.utc(2026, 12, 14, 3, 39, 55),
+      ),
+      RoutineRunEvent(
+        'low_power_mode',
+        RoutineMoment.ended,
+        DateTime.utc(2026, 12, 14, 3, 39, 58),
+      ),
+    ]);
+    expect(saving.last?.eventsMore, 3);
+    expect(watch.deaf, isEmpty);
+    expect(watch.notWritten, isNull);
+    expect(watch.last?.events, isEmpty);
+  });
+
+  test('the events a routine may wait for are the helper\'s (task 383)', () {
+    final said = jsonDecode(
+      File('protocol/fixtures/routine-events.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    expect([
+      for (final MapEntry(key: kind, value: moments)
+          in routineEventKinds.entries)
+        {
+          'kind': kind,
+          'moments': [for (final moment in moments) moment.name],
+        },
+    ], said['kinds']);
+  });
+
+  test('a word of a summary this build does not know is left out', () {
+    final task = RoutineTaskSummary.tryFromJson({
+      'project': '/p',
+      'key': 'mail',
+      'title': 'Mail',
+      'status': 'open',
+      'runner': 'command',
+      'rule': 'on low_power_mode:began',
+      'deaf': {'low_power_mode': 'napping', 'network_gone': 'off'},
+      'last': {
+        'id': 'mail-1',
+        'started': '2026-12-14T10:00:00Z',
+        'ended': '2026-12-14T10:01:00Z',
+        'outcome': 'nothing',
+        'events': [
+          {
+            'kind': 'low_power_mode',
+            'moment': 'paused',
+            'at': '2026-12-14T10:00:00Z',
+          },
+          {'kind': 'low_power_mode', 'moment': 'began', 'at': 'soon'},
+          'junk',
+        ],
+      },
+    })!;
+    expect(task.deaf, {'network_gone': RoutineDeafness.off});
+    expect(task.last, isNotNull);
+    expect(task.last?.events, isEmpty);
   });
 
   test('a reason of a pause this build does not know is a plain pause', () {
@@ -159,6 +229,8 @@ void main() {
       'once': true,
       'manual': true,
       'place': 'terminal',
+      'deaf': {'low_power_mode': 'off'},
+      'not_written': 'No space left on device',
     };
     final otherRuns = <String, Object?>{
       'id': 'mail-2',
@@ -176,6 +248,10 @@ void main() {
       'announced': true,
       'interrupted': 1,
       'place': 'terminal',
+      'events': [
+        {'kind': 'low_power_mode', 'moment': 'began', 'at': at},
+      ],
+      'events_more': 1,
     };
     expect(read(task), read(task));
     expect(read(task).hashCode, read(task).hashCode);
@@ -279,6 +355,40 @@ void main() {
           Duration.zero,
         ),
         RoutineRowState.paused,
+      );
+    });
+
+    test('one paused since its runs set each other off waits for you (task '
+        '383)', () {
+      RoutineTaskSummary paused({String? why, RoutinePhase? phase}) =>
+          RoutineTaskSummary(
+            project: '/p',
+            key: 'mail',
+            title: 'Mail',
+            status: RoutineStatus.paused,
+            runner: RoutineRunner.command,
+            rule: 'on low_power_mode:began',
+            phase: phase,
+            last: RoutineRunLine(
+              id: 'mail-11',
+              started: due,
+              ended: due,
+              outcome: RoutineOutcome.stopped,
+              by: RoutineTrigger.event,
+              why: why,
+            ),
+          );
+      expect(
+        at(paused(why: 'event loop'), Duration.zero),
+        RoutineRowState.waitingForYou,
+      );
+      expect(at(paused(), Duration.zero), RoutineRowState.paused);
+      expect(
+        at(
+          paused(why: 'event loop', phase: RoutinePhase.command),
+          Duration.zero,
+        ),
+        RoutineRowState.running,
       );
     });
 

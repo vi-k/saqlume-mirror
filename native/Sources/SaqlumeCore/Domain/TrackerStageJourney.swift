@@ -342,6 +342,11 @@ struct TrackerStageJourney: Equatable, Sendable {
                 // review of task 102, finding 4).
             } else if text.hasPrefix("released by ") {
                 endWait(at, .withdrawn)
+            } else if text.hasPrefix(TrackerDesk.waitsNote) {
+                // Handed over, then set to wait on other tasks: it waits for
+                // them now, not for the owner, and is handed over again once
+                // it goes on (task 668).
+                endWait(at, .withdrawn)
             } else if text.hasPrefix("deferred by ") {
                 endWait(at, .closed)
                 journey.lastEvent = at

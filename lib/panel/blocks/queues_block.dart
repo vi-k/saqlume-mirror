@@ -358,7 +358,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
       if (hint) _outsideHintKey,
       for (final queue in shown) ...[
         _cardKey(queue.id),
-        if (!_foldedOf(queue, kept)) ..._desks[queue.id]!.keys,
+        if (!_foldedOf(queue)) ..._desks[queue.id]!.keys,
       ],
     };
     if (widget.cardOpen && !_drawn.contains(widget.cardFor)) _lookAtCard();
@@ -384,9 +384,11 @@ class _QueuesBlockState extends State<QueuesBlock> {
         null => defaultSectionPaint,
       };
 
-  bool _foldedOf(ProjectQueue queue, ProjectQueues kept) =>
+  bool _foldedOf(ProjectQueue queue) =>
       widget.onShowAll != null ||
-      kept.foldedOn(widget.panel).contains(queue.name);
+      widget.window.layout
+          .queuesFoldedOn(queue.project, widget.panel)
+          .contains(queue.name);
 
   CompactRow _problem(BuildContext context, String id, String said) =>
       CompactRow(
@@ -549,7 +551,7 @@ class _QueuesBlockState extends State<QueuesBlock> {
     final said = widget.problems[queue.id];
     final paint = _paintOf(queue, kept);
     final tint = paint.colour(ground);
-    final folded = _foldedOf(queue, kept);
+    final folded = _foldedOf(queue);
     return CompactSection(
       id: key,
       label: queue.title,

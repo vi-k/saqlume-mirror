@@ -230,6 +230,8 @@ List<(String, Color?, Color?)> coloursOf(AgentSign sign, ThemeData t) {
     // A routine of one run's alarm clock in its violet (tasks 324 and
     // 393).
     AgentSign.alarm => [('', trackerRoutineColour(b), null)],
+    // The bolt of a routine on events in its violet (task 383).
+    AgentSign.bolt => [('', trackerRoutineColour(b), null)],
     AgentSign.bin => [('', grey, null), ('на ряду', red, null)],
     // The kinds of task (task 101), filling their box (task 324); the
     // wrench of a row's button stays its size, tech debt is its own sign.

@@ -1,8 +1,9 @@
 import Foundation
 
-// A session defers a task of the tracker and puts a deferred one back into
-// the plan (tasks 187 and 665), on what the owner's setting
-// `agents.defer_tasks` asks. The owner's own presses go by `setStatus` alone.
+// A session defers a task of the tracker, puts a deferred one back into the
+// plan (tasks 187 and 665) and lifts a task's wait on others (task 668), on
+// what the owner's setting `agents.defer_tasks` asks. The owner's own presses
+// go by `setStatus` alone.
 
 /// Which way a session moves a task.
 enum TrackerPlanMove: Equatable, Sendable {
@@ -10,6 +11,26 @@ enum TrackerPlanMove: Equatable, Sendable {
     case putOff
     /// A deferred task back into the plan.
     case back
+    /// A task that waits on others open again before they close.
+    case lift
+
+    /// How a refusal says that the task stays as it was.
+    var refused: String {
+        switch self {
+        case .putOff: "is not deferred"
+        case .back: "stays deferred"
+        case .lift: "still waits"
+        }
+    }
+
+    /// The button of the window that does the same, as a refusal names it.
+    var button: String {
+        switch self {
+        case .putOff: "defer it"
+        case .back: "put it back with Into the plan"
+        case .lift: "lift it with Lift the wait"
+        }
+    }
 }
 
 /// What a session's move stands on, as the setting in force asks.
@@ -46,19 +67,21 @@ extension TrackerDeferPolicy {
     var asked: String {
         let asks = switch self {
         case .itself:
-            "The owner's setting agents.defer_tasks is \"itself\": you defer a task and put a deferred one back into "
-                + "the plan by your own decision, with set_task status deferred or open and reason, one line that "
-                + "says why. What the owner says of a task goes before your own decision."
+            "The owner's setting agents.defer_tasks is \"itself\": you defer a task, put a deferred one back into "
+                + "the plan and lift a task's wait on others by your own decision, with set_task status deferred or "
+                + "open and reason, one line that says why. What the owner says of a task goes before your own decision."
         case .word:
-            "The owner's setting agents.defer_tasks is \"word\": you defer a task and put a deferred one back into "
-                + "the plan only on the owner's words about it, with set_task status deferred or open and quote: a "
-                + "line they typed into your console that names the task's number, or their answer to a question in "
-                + "its feed or its epic's feed, said since the task was last deferred or put back."
+            "The owner's setting agents.defer_tasks is \"word\": you defer a task, put a deferred one back into "
+                + "the plan and lift a task's wait on others only on the owner's words about it, with set_task "
+                + "status deferred or open and quote: a line they typed into your console that names the task's "
+                + "number, or their answer to a question in its feed or its epic's feed, said since the task was "
+                + "last deferred or put back, for a wait since it was set."
         case .order:
-            "The owner's setting agents.defer_tasks is \"order\": you defer a task and put a deferred one back into "
-                + "the plan only on a plain order typed into your console since it was last deferred or put back, "
-                + "with set_task status deferred or open and quote: a line of task numbers and the order alone "
-                + "(\"#12 defer\", \"#12 отложи\", \"#12 back into the plan\", \"#12 верни в план\")."
+            "The owner's setting agents.defer_tasks is \"order\": you defer a task, put a deferred one back into "
+                + "the plan and lift a task's wait on others only on a plain order typed into your console since it "
+                + "was last deferred or put back, for a wait since it was set, with set_task status deferred or open "
+                + "and quote: a line of task numbers and the order alone (\"#12 defer\", \"#12 отложи\", \"#12 back "
+                + "into the plan\", \"#12 верни в план\", \"#12 lift the wait\", \"#12 сними ожидание\")."
         }
         return asks + " This goes before what the workflow's text says of it."
     }
@@ -66,8 +89,10 @@ extension TrackerDeferPolicy {
 
 extension TrackerDesk {
     /// `set_task` of a session with status deferred, or open on a deferred
-    /// task (`TrackerChange.agentPlan`): the task goes as on the owner's
-    /// press (`setStatus`), once what [grounds] bring holds. A task another
+    /// or a waiting task (`TrackerChange.agentPlan`): the task goes as on the
+    /// owner's press (`setStatus`), once what [grounds] bring holds. Which of
+    /// the two open means the header says, as it stands now: a task may have
+    /// begun or ended its wait since the caller read it. A task another
     /// live session holds is that session's, whoever asks, the epic's lead
     /// too; [expecting] is the holder the caller saw gone.
     func agentPlan(
@@ -76,7 +101,9 @@ extension TrackerDesk {
         let item = try item(number)
         guard !item.isEpic, !item.isRelease else { throw TrackerRefusal.badStatus(number) }
         let (_, _, doc) = try readHeader(of: item)
+        let move = move == .putOff ? move : doc.status == .waiting ? .lift : .back
         switch move {
+        case .lift: break
         case .back:
             guard doc.status == .deferred else {
                 throw TrackerRefusal.notDeferred(number, doc.status ?? .open)
@@ -100,7 +127,7 @@ extension TrackerDesk {
             why = .word(try planOrder(quote, on: number, doc, move: move, heard: heard))
         }
         try setStatus(
-            number: number, status: move == .back ? .open : .deferred, seen: nil, workflow: nil, plan: (by, why))
+            number: number, status: move == .putOff ? .deferred : .open, seen: nil, workflow: nil, plan: (by, why))
     }
 
     /// The line of the owner's typed into the console that [quote] stands in
@@ -113,7 +140,7 @@ extension TrackerDesk {
     ) throws -> String {
         func refusal(_ why: String) -> TrackerRefusal { .planWord(number, move, .order, why: why) }
         guard let quote, !Self.plainWords(quote).isEmpty else { throw refusal("no words of the owner's were quoted.") }
-        let moved = Self.planMoved(doc, zone: writingZone)
+        let moved = Self.wordsCount(from: doc, move, zone: writingZone)
         let wanted = Self.plainWords(quote).lowercased()
         let names = names()
         var earlier = false
@@ -138,24 +165,34 @@ extension TrackerDesk {
             }
         }
         if named {
-            throw refusal(
-                move == .back
-                    ? "the quoted line is no plain order to put #\(number) back: it holds task numbers and words of "
-                        + "putting back alone, as «#\(number) верни в план» or «#\(number) back into the plan»."
-                    : "the quoted line is no plain order to defer #\(number): it holds task numbers and words of "
+            switch move {
+            case .back:
+                throw refusal(
+                    "the quoted line is no plain order to put #\(number) back: it holds task numbers and words of "
+                        + "putting back alone, as «#\(number) верни в план» or «#\(number) back into the plan».")
+            case .putOff:
+                throw refusal(
+                    "the quoted line is no plain order to defer #\(number): it holds task numbers and words of "
                         + "deferring alone, as «#\(number) отложи» or «#\(number) defer».")
+            case .lift:
+                throw refusal(
+                    "the quoted line is no plain order to lift the wait of #\(number): it holds the numbers of the "
+                        + "waiting tasks and words of lifting alone, as «#\(number) сними ожидание» or "
+                        + "«#\(number) lift the wait».")
+            }
         }
         if quoted { throw refusal("the line of the owner's that holds the quote names no #\(number).") }
         throw refusal(
             earlier
-                ? "the owner typed the quoted line into your console before it was \(Self.lastMove(doc))."
+                ? "the owner typed the quoted line into your console before it was \(Self.lastMove(doc, move))."
                 : "the quote stands whole on no line the owner typed into your console since it was "
-                    + "\(Self.lastMove(doc)).")
+                    + "\(Self.lastMove(doc, move)).")
     }
 
     /// The owner's line that [quote] stands in, said of task [item] since it
-    /// was last deferred or put back: typed into the console with its number
-    /// in the line, or their answer to a question in its feed or its epic's.
+    /// was last deferred or put back, or set to wait: typed into the console
+    /// with its number in the line, or their answer to a question in its feed
+    /// or its epic's.
     /// What the line means is the session's to read: «отложи» and «не
     /// откладывай» are alike here (the owner's choice, task 665).
     private func planWord(
@@ -165,7 +202,7 @@ extension TrackerDesk {
         let number = item.number
         func refusal(_ why: String) -> TrackerRefusal { .planWord(number, move, .word, why: why) }
         guard let quote, !Self.plainWords(quote).isEmpty else { throw refusal("no words of the owner's were quoted.") }
-        let moved = Self.planMoved(doc, zone: writingZone)
+        let moved = Self.wordsCount(from: doc, move, zone: writingZone)
         let wanted = Self.plainWords(quote).lowercased()
         let names = names()
         var earlier = false
@@ -212,9 +249,9 @@ extension TrackerDesk {
             quoted
                 ? "the line of the owner's that holds the quote is not said of #\(number): it names other tasks or none."
                 : earlier
-                    ? "the owner said the quoted line before it was \(Self.lastMove(doc))."
+                    ? "the owner said the quoted line before it was \(Self.lastMove(doc, move))."
                     : "the quote stands whole in no line the owner typed into your console, nor in their answer to a "
-                        + "question in its feed or its epic's, since it was \(Self.lastMove(doc)).")
+                        + "question in its feed or its epic's, since it was \(Self.lastMove(doc, move)).")
     }
 
     /// The owner's own words in their answer to a question, without the
@@ -240,13 +277,39 @@ extension TrackerDesk {
         return lastPlanNote(of: doc).flatMap { TrackerFormat.span($0.at, zone: zone)?.upperBound } ?? .distantFuture
     }
 
-    /// Puts the moment of [doc]'s last move into the header of [left], what
-    /// stays of it without a deleted entry, when the entry was the one that
-    /// said it (the codex review of task 187, round 2).
+    /// When the wait [doc] stands in was set: the owner's words lift it only
+    /// said after it, so those it was set on do not. The header's moment; for
+    /// a wait of an earlier build the end of the time of its last note, and
+    /// with none no word counts.
+    static func waitSet(_ doc: TrackerDocument, zone: TimeZone) -> Date {
+        if let written = doc.nonEmpty("waits_at") { return TrackerFormat.preciseDate(written) ?? .distantFuture }
+        return doc.entries.last { $0.author == "note" && $0.text.hasPrefix(waitsNote) }
+            .flatMap { TrackerFormat.span($0.at, zone: zone)?.upperBound } ?? .distantFuture
+    }
+
+    /// How a note that sets a task to wait on others begins
+    /// (`TrackerNote.waits`).
+    static let waitsNote = "waits on "
+
+    /// The moment the owner's words on [move] count after.
+    private static func wordsCount(from doc: TrackerDocument, _ move: TrackerPlanMove, zone: TimeZone) -> Date {
+        move == .lift ? waitSet(doc, zone: zone) : planMoved(doc, zone: zone)
+    }
+
+    /// Puts the moments the owner's words are read against, of [doc]'s last
+    /// move and of its wait, into the header of [left], what stays of it
+    /// without a deleted entry, when the entry was the one that said them
+    /// (the codex review of task 187, round 2).
     static func pinPlanMove(of doc: TrackerDocument, in left: inout TrackerDocument, zone: TimeZone) {
         let moved = planMoved(doc, zone: zone)
-        guard moved != .distantFuture, planMoved(left, zone: zone) != moved else { return }
-        left.set("plan_moved_at", TrackerFormat.preciseStamp(moved, zone: zone))
+        if moved != .distantFuture, planMoved(left, zone: zone) != moved {
+            left.set("plan_moved_at", TrackerFormat.preciseStamp(moved, zone: zone))
+        }
+        guard doc.status == .waiting else { return }
+        let set = waitSet(doc, zone: zone)
+        if set != .distantFuture, waitSet(left, zone: zone) != set {
+            left.set("waits_at", TrackerFormat.preciseStamp(set, zone: zone))
+        }
     }
 
     private static func lastPlanNote(of doc: TrackerDocument) -> TrackerEntry? {
@@ -255,8 +318,9 @@ extension TrackerDesk {
         } ?? doc.entries.first
     }
 
-    /// How the refusals name the moment of [planMoved].
-    private static func lastMove(_ doc: TrackerDocument) -> String {
+    /// How the refusals name the moment of [wordsCount].
+    private static func lastMove(_ doc: TrackerDocument, _ move: TrackerPlanMove) -> String {
+        if move == .lift { return "set to wait" }
         if doc.status == .deferred { return "deferred" }
         return lastPlanNote(of: doc)?.text.hasPrefix("put back in the plan by ") == true ? "put back" : "added"
     }
@@ -280,15 +344,19 @@ extension TrackerDesk {
         return plainSpaces(text.trimmingCharacters(in: marks))
     }
 
-    /// The tasks a line of the owner's defers or puts back into the plan: a
-    /// plain order of task numbers (`#2`), commas, «и», «and»,
+    /// The tasks a line of the owner's defers, puts back into the plan or
+    /// lets wait no more: a plain order of task numbers (`#2`), commas, «и», «and»,
     /// «пожалуйста», «please» and the words of [move] alone, a full stop or
     /// an exclamation at its end if any. Of putting back, a verb (верни,
     /// вернуть, undefer, put … back) or a phrase of the plan, its words in a
     /// row («в план», «обратно в план», «into the plan», «back to the
     /// plan»): «#2 верни в план», «верни #2, #4 в план», «put #7 back into
     /// the plan». Of deferring, a verb: «#2 отложи», «отложить #2, #4»,
-    /// «defer #7», «put off #7», «put #7 off». Any other word or mark orders
+    /// «defer #7», «put off #7», «put #7 off». Of lifting a wait, one phrase
+    /// with the numbers all before it or, after a preposition, all behind it:
+    /// «#2, #4 сними ожидание», «снять ожидание с #2», «#2 lift the wait»,
+    /// «lift the wait of #2»; «#2 сними ожидание #4» may name the task waited
+    /// on, and orders nothing. Any other word or mark orders
     /// nothing: a question, a «не», a condition, a pause, a quote mark, a
     /// preposition out of the phrase («put #2 into #1», «верни #2 в #186»
     /// move a task, not put it back), the other move's words (the owner's
@@ -325,6 +393,20 @@ extension TrackerDesk {
             let verbs = tokens.filter { $0 != "#" && !joining.contains($0) }
             // «put» and «off» are one verb, in that order, each once.
             return [["отложи"], ["отложите"], ["отложить"], ["defer"], ["put", "off"]].contains(verbs)
+        }
+        if move == .lift {
+            let said = tokens.filter { !joining.contains($0) }
+            let words = said.filter { $0 != "#" }
+            // The numbers stand together, before the words or behind them.
+            if Array(said.suffix(words.count)) == words {
+                return [["сними", "ожидание"], ["снимите", "ожидание"], ["снять", "ожидание"], ["lift", "the", "wait"]]
+                    .contains(words)
+            }
+            guard Array(said.prefix(words.count)) == words else { return false }
+            return [
+                ["сними", "ожидание", "с"], ["снимите", "ожидание", "с"], ["снять", "ожидание", "с"],
+                ["lift", "the", "wait", "of"], ["lift", "the", "wait", "from"],
+            ].contains(words)
         }
         let phrases = [
             ["back", "into", "the", "plan"], ["back", "in", "the", "plan"], ["back", "to", "the", "plan"],

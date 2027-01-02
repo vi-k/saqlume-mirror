@@ -94,9 +94,13 @@ final class PromptMarkPlace extends ChangeNotifier implements MarkPlace {
   }
 
   @override
-  Future<MarkRefusal?> add(MarkRemark remark, AppLocalizations words) async {
-    final refused = refusal(source: remark.page ? null : remark.source);
-    if (refused != null) return refused;
-    return _marks.add(key, remark, markLineWords(words));
+  Future<MarkRefusal?> add(MarkRemark remark, AppLocalizations words) {
+    final source = remark.page ? null : remark.source;
+    return _marks.add(
+      key,
+      remark,
+      markLineWords(words),
+      refusal: () => refusal(source: source),
+    );
   }
 }

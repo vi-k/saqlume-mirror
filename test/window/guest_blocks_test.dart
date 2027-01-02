@@ -34,6 +34,7 @@ const _ownRoutines = [
   CompactBlockKind.trackerRoutineManual,
   CompactBlockKind.trackerRoutineOnce,
   _routines,
+  CompactBlockKind.trackerRoutineEvent,
   CompactBlockKind.trackerRoutineArchive,
 ];
 

@@ -33,12 +33,12 @@ enum SaqlumeTools {
     /// session stands in.
     static let queueNames: [String] = ["describe_queues", "set_queue", "set_landing", "show_queue"]
 
-    /// The tracker's tools: one to read, twenty-seven to write; `review_brief`
+    /// The tracker's tools: one to read, twenty-eight to write; `review_brief`
     /// and `judge_brief` only beside a helper from before task 390
     /// (`beforeAppReviews`).
     static let trackerNames: [String] = [
         "describe_tracker", "post_task", "take_task", "set_task", "set_stage", "add_task", "offer_task",
-        "set_offer", "ask_owner", "set_question", "answer_comments", "add_epic", "move_task", "set_type", "set_request",
+        "set_offer", "ask_owner", "set_question", "answer_comments", "add_epic", "move_task", "set_type", "set_request", "set_title",
         "set_fields", "put_file", "take_release", "set_release",
         "add_release", "start_review", "post_review", "review_brief", "judge_brief", "finish_run", "run_routine", "propose_edit",
         "set_edit",
@@ -772,7 +772,7 @@ enum SaqlumeTools {
             + "such a question, answer_comments for the owner's comments on the changes, add_epic for a new epic, add_release for a new release, move_task to "
             + "move a task into an epic or out of one, or into a release or out of one, set_type for a task's type, "
             + "set_fields for the values of its fields or an epic's, set_request to correct "
-            + "the request of a task or an epic, put_file for a design, plan or report, start_review to have "
+            + "the request of a task or an epic, set_title for a title that no longer says what it is about, put_file for a design, plan or report, start_review to have "
             + "Saqlume review a stage (review_brief and judge_brief where it is not among your tools), "
             + "post_review for what you do with a round's findings, and propose_edit and set_edit for an "
             + "edit of a routine, "
@@ -846,7 +846,7 @@ enum SaqlumeTools {
         [
             trackerTool, postTaskTool, takeTaskTool, setTaskTool, setStageTool, addTaskTool, offerTaskTool,
             setOfferTool, askOwnerTool, setQuestionTool, answerCommentsTool, addEpicTool, moveTaskTool, setTypeTool,
-            setRequestTool, setFieldsTool, putFileTool, takeReleaseTool, setReleaseTool,
+            setRequestTool, setTitleTool, setFieldsTool, putFileTool, takeReleaseTool, setReleaseTool,
             addReleaseTool, startReviewTool, postReviewTool, finishRunTool, runRoutineTool, proposeEditTool, setEditTool,
         ]
     }
@@ -1217,8 +1217,11 @@ enum SaqlumeTools {
         "every 30m, every 2h, every 1d (no closer than the setting routines.min_interval, 5 minutes unless changed), at 09:00 daily, at 10:00 mon,wed (days "
         + "mon…sun), once a month at 09:00 monthly 15 (one day, 1 to 31; a month without it has its last "
         + "day instead, so 31 is the last day of every month), one run at once 2026-12-20 09:00 (a moment "
-        + "after now, routine_rule_past otherwise), or manual (no moment: it runs only when the owner presses "
-        + "Run now, or a session or a script starts it)"
+        + "after now, routine_rule_past otherwise), manual (no moment: it runs only when the owner presses "
+        + "Run now, or a session or a script starts it), or on an event: on low_disk_space:began,ended apart 1h "
+        + "(the kinds of incidents saqlume watches for, each with its moments, began, worse, ended or happened, "
+        + "several kinds apart by spaces; apart, the least between runs, may be left out; an unknown kind is "
+        + "refused with the list of them)"
 
     private static let slugField: JSONValue = .object([
         "type": .string("string"),
@@ -1294,7 +1297,8 @@ enum SaqlumeTools {
     private static let setTaskTool = tool(
         "set_task",
         "Moves a task you took to working, review (ready for the owner to look at) or open "
-            + "(released), and any task out of the plan, deferred, or back into it. Give exactly one of task and epic, or release: a release takes only review, "
+            + "(released), and any task out of the plan, deferred, or back into it, or out of its wait. Give "
+            + "exactly one of task and epic, or release: a release takes only review, "
             + "which its lead sets at a gate as an epic's does. A task hands over with review on a "
             + "gate of its workflow in interactive mode or on its last stage, else tracker_gate; "
             + "with reason it hands over on any stage in any mode, to call the owner when you are "
@@ -1344,20 +1348,24 @@ enum SaqlumeTools {
             + "(else tracker_reason_needed); word, the owner's words about the task, which you quote: a "
             + "line typed into your console that names it, or their answer to a question in its feed or "
             + "its epic's; order, a line typed into your console that is a plain order, task numbers and "
-            + "words of deferring or putting back alone (\"#178 defer\", \"#178 отложи\", \"#178 back into "
-            + "the plan\", \"#178 верни в план\"). Words count once said since the task was last deferred "
-            + "or put back; without them it is refused (tracker_owner_word). You may pass both reason and "
+            + "words of the move alone (\"#178 defer\", \"#178 отложи\", \"#178 back into the plan\", \"#178 "
+            + "верни в план\", \"#178 lift the wait\", \"#178 сними ожидание\"). Words count once said since "
+            + "the task was last deferred or put back, for a wait since it was set; without "
+            + "them it is refused (tracker_owner_word). You may pass both reason and "
             + "quote: the one the setting asks is read. Defer what nobody should take up now, not what you "
             + "are stuck on: for that call the owner. A deferred task nobody holds or takes, and it keeps its "
             + "stage; back in the plan it is open, at the same stage; the epic's lead hears of both. A task "
             + "another live session holds is not deferred (tracker_taken); open with quote or reason on a "
-            + "task not deferred is refused (tracker_not_deferred) and changes nothing. "
+            + "task neither deferred nor waiting is refused (tracker_not_deferred) and changes nothing. "
             + "waiting, with waits, lets go of a task that cannot go on until other tasks of this "
             + "tracker close: the task you hold at work, on any stage; one on review only on the "
             + "owner's words since you handed it over, which you quote; as an epic's lead, an open "
             + "task of the epic nobody holds. It keeps its stage, nobody takes it (tracker_waiting), "
             + "and it opens again by itself once the last of them closes, the epic's lead hearing "
-            + "of it; the owner can lift the wait sooner. A task does not wait on itself, a closed "
+            + "of it. open on a waiting task lifts its wait sooner, whoever set it, on what the same setting "
+            + "asks: the task is open at its stage, held by nobody, and the epic's lead hears of it. Lift "
+            + "one there is nothing left to wait for, and one the owner asked for only on their word. A "
+            + "task does not wait on itself, a closed "
             + "task (tracker_bad_wait) or one that waits on it (tracker_wait_cycle). The answer's "
             + "open_offers, when there, are your findings and questions the owner has not decided, each with "
             + "recommend and reason when named, and a finding with its judge's verdict: list them to the "
@@ -1383,7 +1391,7 @@ enum SaqlumeTools {
                 "type": .string("string"),
                 "description": .string(
                     "With waiting on a task on review: the owner's words it waits on; with deferred, and "
-                        + "with open on a deferred task: the owner's line that says so. Only there, "
+                        + "with open on a deferred or a waiting task: the owner's line that says so. Only there, "
                         + "copied as the owner wrote them. done needs none: the tracker reads the "
                         + "owner's words itself."),
             ]),
@@ -1400,7 +1408,7 @@ enum SaqlumeTools {
                 "maxLength": .number(500),
                 "description": .string(
                     "With review of a task: why you are stuck and call the owner. With deferred, and with "
-                        + "open on a deferred task: why you move it. Only there, one line the feed shows the "
+                        + "open on a deferred or a waiting task: why you move it. Only there, one line the feed shows the "
                         + "owner."),
             ]),
             "recommend": .object([
@@ -1745,6 +1753,56 @@ enum SaqlumeTools {
             ]),
         ],
         required: ["text", "reason"]
+    )
+
+    /// `set_title`: a title for a live task or epic whose meaning changed
+    /// (task 669).
+    private static let setTitleTool = tool(
+        "set_title",
+        "Gives a live task or epic another title, when what it is about changed and the title says the old "
+            + "thing: after you rewrote its request, or its requirements or design went another way. Do it "
+            + "yourself, without being asked; a title that still fits stays. In interactive mode the owner "
+            + "gets it proposed in the feed and under your Conversation, with Rename and Keep to press: do not "
+            + "ask them besides, and do not wait, it holds no stage (the answer's question is its number). "
+            + "Another proposal replaces the one waiting; after Keep propose again only if the meaning changed "
+            + "since. With quote, the owner's own words that ask for the title, and in auto mode, the title "
+            + "changes at once, with a note in the feed. Words the owner did not say are refused "
+            + "(tracker_owner_word), and so is a title changed since you read it (tracker_title_changed). Any "
+            + "session may, unless another live session holds the task or leads the epic (tracker_taken). The "
+            + "number and the folder stay. No judge is needed. Give exactly one of task and epic; a release's "
+            + "title is set_release's.",
+        properties: [
+            "task": taskNumber,
+            "epic": epicNumber,
+            "from": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string("The title now, as you last read it."),
+            ]),
+            "title": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(TrackerTitleWish.longest)),
+                "description": .string(
+                    "The new title, one line in the language of the old: what the owner gets, as a task's title says."),
+            ]),
+            "reason": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "maxLength": .number(Double(HelperRouteRequest.longestRequestReason)),
+                "description": .string(
+                    "What changed in the meaning, one short line in the owner's language: they read it under the "
+                        + "question."),
+            ]),
+            "quote": .object([
+                "type": .string("string"),
+                "minLength": .number(1),
+                "description": .string(
+                    "The owner's words that ask for this title, copied as they wrote them, in your console, the "
+                        + "item's feed or its epic's. Only when they asked; else leave it out."),
+            ]),
+        ],
+        required: ["from", "title", "reason"]
     )
 
     /// `set_fields`: the values of the fields of a live task (task 425) or
@@ -3181,15 +3239,17 @@ enum SaqlumeTools {
             "Releases are switched off in this project's workflow: leave the releases as they are, "
                 + "or ask the owner to switch them on."
         case "tracker_not_deferred":
-            "Nothing to put back: read the task with describe_tracker, take it with take_task to work on it."
+            "Nothing to put back and no wait to lift: read the task with describe_tracker, take it with "
+                + "take_task to work on it."
         case "tracker_deferred":
             "The refusal says on what you may put a deferred task back into the plan, with set_task open. "
                 + "Without it leave the task alone and tell the owner."
         case "tracker_reason_needed":
             "Call set_task again with the same status and reason, one line that says why."
         case "tracker_waiting":
-            "Leave the task alone: it opens by itself once the tasks it waits on close, or when the "
-                + "owner lifts the wait. Ask the owner if it cannot wait."
+            "Leave the task alone while it has something to wait for: it opens by itself once the tasks it "
+                + "waits on close. When there is nothing left to wait for, the refusal says on what you may "
+                + "lift the wait, with set_task open; then take it with take_task."
         case "tracker_bad_wait", "tracker_wait_cycle":
             "Fix the list of tasks to wait on, or tell the owner what the task waits for."
         case "tracker_release_unfinished":
@@ -3254,6 +3314,11 @@ enum SaqlumeTools {
                 + "post_review fates."
         case "tracker_bar_question":
             "Leave the question to the owner: their press answers it and corrects the result."
+        case "tracker_title_changed":
+            "Read the title the refusal names: the owner may have set it. Leave it, or propose yours with that "
+                + "title in from."
+        case "tracker_title_question":
+            "Call set_title with quote, the owner's words; withdraw takes the proposal back."
         case "tracker_no_finding":
             "Name a finding of the stage's last result whose fate is offer, or leave finding out."
         case "tracker_bad_review":

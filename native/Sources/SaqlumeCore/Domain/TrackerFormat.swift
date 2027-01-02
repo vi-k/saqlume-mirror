@@ -78,7 +78,8 @@ typealias TrackerTaskType = TrackerTypeKey
 /// (`task`), fix it in this task (`fix`), or drop it (`drop`). A session's
 /// question stands in the same list (task 267) with states of its own:
 /// `ask` until the owner answers it, `may` the same for one that may go
-/// unanswered, then `answered`, `withdrawn` by the session, or `lapsed`.
+/// unanswered, then `answered`, `withdrawn` by the session, or `lapsed`. Its
+/// proposal of a new title (task 669) waits as `title`.
 enum TrackerOfferState: String, Codable, Sendable, CaseIterable {
     case open
     case task
@@ -86,6 +87,7 @@ enum TrackerOfferState: String, Codable, Sendable, CaseIterable {
     case drop
     case ask
     case may
+    case title
     case answered
     case withdrawn
     case lapsed
@@ -401,6 +403,7 @@ struct TrackerDocument: Equatable, Sendable {
     /// Names `numbers` in `waits`; none takes the key away.
     mutating func setWaits(_ numbers: [Int]) {
         setKeys("waits", numbers.map(String.init))
+        if numbers.isEmpty { header.removeAll { $0.key == "waits_at" } }
     }
 
     /// When the task's wait ended by itself with no epic's lead to tell
@@ -889,7 +892,8 @@ enum TrackerFormat {
     }
 
     /// [date] to the millisecond, for the header's moments a session's
-    /// words are read against: `plan_moved_at` (tasks 187 and 665).
+    /// words are read against: `plan_moved_at` (tasks 187 and 665) and
+    /// `waits_at` (task 668).
     static func preciseStamp(_ date: Date, zone: TimeZone) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

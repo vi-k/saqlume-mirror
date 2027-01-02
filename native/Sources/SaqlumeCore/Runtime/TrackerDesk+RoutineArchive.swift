@@ -51,6 +51,7 @@ extension TrackerDesk {
             path: Self.inHistory(item.folder))
         row.once = routine.rule?.hasPrefix("once ") == true
         row.manual = routine.rule == RoutineRule.manualWord
+        row.onEvent = routine.rule?.hasPrefix(RoutineRule.eventWord + " ") == true
         let updated = archive.adding([row])
         try writeRoutineArchive(updated)
         do {

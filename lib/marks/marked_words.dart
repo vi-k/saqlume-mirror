@@ -138,6 +138,7 @@ final class MarkRemark {
     this.selector,
     this.trace,
     this.part,
+    this.pictures = const {},
     this.element,
     this.said,
   });
@@ -164,6 +165,9 @@ final class MarkRemark {
   final String? selector;
   final String? trace;
   final Rect? part;
+
+  /// What the pictures of a part's element hold ([PlaceMark.pictures]).
+  final Map<String, String> pictures;
   final String? element;
   final String? said;
 }
@@ -213,6 +217,22 @@ final class MarkedDrafts<K> {
   /// The drafts being drawn anew ([refresh]).
   final _drawing = <K>{};
 
+  /// The remarks on their way into the drafts ([add]).
+  final _coming = <K, Future<void>>{};
+
+  /// Done once the remarks on their way into the draft by [key] are there or
+  /// refused; null with none. Return pressed right after a remark was added
+  /// waits for this: the message goes with its frame.
+  Future<void>? coming(K key) => _coming[key];
+
+  /// Whether [picture] has to come back among the pictures of [words], which
+  /// has no room for it: its line was wiped, another picture took its place,
+  /// and the line is there again.
+  bool _hasNoRoom(MarkedWords words, MarkedPicture picture) =>
+      words.images.length >= most &&
+      !words.images.contains(picture.drawn) &&
+      picture.living(words.text).isNotEmpty;
+
   /// Draws anew each picture of the draft by [key] whose frames are not the
   /// ones its words have lines of, until they are: what is written meanwhile
   /// is seen too. A picture that cannot be drawn stays as it was, until the
@@ -228,6 +248,10 @@ final class MarkedDrafts<K> {
             .where((one) => !failed.contains(one.clean))
             .firstOrNull;
         if (words == null || stale == null) return;
+        if (_hasNoRoom(words, stale)) {
+          failed.add(stale.clean);
+          continue;
+        }
         final result = await pictures.draw(stale, words.text, into: into);
         if (result is! MarksOnPicture) {
           failed.add(stale.clean);
@@ -241,6 +265,11 @@ final class MarkedDrafts<K> {
         if (now == null || at == null) {
           // Sent or joined to another meanwhile.
           if (drawn != null) _letGo(drawn);
+          continue;
+        }
+        if (drawn != null && _hasNoRoom(now, at)) {
+          _letGo(drawn);
+          failed.add(at.clean);
           continue;
         }
         _put(key, now.withPicture(at.withDrawn(drawn, shows)));
@@ -259,6 +288,9 @@ final class MarkedDrafts<K> {
     var settled = words;
     for (final picture in words.marked) {
       if (!picture.staleIn(words.text)) continue;
+      if (_hasNoRoom(settled, picture)) {
+        return (words: settled, refusal: MarkRefusal.pictures);
+      }
       switch (await pictures.draw(picture, words.text, into: into)) {
         case MarksOnPicture(picture: final drawn):
           settled = settled.withPicture(drawn);
@@ -286,13 +318,40 @@ final class MarkedDrafts<K> {
   /// Puts [remark] into the draft by [key]: its frame on the picture, its
   /// line and words under what is written, in one step, once the picture is
   /// drawn. Null once it is there; else why not, the draft as it was.
-  Future<MarkRefusal?> add(K key, MarkRemark remark, MarkLineWords line) async {
+  /// [refusal] is asked until it is put: a command may be begun in the field
+  /// while the picture is drawn.
+  Future<MarkRefusal?> add(
+    K key,
+    MarkRemark remark,
+    MarkLineWords line, {
+    MarkRefusal? Function()? refusal,
+  }) {
+    final added = _add(key, remark, line, refusal);
+    late final Future<void> coming;
+    coming =
+        Future.wait([
+          ?_coming[key],
+          added.then<void>((_) {}, onError: (Object _) {}),
+        ]).whenComplete(() {
+          if (identical(_coming[key], coming)) _coming.remove(key);
+        });
+    _coming[key] = coming;
+    return added;
+  }
+
+  Future<MarkRefusal?> _add(
+    K key,
+    MarkRemark remark,
+    MarkLineWords line,
+    MarkRefusal? Function()? refusal,
+  ) async {
     final stamp = remark.page ? '' : '${sha256.convert(remark.bytes)}';
     MarkedPicture? kept;
     while (true) {
       for (var sent = _busy(key); sent != null; sent = _busy(key)) {
         await sent;
       }
+      if (refusal?.call() case final refused?) return refused;
       final now = _of(key) ?? const MarkedWords();
       var picture = now.marked
           .where((one) => one.isOf(remark.source, stamp))
@@ -341,12 +400,15 @@ final class MarkedDrafts<K> {
           selector: remark.selector,
           trace: remark.trace,
           part: remark.part,
+          pictures: remark.pictures,
         ),
       ]);
       final result = await pictures.draw(marked, text, into: into);
       if (result is! MarksOnPicture) return _refusalOf(result);
       final drawn = result.picture.drawn;
-      if (_busy(key) != null || (_of(key) ?? const MarkedWords()) != now) {
+      if (_busy(key) != null ||
+          (_of(key) ?? const MarkedWords()) != now ||
+          refusal?.call() != null) {
         if (drawn != null) _letGo(drawn);
         continue;
       }

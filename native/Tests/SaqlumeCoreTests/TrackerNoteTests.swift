@@ -45,14 +45,15 @@ final class TrackerNoteTests: XCTestCase {
         case .waitedClosed: .service
         case .created, .addedFromOffer, .releasedByOwner, .sessionRemoved, .roundsReached: .shown
         case .done, .closedByOwner, .closed, .droppedByOwner, .closedAtStage, .closedWithEpic: .shown
-        case .reopened, .deferred, .planned, .deferredBy, .plannedBy, .waits, .waitLifted, .waitOver: .shown
+        case .reopened, .deferred, .planned, .deferredBy, .plannedBy, .waits, .waitLifted: .shown
+        case .waitLiftedBy, .waitOver: .shown
         case .stageSkipped, .stageSkippedAsAccepted, .stageSkippedOnWord, .stageMaySkip: .shown
         case .stageAccepted, .stageAcceptedOnWord, .returned, .outcome, .mode, .noRound, .review: .shown
         case .commentsAnswered: .shown
         case .timeReached, .stoppedByOwner, .goesOn, .limitsAnew, .goesOnOnWord, .pastItsTime: .shown
         case .resultWithoutBrief, .handedWithoutBrief, .resultWithoutJudgeBrief, .handedWithoutJudgeBrief: .shown
         case .reviewStopped, .offer, .offerDecided, .offerDecidedOnWord, .offerNotDecided, .question: .shown
-        case .edit, .editEnded, .requestEdited, .fieldSet, .title, .oldNameTaken: .shown
+        case .edit, .editEnded, .requestEdited, .renamed, .fieldSet, .title, .oldNameTaken: .shown
         case .handoverStale, .handingStale, .acceptanceWithdrawn, .run, .nextRunOnce, .workflowText: .shown
         }
     }
@@ -130,6 +131,8 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.deferredBy(colon, .reason("ждёт #4: рано"))),
             Sample(.waits(on: [4, 5, 6], by: who)), Sample(.waits(on: [4], by: who, said: word)),
             Sample(.waits(on: [4, 5], by: nil)), Sample(.waitLifted),
+            Sample(.waitLiftedBy(who, .reason("#4: не нужна"))), Sample(.waitLiftedBy(who, .word(word))),
+            Sample(.waitLiftedBy(colon, .reason("#4: не нужна"))),
             Sample(.waitOver(stage: nil)), Sample(.waitOver(stage: "review")),
             Sample(.stage("review", by: who)), Sample(.stageSkipped("review", by: who, reason: "правка: мелкая")),
             Sample(.stageSkippedAsAccepted("review", by: who, reason: "уже принят")),
@@ -177,6 +180,8 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.questionEnded(TrackerQuestionOutcome(question: 3, end: .lapsed(.accepted(stage: "review"))))),
             Sample(.questionEnded(TrackerQuestionOutcome(question: 3, end: .lapsed(.closed)))),
             Sample(.questionEnded(TrackerQuestionOutcome(question: 3, end: .lapsed(.deleted)))),
+            Sample(.questionEnded(TrackerQuestionOutcome(question: 3, end: .lapsed(.retitled)))),
+            Sample(.questionEnded(TrackerQuestionOutcome(question: 3, end: .lapsed(.replaced)))),
             Sample(
                 .edit(
                     RoutineEdit(
@@ -186,6 +191,14 @@ final class TrackerNoteTests: XCTestCase {
             Sample(.editEnded(RoutineEditOutcome(edit: 2, end: .replaced(by: 3))), on: "periodic"),
             Sample(.editEnded(RoutineEditOutcome(edit: 2, end: .lapsed)), on: "periodic"),
             Sample(.requestEdited(by: who, reason: "по словам владельца", from: "Было.", to: "Стало.")),
+            Sample(
+                .question(
+                    TrackerQuestion(
+                        number: 4, title: "Переименовать задачу в «Стало»?", text: "смысл другой", by: who,
+                        options: ["Переименовать", "Оставить"], retitle: TrackerRetitle(from: "Было", to: "Стало")))),
+            Sample(.renamed(.session(who, reason: "смысл: другой"), TrackerRetitle(from: "Было", to: "Стало"))),
+            Sample(.renamed(.onWord(by: who, quote: word), TrackerRetitle(from: "Было", to: "Стало")), on: "epic"),
+            Sample(.renamed(.owner(proposal: 4), TrackerRetitle(from: "Было", to: "Стало"))),
             Sample(.fieldSet(key: "day", by: who, value: "2026-12-24")),
             Sample(.fieldSet(key: "channels", by: who, value: nil)),
             Sample(.file("9.png", by: who)), Sample(.file("9.html", by: who)), Sample(.file("9.md", by: who)),

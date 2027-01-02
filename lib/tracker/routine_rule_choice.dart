@@ -4,6 +4,7 @@
 // the owner at the trial).
 
 import '../core/model/load_pause.dart';
+import '../core/model/routine_event.dart';
 import '../core/model/routine_task.dart' show RoutineKind, routineManualRule;
 import '../launch/launch_login.dart';
 
@@ -30,13 +31,17 @@ enum RoutineRuleKind {
 
   /// At a time of day on a day of every month: `at 10:00 monthly 15` (task
   /// 335).
-  month;
+  month,
+
+  /// When something happens: `on low_power_mode:began` (task 383).
+  event;
 
   /// What starts a routine of such a rule.
   RoutineKind get starts => switch (this) {
     manual => RoutineKind.manual,
     once => RoutineKind.once,
     every || daily || at || month => RoutineKind.periodic,
+    event => RoutineKind.event,
   };
 }
 
@@ -88,6 +93,8 @@ final class RoutineRuleChoice {
     this.year = 2000,
     this.month = 1,
     this.day = 1,
+    this.events = const [],
+    this.apart,
   });
 
   /// A rule of one run whose moment is the first whole hour an hour or
@@ -130,6 +137,13 @@ final class RoutineRuleChoice {
   final int month;
   final int day;
 
+  /// The events a rule on events waits for (task 383).
+  final List<RoutineEventChoice> events;
+
+  /// The least between its runs as the rule writes it, `1h`; none as the
+  /// settings say.
+  final String? apart;
+
   /// The moment of a rule of one run as the Mac's clock reads it.
   DateTime get moment => DateTime(year, month, day, hour, minute);
 
@@ -143,6 +157,23 @@ final class RoutineRuleChoice {
     switch (parts) {
       case [routineManualRule]:
         return fresh.copyWith(kind: RoutineRuleKind.manual);
+      case ['on', ...final said]:
+        String? apart;
+        var named = said;
+        if (said case [...final before, 'apart', final interval]) {
+          if (!RegExp(r'^[1-9]\d{0,3}[mhd]$').hasMatch(interval)) return null;
+          apart = interval;
+          named = before;
+        }
+        final events = [
+          for (final word in named) RoutineEventChoice.parse(word),
+        ];
+        if (events.isEmpty || events.contains(null)) return null;
+        return RoutineRuleChoice(
+          kind: RoutineRuleKind.event,
+          events: [...events.nonNulls],
+          apart: apart,
+        );
       case ['every', final interval]:
         final match = RegExp(r'^(\d{1,4})([mhd])$').firstMatch(interval);
         final count = int.tryParse(match?.group(1) ?? '');
@@ -218,6 +249,11 @@ final class RoutineRuleChoice {
       'at $time ${routineWeekdays.where(days.contains).join(',')}',
     RoutineRuleKind.month => 'at $time monthly $monthDay',
     RoutineRuleKind.once => 'once $date $time',
+    RoutineRuleKind.event => [
+      'on',
+      for (final event in events) event.word,
+      if (apart case final apart?) 'apart $apart',
+    ].join(' '),
   };
 
   /// The date of a rule of one run as the rule writes it: `2026-12-20`.
@@ -239,6 +275,8 @@ final class RoutineRuleChoice {
   bool get complete => switch (kind) {
     RoutineRuleKind.every => count >= 1,
     RoutineRuleKind.at => days.isNotEmpty,
+    RoutineRuleKind.event =>
+      events.isNotEmpty && events.every((event) => event.moments.isNotEmpty),
     RoutineRuleKind.manual ||
     RoutineRuleKind.daily ||
     RoutineRuleKind.month ||
@@ -256,6 +294,8 @@ final class RoutineRuleChoice {
     int? year,
     int? month,
     int? day,
+    List<RoutineEventChoice>? events,
+    String? Function()? apart,
   }) => RoutineRuleChoice(
     kind: kind ?? this.kind,
     count: count ?? this.count,
@@ -267,6 +307,8 @@ final class RoutineRuleChoice {
     year: year ?? this.year,
     month: month ?? this.month,
     day: day ?? this.day,
+    events: events ?? this.events,
+    apart: apart == null ? this.apart : apart(),
   );
 }
 
@@ -286,6 +328,7 @@ final class RoutineChoices {
     this.chooseFile,
     this.startingAt,
     this.awayReturn = AwayReturn.lower,
+    this.deaf = const {},
   });
 
   /// The logins the new session dialog offers, the shared one among them.
@@ -300,4 +343,7 @@ final class RoutineChoices {
   /// The settings' way of a run once the owner is back, which a task with
   /// none of its own takes.
   final AwayReturn awayReturn;
+
+  /// The kinds of events that never come as things stand, and why (task 383).
+  final Map<String, RoutineDeafness> deaf;
 }

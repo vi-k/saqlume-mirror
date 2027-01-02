@@ -36,6 +36,7 @@ void paintMarks(
       ..drawRRect(frame, line(markColour, unit * 0.12));
   }
   // Over every frame: one drawn later does not cross out a number.
+  final taken = <Rect>[];
   for (final (:number, :rect) in marks) {
     final words = TextPainter(
       text: TextSpan(
@@ -49,7 +50,14 @@ void paintMarks(
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    final box = markNumberBox(rect, words.width, size: size, unit: unit);
+    final box = markNumberBox(
+      rect,
+      words.width,
+      size: size,
+      unit: unit,
+      taken: taken,
+    );
+    taken.add(box);
     final badge = RRect.fromRectAndRadius(box, Radius.circular(unit / 2));
     canvas
       ..drawRRect(badge.inflate(unit * 0.06), Paint()..color = _around)
@@ -62,22 +70,40 @@ void paintMarks(
 
 /// Where the number of the frame [rect] stands, its digits [digits] wide:
 /// over the corner and most of it above, what is marked left seen; moved as
-/// little as keeps it on a picture of [size], its white edge too.
+/// little as keeps it on a picture of [size], its white edge too. Where a
+/// number drawn before stands, one of [taken], it goes on to the right, and
+/// with no room there, below: of two frames begun in one corner both numbers
+/// are read.
 @visibleForTesting
 Rect markNumberBox(
   Rect rect,
   double digits, {
   required Size size,
   required double unit,
+  List<Rect> taken = const [],
 }) {
   final width = math.max(unit, digits + unit * 0.5);
   final edge = unit * 0.06;
   double kept(double at, double length, double room) =>
       at.clamp(edge, math.max(edge, room - length - edge)).toDouble();
-  return Rect.fromLTWH(
+  final first = Rect.fromLTWH(
     kept(rect.left - unit * 0.3, width, size.width),
     kept(rect.top - unit * 0.7, unit, size.height),
     width,
     unit,
   );
+  final apart = edge * 2;
+  for (
+    var row = first;
+    row == first || row.bottom + edge <= size.height;
+    row = row.translate(0, unit + apart)
+  ) {
+    for (var box = row; box == row || box.right + edge <= size.width;) {
+      final there = taken.where(box.inflate(edge).overlaps).firstOrNull;
+      if (there == null) return box;
+      box = Rect.fromLTWH(there.right + apart, row.top, width, unit);
+    }
+  }
+  // No room for one more: over the others.
+  return first;
 }

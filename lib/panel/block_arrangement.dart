@@ -161,6 +161,7 @@ bool blockOfProject(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.trackerWorking ||
   CompactBlockKind.trackerRoutineManual ||
   CompactBlockKind.trackerRoutineOnce ||
+  CompactBlockKind.trackerRoutineEvent ||
   CompactBlockKind.trackerRoutine ||
   CompactBlockKind.trackerRoutineArchive ||
   CompactBlockKind.queues ||
@@ -216,6 +217,7 @@ AgentSign? blockSign(CompactBlockKind kind) => switch (kind) {
   CompactBlockKind.trackerReleases => AgentSign.tag,
   CompactBlockKind.trackerRoutineManual => AgentSign.person,
   CompactBlockKind.trackerRoutineOnce => AgentSign.alarm,
+  CompactBlockKind.trackerRoutineEvent => AgentSign.bolt,
   CompactBlockKind.trackerRoutine => AgentSign.repeat,
   // The tick without the ring of the tasks' archive.
   CompactBlockKind.trackerRoutineArchive => AgentSign.tick,
@@ -347,7 +349,12 @@ enum CompactBlockKind {
 
   /// Everything in saqlume that loads this machine, first in the Queues tab
   /// (task 606). See `docs/records/2026-12-29-load-block-design.md`.
-  machineLoad();
+  machineLoad(),
+
+  /// The routines of the console's project that run when something happens,
+  /// under the periodic ones in the Routines tab (task 383). See
+  /// `docs/records/2027-01-02-routine-events-design.md`.
+  trackerRoutineEvent();
 
   const CompactBlockKind([this.section]);
   final DashboardSection? section;
@@ -385,6 +392,9 @@ enum CompactBlockKind {
     ),
     CompactBlockKind.trackerRoutineOnce => words.trackerRoutineBlock(
       'onceAway',
+    ),
+    CompactBlockKind.trackerRoutineEvent => words.trackerRoutineBlock(
+      'eventAway',
     ),
     CompactBlockKind.trackerRoutine => words.trackerRoutineBlock(
       'periodicAway',

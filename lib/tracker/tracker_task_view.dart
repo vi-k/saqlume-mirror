@@ -102,7 +102,8 @@ import 'tracker_pill.dart'
 import 'tracker_release_parts.dart';
 import 'tracker_review_bar.dart' show TrackerReviewBar;
 import 'tracker_routine_tab.dart';
-import 'tracker_routine_words.dart' show routineRunNote;
+import 'tracker_routine_words.dart'
+    show routineNextWords, routineRunNote, routineTroubles;
 import 'tracker_row_entries.dart' show trackerWaitsForOwner;
 import 'tracker_row_parts.dart'
     show
@@ -2888,6 +2889,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
   /// has it, and leave the field once it went, as a comment sent does. The
   /// words of an entry being edited, or of a reply, stay theirs.
   Future<void> _returnToStage(TrackerStageActions actions, String key) async {
+    if (_remarksCome() case final come? when !await come) return;
     final own = _editing == null && _replying == null && !_sending;
     if (!own || _commentEmpty) {
       await _change(actions.returned(key));
@@ -2898,6 +2900,25 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           actions.returned(key, text: text, images: images, files: files),
     );
   }
+
+  /// The remarks on their way into the comment: one sent right after a
+  /// remark was added goes with its frame (task 647). Null with none; false
+  /// where the press is to do nothing: one before it waits already, or the
+  /// field is another task's by then.
+  Future<bool>? _remarksCome() {
+    if (_waits) return Future.value(false);
+    final tab = _tab;
+    final coming = _sending ? null : widget.book.marks?.coming(tab);
+    if (coming == null) return null;
+    _waits = true;
+    return coming.then((_) {
+      _waits = false;
+      return mounted && _tab == tab;
+    });
+  }
+
+  /// Sending was asked, and a remark is on its way into the comment.
+  var _waits = false;
 
   bool get _commentEmpty =>
       _comment.text.trim().isEmpty && _pasted.isEmpty && _attached.isEmpty;
@@ -3346,6 +3367,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
 
   Future<void> _send() async {
     if (_editing != null) return _saveEdit();
+    if (_remarksCome() case final come? when !await come) return;
     if (_sending || _commentEmpty) return;
     final replying = _replying;
     // A reply to the request quotes it here: the helper quotes an entry of
@@ -3431,6 +3453,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       if (undrawn == MarkRefusal.tooLarge) {
         _tooLarge = true;
         _tooLargeAt = _comment.text;
+      } else if (undrawn == MarkRefusal.pictures) {
+        _tooMany = true;
       } else if (undrawn != null) {
         _unwritten = true;
       }
@@ -4702,6 +4726,22 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     },
   );
 
+  /// Till when a routine on events waits out the least between its runs,
+  /// which its file does not say (task 383): what came meanwhile runs then.
+  String? _routineGapNote(TrackerRoutine routine, RoutineTaskSummary summary) {
+    final next = summary.next;
+    return next == null ||
+            routine.next != null ||
+            summary.status != RoutineStatus.open ||
+            summary.phase != null
+        ? null
+        : routineNextWords(
+            AppLocalizations.of(context)!,
+            next,
+            now: clock.now(),
+          );
+  }
+
   /// The bar of periodic task [task]: its buttons while the tab takes
   /// changes and the task is not closed; Run now while no run goes, Pause
   /// while it is open and none goes, Resume while it is paused or its
@@ -4738,7 +4778,8 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
       routine: routine,
       runNote: summary == null
           ? null
-          : routineRunNote(AppLocalizations.of(context)!, summary),
+          : routineRunNote(AppLocalizations.of(context)!, summary) ??
+                _routineGapNote(routine, summary),
       onPauseRun: run != null && !kept && (summary?.pausable ?? false)
           ? () => unawaited(_pauseRoutineRun(key, run, paused: true))
           : null,
@@ -4833,6 +4874,7 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
     );
     final look = TrackerBarLook.of(theme, paint);
     final sessions = widget.book.sessions;
+    final summary = _routineSummary(task);
     final runs = TrackerRoutineRuns(
       runs: task.runs,
       count: routine.runs,
@@ -4840,7 +4882,10 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
           routine.phase != null &&
           routine.phase != RoutinePhase.waiting &&
           routine.phase != RoutinePhase.away,
-      stands: _routineSummary(task)?.paused != null,
+      stands: summary?.paused != null,
+      troubles: summary == null || summary.status != RoutineStatus.open
+          ? const []
+          : routineTroubles(AppLocalizations.of(context)!, summary),
       kind: routine.kind,
       style: trackerPlateType(theme, 12).copyWith(color: look.loud),
       quiet: look.quiet,

@@ -322,6 +322,8 @@ struct RuleInput: Equatable, Sendable {
     /// incident is dated by the samples it is about rather than by the cycle that
     /// noticed them. `nil` when nothing grew, or when the window is not kept.
     let swapGrowthSince: Date?
+    /// Whether the samples of that sum reach the whole window back.
+    let isSwapWindowComplete: Bool
     let newProcessCountInLastTwoMinutes: Int?
     /// When the oldest process in that count started, with the same meaning.
     let newProcessesSince: Date?
@@ -392,6 +394,7 @@ struct RuleInput: Equatable, Sendable {
         host: HostSample,
         swapGrowthBytesInLastFiveMinutes: UInt64?,
         swapGrowthSince: Date? = nil,
+        isSwapWindowComplete: Bool = true,
         newProcessCountInLastTwoMinutes: Int?,
         newProcessesSince: Date? = nil,
         agents: [AgentRuleInput]?,
@@ -411,6 +414,7 @@ struct RuleInput: Equatable, Sendable {
         self.host = host
         self.swapGrowthBytesInLastFiveMinutes = swapGrowthBytesInLastFiveMinutes
         self.swapGrowthSince = swapGrowthSince
+        self.isSwapWindowComplete = isSwapWindowComplete
         self.newProcessCountInLastTwoMinutes = newProcessCountInLastTwoMinutes
         self.newProcessesSince = newProcessesSince
         self.agents = agents
@@ -597,6 +601,11 @@ struct RuleObservation: Equatable, Sendable {
     /// group it was open in.
     let incidentGroup: String?
 
+    /// Judged on less than the rule looks back at, as a window is until it has
+    /// filled: a `clear` of it says nothing of an incident from before a
+    /// restart.
+    let isPartial: Bool
+
     init(
         targetIdentity: String,
         observedAt: Date,
@@ -606,7 +615,8 @@ struct RuleObservation: Equatable, Sendable {
         measurements: [RuleMeasurement] = [],
         hold: TimeInterval? = nil,
         troubleSince: Date? = nil,
-        incidentGroup: String? = nil
+        incidentGroup: String? = nil,
+        isPartial: Bool = false
     ) {
         self.targetIdentity = targetIdentity
         self.observedAt = observedAt
@@ -617,6 +627,7 @@ struct RuleObservation: Equatable, Sendable {
         self.hold = hold
         self.troubleSince = troubleSince
         self.incidentGroup = incidentGroup
+        self.isPartial = isPartial
     }
 }
 

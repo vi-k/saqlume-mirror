@@ -40,6 +40,22 @@ final class RuleWindowTrackerTests: XCTestCase {
         XCTAssertEqual(windows.swapGrowthBytesInLastFiveMinutes, 7)
     }
 
+    /// Till the samples reach five minutes back, a sum that stopped growing says
+    /// nothing of what grew before the helper started (task 383).
+    func testSaysWhetherItsSamplesReachTheWholeSwapWindowBack() throws {
+        var tracker = RuleWindowTracker()
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        func isComplete(_ seconds: TimeInterval) throws -> Bool {
+            tracker.windows(
+                host: try host(at: start.addingTimeInterval(seconds), swapDelta: 0), processIdentities: []
+            ).isSwapWindowComplete
+        }
+        XCTAssertFalse(try isComplete(0))
+        XCTAssertFalse(try isComplete(295))
+        XCTAssertTrue(try isComplete(300))
+        XCTAssertTrue(try isComplete(900))
+    }
+
     func testCountsOnlyProcessesStartedInsideTheTwoMinuteWindow() throws {
         var tracker = RuleWindowTracker()
         let now = Date(timeIntervalSince1970: 1_000_000)

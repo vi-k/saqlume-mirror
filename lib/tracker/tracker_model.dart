@@ -152,6 +152,7 @@ String trackerNewTabPath(
       : switch (routine) {
           RoutineKind.manual => '@routine-manual',
           RoutineKind.once => '@routine-once',
+          RoutineKind.event => '@routine-event',
           RoutineKind.periodic => '@routine',
           null => epic == null ? '' : '@$epic',
         };
@@ -177,6 +178,7 @@ trackerNewTabOf(String path) {
   final routine = switch (under) {
     'routine-manual' => RoutineKind.manual,
     'routine-once' => RoutineKind.once,
+    'routine-event' => RoutineKind.event,
     // `@periodic`: a routine's tab of a build before task 393, its draft
     // kept under that path.
     'routine' || 'periodic' => RoutineKind.periodic,
@@ -375,6 +377,10 @@ enum TrackerOfferState {
 
   /// A question the owner may leave: the next acceptance takes it away.
   may,
+
+  /// A session's proposal of a new title (task 669): it keeps nothing, and
+  /// no acceptance of a stage takes it away.
+  title,
   answered,
   withdrawn,
 
@@ -398,7 +404,7 @@ enum TrackerOfferState {
   /// or an edit.
   bool get isQuestion => switch (this) {
     open || task || fix || drop => false,
-    ask || may || answered || withdrawn || lapsed => true,
+    ask || may || title || answered || withdrawn || lapsed => true,
     edit || accepted || rejected || replaced => false,
   };
 
@@ -410,7 +416,10 @@ enum TrackerOfferState {
   };
 
   /// Whether it still waits for the owner.
-  bool get waits => this == open || this == ask || this == may || this == edit;
+  bool get waits => switch (this) {
+    open || ask || may || title || edit => true,
+    _ => false,
+  };
 
   /// The state the helper named; one this build does not know reads as
   /// [open], as the helper's file reads it: an offer is not lost.
@@ -898,9 +907,7 @@ final class TrackerItem {
   /// those they may leave among them.
   List<int> get askedQuestions => [
     for (final offer in offers)
-      if (offer.state == TrackerOfferState.ask ||
-          offer.state == TrackerOfferState.may)
-        offer.number,
+      if (offer.state.isQuestion && offer.state.waits) offer.number,
   ];
 
   /// The numbers of the findings and questions that wait for the owner.
@@ -2055,12 +2062,14 @@ final class TrackerProcess {
 /// One row of the archive's index: a task or an epic gone into the archive,
 
 /// What started a closed routine, as its archive's row says: `once` for one of
-/// one run (task 393), `manual` for one run by hand (task 522), neither for a
-/// repeating one.
+/// one run (task 393), `manual` for one run by hand (task 522), `event` for one
+/// on events (task 383), none of them for a repeating one.
 RoutineKind _archivedKind(Map<String, Object?> json) => json['manual'] == true
     ? RoutineKind.manual
     : json['once'] == true
     ? RoutineKind.once
+    : json['event'] == true
+    ? RoutineKind.event
     : RoutineKind.periodic;
 
 /// A closed routine as its own archive keeps it (task 426): by key, apart
@@ -2581,7 +2590,11 @@ final class TrackerTask {
       status: routine.status,
       runner: routine.runner,
       rule: routine.rule,
-      next: routine.next,
+      // One on events whose file names no time may wait out the least between
+      // its runs: the snapshot alone says till when.
+      next:
+          routine.next ??
+          (routine.kind == RoutineKind.event ? live?.next : null),
       nextReason: routine.nextReason,
       phase: routine.phase,
       last: runs.reversed
@@ -2598,6 +2611,8 @@ final class TrackerTask {
       pausable: live?.pausable ?? false,
       lowered: live?.lowered ?? false,
       asks: live?.asks ?? false,
+      deaf: live?.deaf ?? const {},
+      notWritten: live?.notWritten,
     );
   }
 

@@ -525,7 +525,7 @@ final class WindowLayout {
   /// The projects, by their main checkout, whose periodic tasks on pause
   /// stand unfolded under their row «Paused · N» in the block «Periodic»
   /// (task 325), and with `#once` after it, those of one run in theirs
-  /// (task 522): folded unless here, as an epic's closed tasks are
+  /// (task 522), with `#event`, those on events (task 383): folded unless here, as an epic's closed tasks are
   /// ([trackerGroupsShown]): «периодические задачи на паузе пусть
   /// отдельной сворачиваемой группой как закрытые в эпике» (the owner).
   final Set<String> trackerRoutinePausedShown;
@@ -762,7 +762,7 @@ final class WindowLayout {
   /// [kind] taken from the panel [from] and put down on [to], the left side for
   /// null: over or under the block [beside], or last there with none. It leaves [from] alone; where it stood on [to] already
   /// it stands no more, and on any other panel it stays (task 662). Its fold
-  /// goes with it.
+  /// goes with it. Put down on itself there, it takes that one's place.
   ///
   /// Its partner ([blockPartner]) goes too when it stands on either of the two,
   /// in the order the pair stands in on [from]; over or under its partner it
@@ -780,7 +780,7 @@ final class WindowLayout {
   }) {
     if (!movable.contains(kind) ||
         to != null && !takesBlocks(to) ||
-        kind == beside ||
+        kind == beside && from == to ||
         !standsOn(kind, from)) {
       return this;
     }
@@ -795,8 +795,9 @@ final class WindowLayout {
     };
     final into = _without(target, group);
     final int at;
-    if (beside != null && beside == partner) {
-      // Where the partner stood, among the others.
+    if (beside != null && group.contains(beside)) {
+      // Where the partner stood, or [kind] itself on that panel, which this one
+      // takes the place of, among the others.
       at = target
           .takeWhile((other) => other != beside)
           .where((other) => !group.contains(other))
@@ -901,7 +902,7 @@ final class WindowLayout {
       next = next._withStored(blocks, under: next.guestUnder);
     }
     return kind == projectQueues
-        ? next.copyWith(keptQueues: keptQueues.withoutFoldsOn(panel))
+        ? next.copyWith(keptQueues: keptQueues.withoutFoldsOn(was))
         : next.copyWith(keptBlocks: next.keptBlocks.withFoldCleared(was, kind));
   }
 
@@ -1459,8 +1460,13 @@ final class WindowLayout {
       ? this
       : copyWith(keptBlocks: keptBlocks.withTall(tab, blocksPlace, kind));
 
+  /// The queues of [project] folded on [panel], the left side for null: as
+  /// guests, those of the tab they are guests from, as [blockShut] has it.
+  Set<String> queuesFoldedOn(String? project, PanelTab? panel) =>
+      keptQueues.at(project).foldedOn(_foldPanel(projectQueues, panel));
+
   /// The queue [name] of [project] folded, or opened, on [panel], the left side
-  /// for null.
+  /// for null ([queuesFoldedOn]).
   WindowLayout withQueueFolded(
     String project,
     String name, {
@@ -1468,7 +1474,13 @@ final class WindowLayout {
     required bool folded,
   }) => _withQueues(
     project,
-    keptQueues.at(project).withFolded(name, panel: panel, folded: folded),
+    keptQueues
+        .at(project)
+        .withFolded(
+          name,
+          panel: _foldPanel(projectQueues, panel),
+          folded: folded,
+        ),
   );
 
   /// The queue [name] of [project] in [hue], or grey again for none.
@@ -2390,6 +2402,7 @@ final class WindowLayout {
       CompactBlockKind.trackerRoutineManual.name,
       CompactBlockKind.trackerRoutineOnce.name,
       CompactBlockKind.trackerRoutine.name,
+      CompactBlockKind.trackerRoutineEvent.name,
       CompactBlockKind.trackerRoutineArchive.name,
       CompactBlockKind.trackerDeferred.name,
       CompactBlockKind.trackerArchive.name,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -2204,6 +2205,31 @@ void main() {
       expect(sent['images'], isNot(contains(old)));
       await pumpUntilDrawn(tester, () => book.draft(path) == null);
       expect(Directory(pastes).listSync(), isEmpty);
+    });
+
+    testWidgets('sent right after a remark was added, the comment waits for '
+        'it', (tester) async {
+      final (:book, :place) = await shown(tester);
+      await add(tester, place);
+      // The keys in the field.
+      await tester.enterText(_key('tracker-comment'), line);
+      await tester.runAsync(() async {
+        final picture = await pictureOf(100, 80);
+        unawaited(place.add(remarkOn(picture, words: 'red'), words));
+      });
+      expect(fieldText(tester, 'tracker-comment'), line);
+      await enter(tester);
+      await enter(tester);
+      expect(changes(), isEmpty);
+      await pumpUntilDrawn(tester, () => changes().isNotEmpty);
+      await answered(tester, () async {});
+      expect(fieldText(tester, 'tracker-comment'), '');
+      expect(book.draft(path), isNull);
+      expect(
+        changes().single['text'],
+        '$line\n\n[Frame 2, login.png](/work/login.png)\nred',
+      );
+      expect(changes().single['images'], hasLength(1));
     });
 
     testWidgets('not drawn, the comment stays and says why', (tester) async {
@@ -13098,6 +13124,82 @@ void main() {
         'action': 'close',
         'status': 'dropped',
       });
+    });
+
+    testWidgets('one on events names what started each run, and says what '
+        'keeps it waiting (task 383)', (tester) async {
+      const rule = 'on low_power_mode:began,ended network_gone:began';
+      final answer = routineTask(
+        '${scratch.path}/none.log',
+        more: {'rule': rule, 'next': null},
+      );
+      answer['runs'] = [
+        {
+          'id': 'mail-3',
+          'started': '2026-12-14T09:00:00+05:00',
+          'ended': '2026-12-14T09:03:00+05:00',
+          'by': 'event',
+          'outcome': 'nothing',
+          'events': [
+            {
+              'kind': 'low_power_mode',
+              'moment': 'began',
+              'at': '2026-12-14T08:59:58+05:00',
+            },
+          ],
+          'events_more': 2,
+        },
+      ];
+      await pumpTab(
+        tester,
+        ref: const TrackerRoutineKey('mail'),
+        answer: answer,
+        list: _list(
+          items: const [],
+          routines: [
+            routineItem({'rule': rule, 'next': null}),
+          ],
+        ),
+      );
+      final run = find.descendant(
+        of: _key('tracker-periodic-run-mail-3'),
+        matching: find.textContaining('Low Power Mode: began and 2 more'),
+      );
+      expect(run, findsOneWidget);
+      expect(_key('tracker-periodic-trouble-0'), findsNothing);
+      expect(_key('tracker-periodic-run-note'), findsNothing);
+
+      final next = DateTime.now().add(const Duration(minutes: 5));
+      await answered(
+        tester,
+        () async => helper.publish(
+          _snapshot(1)
+            ..['routine_tasks'] = [
+              {
+                'project': _project,
+                'key': 'mail',
+                'title': 'Mail',
+                'status': 'open',
+                'runner': 'command',
+                'rule': rule,
+                'next': next.toUtc().toIso8601String(),
+                'deaf': {'network_gone': 'off'},
+                'not_written': 'No space left on device',
+              },
+            ],
+        ),
+      );
+      String trouble(int index) =>
+          tester.widget<Text>(_key('tracker-periodic-trouble-$index')).data!;
+      expect(trouble(0), contains('No space left on device'));
+      expect(trouble(1), startsWith('Will not come, off in the settings'));
+      expect(
+        find.descendant(
+          of: _key('tracker-periodic-run-note'),
+          matching: find.textContaining('next '),
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('its run is paused and goes on from the bar, as the snapshot '

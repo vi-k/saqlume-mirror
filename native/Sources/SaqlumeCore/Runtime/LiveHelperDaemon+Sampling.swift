@@ -255,31 +255,30 @@ extension LiveHelperDaemon {
         // enough for the scan to fail, so they still run against this sample.
         let measured = stamped(host)
         let limits = stepLimitCalls(at: host.capturedAt)
-        await supervisor.accept(
-            sample: measured,
-            ruleInput: RuleInput(
-                host: host,
-                swapGrowthBytesInLastFiveMinutes: nil,
-                newProcessCountInLastTwoMinutes: nil,
-                agents: nil,
-                lidHold: lastLidHold,
-                hasNameService: host.hasNameService,
-                ptyPool: ptyPool,
-                sleepGap: gap,
-                helperStall: pendingHelperStall,
-                lowPowerMode: dependencies.lowPowerMode(),
-                limits: limits,
-                monotonicTime: dependencies.monotonicClock(),
-                sensitivities: shared.settings().ruleSensitivities,
-                numbers: ruleSettings.numbers
-            )
+        let input = RuleInput(
+            host: host,
+            swapGrowthBytesInLastFiveMinutes: nil,
+            newProcessCountInLastTwoMinutes: nil,
+            agents: nil,
+            lidHold: lastLidHold,
+            hasNameService: host.hasNameService,
+            ptyPool: ptyPool,
+            sleepGap: gap,
+            helperStall: pendingHelperStall,
+            lowPowerMode: dependencies.lowPowerMode(),
+            limits: limits,
+            monotonicTime: dependencies.monotonicClock(),
+            sensitivities: shared.settings().ruleSensitivities,
+            numbers: ruleSettings.numbers
         )
+        let isJudged = await supervisor.accept(sample: measured, ruleInput: input)
         await tellTelegramOfLimits()
         pendingHelperStall = nil
         // The rules have looked. Whatever the charger did before this is theirs
         // now, and the next attach is a new one.
         wallPowerAttachPending = false
         schedulePersistenceDrain()
+        if isJudged { await tellRoutines(of: input) }
         // Read in turn with the lease watches, and kept until published.
         let (leaseBook, leaseJournal) = await takeLeaseTurn()
         defer { releaseLeaseTurn() }
@@ -1393,29 +1392,28 @@ extension LiveHelperDaemon {
         let mayName = sessionsRulesMayName(
             referenced: Set(delta.sessions.map(\.id)).union(descendants.map(\.sessionID)))
         let limits = stepLimitCalls(at: host.capturedAt)
-        await supervisor.accept(
-            sample: measured,
-            ruleInput: RuleInput(
-                host: host,
-                swapGrowthBytesInLastFiveMinutes: windows.swapGrowthBytesInLastFiveMinutes,
-                swapGrowthSince: windows.swapGrowthSince,
-                newProcessCountInLastTwoMinutes: windows.newProcessCountInLastTwoMinutes,
-                newProcessesSince: windows.newProcessesSince,
-                agents: agentRuleInputs.map { $0.named(by: mayName) },
-                descendants: descendants.map { $0.named(by: mayName) },
-                stuckCandidates: stuckCandidates,
-                lidHold: lastLidHold,
-                hasNameService: host.hasNameService,
-                ptyPool: ptyPoolInput(pool, processes: processes),
-                sleepGap: gap,
-                helperStall: pendingHelperStall,
-                lowPowerMode: dependencies.lowPowerMode(),
-                limits: limits,
-                monotonicTime: dependencies.monotonicClock(),
-                sensitivities: shared.settings().ruleSensitivities,
-                numbers: ruleSettings.numbers
-            )
+        let input = RuleInput(
+            host: host,
+            swapGrowthBytesInLastFiveMinutes: windows.swapGrowthBytesInLastFiveMinutes,
+            swapGrowthSince: windows.swapGrowthSince,
+            isSwapWindowComplete: windows.isSwapWindowComplete,
+            newProcessCountInLastTwoMinutes: windows.newProcessCountInLastTwoMinutes,
+            newProcessesSince: windows.newProcessesSince,
+            agents: agentRuleInputs.map { $0.named(by: mayName) },
+            descendants: descendants.map { $0.named(by: mayName) },
+            stuckCandidates: stuckCandidates,
+            lidHold: lastLidHold,
+            hasNameService: host.hasNameService,
+            ptyPool: ptyPoolInput(pool, processes: processes),
+            sleepGap: gap,
+            helperStall: pendingHelperStall,
+            lowPowerMode: dependencies.lowPowerMode(),
+            limits: limits,
+            monotonicTime: dependencies.monotonicClock(),
+            sensitivities: shared.settings().ruleSensitivities,
+            numbers: ruleSettings.numbers
         )
+        let isJudged = await supervisor.accept(sample: measured, ruleInput: input)
         await tellTelegramOfLimits()
         pendingHelperStall = nil
         // The rules have looked. Whatever the charger did before this is theirs
@@ -1423,6 +1421,7 @@ extension LiveHelperDaemon {
         wallPowerAttachPending = false
         schedulePersistenceDrain()
         scheduleRuleDrain()
+        if isJudged { await tellRoutines(of: input) }
         // Where each session works, from the process rather than the tracker: the
         // whole path is a live fact like the load, and the tracker keeps what the
         // database keeps — the last component and nothing more.

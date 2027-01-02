@@ -157,7 +157,7 @@ List<SessionOffer> trackerSessionOffers({
           kind: SessionOfferKind.question,
           stamp: item.stamp,
           question: notes?.questionOf(project, item.ref, number),
-          optional: item.offerState(number) == TrackerOfferState.may,
+          optional: item.offerState(number) != TrackerOfferState.ask,
         ),
       );
     }

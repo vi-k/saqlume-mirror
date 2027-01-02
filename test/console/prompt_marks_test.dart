@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -219,6 +220,60 @@ void main() {
     expect(images.single, isNot(old));
     expect(written(tester), 'other');
     expect(book['talk-a'], isNull);
+  });
+
+  testWidgets('Return right after a remark was added waits for it', (
+    tester,
+  ) async {
+    await show(tester);
+    await add(tester);
+    final place = placeOf('a');
+    await tester.runAsync(() async {
+      unawaited(place.add(remarkOn(picture, words: 'red'), words));
+    });
+    expect(written(tester), line);
+    await tester.tap(field);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(written(tester), line);
+    await pumpUntilDrawn(tester, () => sent.isNotEmpty);
+    await tester.pump(const Duration(seconds: 1));
+    final (text, images) = sent.single;
+    expect(text, '$line\n\n[Frame 2, login.png](/work/login.png)\nred');
+    expect(images, hasLength(1));
+    expect(written(tester), isEmpty);
+    expect(book['talk-a'], isNull);
+  });
+
+  testWidgets('with no room for its picture, it comes back and says so', (
+    tester,
+  ) async {
+    await show(tester);
+    await add(tester);
+    final draft = book['talk-a']!;
+    book.put(
+      'talk-a',
+      draft.withWords(
+        MarkedWords(
+          text: line,
+          images: [for (var i = 0; i < promptMostPictures; i++) '/p$i.png'],
+          marked: [draft.marked.single.withDrawn(null, const [])],
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(field);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    await pumpUntilDrawn(tester, () => !heldSends.holds('a'));
+    await tester.pump();
+    expect(sent, isEmpty);
+    expect(written(tester), line);
+    expect(
+      find.text(words.conversationPromptTooManyPictures(promptMostPictures)),
+      findsOneWidget,
+    );
   });
 
   testWidgets('not drawn, it comes back and says why', (tester) async {

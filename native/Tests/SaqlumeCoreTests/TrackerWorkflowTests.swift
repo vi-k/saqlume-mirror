@@ -891,11 +891,26 @@ final class TrackerWorkflowTests: XCTestCase {
         }
     }
 
+    // A task that came to mean something else gets a title that says so: both
+    // stages that change its meaning send the session to set_title (task 669).
+    func testRequirementsAndDesignProposeANewTitle() throws {
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 46)
+        for language in AppLanguage.Resolved.allCases {
+            let workflow = TrackerWorkflowChoice.standard(language).workflow
+            let cycle = try XCTUnwrap(workflow.cycles[.task])
+            for key in ["requirements", "design"] {
+                let stage = try XCTUnwrap(cycle.stage(key), "\(language), \(key)")
+                XCTAssertTrue(stage.text.contains("set_title"), "\(language), \(key)")
+            }
+        }
+    }
+
     // On what a session defers a task and puts it back is the owner's
     // setting, which its answers say (`deferring`, task 665): the text names
-    // no one way; a copy hears of it by version 45.
+    // no one way; a copy hears of it by version 45, and of lifting a wait
+    // (task 668) by version 47.
     func testASessionDefersAsTheOwnersSettingLetsIt() throws {
-        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 45)
+        XCTAssertGreaterThanOrEqual(TrackerWorkflowStandard.version, 47)
         for language in AppLanguage.Resolved.allCases {
             let flat = TrackerWorkflowStandard.copyText(language).split(whereSeparator: \.isWhitespace)
                 .joined(separator: " ")
@@ -904,11 +919,15 @@ final class TrackerWorkflowTests: XCTestCase {
                 "deferring in the answers of take_task and describe_tracker says what set_task asks for it",
                 "What the owner says of a task goes before your own decision.",
                 "Do not defer what you are stuck on: for that call the owner.",
+                "Lift a wait when there is nothing left to wait for",
+                "one the owner asked for only on their word.",
             ], "words of putting back alone")
             case .ru: ([
                 "deferring в ответах take_task и describe_tracker говорит, что для этого нужно в set_task",
                 "Сказанное владельцем о задаче сильнее твоего решения.",
                 "Не откладывай то, на чём застрял: для этого есть зов владельца.",
+                "Ожидание снимай, когда ждать больше нечего",
+                "велел ждать владелец — только по его слову.",
             ], "слов возврата")
             }
             for phrase in phrases { XCTAssertTrue(flat.contains(phrase), "\(language): \(phrase)") }

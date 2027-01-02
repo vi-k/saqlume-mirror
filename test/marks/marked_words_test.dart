@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -125,6 +126,64 @@ void main() {
     write(text.replaceFirst('[Frame 1', '[Frame one'));
     await drawn;
     expect(book['k']!.marked.single.shows, [2]);
+  });
+
+  test('a remark on its way is known of until it is there', () async {
+    expect(drafts.coming('k'), isNull);
+    final first = add(remarkOn(picture));
+    final second = add(remarkOn(picture, words: 'red'));
+    expect(drafts.coming('other'), isNull);
+    await drafts.coming('k');
+    expect(book['k']!.marked.single.shows, unorderedEquals([1, 2]));
+    expect([await first, await second], [null, null]);
+    expect(drafts.coming('k'), isNull);
+    // One refused is no more on its way either.
+    unawaited(add(remarkOn(Uint8List.fromList([1, 2]))));
+    await drafts.coming('k');
+    expect(drafts.coming('k'), isNull);
+  });
+
+  test('a command begun while the picture is drawn takes no remark', () async {
+    await add(remarkOn(picture));
+    final before = book['k']!.images;
+    letGo.clear();
+    final added = drafts.add(
+      'k',
+      remarkOn(picture, words: 'red'),
+      line,
+      refusal: () =>
+          book['k']!.text.startsWith('/') ? MarkRefusal.command : null,
+    );
+    write('/compact');
+    expect(await added, MarkRefusal.command);
+    expect(book['k']!.text, '/compact');
+    expect(book['k']!.images, before);
+    expect(letGo, hasLength(1));
+  });
+
+  test('a line come back brings no picture past the most', () async {
+    await add(remarkOn(picture));
+    final text = book['k']!.text;
+    write('');
+    await drafts.refresh('k');
+    book['k'] = MarkedWords(
+      text: text,
+      images: const ['/p/a.png', '/p/b.png'],
+      marked: book['k']!.marked,
+    );
+    await drafts.refresh('k');
+    expect(book['k']!.images, ['/p/a.png', '/p/b.png']);
+    final settled = await drafts.settle(book['k']!);
+    expect(settled.refusal, MarkRefusal.pictures);
+    expect(settled.words, book['k']);
+    // With room again, it comes.
+    book['k'] = MarkedWords(
+      text: text,
+      images: const ['/p/a.png'],
+      marked: book['k']!.marked,
+    );
+    await drafts.refresh('k');
+    expect(book['k']!.images, hasLength(2));
   });
 
   test('a draft sent while its picture is drawn gets none', () async {

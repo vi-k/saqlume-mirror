@@ -26,6 +26,7 @@ import 'package:saqlume/core/model/hook_state.dart';
 import 'package:saqlume/core/model/host_sample.dart';
 import 'package:saqlume/core/model/ios_facts.dart';
 import 'package:saqlume/core/model/pending_picker.dart';
+import 'package:saqlume/core/model/routine_event.dart';
 import 'package:saqlume/core/model/rule_catalogue.dart';
 import 'package:saqlume/core/model/settings.dart';
 import 'package:saqlume/core/model/snapshot.dart';
@@ -6811,6 +6812,78 @@ void main() {
         expect(controller.settings.sleepMode, SleepMode.agentsOnly);
         expect(controller.settings.lidHoldEnabled, isTrue);
         expect(controller.operationError, isNotNull);
+      });
+    });
+
+    // Task 383: the form of a routine on events marks those it would wait for
+    // in vain.
+    group('the events that never come as things stand', () {
+      Map<String, Object?> rule(String id, [String grade = 'medium']) => {
+        'id': id,
+        'sensitivities': ['off', 'low', 'medium', 'high'],
+        'sensitivity': grade,
+        'hold_seconds': 0,
+        'cooldown_seconds': 900,
+      };
+      Future<AppController> told(
+        Map<String, Object?> snapshot, {
+        String power = 'medium',
+      }) async {
+        helper.reply('describe_rules', {
+          'rules': [rule('low_power_mode', power), rule('low_disk_space')],
+        });
+        final controller = await connected();
+        helper.publish(snapshot);
+        await pumpEventQueue();
+        return controller;
+      }
+
+      test('none while every rule is on', () async {
+        expect((await told(snapshotJson())).deafEvents, isEmpty);
+      });
+
+      test('a rule turned off', () async {
+        final controller = await told(
+          snapshotJson(
+            settings: {
+              ...settingsJson(),
+              'rule_sensitivities': {'low_power_mode': 'off'},
+            },
+          ),
+          power: 'off',
+        );
+        expect(controller.deafEvents, {'low_power_mode': RoutineDeafness.off});
+      });
+
+      test(
+        'the disk with every number nought, and not with one left',
+        () async {
+          Map<String, Object?> numbers({required int criticalGib}) =>
+              snapshotJson()
+                ..['helper_values'] = {
+                  'incidents.low_disk_space.warns_gib': 0,
+                  'incidents.low_disk_space.warns_percent': 0,
+                  'incidents.low_disk_space.critical_gib': criticalGib,
+                  'incidents.low_disk_space.critical_percent': 0,
+                };
+          final controller = await told(numbers(criticalGib: 0));
+          expect(controller.deafEvents, {
+            'low_disk_space': RoutineDeafness.off,
+          });
+          helper.publish(numbers(criticalGib: 3));
+          await pumpEventQueue();
+          expect(controller.deafEvents, isEmpty);
+        },
+      );
+
+      test('all of them while saqlume watches nothing', () async {
+        final deaf = (await told(
+          snapshotJson(
+            settings: {...settingsJson(), 'monitoring_enabled': false},
+          ),
+        )).deafEvents;
+        expect(deaf.keys, routineEventKinds.keys);
+        expect(deaf.values.toSet(), {RoutineDeafness.monitoring});
       });
     });
 

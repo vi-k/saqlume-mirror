@@ -513,6 +513,8 @@ TrackerPage trackerPage(
     final judge = note ? trackerJudgeBriefGiven(entry.text) : null;
     // A session's edit of the request: what it changed, drawn by words.
     final edit = note ? trackerRequestEdit(entry.text) : null;
+    // A title a session or the owner's press gave the item (task 669).
+    final renamed = note ? trackerRenamed(entry.text) : null;
     // A session's offer to the owner, drawn as a card: its decisions go
     // over its last line while it is open (task 167).
     final offer = note ? trackerOfferOf(entry.text) : null;
@@ -663,6 +665,8 @@ TrackerPage trackerPage(
         ? (text: packet.text, spans: packet.spans)
         : edit != null
         ? _requestEditBody(words, edit)
+        : renamed != null
+        ? _renamedBody(words, renamed)
         : offer != null
         ? _offerBody(
             words,
@@ -1327,21 +1331,24 @@ String trackerNoted(
   if (said == 'put back in the plan by the owner') {
     return words.trackerNotePlanned;
   }
-  // A session's, on the owner's words or by its own decision (tasks 187 and
-  // 665): what stands before the first «: » says which.
+  // A session's, on the owner's words or by its own decision (tasks 187, 665
+  // and 668): what stands before the first «: » says which.
   if (_movedBySession.firstMatch(said) case final moved?) {
-    final back = moved[1] != 'deferred';
     final why = moved[3]!;
     final name = moved[2]!;
     if (!name.endsWith(_onTheOwnersWord)) {
-      return back
-          ? words.trackerNotePlannedItself(name, why)
-          : words.trackerNoteDeferredItself(name, why);
+      return switch (moved[1]) {
+        'deferred' => words.trackerNoteDeferredItself(name, why),
+        'wait lifted' => words.trackerNoteWaitLiftedItself(name, why),
+        _ => words.trackerNotePlannedItself(name, why),
+      };
     }
     final session = name.substring(0, name.length - _onTheOwnersWord.length);
-    return back
-        ? words.trackerNotePlannedQuoting(session, why)
-        : words.trackerNoteDeferredQuoting(session, why);
+    return switch (moved[1]) {
+      'deferred' => words.trackerNoteDeferredQuoting(session, why),
+      'wait lifted' => words.trackerNoteWaitLiftedQuoting(session, why),
+      _ => words.trackerNotePlannedQuoting(session, why),
+    };
   }
   if (_ownersMode.firstMatch(said) case final mode?) {
     return words.trackerNoteMode(mode.group(1)!);
@@ -1352,6 +1359,9 @@ String trackerNoted(
   // Its first line: the diff under it is the feed's to draw.
   if (trackerRequestEdit(said) case final edit?) {
     return words.trackerNoteRequestEdited(edit.by, edit.reason);
+  }
+  if (trackerRenamed(said) case final renamed?) {
+    return _renamedSaid(words, renamed);
   }
   // A session's edit of a periodic task, and how it ended (task 334).
   if (trackerRoutineEditOf(said) case final edit?) {
@@ -1714,11 +1724,12 @@ final _doneOnTheOwnersWord = RegExp(
   dotAll: true,
 );
 
-/// A session deferring a task or putting a deferred one back in the plan:
-/// `deferred by <name>: <reason>`, and with the owner's words
-/// `deferred by <name> on the owner's word: <line>`. No name has a «: ».
+/// A session deferring a task, putting a deferred one back in the plan or
+/// lifting its wait (task 668): `deferred by <name>: <reason>`, and with the
+/// owner's words `deferred by <name> on the owner's word: <line>`. No name
+/// has a «: ».
 final _movedBySession = RegExp(
-  r'^(deferred|put back in the plan) by (.+?): (.+)$',
+  r'^(deferred|put back in the plan|wait lifted) by (.+?): (.+)$',
   dotAll: true,
 );
 
@@ -1980,6 +1991,10 @@ String? _stageNoted(
       TrackerQuestionLapsed(deleted: true) => words.trackerNoteQuestionDeleted(
         question,
       ),
+      TrackerQuestionLapsed(retitled: true) =>
+        words.trackerNoteQuestionRetitled(question),
+      TrackerQuestionLapsed(replaced: true) =>
+        words.trackerNoteQuestionReplaced(question),
       TrackerQuestionLapsed(:final stage?) =>
         words.trackerNoteQuestionLapsedStage(question, name(stage)),
       TrackerQuestionLapsed() => words.trackerNoteQuestionLapsed(question),
@@ -2495,6 +2510,69 @@ trackerRequestEdit(String text) {
 
 final _requestEdited = RegExp(r'^request edited by (.+?): (.+)$');
 
+/// An item renamed, as the helper writes its note (task 669): `renamed by`
+/// the session, `: ` and its reason; the same with ` on the owner's word`
+/// after the name and their words (`quoted`, `said` the words); or `renamed
+/// by the owner: question N` (`by` null). Then `- ` the title it had and
+/// `+ ` the one it got. Null for any other note.
+({String? by, bool quoted, String said, List<TrackerRequestLine> lines})?
+trackerRenamed(String text) {
+  final lines = text.replaceAll('\r', '').trimRight().split('\n');
+  final head = _renamed.firstMatch(lines.first);
+  if (head == null ||
+      lines.length != 3 ||
+      !lines[1].startsWith('- ') ||
+      !lines[2].startsWith('+ ')) {
+    return null;
+  }
+  final owner = _renamedByOwner.hasMatch(lines.first);
+  final name = head[1]!;
+  final quoted = !owner && name.endsWith(_onTheOwnersWord);
+  return (
+    by: owner
+        ? null
+        : quoted
+        ? name.substring(0, name.length - _onTheOwnersWord.length)
+        : name,
+    quoted: quoted,
+    said: head[2]!,
+    lines: [
+      (fate: TrackerRequestLineFate.gone, text: lines[1].substring(2)),
+      (fate: TrackerRequestLineFate.came, text: lines[2].substring(2)),
+    ],
+  );
+}
+
+final _renamed = RegExp(r'^renamed by (.+?): (.+)$');
+final _renamedByOwner = RegExp(r'^renamed by the owner: question \d+$');
+
+/// The first line of a note of a new title: who gave it, and why.
+String _renamedSaid(
+  AppLocalizations words,
+  ({String? by, bool quoted, String said, List<TrackerRequestLine> lines})
+  renamed,
+) => switch (renamed.by) {
+  null => words.trackerNoteRenamedByOwner,
+  final by when renamed.quoted => words.trackerNoteRenamedQuoting(
+    by,
+    renamed.said,
+  ),
+  final by => words.trackerNoteRenamed(by, renamed.said),
+};
+
+/// The page's words for a new title: its first line, and under it the titles
+/// as an edit of the request has its lines ([_requestEditBody]).
+({String text, List<({int start, int end, int ink})> spans}) _renamedBody(
+  AppLocalizations words,
+  ({String? by, bool quoted, String said, List<TrackerRequestLine> lines})
+  renamed,
+) {
+  final out = StringBuffer(_plain(_renamedSaid(words, renamed)));
+  final spans = <({int start, int end, int ink})>[];
+  _lineDiff(out, spans, renamed.lines);
+  return (text: out.toString(), spans: spans);
+}
+
 /// The number of the edit that took the place of another, as its end note
 /// `edit <N> replaced by edit <M>` says it; none for any other.
 int? _replacedBy(String said) => switch (_editReplaced.firstMatch(said)) {
@@ -2781,6 +2859,7 @@ int _paletteInk(int colour) =>
     // A question's: its number is no finding's ([_questionBody]).
     TrackerOfferState.ask ||
     TrackerOfferState.may ||
+    TrackerOfferState.title ||
     TrackerOfferState.answered ||
     TrackerOfferState.withdrawn ||
     TrackerOfferState.lapsed => null,
@@ -2957,13 +3036,17 @@ void _writeAnswer(
   final heading = words.trackerQuestionHeading(question.number, question.by);
   inked(
     _plain(
-      state == TrackerOfferState.may
+      state == TrackerOfferState.may || state == TrackerOfferState.title
           ? '$heading · ${words.trackerQuestionOptional}'
           : heading,
     ),
     MdInk.quiet,
   );
   out.write('  \n**${_plain(question.title)}**');
+  // The title it would replace, while it waits (task 669).
+  if (question.retitle case (:final from, to: _) when state.waits) {
+    out.write('\n\n${_plain(words.trackerQuestionTitleNow(from))}');
+  }
   // What the judge found, in its own colour, over the session's text (task
   // 266), as a finding's.
   if (question.verdict case final verdict?) {
@@ -3016,6 +3099,8 @@ void _writeAnswer(
       TrackerQuestionLapsed(:final stage?) => words.trackerQuestionLapsedStage(
         stageName?.call(stage) ?? stage,
       ),
+      TrackerQuestionLapsed(retitled: true) => words.trackerQuestionRetitled,
+      TrackerQuestionLapsed(replaced: true) => words.trackerQuestionReplaced,
       _ => words.trackerQuestionLapsed,
     },
   };

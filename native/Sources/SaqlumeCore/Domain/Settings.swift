@@ -20,15 +20,16 @@ enum AgentRunPolicy: String, Codable, Equatable, Sendable, CaseIterable {
     case deny
 }
 
-/// On what a session defers a task of the tracker and puts a deferred one
-/// back into the plan (task 665). The owner's own presses go by none of it.
+/// On what a session defers a task of the tracker, puts a deferred one back
+/// into the plan (task 665) and lifts a task's wait on others (task 668). The
+/// owner's own presses go by none of it.
 enum TrackerDeferPolicy: String, Codable, Equatable, Sendable, CaseIterable {
     /// The session decides, and says why in the task's feed.
     case itself
     /// On the owner's words, in plain language, which the session quotes.
     case word
-    /// On a line of task numbers and words of deferring or putting back
-    /// alone, typed into the session's console.
+    /// On a line of task numbers and words of the move alone, typed into the
+    /// session's console.
     case order
 }
 
@@ -353,8 +354,8 @@ struct Settings: Codable, Equatable, Sendable {
     /// See `AgentRunPolicy`.
     var agentRunPolicy: AgentRunPolicy
 
-    /// On what a session defers a task and puts it back into the plan. See
-    /// `TrackerDeferPolicy`.
+    /// On what a session defers a task, puts it back into the plan and lifts
+    /// its wait. See `TrackerDeferPolicy`.
     var deferPolicy: TrackerDeferPolicy
 
     /// What a run for while the owner is away does once the owner is back

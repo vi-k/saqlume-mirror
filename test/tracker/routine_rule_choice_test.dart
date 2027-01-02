@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:saqlume/core/model/routine_event.dart';
+import 'package:saqlume/core/model/routine_task.dart' show RoutineKind;
 import 'package:saqlume/tracker/routine_rule_choice.dart';
 
 void main() {
@@ -77,6 +79,55 @@ void main() {
   });
 
   onceCases();
+  eventCases();
+}
+
+void eventCases() {
+  test('a rule on events reads into its parts and back (task 383)', () {
+    for (final rule in [
+      'on low_power_mode:began',
+      'on low_power_mode:began,ended',
+      'on low_disk_space:began,worse,ended apart 1h',
+      'on low_disk_space:began limit_low:worse apart 1d',
+      'on helper_stalled:happened',
+    ]) {
+      final choice = RoutineRuleChoice.parse(rule);
+      expect(choice?.kind, RoutineRuleKind.event, reason: rule);
+      expect(choice?.rule, rule, reason: rule);
+      expect(choice?.complete, isTrue, reason: rule);
+      expect(RoutineKind.of(rule), RoutineKind.event, reason: rule);
+    }
+    // The moments come back in their order.
+    expect(
+      RoutineRuleChoice.parse('on low_power_mode:ended,began')?.rule,
+      'on low_power_mode:began,ended',
+    );
+    for (final rule in [
+      'on',
+      'on apart 1h',
+      'on low_power_mode',
+      'on low_power_mode:',
+      'on low_power_mode:worse',
+      'on low_power_mode:began:ended',
+      'on rain:began',
+      'on low_power_mode:began apart',
+      'on low_power_mode:began apart 0m',
+      'on low_power_mode:began apart soon',
+    ]) {
+      expect(RoutineRuleChoice.parse(rule), isNull, reason: rule);
+    }
+  });
+
+  test('a rule on no event, or on one at no moment, is not complete', () {
+    const none = RoutineRuleChoice(kind: RoutineRuleKind.event);
+    expect(none.complete, isFalse);
+    expect(
+      none
+          .copyWith(events: [const RoutineEventChoice('low_disk_space', {})])
+          .complete,
+      isFalse,
+    );
+  });
 }
 
 void onceCases() {

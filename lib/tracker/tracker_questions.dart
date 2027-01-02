@@ -11,7 +11,8 @@ import 'tracker_model.dart';
 /// A question as its entry in the feed asks it: a note whose first line is
 /// `question <N> by <session>: <title>`, then an `option:` line for each
 /// answer offered, `recommend: <option>[: <reason>]`, `verdict: <words>`
-/// (what its judge found, task 266), a blank line and its [text]. Whether it may go unanswered is the item's word
+/// (what its judge found, task 266), `title from:` and `title to:` of a
+/// proposal to rename the item (task 669), a blank line and its [text]. Whether it may go unanswered is the item's word
 /// ([TrackerOfferState.may]), not the note's.
 final class TrackerQuestion {
   const TrackerQuestion({
@@ -23,6 +24,7 @@ final class TrackerQuestion {
     this.recommended,
     this.reason,
     this.verdict,
+    this.retitle,
   });
 
   /// Its number among the item's offers and questions, counted from 1.
@@ -45,6 +47,10 @@ final class TrackerQuestion {
   /// What the judge found of it, when one judged it (task 266): then
   /// [recommended] is the judge's.
   final String? verdict;
+
+  /// The titles of a proposal to rename the item (task 669): the first
+  /// option gives it the second.
+  final ({String from, String to})? retitle;
 
   /// Whether the app asked it of a class of cases the bar of findings is
   /// silent about (task 390): only an option answers it, and the answer
@@ -91,6 +97,16 @@ TrackerQuestion? trackerQuestionOf(String text) {
     final said = lines[at++].substring(_verdict.length).trim();
     if (said.isNotEmpty) verdict = said;
   }
+  ({String from, String to})? retitle;
+  if (at + 1 < lines.length &&
+      lines[at].startsWith(_titleFrom) &&
+      lines[at + 1].startsWith(_titleTo)) {
+    retitle = (
+      from: lines[at].substring(_titleFrom.length),
+      to: lines[at + 1].substring(_titleTo.length),
+    );
+    at += 2;
+  }
   return TrackerQuestion(
     number: int.parse(head[1]!),
     by: head[2]!,
@@ -100,10 +116,13 @@ TrackerQuestion? trackerQuestionOf(String text) {
     recommended: recommended,
     reason: reason,
     verdict: verdict,
+    retitle: retitle,
   );
 }
 
 const _verdict = 'verdict: ';
+const _titleFrom = 'title from: ';
+const _titleTo = 'title to: ';
 
 /// How a question ended, as its note in the feed says it.
 sealed class TrackerQuestionEnd {
@@ -147,12 +166,20 @@ final class TrackerQuestionWithdrawn extends TrackerQuestionEnd {
 
 /// Nobody answered and the question is no longer asked: the owner accepted
 /// the stage of key [stage], or, with none, closed the item ([deleted]
-/// false) or deleted the question.
+/// false) or deleted the question; a proposal of a title (task 669), also
+/// when the title changed ([retitled]) or another was proposed ([replaced]).
 final class TrackerQuestionLapsed extends TrackerQuestionEnd {
-  const TrackerQuestionLapsed({this.stage, this.deleted = false});
+  const TrackerQuestionLapsed({
+    this.stage,
+    this.deleted = false,
+    this.retitled = false,
+    this.replaced = false,
+  });
 
   final String? stage;
   final bool deleted;
+  final bool retitled;
+  final bool replaced;
 }
 
 final _questionEnd = RegExp(r'^question ([1-9][0-9]{0,8}) (.+)$');
@@ -190,6 +217,10 @@ final _lapsed = RegExp(r'^lapsed: stage (.+) accepted$');
     end = const TrackerQuestionLapsed();
   } else if (how == 'lapsed: deleted') {
     end = const TrackerQuestionLapsed(deleted: true);
+  } else if (how == 'lapsed: title changed') {
+    end = const TrackerQuestionLapsed(retitled: true);
+  } else if (how == 'lapsed: another title proposed') {
+    end = const TrackerQuestionLapsed(replaced: true);
   } else if (_lapsed.firstMatch(how) case final stage?) {
     end = TrackerQuestionLapsed(stage: stage[1]);
   } else {

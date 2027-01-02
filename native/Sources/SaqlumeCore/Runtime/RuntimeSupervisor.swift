@@ -29,8 +29,10 @@ actor RuntimeSupervisor {
     /// Without a count of that, a warning that never arrived leaves no trace at all.
     func droppedUnderPressure() -> Int { droppedCount }
 
-    func accept(sample: HostSample, ruleInput: RuleInput?) {
-        guard isAccepting else { return }
+    /// False once the helper stops: nothing is judged any more.
+    @discardableResult
+    func accept(sample: HostSample, ruleInput: RuleInput?) -> Bool {
+        guard isAccepting else { return false }
         latestHostSample = sample
         droppedCount += Self.appendNewest(
             sample,
@@ -44,6 +46,7 @@ actor RuntimeSupervisor {
                 capacity: capacities.rules
             )
         }
+        return true
     }
 
     func stopAccepting() {

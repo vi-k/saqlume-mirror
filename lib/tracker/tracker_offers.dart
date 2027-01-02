@@ -417,6 +417,9 @@ String trackerRefusalSaid(
 }) => switch (error) {
   // The frames of a comment's remarks, its tab gone as they were drawn.
   MarkRefusal.tooLarge when words != null => words.trackerImageTooLarge,
+  MarkRefusal.pictures when words != null => words.trackerTooManyPictures(
+    trackerMostPictures,
+  ),
   MarkRefusal() when words != null => words.pictureUnwritten,
   HelperProtocolException(code: 'tracker_offers_open') when words != null =>
     words.trackerOffersOpenRefused,
@@ -712,6 +715,9 @@ const trackerRoutineRefusals = {
   'routine_rule_unreadable',
   'routine_rule_unknown_day',
   'routine_rule_bad_month_day',
+  'routine_rule_no_event',
+  'routine_rule_unknown_event',
+  'routine_rule_bad_moment',
   'routine_rule_no_zone',
   'routine_rule_unknown_zone',
   'routine_limit_out_of_range',

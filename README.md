@@ -36,7 +36,8 @@ This describes version `0.6.0`.
   through their stages, and the decisions wait for you at the gates.
 - **Shows the changes.** The files, git and what a session or a task changed;
   you can leave the agent a comment on a line.
-- **Runs routines.** A command or an agent goes on a schedule or by hand.
+- **Runs routines.** A command or an agent goes on a schedule, on an event or
+  by hand.
 - **Keeps the computer awake** while agents work, and with the lid closed too,
   if you turn that on.
 - **Looks after the machine.** Heavy runs wait in a queue, charts show the
@@ -324,6 +325,9 @@ into an epic or out of one, or into a release or out of one, `set_type` sets a
 task's kind, `set_fields` the values of its fields (**A type's fields**,
 below), `set_request` corrects the request of a task or an epic, with a note in
 its conversation of who changed it, why and which words went and came,
+`set_title` proposes a new title for a task or an epic that came to mean
+something else (**Rename** under it gives the title at once; in auto mode, or on
+your words, the agent changes it itself), with a note of the same kind,
 `put_file` puts a design, plan or report into a task's folder, `start_review`
 has the app review a design or a round of review (**Limits of a stage**,
 below), `post_review` says why the session decides a finding otherwise than the
@@ -456,15 +460,16 @@ Deferred block, one of an epic in the epic's section, no session works on it,
 and its epic does not close while it is there. **OPEN** in its card, or **Into
 the plan** under the pill of its state atop its tab, puts it back in the plan.
 
-A session defers a task and puts it back too, and **Deferred tasks** in
-Settings says how. **The session itself**, the default: when it sees fit, and
-the reason stays in the task's conversation. **On your word**: when you name
-the task by its number in the session's console, in your own words, or answer
-the question it asked you about the task; your words stay in the conversation.
-**On an exact command**: when you type `#12 defer` or `#12 back into the plan`
-in the console, with no other words. A task another running session works on is
-not deferred by this one, and your own buttons always work. Only your press
-changes the setting; a session can ask for the change.
+A session defers a task, puts it back and lifts its wait on other tasks too,
+and **Deferred and waiting tasks** in Settings says how. **The session
+itself**, the default: when it sees fit, and the reason stays in the task's
+conversation. **On your word**: when you name the task by its number in the
+session's console, in your own words, or answer the question it asked you about
+the task; your words stay in the conversation. **On an exact command**: when
+you type `#12 defer`, `#12 back into the plan` or `#12 lift the wait` in the
+console, with no other words. A task another running session works on is not
+deferred by this one, and your own buttons always work. Only your press changes
+the setting; a session can ask for the change.
 
 A session adds a task already deferred, or one in another project's tracker,
 only on your words to it, which it quotes: the task's conversation opens with
@@ -546,7 +551,8 @@ opens the first. Once the last of them closes or is removed, it is open again
 on its stage: the epic's lead hears of it, and with no lead to hear it the task
 stands in In Progress as **MAY GO ON** until a session takes it or you open its
 tab. **Lift the wait** in its card opens it sooner, and **Waits on…** there
-changes what it waits on.
+changes what it waits on. A session lifts the wait too, as **Deferred and
+waiting tasks** in Settings lets it.
 
 **Five blocks.** The Tracker tab of a project with a tracker holds five blocks,
 in this order and each moved and folded as any other. In a project with no
@@ -1268,56 +1274,57 @@ you write in a task's or an epic's conversation reaches the session that works
 on it: typed into its console when the window shows it, otherwise as a note the
 session gets before its next command.
 
-**Routines.** A routine is a task saqlume runs on a schedule or by hand: a look
-at the mail for new issues every half hour, the models run every night, a check
-of the release tomorrow at nine, the app started in a terminal. It has no
-number: its address is its key, `@check-mail`, small Latin letters, digits and
-dashes, which names its folder, `.saqlume/routines/check-mail/`. A project
-needs no tracker for it: with neither, the **Routines** tab offers **New
-routine**. A key written so in a task's feed or a conversation is a link to its
-tab. They stand in the **Routines** tab of the right panel, a block for each
-kind: **By Hand**, **One-Time** and **Periodic**, and those closed in
-**Archive**. The **+** of a block makes a routine of its kind, with its key,
-filled from the title until you type your own, when it runs, what it runs and
-its limit, each picked from what the form offers; a press in its tab changes
-all but the key later. A key another routine has, open or closed, is taken. A
-periodic one runs every so many minutes, hours or days, the next run counted
-from the end of the last and at least 5 minutes after it; at a time of day on
-the days of the week you mark; once a month, on the day you pick, at a time of
-day. One of one run runs on the date and at the time you pick, which is to be
-ahead. A month without that day has its run on its last day, so the 31st is the
-last day of every month. A routine of one run that found nothing is done and
-goes into the archive; one that found something, met its condition or failed
-stops and waits for you, and **New time** in its tab gives it another run. A
-time a run asks for never moves a routine of one run: it is said in the run's
-line, for you to see. A time of day is in the time zone the Mac had when the
-task was given one. With **Only when you're away from the Mac** ticked under
-**When**, a run that comes due waits until you are away (**While you are
+**Routines.** A routine is a task saqlume runs on a schedule, on an event or by
+hand: a look at the mail for new issues every half hour, the models run every
+night, a check of the release tomorrow at nine, the app started in a terminal.
+It has no number: its address is its key, `@check-mail`, small Latin letters,
+digits and dashes, which names its folder, `.saqlume/routines/check-mail/`. A
+project needs no tracker for it: with neither, the **Routines** tab offers
+**New routine**. A key written so in a task's feed or a conversation is a link
+to its tab. They stand in the **Routines** tab of the right panel, a block for
+each kind: **By Hand**, **One-Time**, **Periodic** and **On Events**, and those
+closed in **Archive**. The **+** of a block makes a routine of its kind, with
+its key, filled from the title until you type your own, when it runs, what it
+runs and its limit, each picked from what the form offers; a press in its tab
+changes all but the key later. A key another routine has, open or closed, is
+taken. A periodic one runs every so many minutes, hours or days, the next run
+counted from the end of the last and at least 5 minutes after it; at a time of
+day on the days of the week you mark; once a month, on the day you pick, at a
+time of day. One of one run runs on the date and at the time you pick, which is
+to be ahead. A month without that day has its run on its last day, so the 31st
+is the last day of every month. A routine of one run that found nothing is done
+and goes into the archive; one that found something, met its condition or
+failed stops and waits for you, and **New time** in its tab gives it another
+run. A time a run asks for never moves a routine of one run: it is said in the
+run's line, for you to see. A time of day is in the time zone the Mac had when
+the task was given one. With **Only when you're away from the Mac** ticked
+under **When**, a run that comes due waits until you are away (**While you are
 away**, below). It runs a command, typed or a file picked with **Choose
 file…**, an agent's session with the agent, login and model you pick, or a
 command and then, when it ends with `found` (below), a session with what it
 found. A run longer than its limit, 2 hours unless you pick another, is stopped
 and fails; a session's time waiting for you does not count. A block lists each
 routine with its sign, a person for one run by hand, two arrows in a circle for
-one that repeats and an alarm clock for one of one run, its key and its rule on
-one line, the key first, its next run, its last run, **not run yet** for one of
-one run that has not run, and a pill: **RUNNING**, **RUN PAUSED**, **WAITING
-FOR YOU**, **AWAITING IDLE**, **PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or
-**OVERDUE**. The routines whose pill says **PAUSED** stand last, under **Paused
-· N**, folded until you press it; one paused while its run goes keeps its place
-and the run's pill until the run ends. ▶ on the row of one that repeats or is
-run by hand runs it now. In another tab, or among the Agents, a block goes by
-its whole name, **Periodic Routines** or **Routine Archive**, and the tasks'
-**Archive** is **Task Archive** outside Tracker. A task's tab holds the rule,
-what it runs, the limit and the next run, which a press moves once, with a
-reason, while no run goes; **Run now**, **Pause** and **Resume** for the
-schedule, **Pause the run** and **Go on** for the run itself, and **Close** as
-done or dropped. **Runs** above the conversation lists the latest runs, each
-with when, how long, its end and its report; a press opens the run's log, or
-the console of its session while it lives. A closed routine goes into the
-routines' own archive, `.saqlume/routines/archive.jsonl`, and its tab keeps the
-same list, read only, with **Reopen**; a run whose log is no longer kept says
-**log deleted**. saqlume's helper keeps the schedule, so commands run while the
+one that repeats, an alarm clock for one of one run and a bolt for one on
+events, its key and its rule on one line, the key first, its next run, its last
+run, **not run yet** for one of one run that has not run, and a pill:
+**RUNNING**, **RUN PAUSED**, **WAITING FOR YOU**, **AWAITING IDLE**,
+**PAUSED**, **CONDITION MET**, **NEEDS ALLOW** or **OVERDUE**. The routines
+whose pill says **PAUSED** stand last, under **Paused · N**, folded until you
+press it; one paused while its run goes keeps its place and the run's pill
+until the run ends. ▶ on the row of one that repeats or is run by hand runs it
+now. In another tab, or among the Agents, a block goes by its whole name,
+**Periodic Routines** or **Routine Archive**, and the tasks' **Archive** is
+**Task Archive** outside Tracker. A task's tab holds the rule, what it runs,
+the limit and the next run, which a press moves once, with a reason, while no
+run goes; **Run now**, **Pause** and **Resume** for the schedule, **Pause the
+run** and **Go on** for the run itself, and **Close** as done or dropped.
+**Runs** above the conversation lists the latest runs, each with when, how
+long, its end and its report; a press opens the run's log, or the console of
+its session while it lives. A closed routine goes into the routines' own
+archive, `.saqlume/routines/archive.jsonl`, and its tab keeps the same list,
+read only, with **Reopen**; a run whose log is no longer kept says **log
+deleted**. saqlume's helper keeps the schedule, so commands run while the
 window is closed, and a session waits until the window is open and the Mac has
 been awake for a minute: a Mac with its lid shut wakes for moments, too short
 for a session. **Run now** waits for no such minute. Runs missed while the Mac
@@ -1346,6 +1353,22 @@ of your shell's files are not there: read the file in the command itself,
 `. ~/.nvm/nvm.sh; nvm use`, or put it in a script. A command moved from the
 background to a terminal by a session waits for your **Allow**.
 
+**On events.** A routine on events has no schedule: it runs when one of the
+incidents saqlume watches for begins, gets worse or ends, as the disk filling
+up, Low Power Mode, a battery running down, a login near its limit or the
+network gone. Under **When** you pick **On an event**, the event and its
+moments, and **Another event** adds one more. It hears what happens while it is
+open: what came while it was paused or waited for **Allow** it is never told.
+Runs are apart by at least as much as **Between runs** says, 5 minutes unless
+changed; what happens meanwhile waits, and the next run gets all of it. A run
+that failed is tried once more, and its events with it. When ten runs in a row
+each began on something that happened during the run before it or within five
+minutes after, the routine is paused and waits for you: its runs were setting
+each other off. A row says which of its events will not come as things stand,
+because their alert is off, monitoring is off or this Mac has no such thing. A
+disk so full that the run's beginning cannot be written holds the run back: the
+row says so, and it starts once there is room.
+
 A command in the background runs in the project's folder through your shell,
 with the PATH your terminal has. The helper runs it, so macOS gives it neither
 the local network nor your Documents, Desktop and Downloads folders: for those,
@@ -1355,14 +1378,18 @@ run until **Allow** in its tab. The command gets `SAQLUME_ROUTINE_KEY`, the
 routine's key, `SAQLUME_ROUTINE_RUN`, the run's id, `check-mail-12`,
 `SAQLUME_ROUTINE_STATE`, the path of a copy of `state.json`, not there until
 the first is written, which it may rewrite with JSON of up to 64 KiB, kept even
-when the command fails, and `SAQLUME_ROUTINE_RESULT`, the path of its result
-file. A nonzero exit or a signal is a failure, and zero without a result file
-is nothing new. The result file holds lines of `key: value`:
-`outcome: nothing`, `found` or `stopped`, the last when the condition is met
-and the runs stop; `report:` one line; `next:` a time with its zone, as
-`2027-01-02T09:00:00+05:00`, from a minute to 90 days ahead, and `reason:` why,
-to move the next run once. Any other key or value fails the run as
-`bad result`. The report is the file's, or else the last line the command
+when the command fails, `SAQLUME_ROUTINE_RESULT`, the path of its result file,
+and `SAQLUME_ROUTINE_EVENTS`, the path of a JSON file with what the run was
+told of, `{"events": […], "dropped": 0}`, each event with its `kind`, `moment`,
+`at` and `data`, and `over` when the incident has ended since. A run told of
+something also gets the last of it as `SAQLUME_ROUTINE_EVENT`,
+`low_power_mode:ended`. A nonzero exit or a signal is a failure, and zero
+without a result file is nothing new. The result file holds lines of
+`key: value`: `outcome: nothing`, `found` or `stopped`, the last when the
+condition is met and the runs stop; `report:` one line; `next:` a time with its
+zone, as `2027-01-02T09:00:00+05:00`, from a minute to 90 days ahead, and
+`reason:` why, to move the next run once. Any other key or value fails the run
+as `bad result`. The report is the file's, or else the last line the command
 printed.
 
 A session gets the run in its prompt, takes it with `take_task` and ends it

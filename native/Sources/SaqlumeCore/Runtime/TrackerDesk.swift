@@ -572,6 +572,10 @@ enum TrackerChange: Equatable, Sendable {
     /// session holds; `expecting` is the holder the caller saw, as for
     /// `agentStatus`. The same request again writes nothing.
     case agentEditRequest(number: Int, by: TrackerAgent, text: String, reason: String, expecting: TrackerHeld?)
+    /// `set_title` of a session (task 669): live task or epic `number` takes
+    /// the title of `wish`, or the owner gets it proposed
+    /// (`agentSetTitle`); held as for `agentEditRequest`.
+    case agentTitle(number: Int, by: TrackerAgent, wish: TrackerTitleWish, expecting: TrackerHeld?)
     /// Puts a file into the item's folder; the name it got is the last of the
     /// header's `agent_files`, and the feed gets the note `file <name> by
     /// <session>`, which the window draws as the picture or a link: a session
@@ -823,7 +827,8 @@ extension TrackerChange {
             from == nil ? "Add task by a session: \(title)" : "Add task by a session of another project: \(title)"
         case let .agentAddRoutine(title, _, _, _, _, _, _, _): "Add routine by a session: \(title)"
         case let .agentPlan(number, _, move, _, _):
-            "#\(number) \(move == .back ? "back into the plan" : "deferred") by a session"
+            "#\(number) "
+                + (move == .putOff ? "deferred" : move == .lift ? "waits no more" : "back into the plan") + " by a session"
         case let .agentOffer(number, _, title, _, _, _, _, _, _, _): "Offer on #\(number) by a session: \(title)"
         case let .agentReview(number, _, review, _, _):
             review.noRound != nil
@@ -841,6 +846,7 @@ extension TrackerChange {
         case let .agentAddEpic(title, _, _, _): "Add epic by a session: \(title)"
         case let .agentPlace(number, _, _, _): "Move #\(number) by a session"
         case let .agentEditRequest(number, _, _, _, _): "Edit the request of #\(number) by a session"
+        case let .agentTitle(number, _, _, _): "The title of #\(number) by a session"
         case let .putFile(number, _, name, _, _): "File \(name) on #\(number)"
         case let .copyWorkflow(_, extends, _, _):
             extends ? "Extend the workflow in the project" : "Copy the workflow into the project"
@@ -1094,8 +1100,9 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     /// deferred, or no longer: it is `status` (task 187).
     case notDeferred(Int, TrackerStatus)
     /// The task waits on these tasks: no session takes or moves it until
-    /// they close or the owner lifts the wait (task 135).
-    case waiting(Int, [Int])
+    /// they close or the wait is lifted, by the owner or by a session as
+    /// the owner's setting lets it (tasks 135 and 668).
+    case waiting(Int, [Int], TrackerDeferPolicy? = nil)
     /// A wait the desk does not set: the reason is the desk's own sentence,
     /// with numbers only (task 135). `tracker_bad_wait`.
     case badWait(Int, String)
@@ -1166,6 +1173,14 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
     case noFinding(Int, Int)
     /// A question on the bar: the owner alone answers it, by its options.
     case barQuestion(Int, Int)
+    /// The title of item `Int` is another than the one a session replaces:
+    /// the one now (task 669).
+    case titleChanged(Int, String)
+    /// A session closes question (the second) of item (the first), a proposal
+    /// of a title, with the owner's words instead of renaming (task 669).
+    case titleQuestion(Int, Int)
+    /// A title of item `Int` on words the owner did not say (task 669).
+    case titleWord(Int)
     /// `no_round` on stage `String` of task `Int`, which had no review yet
     /// (task 269).
     case reviewFirst(Int, String)
@@ -1453,6 +1468,8 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .findingsUnoffered: "tracker_findings_unoffered"
         case .noFinding: "tracker_no_finding"
         case .barQuestion: "tracker_bar_question"
+        case .titleChanged: "tracker_title_changed"
+        case .titleQuestion: "tracker_title_question"
         case .reviewFirst: "tracker_review_first"
         case .badReview: "tracker_bad_review"
         case .stageOutcome: "tracker_stage_outcome"
@@ -1511,7 +1528,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .commentAnswerUnsaid: "tracker_comment_answer_unsaid"
         case .tooManyLineComments: "tracker_too_many_comments"
         case .packetKept: "tracker_packet_kept"
-        case .ownerWord, .ownerAnswer, .planWord, .offerWord: "tracker_owner_word"
+        case .ownerWord, .ownerAnswer, .planWord, .offerWord, .titleWord: "tracker_owner_word"
         case .offerTaskMissing: "tracker_no_such_item"
         case .offerElsewhere: "tracker_offer_elsewhere"
         case .notDeferred: "tracker_not_deferred"
@@ -1664,6 +1681,16 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case .badRoutine("routine_rule_bad_month_day"):
             return "The day of the month is one whole number from 1 to 31, as in at 09:00 monthly 15. In a month without "
                 + "that day it runs on the month's last one; two days of a month are two routines."
+        case .badRoutine("routine_rule_unknown_event"):
+            return "No such event. A rule on events names one or several of: "
+                + RoutineEventKind.all.map { "\($0.name):\($0.moments.map(\.rawValue).joined(separator: ","))" }
+                .joined(separator: " ")
+                + ", as in on low_disk_space:began,ended apart 1h."
+        case .badRoutine("routine_rule_bad_moment"):
+            return "The event has no such moment, or none is said: most begin and end (began, ended), some get worse "
+                + "between (worse), and a few only happen (happened), as in on low_power_mode:began,ended."
+        case .badRoutine("routine_rule_no_event"):
+            return "A rule on events names at least one, as in on low_power_mode:began,ended."
         case let .routineTooOften(least):
             return "Runs of a routine are at least \(least / 60) minutes apart (the setting routines.min_interval)."
         case let .badRoutine(code):
@@ -1786,18 +1813,19 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .deferredAlready(number):
             return "Task \(number) is deferred already: nothing changed."
         case let .notDeferred(number, status):
-            return "Task \(number) is not deferred: it is \(status.rawValue). Nothing to put back into the plan."
+            return "Task \(number) is not deferred and waits on no task: it is \(status.rawValue). Nothing to put back "
+                + "into the plan and no wait to lift."
         case let .planWord(number, move, policy, why):
-            return "Task \(number) \(move == .back ? "stays deferred" : "is not deferred"): \(why) "
-                + policy.asked + " Without such words ask the owner, or they "
-                + (move == .back ? "put it back with Into the plan" : "defer it") + " in the window."
+            return "Task \(number) \(move.refused): \(why) " + policy.asked
+                + " Without such words ask the owner, or they \(move.button) in the window."
         case let .planReason(number, move):
-            return "Task \(number) \(move == .back ? "stays deferred" : "is not deferred"): say why in reason, one line. "
+            return "Task \(number) \(move.refused): say why in reason, one line. "
                 + TrackerDeferPolicy.itself.asked
-        case let .waiting(number, waits):
+        case let .waiting(number, waits, policy):
             return "Task \(number) waits on \(Self.numbers(waits)): it opens again by itself once "
-                + "\(waits.count == 1 ? "that task closes" : "they all close"), or when the owner "
-                + "lifts the wait. Leave it until then."
+                + "\(waits.count == 1 ? "that task closes" : "they all close"). When there is nothing left to wait "
+                + "for, the owner lifts the wait, or you with set_task status open. "
+                + (policy?.asked ?? "On what you may: deferring in the answer of describe_tracker.")
         case let .badWait(number, reason):
             return "Task \(number) cannot wait on that: \(reason). Name tasks of this tracker that are "
                 + "not closed, other than the task itself."
@@ -1805,7 +1833,7 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
             return "Task \(number) cannot wait on #\(other): #\(other) waits on task \(number) already, "
                 + "directly or through other tasks, and neither would ever open."
         case let .waitingStatus(number):
-            return "Task \(number) waits on other tasks: the owner lifts the wait (open), defers it or "
+            return "Task \(number) waits on other tasks: its wait is lifted (open), or the owner defers it or "
                 + "closes it (done or dropped), nothing else."
         case let .afterElsewhere(after, epic):
             return "Task \(after) is not "
@@ -1930,6 +1958,16 @@ enum TrackerRefusal: Error, Equatable, HelperRouteFailure {
         case let .barQuestion(number, question):
             return "Question \(question) of task \(number) is on what is a defect: the owner alone answers it, by one of its "
                 + "options in the window. Their answer corrects the result itself."
+        case let .titleChanged(number, now):
+            return "#\(number) is called «\(now)» now: the title you replace is gone, and the owner may have changed "
+                + "it. Nothing was written. Leave it, or, if it says the wrong thing still, call set_title with that "
+                + "title in from."
+        case let .titleQuestion(number, question):
+            return "Question \(question) of #\(number) proposes a title: on the owner's words call set_title with "
+                + "quote, which renames and closes it; set_question only takes it back with withdraw."
+        case let .titleWord(number):
+            return "The owner said no such words about the title of #\(number), in your console, its feed or its "
+                + "epic's. Quote them as they wrote them, or leave quote out: the title then goes to the owner to accept."
         case let .reviewFirst(number, stage):
             return "Stage \(stage) of task \(number) had no round yet, or none since the owner returned the task: "
                 + "no_round skips a round only after one. Call start_review."
@@ -2532,6 +2570,8 @@ actor TrackerDesk {
     /// The last change wrote something: false when it found nothing to
     /// write (`perform`).
     private(set) var lastWrote = false
+    /// Whether the last change named documents of a gate (`nameGateFiles`).
+    var lastNamedGateFiles = false
     /// The brief the last change gave a reviewer or a judge (task 388), a new
     /// one or the last again; nil after any other change.
     var lastBrief: TrackerBriefIssued?
@@ -2554,6 +2594,9 @@ actor TrackerDesk {
     /// The change under way committed after it made an item (an archive's
     /// snapshot): what it made may be in the history, and stays.
     private var changeCommitted = false
+    /// The change git refused to commit is on the disk all the same, for the
+    /// next one to commit.
+    private var changeStands = false
 
     /// Whether a live session holds what a header's `session` names: the
     /// daemon's word, for the desk sees no processes. An event for a holder
@@ -2764,12 +2807,25 @@ actor TrackerDesk {
         self.hooks = hooks
     }
 
+    /// Makes [change] of routine [key], the helper's own. One git would not
+    /// commit is made all the same: it is on the disk, and the next one
+    /// commits it. Refused, a run whose begin it is would be taken for none,
+    /// and found in the header by nobody (task 383).
+    func applyRoutine(_ key: RoutineKey, _ change: RoutineChange) throws {
+        do {
+            _ = try apply(.routine(key: key, change: change))
+        } catch {
+            guard changeStands else { throw error }
+        }
+    }
+
     func apply(_ change: TrackerChange) throws -> TrackerIndex {
         guard !stopped else { throw LiveHelperDaemonError.stageUnavailable }
         lastArchived = nil
         lastEvents = []
         lastMade = nil
         lastWrote = false
+        lastNamedGateFiles = false
         lastBrief = nil
         madeHome = nil
         madeFolders = []
@@ -2778,6 +2834,7 @@ actor TrackerDesk {
         retyped = 0
         decisionWritten = false
         changeCommitted = false
+        changeStands = false
         rescan()
         try prepare()
         // Every change goes into the history, so none goes without one.
@@ -2871,6 +2928,7 @@ actor TrackerDesk {
                     unsaved = unsaved ?? Self.skippedNumbers
                 } else {
                     unsaved = message
+                    changeStands = true
                 }
                 // The change stays on the disk and the next preparation
                 // commits it: it stands, and so do its events.
@@ -3561,6 +3619,8 @@ actor TrackerDesk {
             return try agentPlace(number: number, epic: epic, after: after, by: by)
         case let .agentEditRequest(number, by, text, reason, expecting):
             return try agentEditRequest(number: number, by: by, text: text, reason: reason, expecting: expecting)
+        case let .agentTitle(number, by, wish, expecting):
+            return try agentSetTitle(number: number, by: by, wish: wish, expecting: expecting)
         case let .putFile(number, by, name, source, fromAnotherProject):
             try putFile(number: number, by: by, name: name, source: source, fromAnotherProject: fromAnotherProject)
             return true
@@ -3933,14 +3993,19 @@ actor TrackerDesk {
         let item = try item(number)
         let (file, text, doc) = try readHeader(of: item)
         var out = text
+        var lapsed: [TrackerNote] = []
         if let title {
             var changed = doc
             changed.set("title", title)
+            // A title a session proposed for the old one is none for this
+            // (task 669).
+            if title != doc.value("title") { lapsed = Self.lapseTitles(&changed, .retitled) }
             out = TrackerFormat.replacingHeader(in: out, with: changed)
         }
         if let body, let replaced = TrackerFormat.replacingBody(in: out, with: body) {
             out = replaced
         }
+        for note in lapsed { out = TrackerFormat.appending(entry(note: note), to: out) }
         guard out != text else { return false }
         try commit(out, file: file, folder: item.folder)
         return true
@@ -3960,8 +4025,8 @@ actor TrackerDesk {
     /// its answer; [closer]'s `said`, the owner's entry that accepted, or
     /// nil for their Accept.
     ///
-    /// [plan] is the session that defers the task or puts it back into the
-    /// plan, and why (`agentPlan`).
+    /// [plan] is the session that defers the task, puts it back into the
+    /// plan or lifts its wait, and why (`agentPlan`).
     func setStatus(
         number: Int, status: TrackerStatus, seen: [Int]?, workflow: TrackerWorkflowChoice?,
         plan: (by: TrackerAgent, why: TrackerPlanWhy)? = nil, closer: (by: TrackerAgent, said: String?)? = nil
@@ -4021,7 +4086,7 @@ actor TrackerDesk {
             changed.header.removeAll { $0.key == "woke" }
             if doc.status == .waiting {
                 changed.setWaits([])
-                if status == .open { notes.append(.waitLifted) }
+                if status == .open { notes.append(plan.map { .waitLiftedBy($0.by.name, $0.why) } ?? .waitLifted) }
             }
         }
         // The owner closes it without an answer: the questions were the
@@ -4130,7 +4195,9 @@ actor TrackerDesk {
             }
             let moved = status == .deferred
                 ? "deferred \(Self.label(item, doc))\(why)"
-                : "put \(Self.label(item, doc)) back in the plan\(why)"
+                : doc.status == .waiting
+                    ? "lifted the wait of \(Self.label(item, doc))\(why)"
+                    : "put \(Self.label(item, doc)) back in the plan\(why)"
             let end = moved.last.map { ".!?…".contains($0) } == true ? " " : ". "
             events.append(
                 event(
@@ -4208,10 +4275,13 @@ actor TrackerDesk {
 
     /// The header of a task set to wait on [list]: nobody holds it, a wait
     /// for the owner and an acceptance go, the stage stays.
-    private static func waiting(_ doc: TrackerDocument, on list: [Int]) -> TrackerDocument {
+    private func waiting(_ doc: TrackerDocument, on list: [Int]) -> TrackerDocument {
         var changed = doc
         changed.set("status", TrackerStatus.waiting.rawValue)
         changed.setWaits(list)
+        // The moment the owner's words that lift it are read against, which
+        // no deleted note moves (task 668).
+        changed.set("waits_at", TrackerFormat.preciseStamp(clock(), zone: writingZone))
         // Let go of: the holder joins `held_before` (task 182).
         changed.letGoOfHolder()
         changed.header.removeAll { ["at_gate", "woke"].contains($0.key) }
@@ -4266,7 +4336,7 @@ actor TrackerDesk {
         let list = try waitList(number, waits)
         let out = TrackerFormat.appending(
             entry(note: .waits(on: list, by: by.name, said: said)),
-            to: TrackerFormat.replacingHeader(in: text, with: Self.waiting(doc, on: list)))
+            to: TrackerFormat.replacingHeader(in: text, with: waiting(doc, on: list)))
         try commit(out, file: file, folder: item.folder)
     }
 
@@ -4279,7 +4349,7 @@ actor TrackerDesk {
         let list = try waitList(number, waits)
         let out = TrackerFormat.appending(
             entry(note: .waits(on: list, by: nil)),
-            to: TrackerFormat.replacingHeader(in: text, with: Self.waiting(doc, on: list)))
+            to: TrackerFormat.replacingHeader(in: text, with: waiting(doc, on: list)))
         try commit(out, file: file, folder: item.folder)
     }
 
@@ -6478,14 +6548,15 @@ actor TrackerDesk {
     /// Whether [entry] is a step of a task that the owner's words may ask
     /// for: taking it, a stage entered, accepted, skipped or returned to, a
     /// gate passed, a handing over withdrawn, closing, dropping, deferring,
-    /// putting it back in the plan or reopening it (task 164).
+    /// putting it back in the plan or reopening it (task 164), setting it to
+    /// wait on others (task 668).
     static func isStepOfTheTask(_ entry: TrackerEntry) -> Bool {
         guard entry.author == "note" else { return false }
         let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let steps = [
             "taken by ", "stage ", "gate ", "returned to stage ", "review withdrawn by ",
             "review withdrawn for rework by ", "done by ", "closed ", "dropped by ", "deferred by ",
-            "put back in the plan ", "reopened by ",
+            "put back in the plan ", "reopened by ", waitsNote,
         ]
         // A handing over the owner's answer made stale ends the wait as a
         // withdrawal does (task 435).
@@ -7795,7 +7866,13 @@ actor TrackerDesk {
         }
         let started = starts.flatMap { start in (stepped ?? -1) < start ? start : nil }
         guard let since = started ?? bare ?? starts else { return answer }
-        let floor = Self.ownersSince(gate.flatMap { gate in unchecked.flatMap { $0.stage == gate ? $0.fix : nil } })
+        // An acceptance from before the task was set to wait on others is of
+        // work the owner is shown again after it: the stop stays, the
+        // acceptance does not (the codex review of task 668's design,
+        // finding 2).
+        let floor = max(
+            Self.ownersSince(gate.flatMap { gate in unchecked.flatMap { $0.stage == gate ? $0.fix : nil } }),
+            notes.last { text($0).hasPrefix(Self.waitsNote) } ?? -1)
         answer = try readStopAnswer(by, task: task, doc: doc, after: since, gate: gate, cycle: cycle)
         if answer.accepted != nil, floor > since {
             answer.accepted = try readStopAnswer(
@@ -8576,7 +8653,7 @@ actor TrackerDesk {
     }
 
     /// The mode [item] works in: a task of an epic works in the epic's.
-    private func mode(of item: TrackerItem, _ doc: TrackerDocument) -> TrackerMode {
+    func mode(of item: TrackerItem, _ doc: TrackerDocument) -> TrackerMode {
         epicDoc(of: item)?.mode ?? doc.mode
     }
 
