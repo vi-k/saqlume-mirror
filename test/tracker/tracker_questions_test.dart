@@ -887,6 +887,18 @@ void main() {
       });
     });
 
+    // A session may bear the app's name (the review of task 669, finding 7).
+    testWidgets('a title proposed by a session named Saqlume has its field', (
+      tester,
+    ) async {
+      await pumpTab(
+        tester,
+        notes: [_retitle.replaceFirst('claude app', 'Saqlume')],
+      );
+      expect(_key('tracker-question-4-own'), findsOneWidget);
+      expect(_key('tracker-question-4-by-button'), findsNothing);
+    });
+
     testWidgets('an empty field sends nothing', (tester) async {
       await pumpTab(tester);
       await tester.tap(field());

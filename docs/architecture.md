@@ -8176,8 +8176,10 @@ entitlements должны быть минимальными. Публичный 
     ничего не пишет; задача 155, запись
     `docs/records/2026-12-06-edit-request-design.md`), `set_title` (название
     живой задачи или эпика, `{task | epic, from, title, reason, quote?}`, ответ
-    `tracker_title_set` с `title`, `changed` и у предложения `question`; право
-    то же, что у `set_request`. С `quote`, которая стоит в словах владельца,
+    `tracker_title_set` с `title` (нынешнее), `changed` (сменилось ли оно)
+    и у предложения `question` и `proposed_title`; право
+    то же, что у `set_request`. С `quote`, которая стоит в словах владельца
+    об этом предмете (`titleWords`: строка о другой задаче не в счёт),
     и в режиме `auto` меняет сразу, иначе предлагает владельцу — выше, «Вопросы
     сессии»; `from` — название, которое сессия читала: в шапке другое —
     `tracker_title_changed`. В ленту идёт `note` `renamed by …` и под ней `- `

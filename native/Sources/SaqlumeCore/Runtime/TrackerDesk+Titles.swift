@@ -58,8 +58,7 @@ extension TrackerDesk {
         var changed = doc
         var notes: [TrackerNote]
         if let quote = wish.quote {
-            let said = wish.heard + ownersSaid(after: nil, in: item, doc) + epicsWords(to: item, naming: nil, after: nil)
-                + ownersWords(heardBy: by.holder, process: by.process)
+            let said = ownersSaid(after: nil, in: item, doc) + titleWords(to: item, by: by, heard: wish.heard)
             guard let quoted = Self.quoted(quote, in: said) else { throw TrackerRefusal.titleWord(number) }
             notes = Self.rename(&changed, retitle, .onWord(by: by.name, quote: quoted))
         } else if mode(of: item, doc) == .auto {
@@ -82,6 +81,26 @@ extension TrackerDesk {
         for note in notes { out = TrackerFormat.appending(entry(note: note), to: out) }
         try commit(out, file: file, folder: item.folder)
         return true
+    }
+
+    /// The owner's words said elsewhere than in [item]'s feed that may give it
+    /// a title, each with only the lines said to it: [heard] in the console
+    /// and its epic's feed, where a line naming no task may be said to it,
+    /// and the feeds of what else the session holds, where it is said to
+    /// that. «#2 call it Entry» names no other task (the review of task 669,
+    /// finding 1).
+    private func titleWords(to item: TrackerItem, by: TrackerAgent, heard: [String]) -> [String] {
+        let names = names()
+        func lines(_ said: [String], unnamed: Bool) -> [String] {
+            said.map { text in
+                Self.ownersLines(text, by: names).filter { $0.isSaid(to: item.number, unnamed: unnamed) }
+                    .map(\.text).joined(separator: "\n")
+            }
+        }
+        return lines(heard + epicsWords(to: item, naming: nil, after: nil), unnamed: true)
+            + lines(
+                ownersWords(heardBy: by.holder, process: by.process, except: [item.number, item.epic ?? item.number]),
+                unnamed: false)
     }
 
     /// The owner's press on proposal [offer] of [item]: its title becomes the
@@ -175,19 +194,22 @@ extension TrackerDesk {
 
     /// What a session is told when the item may have come to mean something
     /// else (`title_check`): after it rewrote the request, or handed over a
-    /// gate with its documents.
-    static func titleCheck(_ doc: TrackerDocument, isEpic: Bool, number: Int) -> String {
+    /// gate with its documents. [mode] is the one it works in, its epic's for
+    /// a task of one: in auto the title changes with no word of the owner's.
+    static func titleCheck(_ doc: TrackerDocument, isEpic: Bool, number: Int, mode: TrackerMode) -> String {
         let kind = isEpic ? "epic" : "task"
         var said = "The \(kind) is called «\(doc.value("title") ?? "")». "
         if let waiting = titleProposal(in: doc), let retitle = waiting.retitle {
             said += "The owner has «\(retitle.to)» proposed, question \(waiting.number), not answered yet. If that no "
-                + "longer says what the \(kind) is about either, propose another with set_title, which replaces it, or "
+                + "longer says what the \(kind) is about either, call set_title with another, which replaces it, or "
                 + "take it back with set_question and withdraw. If it fits, do nothing and do not mention it."
             return said
         }
         said += "If its meaning changed and that no longer says what it is about, call set_title {\(kind): \(number), "
-            + "from, title, reason}: the owner gets the new title to accept. If it fits, do nothing and do not "
-            + "mention it."
+            + "from, title, reason}: "
+            + (mode == .auto ? "the title changes at once" : "the owner gets the new title to accept")
+            + ". If it fits, do nothing and do not mention it. Without set_title among your tools, the session is "
+            + "older than it: say the title to the owner, who has /mcp to reconnect saqlume."
         if let declined = declinedTitle(in: doc) {
             said += " The owner kept the title when «\(declined)» was proposed: propose again only if the meaning "
                 + "changed since."

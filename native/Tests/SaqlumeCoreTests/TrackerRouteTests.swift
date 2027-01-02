@@ -6499,8 +6499,9 @@ final class TrackerRouteTests: XCTestCase {
         let asked = try await Self.ask(running, .setTitle, wish)
         XCTAssertEqual(asked.type, "tracker_title_set")
         XCTAssertEqual(asked.payload["title"], .string("Fix the login"))
-        XCTAssertEqual(asked.payload["changed"], .bool(true))
+        XCTAssertEqual(asked.payload["changed"], .bool(false), "the title waits for the owner")
         XCTAssertEqual(asked.payload["question"], .number(1))
+        XCTAssertEqual(asked.payload["proposed_title"], .string("Fix the sign-in"))
         let again = try await Self.ask(running, .setTitle, wish)
         XCTAssertEqual(again.payload["changed"], .bool(false))
         XCTAssertEqual(again.payload["question"], .number(1))
@@ -6600,6 +6601,9 @@ final class TrackerRouteTests: XCTestCase {
                 "files": .array([.string("requirements.md")]),
             ])
         XCTAssertTrue(handed.payload["title_check"]?.text?.contains("set_title {task: 1,") == true)
+        XCTAssertTrue(handed.payload["title_check"]?.text?.contains("the owner gets the new title to accept") == true)
+        // A session's list of tools is as old as its MCP server.
+        XCTAssertTrue(handed.payload["title_check"]?.text?.contains("Without set_title among your tools") == true)
 
         _ = try await Self.ask(
             running, .setTitle,
@@ -6636,7 +6640,10 @@ final class TrackerRouteTests: XCTestCase {
                 "task": .number(1), "stage": .string("design"), "outcome": .string("Written."),
                 "files": .array([.string("requirements.md")]),
             ])
-        XCTAssertNotNil(on.payload["title_check"])
+        // Nobody is asked in auto (the review of task 669, finding 6).
+        let check = try XCTUnwrap(on.payload["title_check"]?.text)
+        XCTAssertTrue(check.contains("the title changes at once"), check)
+        XCTAssertFalse(check.contains("accept"), check)
         await running.runtime.shutdown()
     }
 

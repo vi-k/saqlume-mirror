@@ -54,8 +54,9 @@ final class TrackerQuestion {
 
   /// Whether the app asked it of a class of cases the bar of findings is
   /// silent about (task 390): only an option answers it, and the answer
-  /// corrects the review's result. The helper takes no words for it.
-  bool get byButton => by == trackerAppName;
+  /// corrects the review's result. The helper takes no words for it. A title
+  /// is a session's to propose, whatever its name (task 669).
+  bool get byButton => by == trackerAppName && retitle == null;
 }
 
 /// The name the app writes under what it writes into a tracker itself: the

@@ -717,10 +717,11 @@ extension HtmlPageTests {
       CGContext(
         data: nil, width: 3, height: 2, bitsPerComponent: 8, bytesPerRow: 0, space: space,
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    // Named for its type: an older compiler reads the fractions as whole numbers.
+    let parts: [CGFloat] = [229.0 / 255, 72.0 / 255, 77.0 / 255, 1]
     let red = try XCTUnwrap(
-      CGColor(colorSpace: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), components: [
-        229 / 255, 72 / 255, 77 / 255, 1,
-      ]))
+      CGColor(
+        colorSpace: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), components: parts))
     context.setFillColor(CGColor(gray: 1, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: 3, height: 2))
     context.setFillColor(red)

@@ -4680,10 +4680,13 @@ actor TrackerDesk {
     /// feeds of the live items it holds or leads, written any time, without
     /// the quotes of others' words and the pictures, as `ownersWords` reads
     /// them. What a session adds a deferred task on (task 167). [process]
-    /// is the root of the caller's process, when known (`heldBy`).
-    func ownersWords(heardBy holder: String, process: ProcessIdentity? = nil) -> [String] {
+    /// is the root of the caller's process, when known (`heldBy`); the feeds
+    /// of items [except] are left out (task 669).
+    func ownersWords(heardBy holder: String, process: ProcessIdentity? = nil, except: Set<Int> = []) -> [String] {
         let caller = TrackerHeld(id: holder, process: process)
-        return current.items.filter { isHeld($0.held, by: caller) && $0.closed == nil }.flatMap { item -> [String] in
+        return current.items.filter {
+            isHeld($0.held, by: caller) && $0.closed == nil && !except.contains($0.number)
+        }.flatMap { item -> [String] in
             guard let doc = try? readHeader(of: item).doc else { return [] }
             // Their answer to a question is their word too (task 267).
             return doc.entries.indices.compactMap { Self.ownersWord(at: $0, of: doc) }

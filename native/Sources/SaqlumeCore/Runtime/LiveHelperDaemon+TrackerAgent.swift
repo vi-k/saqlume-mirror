@@ -949,7 +949,9 @@ extension LiveHelperDaemon {
     /// says what the item is about (task 669).
     private static func nameTitleCheck(of written: TrackerAgentWrite, in payload: inout [String: JSONValue]) {
         payload["title_check"] = .string(
-            TrackerDesk.titleCheck(written.doc, isEpic: written.item.isEpic, number: written.item.number))
+            TrackerDesk.titleCheck(
+                written.doc, isEpic: written.item.isEpic, number: written.item.number,
+                mode: workingMode(of: written.item, in: written.index)))
     }
 
     /// `set_title` (task 669): a live task or epic takes the title at once on
@@ -974,14 +976,18 @@ extension LiveHelperDaemon {
                     language: trackerLanguage()()),
                 expecting: held),
             number: number, place: place, by: agent)
+        let waiting = TrackerDesk.titleProposal(in: written.doc)
+        // A title proposed is not one changed: sessions read «changed: true»
+        // beside the old title as done (the trial of task 669).
         var payload: [String: JSONValue] = [
             "number": .number(Double(written.item.number)),
             "folder": .string(written.folder),
             "title": .string(written.item.title),
-            "changed": .bool(written.wrote),
+            "changed": .bool(written.wrote && waiting == nil),
         ]
-        if let waiting = TrackerDesk.titleProposal(in: written.doc) {
+        if let waiting {
             payload["question"] = .number(Double(waiting.number))
+            payload["proposed_title"] = waiting.retitle.map { .string($0.to) }
         }
         return HelperRouteResponse(type: "tracker_title_set", payload: payload)
     }

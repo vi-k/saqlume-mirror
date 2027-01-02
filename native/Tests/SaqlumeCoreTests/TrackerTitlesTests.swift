@@ -151,7 +151,7 @@ final class TrackerTitlesTests: XCTestCase {
         try await press(desk, number, .option(2))
         XCTAssertEqual(read(file).title, "Login")
         XCTAssertEqual(TrackerDesk.declinedTitle(in: read(file)), "Sign in")
-        XCTAssertTrue(TrackerDesk.titleCheck(read(file), isEpic: false, number: number).contains("«Sign in» was proposed"))
+        XCTAssertTrue(TrackerDesk.titleCheck(read(file), isEpic: false, number: number, mode: .interactive).contains("«Sign in» was proposed"))
     }
 
     func testAutoRenamesAtOnce() async throws {
@@ -228,6 +228,37 @@ final class TrackerTitlesTests: XCTestCase {
         XCTAssertEqual(read(file).title, "Sign in")
     }
 
+    /// A session that leads the epic or holds its other tasks hears them all,
+    /// and words said to one of them name no other (the review, finding 1).
+    func testWordsSaidToAnotherTaskOfTheSessionAreNoWordOnThisOne() async throws {
+        let desk = try await desk()
+        let lead = try await epic(desk)
+        try await rewrite(desk, lead.file, "title: Money\n", "title: Money\nsession: claude A\n")
+        let (number, file) = try await task(desk, epic: lead.number, Self.held)
+        let index = try await desk.apply(.addTask(epic: lead.number, title: "Doors", body: nil, after: nil))
+        let other = try XCTUnwrap(index.items.first { $0.title == "Doors" })
+        try await rewrite(desk, other.folder + "/task.md", "status: open\n", Self.held)
+
+        _ = try await desk.apply(
+            .comment(number: lead.number, text: "#\(other.number) call it Entry\n#\(number) go on", images: []))
+        _ = try await desk.apply(.comment(number: other.number, text: "no, call it Gate", images: []))
+        for (quote, heard) in [
+            ("call it Entry", []), ("call it Gate", []), ("call it Hall", ["#\(other.number) call it Hall"]),
+        ] {
+            let refused = await refusal {
+                try await self.title(desk, number, "Entry", quote: quote, heard: heard)
+            }
+            XCTAssertEqual(refused, .titleWord(number), quote)
+        }
+        XCTAssertEqual(read(file).title, "Login")
+
+        _ = try await desk.apply(.comment(number: other.number, text: "and #\(number) call it Sign in", images: []))
+        try await title(desk, number, quote: "call it Sign in")
+        XCTAssertEqual(read(file).title, "Sign in")
+        try await title(desk, number, "Entry", from: "Sign in", quote: "call it Entry", heard: ["call it Entry"])
+        XCTAssertEqual(read(file).title, "Entry")
+    }
+
     /// An answer in words closes the proposal and is the quote of the title
     /// it asks for; a press is no word of the owner's.
     func testAnAnswerInWordsIsQuoted() async throws {
@@ -298,7 +329,7 @@ final class TrackerTitlesTests: XCTestCase {
         let same = try await title(desk, number, "Login")
         XCTAssertFalse(same, "the title it has is no proposal")
         XCTAssertTrue(
-            TrackerDesk.titleCheck(read(file), isEpic: false, number: number).contains("«Entry» proposed, question 2"))
+            TrackerDesk.titleCheck(read(file), isEpic: false, number: number, mode: .interactive).contains("«Entry» proposed, question 2"))
     }
 
     // MARK: Who may

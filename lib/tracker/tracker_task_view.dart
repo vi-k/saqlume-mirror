@@ -2126,10 +2126,20 @@ class _TrackerTaskViewState extends State<TrackerTaskView> {
         _epicTab ??= _epicTabAtFirst(task);
         if (task.item.type == _pressedType) _pressedType = null;
         _refused = null;
-        _titleHeld = _fieldTitleOf(task.item);
+        // A field the owner types in keeps his words; one he only stands in
+        // takes the new title, or leaving it would send the old one back as
+        // his edit (the review of task 669, finding 3).
+        final untouched = _title.text.trim() == _titleHeld?.trim();
+        final title = _titleHeld = _fieldTitleOf(task.item);
         _folderHeld = trackerSlugOf(task.item.folder);
-        // A field the owner types in keeps his words.
-        if (!_titleFocus.hasFocus) _title.text = _titleHeld!;
+        if (!_titleFocus.hasFocus) {
+          _title.text = title;
+        } else if (untouched && _title.text != title) {
+          _title.value = TextEditingValue(
+            text: title,
+            selection: TextSelection.collapsed(offset: title.length),
+          );
+        }
         if (!_folderFocus.hasFocus && _folderSending == null) {
           _folder.text = _folderHeld;
         }

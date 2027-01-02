@@ -2991,6 +2991,33 @@ void main() {
       await leaveTab(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+    testWidgets('a title the owner only stands in takes the one a session '
+        'gave, and leaving it sends nothing', (tester) async {
+      Map<String, Object?> titled(String title) => {..._item(), 'title': title};
+      await pumpTab(
+        tester,
+        list: _list(items: [titled('Login')]),
+        answer: {...task(), 'item': titled('Login')},
+      );
+      await tester.tap(_key('tracker-task-title'));
+      await tester.pump();
+      helper
+        ..reply('tracker_list', _list(revision: 2, items: [titled('Sign in')]))
+        ..reply('tracker_task', {...task(), 'item': titled('Sign in')});
+      await tester.runAsync(() async {
+        helper.publish(_snapshot(2));
+        await pumpEventQueue();
+      });
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(fieldText(tester, 'tracker-task-title'), 'Sign in');
+
+      FocusManager.instance.primaryFocus!.unfocus();
+      await tester.runAsync(pumpEventQueue);
+      await tester.pump();
+      expect(changes(), isEmpty);
+      await leaveTab(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     /// The fields of 13 as the helper keeps them: a change writes its
     /// values, and the list answering it carries them.
     var kept = <String, String>{};
