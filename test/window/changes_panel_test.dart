@@ -49,7 +49,7 @@ void main() {
   final diff = inside('window-centre', TaskChangesView);
   final button = find.byKey(const Key('tab-changes'));
 
-  PanelTab? openTab(WidgetTester tester) =>
+  SidePanel? openTab(WidgetTester tester) =>
       tester.widget<TabRail>(find.byType(TabRail)).open;
 
   Future<void> settle(WidgetTester tester) async {

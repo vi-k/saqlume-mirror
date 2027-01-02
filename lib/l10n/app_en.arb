@@ -4202,6 +4202,34 @@
       }
     }
   },
+  "sessionStarted": "Started: {programs}",
+  "@sessionStarted": {
+    "description": "In a session's card: the sessions it started, which have no rows. {programs} is how many of each program, «codex × 9, claude × 1».",
+    "placeholders": {
+      "programs": {"type": "String"}
+    }
+  },
+  "sessionStartedWorking": "{count, plural, =1{1 at work} other{{count} at work}}",
+  "@sessionStartedWorking": {
+    "description": "After sessionStarted: how many of them are at work.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "sessionStartedCalling": "{count, plural, =1{1 waits for you} other{{count} wait for you}}",
+  "@sessionStartedCalling": {
+    "description": "After sessionStarted: how many of them wait for the owner.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "sessionStartedCount": "{count, plural, =1{started 1 session} other{started {count} sessions}}",
+  "@sessionStartedCount": {
+    "description": "For a screen reader: the number on an agent's row, how many sessions it started.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "inSession": "in the session {name}",
   "@inSession": {
     "description": "Which agent session a process came out of, said in its card.",
@@ -7929,6 +7957,175 @@
   "@panelNothingYet": {
     "description": "Shown on a panel whose blocks all have nothing to show now; {blocks} are their names, with commas.",
     "placeholders": {"blocks": {"type": "String"}}
+  },
+  "panelNew": "New panel…",
+  "@panelNew": {
+    "description": "An item of the menu of the column of panels and of each panel's menu: makes a panel of the owner's own."
+  },
+  "panelChange": "Change…",
+  "@panelChange": {
+    "description": "An item of the menu of a panel the owner made: its name and its sign."
+  },
+  "panelDelete": "Delete panel",
+  "@panelDelete": {
+    "description": "An item of the menu of a panel the owner made."
+  },
+  "panelChangeNamed": "Change “{name}”…",
+  "@panelChangeNamed": {
+    "description": "The same as panelChange in the menu of the column, over the button of the panel {name}.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "panelDeleteNamed": "Delete “{name}”",
+  "@panelDeleteNamed": {
+    "description": "The same as panelDelete in the menu of the column, over the button of the panel {name}.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "railInProject": "In {project}",
+  "@railInProject": {
+    "description": "Over the panels of the menu of the column: a tick says which are seen in this project.",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "railWithNoProject": "With no project",
+  "@railWithNoProject": {
+    "description": "The same as railInProject while the centre shows no project, as on the Overview."
+  },
+  "railOfOthers": "From other projects",
+  "@railOfOthers": {
+    "description": "Over the panels of the menu of the column that are seen in other projects only."
+  },
+  "railMoreProjects": "{project} and {count} more",
+  "@railMoreProjects": {
+    "description": "Beside a panel of railOfOthers that is seen in several projects.",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "railEverywhere": "In every project",
+  "@railEverywhere": {
+    "description": "A submenu of the menu of the column: the panels, shown or hidden in every project at once. And in the dialog of a new panel, where it is seen."
+  },
+  "panelNewTitle": "New panel",
+  "@panelNewTitle": {
+    "description": "The title of the dialog that makes a panel."
+  },
+  "panelChangeTitle": "Change panel",
+  "@panelChangeTitle": {
+    "description": "The title of the dialog that changes a panel the owner made."
+  },
+  "panelNameHint": "Name",
+  "@panelNameHint": {
+    "description": "The field of a panel's name in its dialog."
+  },
+  "panelNameTaken": "There is a “{name}” panel already",
+  "@panelNameTaken": {
+    "description": "Under the field of a panel's name that another panel has.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "panelSignLabel": "Sign",
+  "@panelSignLabel": {
+    "description": "Over the signs to choose from for a panel's button."
+  },
+  "panelSeenLabel": "Where it is seen",
+  "@panelSeenLabel": {
+    "description": "Over railEverywhere and panelSeenOnlyIn in the dialog of a new panel."
+  },
+  "panelSeenOnlyIn": "Only in {project}",
+  "@panelSeenOnlyIn": {
+    "description": "A new panel is seen in the project of the centre alone.",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "panelCreate": "Create",
+  "@panelCreate": {
+    "description": "The button that makes the new panel."
+  },
+  "panelSave": "Save",
+  "@panelSave": {
+    "description": "The button that keeps the changed name and sign of a panel."
+  },
+  "panelDeleteTitle": "Delete the “{name}” panel?",
+  "@panelDeleteTitle": {
+    "description": "The title of the dialog before a panel with blocks is deleted.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "panelDeleteBlock": "“{block}” to {tab}",
+  "@panelDeleteBlock": {
+    "description": "One of the blocks of panelDeleteBack and the tab it goes back to.",
+    "placeholders": {
+      "block": {
+        "type": "String"
+      },
+      "tab": {
+        "type": "String"
+      }
+    }
+  },
+  "panelDeleteBack": "Going back to their own panels: {blocks}.",
+  "@panelDeleteBack": {
+    "description": "In the dialog before a panel is deleted: its blocks that stand on no other panel, each as panelDeleteBlock says, joined by commas.",
+    "placeholders": {
+      "blocks": {
+        "type": "String"
+      }
+    }
+  },
+  "panelDeleteNoneBack": "Its blocks stand on other panels too and stay there.",
+  "@panelDeleteNoneBack": {
+    "description": "The same when every block of the panel stands on another one too."
+  },
+  "panelDeleteElsewhere": "It will go from the other projects too.",
+  "@panelDeleteElsewhere": {
+    "description": "In the dialog before a panel seen in other projects is deleted."
+  },
+  "panelDeleteAlsoIn": "It will go from {project} too.",
+  "@panelDeleteAlsoIn": {
+    "description": "The same for a panel seen in one other project.",
+    "placeholders": {
+      "project": {
+        "type": "String"
+      }
+    }
+  },
+  "panelDeleteButton": "Delete",
+  "@panelDeleteButton": {
+    "description": "The button that deletes the panel."
+  },
+  "panelSignName": "{sign, select, dashboard{Blocks} gauge{Gauge} insights{Chart} chip{Chip} storage{Storage} cloud{Cloud} terminal{Terminal} code{Code} bug{Bug} flask{Flask} wrench{Wrench} rocket{Rocket} flag{Flag} star{Star} bookmark{Bookmark} bolt{Bolt} clock{Clock} calendar{Calendar} bell{Bell} phone{Phone} palette{Palette} book{Book} bulb{Light bulb} cup{Cup} other{Sign}}",
+  "@panelSignName": {
+    "description": "The tooltip of a sign in the dialog of a panel.",
+    "placeholders": {
+      "sign": {
+        "type": "String"
+      }
+    }
   },
   "blockMenuToTab": "To the {tab} tab",
   "@blockMenuToTab": {

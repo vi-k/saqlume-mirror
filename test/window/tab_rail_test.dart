@@ -25,7 +25,7 @@ void main() {
       PanelTab.tracker,
     ],
     PanelTab? open = PanelTab.health,
-    ValueChanged<PanelTab>? onPress,
+    ValueChanged<SidePanel>? onPress,
     Map<PanelTab, int> counts = const {},
   }) => tester.pumpWidget(
     MaterialApp(
@@ -140,7 +140,7 @@ void main() {
   });
 
   testWidgets('a press on a tab says which', (tester) async {
-    final pressed = <PanelTab>[];
+    final pressed = <SidePanel>[];
     await drawRail(tester, onPress: pressed.add);
 
     await tester.tap(find.byKey(const Key('tab-tracker')));
@@ -176,17 +176,17 @@ void main() {
 
     /// The rail with a block to carry beside it, and what the rail told.
     Future<
-      ({List<(CompactBlockKind, PanelTab)> dropped, List<PanelTab> sprung})
+      ({List<(CompactBlockKind, SidePanel)> dropped, List<SidePanel> sprung})
     >
     drawWithBlock(
       WidgetTester tester, {
-      bool Function(CarriedBlock carried, PanelTab tab)? takesBlock,
+      bool Function(CarriedBlock carried, SidePanel tab)? takesBlock,
       Set<PanelTab> shut = const {},
       ValueListenable<bool>? railShown,
       WindowValues values = const WindowValues(),
     }) async {
-      final dropped = <(CompactBlockKind, PanelTab)>[];
-      final sprung = <PanelTab>[];
+      final dropped = <(CompactBlockKind, SidePanel)>[];
+      final sprung = <SidePanel>[];
       await tester.pumpWidget(
         WindowValuesScope(
           values: values,

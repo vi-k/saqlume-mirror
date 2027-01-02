@@ -18,6 +18,7 @@ import '../panel/block_arrangement.dart';
 import '../panel/blocks/section_colours.dart';
 import '../tracker/tracker_filter.dart' show TrackerEpicGroup, TrackerShelf;
 import '../tracker/tracker_model.dart' show TrackerDatePeriod, TrackerTypeKey;
+import 'own_panel.dart';
 import 'panel_tab.dart';
 import 'window_layout.dart';
 import 'window_settings.dart';
@@ -99,8 +100,8 @@ final class WindowController extends ChangeNotifier {
   /// already.
   void carryBlock(
     CompactBlockKind kind, {
-    required PanelTab? from,
-    required PanelTab? to,
+    required SidePanel? from,
+    required SidePanel? to,
     CompactBlockKind? beside,
     bool before = false,
   }) => _change(
@@ -114,8 +115,8 @@ final class WindowController extends ChangeNotifier {
   /// side, null, stands always.
   void sendBlock(
     CompactBlockKind kind, {
-    required PanelTab? from,
-    required PanelTab? to,
+    required SidePanel? from,
+    required SidePanel? to,
   }) {
     final next = _layout.sent(kind, from: from, to: to);
     _change(to == null ? next : next.shownTab(to));
@@ -123,17 +124,18 @@ final class WindowController extends ChangeNotifier {
 
   /// A block put on [panel], the left side for null, or taken off it, by the
   /// panel's menu or the block's card (task 662).
-  void setBlockOn(PanelTab? panel, CompactBlockKind kind, {required bool on}) =>
-      _change(
-        on
-            ? _layout.withBlockOn(panel, kind)
-            : _layout.withBlockOff(panel, kind),
-      );
+  void setBlockOn(
+    SidePanel? panel,
+    CompactBlockKind kind, {
+    required bool on,
+  }) => _change(
+    on ? _layout.withBlockOn(panel, kind) : _layout.withBlockOff(panel, kind),
+  );
 
   void setQueueFolded(
     String project,
     String name, {
-    required PanelTab? panel,
+    required SidePanel? panel,
     required bool folded,
   }) => _change(
     _layout.withQueueFolded(project, name, panel: panel, folded: folded),
@@ -340,18 +342,18 @@ final class WindowController extends ChangeNotifier {
   /// ([WindowLayout.withBlockShut]).
   void setBlockShut(
     CompactBlockKind kind,
-    PanelTab? panel, {
+    SidePanel? panel, {
     required bool shut,
   }) => _change(_layout.withBlockShut(kind, panel, shut: shut));
 
   /// [kind] over the whole height of [tab], or of the left side for null;
   /// for no [kind], the blocks back ([WindowLayout.withTall]).
-  void setTall(PanelTab? tab, CompactBlockKind? kind) =>
+  void setTall(SidePanel? tab, CompactBlockKind? kind) =>
       _change(_layout.withTall(tab, kind));
 
   /// No other block tall on [panel], where [kind] stands
   /// ([WindowLayout.withRoomFor]).
-  void makeRoomFor(CompactBlockKind kind, PanelTab? panel) =>
+  void makeRoomFor(CompactBlockKind kind, SidePanel? panel) =>
       _change(_layout.withRoomFor(kind, panel));
 
   /// Whether the In progress block keeps only those waiting for the owner
@@ -473,11 +475,42 @@ final class WindowController extends ChangeNotifier {
 
   /// A press on [tab]'s button where the centre is: see
   /// [WindowLayout.toggledTab].
-  void toggleTab(PanelTab tab) => _change(_layout.toggledTab(tab));
+  void toggleTab(SidePanel tab) => _change(_layout.toggledTab(tab));
 
   /// [tab] open where the centre is, the panel unfolded: see
   /// [WindowLayout.shownTab].
-  void openTab(PanelTab tab) => _change(_layout.shownTab(tab));
+  void openTab(SidePanel tab) => _change(_layout.shownTab(tab));
+
+  /// A panel of the owner's own made, called and signed as [look] says, and
+  /// opened (task 663): seen in every project, or only in [onlyIn].
+  void makePanel(PanelLook look, {String? onlyIn}) {
+    OwnPanel panel;
+    do {
+      panel = OwnPanel.random();
+    } while (_layout.own.containsKey(panel));
+    _change(_layout.withPanelMade(panel, look, onlyIn: onlyIn));
+  }
+
+  void changePanel(OwnPanel panel, PanelLook look) =>
+      _change(_layout.withPanelLook(panel, look));
+
+  void deletePanel(OwnPanel panel) => _change(_layout.withPanelRemoved(panel));
+
+  /// [panel] seen or hidden in the project of the centre: see
+  /// [WindowLayout.withPanelShown].
+  void setPanelShown(SidePanel panel, {required bool shown}) =>
+      _change(_layout.withPanelShown(panel, shown: shown));
+
+  /// The same in every project at once.
+  void setPanelEverywhere(SidePanel panel, {required bool shown}) =>
+      _change(_layout.withPanelEverywhere(panel, shown: shown));
+
+  /// The button of [panel] put over or under that of [beside].
+  void movePanel(
+    SidePanel panel, {
+    required SidePanel beside,
+    required bool before,
+  }) => _change(_layout.withPanelMoved(panel, beside: beside, before: before));
 
   /// The page in the centre, or the console of [job], the window's
   /// [terminal], the page of the tracker [item] or of the [project] over it.

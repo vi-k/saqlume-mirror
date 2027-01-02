@@ -3438,10 +3438,16 @@ void main() {
           ...WindowLayout.movable,
           projectQueues,
         }, reason: name);
-        expect(layout.tabs.keys, [
-          for (final tab in PanelTab.values)
-            if (tab.holdsBlocks) tab,
-        ], reason: name);
+        // In the order they were written in, which is that of the buttons
+        // (task 663).
+        expect(
+          layout.tabs.keys,
+          unorderedEquals([
+            for (final tab in PanelTab.values)
+              if (tab.holdsBlocks) tab,
+          ]),
+          reason: name,
+        );
       }
     });
 
@@ -4406,13 +4412,15 @@ void main() {
         },
       );
       expect(made.left, [git]);
+      // In the order given, each tab it lacks after the one before it in a
+      // fresh layout.
       expect(made.tabs.keys, [
-        PanelTab.health,
-        PanelTab.explorer,
-        PanelTab.source,
         PanelTab.tracker,
         PanelTab.routines,
         PanelTab.queues,
+        PanelTab.health,
+        PanelTab.explorer,
+        PanelTab.source,
       ]);
       expect(made.blocksOf(PanelTab.explorer), [openFiles, mainFiles, files]);
       expect(made.blocksOf(PanelTab.health), [devices, charts, processes]);

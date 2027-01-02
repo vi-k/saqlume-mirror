@@ -1348,6 +1348,33 @@ final class NativeControlChannelTests: XCTestCase {
     XCTAssertEqual(missing.code, "bad_arguments")
   }
 
+  /// «View → Panels» in the order of the window's column (task 663).
+  func testTheChannelPassesThePanelsOfTheMenu() throws {
+    let world = World()
+
+    XCTAssertNil(
+      world.call(
+        "setMenuPanels",
+        [
+          "panels": [
+            ["id": "health"],
+            ["id": "own:00000001", "title": "Monitoring", "symbol": "gauge"],
+            ["title": "Nobody"],
+          ]
+        ]))
+    let missing = try XCTUnwrap(world.call("setMenuPanels", [String: Any]()) as? FlutterError)
+
+    XCTAssertEqual(
+      world.menuPanels,
+      [
+        [
+          MenuPanel(id: "health", title: nil, symbol: nil),
+          MenuPanel(id: "own:00000001", title: "Monitoring", symbol: "gauge"),
+        ]
+      ])
+    XCTAssertEqual(missing.code, "bad_arguments")
+  }
+
   /// «View → Panels → Changes»: whether the centre shows changes to list.
   func testTheChannelPassesWhetherThereAreChangesToList() throws {
     let world = World()
@@ -1676,6 +1703,7 @@ private final class World {
   var signStyleMenu: [SignStyle] = []
   var folderMenu: [String] = []
   var changesMenu: [Bool] = []
+  var menuPanels: [[MenuPanel]] = []
   var trackerMenu: [String?] = []
   var menuBarWords: [[String: String]] = []
   /// True unless a case says otherwise: the ordinary machine is the app the
@@ -1781,6 +1809,7 @@ private final class World {
     setSignStyleMenu: { [unowned self] style in signStyleMenu.append(style) },
     setFolderMenu: { [unowned self] editor, finder in folderMenu.append("\(editor) \(finder)") },
     setChangesMenu: { [unowned self] available in changesMenu.append(available) },
+    setMenuPanels: { [unowned self] panels in menuPanels.append(panels) },
     setTrackerMenu: { [unowned self] title in trackerMenu.append(title) },
     applyMenuBarWords: { [unowned self] words in menuBarWords.append(words) },
     windowInSight: { [unowned self] in windowInSight },

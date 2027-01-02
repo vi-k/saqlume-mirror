@@ -31,10 +31,16 @@ and this project uses
   wrap up because the limit is reached, if it has work left. **Settings →
   Conversation → Go on after errors** turns it off.
 - **Blocks where you want them.** Every panel has its name at the top and a ⋯
-  beside it, which opens, as a right-click on the panel does, a menu of every
-  block in six sections: a click puts a block on this panel or takes it off. A
-  block can stand on several panels at once, folded on each by itself, or on
-  none. The block's card has **Take off this panel** too.
+  beside it, which opens, as a right-click on the name or on the panel's empty
+  room does, a menu of every block in six sections: a click puts a block on
+  this panel or takes it off. A block can stand on several panels at once,
+  folded on each by itself, or on none. The block's card has **Take off this
+  panel** too.
+- **Panels of your own.** A right-click on the column of tab buttons makes a
+  new panel, with a name and a sign you choose, for every project or only for
+  the one you are in. The same menu hides any panel in this project or in all
+  of them and brings it back, and a button dragged up or down takes another
+  place in the column. **View → Panels** follows the column.
 
 ### Changed
 

@@ -748,6 +748,47 @@ final class ViewMenuTests: XCTestCase {
     XCTAssertEqual(items[6].title, "Signs")
   }
 
+  /// Task 663: «Panels» is the column's, in its order, with the panels the
+  /// owner made; the tabs keep their items, and so their keys and words.
+  func testThePanelsFollowTheColumn() throws {
+    let main = mainMenu()
+    var toggled: [String] = []
+    let menu = ViewMenu(onOpenSection: { _ in }, onToggleTab: { toggled.append($0) })
+    menu.install(in: main)
+    let panels = try XCTUnwrap(main.items[2].submenu?.items[2].submenu)
+    let own = MenuPanel(id: "own:00000001", title: "Monitoring", symbol: "gauge")
+    let tabs = ["tracker", "health", "explorer", "source", "routines", "queues"].map {
+      MenuPanel(id: $0, title: nil, symbol: nil)
+    }
+
+    menu.setPanels([tabs[0], own] + tabs.dropFirst())
+
+    XCTAssertEqual(
+      panels.items.map(\.title),
+      [
+        "Tracker", "Monitoring", "Health", "Explorer", "Source Control", "Routines", "Queues",
+        "Changes",
+      ])
+    XCTAssertEqual(panels.items.map(\.keyEquivalent), ["t", "", "h", "e", "g", "s", "u", "c"])
+    XCTAssertNotNil(panels.items[1].image)
+    _ = panels.items[1].target?.perform(panels.items[1].action, with: panels.items[1])
+    XCTAssertEqual(toggled, ["own:00000001"])
+
+    var labels = ViewMenuLabels.english
+    labels.health = "Здоровье"
+    menu.apply(labels)
+    menu.setKeys(["keys.tab_tracker": nil])
+    menu.setPanels([MenuPanel(id: own.id, title: "Watch", symbol: "star")] + tabs)
+
+    XCTAssertEqual(Array(panels.items.map(\.title).prefix(3)), ["Watch", "Tracker", "Здоровье"])
+    XCTAssertEqual(Array(panels.items.map(\.keyEquivalent).prefix(3)), ["", "", "h"])
+
+    menu.setPanels(tabs)
+
+    XCTAssertEqual(panels.items.count, 7)
+    XCTAssertFalse(panels.items.contains { $0.title == "Watch" })
+  }
+
   /// ⌘, opens the settings, in the centre. The nib has the item and nothing
   /// behind it.
   func testCommandCommaOpensTheSettings() throws {

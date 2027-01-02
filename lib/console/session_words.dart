@@ -1115,6 +1115,7 @@ final class _NameCard extends StatelessWidget {
           commonRoot: parts?.commonRoot ?? '',
           finished: parts?.finished ?? false,
           decisions: parts?.decisions ?? const [],
+          started: parts?.started,
           tint: tint,
           ground: switch ((tint, section)) {
             (final tint?, final section?) => tintedGround(

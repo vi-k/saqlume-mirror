@@ -209,6 +209,33 @@ void main() {
       ]);
     });
 
+    test('«Panels» are those of the column, in its order (task 663)', () {
+      final state = told()
+        ..setPanels(const [
+          (id: 'tracker', title: null, symbol: null),
+          (id: 'own:00000001', title: 'Mine', symbol: 'flag'),
+          (id: 'health', title: null, symbol: null),
+          (id: 'changes', title: null, symbol: null),
+        ]);
+      final panels = item(
+        linuxMenus(state, const WindowValues()),
+        'Panels',
+      ).children;
+      expect(panels.map((each) => each.label), [
+        'Tracker',
+        'Mine',
+        'Health',
+        'Changes',
+      ]);
+      expect(panels[1].key, isNull);
+      expect(panels[0].key, isNotNull);
+      expect(
+        panels[1].command,
+        const MenuCommand('toggleTab', {'tab': 'own:00000001'}),
+      );
+      expect(panels.last.enabled, isFalse);
+    });
+
     /// A key event as the keyboard says it, the modifiers held around it.
     Future<MenuCommand?> pressed(
       WidgetTester tester,

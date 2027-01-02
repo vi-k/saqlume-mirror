@@ -390,6 +390,26 @@ final class NativeControl {
     }
   }
 
+  /// The items of «View → Panels», in the order of the column (task 663): the
+  /// app's own by their names alone, the owner's with a title and a sign. Told on
+  /// a change only, the first time at start.
+  ///
+  /// A host older than the owner's panels keeps the app's own in their first
+  /// order.
+  Future<void> setMenuPanels(List<MenuPanel> panels) async {
+    if (linux case final host?) return host.menu.setPanels(panels);
+    try {
+      await _channel.invokeMethod<void>('setMenuPanels', {
+        'panels': [
+          for (final (:id, :title, :symbol) in panels)
+            {'id': id, 'title': ?title, 'symbol': ?symbol},
+        ],
+      });
+    } on MissingPluginException {
+      // Dropped, as above.
+    }
+  }
+
   /// The shortcuts of the menu bar's items, null for one without. On Linux
   /// the window's own bar reads them where it draws it.
   ///
@@ -1287,6 +1307,11 @@ class HelperDidNotStart implements Exception {
       'Rebuilding the app changes what the system is willing to launch; try '
       'registering once more.';
 }
+
+/// An item of «View → Panels»: [id] is what it asks the window to toggle, and
+/// [title] and the SF Symbol [symbol] are those of a panel the owner made, null
+/// for the app's own, whose words the menu has.
+typedef MenuPanel = ({String id, String? title, String? symbol});
 
 /// The words of the «View» menu of the app's menu bar, sent with ⌘Q's so a
 /// language change reaches the whole bar at once. All of them together:

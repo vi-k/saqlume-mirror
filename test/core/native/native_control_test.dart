@@ -578,6 +578,25 @@ void main() {
     await const NativeControl().setSignStyleMenu(SignStyle.cups);
   });
 
+  test('the items of «Panels» are told as the column has them', () async {
+    final host = FakeNativeHost()..reply('setMenuPanels', null);
+
+    const panels = [
+      (id: 'health', title: null, symbol: null),
+      (id: 'own:00000001', title: 'Mine', symbol: 'flag'),
+    ];
+    await const NativeControl().setMenuPanels(panels);
+    host.fail('setMenuPanels', MissingPluginException());
+    await const NativeControl().setMenuPanels(panels);
+
+    expect(host.calls.first.arguments, {
+      'panels': [
+        {'id': 'health'},
+        {'id': 'own:00000001', 'title': 'Mine', 'symbol': 'flag'},
+      ],
+    });
+  });
+
   test('the Changes item is told whether the centre shows some', () async {
     final host = FakeNativeHost()..reply('setChangesMenu', null);
 

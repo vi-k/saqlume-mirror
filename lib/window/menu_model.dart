@@ -303,13 +303,25 @@ List<MenuNode> linuxMenus(
         MenuNode(
           view.panels,
           children: [
-            for (final tab in PanelTab.values)
-              MenuNode(
-                tabWords[tab.index],
-                command: MenuCommand('toggleTab', {'tab': tab.name}),
-                key: keys(tab.action),
-                enabled: tab != PanelTab.changes || state.changes,
-              ),
+            for (final (:id, :title, symbol: _)
+                in state.panels ??
+                    [
+                      for (final tab in PanelTab.values)
+                        (id: tab.name, title: null, symbol: null),
+                    ])
+              switch (sidePanelNamed(id)) {
+                final PanelTab tab => MenuNode(
+                  tabWords[tab.index],
+                  command: MenuCommand('toggleTab', {'tab': id}),
+                  key: keys(tab.action),
+                  enabled: tab != PanelTab.changes || state.changes,
+                ),
+                // One of the owner's has no key.
+                _ => MenuNode(
+                  title ?? '',
+                  command: MenuCommand('toggleTab', {'tab': id}),
+                ),
+              },
           ],
         ),
         MenuNode(

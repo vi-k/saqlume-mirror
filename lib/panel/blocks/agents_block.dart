@@ -592,6 +592,7 @@ class _SessionHeldCardsState extends State<SessionHeldCards>
       commonRoot: commonDirectoryRoot([for (final row in rows) ?row.cwd]),
       finished: widget.host.hasFinished(row),
       decisions: widget.host.decisionsOf(row),
+      started: startedSessions(session, rows, muted: _block.muted),
     );
   }
 
@@ -1230,19 +1231,30 @@ class _AgentsBlockState extends State<AgentsBlock>
       for (final identity in distinctSessionIdentities(sessions))
         ValueKey('row-$identity'),
     ];
-    // Where each row stands, worked out once for the block: how deep under
-    // another it is, which family it is of, and which part of the list that
-    // family belongs to. All three are about the list rather than the row.
+    // Where each session stands, worked out once for the block: which family
+    // it is of, and which part of the list that family belongs to. Both are
+    // about the list rather than the row.
     final byId = panelSessionsById(sessions);
     final placed = [
       for (final (index, session) in sessions.indexed)
         _Placed(
           session: session,
           key: keys[index],
-          nesting: panelLineage(session, byId).length - 1,
+          started: panelStartedBy(session.id, sessions, byId).length,
           family: panelFamilyRoot(session, byId),
           group: panelFamilyGroup(session, byId, muted: widget.muted),
         ),
+    ];
+    // The rows: a session that came out of another has none, whatever it
+    // does, and its parent's row says how many there are. The owner's word of
+    // 2027-01-02, task 674: «каждый из них мне ни к чему. только место
+    // занимают. достаточно показать их кол-во», «дочерних не показывай
+    // никогда, даже если зовут». By the parent it names rather than by the
+    // row of it: the window takes a row it deletes off at once, and the
+    // children of it would stand up for the seconds the helper still has them.
+    final rows = [
+      for (final row in placed)
+        if (row.session.parentSessionId == null) row,
     ];
     // How much of the block the control in its heading leaves in sight.
     final view = AgentsView.of(widget.folded);
@@ -1252,11 +1264,11 @@ class _AgentsBlockState extends State<AgentsBlock>
     // есть неотслеживаемые раздел показывать, даже если нет активных или одна
     // активная» — and a folder lost its heading the moment he put them away.
     final own = [
-      for (final row in placed)
+      for (final row in rows)
         if (!row.byProgram) row,
     ];
     final program = [
-      for (final row in placed)
+      for (final row in rows)
         if (row.byProgram) row,
     ];
     String? sectionOf(String family) => widget.placements[family];
@@ -1320,12 +1332,15 @@ class _AgentsBlockState extends State<AgentsBlock>
         if (isCalling(session, muted: widget.muted))
           panelFamilyRoot(session, byId).id,
     };
+    // Of the sessions with no row too: their names wear the section's colour
+    // elsewhere in the window.
     final placeOf = {
-      for (final row in own)
-        row: places.placeOf(
-          standsIn(row.family),
-          section: sectionOf(row.family.id),
-        ),
+      for (final row in placed)
+        if (!row.byProgram)
+          row: places.placeOf(
+            standsIn(row.family),
+            section: sectionOf(row.family.id),
+          ),
     };
     // Every place takes its colour, at the top in the order they stand, his
     // own at the bottom after them: one answer from one snapshot, whatever
@@ -1370,14 +1385,14 @@ class _AgentsBlockState extends State<AgentsBlock>
         (row.byProgram
             ? programHidden
             : _hiddenAbove(places, placeOf[row], null));
-    final away = placed.where(putAway).length;
+    final away = rows.where(putAway).length;
     final block = CompactBlock(
       title: words.sectionAgents,
       headsPanel: true,
       // «No agents» is a claim about the machine, and with every session
       // put out of sight it would be a false one: they are there, and the
       // control beside the heading says how many.
-      empty: placed.isEmpty
+      empty: rows.isEmpty
           ? words.compactNoAgents
           : switch (view) {
               AgentsView.all => words.compactNoAgents,
@@ -1403,7 +1418,7 @@ class _AgentsBlockState extends State<AgentsBlock>
         // as one that did not land: the control is offered once there is.
         viewControl:
             widget.onView == null ||
-                placed.isEmpty ||
+                rows.isEmpty ||
                 (view == AgentsView.all && away == 0)
             ? null
             : _ViewControl(
@@ -1469,6 +1484,34 @@ class _AgentsBlockState extends State<AgentsBlock>
         style: quiet,
         overflow: TextOverflow.ellipsis,
       ),
+    );
+  }
+
+  /// [rest] of the right edge of [session]'s row with the number of sessions
+  /// that came out of it before it, `›9`, and nothing more for none: they have
+  /// no rows of their own (task 674).
+  Widget? _withStarted(
+    AgentSession session,
+    int started,
+    TextStyle? quiet,
+    Widget? rest,
+  ) {
+    if (started == 0) return rest;
+    final count = Text(
+      '$_descentMark$started',
+      key: Key('row-started-${session.id}'),
+      semanticsLabel: AppLocalizations.of(context)!
+          .sessionStartedCount(started),
+      style: quiet,
+    );
+    if (rest == null) return count;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        count,
+        const SizedBox(width: 6),
+        Flexible(child: rest),
+      ],
     );
   }
 
@@ -1647,7 +1690,7 @@ class _AgentsBlockState extends State<AgentsBlock>
         theme,
         row.session,
         row.key,
-        row.nesting,
+        started: row.started,
         faded: faded && !calls(row),
         tint: tint,
         ground: ground ?? (tint == null ? null : tintedGround(theme, tint)),
@@ -2495,8 +2538,8 @@ class _AgentsBlockState extends State<AgentsBlock>
     AppLocalizations words,
     ThemeData theme,
     AgentSession session,
-    Key key,
-    int nesting, {
+    Key key, {
+    required int started,
     bool faded = false,
     Color? tint,
     Color? ground,
@@ -2557,16 +2600,16 @@ class _AgentsBlockState extends State<AgentsBlock>
         isMuted;
     return CompactRow(
       key: key,
-      label: _panelRowLabel(session),
+      label: panelLabel(session),
       tint: tint,
       // The plugin that started the session, before its word and in the
       // yellow a process row names its session in, `claude-mem: observer-…`:
       // the owner took a plugin's sessions for Claude's own, by his word of
       // 2026-10-19 — «чтобы сразу было понятно, что это запускает сторонний
-      // плагин». Not on a row under another: there the mark of descent leads.
-      lead: session.parentSessionId == null ? session.parentPlugin : null,
+      // плагин».
+      lead: session.parentPlugin,
       // The name Claude Code lost, in yellow: the card says why.
-      flagged: session.forgottenName != null && session.parentSessionId == null,
+      flagged: session.forgottenName != null,
       // Which of his logins the session signs in with, by his word of
       // 2026-09-26: he moves a project between them when a limit runs out, and
       // `/status` inside the session names whichever wrote last.
@@ -2601,9 +2644,6 @@ class _AgentsBlockState extends State<AgentsBlock>
             )
           : null,
       foreign: isHatched(session, widget.consoleTerminals),
-      // One step in for every session above it that started it, and the step
-      // takes the mark with it: the row stands under its parent whole.
-      nesting: nesting,
       // While he has not seen it — the row a banner was sent about — the mark
       // says that the agent waits, in a colour of its own. One sign for both
       // waits, by the owner's word: a raised hand used to stand for a
@@ -2640,26 +2680,14 @@ class _AgentsBlockState extends State<AgentsBlock>
       // word of 2026-10-13, and a bell with a line through it before that. The line a step louder than the cup, at the
       // loudness of the row's name, by his word of 2026-10-14: «сделай
       // неотслеживаемой черту ярче».
-      //
-      // A session under another goes without the robot at work, and its
-      // mark column stays, empty, so the name stands where it would: the
-      // owner's word of 2026-12-14, task 305, «убрать у дочерних сессий
-      // в Агентах значок cup», «но отступ оставить». He named that one sign
-      // alone; a child that calls, waits or hangs keeps its own.
-      mark: switch (sessionMark(
+      mark: sessionMark(
         session,
         theme,
         isMuted: isMuted,
         unseen: unseen,
         still: still,
         mutedAccent: quietIn(theme, theme.textTheme.bodySmall, tint)?.color,
-      )) {
-        final AgentMark mark
-            when mark.sign == AgentSign.cup &&
-                session.parentSessionId != null =>
-          null,
-        final mark => mark,
-      },
+      ),
       // Level with the letters and the spark beside them: in the middle of
       // the row, the robot stood above both, its antenna giving it height the
       // letters do not have — the owner's word of 2026-11-09, «сейчас они
@@ -2694,60 +2722,67 @@ class _AgentsBlockState extends State<AgentsBlock>
       // A tab that shows conversations has nothing to stop, to stop watching
       // or to move: its row is its tab and nothing else. It says the one word
       // `viewerWord` gives it.
-      trailing: session.viewer != null
-          ? switch (viewerWord(words, session.viewer!)) {
-              final word? => Text(
-                word,
+      //
+      // How many sessions came out of it stands before all of that.
+      trailing: _withStarted(
+        session,
+        started,
+        quiet,
+        session.viewer != null
+            ? switch (viewerWord(words, session.viewer!)) {
+                final word? => Text(
+                  word,
+                  style: quiet,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                null => null,
+              }
+            // Claude Code's own list, before the helper has said anything: the
+            // word it gives the turn, under the pointer too. No number is known,
+            // and nothing the helper keeps can be done to the row.
+            : widget.fallback
+            ? switch (fallbackWord(words, session.stateName)) {
+                final word? => Text(
+                  word,
+                  style: quiet,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                null => null,
+              }
+            // A launch the helper does not know yet: every button on the row
+            // would ask the helper about a session it has never seen. It says
+            // what it is doing, under the pointer too.
+            : session.state == AgentSessionState.launching
+            ? Text(
+                words.agentStateLaunching,
                 style: quiet,
                 overflow: TextOverflow.ellipsis,
+              )
+            // How many decisions of the owner's it waits for (task 643),
+            // before what stands there without them.
+            : _withDecisions(
+                session,
+                theme,
+                muted: isMuted ? still : null,
+                // One whose work is over, which the owner may end (tasks 530
+                // and 583).
+                widget.hasFinished(session)
+                    ? Text(
+                        words.sessionFinished,
+                        key: Key('row-finished-${session.id}'),
+                        style: quiet,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    // A conversation with no process has no number to show and says
+                    // nothing: «слово "выгружена" не надо. об этом будет говорить
+                    // отсутствие какого-либо текста» (the owner, 2026-11-09). How long
+                    // ago it was unloaded stood here from 2026-10-24, and the word
+                    // before that; the card says both.
+                    : session.unloaded != null
+                    ? null
+                    : _load(session, quiet),
               ),
-              null => null,
-            }
-          // Claude Code's own list, before the helper has said anything: the
-          // word it gives the turn, under the pointer too. No number is known,
-          // and nothing the helper keeps can be done to the row.
-          : widget.fallback
-          ? switch (fallbackWord(words, session.stateName)) {
-              final word? => Text(
-                word,
-                style: quiet,
-                overflow: TextOverflow.ellipsis,
-              ),
-              null => null,
-            }
-          // A launch the helper does not know yet: every button on the row
-          // would ask the helper about a session it has never seen. It says
-          // what it is doing, under the pointer too.
-          : session.state == AgentSessionState.launching
-          ? Text(
-              words.agentStateLaunching,
-              style: quiet,
-              overflow: TextOverflow.ellipsis,
-            )
-          // How many decisions of the owner's it waits for (task 643),
-          // before what stands there without them.
-          : _withDecisions(
-              session,
-              theme,
-              muted: isMuted ? still : null,
-              // One whose work is over, which the owner may end (tasks 530
-              // and 583).
-              widget.hasFinished(session)
-                  ? Text(
-                      words.sessionFinished,
-                      key: Key('row-finished-${session.id}'),
-                      style: quiet,
-                      overflow: TextOverflow.ellipsis,
-                    )
-                  // A conversation with no process has no number to show and says
-                  // nothing: «слово "выгружена" не надо. об этом будет говорить
-                  // отсутствие какого-либо текста» (the owner, 2026-11-09). How long
-                  // ago it was unloaded stood here from 2026-10-24, and the word
-                  // before that; the card says both.
-                  : session.unloaded != null
-                  ? null
-                  : _load(session, quiet),
-            ),
+      ),
       // The buttons are the card's, beside the side, and the row says under
       // the pointer what it says without it. The pointer walks to the card
       // along a path that keeps it open, so the way to a button does not
@@ -3088,14 +3123,16 @@ class _Placed {
   const _Placed({
     required this.session,
     required this.key,
-    required this.nesting,
+    required this.started,
     required this.family,
     required this.group,
   });
 
   final AgentSession session;
   final Key key;
-  final int nesting;
+
+  /// How many sessions came out of this one, and out of those in turn.
+  final int started;
 
   /// The session the row's family came out of: its folder is the family's.
   final AgentSession family;
@@ -3650,38 +3687,19 @@ class _UnderTheButton extends SingleChildLayoutDelegate {
 String panelLabel(AgentSession session) =>
     session.forgottenName ?? session.name ?? session.cwdBasename;
 
-/// The mark a child's row opens with: it came out of the row above it.
-///
-/// It stands beside a step, and the two arrived at the sign together: the step
-/// alone said it quietly enough to be missed at a glance. What moved was where
-/// the step goes — in front of the mark rather than in front of the name, so
-/// the row steps under its parent whole. No word in the mark, so nothing to
-/// translate.
+/// The mark of descent: what it stands before came out of the session whose
+/// row it is on. It opened the row of every child until task 674 took those
+/// rows away, and now stands before how many there are. No word in it, so
+/// nothing to translate.
 const String _descentMark = '›';
 
-/// The word on a session's row.
-///
-/// A session the owner started himself goes by its own word. A session that came
-/// out of another session says only what tells it from its parent — the name he
-/// typed into `/rename`, or its vendor when he typed none — because it stands
-/// right under that parent, behind the mark of descent, and the parent's word
-/// is already there to read.
-///
-/// The vendor is spelled the short way it is spelled on the wire and on the
-/// command line — `codex`, `claude`, `agy` — rather than the way the rest of
-/// the window says it. The owner's word, 2026-09-14: on a row under another
-/// row it is a technical tag telling two children apart, not a name for
-/// reading, and `Antigravity` in that place is a long word for a small job.
-/// Nothing to translate, for the same reason. Its own directory reaches no row at all: what he
-/// asks of such a row is whose work it is, and a directory he never chose
-/// answers a question he did not ask. The owner's word 2026-09-14, in
+/// What the questions that end a session name it by (task 395): [panelLabel]
+/// of one the owner started, and of one that came out of another what tells it
+/// from its parent — the name he typed into `/rename`, or its vendor when he
+/// typed none, spelled the short way of the wire and the command line. Its own
+/// directory he never chose, and it would answer a question he did not ask:
+/// his word of 2026-09-14, in
 /// `docs/records/2026-09-14-a-family-of-sessions-holds-together-design.md`.
-String _panelRowLabel(AgentSession session) => session.parentSessionId == null
-    ? panelLabel(session)
-    : '$_descentMark ${panelRowName(session)}';
-
-/// The word on [session]'s row without the mark a child's opens with: what
-/// the questions that end a session name it by (task 395).
 String panelRowName(AgentSession session) => session.parentSessionId == null
     ? panelLabel(session)
     : session.name ?? agentVendorToJson(session.vendor);
@@ -3731,18 +3749,56 @@ AgentSession panelFamilyRoot(
   Map<String, AgentSession> byId,
 ) => byId[panelLineage(session, byId).first] ?? session;
 
-/// The sessions of each family, by the id of the session it came out of.
-Map<String, List<AgentSession>> panelFamilies(
+/// The sessions that came out of the one with [id], and out of those in turn.
+List<AgentSession> panelStartedBy(
+  String id,
   List<AgentSession> sessions,
   Map<String, AgentSession> byId,
-) {
-  final families = <String, List<AgentSession>>{};
-  for (final session in sessions) {
-    families
-        .putIfAbsent(panelFamilyRoot(session, byId).id, () => [])
-        .add(session);
-  }
-  return families;
+) => [
+  for (final session in sessions)
+    if (session.id != id &&
+        session.parentSessionId != null &&
+        panelLineage(session, byId).contains(id))
+      session,
+];
+
+/// What a session's card says of the sessions it started, which have no rows
+/// (task 674): how many of each program, the most first, how many of them are
+/// at work and how many call the owner.
+typedef StartedSessions = ({
+  Same<List<(AgentVendor, int)>> programs,
+  int working,
+  int calling,
+});
+
+/// [StartedSessions] of the session with [id] among [sessions]; null when it
+/// started none.
+StartedSessions? startedSessions(
+  String id,
+  List<AgentSession> sessions, {
+  required Set<String> muted,
+}) {
+  final started = panelStartedBy(id, sessions, panelSessionsById(sessions));
+  if (started.isEmpty) return null;
+  int count(bool Function(AgentSession session) test) =>
+      started.where(test).length;
+  final programs = [
+    for (final vendor in AgentVendor.values)
+      if (count((session) => session.vendor == vendor) case final many
+          when many > 0)
+        (vendor, many),
+  ];
+  // The vendor's own place settles a tie, so that two of one number do not
+  // change places between two snapshots.
+  programs.sort((left, right) {
+    final byCount = right.$2.compareTo(left.$2);
+    return byCount != 0 ? byCount : left.$1.index.compareTo(right.$1.index);
+  });
+  return (
+    programs: Same(programs),
+    working: count(isAtWork),
+    calling: count((session) => isCalling(session, muted: muted)),
+  );
 }
 
 /// Which part of the list a row stands in — and the answer belongs to its

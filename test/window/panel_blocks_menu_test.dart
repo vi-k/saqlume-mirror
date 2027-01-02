@@ -267,6 +267,56 @@ void main() {
     expect(menu, findsNothing);
   });
 
+  testWidgets(
+    'nor anywhere on a block, but on the title of the panel and its empty '
+    'room',
+    (tester) async {
+      final opened = await openWindow(
+        tester,
+        helper,
+        snapshot: snapshotJson(
+          agents: [
+            for (final id in ['1', '2', '3']) agentSessionJson(id: id),
+          ],
+        ),
+      );
+      final blocks = [
+        for (final kind in opened.window.layout.blocksOf(PanelTab.health))
+          (WindowSide.right, kind),
+        (WindowSide.left, CompactBlockKind.agents),
+      ];
+      for (final (at, kind) in blocks) {
+        final rect = tester.getRect(block(at, kind));
+        for (final spot in [
+          rect.center,
+          rect.bottomCenter - const Offset(0, 4),
+        ]) {
+          await rightClick(tester, spot);
+          expect(menu, findsNothing, reason: '$kind at $spot');
+        }
+      }
+
+      final last = tester.getRect(
+        block(blocks[blocks.length - 2].$1, blocks[blocks.length - 2].$2),
+      );
+      final room = tester.getRect(side(WindowSide.right));
+      expect(room.bottom - last.bottom, greaterThan(20));
+      for (final spot in [
+        tester.getCenter(
+          on(WindowSide.right, find.byKey(const Key('panel-title'))),
+        ),
+        Offset(last.center.dx, room.bottom - 8),
+        tester.getRect(side(WindowSide.left)).bottomCenter - const Offset(0, 8),
+      ]) {
+        await rightClick(tester, spot);
+        expect(menu, findsOneWidget, reason: '$spot');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(menu, findsNothing);
+      }
+    },
+  );
+
   testWidgets('nor on the one over the project\'s queues, but on the agents\', '
       'the title of their panel', (tester) async {
     final opened = await openWindow(tester, helper);
@@ -381,10 +431,16 @@ void main() {
   ) async {
     const size = Size(1000, 260);
     await openWindow(tester, helper, size: size, snapshot: snapshotJson());
-    await rightClick(
-      tester,
-      tester.getBottomRight(side(WindowSide.right)) - const Offset(20, 6),
-    );
+    // The blocks fill it, and the title is all there is to press; the corner
+    // is where the menu has the least room.
+    tester
+        .state<PanelBlocksMenuState>(
+          on(WindowSide.right, find.byType(PanelBlocksMenu)),
+        )
+        .openAt(
+          tester.getBottomRight(side(WindowSide.right)) - const Offset(20, 6),
+        );
+    await tester.pumpAndSettle();
     await press(tester, section(PanelTab.health));
     for (final item in [menu, line(_alerts)]) {
       final rect = tester.getRect(item);

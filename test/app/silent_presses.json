@@ -360,11 +360,23 @@
     "MenuItemButton.onPressed: node.enabled && command != null ? () => onCommand(command) : null"
   ],
   "lib/window/panel_blocks_menu.dart": [
+    "MenuItemButton.onPressed: () => changePanel(this.context, window, panel)",
+    "MenuItemButton.onPressed: () => deletePanel(this.context, window, panel)",
+    "MenuItemButton.onPressed: () => makePanel(this.context, window)",
     "BlockAction.sign.onPressed: () { final close = _wasOpen || menu.open.value; _wasOpen = false; if (…"
+  ],
+  "lib/window/panel_dialog.dart": [
+    "FilledButton.onPressed: name.isEmpty || taken != null ? null : answer",
+    "TrackerTypeChoiceCell.onPressed: () => setState(() => _sign = sign)"
   ],
   "lib/window/quit_plaque.dart": [
     "OutlinedButton.onPressed: () => _answer(false)",
     "FilledButton.onPressed: () => _answer(true)"
+  ],
+  "lib/window/rail_menu.dart": [
+    "MenuItemButton.onPressed: () => changePanel(this.context, widget.window, over)",
+    "MenuItemButton.onPressed: () => deletePanel(this.context, widget.window, over)",
+    "MenuItemButton.onPressed: () => makePanel(this.context, widget.window)"
   ],
   "lib/window/status_bar.dart": [
     "InkWell.onTapUp: (details) => onPress(details.globalPosition)",

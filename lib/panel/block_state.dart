@@ -13,7 +13,7 @@ bool blockLeftFolded(
   AppController controller,
   WindowController? window,
   CompactBlockKind kind,
-  PanelTab? panel,
+  SidePanel? panel,
 ) {
   final shared = controller.settings.compactFolded;
   return window?.layout.blockShut(kind, panel, shared) ??
@@ -76,7 +76,7 @@ void leaveBlockFolded(
   AppController controller,
   WindowController? window,
   CompactBlockKind kind,
-  PanelTab? panel, {
+  SidePanel? panel, {
   required bool folded,
 }) {
   if (window != null) {

@@ -33,6 +33,7 @@ import 'guest_blocks.dart';
 import 'history_drawer_place.dart';
 import 'kept_blocks.dart';
 import 'kept_queues.dart';
+import 'own_panel.dart';
 import 'panel_tab.dart';
 import 'project_page_layout.dart';
 import 'session_panes.dart';
@@ -127,8 +128,11 @@ final class WindowLayout {
     Map<String, Set<TrackerTypeKey?>> trackerHiddenTypes = const {},
     Map<String, Map<String, Set<TrackerDatePeriod>>> trackerHiddenPeriods =
         const {},
-    Map<PanelTab, List<CompactBlockKind>> tabs = initialTabBlocks,
+    Map<SidePanel, List<CompactBlockKind>> tabs = initialTabBlocks,
+    Map<OwnPanel, PanelLook> own = const {},
+    Map<SidePanel, PanelScope> scopes = const {},
     Set<CompactBlockKind> off = const {},
+    Set<CompactBlockKind> notAtHome = const {},
     Map<String, TabMemory> tabMemory = const {},
     String place = noProjectPlace,
     String blocksPlace = noProjectPlace,
@@ -150,6 +154,9 @@ final class WindowLayout {
     return WindowLayout._(
       left: blocks.left,
       tabs: blocks.tabs,
+      own: own,
+      scopes: scopes,
+      notAtHome: notAtHome,
       chartRows: chartRows,
       leftWidth: leftWidth,
       rightWidth: rightWidth,
@@ -210,6 +217,9 @@ final class WindowLayout {
   WindowLayout._({
     required this.left,
     required this.tabs,
+    required this.own,
+    required this.scopes,
+    required this.notAtHome,
     required this.chartRows,
     required this.leftWidth,
     required this.rightWidth,
@@ -491,7 +501,7 @@ final class WindowLayout {
   /// the helper's folds, which held it on every panel.
   bool blockShut(
     CompactBlockKind kind,
-    PanelTab? panel,
+    SidePanel? panel,
     Iterable<String> shared,
   ) =>
       keptBlocks.foldedOn(_foldPanel(kind, panel), blocksPlace, kind) ??
@@ -499,12 +509,12 @@ final class WindowLayout {
 
   /// The panel whose fold [kind] has on [panel]: a guest's is that of the tab it
   /// is a guest from, for it is the one block shown elsewhere.
-  PanelTab? _foldPanel(CompactBlockKind kind, PanelTab? panel) =>
+  SidePanel? _foldPanel(CompactBlockKind kind, SidePanel? panel) =>
       panel == PanelTab.homeOf(kind) ? _guests[kind] ?? panel : panel;
 
   /// The block over the whole height of [tab], or of the left side for
   /// null; none while it shows them all.
-  CompactBlockKind? tallOn(PanelTab? tab) =>
+  CompactBlockKind? tallOn(SidePanel? tab) =>
       switch (keptBlocks.tallOn(tab, blocksPlace)) {
         // The queues, tall in a layout written before task 598, are none now.
         final kind? when movable.contains(kind) => kind,
@@ -574,15 +584,29 @@ final class WindowLayout {
   /// ([trackerPeriodsOf]).
   final Map<String, Map<String, Set<TrackerDatePeriod>>> trackerHiddenPeriods;
 
-  /// The blocks of each tab of the right panel that holds blocks, top to
-  /// bottom, the tabs in the order of [PanelTab.values]. A block stands on any
-  /// number of panels, the [left] side among them, once on each; one the owner
-  /// took off the last of them stands nowhere ([off]).
+  /// The blocks of each panel of the right side that holds blocks, top to
+  /// bottom. A block stands on any number of panels, the [left] side among them,
+  /// once on each; one the owner took off the last of them stands nowhere
+  /// ([off]).
+  ///
+  /// The panels come in the order of their buttons (task 663), the same in every
+  /// project by the owner's word of 2027-01-02, «порядок один»; only
+  /// [withPanelMoved] changes it.
   ///
   /// As the owner arranged them, in every project; what the panels show is
-  /// [blocksOf], which differs while the project has no tracker or no
-  /// repository ([missing]).
-  final Map<PanelTab, List<CompactBlockKind>> tabs;
+  /// [blocksOf], which differs while some of them are [shut].
+  final Map<SidePanel, List<CompactBlockKind>> tabs;
+
+  /// The panels the owner made (task 663), all of them among [tabs].
+  final Map<OwnPanel, PanelLook> own;
+
+  /// Where each panel is seen; one not here, in every project ([scopeOf]).
+  final Map<SidePanel, PanelScope> scopes;
+
+  /// The blocks the owner took off their home tabs while they stood on panels
+  /// shut there, which no change made elsewhere touches: guests in no project
+  /// ([mayBeGuest]), or they would come straight back.
+  final Set<CompactBlockKind> notAtHome;
 
   /// What the project the centre shows does not have, all of it for a centre
   /// with no project: the tabs that need it ([PanelTab.need]) hold no blocks
@@ -606,19 +630,47 @@ final class WindowLayout {
 
   TabBlocks get _stored => (left: left, tabs: tabs);
 
-  /// The blocks as the panels show them now.
-  late final TabBlocks _shown = missing.isEmpty
-      ? _stored
-      : shownWithout(_stored, guestUnder, missing);
+  PanelScope scopeOf(SidePanel panel) => scopes[panel] ?? PanelScope.all;
 
-  /// The guests now, each with the tab it is a guest from ([guestsOf]).
-  late final Map<CompactBlockKind, PanelTab> _guests = missing.isEmpty
+  /// The panels with a button while the centre is at [blocksPlace], in the order
+  /// of [tabs]; the changes' tab, which comes and goes with them, is not among
+  /// them. Never none: with the last of them deleted, or hidden from another
+  /// project, Health stands in.
+  late final List<SidePanel> panelsHere = switch ([
+    for (final panel in tabs.keys)
+      if (scopeOf(panel).shows(blocksPlace)) panel,
+  ]) {
+    [] => const [PanelTab.health],
+    final seen => List.unmodifiable(seen),
+  };
+
+  /// The panels that hold no blocks now and take none: those not seen here, and
+  /// the tabs that need what the project has not ([missing]).
+  late final Set<SidePanel> shut = {
+    for (final panel in tabs.keys)
+      if (!panelsHere.contains(panel) || missing.contains(panel.need)) panel,
+  };
+
+  /// The blocks as the panels show them now.
+  late final TabBlocks _shown = shut.isEmpty
+      ? _stored
+      : shownWithout(_stored, guestUnder, shut, notAtHome: notAtHome);
+
+  /// The guests now, each with the panel it is a guest from ([guestsOf]).
+  late final Map<CompactBlockKind, SidePanel> _guests = shut.isEmpty
       ? const {}
-      : guestsOf(_stored, missing);
+      : guestsOf(_stored, shut, notAtHome: notAtHome);
+
+  /// Whether [kind] is a guest in its home tab in some project.
+  bool _mayBeGuest(CompactBlockKind kind) => mayBeGuest(
+    kind,
+    _stored,
+    shuts: (panel) => panel.need != null || scopes.containsKey(panel),
+    notAtHome: notAtHome,
+  );
 
   /// Whether blocks stand in [tab] now and may be carried onto it.
-  bool takesBlocks(PanelTab tab) =>
-      tab.holdsBlocks && !missing.contains(tab.need);
+  bool takesBlocks(SidePanel tab) => tab.holdsBlocks && !shut.contains(tab);
 
   /// The tab the right panel showed, and whether it was folded, at each
   /// place the centre has been: by the folder of the console's project,
@@ -643,15 +695,16 @@ final class WindowLayout {
   final ({String row, String path})? changesAt;
 
   /// The blocks [tab] shows, top to bottom; none for a tab that holds none.
-  List<CompactBlockKind> blocksOf(PanelTab tab) => _shown.tabs[tab] ?? const [];
+  List<CompactBlockKind> blocksOf(SidePanel tab) =>
+      _shown.tabs[tab] ?? const [];
 
   /// The blocks [panel] shows, the left side for null.
-  List<CompactBlockKind> blocksOn(PanelTab? panel) =>
+  List<CompactBlockKind> blocksOn(SidePanel? panel) =>
       panel == null ? _shown.left : blocksOf(panel);
 
   /// Whether [kind] stands on [panel], the left side for null, as the panels
   /// show it now.
-  bool standsOn(CompactBlockKind kind, PanelTab? panel) =>
+  bool standsOn(CompactBlockKind kind, SidePanel? panel) =>
       blocksOn(panel).contains(kind);
 
   /// Whether a place where [kind] stands is on show: its tab is the one open
@@ -667,10 +720,10 @@ final class WindowLayout {
   /// what the owner accepted in task 662: the tab in front of him, the left
   /// side, which always is, the block's home tab, the first tab that has it.
   /// Null when it stands nowhere.
-  ({PanelTab? panel})? panelToOpen(CompactBlockKind kind) {
+  ({SidePanel? panel})? panelToOpen(CompactBlockKind kind) {
     final open = memoryHere.tab;
     if (_standsInFront(kind)) return (panel: open);
-    for (final panel in [null, PanelTab.homeOf(kind), ...PanelTab.values]) {
+    for (final panel in [null, PanelTab.homeOf(kind), ...panelsHere]) {
       if (standsOn(kind, panel)) return (panel: panel);
     }
     return null;
@@ -679,18 +732,26 @@ final class WindowLayout {
   /// Whether [kind] stands on [panel], the left side for null, in some project:
   /// one that stands only in tabs that need something stands in its home tab
   /// where there is none of it ([mayBeGuest]).
-  bool _stands(CompactBlockKind kind, PanelTab? panel) =>
+  bool _stands(CompactBlockKind kind, SidePanel? panel) =>
       (panel == null ? left : tabs[panel] ?? const []).contains(kind) ||
-      PanelTab.homeOf(kind) == panel && mayBeGuest(kind, _stored);
+      PanelTab.homeOf(kind) == panel && _mayBeGuest(kind);
 
   /// What the right panel shows at [place]: Health, open, at a place never
   /// seen. Under changes ([changesAt]) it is what their tab keeps, their
-  /// list, open, before anything else was pressed there.
+  /// list, open, before anything else was pressed there. The first of
+  /// [panelsHere] in place of a panel that is not there any more, deleted or
+  /// hidden; what was open stays remembered, for the day it comes back.
   TabMemory get memoryHere => switch (changesAt) {
-    (:final row, :final path) =>
-      fileTabs[row]?.panels[path] ?? (tab: PanelTab.changes, folded: false),
-    null => tabMemory[place] ?? (tab: PanelTab.health, folded: false),
+    (:final row, :final path) => switch (fileTabs[row]?.panels[path]) {
+      final kept? when kept.tab != PanelTab.changes => _seen(kept),
+      final kept => kept ?? (tab: PanelTab.changes, folded: false),
+    },
+    null => _seen(tabMemory[place] ?? (tab: PanelTab.health, folded: false)),
   };
+
+  TabMemory _seen(TabMemory kept) => panelsHere.contains(kept.tab)
+      ? kept
+      : (tab: panelsHere.first, folded: kept.folded);
 
   /// The same layout with the centre at [place], its blocks those of
   /// [blocks]: [place] itself for null; [missing], what it does not have.
@@ -720,17 +781,30 @@ final class WindowLayout {
   /// [tab] pressed at [place]: the tab shown, pressed again, folds the
   /// panel; any other, or one under a folded panel, opens it. The changes'
   /// tab is there only under changes, and changes nothing elsewhere.
-  WindowLayout toggledTab(PanelTab tab) {
-    if (tab == PanelTab.changes && changesAt == null) return this;
+  ///
+  /// A tab the owner hid here comes back first: its key and its item of «View →
+  /// Panels» are there all the time (task 663).
+  WindowLayout toggledTab(SidePanel tab) {
+    if (tab == PanelTab.changes) {
+      if (changesAt == null) return this;
+    } else if (!panelsHere.contains(tab)) {
+      return tab is PanelTab
+          ? withPanelShown(tab, shown: true).shownTab(tab)
+          : this;
+    }
     final now = memoryHere;
     return _remembered((tab: tab, folded: now.tab == tab && !now.folded));
   }
 
   /// [tab] open at [place], the panel unfolded: a block held over its button
   /// opens it, and folding the panel under the hand would drop the block.
-  /// The same layout when it shows that already.
-  WindowLayout shownTab(PanelTab tab) {
-    if (tab == PanelTab.changes && changesAt == null) return this;
+  /// The same layout when it shows that already, and for a panel not seen here.
+  WindowLayout shownTab(SidePanel tab) {
+    if (tab == PanelTab.changes
+        ? changesAt == null
+        : !panelsHere.contains(tab)) {
+      return this;
+    }
     final shown = (tab: tab, folded: false);
     return memoryHere == shown ? this : _remembered(shown);
   }
@@ -767,9 +841,10 @@ final class WindowLayout {
   );
 
   /// [kind] taken from the panel [from] and put down on [to], the left side for
-  /// null: over or under the block [beside], or last there with none. It leaves [from] alone; where it stood on [to] already
-  /// it stands no more, and on any other panel it stays (task 662). Its fold
-  /// goes with it. Put down on itself there, it takes that one's place.
+  /// null: over or under the block [beside], or last there with none. It leaves
+  /// [from] alone; where it stood on [to] already it stands no more, and on any
+  /// other panel it stays (task 662). Its fold goes with it. Put down on itself
+  /// there, it takes that one's place.
   ///
   /// Its partner ([blockPartner]) goes too when it stands on either of the two,
   /// in the order the pair stands in on [from]; over or under its partner it
@@ -780,8 +855,8 @@ final class WindowLayout {
   /// ([takesBlocks]).
   WindowLayout carried(
     CompactBlockKind kind, {
-    required PanelTab? from,
-    required PanelTab? to,
+    required SidePanel? from,
+    required SidePanel? to,
     CompactBlockKind? beside,
     bool before = false,
   }) {
@@ -825,6 +900,8 @@ final class WindowLayout {
         moved,
         from: _foldPanel(moved, from),
         to: to,
+        // A guest stays on the panel it is a guest from, and so do its folds.
+        stays: from == PanelTab.homeOf(moved) && _guests.containsKey(moved),
       );
     }
     return next.copyWith(keptBlocks: folds);
@@ -834,8 +911,8 @@ final class WindowLayout {
   /// last there ([placeLast]).
   WindowLayout sent(
     CompactBlockKind kind, {
-    required PanelTab? from,
-    required PanelTab? to,
+    required SidePanel? from,
+    required SidePanel? to,
   }) {
     final there = blocksOn(to);
     return carried(
@@ -870,7 +947,7 @@ final class WindowLayout {
   /// in every project, where [withBlockPut] says; the block tall there gives its
   /// place up, which would leave [kind] its heading alone. The same layout when
   /// it stands there already or the panel takes no blocks.
-  WindowLayout withBlockOn(PanelTab? panel, CompactBlockKind kind) {
+  WindowLayout withBlockOn(SidePanel? panel, CompactBlockKind kind) {
     if (!panelBlocks.contains(kind) ||
         panel != null && !takesBlocks(panel) ||
         standsOn(kind, panel)) {
@@ -895,23 +972,154 @@ final class WindowLayout {
         .withTall(panel, null);
   }
 
-  /// [kind] taken off [panel], the left side for null, and left on the others.
-  /// A guest goes from the tabs it is a guest from too, and so does a block
-  /// that would come back as one ([withoutComingBack]).
-  WindowLayout withBlockOff(PanelTab? panel, CompactBlockKind kind) {
+  /// [kind] taken off [panel], the left side for null, and left on the others,
+  /// those shut here too. Taken off its home tab it would come straight back
+  /// from one of them as a guest, whether it was one before or stood there
+  /// itself: it is [notAtHome] from then on.
+  WindowLayout withBlockOff(SidePanel? panel, CompactBlockKind kind) {
     if (!standsOn(kind, panel)) return this;
-    final was = _foldPanel(kind, panel);
+    final guest = panel == PanelTab.homeOf(kind) && _guests.containsKey(kind);
     var next = _withBlocks({
       panel: _without(blocksOn(panel), [kind]),
     });
-    if (panel == PanelTab.homeOf(kind)) {
-      final blocks = withoutComingBack(next._stored, kind, missing);
-      next = next._withStored(blocks, under: next.guestUnder);
+    if (panel == PanelTab.homeOf(kind) && next._guests.containsKey(kind)) {
+      next = next.copyWith(notAtHome: {...next.notAtHome, kind})._settled();
     }
+    // A guest's folds are those of the panel it still stands on.
+    if (guest) return next;
     return kind == projectQueues
-        ? next.copyWith(keptQueues: keptQueues.withoutFoldsOn(was))
-        : next.copyWith(keptBlocks: next.keptBlocks.withFoldCleared(was, kind));
+        ? next.copyWith(keptQueues: keptQueues.withoutFoldsOn(panel))
+        : next.copyWith(
+            keptBlocks: next.keptBlocks.withFoldCleared(panel, kind),
+          );
   }
+
+  /// [panel] of the owner's made, called and signed as [look] says: the last of
+  /// the column, with no block, open where the centre is; seen in the project
+  /// [onlyIn] alone, or in every one for null.
+  WindowLayout withPanelMade(OwnPanel panel, PanelLook look, {String? onlyIn}) {
+    if (own.containsKey(panel)) return this;
+    return copyWith(
+          tabs: {...tabs, panel: const []},
+          own: Map.unmodifiable({...own, panel: look}),
+          arranged: true,
+        )
+        ._scoped(
+          panel,
+          onlyIn == null
+              ? PanelScope.all
+              : PanelScope(everywhere: false, except: {onlyIn}),
+        )
+        .shownTab(panel);
+  }
+
+  WindowLayout withPanelLook(OwnPanel panel, PanelLook look) =>
+      !own.containsKey(panel) || own[panel] == look
+      ? this
+      : copyWith(own: Map.unmodifiable({...own, panel: look}));
+
+  /// Whether [panel] is the one seen where the centre is, which cannot be
+  /// hidden there.
+  bool isLastHere(SidePanel panel) =>
+      panelsHere.length == 1 && panelsHere.first == panel;
+
+  /// [panel] seen in the project of [blocksPlace] or hidden in it alone, its
+  /// place in the column and its blocks kept. Hidden while it is open, it gives
+  /// way to the one beside it ([_besideOpen]).
+  WindowLayout withPanelShown(SidePanel panel, {required bool shown}) {
+    if (!tabs.containsKey(panel) || !shown && isLastHere(panel)) return this;
+    final next = shown ? this : _besideOpen(panel);
+    return next._scoped(
+      panel,
+      scopeOf(panel).withShown(blocksPlace, shown: shown),
+    );
+  }
+
+  /// [panel] seen in every project, those it was hidden in too, or hidden in all
+  /// of them. The last one seen here stays: a project where it is the only one
+  /// is left with Health ([panelsHere]).
+  WindowLayout withPanelEverywhere(SidePanel panel, {required bool shown}) {
+    if (!tabs.containsKey(panel) || !shown && isLastHere(panel)) return this;
+    return (shown ? this : _besideOpen(panel))._scoped(
+      panel,
+      PanelScope(everywhere: shown),
+    );
+  }
+
+  /// The button of [panel] put over that of [beside], or under it.
+  WindowLayout withPanelMoved(
+    SidePanel panel, {
+    required SidePanel beside,
+    required bool before,
+  }) {
+    if (panel == beside || !tabs.containsKey(panel)) return this;
+    final order = [
+      for (final other in tabs.keys)
+        if (other != panel) other,
+    ];
+    final at = order.indexOf(beside);
+    if (at < 0) return this;
+    order.insert(before ? at : at + 1, panel);
+    if (listEquals(order, [...tabs.keys])) return this;
+    return copyWith(
+      tabs: {for (final other in order) other: tabs[other]!},
+      arranged: true,
+    );
+  }
+
+  /// The blocks that stand on [panel] and nowhere else, which go to their home
+  /// tabs when it is deleted.
+  List<CompactBlockKind> blocksOnlyOn(OwnPanel panel) => [
+    for (final kind in tabs[panel] ?? const <CompactBlockKind>[])
+      if (!left.contains(kind) &&
+          !tabs.entries.any(
+            (entry) => entry.key != panel && entry.value.contains(kind),
+          ))
+        kind,
+  ];
+
+  /// [panel] deleted in every project, with all that was kept of it; its blocks
+  /// that stand nowhere else ([blocksOnlyOn]) are on their home tabs, where a
+  /// fresh layout has them.
+  WindowLayout withPanelRemoved(OwnPanel panel) {
+    if (!own.containsKey(panel)) return this;
+    final rest = {
+      for (final MapEntry(key: other, value: blocks) in tabs.entries)
+        if (other != panel) other: [...blocks],
+    };
+    for (final kind in blocksOnlyOn(panel)) {
+      final home = rest[PanelTab.homeOf(kind)]!;
+      home.insert(freshPlace(home, kind), kind);
+    }
+    return _besideOpen(panel)
+        .copyWith(
+          tabs: rest,
+          own: Map.unmodifiable({...own}..remove(panel)),
+          keptBlocks: keptBlocks.withoutPanel(panel),
+          keptQueues: keptQueues.withoutFoldsOn(panel),
+          arranged: true,
+        )
+        ._scoped(panel, PanelScope.all);
+  }
+
+  /// [panel], about to go from here, with the one under it open in its place, or
+  /// the one over it from the last; the same layout when it is not the open one
+  /// or there is no other.
+  WindowLayout _besideOpen(SidePanel panel) {
+    final at = panelsHere.indexOf(panel);
+    final now = memoryHere;
+    if (now.tab != panel || at < 0 || panelsHere.length == 1) return this;
+    final beside = at + 1 < panelsHere.length ? at + 1 : at - 1;
+    return _remembered((tab: panelsHere[beside], folded: now.folded));
+  }
+
+  WindowLayout _scoped(SidePanel panel, PanelScope scope) => copyWith(
+    scopes: Map.unmodifiable({
+      for (final MapEntry(:key, :value) in scopes.entries)
+        if (key != panel) key: value,
+      if (scope != PanelScope.all) panel: scope,
+    }),
+  )._settled();
 
   /// Where [carried] goes into [blocks], from which it is taken already:
   /// over or under [beside], or last with none; never between a pair, which
@@ -935,7 +1143,7 @@ final class WindowLayout {
 
   /// The blocks shown with those of [panels] in place of theirs, the left side
   /// by null.
-  WindowLayout _withBlocks(Map<PanelTab?, List<CompactBlockKind>> panels) =>
+  WindowLayout _withBlocks(Map<SidePanel?, List<CompactBlockKind>> panels) =>
       _rearranged(panels[null] ?? _shown.left, {
         for (final MapEntry(key: tab, value: blocks) in _shown.tabs.entries)
           tab: panels[tab] ?? blocks,
@@ -945,7 +1153,7 @@ final class WindowLayout {
   /// same layout when they stand so already.
   WindowLayout _rearranged(
     List<CompactBlockKind> left,
-    Map<PanelTab, List<CompactBlockKind>> tabs,
+    Map<SidePanel, List<CompactBlockKind>> tabs,
   ) {
     if (listEquals(left, this.left) &&
         tabs.length == _shown.tabs.length &&
@@ -955,14 +1163,16 @@ final class WindowLayout {
       return this;
     }
     final after = (left: left, tabs: tabs);
-    final (:blocks, :under) = missing.isEmpty
+    final (:blocks, :under) = shut.isEmpty
         ? (blocks: after, under: guestUnder)
         : storedAfterCarry(
             _stored,
             shown: _shown,
             after: after,
             under: guestUnder,
-            missing: missing,
+            shut: shut,
+            notAtHome: notAtHome,
+            elsewhere: _mayBeGuest,
           );
     return _withStored(blocks, under: under);
   }
@@ -970,17 +1180,22 @@ final class WindowLayout {
   /// The same with [blocks] stored, the guests at [under] there, and nothing
   /// kept of a block where it can stand no more.
   WindowLayout _withStored(TabBlocks blocks, {required GuestUnder under}) {
-    final next = copyWith(
+    return copyWith(
       left: blocks.left,
       tabs: blocks.tabs,
-      guestUnder: Map.unmodifiable({
-        for (final MapEntry(key: guest, value: over) in under.entries)
-          if (mayBeGuest(guest, blocks)) guest: over,
-      }),
+      guestUnder: under,
       arranged: true,
-    );
-    return next.copyWith(keptBlocks: keptBlocks.standing(next._stands));
+    )._settled();
   }
+
+  /// The same with nothing kept of a block where it can stand no more.
+  WindowLayout _settled() => copyWith(
+    guestUnder: Map.unmodifiable({
+      for (final MapEntry(key: guest, value: over) in guestUnder.entries)
+        if (_mayBeGuest(guest)) guest: over,
+    }),
+    keptBlocks: keptBlocks.standing(_stands),
+  );
 
   static List<CompactBlockKind> _without(
     List<CompactBlockKind> blocks,
@@ -1449,7 +1664,7 @@ final class WindowLayout {
   /// [blocksPlace] for a block of a project, everywhere for one of the machine.
   WindowLayout withBlockShut(
     CompactBlockKind kind,
-    PanelTab? panel, {
+    SidePanel? panel, {
     required bool shut,
   }) => copyWith(
     keptBlocks: keptBlocks.withFolded(
@@ -1465,14 +1680,14 @@ final class WindowLayout {
 
   /// [kind] over the whole height of [tab], or of the left side for null;
   /// for no [kind], every block of it as the owner left them.
-  WindowLayout withTall(PanelTab? tab, CompactBlockKind? kind) =>
+  WindowLayout withTall(SidePanel? tab, CompactBlockKind? kind) =>
       tallOn(tab) == kind
       ? this
       : copyWith(keptBlocks: keptBlocks.withTall(tab, blocksPlace, kind));
 
   /// The queues of [project] folded on [panel], the left side for null: as
   /// guests, those of the tab they are guests from, as [blockShut] has it.
-  Set<String> queuesFoldedOn(String? project, PanelTab? panel) =>
+  Set<String> queuesFoldedOn(String? project, SidePanel? panel) =>
       keptQueues.at(project).foldedOn(_foldPanel(projectQueues, panel));
 
   /// The queue [name] of [project] folded, or opened, on [panel], the left side
@@ -1480,7 +1695,7 @@ final class WindowLayout {
   WindowLayout withQueueFolded(
     String project,
     String name, {
-    required PanelTab? panel,
+    required SidePanel? panel,
     required bool folded,
   }) => _withQueues(
     project,
@@ -1516,7 +1731,7 @@ final class WindowLayout {
 
   /// [panel], the left side for null, with no block but [kind] tall, which
   /// would leave [kind] its heading alone.
-  WindowLayout withRoomFor(CompactBlockKind kind, PanelTab? panel) =>
+  WindowLayout withRoomFor(CompactBlockKind kind, SidePanel? panel) =>
       tallOn(panel) == kind ? this : withTall(panel, null);
 
   /// [project]'s Archive block standing its rows by number, or by the time
@@ -2448,7 +2663,10 @@ final class WindowLayout {
   /// which hold its fields together.
   WindowLayout copyWith({
     List<CompactBlockKind>? left,
-    Map<PanelTab, List<CompactBlockKind>>? tabs,
+    Map<SidePanel, List<CompactBlockKind>>? tabs,
+    Map<OwnPanel, PanelLook>? own,
+    Map<SidePanel, PanelScope>? scopes,
+    Set<CompactBlockKind>? notAtHome,
     List<CompactBlockChoice>? chartRows,
     double? leftWidth,
     double? rightWidth,
@@ -2506,6 +2724,9 @@ final class WindowLayout {
     return WindowLayout._(
       left: blocks.left,
       tabs: blocks.tabs,
+      own: own ?? this.own,
+      scopes: scopes ?? this.scopes,
+      notAtHome: _awayFromHome(notAtHome ?? this.notAtHome, blocks),
       chartRows: chartRows ?? this.chartRows,
       leftWidth: leftWidth ?? this.leftWidth,
       rightWidth: rightWidth ?? this.rightWidth,
@@ -2567,6 +2788,22 @@ final class WindowLayout {
       values: values ?? this.values,
     );
   }
+
+  /// Of [kinds], those still on some panel and not on their home tab, where the
+  /// owner put them back otherwise.
+  static Set<CompactBlockKind> _awayFromHome(
+    Set<CompactBlockKind> kinds,
+    TabBlocks blocks,
+  ) => kinds.isEmpty
+      ? kinds
+      : Set.unmodifiable({
+          for (final kind in kinds)
+            if (!(blocks.tabs[PanelTab.homeOf(kind)]?.contains(kind) ??
+                    false) &&
+                (blocks.left.contains(kind) ||
+                    blocks.tabs.values.any((side) => side.contains(kind))))
+              kind,
+        });
 
   Map<String, Object?> toJson() => {
     'version': version,
@@ -2694,17 +2931,12 @@ final class WindowLayout {
         for (final MapEntry(key: row, value: tabs) in fileTabs.entries)
           row: tabs.toJson(),
       },
-    // A list rather than a map, so that the tabs keep an order of their own
-    // once there are more of them. Its presence says the sides of before
+    // A list rather than a map, for the order of the buttons. Its presence says the sides of before
     // have been read into it.
-    'tabs': [
-      for (final MapEntry(key: tab, value: blocks) in tabs.entries)
-        {
-          'id': tab.name,
-          'blocks': [for (final kind in blocks) kind.name],
-        },
-    ],
+    'tabs': panelsToJson(tabs, own: own, scopes: scopes),
     'off': [for (final kind in off) kind.name],
+    if (notAtHome.isNotEmpty)
+      'not_at_home': [for (final kind in notAtHome) kind.name],
     // Written empty too: its presence says the old fold, `right_folded`, has
     // been read into it.
     'tab_memory': {
@@ -2754,7 +2986,9 @@ final class WindowLayout {
     }
 
     final left = blocks(value['left']);
-    var tabs = tabsFromJson(value['tabs']);
+    final panels = panelsFromJson(value['tabs']);
+    Iterable<MapEntry<SidePanel, Iterable<CompactBlockKind>>>? tabs =
+        panels?.blocks;
     final written = switch (value['version']) {
       final int said => said,
       _ => 0,
@@ -2896,6 +3130,12 @@ final class WindowLayout {
       values: values,
       left: arranged.left,
       tabs: arranged.tabs,
+      own: panels?.own ?? const {},
+      scopes: panels?.scopes ?? const {},
+      notAtHome: _awayFromHome({
+        if (value['not_at_home'] case final List names)
+          for (final name in names) ?panelBlockNamed(name),
+      }, arranged),
       tabMemory: Map.unmodifiable(tabMemory),
       place: noProjectPlace,
       blocksPlace: noProjectPlace,

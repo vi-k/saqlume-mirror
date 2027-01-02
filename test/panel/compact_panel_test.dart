@@ -806,128 +806,171 @@ void main() {
     expect(find.text('denary'), findsOneWidget);
   });
 
-  /// A session that came out of another one says only what tells it from its
-  /// parent, and its own directory never reaches the row: it stands a step
-  /// under the parent, whose word is right there to read, and
-  /// «tt2375-user-recon» answers a question the owner did not ask. The vendor
-  /// is spelled the short way the wire spells it. The owner's word 2026-09-14 —
-  /// `docs/records/2026-09-14-a-family-of-sessions-holds-together-design.md`.
-  testWidgets('a session started from another goes by its vendor, a step in', (
+  /// A session that came out of another one has no row, whatever it does, and
+  /// its parent's row says how many there are, those that came out of them
+  /// included: the owner's word of 2027-01-02, task 674, «достаточно показать
+  /// их кол-во», «дочерних не показывай никогда, даже если зовут».
+  testWidgets('sessions started from another are a number on its row', (
     tester,
   ) async {
     await open(
       tester,
       snapshot: snapshotJson(
         agents: [
-          agentSessionJson(id: 'parent', name: 'arch'),
-          agentSessionJson(
-            id: 'child',
-            vendor: 'codex',
-            cwdBasename: 'tt2375-user-recon',
-            parentSessionName: 'arch',
-            parentSessionId: 'parent',
-            // Waiting, for a sign to measure: a child at work wears none.
-            state: 'waitingInput',
-          ),
+          agentSessionJson(id: 'parent', name: 'arch', cpuCores: 0.33),
+          for (final (id, parent, state) in [
+            ('working', 'parent', 'working'),
+            ('idle', 'parent', 'idleInferred'),
+            ('calling', 'parent', 'waitingInput'),
+            ('deep', 'working', 'working'),
+          ])
+            agentSessionJson(
+              id: id,
+              vendor: 'codex',
+              name: 'kid-$id',
+              state: state,
+              attention: state == 'waitingInput' ? 'unseen' : null,
+              parentSessionName: 'arch',
+              parentSessionId: parent,
+            ),
+          agentSessionJson(id: 'alone', name: 'alone'),
         ],
       ),
     );
 
-    expect(find.text('› codex'), findsOneWidget);
+    expect(find.textContaining('kid-'), findsNothing);
+    final count = find.byKey(const Key('row-started-parent'));
+    expect(tester.widget<Text>(count).data, '›4');
     expect(
-      find.text('tt2375-user-recon'),
-      findsNothing,
-      reason: 'the directory of a child session is on no row',
+      tester.getRect(count).right,
+      lessThan(tester.getRect(find.byKey(const Key('row-load-parent'))).left),
+      reason: 'the number stands before the load',
     );
-    expect(
-      find.textContaining('arch ›'),
-      findsNothing,
-      reason: 'the parent is above it, so its word is not said twice',
-    );
-    expect(
-      _labelLeft(tester, '› codex') - _labelLeft(tester, 'arch'),
-      closeTo(8, 0.5),
-      reason: 'the step is what says where the row came from',
-    );
-    // And the step takes the mark column with it rather than moving the name
-    // alone: the row stands under its parent whole.
-    expect(
-      _markLeft(tester, 'waiting-child') - _markLeft(tester, 'working-parent'),
-      closeTo(8, 0.5),
-      reason: 'the mark of a child steps in with its row',
-    );
+    expect(find.byKey(const Key('row-started-alone')), findsNothing);
   });
 
-  /// The robot at work is on no row under another, and the row keeps its
-  /// mark column: the owner's word of 2026-12-14, task 305, «убрать у
-  /// дочерних сессий в Агентах значок cup», «но отступ оставить».
-  testWidgets('a session started from another wears no robot at work', (
+  /// The window takes the row of a session it deletes off at once, and the
+  /// helper still has its children for a while.
+  testWidgets('a session whose parent has no row has none either', (
     tester,
   ) async {
     await open(
       tester,
       snapshot: snapshotJson(
         agents: [
-          agentSessionJson(id: 'parent', name: 'arch'),
           agentSessionJson(
             id: 'child',
-            vendor: 'codex',
-            name: 'worker',
-            parentSessionName: 'arch',
-            parentSessionId: 'parent',
+            name: 'kid',
+            parentSessionName: 'gone',
+            parentSessionId: 'gone',
           ),
-          agentSessionJson(
-            id: 'sibling',
-            vendor: 'codex',
-            name: 'caller',
-            parentSessionName: 'arch',
-            parentSessionId: 'parent',
-            state: 'waitingInput',
-          ),
+          agentSessionJson(id: 'other', name: 'other'),
         ],
       ),
     );
 
-    expect(find.byKey(const Key('working-parent')), findsOneWidget);
-    expect(
-      find.byKey(const Key('working-child')),
-      findsNothing,
-      reason: 'a child at work wears no robot',
-    );
-    expect(
-      find.byKey(const Key('waiting-sibling')),
-      findsOneWidget,
-      reason: 'the other signs of a child stay',
-    );
-    expect(
-      _labelLeft(tester, '› worker'),
-      closeTo(_labelLeft(tester, '› caller'), 0.5),
-      reason: 'the empty mark column keeps the name where it stood',
-    );
+    expect(find.text('other'), findsOneWidget);
+    expect(find.textContaining('kid'), findsNothing);
   });
 
-  /// The directory is what is thrown away, not a word the owner typed himself:
-  /// a session he renamed goes by that name.
-  testWidgets('a name he typed himself is the whole of the row', (
+  /// What the row leaves out its card says: of which programs they are, how
+  /// many are at work, and that one of them calls.
+  testWidgets('the card says what sessions its session started', (
     tester,
   ) async {
+    Map<String, Object?> child(
+      String id, {
+      String vendor = 'codex',
+      String state = 'idleInferred',
+    }) => agentSessionJson(
+      id: id,
+      vendor: vendor,
+      state: state,
+      attention: state == 'waitingInput' ? 'unseen' : null,
+      parentSessionName: 'arch',
+      parentSessionId: 'parent',
+    );
+    Map<String, Object?> sessions(List<Map<String, Object?>> children) =>
+        snapshotJson(
+          agents: [
+            agentSessionJson(id: 'parent', name: 'arch'),
+            ...children,
+          ],
+        );
     await open(
       tester,
-      snapshot: snapshotJson(
-        agents: [
-          agentSessionJson(id: 'parent', name: 'arch'),
-          agentSessionJson(
-            id: 'child',
-            vendor: 'codex',
-            name: 'TT-2356 team_logger',
-            parentSessionName: 'arch',
-            parentSessionId: 'parent',
-          ),
-        ],
-      ),
+      snapshot: sessions([
+        child('a', vendor: 'claude', state: 'waitingInput'),
+        child('b', state: 'working'),
+        child('c', state: 'activeInferred'),
+        child('d'),
+      ]),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(_row('arch')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+
+    final said = find.byKey(const ValueKey('agent-card-started'));
+    expect(
+      tester.widget<Text>(said).data,
+      'Started: codex × 3, claude × 1 · 2 at work · 1 waits for you',
     );
 
-    expect(find.text('› TT-2356 team_logger'), findsOneWidget);
+    // And it follows the snapshots while it is open.
+    helper.publish(sessions([child('d')]));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(said).data, 'Started: codex × 1');
+    helper.publish(sessions(const []));
+    await tester.pumpAndSettle();
+    expect(said, findsNothing);
+  });
+
+  /// A count of sessions is a count of rows: the card of a section and the
+  /// heading over the rows put away leave the children out.
+  testWidgets('no count of sessions counts one that came out of another', (
+    tester,
+  ) async {
+    Map<String, Object?> sessions({required bool folded}) => snapshotJson(
+      agents: [
+        for (final id in ['a', 'b'])
+          agentSessionJson(
+            id: id,
+            name: id,
+            cwd: '~/d/tez',
+            cwdBasename: 'tez',
+          ),
+        for (final id in ['k1', 'k2', 'k3'])
+          agentSessionJson(
+            id: id,
+            name: id,
+            cwd: '~/d/tez',
+            cwdBasename: 'tez',
+            parentSessionName: 'a',
+            parentSessionId: 'a',
+          ),
+      ],
+      settings: settingsJson(
+        compactFolded: [if (folded) agentsFolderFold('~/d/tez')],
+      ),
+    );
+    await open(tester, snapshot: sessions(folded: false));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(_heading('tez')));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SectionHoverCard>(find.byType(SectionHoverCard)).count,
+      2,
+    );
+
+    helper.publish(sessions(folded: true));
+    await tester.pumpAndSettle();
+    expect(_headings(tester), ['tez +2']);
   });
 
   /// The one thing the owner asked the panel to say about state: whether the
@@ -5354,49 +5397,42 @@ void main() {
     expect(_headings(tester), ['Service']);
   });
 
-  /// And no line falls inside a family. Claude Code in print mode says
-  /// `sdk-cli` of itself, so a session the owner's own session started counts
-  /// as «what a program started» — and the border drawn by that answer cut
-  /// between a parent and its child. The owner watched `saqlume-d5` stand
-  /// under `saqlume` looking like a section of one row, 2026-09-14.
-  testWidgets('a line never falls between a parent and its child', (
-    tester,
-  ) async {
-    await open(
-      tester,
-      snapshot: snapshotJson(
-        agents: [
-          agentSessionJson(id: 'a', name: 'mine', state: 'working'),
-          agentSessionJson(
-            id: 'b',
-            name: 'saqlume-d5',
-            state: 'working',
-            startedBy: 'program',
-            parentSessionName: 'mine',
-            parentSessionId: 'a',
-          ),
+  /// A session of his own that started one in print mode, which says
+  /// `sdk-cli` of itself and so counts as «what a program started», makes no
+  /// section for it: the family is his, and the child has no row.
+  testWidgets('a program his session started makes no section', (tester) async {
+    Map<String, Object?> sessions({required bool service}) => snapshotJson(
+      agents: [
+        agentSessionJson(id: 'a', name: 'mine', state: 'working'),
+        agentSessionJson(
+          id: 'b',
+          name: 'saqlume-d5',
+          state: 'working',
+          startedBy: 'program',
+          parentSessionName: 'mine',
+          parentSessionId: 'a',
+        ),
+        if (service)
           agentSessionJson(
             id: 'c',
             name: 'observer-sessions-e2',
             state: 'working',
             startedBy: 'program',
           ),
-        ],
-      ),
+      ],
     );
+    await open(tester, snapshot: sessions(service: false));
+    expect(_names(tester, const {'mine'}), ['mine']);
+    expect(_headings(tester), isEmpty);
 
-    expect(
-      _names(tester, const {'mine', '› saqlume-d5', 'observer-sessions-e2'}),
-      ['mine', '› saqlume-d5', 'observer-sessions-e2'],
-    );
-    expect(_headings(tester), [
-      'Service',
-    ], reason: 'the one break stands before what a program started on its own');
-    expect(
-      tester.getTopLeft(find.text('› saqlume-d5')).dy,
-      lessThan(tester.getTopLeft(_heading('Service')).dy),
-      reason: 'a child of his own session stands above the break, with him',
-    );
+    helper.publish(sessions(service: true));
+    await tester.pumpAndSettle();
+    expect(_names(tester, const {'mine', 'observer-sessions-e2'}), [
+      'mine',
+      'observer-sessions-e2',
+    ]);
+    expect(_headings(tester), ['Service']);
+    expect(find.textContaining('saqlume-d5'), findsNothing);
   });
 
   /// A line with nothing on one side of it makes a claim that is not true.
@@ -5436,82 +5472,16 @@ void main() {
     ]);
   });
 
-  /// A family stands together and takes one place, and the place is whichever
-  /// of them stands highest. The owner watched `solo › Codex` stand four rows
-  /// under `solo` because nothing was moving in it —
-  /// `docs/records/2026-09-14-a-family-of-sessions-holds-together-design.md`.
-  testWidgets('a session nothing moves in still stands under its parent', (
+  /// A call from a child moves nothing: its parent's row stands by its name.
+  /// The owner's word of 2026-10-19, «не выноси призывающие ... отдельно».
+  testWidgets('a child that asks keeps its parent where its name stands', (
     tester,
   ) async {
     await open(
       tester,
       snapshot: snapshotJson(
         agents: [
-          agentSessionJson(id: 'a', name: 'alpha'),
-          agentSessionJson(
-            id: 'b',
-            vendor: 'codex',
-            cwdBasename: 'solo',
-            state: 'idleInferred',
-            parentSessionName: 'solo',
-            parentSessionId: 'c',
-          ),
-          agentSessionJson(id: 'c', name: 'solo', state: 'backgroundJob'),
-        ],
-      ),
-    );
-
-    expect(_names(tester, const {'alpha', 'solo', '› codex'}), [
-      'alpha',
-      'solo',
-      '› codex',
-    ]);
-  });
-
-  /// And the other way round: a parent nothing moves in is lifted by a child
-  /// that is working, because the family is placed by its liveliest member.
-  testWidgets('a working child lifts the family it belongs to', (tester) async {
-    await open(
-      tester,
-      snapshot: snapshotJson(
-        agents: [
-          agentSessionJson(id: 'a', name: 'alpha', state: 'working'),
-          agentSessionJson(
-            id: 'b',
-            vendor: 'codex',
-            state: 'working',
-            parentSessionName: 'zulu',
-            parentSessionId: 'c',
-          ),
-          agentSessionJson(id: 'c', name: 'zulu', state: 'idleInferred'),
-        ],
-      ),
-    );
-
-    expect(_names(tester, const {'alpha', 'zulu', '› codex'}), [
-      'alpha',
-      'zulu',
-      '› codex',
-    ]);
-  });
-
-  /// A call from a child moves nothing: the family stands by its parent's name,
-  /// the parent at its head, and the child's mark says it asks. The owner's
-  /// word of 2026-10-19, «не выноси призывающие ... отдельно».
-  testWidgets('a child that asks keeps its family where its name stands', (
-    tester,
-  ) async {
-    await open(
-      tester,
-      snapshot: snapshotJson(
-        agents: [
-          agentSessionJson(
-            id: 'a',
-            name: 'alpha',
-            state: 'waitingInput',
-            waitingSince: '2026-08-24T09:00:00.000Z',
-            attention: 'unseen',
-          ),
+          agentSessionJson(id: 'a', name: 'alpha', state: 'idleInferred'),
           agentSessionJson(
             id: 'b',
             vendor: 'codex',
@@ -5521,16 +5491,12 @@ void main() {
             parentSessionName: 'zulu',
             parentSessionId: 'c',
           ),
-          agentSessionJson(id: 'c', name: 'zulu', state: 'working'),
+          agentSessionJson(id: 'c', name: 'zulu', state: 'idleInferred'),
         ],
       ),
     );
 
-    expect(_names(tester, const {'alpha', 'zulu', '› codex'}), [
-      'alpha',
-      'zulu',
-      '› codex',
-    ]);
+    expect(_names(tester, const {'alpha', 'zulu'}), ['alpha', 'zulu']);
   });
 
   /// Each block says its own emptiness in its own words: «no agents» and
@@ -6682,15 +6648,14 @@ void main() {
       expect(find.textContaining('bubble'), findsOneWidget);
     });
 
-    /// A folded section shows the families that call, and a family is still
-    /// calling while any of its sessions is: one call answered leaves the
-    /// other where it was.
-    testWidgets('one call answered under a folded heading leaves the other '
-        'call of its family', (tester) async {
-      helper.reply('acknowledge_session', {'changed': true});
+    /// A folded section shows the families that call, and a family calls while
+    /// any of its sessions does: the row of the parent is in sight for a child
+    /// that has none (task 674).
+    testWidgets('a child that calls keeps its parent in sight under a folded '
+        'heading', (tester) async {
       Map<String, Object?> sessions({required bool seen}) => snapshotJson(
         agents: [
-          calling('r', '~/d/tez', name: 'rrr'),
+          at('r', '~/d/tez', name: 'rrr'),
           agentSessionJson(
             id: 'k',
             name: 'kid',
@@ -6704,53 +6669,22 @@ void main() {
             parentSessionId: 'r',
           ),
           at('b', '~/d/tez', name: 'bbb'),
-          // A section under it, so that the pointer stays on the block
-          // whatever happens to the rows above.
           at('z1', '~/d/zed', name: 'zed-one'),
           at('z2', '~/d/zed', name: 'zed-two'),
         ],
         settings: settingsJson(compactFolded: [agentsFolderFold('~/d/tez')]),
       );
 
-      await open(tester, withCentre: true, snapshot: sessions(seen: false));
+      await open(tester, snapshot: sessions(seen: false));
       expect(_headings(tester), ['d', 'tez +1', 'zed']);
-      expect(
-        find.descendant(
-          of: find.byType(AgentsBlock),
-          matching: find.text('rrr'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('› kid'), findsOneWidget);
+      expect(find.text('rrr'), findsOneWidget);
+      expect(find.textContaining('kid'), findsNothing);
       expect(find.text('bbb'), findsNothing);
-      await mouseOver(tester, find.text('› kid'));
-      // The buttons are in the card, which opens once the pointer rests.
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.byKey(const Key('row-seen-k')));
-      await tester.pump();
 
       helper.publish(sessions(seen: true));
-      await tester.pump();
-
-      expect(tester.takeException(), isNull);
-      expect(
-        find.descendant(
-          of: find.byType(AgentsBlock),
-          matching: find.text('rrr'),
-        ),
-        findsOneWidget,
-        reason: 'it is still calling',
-      );
-      expect(find.byKey(const Key('unseen-r')), findsOneWidget);
-
-      await tester.pump();
-      expect(
-        find.descendant(
-          of: find.byType(AgentsBlock),
-          matching: find.text('rrr'),
-        ),
-        findsOneWidget,
-      );
+      await tester.pumpAndSettle();
+      expect(_headings(tester), ['d', 'tez +2', 'zed']);
+      expect(find.text('rrr'), findsNothing);
     });
 
     /// What the helper does by itself under the pointer, with the folders in
@@ -8807,7 +8741,7 @@ void main() {
         // By the owner's word of 2026-10-13, «поменяй значок на кнопке -
         // теперь там больше подходит ярлык»: the folder went to the sections.
         expect(_signIn(tester, 'row-move-a'), AgentSign.tag);
-        for (final (id, row) in [('c', '› c'), ('x', 'x'), ('p', 'p')]) {
+        for (final (id, row) in [('x', 'x'), ('p', 'p')]) {
           await mouse.moveTo(tester.getCenter(find.text(row)));
           // Resting, so the card follows even from a step on the way to it.
           await tester.pump(const Duration(milliseconds: 300));
@@ -10513,7 +10447,6 @@ void main() {
           ('native', 'native', true),
           ('solo', 'solo', true),
           ('a', 'a', false),
-          ('c', '› c', false),
           ('x', 'x', true),
           ('g', 'g', false),
           ('p', 'p', false),
@@ -14646,9 +14579,11 @@ void main() {
       );
     });
 
-    /// Whose a family is is its root's to say, as who started it is: a child
-    /// stands under its root, whichever the child itself is.
-    testWidgets('a family follows its root', (tester) async {
+    /// Whose a family is is its root's to say: a child of Saqlume's own under
+    /// a foreign session moves the row nowhere.
+    testWidgets('a row stands by its own word, not by its child\'s', (
+      tester,
+    ) async {
       await open(
         tester,
         snapshot: snapshotJson(
@@ -14662,26 +14597,11 @@ void main() {
               own: true,
             ),
             agentSessionJson(id: 'z', name: 'zulu', own: true),
-            agentSessionJson(
-              id: 'z1',
-              name: 'zulu-child',
-              parentSessionName: 'zulu',
-              parentSessionId: 'z',
-              own: true,
-            ),
           ],
         ),
       );
 
-      expect(
-        _names(tester, const {
-          'alpha',
-          '› alpha-child',
-          'zulu',
-          '› zulu-child',
-        }),
-        ['zulu', '› zulu-child', 'alpha', '› alpha-child'],
-      );
+      expect(_names(tester, const {'alpha', 'zulu'}), ['zulu', 'alpha']);
     });
   });
 
@@ -15077,14 +14997,65 @@ void main() {
       );
     });
 
-    /// A child is its own parent's while the parent is: there is nothing of
-    /// its own to take back, and nothing to give while the parent is own.
-    testWidgets('is not on a row own through its parent, nor on one the '
-        'helper said nothing of', (tester) async {
+    testWidgets('is not on a row the helper said nothing of', (tester) async {
       await open(
         tester,
         withCentre: true,
         snapshot: snapshotJson(
+          agents: [agentSessionJson(id: 'u', name: 'unknown')],
+        ),
+      );
+
+      await onRow(tester, 'unknown');
+      expect(find.byKey(const Key('row-own-u')), findsNothing);
+    });
+
+    /// A child is its own parent's while the parent is: there is nothing of
+    /// its own to take back, and nothing to give while the parent is own. It
+    /// has no row, and its card opens over its name in the line of state.
+    testWidgets('is not in the card of a session own through its parent', (
+      tester,
+    ) async {
+      final controller = AppController(
+        client: HelperClient(
+          transport: helper,
+          delay: helper.waitBeforeReconnect,
+        ),
+        clock: () => DateTime.parse(fixedCapturedAt),
+        speaksToHost: false,
+      );
+      addTearDown(controller.dispose);
+      unawaited(controller.start());
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: localizationDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: Material(
+            child: SessionHeldCards(
+              controller: controller,
+              host: _RecordingHost(),
+              child: Builder(
+                builder: (context) => ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) => Wrap(
+                    children: [
+                      for (final id in ['c', 'f'])
+                        ...?SessionCardsScope.of(context)
+                            ?.partsOf(id)
+                            ?.actions
+                            ?.build(context),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      helper.publish(
+        snapshotJson(
           agents: [
             agentSessionJson(id: 'p', name: 'parent', own: true),
             agentSessionJson(
@@ -15092,17 +15063,17 @@ void main() {
               name: 'child',
               parentSessionName: 'parent',
               parentSessionId: 'p',
-              own: true,
+              own: false,
             ),
-            agentSessionJson(id: 'u', name: 'unknown'),
+            agentSessionJson(id: 'f', name: 'foreign', own: false),
           ],
         ),
       );
+      await tester.pumpAndSettle();
 
-      await onRow(tester, '› child');
+      expect(find.byKey(const Key('row-tracking-c')), findsOneWidget);
       expect(find.byKey(const Key('row-own-c')), findsNothing);
-      await onRow(tester, 'unknown');
-      expect(find.byKey(const Key('row-own-u')), findsNothing);
+      expect(find.byKey(const Key('row-own-f')), findsOneWidget);
     });
   });
 
@@ -18656,59 +18627,6 @@ void main() {
   /// cannot answer, and the one the owner asks when a program he does not
   /// recognise is holding a core.
   group('the card of a process', () {
-    /// Who started a process is a question a panel of rows cannot answer, and the
-    /// owner had to walk the process tree by hand to answer it once: `grep` ←
-    /// `rtk` ← the shell of a Bash tool call ← the session `skills`. What he
-    /// wanted out of that walk was one name, so the card says the name.
-    testWidgets('the card of a session started from another links to it, '
-        'with the sign of its program', (tester) async {
-      final host = _RecordingHost();
-      await open(
-        tester,
-        host: host,
-        snapshot: snapshotJson(
-          agents: [
-            agentSessionJson(
-              id: 'p',
-              name: 'parent',
-              vendor: 'claude',
-              tty: 'ttys004',
-            ),
-            agentSessionJson(
-              id: 'k',
-              name: 'kid',
-              parentSessionId: 'p',
-              parentSessionName: 'parent',
-            ),
-          ],
-        ),
-      );
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      await mouse.moveTo(tester.getCenter(find.text('› kid')));
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.pumpAndSettle();
-
-      final mark = find.byKey(const Key('parent-session-mark-p'));
-      final link = find.byKey(const Key('parent-session-link-p'));
-      expect(
-        tester
-            .widget<VendorMark>(
-              find.descendant(of: mark, matching: find.byType(VendorMark)),
-            )
-            .vendor,
-        AgentVendor.claude,
-      );
-      expect(tester.getCenter(mark).dx, lessThan(tester.getCenter(link).dx));
-      final before = host.activations.length + host.consoles.length;
-      await mouse.moveTo(tester.getCenter(link));
-      await tester.pump();
-      await tester.tap(link);
-      await tester.pump();
-      expect(host.activations.length + host.consoles.length, before + 1);
-    });
-
     testWidgets('a card names the session the process came out of', (
       tester,
     ) async {
@@ -20570,8 +20488,7 @@ void main() {
         expect(_headings(tester), ['Service']);
       });
 
-      /// And what it started stays with it: the place is the family's.
-      testWidgets('and one he watches again, and its family with it', (
+      testWidgets('and one he watches again, with a session it started', (
         tester,
       ) async {
         helper.reply('set_session_tracking', {});
@@ -20588,10 +20505,10 @@ void main() {
           ],
           settings: settingsJson(mutedSessions: muted ? ['a'] : []),
         );
-        final names = {'aaa', '› kid', 'bbb'};
+        final names = {'aaa', 'bbb'};
 
         await open(tester, withCentre: true, snapshot: sessions(muted: true));
-        expect(_names(tester, names), ['aaa', '› kid', 'bbb']);
+        expect(_names(tester, names), ['aaa', 'bbb']);
         await mouseOver(tester, find.text('aaa'));
         // The buttons are in the card, which opens once the pointer rests.
         await tester.pump(const Duration(milliseconds: 300));
@@ -20603,7 +20520,7 @@ void main() {
         await tester.pump();
 
         expect(tester.takeException(), isNull);
-        expect(_names(tester, names), ['aaa', '› kid', 'bbb']);
+        expect(_names(tester, names), ['aaa', 'bbb']);
         expect(_headings(tester), isEmpty);
       });
 
@@ -24518,15 +24435,6 @@ bool _inHeading(Element element) {
   });
   return inside;
 }
-
-/// Where a row's label starts, which is how far in the row stands.
-double _labelLeft(WidgetTester tester, String label) =>
-    tester.getTopLeft(_row(label)).dx;
-
-/// Where a row's mark stands, which is the other half of the same question: a
-/// row that steps under another takes its mark column with it.
-double _markLeft(WidgetTester tester, String key) =>
-    tester.getTopLeft(find.byKey(Key(key))).dx;
 
 /// What colour a row's name is drawn in, which is how the panel says whether
 /// anything is still moving in that session.

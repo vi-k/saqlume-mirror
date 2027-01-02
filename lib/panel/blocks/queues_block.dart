@@ -17,7 +17,7 @@ import '../../l10n/app_localizations.dart';
 import '../../shared/row_parts.dart' show BlockNote;
 import '../../shared/window_measure.dart';
 import '../../window/kept_queues.dart';
-import '../../window/panel_tab.dart' show PanelTab;
+import '../../window/panel_tab.dart' show SidePanel;
 import '../../window/shown_project.dart';
 import '../../window/window_controller.dart';
 import '../compact_block.dart';
@@ -83,7 +83,7 @@ class QueuesBlock extends StatefulWidget {
 
   /// Where the block stands, the left side for null: each panel has folds of
   /// its own.
-  final PanelTab? panel;
+  final SidePanel? panel;
 
   /// Every project's queues, the owner's presses laid over them; null from a
   /// helper that shows none.

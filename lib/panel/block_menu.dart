@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/action_log.dart';
 import '../l10n/app_localizations.dart';
+import '../window/own_panel.dart' show panelName;
+import '../window/panel_act.dart';
 import '../window/panel_tab.dart';
 import '../window/window_controller.dart';
-import '../window/window_layout.dart' show WindowLayout, WindowSide;
+import '../window/window_layout.dart' show WindowLayout;
 import 'block_arrangement.dart';
 import 'block_colour.dart';
 import 'blocks/agent_marks.dart';
@@ -94,19 +96,20 @@ Widget panelMenuDivider(ThemeData theme) =>
     Divider(height: 9, thickness: 1, color: panelRule(theme));
 
 /// The places a block can go to, each with the words that send it there: the
-/// agents' panel, a null tab, and every tab that [takes] blocks, by name and in
-/// the order of the column, all but those it [stands] on. The design of
+/// agents' panel, a null tab, and every one of [panels] that [takes] blocks, by
+/// [nameOf] and in their order, all but those it [stands] on. The design of
 /// 2026-11-06, «Во вкладку …». The changes take none and are never one; nor is a
 /// tab that needs what the project does not have ([WindowLayout.takesBlocks]).
-List<(PanelTab?, String)> otherPanels(
+List<(SidePanel?, String)> otherPanels(
   AppLocalizations words, {
-  required bool Function(PanelTab? tab) stands,
-  required bool Function(PanelTab tab) takes,
+  required List<SidePanel> panels,
+  required String Function(SidePanel tab) nameOf,
+  required bool Function(SidePanel? tab) stands,
+  required bool Function(SidePanel tab) takes,
 }) => [
   if (!stands(null)) (null, words.blockMenuToAgents),
-  for (final tab in PanelTab.values)
-    if (takes(tab) && !stands(tab))
-      (tab, words.blockMenuToTab(tabName(words, tab))),
+  for (final tab in panels)
+    if (takes(tab) && !stands(tab)) (tab, words.blockMenuToTab(nameOf(tab))),
 ];
 
 /// The lengths of the list of processes, for the ⋯ of their block: a line
@@ -202,7 +205,7 @@ class BlockMenuButton extends StatelessWidget {
 
   /// Where this block stands, the left side for null: it may stand on others
   /// too, and the menu is about this one.
-  final PanelTab? panel;
+  final SidePanel? panel;
   final WindowController window;
 
   /// The block's own items, over a rule before the rest.
@@ -213,18 +216,19 @@ class BlockMenuButton extends StatelessWidget {
   final VoidCallback? onOpen;
 
   /// What the ⋯ offers, in order: the menu's items, and the items of the
-  /// card a block that folds shows in its place — see [BlockHoverCard].
-  List<Widget> items(BuildContext context) {
+  /// card a block that folds shows in its place — see [BlockHoverCard]. [inCard],
+  /// the places it can go to scroll by themselves once there are more of them
+  /// than the window is tall for (task 663): a menu scrolls whole, and the card
+  /// would lose what stands under them.
+  List<Widget> items(BuildContext context, {bool inCard = false}) {
     final words = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final item = panelMenuItemStyle(theme);
-    return [
-      if (extra case final extra? when extra.isNotEmpty) ...[
-        ...extra,
-        panelMenuDivider(theme),
-      ],
+    final places = [
       for (final (tab, says) in otherPanels(
         words,
+        panels: window.layout.panelsHere,
+        nameOf: (tab) => panelName(words, tab, window.layout.own),
         stands: (tab) => window.layout.standsOn(kind, tab),
         takes: window.layout.takesBlocks,
       ))
@@ -233,10 +237,29 @@ class BlockMenuButton extends StatelessWidget {
           style: item,
           overflowAxis: inCardOverflow,
           onPressed: acted(
-            Act(OwnerAction.blockMove, what: kind, to: tab ?? WindowSide.left),
+            Act(OwnerAction.blockMove, what: kind, to: panelAct(tab)),
             () => window.sendBlock(kind, from: panel, to: tab),
           ),
           child: Text(says),
+        ),
+    ];
+    return [
+      if (extra case final extra? when extra.isNotEmpty) ...[
+        ...extra,
+        panelMenuDivider(theme),
+      ],
+      if (!inCard)
+        ...places
+      else if (places.isNotEmpty)
+        Flexible(
+          child: SingleChildScrollView(
+            key: const Key('block-card-places'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: places,
+            ),
+          ),
         ),
       MenuItemButton(
         key: Key('block-menu-${kind.name}-off'),
@@ -246,7 +269,7 @@ class BlockMenuButton extends StatelessWidget {
           Act(
             OwnerAction.blockToggle,
             what: kind,
-            place: panel ?? WindowSide.left,
+            place: panelAct(panel),
             on: false,
           ),
           () => window.setBlockOn(panel, kind, on: false),
@@ -333,12 +356,14 @@ class BlockHoverCard extends StatelessWidget {
             // As wide as the widest item, each item's ink as wide as the
             // rest: a column of buttons each its own width reads as a
             // ragged edge.
-            IntrinsicWidth(
-              child: Column(
-                key: const ValueKey('block-card-items'),
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: items,
+            Flexible(
+              child: IntrinsicWidth(
+                child: Column(
+                  key: const ValueKey('block-card-items'),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: items,
+                ),
               ),
             ),
           ],

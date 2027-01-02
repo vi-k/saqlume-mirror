@@ -1,3 +1,7 @@
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
 import '../core/model/protocol_values.dart';
 import '../core/model/shortcut.dart';
 import '../l10n/app_localizations.dart';
@@ -16,11 +20,66 @@ enum TabNeed {
   repository,
 }
 
+/// A panel of the window's right side with a button in the column at its edge:
+/// one of the app's ([PanelTab]) or one of the owner's ([OwnPanel], task 663,
+/// his word of 2026-12-28, «надо создавать/удалять/менять собственные панели»).
+/// Where a panel may be the left side too, that is null.
+sealed class SidePanel {
+  /// What the settings call it: a tab by its name, his own by
+  /// [OwnPanel.prefix] and eight digits.
+  String get id;
+
+  /// Whether blocks stand on it and may be carried onto it.
+  bool get holdsBlocks;
+
+  /// What it is all about: while the project has none, it holds no blocks and
+  /// takes none. Null for one that needs nothing.
+  TabNeed? get need;
+}
+
+/// A panel the owner made. Its name, its sign and where it is seen are the
+/// layout's to say (`WindowLayout.own`): this is the key alone, random, so that
+/// what some project still remembers of a deleted one is never a new one's.
+@immutable
+final class OwnPanel implements SidePanel {
+  const OwnPanel(this.id);
+
+  static const prefix = 'own:';
+
+  factory OwnPanel.random() => OwnPanel(
+    '$prefix${Random.secure().nextInt(1 << 32).toRadixString(16).padLeft(8, '0')}',
+  );
+
+  /// The panel the settings call [id]; null for an id of another shape.
+  static OwnPanel? named(Object? id) =>
+      id is String && _shape.hasMatch(id) ? OwnPanel(id) : null;
+
+  static final _shape = RegExp('^$prefix[0-9a-f]{8}\$');
+
+  @override
+  final String id;
+
+  @override
+  bool get holdsBlocks => true;
+
+  @override
+  TabNeed? get need => null;
+
+  @override
+  bool operator ==(Object other) => other is OwnPanel && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+
+  @override
+  String toString() => id;
+}
+
 /// The tabs of the window's right panel, top to bottom in the column of
-/// buttons at its edge: the owner's word of 2026-11-06 on one panel with
+/// buttons at its edge till the owner moves them: the owner's word of 2026-11-06 on one panel with
 /// tabs in place of one for each kind of page. See
 /// `docs/records/2026-11-06-right-panel-tabs-design.md`.
-enum PanelTab {
+enum PanelTab implements SidePanel {
   /// The machine's charts, processes and devices, first: the owner's task
   /// 29 of 2026-11-30, «вкладку Здоровье сделать первой».
   health,
@@ -65,14 +124,19 @@ enum PanelTab {
     changes => WindowAction.changes,
   };
 
+  @override
+  String get id => name;
+
   /// Whether blocks stand in the tab and may be carried onto it. The changes
   /// hold none: a tab that goes with them would have to save its blocks
   /// somewhere as it went.
+  @override
   bool get holdsBlocks => this != changes;
 
   /// What the tab is all about: while the project has none, the tab holds no
   /// blocks and takes none (tasks 588, 591 and 593). Null for a tab that
   /// needs nothing.
+  @override
   TabNeed? get need => switch (this) {
     tracker => TabNeed.tracker,
     routines => TabNeed.routines,
@@ -119,10 +183,10 @@ const double tabRailWidth = 36;
 
 /// What the right panel showed at one place of the centre: its tab, and
 /// whether the panel was folded away.
-typedef TabMemory = ({PanelTab tab, bool folded});
+typedef TabMemory = ({SidePanel tab, bool folded});
 
 Map<String, Object?> tabMemoryJson(TabMemory memory) => {
-  'tab': memory.tab.name,
+  'tab': memory.tab.id,
   'folded': memory.folded,
 };
 
@@ -132,24 +196,29 @@ Map<String, Object?> tabMemoryJson(TabMemory memory) => {
 PanelTab? panelTabNamed(Object? name) =>
     name == 'todo' ? PanelTab.tracker : enumFromWireName(name, PanelTab.values);
 
-/// What a panel is called in what the window writes: a tab by its name, the
-/// left side, null, by `left`.
-String panelId(PanelTab? panel) => panel?.name ?? _leftId;
+/// What a panel is called in what the window writes ([SidePanel.id]), the left
+/// side, null, by `left`.
+String panelId(SidePanel? panel) => panel?.id ?? _leftId;
 
 const _leftId = 'left';
 
+/// The panel of the right side the settings call [id]; null for one this build
+/// does not know. One of the owner's may be deleted since.
+SidePanel? sidePanelNamed(Object? id) =>
+    OwnPanel.named(id) ?? panelTabNamed(id);
+
 /// The panel [panelId] calls [id]; null for one this build does not know.
-({PanelTab? panel})? panelOfId(Object? id) {
+({SidePanel? panel})? panelOfId(Object? id) {
   if (id == _leftId) return (panel: null);
-  final tab = panelTabNamed(id);
-  return tab == null ? null : (panel: tab);
+  final panel = sidePanelNamed(id);
+  return panel == null ? null : (panel: panel);
 }
 
 /// The stored memory of the right panel; null for a tab this build does not
 /// know.
 TabMemory? tabMemoryFromJson(Object? value) {
   if (value is! Map) return null;
-  final tab = panelTabNamed(value['tab']);
+  final tab = sidePanelNamed(value['tab']);
   return tab == null ? null : (tab: tab, folded: value['folded'] == true);
 }
 

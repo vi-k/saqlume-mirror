@@ -467,6 +467,7 @@ void main() {
                 commonRoot: '',
                 finished: false,
                 decisions: const [],
+                started: null,
               )
             : null,
       ),

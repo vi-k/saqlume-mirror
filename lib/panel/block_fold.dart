@@ -168,10 +168,10 @@ class BlockNamesProject extends InheritedWidget {
 class BlockTab extends InheritedWidget {
   const BlockTab({super.key, required this.tab, required super.child});
 
-  final PanelTab? tab;
+  final SidePanel? tab;
 
   /// The panel [context] is in: null on the left side, and outside any.
-  static PanelTab? of(BuildContext context) =>
+  static SidePanel? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<BlockTab>()?.tab;
 
   /// Whether the block of [kind] under [context] stands in its own tab; yes

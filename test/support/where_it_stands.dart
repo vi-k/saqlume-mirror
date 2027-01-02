@@ -8,7 +8,7 @@ import 'package:saqlume/window/window_layout.dart';
 extension WhereItStands on WindowLayout {
   /// The tab that shows [kind], or that it is stored in while none shows it;
   /// null for a block on the left or nowhere.
-  PanelTab? tabOf(CompactBlockKind kind) {
+  SidePanel? tabOf(CompactBlockKind kind) {
     if (standsOn(kind, null)) return null;
     return tabs.keys.where((tab) => standsOn(kind, tab)).firstOrNull ??
         tabs.keys.where((tab) => tabs[tab]!.contains(kind)).firstOrNull;

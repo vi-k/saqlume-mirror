@@ -15,6 +15,7 @@ import 'package:saqlume/panel/blocks/section_colours.dart';
 import 'package:saqlume/panel/compact_block.dart';
 import 'package:saqlume/panel/palette_strip.dart';
 import 'package:saqlume/shared/charts/metric_chart.dart';
+import 'package:saqlume/window/own_panel.dart' show panelName;
 import 'package:saqlume/window/panel_tab.dart';
 import 'package:saqlume/window/status_bar.dart' show statusBarQuiet;
 import 'package:saqlume/window/tab_rail.dart' show TabRail;
@@ -240,9 +241,11 @@ void main() {
   /// Whatever tab is open: the list is the tabs that hold blocks.
   test('the places a block goes to are the agents\' panel and the tabs '
       'that take blocks, never its own and never the changes\'', () {
-    List<PanelTab?> places(PanelTab? from, [WindowLayout? layout]) => [
+    List<SidePanel?> places(PanelTab? from, [WindowLayout? layout]) => [
       for (final (tab, _) in otherPanels(
         words,
+        panels: WindowLayout.initial.panelsHere,
+        nameOf: (tab) => panelName(words, tab, const {}),
         stands: (tab) => tab == from,
         takes: (layout ?? WindowLayout.initial).takesBlocks,
       ))

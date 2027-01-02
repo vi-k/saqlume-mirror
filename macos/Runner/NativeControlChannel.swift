@@ -369,6 +369,7 @@ final class NativeControlChannel {
     setSignStyleMenu: @escaping (SignStyle) -> Void = { _ in },
     setFolderMenu: @escaping (_ editor: Bool, _ finder: Bool) -> Void = { _, _ in },
     setChangesMenu: @escaping (_ available: Bool) -> Void = { _ in },
+    setMenuPanels: @escaping ([MenuPanel]) -> Void = { _ in },
     setTrackerMenu: @escaping (_ title: String?) -> Void = { _ in },
     applyMenuBarWords: @escaping ([String: String]) -> Void = { _ in },
     windowInSight: @escaping () -> Bool = { true },
@@ -426,6 +427,7 @@ final class NativeControlChannel {
     self.setSignStyleMenu = setSignStyleMenu
     self.setFolderMenu = setFolderMenu
     self.setChangesMenu = setChangesMenu
+    self.setMenuPanels = setMenuPanels
     self.setTrackerMenu = setTrackerMenu
     self.applyMenuBarWords = applyMenuBarWords
     self.windowInSight = windowInSight
@@ -783,6 +785,8 @@ final class NativeControlChannel {
   private let setFolderMenu: (_ editor: Bool, _ finder: Bool) -> Void
   /// «View → Panels → Changes», available while the centre shows changes.
   private let setChangesMenu: (_ available: Bool) -> Void
+  /// The items of «View → Panels», in the order of the window's column.
+  private let setMenuPanels: ([MenuPanel]) -> Void
   /// «Tools → Delete Tracker…» under a title naming the project the window
   /// shows, unavailable with none.
   private let setTrackerMenu: (_ title: String?) -> Void
@@ -1181,6 +1185,18 @@ final class NativeControlChannel {
         return result(Self.badArguments)
       }
       setChangesMenu(available)
+      result(nil)
+    case "setMenuPanels":
+      guard let panels = call.arguments(named: "panels") as [[String: Any]]? else {
+        return result(Self.badArguments)
+      }
+      setMenuPanels(
+        panels.compactMap { panel in
+          (panel["id"] as? String).map {
+            MenuPanel(
+              id: $0, title: panel["title"] as? String, symbol: panel["symbol"] as? String)
+          }
+        })
       result(nil)
     case "setTrackerMenu":
       // A title names the project; none, or none readable, leaves the item

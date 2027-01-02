@@ -82,11 +82,11 @@ const Map<PanelTab, List<CompactBlockKind>> initialTabBlocks = {
   ],
 };
 
-/// The blocks under the agents on the left, and those of each tab that
-/// holds blocks.
+/// The blocks under the agents on the left, and those of each panel of the
+/// right side that holds blocks, the panels in the order of their column.
 typedef TabBlocks = ({
   List<CompactBlockKind> left,
-  Map<PanelTab, List<CompactBlockKind>> tabs,
+  Map<SidePanel, List<CompactBlockKind>> tabs,
 });
 
 /// [left] and [tabs] as a layout holds them ([tidyBlocks]), and every block
@@ -107,7 +107,7 @@ typedef TabBlocks = ({
 /// wherever those stand, in the home tab first ([_anchored]).
 TabBlocks arrangedBlocks(
   Iterable<CompactBlockKind> left,
-  Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs, {
+  Iterable<MapEntry<SidePanel, Iterable<CompactBlockKind>>> tabs, {
   Set<CompactBlockKind> off = const {},
 }) {
   final sides = _sidesOf(left, tabs, of: panelBlocks);
@@ -125,7 +125,7 @@ TabBlocks arrangedBlocks(
 /// together across the sides.
 TabBlocks arrangedOnce(
   Iterable<CompactBlockKind> left,
-  Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs,
+  Iterable<MapEntry<SidePanel, Iterable<CompactBlockKind>>> tabs,
 ) {
   final sides = _sidesOf(left, tabs, of: movableBlocks, once: true);
   final all = [sides.left, ...sides.tabs.values];
@@ -139,11 +139,11 @@ TabBlocks arrangedOnce(
 
 /// [left] and [tabs] with what holds on every panel: only blocks a panel can
 /// hold, each once on it; a pair ([blockPartner]) side by side; the tabs that
-/// hold blocks, all of them, in the order of [PanelTab.values]. Nothing is put on a panel here: a block that
-/// stands nowhere was taken off by the owner.
+/// hold blocks, all of them ([panelsInOrder]). Nothing is put on a panel here: a
+/// block that stands nowhere was taken off by the owner.
 TabBlocks tidyBlocks(
   Iterable<CompactBlockKind> left,
-  Map<PanelTab, Iterable<CompactBlockKind>> tabs,
+  Map<SidePanel, Iterable<CompactBlockKind>> tabs,
 ) {
   List<CompactBlockKind> tidy(Iterable<CompactBlockKind> blocks) {
     final side = [
@@ -157,18 +157,39 @@ TabBlocks tidyBlocks(
   return (
     left: tidy(left),
     tabs: Map.unmodifiable({
-      for (final tab in PanelTab.values)
-        if (tab.holdsBlocks) tab: tidy(tabs[tab] ?? const []),
+      for (final panel in panelsInOrder(tabs.keys))
+        panel: tidy(tabs[panel] ?? const []),
     }),
   );
 }
 
+/// [panels] in their order, which is that of the buttons (task 663), those that
+/// hold blocks, with every tab among them: one that is not, new to this build,
+/// goes under the nearest of those before it in [PanelTab.values], or first with
+/// none.
+List<SidePanel> panelsInOrder(Iterable<SidePanel> panels) {
+  final order = [
+    for (final panel in {...panels})
+      if (panel.holdsBlocks) panel,
+  ];
+  for (final tab in PanelTab.values) {
+    if (!tab.holdsBlocks || order.contains(tab)) continue;
+    final over = PanelTab.values
+        .take(tab.index)
+        .toList()
+        .reversed
+        .where(order.contains)
+        .firstOrNull;
+    order.insert(over == null ? 0 : order.indexOf(over) + 1, tab);
+  }
+  return order;
+}
+
 /// The stored sides as lists to change, a tab said twice read as one list, with
 /// only the blocks [of], each once on a side, or once on all of them.
-({List<CompactBlockKind> left, Map<PanelTab, List<CompactBlockKind>> tabs})
-_sidesOf(
+TabBlocks _sidesOf(
   Iterable<CompactBlockKind> leftward,
-  Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs, {
+  Iterable<MapEntry<SidePanel, Iterable<CompactBlockKind>>> panels, {
   required List<CompactBlockKind> of,
   bool once = false,
 }) {
@@ -182,9 +203,15 @@ _sidesOf(
 
   final left = <CompactBlockKind>[];
   add(left, leftward);
-  final into = <PanelTab, List<CompactBlockKind>>{};
-  for (final MapEntry(key: tab, value: blocks) in tabs) {
-    if (tab.holdsBlocks) add(into.putIfAbsent(tab, () => []), blocks);
+  final tabs = [...panels];
+  // Every tab from the start: one that gets its first block later would come
+  // last.
+  final into = <SidePanel, List<CompactBlockKind>>{
+    for (final panel in panelsInOrder(tabs.map((entry) => entry.key)))
+      panel: [],
+  };
+  for (final MapEntry(key: panel, value: blocks) in tabs) {
+    if (into[panel] case final side?) add(side, blocks);
   }
   return (left: left, tabs: into);
 }
@@ -193,7 +220,7 @@ _sidesOf(
 /// [arrangedBlocks].
 void _putNew(
   List<CompactBlockKind> left,
-  Map<PanelTab, List<CompactBlockKind>> tabs, {
+  Map<SidePanel, List<CompactBlockKind>> tabs, {
   required Set<CompactBlockKind> off,
 }) {
   final placed = {...off, ...left, for (final side in tabs.values) ...side};
@@ -219,7 +246,7 @@ void _putNew(
 bool _anchored(
   CompactBlockKind kind,
   List<CompactBlockKind> left,
-  Map<PanelTab, List<CompactBlockKind>> tabs,
+  Map<SidePanel, List<CompactBlockKind>> tabs,
 ) {
   final (:under, :over) = switch (kind) {
     CompactBlockKind.trackerDeferred => (
@@ -336,8 +363,8 @@ void _trackerInNewOrder(List<List<CompactBlockKind>> sides) {
 /// [tabs] of a layout written before [moved] had a new home with it out of
 /// [home], its tab till then: once ([WindowLayout.fromJson]). On the left or in
 /// any other tab it was put by the owner and stays.
-Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> blockOutOfTab(
-  Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>> tabs,
+Iterable<MapEntry<SidePanel, Iterable<CompactBlockKind>>> blockOutOfTab(
+  Iterable<MapEntry<SidePanel, Iterable<CompactBlockKind>>> tabs,
   CompactBlockKind moved, {
   required PanelTab home,
 }) => [
@@ -388,23 +415,6 @@ Map<PanelTab, List<CompactBlockKind>> spreadOverTabs(
     }
   }
   return tabs;
-}
-
-/// The tabs as a build wrote them, a tab or a block this build does not
-/// know dropped; null for a layout written before them, or one whose tabs
-/// this build can read none of. A tab said twice has its blocks read as one
-/// list ([arrangedBlocks]).
-Iterable<MapEntry<PanelTab, Iterable<CompactBlockKind>>>? tabsFromJson(
-  Object? stored,
-) {
-  if (stored is! List) return null;
-  final tabs = [
-    for (final entry in stored)
-      if (entry case {'id': final Object? id, 'blocks': final List names})
-        if (panelTabNamed(id) case final tab? when tab.holdsBlocks)
-          MapEntry(tab, [for (final name in names) ?panelBlockNamed(name)]),
-  ];
-  return tabs.isEmpty ? null : tabs;
 }
 
 /// The block a panel can hold named [name], or null for any other name.

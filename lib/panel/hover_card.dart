@@ -362,9 +362,9 @@ class AgentHoverCard extends StatelessWidget {
     this.onTypeRename,
     this.tint,
     this.ground,
-    this.link,
     this.finished = false,
     this.decisions = const [],
+    this.started,
   });
 
   final AgentSession session;
@@ -378,9 +378,8 @@ class AgentHoverCard extends StatelessWidget {
   /// the card says of what its row says how many.
   final List<SessionDecision> decisions;
 
-  /// The way to the row of the session this one was started from: its name
-  /// as [sessionNameSpan] says it.
-  final SessionRowLink? link;
+  /// The sessions it started, which have no rows; null when it started none.
+  final StartedSessions? started;
 
   /// The colour of the section the session's row stands in.
   final Color? tint;
@@ -584,6 +583,17 @@ class AgentHoverCard extends StatelessWidget {
           const SizedBox(height: _factGap),
           Text(where, key: const ValueKey('agent-card-where'), style: quiet),
         ],
+        // The sessions it started, whose load the line above already counts:
+        // they have no rows, and its own says only how many there are (task
+        // 674). One that calls is said here alone.
+        if (started case final started?) ...[
+          const SizedBox(height: _factGap),
+          Text(
+            _startedSaid(words, started),
+            key: const ValueKey('agent-card-started'),
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
         // Over what the session says of its work: that it has finished, and
         // where the owner is asked whether to end it (tasks 530 and 583).
         if (session.ending case final ending? when finished) ...[
@@ -705,7 +715,7 @@ class AgentHoverCard extends StatelessWidget {
                   context,
                   name: parent,
                   id: session.parentSessionId,
-                  link: link,
+                  link: null,
                   style: theme.textTheme.bodySmall,
                   key: 'parent-session',
                 ),
@@ -874,6 +884,18 @@ class AgentHoverCard extends StatelessWidget {
     ModelSource.configured => words.modelSourceConfigured,
     null => null,
   };
+
+  static String _startedSaid(AppLocalizations words, StartedSessions started) {
+    final programs = [
+      for (final (vendor, count) in started.programs.value)
+        '${agentVendorToJson(vendor)} × $count',
+    ];
+    return [
+      words.sessionStarted(programs.join(', ')),
+      if (started.working > 0) words.sessionStartedWorking(started.working),
+      if (started.calling > 0) words.sessionStartedCalling(started.calling),
+    ].join(' · ');
+  }
 
   String? _measurements(AppLocalizations words) {
     final parts = [

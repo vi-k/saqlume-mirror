@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../model/sign_style.dart';
-import 'native_control.dart' show MenuBarWords, ViewMenuLabels;
+import 'native_control.dart' show MenuBarWords, MenuPanel, ViewMenuLabels;
 
 /// What the menu bar of the Mac shows, as the window tells it: on Linux the
 /// window draws the bar itself from this (task 111, design §4). The calls
@@ -13,6 +13,9 @@ class HostMenuState extends ChangeNotifier {
   ViewMenuLabels? view;
   MenuBarWords? bar;
   bool changes = false;
+
+  /// The items of «View → Panels»; null till the window tells them.
+  List<MenuPanel>? panels;
   bool terminal = false;
   SignStyle signStyle = SignStyle.robots;
   String? tracker;
@@ -33,6 +36,8 @@ class HostMenuState extends ChangeNotifier {
   }
 
   void setChanges(bool available) => _set(() => changes = available);
+  void setPanels(List<MenuPanel> items) =>
+      _set(() => panels = List.unmodifiable(items));
   void setTerminal(bool available) => _set(() => terminal = available);
   void setSignStyle(SignStyle style) => _set(() => signStyle = style);
   void setTracker(String? title) => _set(() => tracker = title);

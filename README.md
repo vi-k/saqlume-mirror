@@ -129,10 +129,10 @@ Agents panel always stays. Closing the window leaves saqlume running: click its
 Dock icon to bring the window back. To have saqlume start with your Mac, use
 **Open at login** in the same section of the settings.
 
-**Your own set of blocks.** Each panel has its own. Right-click a panel
-anywhere but on a heading, or click the ⋯ at the end of the panel's title (on
-the Agents panel, at the end of its heading): a menu opens with every block, in
-six sections. A click on a block puts it on this panel or takes it off, and the
+**Your own set of blocks.** Each panel has its own. Right-click the panel's
+title or its empty room, or click the ⋯ at the end of the title (on the Agents
+panel the title is its heading): a menu opens with every block, in six
+sections. A click on a block puts it on this panel or takes it off, and the
 menu stays open for the next one; a click outside the menu closes it. The same
 block can stand on several panels at once and is folded on each by itself. A
 block you took off every panel stays away until you tick it again. **Empty
@@ -140,6 +140,19 @@ now** beside a block says that it is on the panel but has nothing to show yet:
 the queues for the devices, for one, appear once a device is taken. If you took
 off the charts or the alerts, a click on the processor, the memory, the heat or
 the alerts in the status bar opens the Overview or the Alerts page instead.
+
+**Panels of your own.** Right-click the column of tab buttons and choose **New
+panel…**: give the panel a name and one of 24 signs, and say whether it is in
+every project or only in this one. It opens empty, and its menu fills it. The
+same right-click lists the panels of the project you are in: a click on one
+hides its button here or brings it back, and **In every project** does so
+everywhere at once. One panel always stays. A tab of saqlume's own that you hid
+also comes back by its shortcut and from **View → Panels**, where your panels
+are listed too, with no shortcuts. A block that stands only on a hidden panel
+shows on its own tab. Drag a button up or down to change the order; it is the
+same in every project. To change the name and the sign of your panel or to
+delete it, right-click its button or open its ⋯ menu. The blocks of a deleted
+panel that stand nowhere else go back to their own tabs.
 
 **A project outside git.** Where neither the project's folder nor the one its
 session works in is in a git repository, the Source Control tab holds no blocks
@@ -1875,15 +1888,18 @@ it opens the session that has shown it the longest.
   A background conversation shows the login of the window it was started
   from, even when Claude Code runs it in a process it started beforehand, and
   so does a conversation Claude Code unloaded.
+- **Counts the sessions a session started** — `codex exec`, `claude -p` — on
+  its row, before its load: `›9`. They have no rows of their own. The card says
+  which programs they are, how many are at work and how many wait for you; the
+  load of the session includes theirs.
 - **Takes you to the session** you pressed, in whichever terminal it lives. A
   Claude Code conversation no terminal shows opens in a console in the centre
   of the window.
-- **Names a session in any card as a link.** A card that names a session —
-  the holder of a phone, the session of a process, the session another one
-  was started from, the agents in a worktree — puts the sign of its program
-  before the name, Claude's or OpenAI's, and a press on the name does what a
-  press on the session's row does. The words of every card can be selected
-  with the mouse and copied.
+- **Names a session in any card as a link.** A card that names a session — the
+  holder of a phone, the session of a process, the agents in a worktree — puts
+  the sign of its program before the name, Claude's or OpenAI's, and a press on
+  the name does what a press on the session's row does. The words of every card
+  can be selected with the mouse and copied.
 - **Keeps the Mac awake** while agent sessions are running, and lets it sleep
   when they are not. It can hold a closed lid too — **Settings → Stay awake →
   Hold a closed lid too**, off unless you ask for it, and let go on its own

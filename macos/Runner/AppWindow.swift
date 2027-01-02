@@ -116,6 +116,14 @@ final class AppMemory {
   }
 }
 
+/// An item of «View → Panels»: a tab of the app by its name alone, or a panel
+/// the owner made, with its title and the name of its SF Symbol (task 663).
+struct MenuPanel: Equatable {
+  var id: String
+  var title: String?
+  var symbol: String?
+}
+
 /// The words of the «View» menu, from Dart: the side that knows the owner's
 /// language says them, and says them again when it changes. All or none:
 /// translated words beside an English one read as a bug.
@@ -468,6 +476,8 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// right panel's tabs in the order of their buttons, [tabs].
   private let panelsMenu = NSMenu(title: ViewMenuLabels.english.panels)
   private(set) var panelItems: [NSMenuItem] = []
+  /// The items of the panels the owner made (task 663), by their ids.
+  private var ownPanelItems: [String: NSMenuItem] = [:]
   /// The submenu of «Signs»: the tick moves when the window says which it
   /// draws, robots until then.
   private let signsMenu = NSMenu(title: ViewMenuLabels.english.signs)
@@ -912,6 +922,33 @@ final class ViewMenu: NSObject, NSMenuItemValidation {
   /// Whether the centre shows changes to list: the item is grey without them,
   /// as «Terminal» is without a console.
   func setChanges(available: Bool) { changesAvailable = available }
+
+  /// «Panels» as the window lists it, in the order of its column (task 663): a
+  /// tab of the app by its name, its item and key as they are, and a panel the
+  /// owner made with a title and a symbol, which has no key. A tab the window
+  /// does not name stays, after the others.
+  func setPanels(_ panels: [MenuPanel]) {
+    var tabs = Dictionary(uniqueKeysWithValues: zip(Self.tabs.map(\.name), panelItems))
+    var own: [String: NSMenuItem] = [:]
+    var order: [NSMenuItem] = []
+    for panel in panels {
+      if let tab = tabs.removeValue(forKey: panel.id) {
+        order.append(tab)
+      } else if let title = panel.title, own[panel.id] == nil {
+        let made = ownPanelItems[panel.id] ?? item(title, #selector(toggleTab(_:)))
+        made.representedObject = panel.id
+        made.title = title
+        made.image = panel.symbol.flatMap(Self.symbol)
+        own[panel.id] = made
+        order.append(made)
+      }
+    }
+    order += panelItems.filter { left in tabs.values.contains { $0 === left } }
+    ownPanelItems = own
+    guard order != panelsMenu.items else { return }
+    panelsMenu.removeAllItems()
+    order.forEach(panelsMenu.addItem)
+  }
 
   /// What the window draws the signs as, as it says on a start and a change.
   func setSignStyle(_ style: SignStyle) {

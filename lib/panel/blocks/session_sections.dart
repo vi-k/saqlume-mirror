@@ -6,6 +6,7 @@ import '../../core/model/settings.dart' show SectionColourEntry;
 import '../../window/session_decisions.dart' show SessionDecision;
 import '../compact_block.dart' show RowCardActions;
 import 'agent_sections.dart' show agentsTerminalsFold;
+import 'agents_block.dart' show StartedSessions;
 import 'section_colours.dart';
 
 /// The section of the Agents block a session stands in, as far as its colours
@@ -16,13 +17,15 @@ typedef SessionSection = ({SectionPaint paint, int depth});
 /// it: the buttons the session's row hands its card, none where the row has
 /// none, the folder every session on screen works under, which the card
 /// writes quieter, whether the session has finished
-/// (`PanelHost.hasFinished`), and what it waits for the owner's decision on
-/// (`PanelHost.decisionsOf`). See [SessionCardsOf].
+/// (`PanelHost.hasFinished`), what it waits for the owner's decision on
+/// (`PanelHost.decisionsOf`), and the sessions it started, if any. See
+/// [SessionCardsOf].
 typedef SessionCardParts = ({
   RowCardActions? actions,
   String commonRoot,
   bool finished,
   List<SessionDecision> decisions,
+  StartedSessions? started,
 });
 
 /// The section every session stands in, by the session's id, as the Agents

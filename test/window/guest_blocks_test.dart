@@ -134,15 +134,19 @@ void main() {
       expect(away.blocksOf(PanelTab.source), [_git]);
     });
 
-    test('carried away from its home tab leaves the Tracker', () {
+    test('carried away from its home tab stays on the Tracker too', () {
       final guests = withGuests([_git, _devices]);
       for (final moved in [
         bare(guests).carriedToLeft(_git),
         bare(guests).carriedToTab(_git, PanelTab.health),
       ]) {
         expect(moved.blocksOf(PanelTab.source), [_worktrees, _changes]);
-        expect(tracked(moved).blocksOf(PanelTab.tracker), [..._own, _devices]);
-        expect(tracked(moved).tabOf(_git), moved.tabOf(_git));
+        expect(tracked(moved).blocksOf(PanelTab.tracker), [
+          ..._own,
+          _git,
+          _devices,
+        ]);
+        expect(tracked(moved).standsOn(_git, moved.tabOf(_git)), isTrue);
       }
     });
 
@@ -233,7 +237,8 @@ void main() {
       expect(tracked(carried).tallOn(PanelTab.tracker), _git);
       final off = carried.carriedToLeft(_git);
       expect(off.tallOn(PanelTab.source), isNull);
-      expect(tracked(off).tallOn(PanelTab.tracker), isNull);
+      // It stands on the Tracker still, tall as it was (task 663).
+      expect(tracked(off).tallOn(PanelTab.tracker), _git);
     });
   });
 
@@ -365,6 +370,7 @@ void main() {
       expect(off.guestUnder.keys, isNot(contains(_worktrees)));
       expect(tracked(off).blocksOf(PanelTab.routines), [
         ..._ownRoutines,
+        _worktrees,
         _devices,
       ]);
     });

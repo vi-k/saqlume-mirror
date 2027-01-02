@@ -8,11 +8,13 @@ import '../panel/block_arrangement.dart';
 import '../panel/block_menu.dart';
 import '../panel/blocks/agent_marks.dart';
 import '../panel/compact_block.dart';
+import '../shared/cut_line.dart';
 import '../shared/window_measure.dart';
+import 'panel_act.dart';
+import 'panel_dialog.dart';
 import 'panel_tab.dart';
 import 'tab_blocks.dart';
 import 'window_controller.dart';
-import 'window_layout.dart' show WindowSide;
 
 /// What the menus of a panel call [kind]: as its block does, but for the queues
 /// of the project, whose heading names the project and which stand here among
@@ -22,20 +24,19 @@ String panelBlockName(AppLocalizations words, CompactBlockKind kind) =>
     ? words.panelQueuesOfProject
     : kind.label(words);
 
-/// The menu of a panel's blocks over the whole of it, its title too: the right
-/// press on it and its ⋯ ([PanelMenuButton]) open the six sections of
-/// blocks, and a section its blocks, each put on this panel or taken off it by
-/// a press. The owner on 2026-12-28: «при нажатии правой кнопкой на любом месте
-/// панели меню, в котором все возможные блоки по разделам, и можно их
-/// включать/отключать»; the sections in menus of their own by his word of
-/// 2027-01-02, «можем сделать через вложенные меню?»: the six lines hide little
-/// of the panel he arranges, and twenty-four hid nearly all of it.
+/// The menu of a panel's blocks: a right press on the panel's title or on its
+/// empty room and its ⋯ ([PanelMenuButton]) open the six sections of blocks, and
+/// a section its blocks, each put on this panel or taken off it by a press; the
+/// sections in menus of their own by the owner's word of 2027-01-02, «можем
+/// сделать через вложенные меню?»: the six lines hide little of the panel he
+/// arranges, and twenty-four hid nearly all of it.
 ///
-/// A row that answers a right press itself, and a field, keep theirs: they lie
-/// deeper and win it. The heading of a block takes it and does nothing: the
-/// owner on 2027-01-02, «правая кнопка на заголовке блоков не должна открывать
-/// меню»; but for the agents', which is the title of its panel. The menu stays open from block to block, and goes with a press
-/// outside it, on the panel too, Esc, the ⋯ again or another tab.
+/// A right press on a block opens nothing ([NoPanelMenu]), but for the heading
+/// of the agents, which is the title of its panel ([PanelMenuPress]): the owner
+/// on 2027-01-02, «нажатие на блок не должно вызывать меню панели. меню панели
+/// может вызываться только по нажатию на кнопку панели, на её заголовок и
+/// на пустое место на панели». The menu stays open from block to block, and goes
+/// with a press outside it, on the panel too, Esc, the ⋯ again or another tab.
 class PanelBlocksMenu extends StatefulWidget {
   const PanelBlocksMenu({
     super.key,
@@ -48,7 +49,7 @@ class PanelBlocksMenu extends StatefulWidget {
   });
 
   /// The panel, the left side for null.
-  final PanelTab? panel;
+  final SidePanel? panel;
   final WindowController window;
 
   /// Whether a block on the panel has nothing to show now, and what tells that
@@ -133,6 +134,8 @@ class PanelBlocksMenuState extends State<PanelBlocksMenu> {
                 for (final MapEntry(key: tab, value: blocks)
                     in initialTabBlocks.entries)
                   _section(context, tab, blocks),
+                panelMenuDivider(theme),
+                ..._ofPanels(context),
               ]),
               child: const SizedBox.expand(),
             ),
@@ -140,6 +143,36 @@ class PanelBlocksMenuState extends State<PanelBlocksMenu> {
         ),
       ],
     );
+  }
+
+  /// What the owner does to the panels themselves (task 663): to this one, when
+  /// it is his own, and a new one.
+  List<Widget> _ofPanels(BuildContext context) {
+    final words = AppLocalizations.of(context)!;
+    final style = panelMenuItemStyle(Theme.of(context));
+    final window = widget.window;
+    return [
+      if (widget.panel case final OwnPanel panel) ...[
+        MenuItemButton(
+          key: const Key('panel-menu-change'),
+          style: style,
+          onPressed: () => changePanel(this.context, window, panel),
+          child: Text(words.panelChange),
+        ),
+        MenuItemButton(
+          key: const Key('panel-menu-delete'),
+          style: style,
+          onPressed: () => deletePanel(this.context, window, panel),
+          child: Text(words.panelDelete),
+        ),
+      ],
+      MenuItemButton(
+        key: const Key('panel-menu-new'),
+        style: style,
+        onPressed: () => makePanel(this.context, window),
+        child: Text(words.panelNew),
+      ),
+    ];
   }
 
   bool _on(CompactBlockKind kind) =>
@@ -207,7 +240,7 @@ class PanelBlocksMenuState extends State<PanelBlocksMenu> {
           Act(
             OwnerAction.blockToggle,
             what: kind,
-            place: widget.panel ?? WindowSide.left,
+            place: panelAct(widget.panel),
             on: !on,
           ),
           () => widget.window.setBlockOn(widget.panel, kind, on: !on),
@@ -294,13 +327,52 @@ class _PanelMenuButtonState extends State<PanelMenuButton> {
   }
 }
 
-/// The name of the tab over its panel, as the agents' heading stands over
+/// What stands on a panel and is no room of its own, a block or a strip over
+/// the blocks: a right press on it opens nothing, unless something in it
+/// answers one.
+class NoPanelMenu extends StatelessWidget {
+  const NoPanelMenu({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    excludeFromSemantics: true,
+    onSecondaryTap: () {},
+    child: child,
+  );
+}
+
+/// The title of a panel that stands in a block: a right press on it opens the
+/// panel's menu, which the rest of the block does not.
+class PanelMenuPress extends StatelessWidget {
+  const PanelMenuPress({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final menu = PanelBlocksMenu.of(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onSecondaryTapUp: menu == null
+          ? null
+          : (details) => menu.openAt(details.globalPosition),
+      child: child,
+    );
+  }
+}
+
+/// The name of a panel over it, as the agents' heading stands over
 /// theirs, with the ⋯ of the blocks at its end but where the tab takes none:
 /// the owner on 2026-12-28, «предлагаю у панелей сделать заголовок».
 class PanelTitle extends StatelessWidget {
-  const PanelTitle({super.key, required this.tab, required this.menu});
+  const PanelTitle({super.key, required this.name, required this.menu});
 
-  final PanelTab tab;
+  /// The owner's own may be longer than the panel is wide.
+  final String name;
   final bool menu;
 
   @override
@@ -317,10 +389,8 @@ class PanelTitle extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              tabName(AppLocalizations.of(context)!, tab),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: CutLine(
+              TextSpan(text: name),
               style: quieted(theme, theme.textTheme.labelSmall),
             ),
           ),

@@ -259,7 +259,7 @@ void main() {
 
   /// The tab the column of buttons draws open; null while the panel is
   /// folded.
-  PanelTab? openTab(WidgetTester tester) =>
+  SidePanel? openTab(WidgetTester tester) =>
       tester.widget<TabRail>(find.byType(TabRail)).open;
 
   /// The owner's word of 2026-11-06: one panel on the right, a column of

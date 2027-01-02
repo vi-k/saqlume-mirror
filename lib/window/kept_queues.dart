@@ -31,7 +31,7 @@ final class KeptQueues {
   );
 
   /// The same with every queue open on [panel], in every project.
-  KeptQueues withoutFoldsOn(PanelTab? panel) => KeptQueues(
+  KeptQueues withoutFoldsOn(SidePanel? panel) => KeptQueues(
     Map.unmodifiable({
       for (final MapEntry(key: project, value: queues) in projects.entries)
         if (queues.withoutFoldsOn(panel) case final open when !open.isEmpty)
@@ -93,7 +93,7 @@ final class ProjectQueues {
   /// Those folded on the Queues tab, and by the other panels, the left side as
   /// null; they stood on that tab alone before task 662.
   final Set<String> folded;
-  final Map<PanelTab?, Set<String>> foldedElsewhere;
+  final Map<SidePanel?, Set<String>> foldedElsewhere;
 
   bool get isEmpty =>
       order.isEmpty &&
@@ -102,7 +102,7 @@ final class ProjectQueues {
       foldedElsewhere.isEmpty;
 
   /// Those folded on [panel].
-  Set<String> foldedOn(PanelTab? panel) =>
+  Set<String> foldedOn(SidePanel? panel) =>
       panel == _home ? folded : foldedElsewhere[panel] ?? const {};
 
   static const _home = PanelTab.queues;
@@ -122,7 +122,7 @@ final class ProjectQueues {
   /// The same with the queue [name] folded, or opened, on [panel].
   ProjectQueues withFolded(
     String name, {
-    required PanelTab? panel,
+    required SidePanel? panel,
     required bool folded,
   }) => _withFoldedOn(panel, {
     for (final kept in foldedOn(panel))
@@ -130,10 +130,10 @@ final class ProjectQueues {
     if (folded) name,
   });
 
-  ProjectQueues withoutFoldsOn(PanelTab? panel) =>
+  ProjectQueues withoutFoldsOn(SidePanel? panel) =>
       foldedOn(panel).isEmpty ? this : _withFoldedOn(panel, const {});
 
-  ProjectQueues _withFoldedOn(PanelTab? panel, Set<String> names) =>
+  ProjectQueues _withFoldedOn(SidePanel? panel, Set<String> names) =>
       panel == _home
       ? _with(folded: Set.unmodifiable(names))
       : _with(
@@ -148,7 +148,7 @@ final class ProjectQueues {
     List<String>? order,
     Map<String, SectionHue>? colours,
     Set<String>? folded,
-    Map<PanelTab?, Set<String>>? foldedElsewhere,
+    Map<SidePanel?, Set<String>>? foldedElsewhere,
   }) => ProjectQueues(
     order: order ?? this.order,
     colours: colours ?? this.colours,

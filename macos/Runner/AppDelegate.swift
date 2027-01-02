@@ -850,6 +850,7 @@ class AppDelegate: FlutterAppDelegate {
       setChangesMenu: { [weak self] available in
         self?.viewMenu?.setChanges(available: available)
       },
+      setMenuPanels: { [weak self] panels in self?.viewMenu?.setPanels(panels) },
       setTrackerMenu: { [weak self] title in self?.viewMenu?.setTracker(title: title) },
       applyMenuBarWords: { [weak self] words in self?.menuBarWords.apply(words) },
       windowInSight: { [weak self] in ConsentCorner.isShown(self?.mainFlutterWindow) },

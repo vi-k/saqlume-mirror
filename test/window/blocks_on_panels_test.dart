@@ -521,8 +521,11 @@ void main() {
         final there = folded.atPlace('/a');
         expect(placesOf(there, _queues), [_tracker]);
         expect(on(there, _tracker), {name});
+        // Taken off the tab it is a guest in, it stands on the Tracker still,
+        // folded there as it was (task 663).
         final off = folded.withBlockOff(_queuesTab, _queues);
-        expect(off.keptQueues.projects, isEmpty);
+        expect(placesOf(off, _queues), isEmpty);
+        expect(on(off.atPlace('/a'), _tracker), {name});
       },
     );
 
@@ -557,8 +560,7 @@ void main() {
       expect(placesOf(nothing(tab), _charts), [_health]);
     });
 
-    test('of two shut tabs stands once, and carried away leaves the first '
-        'of them', () {
+    test('of two shut tabs stands once, and carried away stays on both', () {
       final two = only(fresh, _charts, [_source, _tracker]);
       final guest = nothing(two);
       expect(guest.blocksOf(_health).where((kind) => kind == _charts), [
@@ -566,7 +568,7 @@ void main() {
       ]);
       final away = guest.carried(_charts, from: _health, to: null);
       expect(placesOf(away, _charts), [null]);
-      expect(placesOf(away.atPlace('/a'), _charts), [null, _tracker]);
+      expect(placesOf(away.atPlace('/a'), _charts), [null, _source, _tracker]);
     });
 
     test('put on one more panel stays in the tab it is a guest from', () {
@@ -576,14 +578,26 @@ void main() {
       expect(placesOf(put.atPlace('/a'), _charts), [null, _tracker]);
     });
 
-    test('taken off its home tab goes from the shut tabs too', () {
+    test('taken off its home tab comes back to it in no project, and the '
+        'shut tabs keep it', () {
       final two = only(fresh, _charts, [_source, _tracker]);
-      expect(nothing(two).withBlockOff(_health, _charts).off, {_charts});
-
       final home = bare(only(fresh, _charts, [_health, _tracker]));
-      final off = home.withBlockOff(_health, _charts);
-      expect(placesOf(off, _charts), isEmpty);
-      expect(off.off, {_charts});
+      for (final (layout, kept) in [
+        (nothing(two), [_source, _tracker]),
+        (home, [_tracker]),
+      ]) {
+        final off = again(layout.withBlockOff(_health, _charts));
+        expect(placesOf(nothing(off), _charts), isEmpty);
+        expect(placesOf(bare(off.atPlace('/b')), _charts), [
+          if (kept.contains(_source)) _source,
+        ]);
+        expect(placesOf(off.atPlace('/a'), _charts), kept);
+        expect(off.off, isEmpty);
+
+        final back = nothing(off).withBlockOn(_health, _charts);
+        expect(back.notAtHome, isEmpty);
+        expect(placesOf(back, _charts), [_health]);
+      }
     });
 
     test('off its home tab while it stands elsewhere stays in the shut '

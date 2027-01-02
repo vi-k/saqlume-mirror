@@ -36,7 +36,7 @@ final class CarriedBlock {
   final CompactBlockKind kind;
 
   /// The left side is null.
-  final PanelTab? from;
+  final SidePanel? from;
   final Widget placed;
 
   /// How tall the heading carried is, measured as the carry starts: a block

@@ -84,6 +84,30 @@ const materialGlyphs = <(String, IconData)>[
   ('Комментарий к файлу', Icons.add_comment_outlined),
   ('Неотправленные комментарии', Icons.mode_comment_outlined),
   ('Закрытые комментарии', Icons.mark_chat_read_outlined),
+  ('Панель: Плитки', Icons.dashboard_outlined),
+  ('Панель: Датчик', Icons.speed_outlined),
+  ('Панель: График', Icons.insights_outlined),
+  ('Панель: Микросхема', Icons.memory_outlined),
+  ('Панель: Хранилище', Icons.storage_outlined),
+  ('Панель: Облако', Icons.cloud_outlined),
+  ('Панель: Терминал', Icons.terminal_outlined),
+  ('Панель: Код', Icons.code_outlined),
+  ('Панель: Жук', Icons.bug_report_outlined),
+  ('Панель: Колба', Icons.science_outlined),
+  ('Панель: Ключ', Icons.build_outlined),
+  ('Панель: Ракета', Icons.rocket_launch_outlined),
+  ('Панель: Флаг', Icons.flag_outlined),
+  ('Панель: Звезда', Icons.star_outline),
+  ('Панель: Закладка', Icons.bookmark_outline),
+  ('Панель: Молния', Icons.bolt_outlined),
+  ('Панель: Часы', Icons.schedule_outlined),
+  ('Панель: Календарь', Icons.event_outlined),
+  ('Панель: Колокольчик', Icons.notifications_outlined),
+  ('Панель: Телефон', Icons.smartphone_outlined),
+  ('Панель: Палитра', Icons.palette_outlined),
+  ('Панель: Книга', Icons.menu_book_outlined),
+  ('Панель: Лампочка', Icons.lightbulb_outline),
+  ('Панель: Чашка', Icons.coffee_outlined),
 ];
 
 /// The Material fonts that ship with the SDK the test runs on.
@@ -592,7 +616,7 @@ void main() {
   });
 
   testWidgets('the catalog of the app\'s icons', (tester) async {
-    tester.view.physicalSize = const Size(2200, 7600);
+    tester.view.physicalSize = const Size(2200, 8660);
     tester.view.devicePixelRatio = 2;
     addTearDown(tester.view.reset);
     final key = GlobalKey();

@@ -49,6 +49,23 @@ enum OwnerAction {
   /// stands there now.
   blockToggle,
 
+  /// A panel of the owner's own was made (task 663).
+  panelMake,
+
+  /// The name or the sign of one was changed.
+  panelChange,
+
+  /// One was deleted.
+  panelRemove,
+
+  /// A panel was shown or hidden: `what` is which, `place` whether here alone
+  /// or in every project, `on` whether it is shown now.
+  panelShow,
+
+  /// The button of a panel was put in another place of the column: `what` is
+  /// whose, `to` whose it went next to.
+  panelMove,
+
   /// A block or a part of one was folded or unfolded: `what` is which, `on`
   /// whether it is folded now.
   blockFold,
@@ -394,6 +411,7 @@ enum ActOf {
   alert,
   alertExplanation,
   allFolders,
+  allProjects,
   allReleases,
   allTasks,
   always,
@@ -522,6 +540,7 @@ enum ActOf {
   otherCopy,
   outsideFile,
   overview,
+  ownPanel,
   page,
   pair,
   path,

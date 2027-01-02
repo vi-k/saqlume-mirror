@@ -146,7 +146,7 @@ class CompactPanel extends StatefulWidget {
   final WindowSide side;
 
   /// The tab of the right panel this draws; none on the left.
-  final PanelTab? tab;
+  final SidePanel? tab;
 
   /// What the Tasks block shows and changes; without it the block draws
   /// nothing, as in a case that has no window.
@@ -1187,9 +1187,9 @@ class _CompactPanelState extends State<CompactPanel>
                       () => unawaited(activateSession(session, typing: rename)),
                     )
                   : null,
-              link: _sessionLink,
               finished: facts.finished,
               decisions: facts.decisions.value,
+              started: facts.started,
             );
           },
         ),
@@ -1265,7 +1265,8 @@ class _CompactPanelState extends State<CompactPanel>
   /// session as the newest snapshot has it ([_cardSession]), the time of that
   /// snapshot, the folder all the sessions' folders are in, whether its name
   /// can be typed into the terminal it runs in, whether it has finished
-  /// ([PanelHost.hasFinished]), and what it waits for the owner on.
+  /// ([PanelHost.hasFinished]), what it waits for the owner on, and the
+  /// sessions it started, counted over the rows the block counts.
   ({
     AgentSession? session,
     DateTime? now,
@@ -1273,6 +1274,7 @@ class _CompactPanelState extends State<CompactPanel>
     bool types,
     bool finished,
     Same<List<SessionDecision>> decisions,
+    StartedSessions? started,
   })
   _sessionCardFacts() {
     final controller = widget.controller;
@@ -1292,6 +1294,13 @@ class _CompactPanelState extends State<CompactPanel>
       decisions: Same(
         session == null ? const [] : widget.host.decisionsOf(session),
       ),
+      started: session == null
+          ? null
+          : startedSessions(
+              session.id,
+              controller.agentRows,
+              muted: controller.settings.mutedSessions.toSet(),
+            ),
     );
   }
 
@@ -1986,7 +1995,7 @@ class _CompactPanelState extends State<CompactPanel>
           child: AppSelector(
             key: ValueKey(('depends', kind)),
             select: (controller) => Same(_dependsOn(kind, controller)),
-            builder: (context, _) => _openBlock(kind),
+            builder: (context, _) => NoPanelMenu(child: _openBlock(kind)),
           ),
         );
       });
@@ -2005,10 +2014,12 @@ class _CompactPanelState extends State<CompactPanel>
       return Column(
         children: [
           if (silence != null && heard != null)
-            HelperSilenceStrip(
-              silence: silence,
-              lastHeard: heard,
-              connected: side.connected,
+            NoPanelMenu(
+              child: HelperSilenceStrip(
+                silence: silence,
+                lastHeard: heard,
+                connected: side.connected,
+              ),
             ),
           Expanded(
             child: PanelIsWaiting(

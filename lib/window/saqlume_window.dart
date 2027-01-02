@@ -124,9 +124,12 @@ import 'linux_menu_bar.dart';
 import 'linux_pages.dart';
 import 'menu_model.dart';
 import 'old_versions_strip.dart';
+import 'own_panel.dart';
+import 'panel_act.dart';
 import 'panel_blocks_menu.dart';
 import 'panel_tab.dart';
 import 'quit_plaque.dart';
+import 'rail_menu.dart';
 import 'recent_stops.dart';
 import 'routines_tab_offer.dart';
 import 'run_session_teller.dart';
@@ -654,6 +657,9 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// Whether «View → Panels → Changes» was told to be available last.
   bool? _toldChangesMenu;
+
+  /// What [_tellPanelsMenu] said last.
+  List<MenuPanel>? _toldPanelsMenu;
 
   /// The About panel's lines as the host was last told them; null when the
   /// host did not take them, so the next change tells them again. None
@@ -3628,6 +3634,30 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     );
   }
 
+  /// «View → Panels»: the panels of the column and the app's own hidden here,
+  /// which their items bring back, in the order of the column (task 663). Told on
+  /// a change only.
+  void _tellPanelsMenu() {
+    final layout = widget.window.layout;
+    final panels = <MenuPanel>[
+      for (final panel in layout.tabs.keys)
+        if (panel is PanelTab || layout.panelsHere.contains(panel))
+          (
+            id: panel.id,
+            title: layout.own[panel]?.name,
+            symbol: layout.own[panel]?.sign.symbol,
+          ),
+      (id: PanelTab.changes.id, title: null, symbol: null),
+    ];
+    if (listEquals(panels, _toldPanelsMenu)) return;
+    _toldPanelsMenu = panels;
+    unawaited(
+      widget.native.setMenuPanels(panels).onError((_, _) {
+        if (identical(_toldPanelsMenu, panels)) _toldPanelsMenu = null;
+      }),
+    );
+  }
+
   /// The folder of what the centre shows (task 595): the project's whose
   /// page it is, or the session's — its row's, as the card's buttons have it,
   /// or the console's own while the row has none. Nothing over another page
@@ -3837,6 +3867,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
     _tellSignMotion();
     _tellSignStyle();
     _tellChangesMenu();
+    _tellPanelsMenu();
     _tellOutside();
     // The book holds the sends after a change for as long as the owner
     // chose (task 317).
@@ -3903,7 +3934,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   /// they are: opening the tracker's tab opens no new task, which is the
   /// block's «+» («при переключении на вкладку трекера всегда открывается
   /// новая задача», task 67 of the tracker).
-  void _toggleTab(PanelTab tab) => widget.window.toggleTab(tab);
+  void _toggleTab(SidePanel tab) => widget.window.toggleTab(tab);
 
   /// The divider of [side] let go: one line of the journal for the whole
   /// drag.
@@ -4162,19 +4193,21 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
           );
         }
       case 'toggleTab':
-        // A tab this build lacks changes nothing.
-        final tab = enumFromWireName(arguments['tab'], PanelTab.values);
-        if (tab != null) {
-          final memory = widget.window.layout.memoryHere;
+        // A tab this build lacks changes nothing, nor does a panel of the
+        // owner's deleted or hidden since the menu was told of it.
+        final tab = sidePanelNamed(arguments['tab']);
+        final layout = widget.window.layout;
+        if (tab is PanelTab || layout.panelsHere.contains(tab)) {
+          final memory = layout.memoryHere;
           act(
             Act(
               OwnerAction.panelTabPress,
               by: ActBy.menu,
-              what: tab,
+              what: panelAct(tab),
               on: memory.folded || memory.tab != tab,
             ),
           );
-          _toggleTab(tab);
+          _toggleTab(tab!);
         }
       case 'toggleSignMotion':
         act(
@@ -4674,43 +4707,46 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
               Theme(
                 data: sides,
                 child: _rail(
-                  (counts) => TabRail(
-                    counts: counts,
-                    tabs: [
-                      for (final tab in PanelTab.values)
-                        if (switch (tab) {
-                          PanelTab.changes => layout.changesAt != null,
-                          _ => true,
-                        })
-                          tab,
-                    ],
-                    open: memory.folded ? null : memory.tab,
-                    // As its key does, keys and all.
-                    onPress: _toggleTab,
-                    panelColour: sides.colorScheme.surface,
-                    // Last in the tab, the tab opened. Not the one it
-                    // stands in: a button says «to that tab», and there it
-                    // is already.
-                    onDropBlock: (carried, tab) => widget.window.sendBlock(
-                      carried.kind,
-                      from: carried.from,
-                      to: tab,
+                  (counts) => RailMenu(
+                    window: widget.window,
+                    builder: (onMenu) => TabRail(
+                      counts: counts,
+                      tabs: [
+                        ...layout.panelsHere,
+                        if (layout.changesAt != null) PanelTab.changes,
+                      ],
+                      own: layout.own,
+                      onMenu: onMenu,
+                      onMove: widget.window.movePanel,
+                      open: memory.folded ? null : memory.tab,
+                      // As its key does, keys and all.
+                      onPress: _toggleTab,
+                      panelColour: sides.colorScheme.surface,
+                      // Last in the tab, the tab opened. Not the one it
+                      // stands in: a button says «to that tab», and there it
+                      // is already.
+                      onDropBlock: (carried, tab) => widget.window.sendBlock(
+                        carried.kind,
+                        from: carried.from,
+                        to: tab,
+                      ),
+                      takesBlock: (carried, tab) {
+                        final now = widget.window.layout;
+                        return carried.from != tab &&
+                            !identical(
+                              now.sent(
+                                carried.kind,
+                                from: carried.from,
+                                to: tab,
+                              ),
+                              now,
+                            );
+                      },
+                      shut: layout.shut,
+                      // Opened, never folded: folding the panel under the hand
+                      // would leave the block nowhere to go.
+                      onSpring: widget.window.openTab,
                     ),
-                    takesBlock: (carried, tab) {
-                      final now = widget.window.layout;
-                      return carried.from != tab &&
-                          !identical(
-                            now.sent(carried.kind, from: carried.from, to: tab),
-                            now,
-                          );
-                    },
-                    shut: {
-                      for (final tab in PanelTab.values)
-                        if (!layout.takesBlocks(tab)) tab,
-                    },
-                    // Opened, never folded: folding the panel under the hand
-                    // would leave the block nowhere to go.
-                    onSpring: widget.window.openTab,
                   ),
                 ),
               ),
@@ -4810,7 +4846,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   /// The menu of the blocks over the panel [tab], the left side for null.
-  Widget _menuOver(PanelTab? tab, Widget child, {bool enabled = true}) =>
+  Widget _menuOver(SidePanel? tab, Widget child, {bool enabled = true}) =>
       PanelBlocksMenu(
         panel: tab,
         window: widget.window,
@@ -4832,13 +4868,20 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
 
   /// The right panel with [tab] open: its title first, over what stands above
   /// the blocks.
-  Widget _rightPanel(WindowLayout layout, PanelTab tab) => Column(
+  Widget _rightPanel(WindowLayout layout, SidePanel tab) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      PanelTitle(tab: tab, menu: layout.takesBlocks(tab)),
-      if (tab == PanelTab.health) ?_oldVersions(),
-      if (tab case PanelTab.tracker || PanelTab.routines || PanelTab.queues)
-        _saidOver(tab),
+      PanelTitle(
+        name: panelName(AppLocalizations.of(context)!, tab, layout.own),
+        menu: layout.takesBlocks(tab),
+      ),
+      if (tab == PanelTab.health)
+        if (_oldVersions() case final strip?) NoPanelMenu(child: strip),
+      if (tab case final PanelTab tab
+          when tab == PanelTab.tracker ||
+              tab == PanelTab.routines ||
+              tab == PanelTab.queues)
+        NoPanelMenu(child: _saidOver(tab)),
       Expanded(
         child: switch (tab) {
           PanelTab.changes => _changesList(),
@@ -4915,7 +4958,7 @@ class _SaqlumeWindowState extends State<SaqlumeWindow> {
   }
 
   /// The blocks of [side]: on the right, those of the open [tab].
-  Widget _blocks(WindowSide side, WindowLayout layout, {PanelTab? tab}) {
+  Widget _blocks(WindowSide side, WindowLayout layout, {SidePanel? tab}) {
     final blocks = layout.blocksOn(tab);
     final panel = CompactPanel(
       key: ValueKey(side),
